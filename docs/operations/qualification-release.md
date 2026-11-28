@@ -3,12 +3,12 @@
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC
 to the Carrier set of the nearest closed release on 2026-11-28, superseding
 [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the Carrier set.
-The return is delivered in stages. Until the Carrier selection admits QUIC
-(#1081) and the both-Carrier qualification is accepted (#1082), recognized QUIC
-profiles remain distinct signed inputs and receive an explicit unsupported
-outcome before transport or Admission effects, and there is no enabling switch
-or TCP fallback. Current positive runs select TCP/TLS; retained dual-Carrier
-receipts describe their original artifacts and do not qualify this release.
+The return is delivered in stages. The Carrier selection admits QUIC again
+(#1081); until the both-Carrier qualification is accepted (#1082), no installed
+role is qualified on QUIC. Recognized QUIC profiles are distinct signed
+inputs executed by the Carrier their Node Record declares, with no enabling
+switch or TCP fallback. Retained dual-Carrier receipts describe their original
+artifacts and do not qualify this release.
 
 [ADR-0120](../adr/0120-authorize-operator-prepared-qualification-release.md)
 selects this isolated operation. It does not qualify installation or independent
@@ -536,7 +536,8 @@ signed Record. The closed `ardents-node-certificate-plan-v1` object has exactly
 `schema`, `reference_time` and `record`. The latter is the complete matching
 `ardents-initial-node-record-plan-v1` public declaration, including its separately
 bound public Node key. Canonical preparation and ordinary signed ARNR-v2
-generation-one verification must agree exactly; only TCP/TLS is admitted.
+generation-one verification must agree exactly; both selected Carriers are
+admitted and the Record keeps the Carrier it declares.
 CSR, arbitrary subject/extensions, CA requests and mixed purposes refuse.
 
 The protected native input, finite reference and output rules of the initial

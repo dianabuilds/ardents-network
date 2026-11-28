@@ -5,6 +5,8 @@ package receive_test
 import (
 	"context"
 	"crypto/tls"
+	"errors"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,19 +20,28 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
+	rolequic "github.com/dianabuilds/ardents-network/internal/domain/route/transport/quic"
+	roletls "github.com/dianabuilds/ardents-network/internal/domain/route/transport/tls"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
 )
 
-func openRouteReceivingFixture(t *testing.T, domain byte, introduction, publication bool, configure ...func(*networkfixture.ClosedSpec, map[[32]byte]func(), map[[32]byte]tls.Certificate)) (*networkinputs.SignedAdmission, funding.AdmissionAuthority, *atomic.Bool, map[[32]byte]func(), map[[32]byte]tls.Certificate) {
+// receivingFixtureCarriers are the selected Carriers; every receiving scenario
+// that iterates them runs once on each.
+var receivingFixtureCarriers = []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC}
+
+// openRouteReceivingFixture signs the receiving topology on one Carrier and
+// reserves each endpoint on that Carrier's protocol.
+func openRouteReceivingFixture(t *testing.T, profile transport.CarrierProfile, domain byte, introduction, publication bool, configure ...func(*networkfixture.ClosedSpec, map[[32]byte]func(), map[[32]byte]tls.Certificate)) (*networkinputs.SignedAdmission, funding.AdmissionAuthority, *atomic.Bool, map[[32]byte]func(), map[[32]byte]tls.Certificate) {
 	t.Helper()
 	reservations := make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
 	fixture, authority, clockUnavailable := openReceivingFixtureState(t, func(spec *networkfixture.ClosedSpec) {
-		processfixture.AddRouteFixtureNodes(t, spec, reservations, certificates, "127.0.0.1", string(transport.ClosedCarrierTCP), true, domain, introduction, false)
+		carrier, tcp := string(profile), profile == transport.ClosedCarrierTCP
+		processfixture.AddRouteFixtureNodes(t, spec, reservations, certificates, "127.0.0.1", carrier, tcp, domain, introduction, false)
 		if publication {
-			processfixture.AddPublicationFixtureNodes(t, spec, reservations, certificates, "127.0.0.1", string(transport.ClosedCarrierTCP), true, false)
+			processfixture.AddPublicationFixtureNodes(t, spec, reservations, certificates, "127.0.0.1", carrier, tcp, false)
 		}
 		for _, extend := range configure {
 			extend(spec, reservations, certificates)
@@ -151,4 +162,26 @@ func reserveReceivingFixtureWork(ctx context.Context, budget *hosting.Budget, de
 		return nil, err
 	}
 	return hold.ReleaseJoined, nil
+}
+
+// openFixtureNodeCarrier and openFixtureRoleEndpoint select the authenticated
+// profile's actual adapter, without fallback, exactly as production dispatch does.
+func openFixtureNodeCarrier(ctx context.Context, request transport.ClosedNodeCarrierRequest) (transport.Carrier, error) {
+	switch request.CarrierProfile {
+	case transport.ClosedCarrierTCP:
+		return roletls.OpenNode(ctx, request)
+	case transport.ClosedCarrierQUIC:
+		return rolequic.OpenNode(ctx, request)
+	}
+	return nil, errors.New("closed Node Carrier profile is unsupported")
+}
+
+func openFixtureRoleEndpoint(ctx context.Context, request transport.ClosedRoleCarrierRequest) (net.Conn, error) {
+	switch request.CarrierProfile {
+	case transport.ClosedCarrierTCP:
+		return roletls.OpenEndpoint(ctx, request)
+	case transport.ClosedCarrierQUIC:
+		return rolequic.OpenEndpoint(ctx, request)
+	}
+	return nil, errors.New("closed role carrier profile is unsupported")
 }

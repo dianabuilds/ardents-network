@@ -67,9 +67,10 @@ checks that no plan file is created.
 
 The Node process suite selects the live Route Bootstrap, HELLO, Registration,
 Descriptor and JOIN scenarios on Linux. They provision real Admission and
-Hosting state and exercise the native receiving command. The signed deferred
-QUIC refusal also uses the Linux receiving command to reach the Carrier
-decision. The portable input tests exercise refusals before native startup.
+Hosting state and exercise the native receiving command, each selected Carrier
+in turn. The QUIC receiver control also uses the Linux receiving command to
+prove the UDP-only listener. The portable input tests exercise refusals before
+native startup.
 
 The macOS CI process profile also runs compiled Network and Admission
 scenarios, including signed State, issuance, durable spending and reopening,
@@ -167,7 +168,7 @@ platform unit with its mandatory `platform check` ExecStartPre gate,
 `ardents-next forwarding repair-retained`. Retained native evidence is
 `TestNativeForwardingPlatformInstalledLifecycle` in `tests/e2e/nodeinstalled` under the
 `forwarding_platform_native` build tag (the installed gate),
-`TestNativeNodeForwardingTCP` and `TestNativeForwardingRetainedLifecycle` in
+`TestNativeNodeForwardingBothCarriers` and `TestNativeForwardingRetainedLifecycle` in
 `forwarding-process-linux` (`node_process_native`). Forwarding Release signing
 is preserved and cut over to the static `ardents-next` program and `infrastructure.PlatformUnitTemplate`;
 the retained signing controls below remain required. The shared candidate
@@ -184,7 +185,7 @@ removal, retained `--retained-config` relaunch, and SIGKILL crash refusal (the
 next retained opening refuses before listening). Its lifecycle legs are
 single-unit: one JOIN pair member owns its own participation root and sole
 node-duty fence; genuine paired JOIN byte transfer remains
-`TestNativeJoinDuplexAndReopenTCP` in `join-process-linux`.
+`TestNativeJoinDuplexAndReopenBothCarriers` in `join-process-linux`.
 `TestNativeJoinPlatformInstalledLifecycle` in `tests/e2e/nodeinstalled` under the `join_platform_native`
 build tag is the installed gate against the real platform systemd manager: the
 mandatory `platform check` ExecStartPre of `ardents-join.service`,
@@ -554,8 +555,8 @@ The certificate purpose also runs the original input/refusal/partial-write and
 killed-then-Wait-joined process-cut controls. Shared native writer/custody rules
 are unchanged; their complete existing profile remains required.
 
-`node-process-linux` includes `TestNativeNodeProvisionedCertificateTCP`, and
-`node-join-linux` includes `TestNativeJoinProvisionedCertificateTCP`. Genuine
+`node-process-linux` includes `TestNativeNodeProvisionedCertificateBothCarriers`, and
+`node-join-linux` includes `TestNativeJoinProvisionedCertificateBothCarriers`. Genuine
 key/preparation/Record/certificate commands supply the exact original runtime
 paths. The independent State fixture's canonical Record must match the actual
 producer bytes. Signed State/profile and Admission/cohort authorities remain
@@ -565,15 +566,11 @@ durable spend/resources and physical stop/join checks. Runtime credential and
 transport mechanisms are unchanged. This proves no installed infrastructure,
 operational ceremony, power-loss or anonymity qualification.
 
-The deferred-QUIC refusal fixture still qualifies at most eight actual joint
-TCP/UDP loopback candidates before any carrier assertion. After the first
-allocator choice, it spreads probes across the unprivileged port range: Windows
-TCP allocations can cluster inside a distinct UDP exclusion range. Each failed
-candidate's original TCP listener closes before another is selected; success
-requires both real sentinels. The occupied-UDP control requires that cleanup and
-an independently qualified replacement. Exhaustion remains invalid environment,
-never a skip or retry of a carrier operation. No host exclusion or foreign
-workload is changed, and no QUIC traffic or fallback is authorized.
+The QUIC receiver control holds one jointly bindable loopback endpoint with a
+real TCP listener and a real UDP socket before the receiver starts, so the
+Carrier selection can take neither protocol's port for the other. Exhaustion
+of the loopback pair remains an invalid environment, never a skip or retry of
+a Carrier assertion. No host exclusion or foreign workload is changed.
 
 Source trust preparation uses the existing `network-signing-linux` native
 custody profile, whose exact command selector also includes
@@ -755,17 +752,16 @@ remain required; this mechanism fixture supplies no successful domain authority.
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC
 to the Carrier set of the nearest closed release on 2026-11-28, superseding
 [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the Carrier set.
-The return is delivered in stages. Until the Carrier selection admits QUIC
-(#1081) and the both-Carrier qualification is accepted (#1082), current positive
-Carrier/native/Service profiles must execute TCP/TLS with all applicable causal
-refusal, lifetime, resource, persistence and cleanup cases, deferred QUIC requires
-explicit pre-effect refusal and no TCP fallback, and obsolete positive QUIC
-dispatch stays out of checked profile inventories rather than being skipped or
-ignored. Update discovery and runner assertions together with their owning tests.
-Historical both-Carrier receipts describe their original candidate; current
-implementation descriptions below cover the selected TCP/TLS release until then. Mandatory quick/full gates remain enabled. A changed source, profile
-or canonical artifact requires new affected evidence; exclusion is not QUIC
-security qualification or permission to change other protection parameters.
+The return is delivered in stages. The Carrier selection admits QUIC again
+(#1081): the Route scenarios of the checked profiles run once on each selected
+Carrier, with all applicable causal refusal, lifetime, resource, persistence and
+cleanup cases, and no attempt selects the other Carrier in place of the signed
+one. Until the both-Carrier qualification is accepted (#1082), no installed
+role is qualified on QUIC and installed scenarios keep their TCP/TLS legs.
+Historical both-Carrier receipts describe their original candidate. Mandatory
+quick/full gates remain enabled. A changed source, profile or canonical artifact
+requires new affected evidence; selection is not QUIC security qualification or
+permission to change other protection parameters.
 
 The predecessor Node file writer and its pipe and socket tests have been
 retired. Lifecycle fixtures still observe events through their supplied
@@ -773,17 +769,18 @@ callbacks. The qualification reader and diagnostic timeline tests exercise
 the retained `ardents-node-event-v1` journal input, including bounded Node
 evidence and refusal of malformed records.
 
-Deferred-QUIC refusal controls exercise the retained factories and genuine new
-signed State, selection, Receiver and Stock. They require the unsupported
-outcome before socket acquisition or token presentation, preserve the signed
-historical profile and independently observe no UDP output or TCP fallback.
-The removed QUIC adapter's earlier deadline and role-observation receipts remain
-historical evidence of their original source.
-The retained factory probe acquires its TCP and UDP sentinels on one jointly
-bindable loopback endpoint before invoking a carrier. Bounded local candidate
-selection handles separate protocol reservations; exhaustion and failed handle
-closure remain environment failures. An occupied-UDP control verifies candidate
-rejection and TCP release. Carrier assertions and operations are never retried.
+The receiving Carrier admission accepts exactly the two selected profiles and
+refuses every other signed profile before socket acquisition or token
+presentation. `TestRouteReceivesSignedQUICWithoutTCPFallback` starts an actual
+receiving process for a signed QUIC duty: it reports listening while its UDP
+endpoint is bound, the TCP port of the same endpoint stays free, and stopping it
+releases the endpoint and every reservation. The removed QUIC adapter's earlier
+deadline and role-observation receipts remain historical evidence of their
+original source.
+`TestRouteReceivesSignedQUICWithoutTCPFallback` acquires its TCP and UDP
+sentinels on one jointly bindable loopback endpoint before the receiving
+process starts; an occupied-UDP control verifies that the receiver leaves the
+other protocol's port free. Carrier assertions and operations are never retried.
 
 The signed-Network command fixture keeps its shared state in both checked
 profiles. Only `document_worker_installed` adds receiving-root reopen controls and
@@ -869,7 +866,7 @@ and join the original observation; a late result cannot return a token or deposi
 verified stock. Fixture authority facts here do not establish signed Network or
 successful Route admission.
 
-`TestFundedSourceBootstrapAndAdmittedIssuanceTCP` exercises the production
+`TestFundedSourceBootstrapAndAdmittedIssuanceBothCarriers` exercises the production
 cold Source funding composition against actual signed Network, approved holder,
 blind issuer, receiving Admission and Hosting/Route owners. Exactly two finite
 bootstrap batches precede fresh admitted Source channels and an ordinary issuer
@@ -1783,8 +1780,8 @@ the separate permission-only holder/compiled issuer scenario above.
   Publication, Connection, Reachability, Enrollment, Release, Installation and Route
   plus Execution local rules, installed preparation and physical mechanisms
   owners, with Linux race execution. The Node E2E step runs the compiled
-  Prefix, receiving and JOIN scenarios over TCP/TLS and checks deferred
-  QUIC refusal before startup effects.
+  Prefix, receiving and JOIN scenarios over both selected Carriers and checks
+  the UDP-only QUIC listener before startup effects.
   Packages execute sequentially because genuine Hosting measurements count
   whole interfaces: concurrent packages would spend one another's loopback
   headroom between Observe and Reserve. All package tests, internal concurrency
@@ -2089,6 +2086,17 @@ For a fixing candidate, retain and review all of the following:
   a control distinguishing original and corrected behavior. Cover cumulative
   per-address allowance before output and validation transitions. A separate
   behavioral model, copied implementation or first-party counter is no substitute.
+- The session test of the retained correction,
+  `TestReturnPathBudget` in `internal/domain/route/transport/quic`, runs in the
+  required profile: the production shared listener and client configuration
+  behind a user-space NAT that rebinds the client. Withheld replies model a
+  spoofed victim. The oracle counts UDP payload bytes on the wire against the
+  RFC 9000 bound, and the client's own trace supplies the one frame-level fact,
+  when it answered path validation. A 32-byte packet yields at most 96 bytes,
+  a 404-byte packet permits the 1200-byte expanded probe, an idle keep-alive
+  PING yields at most 75 bytes, and no datagram reaches 1200 bytes before the
+  PATH_RESPONSE. The experiment of R-172 keeps the discriminating control
+  against the unpatched official releases, which answer with 1200 bytes.
 - A complete caller table with source/build identity, server/client role,
   TLS/ALPN, configuration, socket/backend and supported platform. Group only
   callers whose relevant behavior is demonstrably equivalent. Prove the common
@@ -2406,7 +2414,7 @@ DynamicUser, NoNewPrivileges and PrivateTmp; exact own-unit stop and driver join
 provide ordinary cleanup. Manager expiry bounds them even if the driver exits.
 They remain outside the measured Node leaf; selected Node limits are unchanged.
 
-`TestNativeDescriptorPartialStartupRefusalsTCP` runs the canonical
+`TestNativeDescriptorPartialStartupRefusalsBothCarriers` runs the canonical
 command against wrong profile, unknown field, nested roots, wrong role or TLS
 key, missing Hosting and foreign Store/Receiving inputs. Every refused process
 joins before separate fresh startup with corrected declarations. Unaccepted
@@ -2414,14 +2422,14 @@ foreign input bytes remain unchanged, no Receiving spend history is created,
 and any acquired participation producer has been released. Only the fixture's
 unaccepted foreign files are removed; accepted durable records are never reset.
 
-`TestNativeDescriptorUndercoverageBeforeSpendTCP` supplies genuine
+`TestNativeDescriptorUndercoverageBeforeSpendBothCarriers` supplies genuine
 Stock/Prefix/Forwarding transport to the canonical Descriptor command with work
 one byte below the required Control coverage. Refusal must leave Receiving
 history and Store records unchanged. After original command join a separate
 invocation with full coverage uses the same durable roots and performs real
 publication and exact lookup. No token refund or accepting weaker path is added.
 
-`TestNativeDescriptorOperationBoundariesTCP` schedules only returns of
+`TestNativeDescriptorOperationBoundariesBothCarriers` schedules only returns of
 genuine State observations on the actual request stack. It observes full native
 Hosting reservation before spend, irreversible Receiving journal growth before
 Store mutation, and the post-write Store observer after real record/directory
@@ -2456,7 +2464,7 @@ and refuse revision rollback. The measured filesystem remains mounted; this
 establishes process-crash recovery, not power-loss or hardware durability. A
 missing selected tracing prerequisite is a failed environment, never a skip.
 
-`TestNativeDescriptorUnavailableCompletionRetainsOriginalProducerTCP`
+`TestNativeDescriptorUnavailableCompletionRetainsOriginalProducerBothCarriers`
 occupies the real participation journal during canonical command cancellation.
 The bounded unavailable report cannot release the command-owned State or exit
 ahead of original cleanup. Failed producer cleanup remains failed after actual
@@ -2487,7 +2495,7 @@ does not change any case deadline, retry, native setting or protection threshold
 new Forwarding development lane. A root driver stays outside every measured
 Node cgroup. Each canonical Node process uses its original sole-process leaf,
 the fixed process limits in the Node/resource owner and genuine signed-State,
-token, participation and Hosting owners. TCP/TLS and deferred-QUIC refusal are required.
+token, participation and Hosting owners. Both selected Carriers are required.
 The driver independently pins the ordinary command and the `node_process_native`
 Node owner, Node e2e and resource test binaries by SHA-256, rejects missing inputs and zero-test
 discovery, and retains physical manager/process completion. Test binaries may be
@@ -2509,16 +2517,13 @@ installed operation, independent controller, capacity or privacy qualification.
 The Node owner binary runs the original authority controls of all five roles
 and the workload drivers for Descriptor, Introduction, Issuer and JOIN.
 Each driver launches its original Node process from the pinned owner binary.
-`TestNativeNodeOriginalAuthorityAndJoinTCP` also supplies a direct Forwarding control
-for the deferred Carrier. An actual signed historical QUIC member is retained
-by genuine State, then passed to `node.ListenForwarding` under the actual native
-process Guard. Refusal must contain the exact Carrier cause and only its fixed
-Node startup context; other causes or physical cleanup wrappers fail the test.
-The producer root must remain absent, receiving history empty and provider
-accounting byte-for-byte unchanged. A held TCP tripwire excludes reinterpretation,
-and the UDP endpoint must remain independently available after the rejected
-acquisition. This tests the real Node seam in addition to Route's earlier refusal
-controls; it supplies no installed startup or bootstrap acceptance.
+`TestNativeNodeOriginalAuthorityAndJoinBothCarriers` runs the original native
+composition on each selected Carrier. A signed QUIC member reaches
+`node.ListenForwarding` under the actual native process Guard and serves its
+duty like the TCP member; nothing rebinds its signed profile. The producer
+root and receiving history behave identically on both Carriers. This tests
+the real Node seam on both Carriers; it supplies no installed startup or
+bootstrap acceptance.
 If the existing Ubuntu24.04 native host lacks Make, its explicit bootstrap is
 `make tools-install NODE_NATIVE_HOST_TOOLS_ONLY=1` from the existing Windows
 checkout or the exact root Ubuntu host. The dependency owner pins the one

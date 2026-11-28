@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,19 +24,15 @@ import (
 
 // Actual command refusals at distinct startup acquisitions. Prepared durable
 // bytes remain unchanged and acquired roots/producer return only after join.
-func TestNativeIssuerPartialStartupRefusalsTCP(t *testing.T) {
+func TestNativeIssuerPartialStartupRefusalsBothCarriers(t *testing.T) {
 	binary := processfixture.PinnedCommand(t)
-	for _, carrier := range []string{epoch.CarrierClosedTCP} {
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			for _, fault := range []string{"profile", "role", "tls-key", "missing-results"} {
 				t.Run(fault, func(t *testing.T) {
 					spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
-					listener, err := net.Listen("tcp", "127.0.0.1:0")
-					if err != nil {
-						t.Fatal(err)
-					}
-					t.Cleanup(func() { _ = listener.Close() })
-					spec.Nodes[0].Endpoint = listener.Addr().String()
+					endpoint, release := processfixture.ReserveCarrierAddress(t, "127.0.0.1", carrier)
+					spec.Nodes[0].Endpoint, spec.Nodes[0].Carrier = endpoint, carrier
 					bundle, err := networkfixture.BuildClosed(spec)
 					if err != nil {
 						t.Fatal(err)
@@ -71,9 +66,7 @@ func TestNativeIssuerPartialStartupRefusalsTCP(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err := listener.Close(); err != nil {
-						t.Fatal(err)
-					}
+					release()
 					path := writeNodePlan(t, plan)
 					p := processfixture.LaunchFreshRole(t, "issuer", binary, path, 0)
 					var event map[string]string

@@ -1,8 +1,10 @@
 package architecture
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,6 +80,25 @@ func extractOwnedCandidate(t *testing.T, root string, owners ...string) string {
 			}
 		}
 	})
+	// The dependency source of ADR-0136 is not owned project code, and the shared
+	// walker skips it, but the root module's replace directive makes it part of
+	// every build candidate. It is carried whole; its integrity test owns the content.
+	dependency := filepath.Join(root, "third_party")
+	if err := filepath.WalkDir(dependency, func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		copyCandidateFile(t, root, candidate, relativePath(t, root, path))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return candidate
 }
 

@@ -11,12 +11,12 @@ import (
 )
 
 func TestPhysicalCloseInterruptsAndJoinsReader(t *testing.T) {
-	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(profile), func(t *testing.T) {
 			now := time.Now()
 			serverCert, serverKey := transportCertificate(t, now.Add(-time.Hour), now.Add(time.Hour))
 			clientCert, clientKey := transportCertificate(t, now.Add(-time.Hour), now.Add(time.Hour))
-			endpoint := transportEndpoint(t)
+			endpoint := transportEndpointFor(t, profile)
 			listener, err := listenTestSharedCarrier(profile, endpoint, serverCert, func(key [32]byte) bool { return key == clientKey }, 1)
 			if err != nil {
 				t.Fatal(err)

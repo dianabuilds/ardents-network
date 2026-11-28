@@ -119,7 +119,7 @@
         "Linux cgroup-v2 actual systemd manager and root driver outside sole original Node leaf",
         "exact JOIN CPU/memory/PID/FD/Go envelope and genuine proc/cgroup/PSI observations",
         "independently SHA-256-pinned canonical command and node_process_native command/resource race binaries from checked source",
-        "private durable roots, exact workload discovery and real loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "private durable roots, exact workload discovery and real loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected original JOIN native environment or artifacts unavailable; no passing skips",
       "timeout": "3m"
@@ -133,7 +133,7 @@
         "Linux cgroup-v2 actual systemd manager and root driver outside sole original Node leaf",
         "exact Introduction CPU/memory/PID/FD/Go envelope and original proc/cgroup/PSI observations",
         "independently SHA-256-pinned canonical command plus node_process_native command/resource race binaries from checked source",
-        "private durable roots and real loopback TCP; deferred-QUIC refusal controls also observe UDP; complete exact workload discovery"
+        "private durable roots and real loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios; complete exact workload discovery"
       ],
       "invalid_environment": "selected original Introduction native environment or artifacts unavailable; no passing skips",
       "timeout": "3m"
@@ -147,7 +147,7 @@
         "Linux cgroup v2 and actual systemd manager; root driver outside each sole original Node leaf",
         "selected Descriptor CPU/memory/PID/FD/Go limits and actual proc/cgroup/PSI observations",
         "independently SHA-256-pinned canonical command and node_process_native command/resource race binaries built from checked source",
-        "private durable roots and real loopback TCP; deferred-QUIC refusal controls also observe UDP; exact complete command/resource discovery",
+        "private durable roots and real loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios; exact complete command/resource discovery",
         "preinstalled taskset; bounded transient helper support for RuntimeMax, CPUQuota, MemoryMax, TasksMax, NOFILE, DynamicUser, NoNewPrivileges and PrivateTmp"
       ],
       "invalid_environment": "selected Descriptor native environment or artifact unavailable; no passing skips",
@@ -162,7 +162,7 @@
         "Linux cgroup v2 and actual systemd manager; root driver outside sole original Node leaf",
         "approved Issuer CPU/memory/PID/FD/Go limits and real proc/cgroup/PSI observations",
         "independently SHA-256-pinned canonical command and node_process_native command/resource race binaries built from checked source",
-        "private durable roots and real loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "private durable roots and real loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected Issuer native environment or artifact unavailable; no passing skips",
       "timeout": "3m"
@@ -176,7 +176,7 @@
         "Linux cgroup v2 and actual systemd manager with root driver outside the measured Node services",
         "separate original sole-process leaf with approved CPU/memory/PID/FD/Go limits",
         "independently SHA-256-pinned canonical Node command, node_process_native command, Node owner, Node e2e and resource test binaries from checked source; race-capable Go1.27.4 build",
-        "private local durable roots, proc/cgroup/PSI counters and loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "private local durable roots, proc/cgroup/PSI counters and loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected Forwarding native environment or artifact unavailable; no passing skips",
       "timeout": "3m"
@@ -246,7 +246,7 @@
         "genuine fixed root-installed Text artifact and activation units",
         "original non-root Endpoint MainPID running independently pinned document_worker_installed internal/domain/endpoint test binary at execution-command.test",
         "independently pinned root-owned qualification unit and root driver",
-        "private writable temporary roots and loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "private writable temporary roots and loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected installed Connection nonce environment unavailable; no passing skips"
     },
@@ -260,7 +260,7 @@
         "genuine fixed root-installed Text artifact and activation units",
         "original non-root Endpoint MainPID running independently pinned document_worker_installed internal/domain/endpoint test binary at execution-command.test",
         "independently pinned root-owned qualification unit and root driver",
-        "private writable temporary roots and loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "private writable temporary roots and loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected installed Connection withdrawal environment unavailable; no passing skips"
     },
@@ -274,7 +274,7 @@
         "genuine fixed root-installed Text artifact and activation units",
         "original non-root Endpoint MainPID running independently pinned document_worker_installed internal/domain/endpoint test binary at execution-command.test",
         "independently pinned root-owned qualification unit and root driver",
-        "private writable temporary roots and loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "private writable temporary roots and loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected installed Connection refresh environment unavailable; no passing skips"
     },
@@ -303,7 +303,7 @@
         "genuine fixed root-installed Text artifact and activation units",
         "original non-root Endpoint MainPID running independently pinned document_worker_installed internal/domain/endpoint binary at execution-command.test",
         "pinned root-owned qualification unit selecting TestInstalledConnectionDurableReopenTCP",
-        "root driver, private local roots and loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "root driver, private local roots and loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected original qualified reopen environment unavailable; no passing skips"
     },
@@ -317,7 +317,7 @@
         "genuine fixed root-installed Text artifact and activation units",
         "original non-root Endpoint MainPID with independently pinned execution-command.test and its existing fixed-worker StopUnit permission",
         "pinned root-owned qualification unit selecting TestInstalledConnectionAuthorityTCP with timeout20m and RuntimeMaxSec1260s",
-        "root driver and real loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "root driver and real loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected original qualified authority environment unavailable; no passing skips"
     },
@@ -331,7 +331,7 @@
         "genuine fixed root-installed Text artifact and activation units",
         "original non-root Endpoint MainPID with independently pinned execution-command.test",
         "pinned root-owned qualification unit selecting TestInstalledConnectionControlDeliveryTCP with timeout20m and RuntimeMaxSec1260s",
-        "root driver and real loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "root driver and real loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected original qualified control environment unavailable; no passing skips"
     },
@@ -345,7 +345,7 @@
         "genuine fixed root-installed Text artifact and activation units",
         "original non-root Endpoint MainPID with independently pinned execution-command.test",
         "pinned root-owned qualification unit selecting TestInstalledConnectionControlReceivedTCP with timeout20m and RuntimeMaxSec1260s",
-        "root driver and real loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "root driver and real loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected original qualified control environment unavailable; no passing skips"
     },
@@ -359,7 +359,7 @@
         "genuine fixed root-installed Text artifact and activation units",
         "original non-root Endpoint MainPID running independently pinned document_worker_installed internal/domain/endpoint binary at execution-command.test",
         "pinned root-owned qualification unit selecting TestInstalledConnectionControlWritesTCP with test timeout20m and RuntimeMaxSec1260s; driver bound12600 polls",
-        "root driver, private local roots and loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "root driver, private local roots and loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected original qualified control environment unavailable; no passing skips"
     },
@@ -373,7 +373,7 @@
         "genuine fixed root-installed Text artifact and activation units",
         "original non-root Endpoint MainPID running independently pinned document_worker_installed internal/domain/endpoint test binary at execution-command.test",
         "independently pinned root-owned qualification unit and root driver",
-        "private writable temporary roots and loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "private writable temporary roots and loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected installed Connection Stream environment unavailable; no passing skips"
     },
@@ -388,7 +388,7 @@
         "original non-root Endpoint MainPID running independently pinned document_worker_installed internal/domain/endpoint binary at execution-command.test",
         "root driver and pinned temporary unit selecting only TestInstalledPublicationElapsedTCP with test timeout15m, RuntimeMaxSec920s and TimeoutStopSec30s",
         "sixteen minutes remaining in the original token hour before admission",
-        "private temporary durable roots, loopback TCP; deferred-QUIC refusal controls also observe UDP and independent original process/cgroup join observers"
+        "private temporary durable roots, loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios and independent original process/cgroup join observers"
       ],
       "invalid_environment": "elapsed Publication prerequisites unavailable; no clock override, deadline reset or passing skip",
       "timeout": "15m"
@@ -459,7 +459,7 @@
         "genuine fixed root-installed Text artifact and activation units",
         "original non-root Endpoint MainPID running independently pinned document_worker_installed internal/domain/endpoint test binary at execution-command.test",
         "independently pinned root-owned qualification unit and root driver",
-        "private writable temporary roots and loopback TCP; deferred-QUIC refusal controls also observe UDP"
+        "private writable temporary roots and loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected installed Execution Route environment unavailable; no passing skips"
     },
@@ -497,7 +497,7 @@
       "make_target": "route-check",
       "surface": "new Network, Admission, Hosting, Publication, Connection, Reachability, Enrollment, Release, Installation, Execution and Route regression; Connection initial binding and isolated v3 mechanisms do not supply an authenticated stream; genuine signed-state prefix, Introduction registration and paired JOIN on TCP/TLS; compiled consumers, retained selection/reopen, bounded framing, pool, scheduling, revocation and joined physical cleanup",
       "prerequisites": [
-        "Linux with proc/sys counters and loopback TCP; deferred-QUIC refusal controls also observe UDP",
+        "Linux with proc/sys counters and loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios",
         "Go 1.27.4 with a race-capable C compiler",
         "writable private temporary filesystem with flock, atomic rename and directory fsync"
       ],

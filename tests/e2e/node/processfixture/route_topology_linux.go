@@ -9,7 +9,9 @@ import (
 	"errors"
 	"net"
 	"testing"
+	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 )
 
@@ -101,6 +103,35 @@ func AddRouteFixtureNodes(t testing.TB, spec *networkfixture.ClosedSpec, reserva
 		node.Endpoint, node.Carrier = address, carrier
 		certificates[node.NodeID] = RoleCertificate(t, node.PrivateKey)
 	}
+}
+
+// RequireCarrierReachable fails the test when nothing accepts on the endpoint
+// of the Carrier's protocol. TCP/TLS is probed with a connection that is closed
+// again. QUIC has no accept step to probe without a client, so its check is that
+// the UDP port is still bound by the receiving process.
+func RequireCarrierReachable(t testing.TB, carrier, endpoint string, message any, details ...any) {
+	t.Helper()
+	if carrier != epoch.CarrierClosedTCP {
+		if socket, err := net.ListenPacket("udp", endpoint); err == nil {
+			_ = socket.Close()
+			t.Fatal(append([]any{message}, append(details, "UDP port is no longer bound", endpoint)...)...)
+		}
+		return
+	}
+	probe, err := net.DialTimeout("tcp", endpoint, time.Second)
+	if err != nil {
+		t.Fatal(append([]any{message}, append(details, err)...)...)
+	}
+	if err := probe.Close(); err != nil {
+		t.Fatal("close reachability probe", err)
+	}
+}
+
+// ReserveCarrierAddress reserves one address for the Carrier's protocol until
+// the caller releases it or the test ends. A second release is harmless.
+func ReserveCarrierAddress(t testing.TB, bindHost, carrier string) (string, func()) {
+	t.Helper()
+	return reserveTopologyAddress(t, bindHost, carrier == epoch.CarrierClosedTCP)
 }
 
 func reserveTopologyAddress(t testing.TB, bindHost string, tcp bool) (string, func()) {

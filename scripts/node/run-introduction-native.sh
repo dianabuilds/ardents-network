@@ -35,12 +35,12 @@ TestOriginalNativeIntroductionManagedMemoryPressureRetires
 TestOriginalNativeIntroductionProcessProfile'
 discovered_resources=$("$ARDENTS_NODE_RESOURCE_TEST" -test.list='^TestOriginalNativeIntroduction' | grep '^TestOriginalNativeIntroduction' | sort)
 test "$discovered_resources" = "$expected_resources" || { echo 'Introduction resource discovery differs' >&2; exit 2; }
-expected_owner='TestNativeIntroductionOperationBoundariesTCP
-TestNativeIntroductionOriginalAuthorityAndJoinTCP
-TestNativeIntroductionOriginalCommandFailureTCP
-TestNativeIntroductionOriginalHistoryLossTCP
-TestNativeIntroductionRegisterSubmitWithdrawTCP
-TestNativeIntroductionUndercoverageBeforeSpendTCP'
+expected_owner='TestNativeIntroductionOperationBoundariesBothCarriers
+TestNativeIntroductionOriginalAuthorityAndJoinBothCarriers
+TestNativeIntroductionOriginalCommandFailureBothCarriers
+TestNativeIntroductionOriginalHistoryLossBothCarriers
+TestNativeIntroductionRegisterSubmitWithdrawBothCarriers
+TestNativeIntroductionUndercoverageBeforeSpendBothCarriers'
 discovered_owner=$("$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeIntroduction' | grep '^TestNativeIntroduction' | sort)
 test "$discovered_owner" = "$expected_owner" || { echo 'Introduction owner discovery differs' >&2; exit 2; }
 
@@ -52,10 +52,10 @@ systemd-run --quiet --wait --pipe --collect --unit="$unit" \
     --setenv=GOMAXPROCS=1 --setenv=GOMEMLIMIT=512MiB \
     -- "$ARDENTS_NODE_RESOURCE_TEST" -test.v=true -test.run='^TestOriginalNativeIntroduction' -test.timeout=90s
 "$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeIntroduction(RegisterSubmitWithdrawTCP|UndercoverageBeforeSpendTCP|OriginalHistoryLossTCP|OriginalCommandFailureTCP)$' -test.timeout=3m
-"$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeIntroductionOriginalAuthorityAndJoinTCP$' | grep -Fx TestNativeIntroductionOriginalAuthorityAndJoinTCP >/dev/null
-"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeIntroductionOriginalAuthorityAndJoinTCP$' -test.timeout=3m
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeIntroductionUnavailableCompletionRetainsOriginalProducerTCP$' | grep -Fx TestNativeIntroductionUnavailableCompletionRetainsOriginalProducerTCP >/dev/null
-"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeIntroductionUnavailableCompletionRetainsOriginalProducerTCP$' -test.timeout=3m
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeIntroductionPartialStartupRefusalsTCP$' | grep -Fx TestNativeIntroductionPartialStartupRefusalsTCP >/dev/null
-"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeIntroductionPartialStartupRefusalsTCP$' -test.timeout=3m
-"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeIntroductionOperationBoundariesTCP$' -test.timeout=3m
+"$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeIntroductionOriginalAuthorityAndJoinBothCarriers$' | grep -Fx TestNativeIntroductionOriginalAuthorityAndJoinBothCarriers >/dev/null
+"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeIntroductionOriginalAuthorityAndJoinBothCarriers$' -test.timeout=3m
+"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeIntroductionUnavailableCompletionRetainsOriginalProducerBothCarriers$' | grep -Fx TestNativeIntroductionUnavailableCompletionRetainsOriginalProducerBothCarriers >/dev/null
+"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeIntroductionUnavailableCompletionRetainsOriginalProducerBothCarriers$' -test.timeout=3m
+"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeIntroductionPartialStartupRefusalsBothCarriers$' | grep -Fx TestNativeIntroductionPartialStartupRefusalsBothCarriers >/dev/null
+"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeIntroductionPartialStartupRefusalsBothCarriers$' -test.timeout=3m
+"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeIntroductionOperationBoundariesBothCarriers$' -test.timeout=3m

@@ -25,8 +25,8 @@ import (
 // These are genuine Route/Stock exchanges, not qualified Service operations.
 // Signed permission and receiving owners are fixtures; no worker/Startup is
 // supplied by the cleanup observer.
-func TestRegistrationStockRetainsIssuerControlForNextForwardTCP(t *testing.T) {
-	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+func TestRegistrationStockRetainsIssuerControlForNextForwardBothCarriers(t *testing.T) {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			x := newRouteIssuerFixture(t, carrier, nil, nil, nil, nil, true)
 			f := x.network
@@ -129,7 +129,7 @@ func TestRegistrationStockRetainsIssuerControlForNextForwardTCP(t *testing.T) {
 }
 
 func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T) {
-	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			x := newRouteIssuerFixture(t, carrier, nil, nil, nil, nil, true)
 			f := x.network
@@ -201,8 +201,8 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 	}
 }
 
-func TestFundedSourceBootstrapAndAdmittedIssuanceTCP(t *testing.T) {
-	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+func TestFundedSourceBootstrapAndAdmittedIssuanceBothCarriers(t *testing.T) {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			x := newRouteIssuerFixture(t, carrier, nil, nil, nil, nil, true)
 			f := x.network

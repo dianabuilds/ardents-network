@@ -5,11 +5,12 @@
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC
 to the Carrier set of the nearest closed release on 2026-11-28, superseding
 [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the Carrier set.
-The return is delivered in stages. Until the Carrier selection admits QUIC
-(#1081) and the both-Carrier qualification is accepted (#1082), known QUIC
-identities retain canonical meaning but grant no eligible selection, local duty
-or transport execution; refuse before effects without fallback or signed-State
-rewriting. Historical both-Carrier receipts remain source-specific evidence. All
+The return is delivered in stages. The Carrier selection admits QUIC again
+(#1081); until the both-Carrier qualification is accepted (#1082), no installed
+role is qualified on QUIC. Known QUIC identities retain canonical meaning
+and grant exactly the selection, local duty and transport execution their signed
+profile declares; nothing rewrites signed State or selects a fallback.
+Historical both-Carrier receipts remain source-specific evidence. All
 role/authority, capacity, deadline, durable floor, process and joined-cleanup
 requirements remain binding on every Carrier.
 The `route receive` composition checks the authenticated member's Carrier with
@@ -653,6 +654,10 @@ Canonical Control exposes the same closed Node certificate profile through
 backend. Its separate `prepare-node-key` creates only a protected local Node key;
 `prepare-node-record` constructs the public declaration and unsigned message
 from explicit flags, and `sign-node-record` consumes their exact reviewed bytes.
+The optional `--carrier` flag selects `ardents-carrier-quic-v2`; its absence
+keeps `ardents-carrier-tcp-tls-v2` and the exact bytes of every earlier plan.
+The initial Node Record and Epoch plans of `ardents-next network` accept signed
+Records of both selected Carriers; a retired Carrier is refused.
 The independent NodeID, effective-family assertion and Network ID are never
 derived from that key. New Epoch owns canonical preparation/signature verification;
 composition owns exact purpose, current finite reference, original secret/native
@@ -1021,11 +1026,11 @@ resources until actual completion; absent PID or path never proves join.
 
 | JOIN invariant | Owner and real consumer | Reproducing controls |
 |---|---|---|
-| Genuine original authority and final handoff | Node observes signed State, exact duty/process/producer/credential; canonical command exposes original listener | `TestNativeJoinOriginalAuthorityAndJoinTCP`, signed successor/conflict/expiry, direct caller/Stop, held State return, process/key/participation loss and canceled partial startup |
-| Full reserve before spend and no refund | Hosting and Receiving; Receiver owns capacity and delayed physical return | `TestNativeJoinUndercoverageBeforeSpendTCP`, `TestNativeJoinOperationBoundariesTCP`, pre/post-spend Stop/caller/successor/process loss and concurrent copied Close |
-| Actual pair bytes, terminal and reopen | Existing Pairing/Receiver through two canonical native JOIN commands | `TestNativeJoinDuplexAndReopenTCP`, independent duplex byte/credit/EOF oracle, typed CLOSE, retained spends and same endpoint/root reopen |
-| Refusal and original physical loss | Route owns pair refusal/RESULT barrier/physical failures; Node retains original lifetime | `TestNativeJoinMismatchedPairRefusesTCP`, `TestNativeJoinOriginalCommandLossAfterIOTCP`; existing Pairing/Receiver causal queued/partial RESULT, third arrival and late writer controls |
-| Partial acquisitions and unavailable completion | Creator joins rejected work; command retains State through original join | `TestNativeJoinPartialStartupRefusalsTCP`, `TestNativeJoinUnavailableCompletionRetainsOriginalProducerTCP`; fixed process resource controls under separate JOIN profile |
+| Genuine original authority and final handoff | Node observes signed State, exact duty/process/producer/credential; canonical command exposes original listener | `TestNativeJoinOriginalAuthorityAndJoinBothCarriers`, signed successor/conflict/expiry, direct caller/Stop, held State return, process/key/participation loss and canceled partial startup |
+| Full reserve before spend and no refund | Hosting and Receiving; Receiver owns capacity and delayed physical return | `TestNativeJoinUndercoverageBeforeSpendBothCarriers`, `TestNativeJoinOperationBoundariesBothCarriers`, pre/post-spend Stop/caller/successor/process loss and concurrent copied Close |
+| Actual pair bytes, terminal and reopen | Existing Pairing/Receiver through two canonical native JOIN commands | `TestNativeJoinDuplexAndReopenBothCarriers`, independent duplex byte/credit/EOF oracle, typed CLOSE, retained spends and same endpoint/root reopen |
+| Refusal and original physical loss | Route owns pair refusal/RESULT barrier/physical failures; Node retains original lifetime | `TestNativeJoinMismatchedPairRefusesBothCarriers`, `TestNativeJoinOriginalCommandLossAfterIOBothCarriers`; existing Pairing/Receiver causal queued/partial RESULT, third arrival and late writer controls |
+| Partial acquisitions and unavailable completion | Creator joins rejected work; command retains State through original join | `TestNativeJoinPartialStartupRefusalsBothCarriers`, `TestNativeJoinUnavailableCompletionRetainsOriginalProducerBothCarriers`; fixed process resource controls under separate JOIN profile |
 
 These are required source-matched development controls, not receipts or installed,
 capacity, privacy, independent-security or whole-Route qualification.

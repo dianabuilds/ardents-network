@@ -70,12 +70,12 @@ func descriptorRouteChallenges(facts admission.AuthorityFacts, now time.Time) []
 	return [][]token.ClosedTokenContext{forwards, controls}
 }
 
-func TestRouteDescriptorPostCommitRetirementTCP(t *testing.T) {
+func TestRouteDescriptorPostCommitRetirementBothCarriers(t *testing.T) {
 	t.Run("receiving-cancellation", func(t *testing.T) { testRouteDescriptorRetirement(t, false, "after-commit") })
 	t.Run("signed-successor-State", func(t *testing.T) { testRouteDescriptorRetirement(t, true, "after-commit") })
 }
 
-func TestRouteDescriptorPreCommitRetirementTCP(t *testing.T) {
+func TestRouteDescriptorPreCommitRetirementBothCarriers(t *testing.T) {
 	for _, phase := range []string{"before-admission", "after-reservation", "after-spend"} {
 		t.Run(phase, func(t *testing.T) {
 			t.Run("receiving-cancellation", func(t *testing.T) { testRouteDescriptorRetirement(t, false, phase) })
@@ -84,18 +84,18 @@ func TestRouteDescriptorPreCommitRetirementTCP(t *testing.T) {
 	}
 }
 
-func TestRouteDescriptorOriginalCallerRetirementTCP(t *testing.T) {
+func TestRouteDescriptorOriginalCallerRetirementBothCarriers(t *testing.T) {
 	for _, phase := range []string{"after-spend", "after-commit"} {
 		t.Run(phase, func(t *testing.T) { testRouteDescriptorRetirement(t, false, phase, true) })
 	}
 }
 
 func testRouteDescriptorRetirement(t *testing.T, stateLoss bool, phase string, callerLoss ...bool) {
-	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			fixture, authority, _, reservations, certificates := openRouteReceivingFixture(t, 1, false, false,
+			fixture, authority, _, reservations, certificates := openRouteReceivingFixture(t, carrier, 1, false, false,
 				func(spec *networkfixture.ClosedSpec, reservations map[[32]byte]func(), certificates map[[32]byte]tls.Certificate) {
-					processfixture.AddDescriptorFixtureNodes(t, spec, reservations, certificates, string(carrier), true)
+					processfixture.AddDescriptorFixtureNodes(t, spec, reservations, certificates, string(carrier), carrier == transport.ClosedCarrierTCP)
 				})
 			current := fixture.State.CurrentRuntime
 			facts, now, err := authority.ObserveFacts()

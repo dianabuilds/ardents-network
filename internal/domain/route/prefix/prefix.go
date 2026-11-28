@@ -19,6 +19,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
+	rolequic "github.com/dianabuilds/ardents-network/internal/domain/route/transport/quic"
 	roletls "github.com/dianabuilds/ardents-network/internal/domain/route/transport/tls"
 )
 
@@ -225,7 +226,8 @@ func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMod
 	switch request.CarrierProfile {
 	case transport.ClosedCarrierTCP:
 		conn, err = roletls.OpenEndpoint(childContext, request)
-
+	case transport.ClosedCarrierQUIC:
+		conn, err = rolequic.OpenEndpoint(childContext, request)
 	default:
 		err = errors.New("closed role carrier profile is unsupported")
 	}

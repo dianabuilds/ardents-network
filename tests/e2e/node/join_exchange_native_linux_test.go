@@ -32,14 +32,14 @@ import (
 // The independently pinned canonical commands provide both original Rendezvous
 // invocations. Signed State, genuine Stock, Forwarding and Hosting provide the
 // actual transport. No fixture supplies an accepting pair or native observation.
-func TestNativeJoinDuplexAndReopenTCP(t *testing.T) { nativeJoinWorkload(t, "duplex") }
-func TestNativeJoinUndercoverageBeforeSpendTCP(t *testing.T) {
+func TestNativeJoinDuplexAndReopenBothCarriers(t *testing.T) { nativeJoinWorkload(t, "duplex") }
+func TestNativeJoinUndercoverageBeforeSpendBothCarriers(t *testing.T) {
 	nativeJoinWorkload(t, "undercoverage")
 }
 
 func nativeJoinWorkload(t *testing.T, mode string) {
 	binary := processfixture.PinnedCommand(t)
-	for _, carrier := range []string{epoch.CarrierClosedTCP} {
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			processfixture.WaitAdmissionHour(t)
 			spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
@@ -99,9 +99,7 @@ func nativeJoinWorkload(t *testing.T, mode string) {
 					"participation_root": filepath.Join(t.TempDir(), "participation"), "spend_root": t.TempDir(),
 					"hosting_root": processfixture.ProcessBudgetWithCapacity(t, 256), "certificate": cert, "private_key": key,
 					"work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
-				if err := listeners[id].Close(); err != nil {
-					t.Fatal(err)
-				}
+				listeners[id]()
 				peers = append(peers, processfixture.StartFreshRole(t, "forwarding", binary, writeNodePlan(t, plan), nodeID))
 			}
 			processes := map[[32]byte]*processfixture.NativeProcess{}
@@ -119,9 +117,7 @@ func nativeJoinWorkload(t *testing.T, mode string) {
 					work--
 				}
 				plan := map[string]any{"network": seed(clock), "node_id": id, "process_profile": processguard.JoinProfile, "participation_root": filepath.Join(t.TempDir(), "participation"), "spend_root": t.TempDir(), "hosting_root": processfixture.ProcessBudgetWithCapacity(t, 256), "certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: work}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
-				if err := listeners[id].Close(); err != nil {
-					t.Fatal(err)
-				}
+				listeners[id]()
 				processes[id] = processfixture.StartFreshRole(t, "join", binary, writeNodePlan(t, plan), id[0])
 				plans[id] = plan
 				before[id], err = os.ReadFile(filepath.Join(plan["spend_root"].(string), "closed-token-spends"))
@@ -329,12 +325,12 @@ func nativeJoinWorkload(t *testing.T, mode string) {
 	}
 }
 
-func TestNativeJoinOriginalCommandLossAfterIOTCP(t *testing.T) {
+func TestNativeJoinOriginalCommandLossAfterIOBothCarriers(t *testing.T) {
 	for _, mode := range []string{"caller", "process-loss", "clock-loss"} {
 		t.Run(mode, func(t *testing.T) { nativeJoinWorkload(t, mode) })
 	}
 }
-func TestNativeJoinMismatchedPairRefusesTCP(t *testing.T) {
+func TestNativeJoinMismatchedPairRefusesBothCarriers(t *testing.T) {
 	for _, mode := range []string{"context", "secret"} {
 		t.Run(mode, func(t *testing.T) { nativeJoinWorkload(t, mode) })
 	}
@@ -347,7 +343,9 @@ func wrapNativeJoinClose(owner string, err error) error {
 	return fmt.Errorf("original %s close: %w", owner, err)
 }
 
-func TestNativeJoinProvisionedCertificateTCP(t *testing.T) { nativeJoinWorkload(t, "certificate") }
+func TestNativeJoinProvisionedCertificateBothCarriers(t *testing.T) {
+	nativeJoinWorkload(t, "certificate")
+}
 
 func minNativeJoinDeadline(end time.Time, bounds ...time.Time) time.Time {
 	for _, bound := range bounds {

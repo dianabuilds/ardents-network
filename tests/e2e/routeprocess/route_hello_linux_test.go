@@ -552,7 +552,7 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 	t.Cleanup(func() { _ = listener.Close() })
 	spec.Nodes[1].Endpoint = listener.Addr().String()
 	spec.Nodes[1].RoleDomain, spec.Nodes[1].Subrole = 1, 2
-	listeners := make(map[[32]byte]net.Listener)
+	listeners := make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
 	processfixture.AddReceivingFixtureNode(t, &spec, listeners, certificates, spec.Nodes[1].Carrier, 13, 1, 1)
 	bundle, err := networkfixture.BuildClosed(spec)

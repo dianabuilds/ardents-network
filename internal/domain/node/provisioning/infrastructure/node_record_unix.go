@@ -26,9 +26,12 @@ type nodeRecordPlan struct {
 	PublicKey string    `json:"node_public_key"`
 	Family    string    `json:"family"`
 	Endpoint  string    `json:"endpoint"`
-	From      time.Time `json:"valid_from"`
-	Until     time.Time `json:"valid_until"`
-	Capacity  uint16    `json:"capacity"`
+	// Carrier names one selected Carrier. It is absent for the default TCP/TLS,
+	// so every existing plan keeps its exact bytes.
+	Carrier  string    `json:"carrier,omitempty"`
+	From     time.Time `json:"valid_from"`
+	Until    time.Time `json:"valid_until"`
+	Capacity uint16    `json:"capacity"`
 }
 
 func (p nodeRecordPlan) current(role nodeProvisioningRole, now time.Time) error {
@@ -60,30 +63,39 @@ func (p nodeRecordPlan) prepare(role nodeProvisioningRole, now time.Time) ([]byt
 	if err != nil {
 		return nil, err
 	}
-	return epoch.PrepareInitialClosedRecord(epoch.InitialClosedRecord{NetworkID: network, NodeID: node, PublicKey: ed25519.PublicKey(public[:]), Family: p.Family, Endpoint: p.Endpoint, ValidFrom: p.From, ValidUntil: p.Until, Capacity: p.Capacity, Carrier: epoch.CarrierClosedTCP})
+	carrier := epoch.CarrierClosedTCP
+	if p.Carrier != "" {
+		carrier = p.Carrier
+	}
+	return epoch.PrepareInitialClosedRecord(epoch.InitialClosedRecord{NetworkID: network, NodeID: node, PublicKey: ed25519.PublicKey(public[:]), Family: p.Family, Endpoint: p.Endpoint, ValidFrom: p.From, ValidUntil: p.Until, Capacity: p.Capacity, Carrier: carrier})
 }
 
 func nodeRecordArguments(role nodeProvisioningRole, args []string, now time.Time) (nodeRecordPlan, string, error) {
 	p := nodeRecordPlan{Schema: role.schema("node-record-plan"), Reference: now.UTC().Truncate(time.Second)}
-	if len(args) > 20 {
+	if len(args) > 22 {
 		return p, "", artifacts.ErrInput
 	}
 	flags := flag.NewFlagSet(string(role)+" prepare-node-record", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	var from, until, output string
+	var from, until, output, carrier string
 	var capacity uint
 	flags.StringVar(&p.Network, "network-id", "", "explicit Network ID")
 	flags.StringVar(&p.Node, "node-id", "", "explicit distinct Node identity")
 	flags.StringVar(&p.PublicKey, "node-key", "", "reviewed Node public key")
 	flags.StringVar(&p.Family, "family", "", "declared effective operator family")
-	flags.StringVar(&p.Endpoint, "endpoint", "", "declared literal TCP endpoint")
+	flags.StringVar(&p.Endpoint, "endpoint", "", "declared literal Carrier endpoint")
+	flags.StringVar(&carrier, "carrier", "", "selected Carrier profile; absent means ardents-carrier-tcp-tls-v2")
 	flags.StringVar(&from, "valid-from", "", "whole-second RFC3339 interval start")
 	flags.StringVar(&until, "valid-until", "", "whole-second RFC3339 interval end")
 	flags.UintVar(&capacity, "capacity", 0, "closed Record capacity, 1..1024")
 	flags.StringVar(&output, "output", "", "fresh public preparation directory")
-	if flags.Parse(args) != nil || flags.NArg() != 0 || flags.NFlag() != 9 || !artifacts.UniqueOptions(args, "") || !artifacts.AbsolutePath(output) || capacity < 1 || capacity > 1024 {
+	parsed := flags.Parse(args)
+	// The Carrier is the one optional flag; an empty value is not a selection.
+	given := flags.NFlag()
+	if parsed != nil || flags.NArg() != 0 || (given != 9 && given != 10) || (given == 10 && carrier == "") || !artifacts.UniqueOptions(args, "") || !artifacts.AbsolutePath(output) || capacity < 1 || capacity > 1024 {
 		return p, "", artifacts.ErrInput
 	}
+	p.Carrier = carrier
 	p.Capacity = uint16(capacity)
 	var err error
 	p.From, err = time.Parse(time.RFC3339, from)

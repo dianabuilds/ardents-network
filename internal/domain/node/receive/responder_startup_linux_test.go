@@ -36,8 +36,8 @@ func openPublicationPrefix(ctx context.Context, plan funding.Plan, selected *sel
 // This proves prepared role-3 selection/reservation -> actual Source-bound
 // forwarding on both Carriers. It supplies no qualified Publisher, capsule,
 // accepted nonce or successful delivery RESULT.
-func TestPublicationPreparedResponderOpensWithOriginalSourceTCP(t *testing.T) {
-	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+func TestPublicationPreparedResponderOpensWithOriginalSourceBothCarriers(t *testing.T) {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			f, sockets, certificates := newJoinRouteFixture(t, carrier)
 			holder := joinRouteStock(t, f, admission.AllocationPublisher)

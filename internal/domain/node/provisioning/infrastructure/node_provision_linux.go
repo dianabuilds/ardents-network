@@ -153,7 +153,7 @@ func prepareNodeSigned(ctx context.Context, role nodeProvisioningRole, args []st
 		}
 	} else {
 		facts, err = epoch.VerifyInitialClosedRecord(message, prepared)
-		if err != nil || facts.Carrier != epoch.CarrierClosedTCP {
+		if err != nil || (facts.Carrier != epoch.CarrierClosedTCP && facts.Carrier != epoch.CarrierClosedQUIC) {
 			return nil, artifacts.ErrInput
 		}
 	}

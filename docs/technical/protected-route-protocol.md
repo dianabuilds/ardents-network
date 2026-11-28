@@ -19,10 +19,10 @@ For the nearest closed release, [ADR-0136](../adr/0136-return-quic-from-patched-
 returned QUIC to the Carrier set on 2026-11-28, superseding
 [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the Carrier set
 and restoring ADR-0048/ADR-0081's dual-Carrier selection. The return is delivered
-in stages. Until the Carrier selection admits QUIC (#1081) and the both-Carrier
-qualification is accepted (#1082), TCP/TLS alone executes and QUIC is still
-explicitly refused before effects, with no fallback. Historical QUIC identities
-keep their bytes and are not reinterpreted as TCP.
+in stages. The Carrier selection admits QUIC again (#1081); until the
+both-Carrier qualification is accepted (#1082), no installed role is qualified
+on QUIC. Historical QUIC identities keep their bytes and are not reinterpreted
+as TCP.
 The original ADR records the historical dependency version; the
 [dependency register](../development/dependencies.md) owns subsequent version
 acceptance and `go.mod` records the candidate's actual version. Historical
@@ -37,9 +37,9 @@ initial-packet configuration and bounded cleanup. ARDP multiplexes inside
 that stream; QUIC streams do not become a second lane authority. The authenticated receiving Node Record selects exactly one
 Carrier for an attempt; no race, negotiation or failure-triggered fallback
 selects another. Replacement requires a separately authorized fresh Attachment
-under the same protection generation. Qualify TCP/TLS and deferred-QUIC refusal
-for this release. The QUIC mechanisms described above are historical obligations
-for a future explicit QUIC selection, not a permission to execute them now.
+under the same protection generation. Qualify both Carriers for this release
+(#1082). The reply-budget correction of the Carrier source is exercised by the
+required session test against the production listener and client.
 
 Adjacent Node Carriers retain exact current Node-key authentication.
 Endpoint-to-Entry and inner Endpoint-to-role TLS use authenticated server keys

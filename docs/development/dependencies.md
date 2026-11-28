@@ -5,13 +5,13 @@
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned
 QUIC to the Carrier set of the nearest closed release on 2026-11-28 and
 supersedes [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the
-Carrier set. The return is delivered in stages (#1080, #1081, #1082). Until the
-Carrier selection admits QUIC and the both-Carrier qualification is accepted,
-the product keeps refusing QUIC before any effect, canonical historical
-identities stay recognizable, and no fallback between Carriers is selected.
-Selection is not qualification, and unverified exclusion is not release
-admission. A changed graph must pass module integrity/tidiness, current
-vulnerability and repository gates.
+Carrier set. The return is delivered in stages (#1080, #1081, #1082). The
+Carrier selection admits QUIC again through the Route adapter
+`internal/domain/route/transport/quic` (#1081); until the both-Carrier
+qualification is accepted (#1082), no installed role is qualified on QUIC. Canonical historical identities stay recognizable, and no
+fallback between Carriers is selected. Selection is not qualification, and
+unverified exclusion is not release admission. A changed graph must pass module
+integrity/tidiness, current vulnerability and repository gates.
 
 ### Dependency source: quic-go v0.66.0 with the retained reply-budget patch
 
@@ -19,7 +19,7 @@ vulnerability and repository gates.
 source for the returning Carrier. It is reviewed here on 2026-11-28; the
 responsible owner is the Route transport adapter and this register.
 
-- **Identity.** `github.com/quic-go/quic-go v0.66.0`, module sum
+- **Identity.** `github.com/quic-go/quic-go` `v0.66.0`, module sum
   `h1:NCsBBGZrI2HZC6aKt4I89T5i4Crt39EYNqkh0w2Wgmg=`, source commit
   `d08d86670a1b480bb81a216fb59f6a2b23e8d444`, rechecked against the Go module
   proxy and checksum database. `go.mod` replaces the module with
@@ -35,10 +35,10 @@ responsible owner is the Route transport adapter and this register.
   `internal/architecture` downloads the published archive when the module cache
   is cold, verifies its sum and commit, rebuilds the selected files with the
   patch and fails on any other byte in the directory.
-  `TestQuicGoImportsAreRegistered` lets only the directory import the library
-  until #1081 registers the adapter. `make quic-go-source-test` runs the
-  module's own unit tests inside the copy; it belongs to `make quick-check`
-  and `make check`.
+  `TestQuicGoImportsAreRegistered` lets only that directory and the Route QUIC
+  adapter `internal/domain/route/transport/quic` import the library. `make
+  quic-go-source-test` runs the module's own unit tests inside the copy; it
+  belongs to `make quick-check` and `make check`.
 - **Why a copy.** No official release carries the correction on this date:
   upstream `master` at `220f6c06007ad87ed8efa7746052f6aab8137fa6` still pads
   every path probe to 1200 bytes. The public fork `qoke/mp-quic-go` fails the
@@ -49,8 +49,8 @@ responsible owner is the Route transport adapter and this register.
 - **Closure.** The copy keeps the published `go.mod`: `x/crypto v0.54.0`,
   `x/net v0.56.0`, `x/sync v0.22.0`, `x/sys v0.47.0`, and `testify`,
   `go.uber.org/mock`, `qpack` and `go-ossfuzz-seeds` for its own tests. The
-  root module selects its newer pins. Nothing in the product imports the module
-  until #1081 restores the adapter.
+  root module selects its newer pins. The product imports the module only
+  through the Route QUIC adapter (#1081).
 - **Exposure.** A UDP transport library: it parses untrusted packets, holds
   session keys and writes to the network. Its production code imports `unsafe`
   in six files, calls `panic` in 41 and defines `init` in nine; it has no cgo.
@@ -1035,6 +1035,7 @@ use requires the fixing release and normal dependency admission first.
 |---|---|---|
 | `github.com/cloudflare/circl` | `v1.6.5` | BSD-3-Clause; exact reviewed blindrsa token mechanisms, separate holder/receiver/issuer owners |
 | `github.com/godbus/dbus/v5` | `v5.2.4` | BSD-2-Clause; private original system-manager connection, reviewed above |
+| `github.com/quic-go/quic-go` | `v0.66.0` | MIT; the Carrier QUIC adapter of ADR-0136, built from the dependency source `third_party/quic-go` with the retained reply-budget patch; reviewed above |
 | `golang.org/x/crypto` | `v0.59.0` | BSD-3-Clause; selected support closure and purpose-scoped Custody Argon2 |
 | `golang.org/x/sys` | `v0.50.0` | BSD-3-Clause; native platform observations, ACL/locking and atomic file mechanisms |
 | `golang.org/x/term` | `v0.48.0` | BSD-3-Clause; separate interactive no-echo Custody adapter |
@@ -1174,9 +1175,10 @@ server caller.
 **Current disposition, 2026-11-28:** the library defect is corrected by the
 retained patch on official v0.66.0, measured in
 [R-172](../research/records/r-172-quic-return-path-budget.md) and recorded at
-the top of this register. The affected QUIC server use is not admitted until the
-adapter returns (#1081) and the both-Carrier qualification is accepted (#1082);
-rows of R-172 that are still unmeasured stay open. The fork
+the top of this register, and exercised by the required session test on the
+production listener and client. The affected QUIC server use executes again
+through the returned adapter (#1081); the installed both-Carrier qualification
+(#1082) and the R-172 rows that are still unmeasured stay open. The fork
 `qoke/mp-quic-go` is rejected. Removing a historical caller, a quiet advisory
 scan, or passing adapter tests does not close those steps. A private report to
 the upstream project is drafted and not yet submitted.

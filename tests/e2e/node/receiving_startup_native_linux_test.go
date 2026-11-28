@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,7 +28,7 @@ type receivingStartupRole struct {
 	work                                                  hosting.Traffic
 }
 
-func TestNativeDescriptorPartialStartupRefusalsTCP(t *testing.T) {
+func TestNativeDescriptorPartialStartupRefusalsBothCarriers(t *testing.T) {
 	testNativeReceivingStartup(t, receivingStartupRole{
 		name: "descriptor", profile: processguard.DescriptorProfile, id: 17, domain: 2, subrole: 5,
 		historyField: "descriptor_root", historyMarker: ".ardents-reachability-store-v3", lateFault: "foreign-store",
@@ -37,7 +36,7 @@ func TestNativeDescriptorPartialStartupRefusalsTCP(t *testing.T) {
 	})
 }
 
-func TestNativeIntroductionPartialStartupRefusalsTCP(t *testing.T) {
+func TestNativeIntroductionPartialStartupRefusalsBothCarriers(t *testing.T) {
 	testNativeReceivingStartup(t, receivingStartupRole{
 		name: "introduction", profile: processguard.IntroductionProfile, id: 25, domain: 4, subrole: 3,
 		historyField: "introduction_root", historyMarker: "closed-introduction-slots", lateFault: "foreign-history",
@@ -45,7 +44,7 @@ func TestNativeIntroductionPartialStartupRefusalsTCP(t *testing.T) {
 	})
 }
 
-func TestNativeJoinPartialStartupRefusalsTCP(t *testing.T) {
+func TestNativeJoinPartialStartupRefusalsBothCarriers(t *testing.T) {
 	testNativeReceivingStartup(t, receivingStartupRole{
 		name: "join", profile: processguard.JoinProfile, id: 20, domain: 2, subrole: 4,
 		lateFault: "listener", work: hosting.Traffic{Tx: 32 << 20},
@@ -55,24 +54,24 @@ func TestNativeJoinPartialStartupRefusalsTCP(t *testing.T) {
 func testNativeReceivingStartup(t *testing.T, role receivingStartupRole) {
 	t.Helper()
 	binary := processfixture.PinnedCommand(t)
-	t.Run(epoch.CarrierClosedTCP, func(t *testing.T) {
-		for _, fault := range []string{"profile", "unknown-field", "nested-roots", "role", "tls-key", "missing-hosting", role.lateFault, "foreign-spend"} {
-			t.Run(fault, func(t *testing.T) {
-				testReceivingStartupFault(t, binary, role, fault)
-			})
-		}
-	})
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
+		t.Run(carrier, func(t *testing.T) {
+			for _, fault := range []string{"profile", "unknown-field", "nested-roots", "role", "tls-key", "missing-hosting", role.lateFault, "foreign-spend"} {
+				t.Run(fault, func(t *testing.T) {
+					testReceivingStartupFault(t, binary, role, fault, carrier)
+				})
+			}
+		})
+	}
 }
 
-func testReceivingStartupFault(t *testing.T, binary string, role receivingStartupRole, fault string) {
+func testReceivingStartupFault(t *testing.T, binary string, role receivingStartupRole, fault, carrier string) {
 	t.Helper()
 	spec, _, _ := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	spec.Nodes[1].Endpoint = listener.Addr().String()
+	// The endpoint stays reserved on the selected Carrier's protocol; the
+	// "listener" fault keeps it occupied so the Node's own bind must refuse.
+	endpoint, release := processfixture.ReserveCarrierAddress(t, "127.0.0.1", carrier)
+	spec.Nodes[1].Endpoint, spec.Nodes[1].Carrier = endpoint, carrier
 	spec.Nodes[1].NodeID = [32]byte{role.id}
 	spec.Nodes[1].RoleDomain, spec.Nodes[1].Subrole = role.domain, role.subrole
 	bundle, err := networkfixture.BuildClosed(spec)
@@ -134,9 +133,7 @@ func testReceivingStartupFault(t *testing.T, binary string, role receivingStartu
 		}
 	}
 	if fault != "listener" {
-		if err := listener.Close(); err != nil {
-			t.Fatal(err)
-		}
+		release()
 	}
 	requireReceivingStartupRefusal(t, binary, role, plan, expected)
 	spendBytes, spendErr := os.ReadFile(filepath.Join(spend, "closed-token-spends"))
@@ -186,9 +183,7 @@ func testReceivingStartupFault(t *testing.T, binary string, role receivingStartu
 		plan[role.historyField] = history
 	}
 	if fault == "listener" {
-		if err := listener.Close(); err != nil {
-			t.Fatal(err)
-		}
+		release()
 	}
 	fresh := processfixture.StartFreshRole(t, role.name, binary, writeNodePlan(t, plan), role.id)
 	fresh.Stop(t)

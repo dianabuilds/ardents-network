@@ -98,11 +98,17 @@ creates one protected `node-key.pem` and prints only its public key. It creates
 no NodeID, effective family, State authority or membership.
 `forwarding prepare-node-record` requires exactly `--network-id`, `--node-id`,
 `--node-key`, `--family`, `--endpoint`, `--valid-from`, `--valid-until`,
-`--capacity` and `--output`. Network ID, NodeID and public key are separately
-supplied lowercase 32-byte hex values. The endpoint is canonical literal-IP TCP with an unprivileged
-port; validity is whole-second UTC RFC3339, at most seven days. Capacity is
-1..1024. It creates `node-record-plan.json` and `node-record.signing-input` in
-fresh protected output, without opening a private key or assigning a duty.
+`--capacity` and `--output`, plus the one optional flag `--carrier`, which
+names `ardents-carrier-quic-v2`; without it the Record declares
+`ardents-carrier-tcp-tls-v2`, and an absent Carrier keeps every earlier plan's
+exact bytes. Network ID, NodeID and public key are separately supplied
+lowercase 32-byte hex values. The endpoint is canonical literal IP with an
+unprivileged port, used by the declared Carrier; validity is whole-second UTC
+RFC3339, at most seven days. Capacity is 1..1024. It creates
+`node-record-plan.json` and `node-record.signing-input` in fresh protected
+output, without opening a private key or assigning a duty. `sign-node-record`
+and `prepare-node-certificate` verify the signed Record against that plan on
+either Carrier.
 
 `forwarding sign-node-record PLAN PREPARED REVIEWED_SHA256 NODE_KEY FRESH_OUTPUT`
 reconstructs the exact unsigned Record from that public plan and matches the
@@ -295,12 +301,12 @@ operations require Linux root/native ext4 and refuse other platforms.
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC
 to the Carrier set of the nearest closed release on 2026-11-28, superseding
 [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the Carrier set.
-The return is delivered in stages. Until the Carrier selection admits QUIC
-(#1081) and the both-Carrier qualification is accepted (#1082), recognized QUIC
-profiles remain distinct signed inputs and receive an explicit unsupported
-outcome before transport or Admission effects, and there is no enabling switch
-or TCP fallback. Current positive runs select TCP/TLS; retained dual-Carrier
-receipts describe their original artifacts and do not qualify this release.
+The return is delivered in stages. The Carrier selection admits QUIC again
+(#1081); until the both-Carrier qualification is accepted (#1082), no installed
+role is qualified on QUIC. Recognized QUIC profiles are distinct signed
+inputs executed by the Carrier their Node Record declares, with no enabling
+switch or TCP fallback. Retained dual-Carrier receipts describe their original
+artifacts and do not qualify this release.
 
 Status: **current maintained command routes.** These commands exercise the
 implemented closed-test-network Modules. They are not a public operator API,
@@ -362,9 +368,10 @@ No private key, State root or signer field is accepted.
 | `prepare-initial-epoch` / `ardents-initial-epoch-plan-v1` | `network_id`, `assignment_seed`, `valid_from`, `valid_until`, `domains`, `records`, `authority_keys` | `epoch.unsigned` |
 | `prepare-closed-profile` / `ardents-closed-profile-plan-v1` | `network_id`, `state_generation`, `epoch_digest`, `issuer_node_id`, `issuance_authority_key`, `epoch`, `not_before`, `not_after`, `nodes`, `token_keys` | `profile.unsigned` |
 
-Record generation is fixed to one. Carrier must be
-`ardents-carrier-tcp-tls-v2`; Epoch preparation also refuses every signed Record
-with deferred QUIC or retired Carrier. `domains` is the canonical ordered Role
+Record generation is fixed to one. Carrier must be `ardents-carrier-tcp-tls-v2`
+or `ardents-carrier-quic-v2`, and the Record keeps the Carrier it declares.
+Epoch preparation admits signed Records of either Carrier in one Epoch and
+refuses every Record with a retired Carrier. `domains` is the canonical ordered Role
 Domain list (1–16); `records` contains 1–64 genuinely signed initial Node
 Records; `authority_keys` contains 1–16 distinct public State pins. The supplied
 seed is used exactly once, without searching for an assignment. Each profile

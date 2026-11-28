@@ -5,15 +5,16 @@
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC
 to the Carrier set of the nearest closed release on 2026-11-28, superseding
 [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the Carrier set.
-The return is delivered in stages. Until the Carrier selection admits QUIC
-(#1081) and the both-Carrier qualification is accepted (#1082), the product keeps
-its current behavior: QUIC requires actual runtime exclusion and explicit
-pre-effect refusal, including retained callers, and there is no fallback or lower
-security mode. The reply-budget finding is removed at the library by the patched
-official source the ADR names; the remaining limits of R-172 are preserved, not
-waived. Neither transport exclusion nor passing tests establishes anonymity or
-availability. The dual-Carrier wording below applies again once the return is
-qualified; the threat model and all other protection obligations remain.
+The return is delivered in stages. The Carrier selection admits QUIC again
+(#1081): each attempt uses the Carrier its signed Node Record declares, and no
+fallback or lower security mode exists. Until the both-Carrier qualification is
+accepted (#1082), no installed role is qualified on QUIC. The reply-budget
+finding is removed at the library by the patched official source the ADR names,
+and the required session test exercises the bound on the production listener and
+client; the remaining limits of R-172 are preserved, not waived. Neither passing
+tests nor selection establishes anonymity or availability. The dual-Carrier
+wording below applies fully once the return is qualified; the threat model and
+all other protection obligations remain.
 
 Status: **accepted claim registry and C0 audit input.** Qualification evidence
 applies to its exact artifact, profile and scenario.

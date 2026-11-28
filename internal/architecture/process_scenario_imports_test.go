@@ -89,7 +89,7 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 			return explicitImportResult(local == "internal/domain/admission/spending" || local == "internal/domain/hosting" ||
 				local == "internal/domain/network" || local == "internal/domain/network/duty" || local == "internal/domain/network/epoch")
 		case "tests/e2e/node/processfixture/receiving_fixture_linux.go":
-			return explicitImportResult(local == "tests/epochfixture/network")
+			return explicitImportResult(local == "tests/epochfixture/network" || local == "internal/domain/network/epoch")
 		case "tests/e2e/node/processfixture/introduction_stock_linux.go", "tests/e2e/node/processfixture/route_stock_linux.go":
 			switch local {
 			case "internal/domain/admission", "internal/domain/admission/issuer", "internal/domain/admission/quota", "internal/domain/admission/stock",
@@ -146,7 +146,7 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 		return explicitImportResult(local == "internal/domain/admission" || local == "internal/domain/admission/receiving")
 	}
 	if localImport && source == "tests/e2e/node/processfixture/route_topology_linux.go" {
-		return explicitImportResult(local == "tests/epochfixture/network")
+		return explicitImportResult(local == "tests/epochfixture/network" || local == "internal/domain/network/epoch")
 	}
 	if localImport && source == "tests/e2e/node/processfixture/permitted_stock_unix.go" {
 		return explicitImportResult(local == "internal/domain/admission" || local == "internal/domain/admission/stock")
@@ -309,7 +309,9 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 		case "internal/domain/node/receive/receiver_fixture_linux_test.go":
 			switch local {
 			case "internal/domain/admission", "internal/domain/admission/issuer", "internal/domain/admission/quota", "internal/domain/admission/stock", "internal/domain/admission/token",
-				"internal/domain/endpoint/funding", "internal/domain/network/state", "internal/domain/route/transport", "tests/epochfixture/network":
+				"internal/domain/endpoint/funding", "internal/domain/network/state", "internal/domain/route/transport",
+				// both actual Carrier adapters: the fixture dispatches by the signed profile
+				"internal/domain/route/transport/tls", "internal/domain/route/transport/quic", "tests/epochfixture/network":
 				return importAllowed
 			}
 		case "internal/domain/node/receive/join_fixture_linux_test.go":
@@ -389,6 +391,14 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 				"internal/domain/route/transport/tls":
 				return importAllowed
 			}
+		}
+	}
+	// The Node runtime scenarios' one Carrier client: it dispatches to both
+	// actual adapters by the signed profile, as production does.
+	if localImport && source == "internal/domain/node/runtime/carrier_dispatch_linux_test.go" {
+		switch local {
+		case "internal/domain/route/transport", "internal/domain/route/transport/tls", "internal/domain/route/transport/quic":
+			return importAllowed
 		}
 	}
 	if localImport && source == "internal/domain/node/runtime/forwarding_refill_native_linux_test.go" {

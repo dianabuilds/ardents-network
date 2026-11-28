@@ -25,9 +25,9 @@ import (
 )
 
 func TestRoutePendingBootstrapLimitLeavesOrdinaryChildUsableOnSameCarrier(t *testing.T) {
-	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(profile), func(t *testing.T) {
-			fixture, authority, _, sockets, certificates := openRouteReceivingFixture(t, 1, false, false)
+			fixture, authority, _, sockets, certificates := openRouteReceivingFixture(t, profile, 1, false, false)
 			current := fixture.State.CurrentRuntime
 			facts, _, err := authority.ObserveFacts()
 			if err != nil {
@@ -81,7 +81,7 @@ func TestRoutePendingBootstrapLimitLeavesOrdinaryChildUsableOnSameCarrier(t *tes
 			defer server.Close()
 			end := time.Now().Add(8 * time.Second).UTC().Truncate(time.Second)
 			request := transport.ClosedNodeCarrierRequest{CarrierProfile: profile, Endpoint: member.Endpoint, Certificate: certificates[[32]byte{12}], ExpectedPeerKey: member.PublicKey, Deadline: end}
-			carrier, err := roletls.OpenNode(t.Context(), request)
+			carrier, err := openFixtureNodeCarrier(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)
 			}

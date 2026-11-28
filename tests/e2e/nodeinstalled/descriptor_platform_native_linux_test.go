@@ -555,7 +555,7 @@ func preinitDescriptorHistories(t *testing.T, stand *descriptorPlatformStand, pl
 // service principal so the installed retained runtime reopens it. The signed
 // input is a public fixture transcript, not evidence of Publisher readiness; the
 // network publish/ACK path through the Route prefix is proven separately by
-// TestNativeDescriptorPublishLookupAndReopenTCP. The fresh 60-second validity
+// TestNativeDescriptorPublishLookupAndReopenBothCarriers. The fresh 60-second validity
 // window is why this runs immediately before the bounded stage-crash leg.
 func commitDescriptorPlatformFloor(t *testing.T, stand *descriptorPlatformStand) ([]byte, [32]byte, [32]byte) {
 	t.Helper()

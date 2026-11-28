@@ -11,7 +11,6 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,17 +35,17 @@ import (
 // isolated HPKE holder recipient, not a qualified Job/Instance/Service. Actual
 // signed State, issuing Stock, new Forwarding and the canonical native Node
 // Introduction command supply every authority, spend, reservation and ACK.
-func TestNativeIntroductionRegisterSubmitWithdrawTCP(t *testing.T) {
+func TestNativeIntroductionRegisterSubmitWithdrawBothCarriers(t *testing.T) {
 	nativeIntroductionCommandWorkload(t, "withdraw")
 }
-func TestNativeIntroductionUndercoverageBeforeSpendTCP(t *testing.T) {
+func TestNativeIntroductionUndercoverageBeforeSpendBothCarriers(t *testing.T) {
 	nativeIntroductionCommandWorkload(t, "undercoverage")
 }
-func TestNativeIntroductionOriginalHistoryLossTCP(t *testing.T) {
+func TestNativeIntroductionOriginalHistoryLossBothCarriers(t *testing.T) {
 	nativeIntroductionCommandWorkload(t, "history-loss")
 }
 
-func TestNativeIntroductionOriginalCommandFailureTCP(t *testing.T) {
+func TestNativeIntroductionOriginalCommandFailureBothCarriers(t *testing.T) {
 	for _, fault := range []string{"protection-loss", "clock-loss"} {
 		t.Run(fault, func(t *testing.T) { nativeIntroductionCommandWorkload(t, fault) })
 	}
@@ -54,12 +53,12 @@ func TestNativeIntroductionOriginalCommandFailureTCP(t *testing.T) {
 
 func nativeIntroductionCommandWorkload(t *testing.T, mode string) {
 	commandBinary := processfixture.PinnedCommand(t)
-	for _, carrier := range []string{epoch.CarrierClosedTCP} {
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			processfixture.WaitAdmissionHour(t)
 			spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 			spec.Nodes = spec.Nodes[:1]
-			listeners := make(map[[32]byte]net.Listener)
+			listeners := make(map[[32]byte]func())
 			certificates := make(map[[32]byte]tls.Certificate)
 			for _, id := range []byte{12, 13, 14, 15, 21, 22, 23, 24, 25, 17} {
 				domain, subrole := byte(1), byte(1)
@@ -121,9 +120,7 @@ func nativeIntroductionCommandWorkload(t *testing.T, mode string) {
 					"participation_root": filepath.Join(t.TempDir(), "participation"), "spend_root": t.TempDir(),
 					"hosting_root": processfixture.ProcessBudget(t), "certificate": cert, "private_key": key,
 					"work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
-				if err := listeners[nodeID].Close(); err != nil {
-					t.Fatal(err)
-				}
+				listeners[nodeID]()
 				forwarding = append(forwarding, processfixture.StartFreshRole(t, "forwarding", commandBinary, writeAuthorityProcessPlan(t, plan), id))
 			}
 			cert, key := processfixture.WriteNativeCredential(t, certificates[[32]byte{25}])
@@ -137,9 +134,7 @@ func nativeIntroductionCommandWorkload(t *testing.T, mode string) {
 			if mode == "undercoverage" {
 				nodePlan["work"] = hosting.Traffic{Tx: (1 << 20) - 1}
 			}
-			if err := listeners[[32]byte{25}].Close(); err != nil {
-				t.Fatal(err)
-			}
+			listeners[[32]byte{25}]()
 			process := processfixture.StartFreshRole(t, "introduction", commandBinary, writeAuthorityProcessPlan(t, nodePlan), 25)
 			root := t.TempDir()
 			plan := funding.Plan{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), HostingRoot: processfixture.ProcessBudget(t),

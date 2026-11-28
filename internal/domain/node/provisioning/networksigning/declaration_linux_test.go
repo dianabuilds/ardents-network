@@ -19,9 +19,9 @@ import (
 )
 
 func TestNetworkSigningIndependentRecordAndBinding(t *testing.T) {
-	p, key, message, reference := provisionfixture.RecordSigningPlan(t)
-	digest := sha256.Sum256(message)
-	raw := provisionfixture.SigningDeclaration(t, "node-record", p, reference)
+	p, key, _, reference := provisionfixture.RecordSigningPlan(t)
+	from, _ := networkdraft.ParseTime(p["valid_from"].(string))
+	until, _ := networkdraft.ParseTime(p["valid_until"].(string))
 	admit := func(raw, prepared []byte, pin string) *networkSigning {
 		t.Helper()
 		s, err := admitNetworkSigning("sign-initial-node-record", raw, prepared, pin)
@@ -30,15 +30,35 @@ func TestNetworkSigningIndependentRecordAndBinding(t *testing.T) {
 		}
 		return s
 	}
-	s := admit(raw, message, hex.EncodeToString(digest[:]))
-	from, _ := networkdraft.ParseTime(p["valid_from"].(string))
-	until, _ := networkdraft.ParseTime(p["valid_until"].(string))
-	f, err := networkfixture.BuildRecord(networkfixture.RecordSpec{NetworkID: [32]byte{1}, NodeID: [32]byte{2}, Generation: 1, ValidFrom: from, ValidUntil: until, Family: "family-one", Endpoint: "127.0.0.1:4401", Carrier: p["carrier"].(string), Capability: 2, Capacity: 3, PrivateKey: key})
-	outputs, signErr := s.sign(key, reference)
-	if err != nil || signErr != nil || len(outputs) != 1 || outputs[0].name != "node-record.bin" || !bytes.Equal(outputs[0].raw, f.Raw) {
-		t.Fatal("independent signature transcript mismatch", err, signErr)
+	// Each selected Carrier is signed from the independent fixture transcript.
+	// The prepared message and the pin come from that transcript, not from the
+	// declaration under test.
+	var raw, message []byte
+	var digest [32]byte
+	var s *networkSigning
+	for _, carrier := range []string{"ardents-carrier-tcp-tls-v2", "ardents-carrier-quic-v2"} {
+		plan := provisionfixture.RecordPlan(key.Public().(ed25519.PublicKey))
+		plan["carrier"] = carrier
+		declaration := provisionfixture.SigningDeclaration(t, "node-record", plan, reference)
+		f, err := networkfixture.BuildRecord(networkfixture.RecordSpec{NetworkID: [32]byte{1}, NodeID: [32]byte{2}, Generation: 1, ValidFrom: from, ValidUntil: until, Family: "family-one", Endpoint: "127.0.0.1:4401", Carrier: carrier, Capability: 2, Capacity: 3, PrivateKey: key})
+		if err != nil {
+			t.Fatal(carrier, err)
+		}
+		prepared := f.Raw[:len(f.Raw)-ed25519.SignatureSize]
+		sum := sha256.Sum256(prepared)
+		signed, err := admitNetworkSigning("sign-initial-node-record", declaration, prepared, hex.EncodeToString(sum[:]))
+		if err != nil {
+			t.Fatal("selected Carrier binding refused", carrier, err)
+		}
+		outputs, signErr := signed.sign(key, reference)
+		if signErr != nil || len(outputs) != 1 || outputs[0].name != "node-record.bin" || !bytes.Equal(outputs[0].raw, f.Raw) {
+			t.Fatal("independent signature transcript mismatch", carrier, signErr)
+		}
+		if carrier == "ardents-carrier-tcp-tls-v2" {
+			raw, message, digest, s = declaration, prepared, sum, signed
+		}
 	}
-	for _, fault := range []string{"prepared", "pin", "mixed", "duplicate", "trailing", "wrong-purpose", "fraction", "unknown", "quic"} {
+	for _, fault := range []string{"prepared", "pin", "mixed", "duplicate", "trailing", "wrong-purpose", "fraction", "unknown", "other-carrier"} {
 		t.Run(fault, func(t *testing.T) {
 			r, prepared, pin := bytes.Clone(raw), bytes.Clone(message), hex.EncodeToString(digest[:])
 			switch fault {
@@ -58,7 +78,9 @@ func TestNetworkSigningIndependentRecordAndBinding(t *testing.T) {
 				r = bytes.Replace(r, []byte("05:30:00Z"), []byte("05:30:00.1Z"), 1)
 			case "unknown":
 				r = bytes.Replace(r, []byte(`"record":`), []byte(`"private":true,"record":`), 1)
-			case "quic":
+			case "other-carrier":
+				// The other selected Carrier is valid, but it is not the Record
+				// whose prepared message and pin are presented.
 				r = bytes.ReplaceAll(r, []byte("ardents-carrier-tcp-tls-v2"), []byte("ardents-carrier-quic-v2"))
 			}
 			if _, err := admitNetworkSigning("sign-initial-node-record", r, prepared, pin); err == nil {
@@ -70,11 +92,11 @@ func TestNetworkSigningIndependentRecordAndBinding(t *testing.T) {
 		})
 	}
 	wrong := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{72}, 32))
-	if _, err = s.sign(wrong, reference); err == nil {
+	if _, err := s.sign(wrong, reference); err == nil {
 		t.Fatal("foreign key signed")
 	}
 	for _, now := range []time.Time{reference.Add(-time.Minute - time.Nanosecond), reference.Add(5*time.Minute + time.Nanosecond), from.Add(-time.Nanosecond), until} {
-		if _, err = s.sign(key, now); err == nil {
+		if _, err := s.sign(key, now); err == nil {
 			t.Fatal("invalid actual time signed", now)
 		}
 	}
