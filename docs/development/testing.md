@@ -2544,76 +2544,22 @@ prerequisites and test outcomes.
 The maintained local profiles are:
 
 - `installation-native-linux`, invoked by `make installation-native-check`,
-  exercises the original manager-reference transport with actual Unix I/O:
-  bounded outer/inner length refusal before exposing bytes, exact validated
-  frame remainder, original blocked read/write interruption and synchronous
-  Close join, and late-call refusal. These physical controls provide no successful
-  manager reference, Release, startup or readiness facts. Actual RefUnit and
-  manager replacement/reload evidence requires a separately owned real manager.
-  It also exercises the fixed-file Module through its actual Create/Replace/Commit/Close
-  Interface: exclusive empty birth, detached input bytes, original parent/inode/
-  access/link/ctime refusal after journal I/O, same-inode writes, original
-  cancellation and kernel descriptor absence after Close. Root integration
-  controls retain journal-before-payload and same-record torn-prefix repair.
-  These physical fixtures grant no Release, manager or startup authority.
-  also exercises the local completion Module: actual root peer credentials,
-  exact/rejected/short replies, original guard/socket-record/socket substitution
-  before output, retained cancellation and physical descriptor/callback join.
-  Wire fixtures grant no root archival, startup, manager or runtime authority.
-  Endpoint Plan's `TestInstallationNativeRequest*` exercises the original
-  root-owned declaration file, including access and link refusals, mutation
-  during read, cancellation and origin reobservation.
-  The profile selects the `installation_native` Linux tests in new Installation. It requires
-  a root driver and `ARDENTS_INSTALLATION_NATIVE_ROOT` naming an existing direct
-  root:root temporary parent with trusted non-writable ancestors outside the
-  repository. `TestInstallationNativeCompletedClock*` checks a real mutable root
-  clock writer, exact access/type/link refusal, parent substitution, lost parent
-  descriptor and descriptor return. It supplies no completed history or Startup
-  authority. The profile tests real file ownership, links, inode/content/ancestor changes
-  during request reading and original cancellation. Its preparation-journal
-  mechanisms check durable ordered phases, refusal of retained/foreign residue
-  and preservation of an actually written phase after cancellation. These
-  records describe filesystem effects without granting account or recovery
-  authority. The initial-root mechanism checks an actual exclusive kernel lease,
-  physical release, refusal of existing roots and changed root/lock identities;
-  request custody is reobserved against the original inode and bytes. The
-  separately owned directory Module retains its own original caller and private
-  born inode state: actual filesystem tests exercise exclusive creation, own
-  sibling reuse, foreign-root refusal, same-owner/mode inode substitution,
-  detached device/inode mutation and original cancellation before birth. Root
-  preparation and independently admitted installed inspection are real callers;
-  the Module supplies no account selection, journal/lease or startup authority. Generation
-  staging checks exclusive directory birth, intent-before-write, root-owned exact
-  files, complete owned inventories, retained first refusal and post-write
-  cancellation without selection or lease release. Filesystem fixtures supply
-  no installation of global paths. Fixed-creation mechanisms check actual
-  inode records before payload, refusal without the original phase, exclusive
-  file/directory birth and cancellation retaining an empty recorded leaf. They supply
-  no manager completion. Access/selection components check same-inode group/mode
-  promotion with the original kernel lease, pre-intent refusal, exact selected
-  bytes and bounded stopped-unit observation grammar. Intent archival checks
-  exact durable copy before original unlink, original cancellation with the
-  pending inode retained, and refusal of premature or substituted archives.
-  These filesystem records do not attest genuine manager completion.
-  Installed inspection components check a retained existing kernel lease,
-  original same-byte inode substitution and mutable-ancestor replacement with
-  the leaf inode unchanged. Portable stored-observation controls check exact
-  canonical binding, descriptor/resources and rendered declarations; public
-  observation data cannot recreate Release authorization. They do not qualify
-  a successful installed account/resource/manager composition.
-  Portable stopped-manager controls preserve D-Bus signatures and exact integer
-  observations, reject duplicate/unknown variant fields, and require configured
-  Endpoint identity, protection, command/arguments/flags and an unstarted command
-  history. Missing/null/wrong-type fields and weaker values refuse. The existing
-  249-only absence of selectable lifetime properties is kept explicitly;
-  unsupported managers remain refused. These are configuration-rule controls,
-  not real loaded Endpoint, containment or installed-start qualification.
-  Manager property fixtures
-  are parser evidence; they do not invoke reload or qualify a stopped installation. They supply
-  no Enrollment, Release or Endpoint-account authority. Missing prerequisites fail;
-  this filesystem component profile supplies no systemd, installed-start or
-  confinement qualification. Ordinary quick checks cross-compile its tagged
-  tests into the external quality cache;
+  selects `TestInstallationNative*` under the `installation_native` build tag
+  in Endpoint launch, plan and generation and platform cgroup, process and
+  systemd. Endpoint Plan checks custody of the original root-owned request,
+  including mutation, access, cancellation and origin reobservation. Endpoint
+  Generation checks exclusive birth and sealing, original inode and exact bytes,
+  inventory and access refusals, snapshots and physical Close. Endpoint launch
+  checks root startup refusal before effects. The platform tests exercise cgroup
+  and proc imitation refusals, process credentials and cancellation, bounded
+  manager-command output, and manager-reference framing and joined I/O.
+  The historical profile and test selector names remain; they do not identify
+  a current Installation domain. The profile requires a root driver and
+  `ARDENTS_INSTALLATION_NATIVE_ROOT` naming an existing direct root:root
+  temporary parent with trusted non-writable ancestors outside the repository.
+  Missing prerequisites fail. These component tests do not establish a real
+  manager replacement, installed startup, confinement or Service qualification.
+  Ordinary quick checks cross-compile the tagged tests into the external cache;
 - developer, deterministic, process, package-e2e, headless-network, race, and fuzz;
 - the former `qualification` aggregate and its `endpoint-portable-ubuntu` /
   `endpoint-replacement-ubuntu` lanes are retired with the per-user Portable
@@ -4151,7 +4097,7 @@ inventory I/O before the first outside observation. Both actual pre-expiry and
 post-expiry decisions, both wrong-phase refusals and unchanged floors remain
 required; no supplied reference time or product timeout replaces that crossing.
 
-### Shared physical birth and finalized native QA controls
+### Finalized native QA controls
 
 The former `TestJoinBirthsNative*` original journal/birth controls,
 `TestJoinPreparationNativeInitialStoppedAndIndependentHistory`, the JOIN
@@ -4165,12 +4111,6 @@ qualification; see `TestNativeJoinPlatformInstalledLifecycle` in `tests/e2e/node
 fixed manager grammar still admits only the JOIN object on the retained
 read-only JoinRuntime vocabulary and rejects every other Node/Source object and
 all jobs, even when another role's job flags are supplied.
-
-`installation-native-linux` additionally exercises RootBirth's actual same-inode
-delivery/seal, cancellation, substituted inode, nonempty birth and retained data
-through physical Close. Fixedfile's root0600 birth controls verify same-inode
-private delivery, copied input and secret erasure only after native joins;
-complete-file replacement and foreign-group private births remain refused.
 
 Finalized native development QA may retire duplicate raw cases and archived ELF
 payloads only after original scope/resource joins, a fresh zero-reference scan,
