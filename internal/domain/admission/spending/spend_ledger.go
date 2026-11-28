@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/durablefile"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
@@ -141,7 +142,7 @@ func syncClosedSpendRoot(path string) error {
 	if err != nil {
 		return err
 	}
-	return syncClosedSpendDirectory(filepath.Dir(path))
+	return durablefile.SyncDirectory(filepath.Dir(path))
 }
 
 // Close releases the process-held journal lease. It does not erase spent
@@ -461,5 +462,5 @@ func replaceClosedReplayFile(path string, raw []byte) error {
 	if err = os.Rename(temporaryPath, path); err != nil {
 		return err
 	}
-	return syncClosedSpendDirectory(root)
+	return durablefile.SyncDirectory(root)
 }

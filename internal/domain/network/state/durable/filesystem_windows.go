@@ -3,10 +3,11 @@
 package durable
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 	"syscall"
+
+	"github.com/dianabuilds/ardents-network/internal/durablefile"
 )
 
 type rootLease struct{ handle syscall.Handle }
@@ -33,18 +34,14 @@ func openRootLease(root string, disposition uint32) (rootLease, error) {
 	if err != nil {
 		return rootLease{}, fmt.Errorf("acquire exclusive state-root lease: %w", err)
 	}
-	var info syscall.ByHandleFileInformation
-	if err := syscall.GetFileInformationByHandle(handle, &info); err != nil || info.FileAttributes&(syscall.FILE_ATTRIBUTE_REPARSE_POINT|syscall.FILE_ATTRIBUTE_DIRECTORY) != 0 || info.NumberOfLinks != 1 {
-		return rootLease{}, errors.Join(fmt.Errorf("state-root lease is not a regular file"), err, syscall.CloseHandle(handle))
+	if err := durablefile.CheckLeaseIdentity(handle, "state-root lease is not a regular file"); err != nil {
+		return rootLease{}, err
 	}
 	return rootLease{handle: handle}, nil
 }
 
 func (lease rootLease) release() error {
-	if lease.handle == 0 || lease.handle == syscall.InvalidHandle {
-		return nil
-	}
-	if err := syscall.CloseHandle(lease.handle); err != nil {
+	if err := durablefile.ReleaseLeaseHandle(lease.handle); err != nil {
 		return fmt.Errorf("release state-root lease: %w", err)
 	}
 	return nil

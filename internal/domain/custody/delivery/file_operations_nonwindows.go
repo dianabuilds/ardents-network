@@ -5,6 +5,8 @@ package delivery
 import (
 	"errors"
 	"os"
+
+	"github.com/dianabuilds/ardents-network/internal/durablefile"
 )
 
 func createCredentialStaging(parent, prefix string, _ bool) (*os.File, error) {
@@ -35,15 +37,4 @@ func sameCredentialFile(file *os.File, path string) bool {
 	return openErr == nil && nameErr == nil && os.SameFile(opened, named)
 }
 
-func syncDirectory(path string) error {
-	directory, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	syncErr := directory.Sync()
-	closeErr := directory.Close()
-	if syncErr != nil {
-		return syncErr
-	}
-	return closeErr
-}
+func syncDirectory(path string) error { return durablefile.SyncDirectory(path) }
