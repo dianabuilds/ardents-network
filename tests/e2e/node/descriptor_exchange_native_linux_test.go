@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,15 +34,15 @@ import (
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
 )
 
-func TestNativeDescriptorPublishLookupAndReopenTCP(t *testing.T) {
+func TestNativeDescriptorPublishLookupAndReopenBothCarriers(t *testing.T) {
 	nativeDescriptorCommandWorkload(t, "cancel")
 }
 
-func TestNativeDescriptorUndercoverageBeforeSpendTCP(t *testing.T) {
+func TestNativeDescriptorUndercoverageBeforeSpendBothCarriers(t *testing.T) {
 	nativeDescriptorCommandWorkload(t, "undercoverage")
 }
 
-func TestNativeDescriptorOriginalCommandFailureTCP(t *testing.T) {
+func TestNativeDescriptorOriginalCommandFailureBothCarriers(t *testing.T) {
 	for _, fault := range []string{"protection-loss", "clock-loss", "store-marker-loss", "cpu-pressure"} {
 		t.Run(fault, func(t *testing.T) { nativeDescriptorCommandWorkload(t, fault) })
 	}
@@ -51,7 +50,7 @@ func TestNativeDescriptorOriginalCommandFailureTCP(t *testing.T) {
 
 func nativeDescriptorCommandWorkload(t *testing.T, fault string) {
 	binary := processfixture.PinnedCommand(t)
-	for _, carrier := range []string{epoch.CarrierClosedTCP} {
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			processfixture.WaitAdmissionHour(t)
 			spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
@@ -59,15 +58,11 @@ func nativeDescriptorCommandWorkload(t *testing.T, fault string) {
 			for _, id := range []byte{17, 18} {
 				node := spec.Nodes[1]
 				node.NodeID, node.RoleDomain, node.Subrole = [32]byte{id}, 2, 5
-				node.Endpoint = "127.0.0.1:1"
+				node.Carrier, node.Endpoint = carrier, "127.0.0.1:1"
 				if id == 17 {
-					listener, err := net.Listen("tcp", "127.0.0.1:0")
-					if err != nil {
-						t.Fatal(err)
-					}
-					t.Cleanup(func() { _ = listener.Close() })
-					listeners[node.NodeID] = listener
-					node.Endpoint = listener.Addr().String()
+					endpoint, release := processfixture.ReserveCarrierAddress(t, "127.0.0.1", carrier)
+					listeners[node.NodeID] = release
+					node.Endpoint = endpoint
 				} else {
 					node.RoleDomain, node.Subrole = 4, 3
 				}
@@ -148,9 +143,7 @@ func nativeDescriptorCommandWorkload(t *testing.T, fault string) {
 					config["network"] = networkPlan
 					descriptorConfig = config
 				}
-				if err := listeners[id].Close(); err != nil {
-					t.Fatal(err)
-				}
+				listeners[id]()
 				var p *processfixture.NativeProcess
 				if id == [32]byte{17} {
 					p = processfixture.StartFreshRole(t, "descriptor", binary, writeNodePlan(t, config), id[0])

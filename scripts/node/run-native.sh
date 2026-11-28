@@ -32,12 +32,12 @@ verify "$ARDENTS_NODE_E2E_TEST" "$ARDENTS_NODE_E2E_TEST_SHA256"
 verify "$ARDENTS_NODE_RESOURCE_TEST" "$ARDENTS_NODE_RESOURCE_TEST_SHA256"
 
 # Verify discovery before executing; a selected profile can never pass zero tests.
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeNodeForwardingTCP$' | grep -Fx TestNativeNodeForwardingTCP >/dev/null
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeNodeProvisionedCertificateTCP$' | grep -Fx TestNativeNodeProvisionedCertificateTCP >/dev/null
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeNodePartialStartupRefusalsTCP$' | grep -Fx TestNativeNodePartialStartupRefusalsTCP >/dev/null
-"$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeNode' | grep '^TestNativeNodeParentRefillAndReopenTCP$' >/dev/null
-"$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeNode' | grep '^TestNativeNodeOriginalAuthorityAndJoinTCP$' >/dev/null
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeNodeUnavailableCompletionRetainsOriginalProducerTCP$' | grep -Fx TestNativeNodeUnavailableCompletionRetainsOriginalProducerTCP >/dev/null
+"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeNodeForwardingBothCarriers$' | grep -Fx TestNativeNodeForwardingBothCarriers >/dev/null
+"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeNodeProvisionedCertificateBothCarriers$' | grep -Fx TestNativeNodeProvisionedCertificateBothCarriers >/dev/null
+"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeNodePartialStartupRefusalsBothCarriers$' | grep -Fx TestNativeNodePartialStartupRefusalsBothCarriers >/dev/null
+"$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeNode' | grep '^TestNativeNodeParentRefillAndReopenBothCarriers$' >/dev/null
+"$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeNode' | grep '^TestNativeNodeOriginalAuthorityAndJoinBothCarriers$' >/dev/null
+"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeNodeUnavailableCompletionRetainsOriginalProducerBothCarriers$' | grep -Fx TestNativeNodeUnavailableCompletionRetainsOriginalProducerBothCarriers >/dev/null
 "$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeNodeRepairRefusalKeepsBoundedReport$' | grep -Fx TestNativeNodeRepairRefusalKeepsBoundedReport >/dev/null
 "$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeForwardingRetainedLifecycle$' | grep '^TestNativeForwardingRetainedLifecycle$' >/dev/null
 "$ARDENTS_NODE_RESOURCE_TEST" -test.list='^TestOriginalNative' | grep '^TestOriginalNativeProcessProfile$' >/dev/null
@@ -64,6 +64,6 @@ systemd-run --quiet --wait --pipe --collect --unit="$unit" \
     --setenv=GOMAXPROCS=1 --setenv=GOMEMLIMIT=512MiB \
     -- "$ARDENTS_NODE_RESOURCE_TEST" -test.v=true -test.run='^Test(MeasuredBriefDevelopmentStallsPreserveAdmission|NativeMemoryEventsSinglePassEquivalence|ProfileAndOriginalCallerRefuseBeforeNativeEffects|NativePressureAndUnavailableIntervalDenyAdmission|RequiredNativeCounterIsNotAnUnknownZero|RequiredPressureRejectsMissingNonfiniteAndAmbiguous|OriginalNative(ProcessProfile|EvidenceLossRetainsActualCloseFailure|ManagedMemoryPressureRetires|PlacementAndCallerRetire))$' -test.timeout=90s
 
-"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeNodeParentRefillAndReopenTCP$' -test.timeout=3m
-"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeNodeOriginalAuthorityAndJoinTCP$' -test.timeout=3m
+"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeNodeParentRefillAndReopenBothCarriers$' -test.timeout=3m
+"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeNodeOriginalAuthorityAndJoinBothCarriers$' -test.timeout=3m
 "$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNative(ForwardingRetainedLifecycle|NodePartialStartupRefusalsTCP|NodeUnavailableCompletionRetainsOriginalProducerTCP|NodeRepairRefusalKeepsBoundedReport|NodeForwardingTCP|NodeProvisionedCertificateTCP)$' -test.timeout=3m

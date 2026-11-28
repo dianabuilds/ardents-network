@@ -142,7 +142,7 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 	processfixture.WaitAdmissionHour(t)
 	spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 	spec.Nodes = spec.Nodes[:1]
-	listeners := make(map[[32]byte]net.Listener)
+	listeners := make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
 	for i := byte(12); i <= 21; i++ {
 		domain, subrole := byte(1), byte(1)
@@ -189,9 +189,7 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 		if cancelRefill && i < 16 {
 			plan["work"] = hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}
 		}
-		if err := listeners[id].Close(); err != nil {
-			t.Fatal(err)
-		}
+		listeners[id]()
 		config := processfixture.WriteConfig(t, plan)
 		peers = append(peers, startRouteBootstrapPeer(t, binary, config))
 		if (trackPair || cancelOpen) && i < 16 {

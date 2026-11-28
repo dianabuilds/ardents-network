@@ -10,6 +10,7 @@ import (
 	"net"
 	"testing"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 )
 
@@ -101,6 +102,13 @@ func AddRouteFixtureNodes(t testing.TB, spec *networkfixture.ClosedSpec, reserva
 		node.Endpoint, node.Carrier = address, carrier
 		certificates[node.NodeID] = RoleCertificate(t, node.PrivateKey)
 	}
+}
+
+// ReserveCarrierAddress reserves one address for the Carrier's protocol until
+// the caller releases it or the test ends. A second release is harmless.
+func ReserveCarrierAddress(t testing.TB, bindHost, carrier string) (string, func()) {
+	t.Helper()
+	return reserveTopologyAddress(t, bindHost, carrier == epoch.CarrierClosedTCP)
 }
 
 func reserveTopologyAddress(t testing.TB, bindHost string, tcp bool) (string, func()) {

@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,11 +28,11 @@ import (
 // Actual hash-pinned Node Issuer in its sole native leaf, genuine signed State,
 // prepared RSA/quota/results and Stock. Neighboring native Forwarding Nodes use
 // their required profile and full Hosting coverage; no successful response is supplied.
-func TestNativeIssuerBootstrapOrdinaryAndFreshSpendTCP(t *testing.T) {
+func TestNativeIssuerBootstrapOrdinaryAndFreshSpendBothCarriers(t *testing.T) {
 	testNativeIssuerWorkload(t, "cancel")
 }
 
-func TestNativeIssuerOriginalFailureTCP(t *testing.T) {
+func TestNativeIssuerOriginalFailureBothCarriers(t *testing.T) {
 	for _, fault := range []string{"protection-loss", "clock-loss", "key-loss"} {
 		t.Run(fault, func(t *testing.T) { testNativeIssuerWorkload(t, fault) })
 	}
@@ -42,19 +41,15 @@ func TestNativeIssuerOriginalFailureTCP(t *testing.T) {
 func testNativeIssuerWorkload(t *testing.T, fault string) {
 	t.Helper()
 	binary := processfixture.PinnedCommand(t)
-	for _, carrier := range []string{epoch.CarrierClosedTCP} {
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			processfixture.WaitAdmissionHour(t)
 			spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 			listeners, certificates := addForwardingNodes(t, &spec, carrier, 1)
 			issuerID := spec.Nodes[0].NodeID
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = listener.Close() })
-			spec.Nodes[0].Endpoint = listener.Addr().String()
-			listeners[issuerID] = listener
+			issuerEndpoint, releaseIssuer := processfixture.ReserveCarrierAddress(t, "127.0.0.1", carrier)
+			spec.Nodes[0].Endpoint, spec.Nodes[0].Carrier = issuerEndpoint, carrier
+			listeners[issuerID] = releaseIssuer
 			certificates[issuerID] = processfixture.RoleCertificate(t, spec.Nodes[0].PrivateKey)
 			bundle, err := networkfixture.BuildClosed(spec)
 			if err != nil {
@@ -84,9 +79,7 @@ func testNativeIssuerWorkload(t *testing.T, fault string) {
 				budgets = append(budgets, budget)
 				plan := map[string]any{"network": seed(), "node_id": id, "spend_root": t.TempDir(), "hosting_root": budget, "certificate": certPath, "private_key": keyPath,
 					"work": hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
-				if err := listeners[id].Close(); err != nil {
-					t.Fatal(err)
-				}
+				listeners[id]()
 				if id == issuerID {
 					networkPlan := seed()
 					networkPlan.ClockObservationFile = issuerClock

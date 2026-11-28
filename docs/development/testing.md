@@ -162,7 +162,7 @@ platform unit with its mandatory `platform check` ExecStartPre gate,
 `ardents-next forwarding repair-retained`. Retained native evidence is
 `TestNativeForwardingPlatformInstalledLifecycle` in `tests/e2e/nodeinstalled` under the
 `forwarding_platform_native` build tag (the installed gate),
-`TestNativeNodeForwardingTCP` and `TestNativeForwardingRetainedLifecycle` in
+`TestNativeNodeForwardingBothCarriers` and `TestNativeForwardingRetainedLifecycle` in
 `forwarding-process-linux` (`node_process_native`). Forwarding Release signing
 is preserved and cut over to the static `ardents-next` program and `infrastructure.PlatformUnitTemplate`;
 the retained signing controls below remain required. The shared candidate
@@ -179,7 +179,7 @@ removal, retained `--retained-config` relaunch, and SIGKILL crash refusal (the
 next retained opening refuses before listening). Its lifecycle legs are
 single-unit: one JOIN pair member owns its own participation root and sole
 node-duty fence; genuine paired JOIN byte transfer remains
-`TestNativeJoinDuplexAndReopenTCP` in `join-process-linux`.
+`TestNativeJoinDuplexAndReopenBothCarriers` in `join-process-linux`.
 `TestNativeJoinPlatformInstalledLifecycle` in `tests/e2e/nodeinstalled` under the `join_platform_native`
 build tag is the installed gate against the real platform systemd manager: the
 mandatory `platform check` ExecStartPre of `ardents-join.service`,
@@ -549,8 +549,8 @@ The certificate purpose also runs the original input/refusal/partial-write and
 killed-then-Wait-joined process-cut controls. Shared native writer/custody rules
 are unchanged; their complete existing profile remains required.
 
-`node-process-linux` includes `TestNativeNodeProvisionedCertificateTCP`, and
-`node-join-linux` includes `TestNativeJoinProvisionedCertificateTCP`. Genuine
+`node-process-linux` includes `TestNativeNodeProvisionedCertificateBothCarriers`, and
+`node-join-linux` includes `TestNativeJoinProvisionedCertificateBothCarriers`. Genuine
 key/preparation/Record/certificate commands supply the exact original runtime
 paths. The independent State fixture's canonical Record must match the actual
 producer bytes. Signed State/profile and Admission/cohort authorities remain
@@ -864,7 +864,7 @@ and join the original observation; a late result cannot return a token or deposi
 verified stock. Fixture authority facts here do not establish signed Network or
 successful Route admission.
 
-`TestFundedSourceBootstrapAndAdmittedIssuanceTCP` exercises the production
+`TestFundedSourceBootstrapAndAdmittedIssuanceBothCarriers` exercises the production
 cold Source funding composition against actual signed Network, approved holder,
 blind issuer, receiving Admission and Hosting/Route owners. Exactly two finite
 bootstrap batches precede fresh admitted Source channels and an ordinary issuer
@@ -2401,7 +2401,7 @@ DynamicUser, NoNewPrivileges and PrivateTmp; exact own-unit stop and driver join
 provide ordinary cleanup. Manager expiry bounds them even if the driver exits.
 They remain outside the measured Node leaf; selected Node limits are unchanged.
 
-`TestNativeDescriptorPartialStartupRefusalsTCP` runs the canonical
+`TestNativeDescriptorPartialStartupRefusalsBothCarriers` runs the canonical
 command against wrong profile, unknown field, nested roots, wrong role or TLS
 key, missing Hosting and foreign Store/Receiving inputs. Every refused process
 joins before separate fresh startup with corrected declarations. Unaccepted
@@ -2409,14 +2409,14 @@ foreign input bytes remain unchanged, no Receiving spend history is created,
 and any acquired participation producer has been released. Only the fixture's
 unaccepted foreign files are removed; accepted durable records are never reset.
 
-`TestNativeDescriptorUndercoverageBeforeSpendTCP` supplies genuine
+`TestNativeDescriptorUndercoverageBeforeSpendBothCarriers` supplies genuine
 Stock/Prefix/Forwarding transport to the canonical Descriptor command with work
 one byte below the required Control coverage. Refusal must leave Receiving
 history and Store records unchanged. After original command join a separate
 invocation with full coverage uses the same durable roots and performs real
 publication and exact lookup. No token refund or accepting weaker path is added.
 
-`TestNativeDescriptorOperationBoundariesTCP` schedules only returns of
+`TestNativeDescriptorOperationBoundariesBothCarriers` schedules only returns of
 genuine State observations on the actual request stack. It observes full native
 Hosting reservation before spend, irreversible Receiving journal growth before
 Store mutation, and the post-write Store observer after real record/directory
@@ -2451,7 +2451,7 @@ and refuse revision rollback. The measured filesystem remains mounted; this
 establishes process-crash recovery, not power-loss or hardware durability. A
 missing selected tracing prerequisite is a failed environment, never a skip.
 
-`TestNativeDescriptorUnavailableCompletionRetainsOriginalProducerTCP`
+`TestNativeDescriptorUnavailableCompletionRetainsOriginalProducerBothCarriers`
 occupies the real participation journal during canonical command cancellation.
 The bounded unavailable report cannot release the command-owned State or exit
 ahead of original cleanup. Failed producer cleanup remains failed after actual
@@ -2504,7 +2504,7 @@ installed operation, independent controller, capacity or privacy qualification.
 The Node owner binary runs the original authority controls of all five roles
 and the workload drivers for Descriptor, Introduction, Issuer and JOIN.
 Each driver launches its original Node process from the pinned owner binary.
-`TestNativeNodeOriginalAuthorityAndJoinTCP` also supplies a direct Forwarding control
+`TestNativeNodeOriginalAuthorityAndJoinBothCarriers` also supplies a direct Forwarding control
 for the deferred Carrier. An actual signed historical QUIC member is retained
 by genuine State, then passed to `node.ListenForwarding` under the actual native
 process Guard. Refusal must contain the exact Carrier cause and only its fixed

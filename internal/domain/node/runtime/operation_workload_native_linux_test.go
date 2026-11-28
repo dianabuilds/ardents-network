@@ -40,8 +40,8 @@ import (
 
 // Fault scheduling pauses an actual State return on the real operation stack.
 // Files only coordinate the independent test driver; they authorize no effect.
-func TestNativeDescriptorOperationBoundariesTCP(t *testing.T) {
-	for _, carrier := range []string{epoch.CarrierClosedTCP} {
+func TestNativeDescriptorOperationBoundariesBothCarriers(t *testing.T) {
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		for _, phase := range []string{"pre-spend", "pre-spend-stop", "pre-spend-successor", "pre-spend-process-loss", "post-spend", "post-commit", "post-commit-late-store-loss", "post-commit-concurrent"} {
 			t.Run(string(carrier)+"/"+phase, func(t *testing.T) { nativeDescriptorOperationParent(t, carrier, phase) })
 		}
@@ -216,8 +216,8 @@ func nativeDescriptorOperationParent(t *testing.T, carrier string, phase string)
 
 // Fault scheduling pauses an actual State return on the real operation stack.
 // Files only coordinate the independent test driver; they authorize no effect.
-func TestNativeIntroductionOperationBoundariesTCP(t *testing.T) {
-	for _, carrier := range []string{epoch.CarrierClosedTCP} {
+func TestNativeIntroductionOperationBoundariesBothCarriers(t *testing.T) {
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		for _, phase := range []string{"pre-spend", "pre-spend-stop", "pre-spend-successor", "pre-spend-process-loss", "post-spend", "post-commit", "post-commit-concurrent", "post-commit-late-history-loss"} {
 			t.Run(string(carrier)+"/"+phase, func(t *testing.T) { nativeIntroductionOperationParent(t, carrier, phase) })
 		}
@@ -381,16 +381,16 @@ func nativeIntroductionOperationParent(t *testing.T, carrier string, phase strin
 // Only schedules a real State return after actual result-journal growth. The
 // child opens the genuine original Node; the parent owns independent genuine
 // Stock and physical Prefixes. No fixture signs a successful runtime response.
-func TestNativeIssuerOperationJoinAndExactRetryTCP(t *testing.T) {
-	for _, carrier := range []string{epoch.CarrierClosedTCP} {
+func TestNativeIssuerOperationJoinAndExactRetryBothCarriers(t *testing.T) {
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		for _, mode := range []string{"retry", "pre-debit-caller", "post-debit-caller", "post-result-caller", "post-result-successor"} {
 			t.Run(string(carrier)+"/"+mode, func(t *testing.T) { nativeIssuerOperationParent(t, carrier, mode) })
 		}
 	}
 }
 
-func TestNativeIssuerStorageUncertaintyTCP(t *testing.T) {
-	for _, carrier := range []string{epoch.CarrierClosedTCP} {
+func TestNativeIssuerStorageUncertaintyBothCarriers(t *testing.T) {
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		for _, mode := range []string{"quota-uncertain", "result-uncertain"} {
 			t.Run(string(carrier)+"/"+mode, func(t *testing.T) { nativeIssuerOperationParent(t, carrier, mode) })
 		}
@@ -677,8 +677,8 @@ func nativeIssuerCommittedPair(t *testing.T, before, after []byte) ([]byte, []by
 
 // Fault scheduling pauses an actual State return on the real operation stack.
 // Files only coordinate the independent test driver; they authorize no effect.
-func TestNativeJoinOperationBoundariesTCP(t *testing.T) {
-	for _, carrier := range []string{epoch.CarrierClosedTCP} {
+func TestNativeJoinOperationBoundariesBothCarriers(t *testing.T) {
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		for _, phase := range []string{"pre-spend", "pre-spend-stop", "pre-spend-successor", "pre-spend-process-loss", "post-spend", "post-spend-concurrent"} {
 			t.Run(string(carrier)+"/"+phase, func(t *testing.T) { nativeJoinOperationParent(t, carrier, phase) })
 		}
@@ -828,7 +828,7 @@ type operationNetwork struct {
 	state          *state.State
 	profile        admission.AuthorityFacts
 	routeAuthority funding.Authority
-	listeners      map[[32]byte]net.Listener
+	listeners      map[[32]byte]func()
 	certificates   map[[32]byte]tls.Certificate
 	clock          string
 }
@@ -840,7 +840,7 @@ func openOperationNetwork(t *testing.T, carrier, measuredRole string) *operation
 	processfixture.WaitAdmissionHour(t)
 	spec, plan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 	spec.Nodes = spec.Nodes[:1]
-	fixture := &operationNetwork{plan: plan, listeners: make(map[[32]byte]net.Listener), certificates: make(map[[32]byte]tls.Certificate)}
+	fixture := &operationNetwork{plan: plan, listeners: make(map[[32]byte]func()), certificates: make(map[[32]byte]tls.Certificate)}
 	type duty struct{ id, domain, subrole byte }
 	roster := []duty{{12, 1, 1}, {13, 1, 1}, {14, 1, 2}, {15, 1, 2}}
 	switch measuredRole {
@@ -858,18 +858,11 @@ func openOperationNetwork(t *testing.T, carrier, measuredRole string) *operation
 		processfixture.AddReceivingFixtureNode(t, &spec, fixture.listeners, fixture.certificates, carrier, duty.id, duty.domain, duty.subrole)
 	}
 	if measuredRole == "issuer" {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-				t.Error(err)
-			}
-		})
+		// The measured Issuer is signed on the Carrier like every other duty.
 		original := &spec.Nodes[0]
-		original.Endpoint = listener.Addr().String()
-		fixture.listeners[original.NodeID] = listener
+		endpoint, release := processfixture.ReserveCarrierAddress(t, "127.0.0.1", carrier)
+		original.Endpoint, original.Carrier = endpoint, carrier
+		fixture.listeners[original.NodeID] = release
 		fixture.certificates[original.NodeID] = processfixture.RoleCertificate(t, original.PrivateKey)
 	}
 	fixture.spec = spec
@@ -928,9 +921,7 @@ func (f *operationNetwork) issuerObservation() (admission.AuthorityFacts, time.T
 
 func (f *operationNetwork) releasePort(t *testing.T, id byte) {
 	t.Helper()
-	if err := f.listeners[[32]byte{id}].Close(); err != nil {
-		t.Fatal(err)
-	}
+	f.listeners[[32]byte{id}]()
 }
 
 func (f *operationNetwork) startForwarding(t *testing.T, capacity uint64, ids ...byte) []*processfixture.NativeProcess {

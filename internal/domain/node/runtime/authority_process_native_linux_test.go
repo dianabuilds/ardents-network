@@ -3,7 +3,6 @@
 package runtime_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -52,7 +51,7 @@ type nativeOriginalAuthorityPlan struct {
 	Conflict                       []byte
 }
 
-func TestNativeNodeOriginalAuthorityAndJoinTCP(t *testing.T) {
+func TestNativeNodeOriginalAuthorityAndJoinBothCarriers(t *testing.T) {
 	if path := os.Getenv("ARDENTS_NODE_ORIGINAL_FIXTURE"); path != "" {
 		testNativeOriginalAuthorityChild(t, path)
 		return
@@ -61,15 +60,11 @@ func TestNativeNodeOriginalAuthorityAndJoinTCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			for index, fault := range []string{"stop", "caller", "stale-measurement", "successor", "profile-conflict", "member-expiry", "startup-cancel", "deferred-quic"} {
+			for index, fault := range []string{"stop", "caller", "stale-measurement", "successor", "profile-conflict", "member-expiry", "startup-cancel"} {
 				t.Run(fault, func(t *testing.T) {
-					selectedCarrier := carrier
-					if fault == "deferred-quic" {
-						selectedCarrier = transport.ClosedCarrierQUIC
-					}
-					spec, _, _, member, releaseSocket := authorityProcessInput(t, selectedCarrier, 12, 1, 1, fault)
+					spec, _, _, member, releaseSocket := authorityProcessInput(t, carrier, 12, 1, 1, fault)
 					bundle, err := networkfixture.BuildClosed(spec)
 					if err != nil {
 						t.Fatal(err)
@@ -95,22 +90,9 @@ func TestNativeNodeOriginalAuthorityAndJoinTCP(t *testing.T) {
 					plan.Conflict = changed.Profile
 					path := writeAuthorityProcessPlan(t, plan)
 					releaseSocket()
-					if fault == "deferred-quic" {
-						// A tripwire only: never accept or supply a successful peer.
-						// Historical signed QUIC may not be reinterpreted as TCP.
-						tcp, err := net.Listen("tcp", member.Endpoint)
-						if err != nil {
-							t.Fatal("TCP fallback tripwire unavailable", err)
-						}
-						defer func() {
-							if err := tcp.Close(); err != nil {
-								t.Error(err)
-							}
-						}()
-					}
 					unit := fmt.Sprintf("ardents-forwarding-owner-%d-%d.service", os.Getpid(), index)
 					t.Cleanup(func() { _ = exec.Command("systemctl", "stop", unit).Run() })
-					command := processfixture.OwnerTestCommand(t, unit, binary, "TestNativeNodeOriginalAuthorityAndJoinTCP", "ARDENTS_NODE_ORIGINAL_FIXTURE", path, 120)
+					command := processfixture.OwnerTestCommand(t, unit, binary, "TestNativeNodeOriginalAuthorityAndJoinBothCarriers", "ARDENTS_NODE_ORIGINAL_FIXTURE", path, 120)
 					output, err := command.CombinedOutput()
 					if err != nil {
 						t.Fatalf("genuine original native composition failed: %v\n%s", err, output)
@@ -176,74 +158,10 @@ func testNativeOriginalAuthorityChild(t *testing.T, path string) {
 		}
 		return actual, err
 	}
-	var budgetBefore []byte
-	if plan.Fault == "deferred-quic" {
-		budgetBefore, err = os.ReadFile(filepath.Join(plan.Hosting, "budget.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 	original, err := node.ListenForwarding(ctx, node.ForwardingConfig{Authority: role.Authority{Current: current, Duty: retained, Profile: view.Profile().ProfileBinding},
 		ParticipationRoot: plan.Participation, SpendRoot: plan.Spend, HostingRoot: plan.Hosting, Certificate: plan.Certificate, PrivateKey: plan.PrivateKey,
 		Work: hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}})
 	binding := spending.Binding{NetworkID: view.Profile().Network, ProfileDigest: view.Profile().Digest, ReceiverNodeID: member.NodeID, ReceiverDutyGeneration: member.DutyGeneration}
-	if plan.Fault == "deferred-quic" {
-		if original != nil {
-			_ = original.Close()
-			t.Fatal("deferred Carrier returned an original invocation")
-		}
-		var onlyDeferred func(error) bool
-		seenDeferred := false
-		onlyDeferred = func(cause error) bool {
-			if cause == nil {
-				return false
-			}
-			if joined, ok := cause.(interface{ Unwrap() []error }); ok {
-				children := joined.Unwrap()
-				if len(children) == 0 {
-					return false
-				}
-				for _, child := range children {
-					if !onlyDeferred(child) {
-						return false
-					}
-				}
-				return true
-			}
-			if _, wrapped := cause.(interface{ Unwrap() error }); wrapped {
-				return false
-			}
-			switch cause.Error() {
-			case "route Carrier profile is unsupported":
-				seenDeferred = true
-				return true
-			case "original Forwarding assignment unavailable":
-				// The Node's fixed startup context accompanies Authority.Member's
-				// refusal; it is not a physical cleanup wrapper or another cause.
-				return true
-			default:
-				return false
-			}
-		}
-		if member.CarrierProfile != string(transport.ClosedCarrierQUIC) || node.StartupFailure(err) == nil || !onlyDeferred(errors.Unwrap(err)) || !seenDeferred {
-			t.Fatal("actual process Guard/Node did not produce the exact deferred-Carrier refusal", err, errors.Unwrap(err))
-		}
-		if _, err := os.Lstat(plan.Participation); !errors.Is(err, os.ErrNotExist) {
-			t.Fatal("deferred Carrier created a producer root", err)
-		}
-		entries, err := os.ReadDir(plan.Spend)
-		if err != nil || len(entries) != 0 {
-			t.Fatal("deferred Carrier opened receiving history", err)
-		}
-		budgetAfter, err := os.ReadFile(filepath.Join(plan.Hosting, "budget.json"))
-		if err != nil || !bytes.Equal(budgetBefore, budgetAfter) {
-			t.Fatal("deferred Carrier opened or changed provider accounting", err)
-		}
-		if processfixture.OriginalListenerOccupied(t, member) {
-			t.Fatal("deferred Carrier retained a UDP listener")
-		}
-		return
-	}
 	if plan.Fault == "startup-cancel" {
 		if original != nil {
 			_ = original.Close()
@@ -502,7 +420,7 @@ func (caller *nativeDescriptorCaller) Err() error {
 
 // Native composition holds only a completed genuine State return, never a fake
 // accepting observation. The actual command has a separate positive workload.
-func TestNativeDescriptorOriginalAuthorityAndJoinTCP(t *testing.T) {
+func TestNativeDescriptorOriginalAuthorityAndJoinBothCarriers(t *testing.T) {
 	if path := os.Getenv("ARDENTS_DESCRIPTOR_ORIGINAL_FIXTURE"); path != "" {
 		nativeDescriptorAuthorityChild(t, path)
 		return
@@ -511,7 +429,7 @@ func TestNativeDescriptorOriginalAuthorityAndJoinTCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			for index, fault := range []string{"stop", "caller", "direct-caller", "stale-measurement", "successor", "profile-conflict", "member-expiry", "startup-cancel", "store-root-loss", "store-records-loss", "store-marker-loss", "store-lock-loss", "store-lease-fd-loss"} {
 				t.Run(fault, func(t *testing.T) {
@@ -543,7 +461,7 @@ func TestNativeDescriptorOriginalAuthorityAndJoinTCP(t *testing.T) {
 					releaseSocket()
 					unit := fmt.Sprintf("ardents-descriptor-owner-%d-%d.service", os.Getpid(), index)
 					t.Cleanup(func() { _ = exec.Command("systemctl", "stop", unit).Run() })
-					command := processfixture.OwnerTestCommand(t, unit, binary, "TestNativeDescriptorOriginalAuthorityAndJoinTCP", "ARDENTS_DESCRIPTOR_ORIGINAL_FIXTURE", path, 120)
+					command := processfixture.OwnerTestCommand(t, unit, binary, "TestNativeDescriptorOriginalAuthorityAndJoinBothCarriers", "ARDENTS_DESCRIPTOR_ORIGINAL_FIXTURE", path, 120)
 					if output, err := command.CombinedOutput(); err != nil {
 						t.Fatalf("genuine original Descriptor composition failed: %v\n%s", err, output)
 					}
@@ -854,7 +772,7 @@ func (caller *nativeIntroductionCaller) Err() error {
 
 // Native composition holds only a completed genuine State return, never a fake
 // accepting observation. The actual command has a separate positive workload.
-func TestNativeIntroductionOriginalAuthorityAndJoinTCP(t *testing.T) {
+func TestNativeIntroductionOriginalAuthorityAndJoinBothCarriers(t *testing.T) {
 	if path := os.Getenv("ARDENTS_INTRODUCTION_ORIGINAL_FIXTURE"); path != "" {
 		nativeIntroductionAuthorityChild(t, path)
 		return
@@ -863,7 +781,7 @@ func TestNativeIntroductionOriginalAuthorityAndJoinTCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			for index, fault := range []string{"stop", "caller", "direct-caller", "stale-measurement", "memory-pressure", "process-fd-loss", "successor", "profile-conflict", "member-expiry", "startup-cancel", "history-root-loss", "history-loss", "history-lock-loss", "history-lease-fd-loss"} {
 				t.Run(fault, func(t *testing.T) {
@@ -898,7 +816,7 @@ func TestNativeIntroductionOriginalAuthorityAndJoinTCP(t *testing.T) {
 					releaseSocket()
 					unit := fmt.Sprintf("ardents-introduction-owner-%d-%d.service", os.Getpid(), index)
 					t.Cleanup(func() { _ = exec.Command("systemctl", "stop", unit).Run() })
-					command := processfixture.OwnerTestCommand(t, unit, binary, "TestNativeIntroductionOriginalAuthorityAndJoinTCP", "ARDENTS_INTRODUCTION_ORIGINAL_FIXTURE", path, 120)
+					command := processfixture.OwnerTestCommand(t, unit, binary, "TestNativeIntroductionOriginalAuthorityAndJoinBothCarriers", "ARDENTS_INTRODUCTION_ORIGINAL_FIXTURE", path, 120)
 					if output, err := command.CombinedOutput(); err != nil {
 						t.Fatalf("genuine original Introduction composition failed: %v\n%s", err, output)
 					}
@@ -1232,7 +1150,7 @@ func nativeIntroductionAuthorityChild(t *testing.T, path string) {
 // opens genuine original State/Node/participation/Admission/Hosting owners.
 // The only injected mechanism is scheduling the return of an actual completed
 // State observation. No successful authority, role or native reading is supplied.
-func TestNativeIssuerOriginalAuthorityAndJoinTCP(t *testing.T) {
+func TestNativeIssuerOriginalAuthorityAndJoinBothCarriers(t *testing.T) {
 	if path := os.Getenv("ARDENTS_ISSUER_ORIGINAL_FIXTURE"); path != "" {
 		testNativeIssuerAuthorityChild(t, path)
 		return
@@ -1241,7 +1159,7 @@ func TestNativeIssuerOriginalAuthorityAndJoinTCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			for index, fault := range []string{"stop", "caller", "stale-measurement", "successor", "profile-conflict", "member-expiry", "startup-cancel"} {
 				t.Run(fault, func(t *testing.T) {
@@ -1275,7 +1193,7 @@ func TestNativeIssuerOriginalAuthorityAndJoinTCP(t *testing.T) {
 					releaseSocket()
 					unit := fmt.Sprintf("ardents-issuer-owner-%d-%d.service", os.Getpid(), index)
 					t.Cleanup(func() { _ = exec.Command("systemctl", "stop", unit).Run() })
-					command := processfixture.OwnerTestCommand(t, unit, binary, "TestNativeIssuerOriginalAuthorityAndJoinTCP", "ARDENTS_ISSUER_ORIGINAL_FIXTURE", path, 120)
+					command := processfixture.OwnerTestCommand(t, unit, binary, "TestNativeIssuerOriginalAuthorityAndJoinBothCarriers", "ARDENTS_ISSUER_ORIGINAL_FIXTURE", path, 120)
 					output, err := command.CombinedOutput()
 					if err != nil {
 						t.Fatalf("genuine original native composition failed: %v\n%s", err, output)
@@ -1536,7 +1454,7 @@ func (caller *nativeJoinCaller) Err() error {
 
 // Native composition holds only a completed genuine State return, never a fake
 // accepting observation. The actual command has a separate positive workload.
-func TestNativeJoinOriginalAuthorityAndJoinTCP(t *testing.T) {
+func TestNativeJoinOriginalAuthorityAndJoinBothCarriers(t *testing.T) {
 	if path := os.Getenv("ARDENTS_JOIN_ORIGINAL_FIXTURE"); path != "" {
 		nativeJoinAuthorityChild(t, path)
 		return
@@ -1545,7 +1463,7 @@ func TestNativeJoinOriginalAuthorityAndJoinTCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			for index, fault := range []string{"stop", "caller", "direct-caller", "stale-measurement", "memory-pressure", "process-fd-loss", "successor", "profile-conflict", "member-expiry", "startup-cancel", "credential-loss", "participation-loss"} {
 				t.Run(fault, func(t *testing.T) {
@@ -1577,7 +1495,7 @@ func TestNativeJoinOriginalAuthorityAndJoinTCP(t *testing.T) {
 					releaseSocket()
 					unit := fmt.Sprintf("ardents-join-owner-%d-%d.service", os.Getpid(), index)
 					t.Cleanup(func() { _ = exec.Command("systemctl", "stop", unit).Run() })
-					command := processfixture.OwnerTestCommand(t, unit, binary, "TestNativeJoinOriginalAuthorityAndJoinTCP", "ARDENTS_JOIN_ORIGINAL_FIXTURE", path, 120)
+					command := processfixture.OwnerTestCommand(t, unit, binary, "TestNativeJoinOriginalAuthorityAndJoinBothCarriers", "ARDENTS_JOIN_ORIGINAL_FIXTURE", path, 120)
 					if output, err := command.CombinedOutput(); err != nil {
 						t.Fatalf("genuine original Join composition failed: %v\n%s", err, output)
 					}

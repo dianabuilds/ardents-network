@@ -112,7 +112,7 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 	processfixture.WaitAdmissionHour(t)
 	spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 	spec.Nodes = spec.Nodes[:1]
-	listeners := make(map[[32]byte]net.Listener)
+	listeners := make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
 	for i := byte(12); i < 16; i++ {
 		subrole := byte(1)
@@ -122,13 +122,9 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 		processfixture.AddReceivingFixtureNode(t, &spec, listeners, certificates, epoch.CarrierClosedTCP, i, 1, subrole)
 	}
 	issuerID := spec.Nodes[0].NodeID
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	listeners[issuerID] = listener
-	spec.Nodes[0].Endpoint = listener.Addr().String()
+	issuerEndpoint, releaseIssuer := processfixture.ReserveCarrierAddress(t, "127.0.0.1", epoch.CarrierClosedTCP)
+	listeners[issuerID] = releaseIssuer
+	spec.Nodes[0].Endpoint = issuerEndpoint
 	certificates[issuerID] = processfixture.RoleCertificate(t, spec.Nodes[0].PrivateKey)
 	bundle, err := networkfixture.BuildClosed(spec)
 	if err != nil {
@@ -160,9 +156,7 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 		if id == issuerID {
 			plan["issuer"] = issuerPlan
 		}
-		if err := listeners[id].Close(); err != nil {
-			t.Fatal(err)
-		}
+		listeners[id]()
 		peerConfig := processfixture.WriteConfig(t, plan)
 		if id == issuerID {
 			issuerConfig = peerConfig

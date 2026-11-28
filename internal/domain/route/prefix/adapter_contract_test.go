@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
+	rolequic "github.com/dianabuilds/ardents-network/internal/domain/route/transport/quic"
 	roletls "github.com/dianabuilds/ardents-network/internal/domain/route/transport/tls"
 )
 
@@ -36,7 +37,24 @@ func transportCertificate(t *testing.T, start, end time.Time) (tls.Certificate, 
 
 func transportEndpoint(t *testing.T) string {
 	t.Helper()
+	return transportEndpointFor(t, transport.ClosedCarrierTCP)
+}
 
+// transportEndpointFor reserves one loopback port for the Carrier's protocol
+// and releases it before the adapter opens it.
+func transportEndpointFor(t *testing.T, profile transport.CarrierProfile) string {
+	t.Helper()
+	if profile == transport.ClosedCarrierQUIC {
+		socket, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		endpoint := socket.LocalAddr().String()
+		if err := socket.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return endpoint
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -49,13 +67,13 @@ func transportEndpoint(t *testing.T) string {
 }
 
 func TestActualSharedTransportClassification(t *testing.T) {
-	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		for _, node := range []bool{false, true} {
 			t.Run(string(profile)+map[bool]string{false: "/direct", true: "/node"}[node], func(t *testing.T) {
 				now := time.Now()
 				serverCert, serverKey := transportCertificate(t, now.Add(-time.Hour), now.Add(time.Hour))
 				clientCert, clientKey := transportCertificate(t, now.Add(-time.Hour), now.Add(time.Hour))
-				endpoint := transportEndpoint(t)
+				endpoint := transportEndpointFor(t, profile)
 				listener, err := listenTestSharedCarrier(profile, endpoint, serverCert, func(key [32]byte) bool { return key == clientKey }, 1)
 				if err != nil {
 					t.Fatal(err)
@@ -135,7 +153,7 @@ func TestActualSharedTransportClassification(t *testing.T) {
 }
 
 func TestActualTransportRejectsServerIdentityAndDates(t *testing.T) {
-	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		for _, refusal := range []string{"wrong-key", "expired", "future"} {
 			t.Run(string(profile)+"/"+refusal, func(t *testing.T) {
 				now := time.Now()
@@ -150,7 +168,7 @@ func TestActualTransportRejectsServerIdentityAndDates(t *testing.T) {
 				if refusal == "wrong-key" {
 					key[0] ^= 1
 				}
-				endpoint := transportEndpoint(t)
+				endpoint := transportEndpointFor(t, profile)
 				listener, err := listenTestSharedCarrier(profile, endpoint, certificate, func([32]byte) bool { return false }, 1)
 				if err != nil {
 					t.Fatal(err)
@@ -187,7 +205,8 @@ func openTestRoleCarrier(ctx context.Context, input transport.ClosedRoleCarrierR
 	switch input.CarrierProfile {
 	case transport.ClosedCarrierTCP:
 		return roletls.OpenEndpoint(ctx, input)
-
+	case transport.ClosedCarrierQUIC:
+		return rolequic.OpenEndpoint(ctx, input)
 	default:
 		return nil, errors.New("closed role carrier profile is unsupported")
 	}
@@ -201,7 +220,8 @@ func openTestNodeCarrier(ctx context.Context, input transport.ClosedNodeCarrierR
 	switch input.CarrierProfile {
 	case transport.ClosedCarrierTCP:
 		return roletls.OpenNode(ctx, input)
-
+	case transport.ClosedCarrierQUIC:
+		return rolequic.OpenNode(ctx, input)
 	default:
 		return nil, errors.New("closed Node Carrier profile is unsupported")
 	}
@@ -215,7 +235,8 @@ func listenTestSharedCarrier(profile transport.CarrierProfile, endpoint string, 
 	switch profile {
 	case transport.ClosedCarrierTCP:
 		return roletls.ListenShared(endpoint, certificate, verify, handshakeLimit)
-
+	case transport.ClosedCarrierQUIC:
+		return rolequic.ListenShared(endpoint, certificate, verify, handshakeLimit)
 	default:
 		return nil, errors.New("closed shared carrier profile is unsupported")
 	}

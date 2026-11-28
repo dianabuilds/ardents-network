@@ -21,7 +21,6 @@ import (
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,7 +35,7 @@ func TestRouteDescriptorSurvivesReceiverRestart(t *testing.T) {
 	processfixture.WaitAdmissionHour(t)
 	spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 	spec.Nodes = spec.Nodes[:1]
-	listeners := make(map[[32]byte]net.Listener)
+	listeners := make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
 	for _, id := range [][32]byte{{12}, {13}, {14}, {15}, {17}, {18}} {
 		_, key, err := ed25519.GenerateKey(rand.Reader)
@@ -46,12 +45,8 @@ func TestRouteDescriptorSurvivesReceiverRestart(t *testing.T) {
 		t.Cleanup(func() { clear(key) })
 		endpoint := "127.0.0.1:1"
 		if id[0] != 18 {
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = listener.Close() })
-			listeners[id], endpoint = listener, listener.Addr().String()
+			reserved, release := processfixture.ReserveCarrierAddress(t, "127.0.0.1", epoch.CarrierClosedTCP)
+			listeners[id], endpoint = release, reserved
 		}
 		domain, subrole := byte(1), byte(1)
 		if id[0] >= 14 {
@@ -97,9 +92,7 @@ func TestRouteDescriptorSurvivesReceiverRestart(t *testing.T) {
 			plan["descriptor_root"] = descriptorRoot
 			descriptorSpendRoot = spendRoot
 		}
-		if err := listeners[id].Close(); err != nil {
-			t.Fatal(err)
-		}
+		listeners[id]()
 		path := processfixture.WriteConfig(t, plan)
 		if id[0] == 17 {
 			descriptorConfig = path

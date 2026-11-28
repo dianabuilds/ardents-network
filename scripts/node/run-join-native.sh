@@ -35,18 +35,18 @@ TestOriginalNativeJoinManagedMemoryPressureRetires
 TestOriginalNativeJoinProcessProfile'
 discovered_resources=$("$ARDENTS_NODE_RESOURCE_TEST" -test.list='^TestOriginalNativeJoin' | grep '^TestOriginalNativeJoin' | sort)
 test "$discovered_resources" = "$expected_resources" || { echo 'Join resource discovery differs' >&2; exit 2; }
-expected='TestNativeJoinOperationBoundariesTCP
-TestNativeJoinOriginalAuthorityAndJoinTCP'
+expected='TestNativeJoinOperationBoundariesBothCarriers
+TestNativeJoinOriginalAuthorityAndJoinBothCarriers'
 discovered=$("$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeJoin' | grep '^TestNativeJoin' | sort)
 test "$discovered" = "$expected" || { echo 'Join operation discovery differs' >&2; exit 2; }
-expected_e2e='TestNativeJoinDuplexAndReopenTCP
-TestNativeJoinMismatchedPairRefusesTCP
-TestNativeJoinOriginalCommandLossAfterIOTCP
-TestNativeJoinPartialStartupRefusalsTCP
-TestNativeJoinProvisionedCertificateTCP
+expected_e2e='TestNativeJoinDuplexAndReopenBothCarriers
+TestNativeJoinMismatchedPairRefusesBothCarriers
+TestNativeJoinOriginalCommandLossAfterIOBothCarriers
+TestNativeJoinPartialStartupRefusalsBothCarriers
+TestNativeJoinProvisionedCertificateBothCarriers
 TestNativeJoinRetainedLifecycle
-TestNativeJoinUnavailableCompletionRetainsOriginalProducerTCP
-TestNativeJoinUndercoverageBeforeSpendTCP'
+TestNativeJoinUnavailableCompletionRetainsOriginalProducerBothCarriers
+TestNativeJoinUndercoverageBeforeSpendBothCarriers'
 discovered_e2e=$("$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeJoin' | grep '^TestNativeJoin' | sort)
 test "$discovered_e2e" = "$expected_e2e" || { echo 'Join e2e discovery differs' >&2; exit 2; }
 
@@ -58,14 +58,14 @@ systemd-run --quiet --wait --pipe --collect --unit="$unit" \
     --setenv=GOMAXPROCS=1 --setenv=GOMEMLIMIT=512MiB \
     -- "$ARDENTS_NODE_RESOURCE_TEST" -test.v=true -test.run='^TestOriginalNativeJoin' -test.timeout=90s
 "$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeJoin(DuplexAndReopenTCP|UndercoverageBeforeSpendTCP|ProvisionedCertificateTCP)$' -test.timeout=3m
-"$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeJoinOriginalAuthorityAndJoinTCP$' | grep -Fx TestNativeJoinOriginalAuthorityAndJoinTCP >/dev/null
-"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeJoinOriginalAuthorityAndJoinTCP$' -test.timeout=3m
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeJoinUnavailableCompletionRetainsOriginalProducerTCP$' | grep -Fx TestNativeJoinUnavailableCompletionRetainsOriginalProducerTCP >/dev/null
-"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeJoinUnavailableCompletionRetainsOriginalProducerTCP$' -test.timeout=3m
-"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeJoinMismatchedPairRefusesTCP$' -test.timeout=3m
-"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeJoinOriginalCommandLossAfterIOTCP$' -test.timeout=3m
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeJoinPartialStartupRefusalsTCP$' | grep -Fx TestNativeJoinPartialStartupRefusalsTCP >/dev/null
-"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeJoinPartialStartupRefusalsTCP$' -test.timeout=3m
-"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeJoinOperationBoundariesTCP$' -test.timeout=3m
+"$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeJoinOriginalAuthorityAndJoinBothCarriers$' | grep -Fx TestNativeJoinOriginalAuthorityAndJoinBothCarriers >/dev/null
+"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeJoinOriginalAuthorityAndJoinBothCarriers$' -test.timeout=3m
+"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeJoinUnavailableCompletionRetainsOriginalProducerBothCarriers$' | grep -Fx TestNativeJoinUnavailableCompletionRetainsOriginalProducerBothCarriers >/dev/null
+"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeJoinUnavailableCompletionRetainsOriginalProducerBothCarriers$' -test.timeout=3m
+"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeJoinMismatchedPairRefusesBothCarriers$' -test.timeout=3m
+"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeJoinOriginalCommandLossAfterIOBothCarriers$' -test.timeout=3m
+"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeJoinPartialStartupRefusalsBothCarriers$' | grep -Fx TestNativeJoinPartialStartupRefusalsBothCarriers >/dev/null
+"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeJoinPartialStartupRefusalsBothCarriers$' -test.timeout=3m
+"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeJoinOperationBoundariesBothCarriers$' -test.timeout=3m
 "$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeJoinRetainedLifecycle$' | grep -Fx 'TestNativeJoinRetainedLifecycle' >/dev/null
 "$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeJoinRetainedLifecycle$' -test.timeout=3m

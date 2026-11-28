@@ -23,7 +23,6 @@ import (
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,7 +120,7 @@ func testRouteRegistration(t *testing.T, registration, refill bool, special ...s
 	processfixture.WaitAdmissionHour(t)
 	spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 	spec.Nodes = spec.Nodes[:1]
-	listeners := make(map[[32]byte]net.Listener)
+	listeners := make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
 	last := byte(16)
 	domain := byte(3)
@@ -192,9 +191,7 @@ func testRouteRegistration(t *testing.T, registration, refill bool, special ...s
 			introductionRoot = root
 			introductionSpend = filepath.Join(spendRoot, "closed-token-spends")
 		}
-		if err := listeners[id].Close(); err != nil {
-			t.Fatal(err)
-		}
+		listeners[id]()
 		path := processfixture.WriteConfig(t, plan)
 		if i == 16 {
 			introductionConfig = path
@@ -221,9 +218,7 @@ func testRouteRegistration(t *testing.T, registration, refill bool, special ...s
 			plan := map[string]any{"network": seed(), "node_id": id, "spend_root": processfixture.TempDir(t), "hosting_root": budget,
 				"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20},
 				"termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
-			if err := listeners[id].Close(); err != nil {
-				t.Fatal(err)
-			}
+			listeners[id]()
 			peers = append(peers, startRouteBootstrapPeer(t, binary, processfixture.WriteConfig(t, plan)))
 		}
 	}

@@ -28,7 +28,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
-	roletls "github.com/dianabuilds/ardents-network/internal/domain/route/transport/tls"
 	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
@@ -38,9 +37,9 @@ import (
 // The driver owns only signed inputs and a real client. Both initial admission
 // and parent refill execute inside the genuine original Node command, with its
 // native process guard, producer, receiving journal and Hosting reservations.
-func TestNativeNodeParentRefillAndReopenTCP(t *testing.T) {
+func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 	binary := processfixture.PinnedCommand(t)
-	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
 			for _, mode := range []string{"refill", "capacity-before-spend"} {
 				t.Run(mode, func(t *testing.T) {
@@ -54,12 +53,8 @@ func TestNativeNodeParentRefillAndReopenTCP(t *testing.T) {
 						}
 					}
 					spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
-					listener, err := net.Listen("tcp", "127.0.0.1:0")
-					if err != nil {
-						t.Fatal(err)
-					}
-					t.Cleanup(func() { _ = listener.Close() })
-					spec.Nodes[1].Endpoint = listener.Addr().String()
+					endpoint, release := processfixture.ReserveCarrierAddress(t, "127.0.0.1", string(carrier))
+					spec.Nodes[1].Endpoint, spec.Nodes[1].Carrier = endpoint, string(carrier)
 					bundle, err := networkfixture.BuildClosed(spec)
 					if err != nil {
 						t.Fatal(err)
@@ -124,12 +119,10 @@ func TestNativeNodeParentRefillAndReopenTCP(t *testing.T) {
 					if err := os.WriteFile(planPath, planBytes, 0600); err != nil {
 						t.Fatal(err)
 					}
-					if err := listener.Close(); err != nil {
-						t.Fatal(err)
-					}
+					release()
 					process := processfixture.StartFreshRole(t, "forwarding", binary, planPath, 90)
 					end := time.Now().Add(20 * time.Second).UTC().Truncate(time.Second)
-					conn, err := roletls.OpenEndpoint(t.Context(), transport.ClosedRoleCarrierRequest{CarrierProfile: carrier, Endpoint: member.Endpoint, ExpectedServer: member.PublicKey, Deadline: end})
+					conn, err := openRoleEndpoint(t.Context(), transport.ClosedRoleCarrierRequest{CarrierProfile: carrier, Endpoint: member.Endpoint, ExpectedServer: member.PublicKey, Deadline: end})
 					if err != nil {
 						t.Fatal(err)
 					}

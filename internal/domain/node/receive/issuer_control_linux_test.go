@@ -285,9 +285,9 @@ func newRouteIssuerFixture(t *testing.T, profile transport.CarrierProfile, after
 // Two holders reach the same genuine issuer through independently admitted
 // prefixes. The gate delays delivery after real durable debit/signing; it is
 // neither a simulated signing success nor an artificial receiving Grant.
-func TestRouteIssuerExclusiveWorkJoinsBeforeReturnTCP(t *testing.T) {
+func TestRouteIssuerExclusiveWorkJoinsBeforeReturnBothCarriers(t *testing.T) {
 	t.Parallel()
-	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		for _, mode := range []string{"joined-result", "original-cancellation", "late-release-failure"} {
 			t.Run(string(profile)+"/"+mode, func(t *testing.T) {
 				started, resume := make(chan struct{}), make(chan struct{})
@@ -427,18 +427,18 @@ func TestRouteIssuerExclusiveWorkJoinsBeforeReturnTCP(t *testing.T) {
 // The successor is signed and accepted by the actual Network owner. The gates
 // surround actual receiving Accept or actual committed issuer output, not a
 // supplied authority boolean. Every original binding remains unchanged.
-func TestRouteIssuerStateLossAtRealBoundariesTCP(t *testing.T) {
+func TestRouteIssuerStateLossAtRealBoundariesBothCarriers(t *testing.T) {
 	t.Parallel()
 	routeIssuerRetirementCases(t, false)
 }
 
-func TestRouteIssuerReceiverCancellationAtRealBoundariesTCP(t *testing.T) {
+func TestRouteIssuerReceiverCancellationAtRealBoundariesBothCarriers(t *testing.T) {
 	t.Parallel()
 	routeIssuerRetirementCases(t, true)
 }
 
 func routeIssuerRetirementCases(t *testing.T, cancelReceiver bool) {
-	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
+	for _, profile := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		phases := []string{"before-accept", "after-reservation", "after-accept", "before-debit", "after-debit", "after-signing"}
 		if cancelReceiver {
 			phases = phases[:len(phases)-1] // The real-process after-signing case is covered by E2E.
