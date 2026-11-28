@@ -16,6 +16,12 @@ import (
 // CertificateArguments prepares genuine initial keys and a signed Record using the compiled CLI.
 func CertificateArguments(t *testing.T, command, parent string) []string {
 	t.Helper()
+	return CertificateArgumentsOnCarrier(t, command, parent, "ardents-carrier-tcp-tls-v2")
+}
+
+// CertificateArgumentsOnCarrier is CertificateArguments for one selected Carrier.
+func CertificateArgumentsOnCarrier(t *testing.T, command, parent, carrier string) []string {
+	t.Helper()
 	keyPlan, keyRoot := InitialKeyArguments(t, parent, 1)
 	run := func(args ...string) {
 		t.Helper()
@@ -29,7 +35,7 @@ func CertificateArguments(t *testing.T, command, parent string) []string {
 	p := map[string]any{
 		"schema":     "ardents-initial-node-record-plan-v1",
 		"network_id": hex.EncodeToString(networkID[:]), "node_id": hex.EncodeToString(nodeID[:]),
-		"family": "family-one", "endpoint": "127.0.0.1:4401", "carrier": "ardents-carrier-tcp-tls-v2",
+		"family": "family-one", "endpoint": "127.0.0.1:4401", "carrier": carrier,
 		"capacity": 3, "public_key": hex.EncodeToString(keys[1][32:]),
 	}
 	now := time.Now().UTC().Truncate(time.Second)

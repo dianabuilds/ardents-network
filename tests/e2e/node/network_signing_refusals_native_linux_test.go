@@ -74,7 +74,7 @@ func TestNetworkSigningStaticNativeRefusals(t *testing.T) {
 }
 
 func testSigningStaticNativeRefusals(t *testing.T, binary string, arguments func(*testing.T, string) []string) {
-	for _, fault := range []string{"symlink", "hardlink", "owner", "mode", "special mode", "type", "encoding", "wrong key", "oversize", "prepared pin", "QUIC", "stale", "future", "expired", "not yet live", "oversized interval", "fractional interval"} {
+	for _, fault := range []string{"symlink", "hardlink", "owner", "mode", "special mode", "type", "encoding", "wrong key", "oversize", "prepared pin", "other carrier", "stale", "future", "expired", "not yet live", "oversized interval", "fractional interval"} {
 		t.Run(fault, func(t *testing.T) {
 			args := arguments(t, binary)
 			var e error
@@ -105,7 +105,9 @@ func testSigningStaticNativeRefusals(t *testing.T, binary string, arguments func
 				e = os.WriteFile(args[4], bytes.Repeat([]byte{1}, (16<<10)+1), 0600)
 			case "prepared pin":
 				args[3] = preparationIdentifier(99)
-			case "QUIC":
+			case "other carrier":
+				// The other selected Carrier is valid; this plan is no longer
+				// the declaration of the prepared and signed Record.
 				raw, err := os.ReadFile(args[1])
 				if err != nil {
 					t.Fatal(err)

@@ -527,7 +527,8 @@ signed Record. The closed `ardents-node-certificate-plan-v1` object has exactly
 `schema`, `reference_time` and `record`. The latter is the complete matching
 `ardents-initial-node-record-plan-v1` public declaration, including its separately
 bound public Node key. Canonical preparation and ordinary signed ARNR-v2
-generation-one verification must agree exactly; only TCP/TLS is admitted.
+generation-one verification must agree exactly; both selected Carriers are
+admitted and the Record keeps the Carrier it declares.
 CSR, arbitrary subject/extensions, CA requests and mixed purposes refuse.
 
 The protected native input, finite reference and output rules of the initial

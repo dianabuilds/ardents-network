@@ -84,6 +84,34 @@ func testRoleNodeProvisionNativeCanonicalKeyRecordAndCertificate(t *testing.T, r
 	if block == nil || len(rest) != 0 || networksigning.VerifyNodeCertificate(block.Bytes, facts) != nil {
 		t.Fatal("actual canonical certificate profile differs")
 	}
+	// The other selected Carrier runs the same genuine prepare, sign and
+	// certificate operations. The signed Record keeps that Carrier.
+	quicDir := filepath.Join(parent, "record-quic")
+	call("prepare-node-record", "--network-id", strings.Repeat("01", 32), "--node-id", strings.Repeat("02", 32), "--node-key", key.Public, "--family", "controlled-component-family", "--endpoint", "127.0.0.1:9401", "--valid-from", now.Add(-time.Minute).Format(time.RFC3339), "--valid-until", now.Add(time.Hour).Format(time.RFC3339), "--capacity", "1", "--carrier", epoch.CarrierClosedQUIC, "--output", quicDir)
+	quicPrepared, err := os.ReadFile(filepath.Join(quicDir, "node-record.signing-input"))
+	if err != nil || bytes.Equal(quicPrepared, prepared) {
+		t.Fatal("selected Carrier left the Record unchanged", err)
+	}
+	quicSigned := filepath.Join(parent, "signed-quic")
+	call("sign-node-record", filepath.Join(quicDir, "node-record-plan.json"), filepath.Join(quicDir, "node-record.signing-input"), pin(quicPrepared), privatePath, quicSigned)
+	quicRecordPath := filepath.Join(quicSigned, "node-record.bin")
+	quicRecord, err := os.ReadFile(quicRecordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quicFacts, err := epoch.VerifyInitialClosedRecord(quicPrepared, quicRecord)
+	if err != nil || quicFacts.Carrier != epoch.CarrierClosedQUIC || hex.EncodeToString(quicFacts.PublicKey) != key.Public || quicFacts.NodeID != facts.NodeID {
+		t.Fatal("selected Carrier Record differs", err, quicFacts.Carrier)
+	}
+	quicCertDir := filepath.Join(parent, "certificate-quic")
+	call("prepare-node-certificate", filepath.Join(quicDir, "node-record-plan.json"), quicRecordPath, pin(quicRecord), privatePath, quicCertDir)
+	quicCertificate, err := os.ReadFile(filepath.Join(quicCertDir, "node-certificate.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if block, rest := pem.Decode(quicCertificate); block == nil || len(rest) != 0 || networksigning.VerifyNodeCertificate(block.Bytes, quicFacts) != nil {
+		t.Fatal("selected Carrier certificate profile differs")
+	}
 	for _, op := range []string{"sign-node-record", "prepare-node-certificate"} {
 		input := preparedPath
 		if op == "prepare-node-certificate" {

@@ -98,11 +98,17 @@ creates one protected `node-key.pem` and prints only its public key. It creates
 no NodeID, effective family, State authority or membership.
 `forwarding prepare-node-record` requires exactly `--network-id`, `--node-id`,
 `--node-key`, `--family`, `--endpoint`, `--valid-from`, `--valid-until`,
-`--capacity` and `--output`. Network ID, NodeID and public key are separately
-supplied lowercase 32-byte hex values. The endpoint is canonical literal-IP TCP with an unprivileged
-port; validity is whole-second UTC RFC3339, at most seven days. Capacity is
-1..1024. It creates `node-record-plan.json` and `node-record.signing-input` in
-fresh protected output, without opening a private key or assigning a duty.
+`--capacity` and `--output`, plus the one optional flag `--carrier`, which
+names `ardents-carrier-quic-v2`; without it the Record declares
+`ardents-carrier-tcp-tls-v2`, and an absent Carrier keeps every earlier plan's
+exact bytes. Network ID, NodeID and public key are separately supplied
+lowercase 32-byte hex values. The endpoint is canonical literal IP with an
+unprivileged port, used by the declared Carrier; validity is whole-second UTC
+RFC3339, at most seven days. Capacity is 1..1024. It creates
+`node-record-plan.json` and `node-record.signing-input` in fresh protected
+output, without opening a private key or assigning a duty. `sign-node-record`
+and `prepare-node-certificate` verify the signed Record against that plan on
+either Carrier.
 
 `forwarding sign-node-record PLAN PREPARED REVIEWED_SHA256 NODE_KEY FRESH_OUTPUT`
 reconstructs the exact unsigned Record from that public plan and matches the
@@ -362,9 +368,10 @@ No private key, State root or signer field is accepted.
 | `prepare-initial-epoch` / `ardents-initial-epoch-plan-v1` | `network_id`, `assignment_seed`, `valid_from`, `valid_until`, `domains`, `records`, `authority_keys` | `epoch.unsigned` |
 | `prepare-closed-profile` / `ardents-closed-profile-plan-v1` | `network_id`, `state_generation`, `epoch_digest`, `issuer_node_id`, `issuance_authority_key`, `epoch`, `not_before`, `not_after`, `nodes`, `token_keys` | `profile.unsigned` |
 
-Record generation is fixed to one. Carrier must be
-`ardents-carrier-tcp-tls-v2`; Epoch preparation also refuses every signed Record
-with deferred QUIC or retired Carrier. `domains` is the canonical ordered Role
+Record generation is fixed to one. Carrier must be `ardents-carrier-tcp-tls-v2`
+or `ardents-carrier-quic-v2`, and the Record keeps the Carrier it declares.
+Epoch preparation admits signed Records of either Carrier in one Epoch and
+refuses every Record with a retired Carrier. `domains` is the canonical ordered Role
 Domain list (1–16); `records` contains 1–64 genuinely signed initial Node
 Records; `authority_keys` contains 1–16 distinct public State pins. The supplied
 seed is used exactly once, without searching for an assignment. Each profile

@@ -84,7 +84,9 @@ func (p nodeEpochPlan) prepare(role nodeProvisioningRole, now time.Time) ([]byte
 	if !selected {
 		return nil, artifacts.ErrInput
 	}
-	return epoch.PrepareInitialClosedEpoch(epoch.InitialClosedEpoch{NetworkID: network, AssignmentSeed: seed, ValidFrom: p.From, ValidUntil: p.Until, Domains: p.Domains, Records: records, AuthorityKeys: []ed25519.PublicKey{ed25519.PublicKey(authority[:])}, Carrier: epoch.CarrierClosedTCP})
+	// Each signed Record keeps its own selected Carrier; Network refuses every
+	// other profile when the Epoch is bound.
+	return epoch.PrepareInitialClosedEpoch(epoch.InitialClosedEpoch{NetworkID: network, AssignmentSeed: seed, ValidFrom: p.From, ValidUntil: p.Until, Domains: p.Domains, Records: records, AuthorityKeys: []ed25519.PublicKey{ed25519.PublicKey(authority[:])}})
 }
 
 func decodeNodeEpochPlan(role nodeProvisioningRole, raw []byte, now time.Time) (nodeEpochPlan, []byte, error) {

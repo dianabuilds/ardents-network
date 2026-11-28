@@ -94,7 +94,7 @@ func TestNetworkSigningNodeCertificateSemantics(t *testing.T) {
 	if _, err := s.sign(wrong, now); err == nil {
 		t.Fatal("wrong original key accepted")
 	}
-	for _, fault := range []string{"signature", "bytes", "trailing-record", "pin", "purpose", "csr", "ca", "carrier", "declaration-key", "fraction", "duplicate", "trailing-plan"} {
+	for _, fault := range []string{"signature", "bytes", "trailing-record", "pin", "purpose", "csr", "ca", "other-carrier", "declaration-key", "fraction", "duplicate", "trailing-plan"} {
 		t.Run(fault, func(t *testing.T) {
 			r, record, pin := bytes.Clone(raw), bytes.Clone(signed), hex.EncodeToString(digest[:])
 			switch fault {
@@ -118,7 +118,9 @@ func TestNetworkSigningNodeCertificateSemantics(t *testing.T) {
 				r = bytes.Replace(r, []byte(`"record":`), []byte(`"csr":"request","record":`), 1)
 			case "ca":
 				r = bytes.Replace(r, []byte(`"record":`), []byte(`"ca":true,"record":`), 1)
-			case "carrier":
+			case "other-carrier":
+				// The other selected Carrier is valid, but this signed Record
+				// was not prepared from the changed declaration.
 				r = bytes.ReplaceAll(r, []byte("ardents-carrier-tcp-tls-v2"), []byte("ardents-carrier-quic-v2"))
 			case "declaration-key":
 				r = bytes.Replace(r, []byte(hex.EncodeToString(key[32:])), []byte(hex.EncodeToString(wrong[32:])), 1)
@@ -141,6 +143,45 @@ func TestNetworkSigningNodeCertificateSemantics(t *testing.T) {
 		if _, err := s.sign(key, actual); err == nil {
 			t.Fatal("invalid original time admitted")
 		}
+	}
+}
+
+// A Node on either selected Carrier receives its certificate from its own
+// signed Record through the same operation; the leaf loads as a TLS key pair.
+func TestNetworkSigningNodeCertificateForEachCarrier(t *testing.T) {
+	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
+		p, key, _, _ := provisionfixture.RecordSigningPlan(t)
+		now := time.Now().UTC().Truncate(time.Second)
+		p["valid_from"], p["valid_until"] = now.Add(-time.Minute).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339)
+		p["carrier"] = carrier
+		_, message, err := networkdraft.Prepare("prepare-initial-node-record", provisionfixture.PlanJSON(t, p))
+		if err != nil {
+			t.Fatal(carrier, err)
+		}
+		signed := append(bytes.Clone(message), ed25519.Sign(key, message)...)
+		digest := sha256.Sum256(signed)
+		s, err := admitNetworkSigning("prepare-node-certificate", provisionfixture.CertificateDeclaration(t, p, now), signed, hex.EncodeToString(digest[:]))
+		if err != nil {
+			t.Fatal("selected Carrier certificate refused", carrier, err)
+		}
+		artifacts, err := s.sign(key, now)
+		if err != nil || len(artifacts) != 1 || artifacts[0].name != "node-certificate.pem" {
+			t.Fatal("leaf output", carrier, err)
+		}
+		block, rest := pem.Decode(artifacts[0].raw)
+		if block == nil || block.Type != "CERTIFICATE" || len(rest) != 0 || verifyIssuedCertificate(s, block.Bytes) != nil {
+			t.Fatal("issued certificate", carrier)
+		}
+		der, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		private := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+		if _, err := tls.X509KeyPair(artifacts[0].raw, private); err != nil {
+			t.Fatal("runtime key-pair compatibility", carrier, err)
+		}
+		clear(der)
+		clear(private)
 	}
 }
 

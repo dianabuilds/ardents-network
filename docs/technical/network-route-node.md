@@ -653,6 +653,10 @@ Canonical Control exposes the same closed Node certificate profile through
 backend. Its separate `prepare-node-key` creates only a protected local Node key;
 `prepare-node-record` constructs the public declaration and unsigned message
 from explicit flags, and `sign-node-record` consumes their exact reviewed bytes.
+The optional `--carrier` flag selects `ardents-carrier-quic-v2`; its absence
+keeps `ardents-carrier-tcp-tls-v2` and the exact bytes of every earlier plan.
+The initial Node Record and Epoch plans of `ardents-next network` accept signed
+Records of both selected Carriers; a retired Carrier is refused.
 The independent NodeID, effective-family assertion and Network ID are never
 derived from that key. New Epoch owns canonical preparation/signature verification;
 composition owns exact purpose, current finite reference, original secret/native

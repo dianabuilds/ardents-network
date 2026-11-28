@@ -19,8 +19,16 @@ import (
 )
 
 func TestNetworkSigningNodeCertificateCommand(t *testing.T) {
+	// Both selected Carriers run the genuine prepare, sign and certificate
+	// commands; the leaf authenticates the generated Node key on each.
+	for _, carrier := range []string{"ardents-carrier-tcp-tls-v2", "ardents-carrier-quic-v2"} {
+		t.Run(carrier, func(t *testing.T) { testNetworkSigningNodeCertificateCommand(t, carrier) })
+	}
+}
+
+func testNetworkSigningNodeCertificateCommand(t *testing.T, carrier string) {
 	commandBinary := buildNodeCommand(t)
-	args := sourcefixture.CertificateArguments(t, commandBinary, sourcefixture.SigningWorkspace(t))
+	args := sourcefixture.CertificateArgumentsOnCarrier(t, commandBinary, sourcefixture.SigningWorkspace(t), carrier)
 	before, err := os.ReadFile(args[4])
 	if err != nil {
 		t.Fatal(err)

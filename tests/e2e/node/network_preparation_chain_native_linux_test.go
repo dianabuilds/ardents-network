@@ -167,7 +167,7 @@ func runNetworkPreparedStateChain(t *testing.T, command string, signer func(*tes
 			t.Fatalf("invalid declaration touched output: %v", err)
 		}
 	}
-	for _, fault := range []string{"signature", "network", "duplicate", "seed", "domains", "authority collision", "quic"} {
+	for _, fault := range []string{"signature", "network", "duplicate", "seed", "domains", "authority collision"} {
 		t.Run("Epoch refusal "+fault, func(t *testing.T) {
 			var q map[string]any
 			_ = json.Unmarshal(preparationJSON(t, epochPlan), &q)
@@ -186,17 +186,35 @@ func runNetworkPreparedStateChain(t *testing.T, command string, signer func(*tes
 				q["domains"] = []string{"responder", "initiator"}
 			case "authority collision":
 				q["authority_keys"] = []string{preparationHex(nodeKey.Public().(ed25519.PublicKey))}
-			case "quic":
-				r := fixture.Nodes[0].RecordSpec
-				r.Carrier = epoch.CarrierClosedQUIC
-				bad, e := networkfixture.BuildRecord(r)
-				if e != nil {
-					t.Fatal(e)
-				}
-				q["records"] = []string{preparationHex(bad.Raw)}
 			}
 			refuse("prepare-initial-epoch", preparationJSON(t, q))
 		})
+	}
+	// Both selected Carriers share one Epoch. Each signed Record keeps the
+	// Carrier it declares; the second Node moves to QUIC and the prepared Epoch
+	// equals the independent fixture Epoch built from the same Records.
+	mixed := spec
+	mixed.Nodes = append([]networkfixture.ClosedNode(nil), spec.Nodes...)
+	mixed.Nodes[1].RecordSpec.Carrier = epoch.CarrierClosedQUIC
+	mixedFixture, err := networkfixture.BuildClosed(mixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondPlan["carrier"] = epoch.CarrierClosedQUIC
+	secondMessage = prepare("prepare-initial-node-record", secondPlan, "node-record.signing-input")
+	secondRecord = signPreparedNodeForTest(secondKey, secondMessage)
+	if signer != nil {
+		secondRecord, _ = signer(t, "node-record", secondPlan, secondKey, secondMessage)
+	}
+	if !bytes.Equal(secondRecord, mixedFixture.Epoch.Inputs[1]) {
+		t.Fatal("QUIC record differs from independent oracle")
+	}
+	var mixedPlan map[string]any
+	_ = json.Unmarshal(preparationJSON(t, epochPlan), &mixedPlan)
+	mixedPlan["records"] = []string{preparationHex(record), preparationHex(secondRecord)}
+	mixedMessage := prepare("prepare-initial-epoch", mixedPlan, "epoch.unsigned")
+	if !bytes.Equal(mixedMessage, mixedFixture.Epoch.Raw[:len(mixedFixture.Epoch.Raw)-ed25519.SignatureSize]) {
+		t.Fatal("mixed-Carrier Epoch differs from independent oracle")
 	}
 	nodes := []map[string]any{}
 	keys := []map[string]any{}

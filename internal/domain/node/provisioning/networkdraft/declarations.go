@@ -120,9 +120,11 @@ func ParseTime(value string) (time.Time, error) {
 }
 
 // NodeRecord returns the validated public facts and exact unsigned Record.
+// Both selected Carriers of the closed release are accepted; the Record keeps
+// the Carrier it declares.
 func NodeRecord(raw []byte) (epoch.InitialClosedRecord, []byte, error) {
 	var p recordPreparationPlan
-	if artifacts.DecodeDeclaration(raw, &p, "schema", "network_id", "node_id", "valid_from", "valid_until", "family", "endpoint", "carrier", "capacity", "public_key") != nil || p.Schema != "ardents-initial-node-record-plan-v1" || p.Carrier != epoch.CarrierClosedTCP {
+	if artifacts.DecodeDeclaration(raw, &p, "schema", "network_id", "node_id", "valid_from", "valid_until", "family", "endpoint", "carrier", "capacity", "public_key") != nil || p.Schema != "ardents-initial-node-record-plan-v1" || (p.Carrier != epoch.CarrierClosedTCP && p.Carrier != epoch.CarrierClosedQUIC) {
 		return epoch.InitialClosedRecord{}, nil, ErrUnavailable
 	}
 	from, e1 := ParseTime(p.From)
@@ -146,7 +148,9 @@ func Epoch(raw []byte) (epoch.InitialClosedEpoch, []byte, error) {
 	if errors.Join(e1, e2) != nil {
 		return epoch.InitialClosedEpoch{}, nil, ErrUnavailable
 	}
-	input := epoch.InitialClosedEpoch{NetworkID: p.Network, AssignmentSeed: p.Seed, ValidFrom: from, ValidUntil: until, Carrier: epoch.CarrierClosedTCP}
+	// No Carrier constraint: each signed Record carries one of the two selected
+	// Carriers, and Network refuses every other profile when the Epoch is bound.
+	input := epoch.InitialClosedEpoch{NetworkID: p.Network, AssignmentSeed: p.Seed, ValidFrom: from, ValidUntil: until}
 	for _, domain := range p.Domains {
 		if domain == nil {
 			return epoch.InitialClosedEpoch{}, nil, ErrUnavailable

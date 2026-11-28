@@ -39,7 +39,7 @@ func admitNodeCertificate(raw, signed []byte, pin string) (*networkSigning, erro
 		return nil, errNetworkSigning
 	}
 	facts, err := epoch.VerifyInitialClosedRecord(prepared, signed)
-	if err != nil || facts.Carrier != epoch.CarrierClosedTCP {
+	if err != nil || (facts.Carrier != epoch.CarrierClosedTCP && facts.Carrier != epoch.CarrierClosedQUIC) {
 		return nil, errNetworkSigning
 	}
 	return &networkSigning{operation: "prepare-node-certificate", public: bytes.Clone(facts.PublicKey),
