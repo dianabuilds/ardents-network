@@ -416,6 +416,8 @@ func successorImportAllowed(source, dependency string) bool {
 	// Exact owner edges for the command responsibility transfer.
 	if localImport {
 		switch source {
+		case "tests/e2e/endpointinstalled/release_signing_native_linux_test.go":
+			return local == "internal/domain/release"
 		case "tests/e2e/endpointcli/endpoint_construction_linux_test.go":
 			return local == "internal/domain/network/state" || local == "tests/e2e/source" || local == "tests/epochfixture/network"
 		case "tests/e2e/endpointcli/endpoint_history_linux_test.go":
