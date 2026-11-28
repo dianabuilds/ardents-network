@@ -114,12 +114,12 @@ edges. For example, `endpoint/funding` uses the command-wide permission, while
 | internal/domain/network/epoch | internal/domain/network | `assignment.go`, `candidate_evaluation.go` |
 | internal/domain/network/state | internal/domain/network | `source_acquisition.go`, `clock_observation.go`, `closed_profile_accept.go`, `closed_profile_role_join_test.go`, `closed_runtime_view_test.go`, `epoch_history.go`, `membership.go`, `runtime_observation.go`, `runtime_witness.go` |
 | internal/domain/network/state | internal/domain/network/state/stoppedunit | `node_duty_repair_linux.go`, `source_repair_linux.go` |
-| internal/domain/network/state | internal/platform/cgroup | `node_duty_roles_linux.go`, `source_repair_linux.go` |
+| internal/domain/network/state | internal/platform/cgroup | `node_duty_entrypoints_linux.go`, `source_repair_linux.go` |
 | internal/domain/network/state | internal/platform/process | `source_repair_linux.go` |
 | internal/domain/network/source/preparation | internal/platform/process | `state_files_linux.go` |
-| internal/domain/network/state | internal/platform/systemd | `node_duty_roles_linux.go`, `node_duty_repair_linux_test.go`, `source_repair_linux.go`, `source_repair_linux_test.go` |
-| internal/domain/network/state | internal/platform/systemd/observation | `node_duty_roles_linux.go`, `node_duty_repair_linux.go` |
-| internal/domain/network/state | internal/domain/reachability/store | `node_duty_roles_linux.go` |
+| internal/domain/network/state | internal/platform/systemd | `node_duty_entrypoints_linux.go`, `node_duty_repair_linux_test.go`, `source_repair_linux.go`, `source_repair_linux_test.go` |
+| internal/domain/network/state | internal/platform/systemd/observation | `node_duty_entrypoints_linux.go`, `node_duty_repair_linux.go` |
+| internal/domain/network/state | internal/domain/reachability/store | `node_duty_entrypoints_linux.go` |
 | internal/domain/node/receive | internal/domain/publication | `publication_registration_linux_test.go` |
 | internal/domain/node/receive | internal/domain/publication/durable | `publication_registration_linux_test.go` |
 | internal/domain/node/receive | internal/domain/publication/instance | `publication_registration_linux_test.go` |
@@ -388,13 +388,12 @@ Explicit Introduction repair stays with Network State and participation.
 Introduction is one of the four node-duty roles whose participation repair is
 ONE parameterized mechanism within package state (W4, #711; audit AR-N-01/E1-5).
 Portable `state/node_duty_repair.go` owns the shared `nodeDutyRepair`
-open/checkHistory/close mechanism and the `nodeDutyMember` binding, consuming
-only `network/duty`, `network/epoch` and `network/state/durable`; the role's
-portable `state/node_duty_roles.go` carries the four refusal sentinels and
-`nodeDutyRepairRole` descriptors. The shared Linux skeleton
+open/checkHistory/close mechanism, `nodeDutyMember` binding, four refusal
+sentinels and role descriptors, consuming only `network/duty`, `network/epoch`
+and `network/state/durable`. The shared Linux skeleton
 `state/node_duty_repair_linux.go` consumes `network/epoch` and
 `platform/systemd/observation`; the role bindings in
-`state/node_duty_roles_linux.go` consume
+`state/node_duty_entrypoints_linux.go` consume
 `platform/systemd`, `platform/systemd/observation` and `platform/cgroup`, supplying its original read-only
 manager observe closure and per-unit quiescence. The detached cross-role policy tests live alongside the checks in
 `state/stoppedunit`. Unlike Source, Introduction shares the
@@ -411,22 +410,21 @@ It grants neither installed admission nor domain/native join. No old Introductio
 
 Explicit Forwarding, JOIN and Descriptor repair stay with Network State and
 participation as the same shared node-duty mechanism, mirroring Introduction.
-Their shared role file `state/node_duty_roles.go` carries the sentinels and descriptors; the
-shared `state/node_duty_repair.go` mechanism consumes `network/duty`,
+Their shared `state/node_duty_repair.go` contains the role sentinels and
+descriptors, consumes `network/duty`,
 `network/epoch` and `network/state/durable` and owns the `nodeDutyMember`
 binding that ties the discovered sole live `node-duty` fence to an accepted
 Candidate of the current generation with the exact authenticated family digest.
 The shared Linux skeleton `state/node_duty_repair_linux.go` consumes
 `network/epoch` and `platform/systemd/observation`; the role bindings in
-`state/node_duty_roles_linux.go` consume
+`state/node_duty_entrypoints_linux.go` consume
 `platform/systemd`, `platform/systemd/observation` and `platform/cgroup`; the Descriptor wrapper
 additionally consumes `network/epoch` and `reachability` for the bounded
 existing-only Store uncertain-stage recovery (`RepairRetainedStoreStage`) under
 the same dead-unit proofs and retained leases, passed to the skeleton as the
 role's optional Store-stage hook at the unchanged ordering point. The portable
-behavior tests (`state/forwarding_repair_test.go`, `state/join_repair_test.go`,
-`state/descriptor_repair_test.go`, `state/introduction_repair_test.go` and the
-cross-role equivalence oracle `state/node_duty_repair_test.go`) consume only
+behavior tests (`state/node_duty_repair_test.go`) cover each role and the
+complete shared refusal inventory and consume only
 `network/duty` and `network/state/durable`. All four roles share the
 `ardents-node` account with sibling Node role units, so quiescence is the per-unit
 `cgroup/quiescence_linux.go`
@@ -463,7 +461,7 @@ remain. No old Forwarding, JOIN or Descriptor runtime is used.
 | File `internal/domain/network/state/source_repair_linux_test.go` | `internal/platform/systemd` for missing or unbound original handles |
 | File `internal/domain/network/state/node_duty_repair_linux.go` | `internal/domain/network/epoch`; `internal/domain/network/state/stoppedunit`; `internal/platform/systemd/observation` |
 | File `internal/domain/network/state/node_duty_repair_linux_test.go` | `internal/platform/systemd` for missing or unbound original handles |
-| File `internal/domain/network/state/node_duty_roles_linux.go` | `internal/domain/network/epoch`; `internal/platform/systemd`; `internal/platform/systemd/observation`; `internal/platform/cgroup`; `internal/domain/reachability/store` for bounded Store stage recovery |
+| File `internal/domain/network/state/node_duty_entrypoints_linux.go` | `internal/domain/network/epoch`; `internal/platform/systemd`; `internal/platform/systemd/observation`; `internal/platform/cgroup`; `internal/domain/reachability/store` for bounded Store stage recovery |
 | File `cmd/ardents-next/platform_linux.go` | `internal/domain/release/infrastructure/launch` for retained infrastructure launch. The native command also opens and closes the shared `internal/platform/artifacts` input owner. |
 | File `cmd/ardents-next/release.go` | Files `internal/domain/enrollment` and `internal/domain/release` for initial and candidate Release inputs used by both software delivery paths |
 | File `cmd/ardents-next/platform_endpoint_staging_linux.go` | File `internal/domain/enrollment`; `internal/domain/release/endpoint`; `internal/domain/endpoint/launch`; `internal/domain/release` for first-delivery floor verification and signed successor staging under the retained Release lease |

@@ -86,12 +86,9 @@
 //   - retained Source inspection (linux): source_inspection_linux.go,
 //     inspection_state_linux.go (source_inspection_native_linux_test.go,
 //     inspection_closure_linux_test.go)
-//   - repair policy: source_repair.go, node_duty_roles.go, node_duty_repair.go (the shared nodeDutyRepair mechanism and
-//     nodeDutyMember binding) (source_repair_test.go,
-//     introduction_repair_test.go, forwarding_repair_test.go,
-//     join_repair_test.go, descriptor_repair_test.go,
-//     node_duty_repair_test.go)
-//   - repair adapters (linux): source_repair_linux.go, node_duty_roles_linux.go,
+//   - repair policy: source_repair.go and node_duty_repair.go
+//     (source_repair_test.go, node_duty_repair_test.go)
+//   - repair adapters (linux): source_repair_linux.go, node_duty_entrypoints_linux.go,
 //     stoppedunit/ (pure stopped-unit and declaration checks),
 //     node_duty_repair_linux.go (source_repair_linux_test.go,
 //     introduction_repair_native_linux_test.go,
