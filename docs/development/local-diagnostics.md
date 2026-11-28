@@ -483,9 +483,9 @@ not create cross-role trace IDs or infer a failing role from network timing.
 The former commands exposed Go-runtime counters and profiles through a
 private `ARDENTS_DEBUG_SOCKET` listener. That listener retired with those
 entrypoints. The diagnostic tools still read captures and bounded Reader
-snapshots from the original builds. The timeline currently reads the retained
-event formats; current command reports require their own explicit producer
-integration before they can be presented as that event stream.
+snapshots from the original builds. The timeline reads retained event formats
+and registered current command reports; it does not invent a shared event time
+or cross-command correlation.
 
 ## Diagnostic lifecycle and bounds
 
