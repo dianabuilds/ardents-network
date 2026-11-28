@@ -71,12 +71,11 @@
 //     readRetainedHistory is the shared read seam of repair and inspection
 //     (verified by state_test.go, retained_open_test.go and validation_test.go
 //     above)
-//   - serving and participation: server.go, local_roles.go,
-//     source_completion.go (source_participation_test.go,
+//   - serving and participation: source_serving.go, source_participation.go (source_participation_test.go,
 //     source_predecessor_retirement_test.go, source_server_duty_test.go,
 //     source_server_liveness_test.go, source_server_predecessor_test.go,
 //     source_close_custody_test.go, source_completion_test.go,
-//     source_exposure_capacity_test.go, local_roles_concurrency_test.go)
+//     source_exposure_capacity_test.go, source_exposure_concurrency_test.go)
 //   - runtime observation: runtime_observation.go, runtime_witness.go,
 //     membership.go, snapshot_access.go
 //     (runtime_witness_test.go, closed_runtime_view_test.go,
