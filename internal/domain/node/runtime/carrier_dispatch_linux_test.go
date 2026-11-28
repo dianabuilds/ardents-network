@@ -12,19 +12,9 @@ import (
 	roletls "github.com/dianabuilds/ardents-network/internal/domain/route/transport/tls"
 )
 
-// openNodeCarrier and openRoleEndpoint select the authenticated profile's
-// actual adapter, without fallback, exactly as production dispatch does. A
-// scenario that needs a Carrier client calls these; it never names one adapter.
-func openNodeCarrier(ctx context.Context, request transport.ClosedNodeCarrierRequest) (transport.Carrier, error) {
-	switch request.CarrierProfile {
-	case transport.ClosedCarrierTCP:
-		return roletls.OpenNode(ctx, request)
-	case transport.ClosedCarrierQUIC:
-		return rolequic.OpenNode(ctx, request)
-	}
-	return nil, errors.New("closed Node Carrier profile is unsupported")
-}
-
+// openRoleEndpoint selects the authenticated profile's actual adapter, without
+// fallback, exactly as production dispatch does. A scenario that needs a
+// Carrier client calls it; it never names one adapter.
 func openRoleEndpoint(ctx context.Context, request transport.ClosedRoleCarrierRequest) (net.Conn, error) {
 	switch request.CarrierProfile {
 	case transport.ClosedCarrierTCP:

@@ -29,42 +29,59 @@
       "retirement": "Remove each fixture when its last offline test consumer retires."
     },
     {
-      "symbols": ["tests/e2e/endpoint.hasPermissionEvent"],
+      "symbols": [
+        "tests/e2e/endpoint.hasPermissionEvent"
+      ],
       "classification": "Endpoint permission journal fixture",
       "rationale": "Native Endpoint scenarios check role-specific permission events, with a portable fixture test for the evidence parser.",
       "owner": "Endpoint process tests",
       "retirement": "Remove with the last installed permission event check."
     },
     {
-      "symbols": ["tests/e2e/endpoint.ReadEnrollmentV5Artifacts"],
+      "symbols": [
+        "tests/e2e/endpoint.ReadEnrollmentV5Artifacts"
+      ],
       "classification": "Enrollment migration input fixture",
       "rationale": "The native migration driver and a portable fixture test select the exact caller-supplied predecessor program pair.",
       "owner": "Endpoint process tests",
       "retirement": "Remove with the V5 to V6 migration scenario."
     },
     {
-      "symbols": ["tests/e2e/node/processfixture.OnlyFailureBranches"],
+      "symbols": [
+        "tests/e2e/node/processfixture.OnlyFailureBranches"
+      ],
       "classification": "Route retirement evidence fixture",
       "rationale": "Registration and Descriptor tests reject unrelated branches in retained retirement failures. The traversal also has portable fixture checks.",
       "owner": "Route integration tests",
       "retirement": "Remove with the last joined retirement evidence check."
     },
     {
-      "symbols": ["tests/e2e/node/processfixture.AdmissionPresentations.Observe", "tests/e2e/node/processfixture.AdmissionPresentations.Check"],
+      "symbols": [
+        "tests/e2e/node/processfixture.AdmissionPresentations.Observe",
+        "tests/e2e/node/processfixture.AdmissionPresentations.Check"
+      ],
       "classification": "Connection admission evidence fixture",
       "rationale": "Installed Connection scenarios and portable checks record and verify detached presentation and JOIN evidence. Production does not use this counter.",
       "owner": "Connection process tests",
       "retirement": "Remove with the last installed admission evidence scenario."
     },
     {
-      "symbols": ["tests/e2e/endpoint.CheckLatencyVerdict", "tests/e2e/endpoint.validateLatencyVerdict", "tests/e2e/endpoint.validateLatencySeries"],
+      "symbols": [
+        "tests/e2e/endpoint.CheckLatencyVerdict",
+        "tests/e2e/endpoint.validateLatencyVerdict",
+        "tests/e2e/endpoint.validateLatencySeries"
+      ],
       "classification": "Endpoint latency report fixture",
       "rationale": "The native latency root driver and portable tests validate the participant's component report.",
       "owner": "Endpoint latency tests",
       "retirement": "Remove with the latency qualification driver."
     },
     {
-      "symbols": ["tests/e2e/endpoint.LatencyDriverCounts", "tests/e2e/endpoint.readLatencyCount", "tests/e2e/endpoint.RenderLatencyUnit"],
+      "symbols": [
+        "tests/e2e/endpoint.LatencyDriverCounts",
+        "tests/e2e/endpoint.readLatencyCount",
+        "tests/e2e/endpoint.RenderLatencyUnit"
+      ],
       "classification": "Endpoint latency configuration fixtures",
       "rationale": "The native latency driver uses bounded attempt settings and a fixed qualification unit. The settings and template are also exercised portably.",
       "owner": "Endpoint latency tests",
@@ -95,7 +112,12 @@
       "retirement": "Remove with the last Endpoint idle measurement scenario."
     },
     {
-      "symbols": ["tests/e2e/endpoint.InstallationRequest", "tests/e2e/endpoint.BindInstallationNetwork", "tests/e2e/endpoint.DualInstallationRequest", "tests/e2e/node/processfixture.SignedInstanceResponse"],
+      "symbols": [
+        "tests/e2e/endpoint.InstallationRequest",
+        "tests/e2e/endpoint.BindInstallationNetwork",
+        "tests/e2e/endpoint.DualInstallationRequest",
+        "tests/e2e/node/processfixture.SignedInstanceResponse"
+      ],
       "classification": "installed Endpoint request fixture",
       "rationale": "Independent JSON installation input and signed public credential responses used by native Endpoint scenarios, with portable fixture checks.",
       "owner": "Endpoint process tests",
@@ -266,7 +288,10 @@
         "retirement": "Remove each entry with its last scenario caller."
       },
       {
-        "symbols": ["tests/e2e/endpoint.VerifyInstalledConnectionReopen", "tests/e2e/node/processfixture.ObserveInstalledReceivingReopen"],
+        "symbols": [
+          "tests/e2e/endpoint.VerifyInstalledConnectionReopen",
+          "tests/e2e/node/processfixture.ObserveInstalledReceivingReopen"
+        ],
         "classification": "installed Connection retained history evidence",
         "rationale": "Installed Connection verifies original receiving and Hosting accounting, authenticated Network, stored Descriptor and consumed Instance after the owning generations join.",
         "owner": "Endpoint Connection tests",
@@ -284,27 +309,39 @@
         "retirement": "Remove with the last installed retained spend scenario."
       },
       {
-        "symbols": ["tests/e2e/endpoint.AssertInstalledConnectionAuthorityLoss", "tests/e2e/endpoint.InstalledConnectionWorkerIdentity", "tests/e2e/endpoint.StopInstalledConnectionWorker", "tests/e2e/endpoint.StopInstalledExecutionWorker"],
+        "symbols": [
+          "tests/e2e/endpoint.AssertInstalledConnectionAuthorityLoss",
+          "tests/e2e/endpoint.InstalledConnectionWorkerIdentity",
+          "tests/e2e/endpoint.StopInstalledConnectionWorker",
+          "tests/e2e/endpoint.StopInstalledExecutionWorker"
+        ],
         "classification": "native Connection authority and Worker observation fixture",
         "rationale": "Installed tests observe the original worker, inject a real retirement and verify guarded reads and physical cleanup.",
         "owner": "Endpoint Connection tests",
         "retirement": "Remove with the last installed Connection authority scenario."
       },
       {
-        "symbols": ["tests/e2e/node/processfixture.AddPublicationFixtureNodes",
+        "symbols": [
+          "tests/e2e/node/processfixture.AddPublicationFixtureNodes",
           "tests/e2e/node/processfixture.AddRouteFixtureNodes",
           "tests/e2e/node/processfixture.AddDescriptorFixtureNodes",
           "tests/e2e/node/processfixture.AddJoinFixtureNodes",
-          "tests/e2e/node/processfixture.reserveTopologyAddress"],
+          "tests/e2e/node/processfixture.reserveTopologyAddress"
+        ],
         "classification": "signed Publication topology fixture",
         "rationale": "The Linux Publication scenarios reserve original fixture endpoints and authenticate the signed receiving duties without sharing runtime authority.",
         "owner": "Publication process tests",
         "retirement": "Remove with the last Publication topology consumer."
       },
       {
-        "symbols": ["tests/e2e/endpoint.RunJourneyParticipant", "tests/e2e/endpoint.DumpJourneyJournal",
-          "tests/e2e/endpoint.ExchangeJourneyCommand", "tests/e2e/endpoint.AdmitJourneyParticipant",
-          "tests/e2e/endpoint.RestartJourneyParticipant", "tests/e2e/endpoint.receiveJourneyAdmission"],
+        "symbols": [
+          "tests/e2e/endpoint.RunJourneyParticipant",
+          "tests/e2e/endpoint.DumpJourneyJournal",
+          "tests/e2e/endpoint.ExchangeJourneyCommand",
+          "tests/e2e/endpoint.AdmitJourneyParticipant",
+          "tests/e2e/endpoint.RestartJourneyParticipant",
+          "tests/e2e/endpoint.receiveJourneyAdmission"
+        ],
         "classification": "native Endpoint journey participant fixture",
         "rationale": "The guest test and real-host controller use the same staged participant and original manager diagnostics.",
         "owner": "Endpoint journey tests",
@@ -322,7 +359,9 @@
         "retirement": "Remove when the last installed Document command scenario moves to Endpoint E2E."
       },
       {
-        "symbols": ["tests/e2e/node/processfixture.OpenPermittedStock"],
+        "symbols": [
+          "tests/e2e/node/processfixture.OpenPermittedStock"
+        ],
         "classification": "signed holder allocation fixture",
         "rationale": "The process tests open a real Stock owner and import a signed allocation before their separate issuance or exchange.",
         "owner": "Admission process tests",
@@ -359,56 +398,87 @@
         "retirement": "Remove with the last installed Credential recovery scenario."
       },
       {
-        "symbols": ["tests/e2e/endpoint.ProvisionLaunchStand", "tests/e2e/endpoint.VerifyNativeEndpointReplacement", "tests/e2e/endpoint.StartLaunchSources", "tests/e2e/endpoint.PrepareLaunchRoots"],
+        "symbols": [
+          "tests/e2e/endpoint.ProvisionLaunchStand",
+          "tests/e2e/endpoint.VerifyNativeEndpointReplacement",
+          "tests/e2e/endpoint.StartLaunchSources",
+          "tests/e2e/endpoint.PrepareLaunchRoots"
+        ],
         "classification": "native Endpoint installation fixture",
         "rationale": "Native Endpoint drivers share provisioning for signed releases, authenticated Sources, initial histories and the native unit.",
         "owner": "Endpoint process tests",
         "retirement": "Remove when the last external native launch driver moves to Endpoint E2E."
       },
       {
-        "symbols": ["tests/e2e/endpoint.StartOriginalEndpoint", "tests/e2e/endpoint.StopOriginalEndpoint", "tests/e2e/endpoint.RequireJoinedEndpoint", "tests/e2e/endpoint.WaitOriginalReader"],
+        "symbols": [
+          "tests/e2e/endpoint.StartOriginalEndpoint",
+          "tests/e2e/endpoint.StopOriginalEndpoint",
+          "tests/e2e/endpoint.RequireJoinedEndpoint",
+          "tests/e2e/endpoint.WaitOriginalReader"
+        ],
         "classification": "native Endpoint process observation fixtures",
         "rationale": "Installed Endpoint tests observe the fixed systemd invocation, kernel Reader peer and original joined result through native fixture helpers.",
         "owner": "Endpoint process tests",
         "retirement": "Remove with the last original Endpoint lifecycle scenario."
       },
       {
-        "symbols": ["tests/e2e/endpoint.RetainLaunchScope", "tests/e2e/endpoint.LaunchScopePopulated", "tests/e2e/endpoint.RequireStoppedEndpointScopes"],
+        "symbols": [
+          "tests/e2e/endpoint.RetainLaunchScope",
+          "tests/e2e/endpoint.LaunchScopePopulated",
+          "tests/e2e/endpoint.RequireStoppedEndpointScopes"
+        ],
         "classification": "retained Endpoint cgroup observation fixture",
         "rationale": "The native Endpoint replacement scenario retains and observes the original Linux cgroup descriptor through stop.",
         "owner": "Endpoint process tests",
         "retirement": "Remove with the last native replacement scenario."
       },
       {
-        "symbols": ["tests/e2e/endpoint.WriteLaunchFile", "tests/e2e/endpoint.PublishPermissionResponse", "tests/e2e/endpoint.GrantOriginalPermissions", "tests/e2e/endpoint.ApproveFixturePermission", "tests/e2e/endpoint.waitPermissionEvent"],
+        "symbols": [
+          "tests/e2e/endpoint.WriteLaunchFile",
+          "tests/e2e/endpoint.PublishPermissionResponse",
+          "tests/e2e/endpoint.GrantOriginalPermissions",
+          "tests/e2e/endpoint.ApproveFixturePermission",
+          "tests/e2e/endpoint.waitPermissionEvent"
+        ],
         "classification": "native Endpoint permission handover fixtures",
         "rationale": "The native Endpoint launcher and latency driver stage signed permission response bytes and expose them through the actual file handover.",
         "owner": "Endpoint process tests",
         "retirement": "Remove with the last native permission handover case."
       },
       {
-        "symbols": ["tests/e2e/endpoint.InstallLatencyParticipant", "tests/e2e/endpoint.StartLatencyUnit", "tests/e2e/endpoint.WaitLatencyReport"],
+        "symbols": [
+          "tests/e2e/endpoint.InstallLatencyParticipant",
+          "tests/e2e/endpoint.StartLatencyUnit",
+          "tests/e2e/endpoint.WaitLatencyReport"
+        ],
         "classification": "native Endpoint latency participant fixture",
         "rationale": "The Linux root driver installs the actual qualification participant binary for the systemd unit.",
         "owner": "Endpoint latency tests",
         "retirement": "Remove with the latency qualification driver."
       },
       {
-        "symbols": ["tests/e2e/endpoint.LiveSnapshotWorker", "tests/e2e/endpoint.PublishAndFindSnapshotWorker"],
+        "symbols": [
+          "tests/e2e/endpoint.LiveSnapshotWorker",
+          "tests/e2e/endpoint.PublishAndFindSnapshotWorker"
+        ],
         "classification": "native Endpoint replacement fixtures",
         "rationale": "The root-driver replacement scenario publishes via the genuine Administration socket and checks the native snapshot worker inode and cgroup before replacement.",
         "owner": "Endpoint replacement process tests",
         "retirement": "Remove with the last installed snapshot worker replacement test."
       },
       {
-        "symbols": ["tests/e2e/node/processfixture.WaitReturnedReservations"],
+        "symbols": [
+          "tests/e2e/node/processfixture.WaitReturnedReservations"
+        ],
         "classification": "native receiving borrower join fixture",
         "rationale": "The installed Execution scenario checks actual receiving Hosting budgets and original reservation returns before invoking server cleanup.",
         "owner": "Execution process tests",
         "retirement": "Remove with the last installed borrower join scenario."
       },
       {
-        "symbols": ["tests/networkfixture.OpenIndependentState"],
+        "symbols": [
+          "tests/networkfixture.OpenIndependentState"
+        ],
         "classification": "independent signed State fixture",
         "rationale": "Signed State isolation and native connection and publication tests open an independent receiving State root. Production does not invoke the fixture.",
         "owner": "Network integration tests",
@@ -598,6 +668,17 @@
         "rationale": "Validate checks the closed seven-file inventory against caller-supplied byte images. The JOIN/Descriptor selected-generation callers retired with the transitional installation orchestration (#604 FJD stage D, ADR-0125). Portable infrastructureinventory/canonical_test.go exercises exact bytes, foreign-role refusal and substituted image refusal. Linux production reaches Parse through original Enrollment custody and Prepare through offline Release preparation.",
         "owner": "Product Owner and Codex; Enrollment inventory owner",
         "retirement": "Remove this allowance when its genuine mechanism coverage is retired or a production consumer reaches it again; keep the exact Linux production and both-platform test deadcode checks."
+      },
+      {
+        "symbols": [
+          "tests/e2e/node/processfixture.RequireCarrierReachable",
+          "tests/e2e/node/processfixture.ReserveCarrierAddress",
+          "tests/e2e/source.CertificateArgumentsOnCarrier"
+        ],
+        "classification": "Carrier selection fixture helpers reached only by Linux and native-tagged scenarios",
+        "rationale": "The shared process fixture reserves and probes each selected Carrier's protocol and the native certificate chain builder takes a Carrier. Their callers are scenario test files under Linux or native build tags that the production analysis of this platform excludes; both selected Carriers run their scenarios through these helpers.",
+        "owner": "Route Carrier selection (#1081); tests/e2e/node/processfixture and the native signing chain",
+        "retirement": "Remove each exact entry with its last fixture caller."
       }
     ],
     "windows-amd64": [
@@ -1471,6 +1552,38 @@
           "internal/domain/route/transport.retainedConn.NetConn",
           "internal/domain/route/transport.sharedPeerFailure.Error",
           "internal/domain/route/transport.sharedPeerFailure.Unwrap",
+          "internal/domain/route/transport/quic.ListenShared",
+          "internal/domain/route/transport/quic.OpenEndpoint",
+          "internal/domain/route/transport/quic.OpenNode",
+          "internal/domain/route/transport/quic.classifyIOError",
+          "internal/domain/route/transport/quic.closedIOError",
+          "internal/domain/route/transport/quic.handshakeContext",
+          "internal/domain/route/transport/quic.handshakeReservation.release",
+          "internal/domain/route/transport/quic.handshakeReservation.releaseSlot",
+          "internal/domain/route/transport/quic.nodeCarrier.Close",
+          "internal/domain/route/transport/quic.nodeCarrier.LocalAddr",
+          "internal/domain/route/transport/quic.nodeCarrier.Read",
+          "internal/domain/route/transport/quic.nodeCarrier.RemoteAddr",
+          "internal/domain/route/transport/quic.nodeCarrier.SetDeadline",
+          "internal/domain/route/transport/quic.nodeCarrier.SetReadDeadline",
+          "internal/domain/route/transport/quic.nodeCarrier.SetWriteDeadline",
+          "internal/domain/route/transport/quic.nodeCarrier.Write",
+          "internal/domain/route/transport/quic.nodeConfig",
+          "internal/domain/route/transport/quic.quicDeadline",
+          "internal/domain/route/transport/quic.roleCarrier.Close",
+          "internal/domain/route/transport/quic.roleCarrier.LocalAddr",
+          "internal/domain/route/transport/quic.roleCarrier.Read",
+          "internal/domain/route/transport/quic.roleCarrier.RemoteAddr",
+          "internal/domain/route/transport/quic.roleCarrier.RoleTLSExporter",
+          "internal/domain/route/transport/quic.roleCarrier.SetDeadline",
+          "internal/domain/route/transport/quic.roleCarrier.SetReadDeadline",
+          "internal/domain/route/transport/quic.roleCarrier.SetWriteDeadline",
+          "internal/domain/route/transport/quic.roleCarrier.Write",
+          "internal/domain/route/transport/quic.roleConfig",
+          "internal/domain/route/transport/quic.serveShared",
+          "internal/domain/route/transport/quic.serverConfig",
+          "internal/domain/route/transport/quic.sharedListener.Accept",
+          "internal/domain/route/transport/quic.sharedListener.Close",
           "internal/domain/route/transport/tls.AcceptRole",
           "internal/domain/route/transport/tls.ListenShared",
           "internal/domain/route/transport/tls.OpenEndpoint",
@@ -1490,7 +1603,7 @@
           "internal/domain/route/transport/tls.sharedListener.interruption"
         ],
         "classification": "portable Route mechanisms behind native durable composition",
-        "rationale": "These exact portable channel, Prefix, holder JOIN, role, Entry-rule and TCP/TLS adapter functions are reached by genuine Linux ardents-next consumers. Windows production composition still refuses before opening the native selection/receiving durable owners; portability of these mechanisms does not supply a Windows root adapter or installed qualification. Both-platform production analysis confirms that every listed symbol is reachable on Linux, and both-platform test analysis requires no unreachable functions. Physical/refusal tests execute on Windows without successful authority or ACK substitutes. The original registration child-cancellation callback is reached by genuine Linux Register; it retains failed original interruption even with a live caller and preserves an earlier successful owning stop. Its isolated physical callback regression runs on both platforms; it grants no native Windows authority. Original receiving History Check/Failure/short Stop and Registry BindReceiver/Failure/Stop/borrow are used by the actual Linux OpenReceivingRegistry, Receiver and route receive call chain. Windows refuses native root/listener acquisition; portable zero-owner and failure-only tests exercise these same denial contracts without supplying successful storage or authority. Linux production reachability remains required; no checker or common allowance is changed. The concurrent shared listener uses these exact private methods for original admission, socket authentication, queued handoff and retained Close. They remain behind the same Linux-only receiving composition; the real causal TLS and lifetime controls exercise them on both test platforms. The shared role lane opening and presentation (openRoleLane, presentRoleLane) are reached by those genuine Linux issuer, Descriptor, Introduction/Submission and JOIN terminal setups through one mechanism; Windows still refuses before all of them. This adds no Linux or common allowance.",
+        "rationale": "These exact portable channel, Prefix, holder JOIN, role, Entry-rule and TCP/TLS and QUIC Carrier adapter functions are reached by genuine Linux ardents-next consumers. Windows production composition still refuses before opening the native selection/receiving durable owners; portability of these mechanisms does not supply a Windows root adapter or installed qualification. Both-platform production analysis confirms that every listed symbol is reachable on Linux, and both-platform test analysis requires no unreachable functions. Physical/refusal tests execute on Windows without successful authority or ACK substitutes. The original registration child-cancellation callback is reached by genuine Linux Register; it retains failed original interruption even with a live caller and preserves an earlier successful owning stop. Its isolated physical callback regression runs on both platforms; it grants no native Windows authority. Original receiving History Check/Failure/short Stop and Registry BindReceiver/Failure/Stop/borrow are used by the actual Linux OpenReceivingRegistry, Receiver and route receive call chain. Windows refuses native root/listener acquisition; portable zero-owner and failure-only tests exercise these same denial contracts without supplying successful storage or authority. Linux production reachability remains required; no checker or common allowance is changed. The concurrent shared listener uses these exact private methods for original admission, socket authentication, queued handoff and retained Close. They remain behind the same Linux-only receiving composition; the real causal TLS and lifetime controls exercise them on both test platforms. The shared role lane opening and presentation (openRoleLane, presentRoleLane) are reached by those genuine Linux issuer, Descriptor, Introduction/Submission and JOIN terminal setups through one mechanism; Windows still refuses before all of them. This adds no Linux or common allowance.",
         "owner": "Route channel, Prefix, JOIN, selection and Carrier owners; docs/development/route-channel-runtime-design.md",
         "retirement": "Remove each allowance when its genuine Windows durable composition consumer is implemented and qualified, or when its owning operation is removed. Keep exact Windows/Linux production and test deadcode checks."
       },

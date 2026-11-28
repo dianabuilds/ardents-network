@@ -1175,9 +1175,10 @@ server caller.
 **Current disposition, 2026-11-28:** the library defect is corrected by the
 retained patch on official v0.66.0, measured in
 [R-172](../research/records/r-172-quic-return-path-budget.md) and recorded at
-the top of this register. The affected QUIC server use is not admitted until the
-adapter returns (#1081) and the both-Carrier qualification is accepted (#1082);
-rows of R-172 that are still unmeasured stay open. The fork
+the top of this register, and exercised by the required session test on the
+production listener and client. The affected QUIC server use executes again
+through the returned adapter (#1081); the installed both-Carrier qualification
+(#1082) and the R-172 rows that are still unmeasured stay open. The fork
 `qoke/mp-quic-go` is rejected. Removing a historical caller, a quiet advisory
 scan, or passing adapter tests does not close those steps. A private report to
 the upstream project is drafted and not yet submitted.
