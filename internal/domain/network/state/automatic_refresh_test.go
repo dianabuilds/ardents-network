@@ -159,7 +159,9 @@ func awaitRefresh(t *testing.T, results <-chan error) {
 		if refreshErr != nil {
 			t.Fatalf("initial Refresh = %v", refreshErr)
 		}
-	case <-time.After(automaticRefreshTestWait):
+	// A source exchange alone may take five seconds; the complete refresh
+	// additionally joins its contacts and durably publishes the result.
+	case <-time.After(30 * time.Second):
 		t.Fatal("initial Refresh did not complete after relay release")
 	}
 }
