@@ -464,6 +464,19 @@
       "invalid_environment": "selected installed Execution Route environment unavailable; no passing skips"
     },
     {
+      "id": "endpoint-release-signing-linux",
+      "state": "active",
+      "make_target": "endpoint-release-signing-check",
+      "surface": "actual Endpoint Release key and signing producers, emitted program and protected-generation bytes verified through separate Release histories and causal substitution refusal; fixture authority only, no installed qualification",
+      "prerequisites": [
+        "Linux amd64 root test driver",
+        "ARDENTS_RELEASE_NATIVE_ROOT naming an existing root-owned direct executable temporary directory with trusted non-writable ancestors outside the repository",
+        "Go 1.27.4, a race-capable C compiler and preinstalled module dependencies"
+      ],
+      "invalid_environment": "selected native Endpoint Release signing environment unavailable; no passing skips",
+      "timeout": "5m"
+    },
+    {
       "id": "installation-native-linux",
       "state": "active",
       "make_target": "installation-native-check",

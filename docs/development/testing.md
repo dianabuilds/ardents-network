@@ -35,11 +35,16 @@ predecessors until its accepted handler joins. Neither supplies installed
 Source or platform qualification.
 
 The explicit ADR-0120 Endpoint Release producer is covered by the exact
-new-owner import guard and `release-operation-compile-check`. Enrollment's
-independent protected-resource grammar/refusal units and Release's independent
-signed metadata, coherent target and retained-floor units cover its reused
-owners. These checks do not execute the protected private-key signing operation
-or qualify bootstrap trust, artifact delivery or an installed participant.
+new-owner import guard and `release-operation-compile-check`. The separate
+`endpoint-release-signing-linux` profile runs the actual key and signing
+producers with ephemeral fixture authority and the built Endpoint and worker.
+An independently opened Release history verifies the emitted program and
+protected-generation targets; substituted bytes, foreign identity, unknown
+fields and partial or changed resources refuse. The profile requires a Linux
+amd64 root driver and `ARDENTS_RELEASE_NATIVE_ROOT` naming an existing direct,
+executable root-owned temporary parent with trusted non-writable ancestors.
+The fixture keys do not supply operational authority or bootstrap trust. This
+component profile does not qualify artifact delivery or an installed participant.
 
 Public issuer inspection units independently encode Node-signed inventories
 with synthetic RSA public moduli, without private RSA material or issuer roots.

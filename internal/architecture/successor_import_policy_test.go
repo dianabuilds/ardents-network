@@ -7,6 +7,9 @@ func TestSuccessorIsolationPolicy(t *testing.T) {
 		name, source, dependency string
 		allowed                  bool
 	}{
+		{"signer scenario verifies through Release", "tests/e2e/endpointinstalled/release_signing_native_linux_test.go", modulePath + "/internal/domain/release", true},
+		{"signer scenario cannot acquire Network State", "tests/e2e/endpointinstalled/release_signing_native_linux_test.go", modulePath + "/internal/domain/network/state", false},
+		{"unregistered signer test cannot import Release", "tests/e2e/endpointinstalled/unregistered_signing_test.go", modulePath + "/internal/domain/release", false},
 		{"State commits its journal", "internal/domain/network/state/distribution_commit.go", modulePath + "/internal/domain/network/state/journal", true},
 		{"State tests inspect journal records", "internal/domain/network/state/control_commit_test.go", modulePath + "/internal/domain/network/state/journal", true},
 		{"State command cannot bypass State for journal", "internal/domain/network/state/command/operation.go", modulePath + "/internal/domain/network/state/journal", false},
