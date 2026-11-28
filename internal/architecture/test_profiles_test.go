@@ -185,6 +185,7 @@ func TestTestProfileRegistryIsFactualAndWired(t *testing.T) {
 		"execution-tree":                    false,
 		"execution-escape":                  false,
 		"execution-recovery":                false,
+		"endpoint-release-signing-linux":    false,
 		"installation-native-linux":         false,
 		"startup-manager-native-linux":      false,
 		"route-prefix-linux":                false,

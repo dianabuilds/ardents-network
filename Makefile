@@ -279,6 +279,13 @@ quick-check:
 	$(MAKE) --output-sync=target -j 4 $(QUICK_CHECK_TARGETS)
 
 .PHONY: release-operation-compile-check
+.PHONY: endpoint-release-signing-check
+endpoint-release-signing-check:
+	@test "$(HEADLESS_GOOS)" = linux && test "$(HEADLESS_GOARCH)" = amd64 || (echo "endpoint-release-signing-check requires Linux amd64"; exit 2)
+	@test "$$(id -u)" = 0 || (echo "endpoint-release-signing-check requires root"; exit 2)
+	@test -n "$(ARDENTS_RELEASE_NATIVE_ROOT)" || (echo "ARDENTS_RELEASE_NATIVE_ROOT must name a trusted root-owned temporary parent"; exit 2)
+	go test -race -tags endpoint_release_signing_native ./tests/e2e/endpointinstalled -run '^TestEndpointReleaseNativeSigning$$' -count=1 -timeout=5m
+
 release-operation-compile-check: export GOOS := linux
 release-operation-compile-check: export GOARCH := amd64
 release-operation-compile-check: export CGO_ENABLED := 0
