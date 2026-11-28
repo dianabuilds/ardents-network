@@ -21,6 +21,13 @@ func ListenShared(endpoint string, certificate tls.Certificate, verify transport
 	if err != nil {
 		return nil, err
 	}
+	return serveShared(socket, certificate, verify, handshakeLimit)
+}
+
+// serveShared serves the shared listener on one already bound UDP socket. The
+// caller of ListenShared binds the literal endpoint; a test can supply a
+// socket that stands in front of a network address translation.
+func serveShared(socket net.PacketConn, certificate tls.Certificate, verify transport.ClosedSharedPeerVerifier, handshakeLimit uint16) (transport.ClosedSharedCarrierListener, error) {
 	handshakes := make(chan struct{}, handshakeLimit)
 	physical := &quic.Transport{Conn: socket, ConnContext: handshakeContext(handshakes)}
 	listener, err := physical.Listen(transport.SharedServerTLS(certificate), serverConfig())

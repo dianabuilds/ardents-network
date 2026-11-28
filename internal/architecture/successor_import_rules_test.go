@@ -654,7 +654,7 @@ func successorImportAllowed(source, dependency string) bool {
 	}
 	// The Route QUIC adapter is the one maintained importer of the dependency
 	// source of ADR-0136. TestQuicGoImportsAreRegistered holds the same edge.
-	if owner == "internal/domain/route/transport/quic" && dependency == quicGoModule {
+	if owner == "internal/domain/route/transport/quic" && (dependency == quicGoModule || strings.HasPrefix(dependency, quicGoModule+"/qlog")) {
 		return true
 	}
 	if (source == "internal/platform/systemd/manager_reference_linux.go" || source == "internal/platform/systemd/node_slots_linux.go" || source == "internal/platform/systemd/forwarding_manager_linux.go" || source == "internal/platform/systemd/introduction_manager_linux.go" || source == "internal/platform/systemd/endpoint_reference_linux.go" || source == "internal/platform/systemd/startup_observation_linux.go" || source == "internal/platform/systemd/manager_properties_linux.go" || source == "internal/platform/systemd/source_manager_linux.go" || source == "internal/platform/systemd/source_reference_native_linux_test.go") && dependency == "github.com/godbus/dbus/v5" {

@@ -35,9 +35,15 @@ func TestNetworkPreparationRecordIndependentBytesAndStrictInputs(t *testing.T) {
 		plan := provisionfixture.RecordPlan(public)
 		plan["carrier"] = carrier
 		_, prepared, err := networkdraft.Prepare("prepare-initial-node-record", provisionfixture.PlanJSON(t, plan))
+		if err != nil {
+			t.Fatal(carrier, err)
+		}
 		independent, err := networkfixture.BuildRecord(networkfixture.RecordSpec{NetworkID: [32]byte{1}, NodeID: [32]byte{2}, Generation: 1, ValidFrom: from, ValidUntil: until, Family: "family-one", Endpoint: "127.0.0.1:4401", Carrier: carrier, Capability: 2, Capacity: 3, PrivateKey: key})
-		if err != nil || !bytes.Equal(prepared, independent.Raw[:len(independent.Raw)-64]) {
-			t.Fatal("selected Carrier record bytes", carrier, err)
+		if err != nil {
+			t.Fatal(carrier, err)
+		}
+		if !bytes.Equal(prepared, independent.Raw[:len(independent.Raw)-64]) {
+			t.Fatal("selected Carrier record bytes", carrier)
 		}
 	}
 	for _, change := range []struct {

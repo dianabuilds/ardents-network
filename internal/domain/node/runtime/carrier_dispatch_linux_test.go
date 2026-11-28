@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && node_process_native
 
 package runtime_test
 

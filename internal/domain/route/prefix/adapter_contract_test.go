@@ -35,11 +35,6 @@ func transportCertificate(t *testing.T, start, end time.Time) (tls.Certificate, 
 	return tls.Certificate{Certificate: [][]byte{raw}, PrivateKey: private}, key
 }
 
-func transportEndpoint(t *testing.T) string {
-	t.Helper()
-	return transportEndpointFor(t, transport.ClosedCarrierTCP)
-}
-
 // transportEndpointFor reserves one loopback port for the Carrier's protocol
 // and releases it before the adapter opens it.
 func transportEndpointFor(t *testing.T, profile transport.CarrierProfile) string {
