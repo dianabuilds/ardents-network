@@ -2556,7 +2556,8 @@ The maintained local profiles are:
   The historical profile and test selector names remain; they do not identify
   a current Installation domain. The profile requires a root driver and
   `ARDENTS_INSTALLATION_NATIVE_ROOT` naming an existing direct root:root
-  temporary parent with trusted non-writable ancestors outside the repository.
+  temporary parent with trusted non-writable ancestors outside the repository,
+  an executable filesystem, and permission to chroot and drop to UID/GID 65534.
   Missing prerequisites fail. These component tests do not establish a real
   manager replacement, installed startup, confinement or Service qualification.
   Ordinary quick checks cross-compile the tagged tests into the external cache;

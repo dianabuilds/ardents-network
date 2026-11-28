@@ -472,7 +472,8 @@
         "Linux root test driver",
         "ARDENTS_INSTALLATION_NATIVE_ROOT naming an existing root:root direct directory with trusted non-writable ancestors outside the repository",
         "Go 1.27.4 with a race-capable C compiler",
-        "local filesystem with hardlinks, symlinks and native ownership"
+        "executable local filesystem with hardlinks, symlinks and native ownership",
+        "permission to chroot and drop to UID/GID 65534"
       ],
       "invalid_environment": "selected native Endpoint and platform test environment unavailable; no passing skips",
       "timeout": "1m"
