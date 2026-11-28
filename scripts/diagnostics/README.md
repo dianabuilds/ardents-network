@@ -468,7 +468,7 @@ network fixture there:
 ```sh
 docker compose -f scripts/diagnostics/compose.yaml --profile network run --rm network \
   run -raw -out /evidence/delay-a -timeout 5m -- sh -c \
-  'export GOCACHE=/tmp/ardents-diagnostics-go-build; tc qdisc add dev lo root netem delay 20ms || exit $?; go test ./tests/e2e/routeprocess -run "^TestRouteBootstrapAndOrdinaryIssuer$" -count=1; result=$?; tc qdisc del dev lo root || exit $?; exit "$result"'
+  'export GOCACHE=/tmp/ardents-diagnostics-go-build; tc qdisc add dev lo root netem delay 20ms || exit $?; go test ./tests/e2e/routeprocess -run "^TestRouteBootstrapAndOrdinaryIssuer$" -count=1; result=$?; tc qdisc del dev lo root; cleanup=$?; [ "$result" -eq 0 ] || exit "$result"; exit "$cleanup"'
 ```
 
 Run the same selected test without netem as a baseline. A perturbation failure
