@@ -41,6 +41,12 @@ complete read-only
 source manifest records each file's `sha256` and Git `mode` (`100644` or
 `100755`). The tool checks both bytes and modes, the selected Go1.27.4
 Linux-amd64 toolchain, module integrity and actual compiled dependency closure.
+When the compiled closure contains the selected local QUIC dependency, the
+builder admits only the registered module path, version and source directory.
+It runs the source integrity test against the cached published archive and
+retained patch with network access disabled. The cache must already contain the
+published archive. The module record binds the published checksum, selected
+source-file manifest and patch digest. Other module replacements refuse.
 It retains both executions, canonical build inputs and a scoped SBOM; matching
 output grants no independent-builder or installed qualification claim. An
 unfinished output is preserved and cannot be adopted. A dirty preliminary
@@ -299,12 +305,14 @@ independent-operation/privacy claims.
 
 ## Prepare exact public inputs
 
-Build the five linux-amd64 commands twice from the exact recorded source tree
-with `CGO_ENABLED=0`, `-trimpath` and `-buildvcs=false`. Retain byte comparisons,
-toolchain, module/build settings and build-input commitments. Generate the
-protected descriptor twice from the actual nine resources; retain matching
-bytes. The descriptor's canonical grammar is owned by enrollment. Validate it
-with `ardents-next enrollment check-protected-generation` from the reviewed source before signing.
+Build the linux-amd64 Endpoint command and the separately delivered Custody
+executable twice from the exact recorded source tree with `CGO_ENABLED=0`,
+`-trimpath`, `-buildvcs=false` and `-ldflags=-w`. Retain byte comparisons, toolchain,
+module/build settings and build-input commitments. Build the protected worker
+and generate the protected descriptor twice from the actual nine resources;
+retain matching bytes. The descriptor's canonical grammar is owned by
+Enrollment. Validate it with `ardents-next enrollment check-protected-generation`
+from the reviewed source before signing.
 
 Prepare a bounded public JSON signing plan with schema
 `ardents-qualification-release-signing-plan-v1`, `network`, `reference_time`,
@@ -325,9 +333,10 @@ Use `announced` for the isolated initial protocol, without invented overlap
 history or emergency grounds.
 
 These targets and the maintained signer/assembly inventory do not authorize
-installed serving Source or any Node role. The headless Authority Custody
-artifact belongs to the initial Endpoint manifest inventory under
-[ADR-0130](../adr/0130-retire-control-and-aca1-from-alpha-bundles.md).
+installed serving Source or any Node role. Under
+[ADR-0131](../adr/0131-distribute-authority-custody-separately.md), the
+Endpoint v6 manifest excludes Custody. The offline Authority operator obtains
+and independently verifies the separately delivered Custody executable.
 The [infrastructure contract](../technical/network-route-node.md#proposed-installed-infrastructure)
 names the separate exact targets, custody, command/tool and native lifecycle
 boundary under [accepted ADR-0123](../adr/0123-bind-installed-infrastructure-generations.md).

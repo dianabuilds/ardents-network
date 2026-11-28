@@ -31,8 +31,8 @@
 //   - signed intake: command decodes the operator declaration; Open verifies
 //     retained history in distribution_recovery.go; AcceptEpoch and
 //     AcceptClosedProfile authenticate before publishing through durable.
-//     distribution_commit.go orders Epoch and journal writes. Internal
-//     distribution owns ARDS1D4 bytes.
+//     distribution_commit.go orders Epoch and journal writes. The journal
+//     package owns ARDS1D4 bytes.
 //   - runtime observation: CurrentRuntimeWitness reads the exact durable
 //     profile under the State lock and samples trusted time afterward.
 //   - Source: source/serving retains original process and input custody.
@@ -65,18 +65,17 @@
 //     source_wave_guard_failure_test.go, pending_completion_time_test.go)
 //   - distribution commit and recovery: distribution_commit.go,
 //     distribution_recovery.go
-//     (control_commit_test.go); internal/distribution owns the canonical bytes,
+//     (control_commit_test.go); journal owns the canonical bytes,
 //     independent golden-record digest and truncation refusals
 //   - history and recovery: storage.go, recovery.go, retained_history.go;
 //     readRetainedHistory is the shared read seam of repair and inspection
 //     (verified by state_test.go, retained_open_test.go and validation_test.go
 //     above)
-//   - serving and participation: server.go, local_roles.go,
-//     source_completion.go (source_participation_test.go,
+//   - serving and participation: source_serving.go, source_participation.go (source_participation_test.go,
 //     source_predecessor_retirement_test.go, source_server_duty_test.go,
 //     source_server_liveness_test.go, source_server_predecessor_test.go,
 //     source_close_custody_test.go, source_completion_test.go,
-//     source_exposure_capacity_test.go, local_roles_concurrency_test.go)
+//     source_exposure_capacity_test.go, source_exposure_concurrency_test.go)
 //   - runtime observation: runtime_observation.go, runtime_witness.go,
 //     membership.go, snapshot_access.go
 //     (runtime_witness_test.go, closed_runtime_view_test.go,
@@ -86,12 +85,9 @@
 //   - retained Source inspection (linux): source_inspection_linux.go,
 //     inspection_state_linux.go (source_inspection_native_linux_test.go,
 //     inspection_closure_linux_test.go)
-//   - repair policy: source_repair.go, node_duty_roles.go, node_duty_repair.go (the shared nodeDutyRepair mechanism and
-//     nodeDutyMember binding) (source_repair_test.go,
-//     introduction_repair_test.go, forwarding_repair_test.go,
-//     join_repair_test.go, descriptor_repair_test.go,
-//     node_duty_repair_test.go)
-//   - repair adapters (linux): source_repair_linux.go, node_duty_roles_linux.go,
+//   - repair policy: source_repair.go and node_duty_repair.go
+//     (source_repair_test.go, node_duty_repair_test.go)
+//   - repair adapters (linux): source_repair_linux.go, node_duty_entrypoints_linux.go,
 //     stoppedunit/ (pure stopped-unit and declaration checks),
 //     node_duty_repair_linux.go (source_repair_linux_test.go,
 //     introduction_repair_native_linux_test.go,
