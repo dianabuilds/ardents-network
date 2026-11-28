@@ -23,6 +23,7 @@ type PairMessage struct {
 	Role       string
 	Nonce      string
 	Network    *SignedNetwork
+	Segmented  bool `json:",omitempty"`
 	Body       []byte
 	Stream     *JourneyStream      `json:",omitempty"`
 	Proof      *JourneyStreamProof `json:",omitempty"`

@@ -271,7 +271,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 	if binary == "" {
 		binary = buildArdentsNext(t)
 	}
-	endpointfixture.RunJourneyParticipant(t, binary, base, etcDir, *input.Network, approve, exercise)
+	endpointfixture.RunJourneyParticipant(t, binary, base, etcDir, *input.Network, input.Segmented, approve, exercise)
 }
 
 func journeyPeakRSS(t *testing.T, pid string) uint64 {

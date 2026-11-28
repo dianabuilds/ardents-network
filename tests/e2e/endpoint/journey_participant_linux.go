@@ -41,7 +41,7 @@ type JourneyParticipant struct {
 // no start-guard.json) and the S1 platform launch (platform main unit + canonical
 // workers, systemd start without root ACK, F-25 pre-start transfer).
 func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network SignedNetwork,
-	approve func(base, role string, request []byte) []byte, exercise func(JourneyParticipant)) {
+	segmented bool, approve func(base, role string, request []byte) []byte, exercise func(JourneyParticipant)) {
 	t.Helper()
 	for _, dir := range []string{base, etcDir} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
@@ -90,7 +90,7 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 	candidateBundle, _, _ := releasefixture.SignedRelease(t, binary, "linux-amd64", true, true, 1, resources, rootAuthority, 2, 1)
 	candidateBundle, _ = CopyNativeDistribution(t, candidateBundle, filepath.Join(base, "candidate-distribution"))
 	request := string(InstallationRequest(t, bundle, pin, filepath.Join(base, "floors")))
-	request = DualInstallationRequest(t, request, base)
+	request = DualInstallationRequest(t, request, base, segmented)
 	quoted := func(s string) string {
 		raw, err := json.Marshal(s)
 		if err != nil {

@@ -99,7 +99,7 @@ func ProvisionLaunchStand(t *testing.T, binary string, refreshMS int, spec netwo
 	releases := buildLaunchReleases(t, stand.Binary, stand.Base, successor, predecessor)
 	stand.SuccessorDistribution = releases.Successor
 	request := string(InstallationRequest(t, releases.Initial, releases.Pin, floors))
-	request = DualInstallationRequest(t, request, stand.Base)
+	request = DualInstallationRequest(t, request, stand.Base, false)
 	quoted := func(s string) string {
 		raw, err := json.Marshal(s)
 		if err != nil {

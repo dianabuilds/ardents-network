@@ -141,7 +141,7 @@ func TestNativeEndpointRealHostPublication(t *testing.T) {
 		}
 		t.Log("real-host platform-led publish/link/withdraw completed within the finite publication deadlines")
 	}
-	endpointfixture.RunJourneyParticipant(t, commandBuild.Binary(t), base, etcDir, network, approve, exercise)
+	endpointfixture.RunJourneyParticipant(t, commandBuild.Binary(t), base, etcDir, network, false, approve, exercise)
 }
 
 // TestNativeEndpointPlatformLedJourney is the outer controller. It provisions two
@@ -293,7 +293,7 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 		if hello.Operation != "hello" || hello.Role != role || hello.Nonce != hex.EncodeToString(nonce[:]) {
 			t.Fatal("foreign journey fixture client")
 		}
-		endpointfixture.SendPairMessage(t, conn, endpointfixture.PairMessage{Operation: "network", Network: &network})
+		endpointfixture.SendPairMessage(t, conn, endpointfixture.PairMessage{Operation: "network", Network: &network, Segmented: streams != nil})
 		approvalRoot := filepath.Join(t.TempDir(), role)
 		if err := os.MkdirAll(approvalRoot, 0700); err != nil {
 			t.Fatal(err)
@@ -344,6 +344,9 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 		}
 		started := time.Now()
 		read := exchange(1, request)
+		if read.Failure != "" && read.Proof != nil {
+			t.Logf("installed Reader failed after receiving %d bytes: %s", read.Proof.Bytes, read.Failure)
+		}
 		results := []endpointfixture.PairMessage{read}
 		if filePublication {
 			if withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"}); withdrawn.Original != identities[0] {
@@ -713,7 +716,7 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 			t.Logf("journey channel bound participant %d (%s) from %s", matched, roles[matched], conn.RemoteAddr())
 		}
 		for i := range peers {
-			endpointfixture.SendPairMessage(t, peers[i], endpointfixture.PairMessage{Operation: "network", Network: &network})
+			endpointfixture.SendPairMessage(t, peers[i], endpointfixture.PairMessage{Operation: "network", Network: &network, Segmented: streams != nil})
 		}
 	}
 	var declared [2][3]string
@@ -766,6 +769,9 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 		}
 		started := time.Now()
 		read := exchange(1, endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &streams[1]})
+		if read.Failure != "" && read.Proof != nil {
+			t.Logf("installed Reader failed after receiving %d bytes: %s", read.Proof.Bytes, read.Failure)
+		}
 		results := []endpointfixture.PairMessage{read}
 		if filePublication {
 			if withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"}); withdrawn.Original != identities[0] {
