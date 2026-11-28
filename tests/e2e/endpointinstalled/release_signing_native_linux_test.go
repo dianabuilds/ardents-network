@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -177,7 +178,7 @@ func TestEndpointReleaseNativeSigning(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	refuse := func(name string, candidate map[string]any) {
+	refuse := func(name, want string, candidate map[string]any) {
 		t.Helper()
 		body, err := json.Marshal(candidate)
 		if err != nil {
@@ -188,8 +189,10 @@ func TestEndpointReleaseNativeSigning(t *testing.T) {
 			t.Fatal(err)
 		}
 		out := filepath.Join(root, name+"-output")
-		if result, err := run(signer, path, keys, out); err == nil {
-			t.Fatalf("%s input accepted: %s", name, result)
+		result, err := run(signer, path, keys, out)
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || string(result) != want+"\n" {
+			t.Fatalf("%s refusal: %v: %q, want %q", name, err, result, want)
 		}
 		if _, err := os.Lstat(out); !os.IsNotExist(err) {
 			t.Fatalf("%s refusal produced output: %v", name, err)
@@ -200,7 +203,7 @@ func TestEndpointReleaseNativeSigning(t *testing.T) {
 		unknown[key] = value
 	}
 	unknown["unknown"] = true
-	refuse("unknown-field", unknown)
+	refuse("unknown-field", "release plan is invalid", unknown)
 	foreign := make(map[string]any, len(plan))
 	for key, value := range plan {
 		foreign[key] = value
@@ -208,23 +211,17 @@ func TestEndpointReleaseNativeSigning(t *testing.T) {
 	foreignCustom := custom(descriptor)
 	foreignCustom["release_identity"] = "foreign-release"
 	foreign["generation_custom"] = foreignCustom
-	refuse("foreign-identity", foreign)
+	refuse("foreign-identity", "release target identities do not agree", foreign)
 	missing := filepath.Join(root, "ardents-text-reader.socket")
 	if err := os.Rename(missing, missing+".held"); err != nil {
 		t.Fatal(err)
 	}
-	refuse("partial-resource", plan)
+	refuse("partial-resource", "release input open refused", plan)
 	if err := os.Rename(missing+".held", missing); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "ardents-text.conf"), []byte("foreign"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	refusedOutput := filepath.Join(root, "refused")
-	if result, err := run(signer, planPath, keys, refusedOutput); err == nil {
-		t.Fatalf("changed resource accepted: %s", result)
-	}
-	if _, err := os.Lstat(refusedOutput); !os.IsNotExist(err) {
-		t.Fatalf("resource refusal produced output: %v", err)
-	}
+	refuse("changed-resource", "enrollment program or generation binding differs", plan)
 }
