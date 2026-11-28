@@ -6,9 +6,9 @@
 QUIC to the Carrier set of the nearest closed release on 2026-11-28 and
 supersedes [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the
 Carrier set. The return is delivered in stages (#1080, #1081, #1082). The
-Carrier selection admits QUIC again through the Route adapters (#1081); until
-the both-Carrier qualification is accepted (#1082), no installed role is
-qualified on QUIC. Canonical historical identities stay recognizable, and no
+Carrier selection admits QUIC again through the Route adapter
+`internal/domain/route/transport/quic` (#1081); until the both-Carrier
+qualification is accepted (#1082), no installed role is qualified on QUIC. Canonical historical identities stay recognizable, and no
 fallback between Carriers is selected. Selection is not qualification, and
 unverified exclusion is not release admission. A changed graph must pass module
 integrity/tidiness, current vulnerability and repository gates.

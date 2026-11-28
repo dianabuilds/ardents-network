@@ -3,15 +3,15 @@
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC
 to the Carrier set of the nearest closed release on 2026-11-28, superseding
 [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the Carrier set.
-The return is delivered in stages. Until the Carrier selection admits QUIC
-(#1081) and the both-Carrier qualification is accepted (#1082), dual-Carrier
-receipts below remain historical evidence and final integration requires
-exact-source TCP consumers and explicit QUIC pre-effect refusal with no
-fallback. All genuine Publication, Reachability, Connection, Execution,
+The return is delivered in stages. The Carrier selection admits QUIC again
+(#1081); until the both-Carrier qualification is accepted (#1082), no installed
+role is qualified on QUIC. Dual-Carrier receipts below remain historical
+evidence. All genuine Publication, Reachability, Connection, Execution,
 Admission and Hosting seams, authority/spend ordering, durable floors and joined
 completion stay required. The reply-budget finding is removed at the library by
-the patched official source the ADR names; that is not yet installed
-qualification of QUIC.
+the patched official source the ADR names and by the required session test on
+the production listener and client; that is not yet installed qualification of
+QUIC.
 
 Maintained integration and acceptance contract. Prefix/channel, registration,
 JOIN, parent refill, issuer/Descriptor Control and opaque transport have actual

@@ -3,13 +3,13 @@
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC
 to the Carrier set of the nearest closed release on 2026-11-28, superseding
 [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the Carrier set.
-The return is delivered in stages. Until the Carrier selection admits QUIC
-(#1081) and the both-Carrier qualification is accepted (#1082), descriptions
-below of realized dual-Carrier components retain historical source scope, and
-current product execution and positive qualification require TCP/TLS plus
-explicit QUIC refusal, not successful QUIC use. The reply-budget finding is
-removed at the library by the patched official source the ADR names; its
-remaining limits stay with R-172 and the dependency register. This changes no
+The return is delivered in stages. The Carrier selection admits QUIC again
+(#1081); until the both-Carrier qualification is accepted (#1082), descriptions
+below of realized dual-Carrier components retain historical source scope, and no
+installed role is qualified on QUIC. The reply-budget finding is removed at the
+library by the patched official source the ADR names, and the required session
+test exercises the bound on the production listener and client; its remaining
+limits stay with R-172 and the dependency register. This changes no
 domain authority or old/new isolation boundary; actual implementation and
 evidence must establish the return.
 
@@ -720,7 +720,7 @@ consumer cannot establish a supported Node installation or qualified host.
 `internal/domain/node/receive/command_linux.go` composes genuine State, retained duty,
 receiving Admission, Hosting and `receiver.Listen`, with additional issuer or
 Descriptor owners only when that exact duty requires them. Receiver supports
-TCP/TLS, refuses deferred QUIC before listening, reobserves authority and joins its work.
+the Carrier its signed member declares, reobserves authority and joins its work.
 Platform Artifacts reads the effective user's bounded TLS files for this
 development command, while installed Node retains its separate credential
 policy. Issuer owns the canonical result after current-authority issuance;
@@ -917,7 +917,7 @@ real consumer before package or implementation admission.
 | Owner | Maintained new behavior | Separate remaining boundary |
 |---|---|---|
 | Network, Admission, Hosting | Authenticated State/current observations, separately owned rights/history and durable physical budgets; genuine new command and Route consumers | Complete old-runtime cutover and installed/public qualification are not inferred |
-| Route | Retained prefix/channel and TCP/TLS; explicit deferred-QUIC refusal; REGISTER/WITHDRAW and durable floors; opaque relay delivery and paired JOIN; parent refill, issuer and Descriptor Control; genuine qualified Reader/Publisher Service consumers and five original native Node compositions | [Future QUIC admission](dependencies.md#existing-quic-finding-return-path-reply-budget) remains blocked by its unresolved finding; supported operator cutover, old-runtime retirement, installed Node, whole-host and privacy qualification stay separate |
+| Route | Retained prefix/channel and both selected Carriers; REGISTER/WITHDRAW and durable floors; opaque relay delivery and paired JOIN; parent refill, issuer and Descriptor Control; genuine qualified Reader/Publisher Service consumers and five original native Node compositions | [Future QUIC admission](dependencies.md#existing-quic-finding-return-path-reply-budget) remains blocked by its unresolved finding; supported operator cutover, old-runtime retirement, installed Node, whole-host and privacy qualification stay separate |
 | Execution | Volatile local authority/session/Job, fixed native worker, original operation and joined cleanup; permission, holder and installed bootstrap consumers | Logical Service recovery and complete installed journey remain separate |
 | Publication and Reachability | Public proof, consumed private Instance, live qualified Publisher, accepting registration/Store-ACK pairs, refresh/withdrawal, private recipient/replay; independent Store and local lookup history | Full Service TLS, logical Connection and installed product qualification are not implied by accepting Link or capsule transport |
 | Connection | Immutable original binding, exact-Instance TLS/Continuity, bounded ordered stream and Terminal controls; genuine Reader/Publisher document and byte-stream transfer, finite recovery and Route-backed Attachments retain original Execution/Publication; independently admitted installed participants consume these same owners | Service authentication and recovery grant no new Target, Job, Grant, publication authority or physical Route allowance; complete operator and privacy qualification remain separate |

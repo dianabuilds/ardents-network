@@ -67,7 +67,11 @@ and the mandatory gates.
 
 ## Delivery
 
-The return is delivered in stages, and GitHub owns their status. Until the
-Carrier selection admits QUIC and the both-Carrier qualification is accepted,
-the product keeps refusing QUIC before any effect, as ADR-0122 required.
-Selection alone is neither implementation nor Route acceptance.
+The return is delivered in stages, and GitHub owns their status. Stage one
+(#1080) carried the dependency source and its gates. Stage two (#1081) returns
+the Route adapter and the Carrier selection: from its acceptance the product
+executes QUIC again, on the Carrier each signed Node Record declares, with the
+reply-budget correction of the source above. Stage three (#1082) owns the
+both-Carrier qualification; until it is accepted, no installed role is
+qualified on QUIC. Selection alone is neither implementation nor Route
+acceptance.
