@@ -7,9 +7,9 @@ Generated evidence, profiles, state and caches always remain outside Git.
 
 ## Start here: debugging handover
 
-Examples using `ardents-node node --config` document captures from older
-revisions. Use the matching historical checkout to reproduce those captures.
-Current installed Node roles run through `ardents-next`.
+Current Node diagnostics use `ardents-next node forwarding --config` with an
+explicit development configuration. Historical debug-socket captures require
+their original compatible source revision and executable.
 
 Use the current source and explicitly built helper; an old `:local` image does
 not acquire new CLI features when the repository changes. Windows operators use
@@ -18,9 +18,9 @@ socket debug workflow is Linux-native, not a qualified Windows-native listener.
 
 | Question | Existing tool and next step |
 |---|---|
-| Which Reader stage refused or stalled? | Select its private socket with `connection -socket /private/process.sock -json`, then follow [one failed Reader operation](#agent-workflow-locate-one-failed-reader-operation). |
-| CPU, allocation or contention cost? | Explicitly capture `cpu`, `heap`, `allocs`, `block` or `mutex` using [live process debug](#live-network-process-debug-mode); inspect the private profile with standard Go pprof. |
-| Goroutines blocked, operation not joining? | Select `goroutine` and `trace`; inspect the Reader task and scheduler in the private standard trace viewer. |
+| Which Reader stage refused or stalled in a historical debug-enabled build? | Select its private socket with `connection -socket /private/process.sock -json`, then follow [one failed Reader operation](#agent-workflow-locate-one-failed-reader-operation). |
+| CPU, allocation or contention cost in a historical debug-enabled build? | Explicitly capture `cpu`, `heap`, `allocs`, `block` or `mutex` using [live process debug](#live-network-process-debug-mode); inspect the private profile with standard Go pprof. |
+| Goroutines blocked in a historical debug-enabled build? | Select `goroutine` and `trace`; inspect the Reader task and scheduler in the private standard trace viewer. |
 | Preserve a reproduction for another local agent? | Use the [private package](#private-reproduction-evidence-package) with selected profile/trace/command receipts; retain the original failed outcome and gaps. |
 | Check whether collection itself failed? | Read runtime/capture receipts and monitor delivery/cleanup status separately from the supervised command outcome. |
 
@@ -91,13 +91,13 @@ pending. This temporary log panel is not the final Node administration design.
 ```sh
 # No listener by default; safe JSON events go to console and retained files.
 diag monitor -name node -out /state/node-monitor -- \
-  /evidence/bin/ardents-node node --config /evidence/node-config.json
+  /evidence/bin/ardents-next node forwarding --config /evidence/node-config.json
 
 # Optional live panel; publish the host port on loopback only.
 docker compose -f scripts/diagnostics/compose.yaml --profile monitor run --rm \
   --service-ports monitor monitor -name node -out /state/node-monitor \
   -console=false -container -listen 0.0.0.0:8094 -- \
-  /evidence/bin/ardents-node node --config /evidence/node-config.json
+  /evidence/bin/ardents-next node forwarding --config /evidence/node-config.json
 ```
 
 On Windows use `invoke.ps1 -EvidenceRoot $evidence -Service monitor` with the same
@@ -303,19 +303,11 @@ Use the native Linux `/state` named volume for sockets on Docker Desktop;
 Windows bind mounts cannot be assumed to enforce Unix ownership/modes.
 No changes to Carrier, Route wire, State authority or confined workers occur.
 
-Run a maintained command/config explicitly supplied by the operator:
-
-```sh
-# Build debugging artifacts outside source (debug bytes are not Release bytes).
-docker compose -f scripts/diagnostics/compose.yaml run --rm --entrypoint sh runner -c \
-  'mkdir -p /evidence/bin /state/node-debug; chmod 700 /state/node-debug; go build -gcflags="all=-N -l" -buildvcs=false -o /evidence/bin/ardents-next ./cmd/ardents-next'
-# Config/state fixtures must be deliberately supplied under private /evidence.
-diag run -raw -out /evidence/node-run-a -timeout 5m -- \
-  env ARDENTS_DEBUG_SOCKET=/state/node-debug/process.sock \
-  /evidence/bin/ardents-next node forwarding --config /evidence/node-config.json
-```
-
-During that run, in another terminal sharing the private evidence mount:
+The current `ardents-next` command does not create this socket. For these
+socket-specific examples, start a compatible historical executable from its
+matching revision with its original arguments and private state. A current build
+cannot be substituted. Once that original process has created the socket, use
+another terminal sharing the private evidence mount:
 
 ```sh
 diag snapshot -socket /state/node-debug/process.sock \
@@ -454,23 +446,29 @@ interactive commands: `break`, `continue`, `goroutines`, `stack`, `locals`,
 `print`, `disassemble`; do not make its unauthenticated server public.
 
 ```sh
+# Debug bytes are separate from the Release artifact.
+docker compose -f scripts/diagnostics/compose.yaml run --rm --entrypoint sh runner -c \
+  'mkdir -p /evidence/bin; go build -gcflags="all=-N -l" -buildvcs=false -o /evidence/bin/ardents-next ./cmd/ardents-next'
 docker compose -f scripts/diagnostics/compose.yaml --profile debug run --rm debugger \
-  exec /evidence/bin/ardents-node -- node --config /evidence/node-config.json
+  exec /evidence/bin/ardents-next -- node forwarding --config /evidence/node-config.json
 # Same isolated profile, syscall evidence capped by the collector:
 docker compose -f scripts/diagnostics/compose.yaml --profile debug run --rm \
   --entrypoint ardents-diagnostics debugger run -raw \
   -out /evidence/syscalls-a -timeout 2m -- \
-  strace -f -tt -T -e trace=network,desc,process /evidence/bin/ardents-node \
-  node --config /evidence/node-config.json
+  strace -f -tt -T -e trace=network,desc,process /evidence/bin/ardents-next \
+  node forwarding --config /evidence/node-config.json
 ```
 
 For loss/delay tests, `network` opts into NET_ADMIN/NET_RAW in **its own**
-namespace. A supplied subprocess must start the real local network fixture there:
+namespace. Build the image from the selected source first so its read-only Go
+module cache contains that revision's dependencies. The root container uses a
+temporary writable build cache. A supplied subprocess starts the real local
+network fixture there:
 
 ```sh
 docker compose -f scripts/diagnostics/compose.yaml --profile network run --rm network \
   run -raw -out /evidence/delay-a -timeout 5m -- sh -c \
-  'tc qdisc add dev lo root netem delay 20ms; go test ./internal/domain/node/forwarding -run "^Test" -count=1; result=$?; tc qdisc del dev lo root; exit "$result"'
+  'export GOCACHE=/tmp/ardents-diagnostics-go-build; tc qdisc add dev lo root netem delay 20ms || exit $?; go test ./tests/e2e/routeprocess -run "^TestRouteBootstrapAndOrdinaryIssuer$" -count=1; result=$?; tc qdisc del dev lo root; cleanup=$?; [ "$result" -eq 0 ] || exit "$result"; exit "$cleanup"'
 ```
 
 Run the same selected test without netem as a baseline. A perturbation failure
@@ -730,7 +728,7 @@ and status. Example inside the explicitly selected local diagnostic environment:
 ~~~sh
 ardents-diagnostics monitor -name node -out /state/node-monitor \
   -listen 127.0.0.1:8094 -sample-max-age 5s -- \
-  /evidence/bin/ardents-node node --config /evidence/node-config.json
+  /evidence/bin/ardents-next node forwarding --config /evidence/node-config.json
 # GET http://127.0.0.1:8094/metrics from the selected local context.
 ~~~
 
@@ -779,7 +777,7 @@ ardents-diagnostics monitor -name node -out /state/node-monitor \
   -console=false -container \
   -metrics-listen 0.0.0.0:9443 -metrics-certs /state/metrics-certs \
   -metrics-client-pin <CLIENT_SPKI_SHA256_HEX> -sample-max-age 5s -- \
-  /evidence/bin/ardents-node node --config /evidence/node-config.json
+  /evidence/bin/ardents-next node forwarding --config /evidence/node-config.json
 ~~~
 
 Keep the listener in the selected internal Docker network; do not publish a
