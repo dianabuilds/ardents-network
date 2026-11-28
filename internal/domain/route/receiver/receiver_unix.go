@@ -25,6 +25,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/join/pairing"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
+	rolequic "github.com/dianabuilds/ardents-network/internal/domain/route/transport/quic"
 	roletls "github.com/dianabuilds/ardents-network/internal/domain/route/transport/tls"
 )
 
@@ -129,7 +130,8 @@ func Listen(ctx context.Context, config ReceiverConfig) (*Receiver, error) {
 		switch transport.CarrierProfile(m.CarrierProfile) {
 		case transport.ClosedCarrierTCP:
 			r.listener, err = roletls.ListenShared(m.Endpoint, config.Certificate, verify, 16)
-
+		case transport.ClosedCarrierQUIC:
+			r.listener, err = rolequic.ListenShared(m.Endpoint, config.Certificate, verify, 16)
 		default:
 			err = errors.New("closed shared carrier profile is unsupported")
 		}
@@ -817,7 +819,8 @@ func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.S
 	switch request.CarrierProfile {
 	case transport.ClosedCarrierTCP:
 		physical, err = roletls.OpenNode(ctx, request)
-
+	case transport.ClosedCarrierQUIC:
+		physical, err = rolequic.OpenNode(ctx, request)
 	default:
 		err = errors.New("closed Node Carrier profile is unsupported")
 	}

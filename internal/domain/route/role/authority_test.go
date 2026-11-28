@@ -181,22 +181,29 @@ func authorityObservation(t *testing.T, now time.Time, generation uint64, digest
 	return authorityCarrierObservation(t, now, generation, digest, "ardents-carrier-tcp-tls-v2")
 }
 
-func TestAuthorityRefusesAuthenticatedDeferredCarrier(t *testing.T) {
+// Both selected Carriers grant Route work through the same authority. The
+// signed profile is kept as it is and is never rebound to the other Carrier.
+// Network refuses every other Carrier profile when State is bound, so the
+// permission check in Member is a second line, not the only one.
+func TestAuthorityAdmitsEachSelectedCarrierWithoutRebinding(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	view := authorityCarrierObservation(t, now, 1, [32]byte{104}, "ardents-carrier-quic-v2")
-	duty, err := view.RetainDuty([32]byte{1}, now)
-	if err != nil {
-		t.Fatal("historical signed profile facts must stay distinguishable", err)
-	}
-	authority := Authority{Duty: duty, Profile: view.Profile().ProfileBinding, Current: func() (network.RuntimeView, error) { return view, nil }}
-	if member, err := authority.Member(); err == nil || member != (network.Member{}) {
-		t.Fatal("authenticated historical QUIC facts granted current Route work", err)
-	}
-	if hello, err := authority.FreshHello(now.Add(time.Minute), ardp.PurposeForwarding, false); err == nil || hello != (ardp.Hello{}) {
-		t.Fatal("deferred QUIC obtained an accepting HELLO", err)
-	}
-	if authority.Duty.CarrierProfile != "ardents-carrier-quic-v2" {
-		t.Fatal("deferred profile was rebound to TCP")
+	for _, carrier := range []string{"ardents-carrier-tcp-tls-v2", "ardents-carrier-quic-v2"} {
+		view := authorityCarrierObservation(t, now, 1, [32]byte{104}, carrier)
+		duty, err := view.RetainDuty([32]byte{1}, now)
+		if err != nil {
+			t.Fatal(carrier, err)
+		}
+		authority := Authority{Duty: duty, Profile: view.Profile().ProfileBinding, Current: func() (network.RuntimeView, error) { return view, nil }}
+		member, err := authority.Member()
+		if err != nil || member == (network.Member{}) {
+			t.Fatal("authenticated selected Carrier facts granted no current Route work", carrier, err)
+		}
+		if member.CarrierProfile != carrier || authority.Duty.CarrierProfile != carrier {
+			t.Fatal("selected Carrier profile was rebound", carrier, member.CarrierProfile, authority.Duty.CarrierProfile)
+		}
+		if hello, err := authority.FreshHello(now.Add(time.Minute), ardp.PurposeForwarding, false); err != nil || hello == (ardp.Hello{}) {
+			t.Fatal("selected Carrier obtained no accepting HELLO", carrier, err)
+		}
 	}
 }
 

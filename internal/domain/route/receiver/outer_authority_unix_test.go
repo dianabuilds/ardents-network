@@ -20,6 +20,11 @@ func descriptorOuterView(t *testing.T, now time.Time, damage string) network.Run
 	if damage == "profile" {
 		b.Digest[0]++
 	}
+	carrier := "ardents-carrier-tcp-tls-v2"
+	if damage == "selected-quic" {
+		// Not a damage: the same supplied facts on the other selected Carrier.
+		carrier = "ardents-carrier-quic-v2"
+	}
 	p := network.ProfileFacts{ProfileBinding: b, IssuanceAuthorityKey: [32]byte{106}, IssuerNodeID: [32]byte{2}, IssuerDutyGeneration: 1, TokenKeys: []network.TokenKey{{WindowStart: now.Truncate(time.Hour), Class: 1, SPKI: [346]byte{1}}}}
 	var records []network.NodeRecord
 	var assignments []network.Assignment
@@ -31,7 +36,7 @@ func descriptorOuterView(t *testing.T, now time.Time, damage string) network.Run
 		if id == 3 {
 			domain, subrole, name = 1, 2, "initiator"
 		}
-		r := network.NodeRecord{NodeID: [32]byte{id}, RecordDigest: [32]byte{id + 60}, PublicKey: [32]byte{id + 20}, FamilyID: [32]byte{id + 40}, Generation: 1, Assignment: name, CarrierProfile: "ardents-carrier-tcp-tls-v2", Endpoint: "127.0.0.1:2000", Capacity: 1, ValidFrom: b.NotBefore, ValidUntil: b.NotAfter, AssignmentNotAfter: b.NotAfter}
+		r := network.NodeRecord{NodeID: [32]byte{id}, RecordDigest: [32]byte{id + 60}, PublicKey: [32]byte{id + 20}, FamilyID: [32]byte{id + 40}, Generation: 1, Assignment: name, CarrierProfile: carrier, Endpoint: "127.0.0.1:2000", Capacity: 1, ValidFrom: b.NotBefore, ValidUntil: b.NotAfter, AssignmentNotAfter: b.NotAfter}
 		if id == 1 && damage == "local-generation" {
 			r.Generation++
 		}
@@ -48,7 +53,10 @@ func descriptorOuterView(t *testing.T, now time.Time, damage string) network.Run
 			case "peer-duty":
 				subrole = 1
 			case "peer-carrier":
+				// Current State binds the Carrier into the Node Record. A peer
+				// that moved to the other selected Carrier is a changed record.
 				r.CarrierProfile = "ardents-carrier-quic-v2"
+				r.RecordDigest[0]++
 			}
 		}
 		records = append(records, r)
@@ -73,9 +81,20 @@ func descriptorOuterView(t *testing.T, now time.Time, damage string) network.Run
 	return view
 }
 
-func TestDescriptorOuterPeerUsesOneCoherentFreshViewPerFrame(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
-	original := descriptorOuterView(t, now, "")
+// descriptorOuterPeerFixture supplies original facts on one selected Carrier
+// and counts every observation the outer-peer check performs.
+type descriptorOuterPeerFixture struct {
+	receiver         *Receiver
+	hello            ardp.Hello
+	local, peer      network.Member
+	view             network.RuntimeView
+	observationError error
+	calls            int
+}
+
+func newDescriptorOuterPeerFixture(t *testing.T, now time.Time, variant string) *descriptorOuterPeerFixture {
+	t.Helper()
+	original := descriptorOuterView(t, now, variant)
 	duty, err := original.RetainDuty([32]byte{1}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -88,32 +107,52 @@ func TestDescriptorOuterPeerUsesOneCoherentFreshViewPerFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, calls := original, 0
-	var observationError error
-	r := &Receiver{config: ReceiverConfig{Authority: role.Authority{Duty: duty, Profile: original.Profile().ProfileBinding, Current: func() (network.RuntimeView, error) {
-		calls++
-		return current, observationError
+	fixture := &descriptorOuterPeerFixture{hello: ardp.Hello{NetworkID: original.Profile().Network, StateGeneration: original.Profile().Generation, StateDigest: original.Profile().EpochDigest, ProfileDigest: original.Profile().Digest, RecipientNodeID: local.NodeID, RecipientDutyGeneration: local.DutyGeneration, Purpose: ardp.PurposeForwarding, Deadline: now.Add(time.Minute)}, local: local, peer: peer, view: original}
+	fixture.receiver = &Receiver{config: ReceiverConfig{Authority: role.Authority{Duty: duty, Profile: original.Profile().ProfileBinding, Current: func() (network.RuntimeView, error) {
+		fixture.calls++
+		return fixture.view, fixture.observationError
 	}}}}
-	h := ardp.Hello{NetworkID: original.Profile().Network, StateGeneration: original.Profile().Generation, StateDigest: original.Profile().EpochDigest, ProfileDigest: original.Profile().Digest, RecipientNodeID: local.NodeID, RecipientDutyGeneration: local.DutyGeneration, Purpose: ardp.PurposeForwarding, Deadline: now.Add(time.Minute)}
+	return fixture
+}
+
+func TestDescriptorOuterPeerUsesOneCoherentFreshViewPerFrame(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	fixture := newDescriptorOuterPeerFixture(t, now, "")
 	for frame := range 2 {
-		if err := r.checkOuterPeer(h, local, peer, peer.PublicKey); err != nil || calls != frame+1 {
-			t.Fatal("one coherent observation required at each fresh frame boundary", calls, err)
+		if err := fixture.receiver.checkOuterPeer(fixture.hello, fixture.local, fixture.peer, fixture.peer.PublicKey); err != nil || fixture.calls != frame+1 {
+			t.Fatal("one coherent observation required at each fresh frame boundary", fixture.calls, err)
 		}
 	}
 	lost := errors.New("original State observation lost after the preceding frame")
 	for _, damage := range []string{"profile", "local-generation", "peer-generation", "peer-record", "peer-key", "peer-family", "peer-duty", "peer-carrier", "observer", "hello"} {
-		current, observationError = descriptorOuterView(t, now, damage), nil
-		request := h
+		fixture.view, fixture.observationError = descriptorOuterView(t, now, damage), nil
+		request := fixture.hello
 		if damage == "observer" {
-			observationError = lost
+			fixture.observationError = lost
 		}
 		if damage == "hello" {
 			request.RecipientDutyGeneration++
 		}
-		before := calls
-		err := r.checkOuterPeer(request, local, peer, peer.PublicKey)
-		if err == nil || calls != before+1 || observationError != nil && !errors.Is(err, lost) {
-			t.Fatal("a preceding accepting frame must not authorize changed original facts", damage, calls-before, err)
+		before := fixture.calls
+		err := fixture.receiver.checkOuterPeer(request, fixture.local, fixture.peer, fixture.peer.PublicKey)
+		if err == nil || fixture.calls != before+1 || fixture.observationError != nil && !errors.Is(err, lost) {
+			t.Fatal("a preceding accepting frame must not authorize changed original facts", damage, fixture.calls-before, err)
+		}
+	}
+}
+
+// Both selected Carriers supply the same coherent observation of one outer peer.
+func TestDescriptorOuterPeerObservesEachSelectedCarrier(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	for variant, carrier := range map[string]string{"": "ardents-carrier-tcp-tls-v2", "selected-quic": "ardents-carrier-quic-v2"} {
+		fixture := newDescriptorOuterPeerFixture(t, now, variant)
+		if fixture.local.CarrierProfile != carrier || fixture.peer.CarrierProfile != carrier {
+			t.Fatal("fixture Carrier differs", variant, fixture.local.CarrierProfile, fixture.peer.CarrierProfile)
+		}
+		for frame := range 2 {
+			if err := fixture.receiver.checkOuterPeer(fixture.hello, fixture.local, fixture.peer, fixture.peer.PublicKey); err != nil || fixture.calls != frame+1 {
+				t.Fatal("one coherent observation required at each fresh frame boundary", carrier, fixture.calls, err)
+			}
 		}
 	}
 }

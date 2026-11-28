@@ -33,6 +33,7 @@ const (
 	quicGoCommit    = "d08d86670a1b480bb81a216fb59f6a2b23e8d444"
 	quicGoModuleSum = "h1:NCsBBGZrI2HZC6aKt4I89T5i4Crt39EYNqkh0w2Wgmg="
 	quicGoSource    = "third_party/quic-go"
+	quicGoAdapter   = "internal/domain/route/transport/quic"
 	quicGoPatch     = "experiments/r-172-quic-return-path/quic-go-v0.66.0-probe-budget.patch"
 	quicGoReplace   = "replace " + quicGoModule + " => ./" + quicGoSource
 )
@@ -405,36 +406,63 @@ func TestQuicGoSourceCheckDetectsChanges(t *testing.T) {
 	}
 }
 
-// Only the dependency source may import quic-go, until a registered adapter
-// returns with #1081. The multipath fork that ADR-0136 rejected may not be
-// imported anywhere. Scans every maintained Go source, tests and build-tagged
-// files included.
+// Only the dependency source and the registered Route QUIC adapter may import
+// quic-go (#1081). No other package or nested directory gains that import, and
+// packages of the module that the source does not carry, such as http3, stay
+// out. The multipath fork that ADR-0136 rejected may not be imported anywhere.
+// Scans every maintained Go source, tests and build-tagged files included.
 func TestQuicGoImportsAreRegistered(t *testing.T) {
 	if err := rejectUnregisteredQUICImports(repositoryRoot(t)); err != nil {
 		t.Fatal(err)
 	}
-	for _, dependency := range []string{quicGoModule, quicGoModule + "/http3", "github.com/qoke/mp-quic-go"} {
-		path := filepath.Join(t.TempDir(), "consumer.go")
+	write := func(t *testing.T, name, dependency string) string {
+		t.Helper()
+		root := t.TempDir()
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(path, []byte("package fixture\nimport _ "+strconv.Quote(dependency)+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := rejectUnregisteredQUICImports(filepath.Dir(path)); err == nil {
-			t.Fatalf("architecture guard accepted %s", dependency)
+		return root
+	}
+	for _, test := range []struct{ name, file, dependency string }{
+		{"dependency source", quicGoSource + "/consumer.go", quicGoModule},
+		{"adapter", quicGoAdapter + "/consumer_test.go", quicGoModule},
+	} {
+		if err := rejectUnregisteredQUICImports(write(t, test.file, test.dependency)); err != nil {
+			t.Errorf("architecture guard rejected the %s importing %s: %v", test.name, test.dependency, err)
+		}
+	}
+	for _, test := range []struct{ name, file, dependency string }{
+		{"stray file", "consumer.go", quicGoModule},
+		{"module package outside the source", "consumer.go", quicGoModule + "/http3"},
+		{"sibling of the adapter", "internal/domain/route/transport/consumer.go", quicGoModule},
+		{"nested directory of the adapter", quicGoAdapter + "/nested/consumer.go", quicGoModule},
+		{"rejected fork", quicGoAdapter + "/consumer.go", "github.com/qoke/mp-quic-go"},
+		{"rejected fork in the source", quicGoSource + "/consumer.go", "github.com/qoke/mp-quic-go"},
+	} {
+		if err := rejectUnregisteredQUICImports(write(t, test.file, test.dependency)); err == nil {
+			t.Errorf("architecture guard accepted %s (%s)", test.dependency, test.name)
 		}
 	}
 }
 
 func rejectUnregisteredQUICImports(root string) error {
+	relative := func(path string) string {
+		if path == root {
+			return ""
+		}
+		return filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
+	}
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
-			switch {
-			case entry.Name() == ".git" || entry.Name() == ".codex" || entry.Name() == ".agents":
-				return filepath.SkipDir
-			case filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator))) == quicGoSource:
-				// the dependency source imports its own module
+			switch entry.Name() {
+			case ".git", ".codex", ".agents":
 				return filepath.SkipDir
 			}
 			return nil
@@ -442,6 +470,10 @@ func rejectUnregisteredQUICImports(root string) error {
 		if !strings.HasSuffix(path, ".go") {
 			return nil
 		}
+		// The dependency source imports its own module at every depth; the
+		// adapter is exactly one package.
+		directory := relative(filepath.Dir(path))
+		registered := directory == quicGoAdapter || directory == quicGoSource || strings.HasPrefix(directory, quicGoSource+"/")
 		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 		if err != nil {
 			return err
@@ -451,10 +483,11 @@ func rejectUnregisteredQUICImports(root string) error {
 			if err != nil {
 				return err
 			}
-			for _, forbidden := range []string{quicGoModule, "github.com/qoke"} {
-				if dependency == forbidden || strings.HasPrefix(dependency, forbidden+"/") {
-					return fmt.Errorf("unregistered QUIC import in %s: %s", path, dependency)
-				}
+			if dependency == "github.com/qoke" || strings.HasPrefix(dependency, "github.com/qoke/") {
+				return fmt.Errorf("unregistered QUIC import in %s: %s", path, dependency)
+			}
+			if !registered && (dependency == quicGoModule || strings.HasPrefix(dependency, quicGoModule+"/")) {
+				return fmt.Errorf("unregistered QUIC import in %s: %s", path, dependency)
 			}
 		}
 		return nil

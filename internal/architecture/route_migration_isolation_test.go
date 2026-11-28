@@ -29,6 +29,7 @@ var currentRoutePackages = []string{
 	"internal/domain/route/selection",
 	"internal/domain/route/transport",
 	"internal/domain/route/transport/tls",
+	"internal/domain/route/transport/quic",
 }
 
 func routeMigrationBoundaryPermits(source, dependency string) bool {
