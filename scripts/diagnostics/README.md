@@ -460,12 +460,15 @@ docker compose -f scripts/diagnostics/compose.yaml --profile debug run --rm \
 ```
 
 For loss/delay tests, `network` opts into NET_ADMIN/NET_RAW in **its own**
-namespace. A supplied subprocess must start the real local network fixture there:
+namespace. Build the image from the selected source first so its read-only Go
+module cache contains that revision's dependencies. The root container uses a
+temporary writable build cache. A supplied subprocess starts the real local
+network fixture there:
 
 ```sh
 docker compose -f scripts/diagnostics/compose.yaml --profile network run --rm network \
   run -raw -out /evidence/delay-a -timeout 5m -- sh -c \
-  'tc qdisc add dev lo root netem delay 20ms || exit $?; go test ./tests/e2e/routeprocess -run "^TestRouteBootstrapAndOrdinaryIssuer$" -count=1; result=$?; tc qdisc del dev lo root || exit $?; exit "$result"'
+  'export GOCACHE=/tmp/ardents-diagnostics-go-build; tc qdisc add dev lo root netem delay 20ms || exit $?; go test ./tests/e2e/routeprocess -run "^TestRouteBootstrapAndOrdinaryIssuer$" -count=1; result=$?; tc qdisc del dev lo root || exit $?; exit "$result"'
 ```
 
 Run the same selected test without netem as a baseline. A perturbation failure
