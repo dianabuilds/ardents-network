@@ -136,6 +136,9 @@ func TestEndpointReleaseNativeSigning(t *testing.T) {
 	if err := json.Unmarshal(receipt, &report); err != nil || report.Schema != "ardents-qualification-release-signing-receipt-v1" || report.Installed {
 		t.Fatalf("invalid receipt: %s: %v", receipt, err)
 	}
+	if len(report.Targets) != 2 || report.Targets[0] != "ardents/linux-amd64/endpoint" || report.Targets[1] != "ardents/linux-amd64/protected-endpoint" {
+		t.Fatalf("unexpected signed target receipt: %v", report.Targets)
+	}
 	read := func(name string) []byte {
 		t.Helper()
 		data, err := os.ReadFile(filepath.Join(output, name))
@@ -173,6 +176,46 @@ func TestEndpointReleaseNativeSigning(t *testing.T) {
 		if err := verifier.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	refuse := func(name string, candidate map[string]any) {
+		t.Helper()
+		body, err := json.Marshal(candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(root, name+"-plan.json")
+		if err := os.WriteFile(path, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(root, name+"-output")
+		if result, err := run(signer, path, keys, out); err == nil {
+			t.Fatalf("%s input accepted: %s", name, result)
+		}
+		if _, err := os.Lstat(out); !os.IsNotExist(err) {
+			t.Fatalf("%s refusal produced output: %v", name, err)
+		}
+	}
+	unknown := make(map[string]any, len(plan)+1)
+	for key, value := range plan {
+		unknown[key] = value
+	}
+	unknown["unknown"] = true
+	refuse("unknown-field", unknown)
+	foreign := make(map[string]any, len(plan))
+	for key, value := range plan {
+		foreign[key] = value
+	}
+	foreignCustom := custom(descriptor)
+	foreignCustom["release_identity"] = "foreign-release"
+	foreign["generation_custom"] = foreignCustom
+	refuse("foreign-identity", foreign)
+	missing := filepath.Join(root, "ardents-text-reader.socket")
+	if err := os.Rename(missing, missing+".held"); err != nil {
+		t.Fatal(err)
+	}
+	refuse("partial-resource", plan)
+	if err := os.Rename(missing+".held", missing); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "ardents-text.conf"), []byte("foreign"), 0600); err != nil {
 		t.Fatal(err)
