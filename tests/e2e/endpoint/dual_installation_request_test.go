@@ -25,15 +25,26 @@ func TestDualInstallationRequestBindsBothRoles(t *testing.T) {
 			InstanceRoot         string `json:"service_instance_root"`
 		} `json:"headless"`
 	}
-	if err := json.Unmarshal([]byte(DualInstallationRequest(t, string(input), base)), &report); err != nil {
-		t.Fatal(err)
-	}
-	got := report.Headless
-	if got.Role != nil || got.Reader.Maxima != [3]int{32, 32, 0} || got.Publisher.Maxima != [3]int{32, 32, 8} ||
-		got.Publisher.Request != filepath.Join(base, "publisher-permission", "request") ||
-		got.Publisher.Response != filepath.Join(base, "publisher-permission", "response") ||
-		got.AdministrationSocket != filepath.Join(base, "administration", "socket") ||
-		got.InstanceRoot != filepath.Join(base, "instance") {
-		t.Fatalf("unexpected dual-role fixture: %+v", got)
+	for _, profile := range []struct {
+		name              string
+		segmented         bool
+		reader, publisher [3]int
+	}{
+		{"ordinary", false, [3]int{32, 32, 0}, [3]int{32, 32, 8}},
+		{"segmented", true, [3]int{128, 96, 0}, [3]int{96, 96, 8}},
+	} {
+		t.Run(profile.name, func(t *testing.T) {
+			if err := json.Unmarshal([]byte(DualInstallationRequest(t, string(input), base, profile.segmented)), &report); err != nil {
+				t.Fatal(err)
+			}
+			got := report.Headless
+			if got.Role != nil || got.Reader.Maxima != profile.reader || got.Publisher.Maxima != profile.publisher ||
+				got.Publisher.Request != filepath.Join(base, "publisher-permission", "request") ||
+				got.Publisher.Response != filepath.Join(base, "publisher-permission", "response") ||
+				got.AdministrationSocket != filepath.Join(base, "administration", "socket") ||
+				got.InstanceRoot != filepath.Join(base, "instance") {
+				t.Fatalf("unexpected dual-role fixture: %+v", got)
+			}
+		})
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	requestinput "github.com/dianabuilds/ardents-network/internal/domain/endpoint/plan"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	releasefixture "github.com/dianabuilds/ardents-network/tests/releasefixture"
 )
@@ -40,7 +41,7 @@ type JourneyParticipant struct {
 // no start-guard.json) and the S1 platform launch (platform main unit + canonical
 // workers, systemd start without root ACK, F-25 pre-start transfer).
 func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network SignedNetwork,
-	approve func(base, role string, request []byte) []byte, exercise func(JourneyParticipant)) {
+	segmented bool, approve func(base, role string, request []byte) []byte, exercise func(JourneyParticipant)) {
 	t.Helper()
 	for _, dir := range []string{base, etcDir} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
@@ -89,7 +90,7 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 	candidateBundle, _, _ := releasefixture.SignedRelease(t, binary, "linux-amd64", true, true, 1, resources, rootAuthority, 2, 1)
 	candidateBundle, _ = CopyNativeDistribution(t, candidateBundle, filepath.Join(base, "candidate-distribution"))
 	request := string(InstallationRequest(t, bundle, pin, filepath.Join(base, "floors")))
-	request = DualInstallationRequest(t, request, base)
+	request = DualInstallationRequest(t, request, base, segmented)
 	quoted := func(s string) string {
 		raw, err := json.Marshal(s)
 		if err != nil {
@@ -120,6 +121,17 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 		Network: plan.NetworkID, Authority: authority, Seed: network.Seed, Addresses: sources.Addresses, SourcePins: sources.Pins,
 		ObservedAt: time.Now(), RefreshMilliseconds: 60000,
 	})
+	declaration, err := requestinput.DecodeDeclaration([]byte(request))
+	if err != nil {
+		t.Fatal("decode original journey declaration", err)
+	}
+	declaration.Headless.SnapshotRoot = filepath.Join(base, "snapshot-storage")
+	declaration.Headless.SnapshotQuotaBytes = 64 << 20
+	boundRequest, err := json.Marshal(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request = string(boundRequest) + "\n"
 	requestPath := filepath.Join(etcDir, "request.json")
 	WriteStartupFile(t, requestPath, []byte(request), 0600)
 	uid, gid := StageNativeEndpoint(t, requestPath, initialProgram, pin, candidateBundle, sources.Key)
