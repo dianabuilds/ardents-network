@@ -14,10 +14,10 @@
 
 **Состояние и завершение:** сохраняет происхождение первоначального pin;
 выдаёт проверенный состав либо отказ без частичного доверенного результата.
-Не создаёт общий корень с Release или Installation.
+Не создаёт общий корень с Release или Endpoint.
 
-**Соседи:** Release отдельно проверяет программную авторизацию; Installation
-потребляет точный проверенный комплект и разрешение, сохраняя свою транзакцию.
+**Соседи:** Release отдельно проверяет программную авторизацию; Endpoint
+launch и platform delivery потребляют точный проверенный комплект и разрешения.
 
 **Где искать обязанности:** `internal/domain/enrollment` и адаптеры загрузки комплекта.
 
@@ -44,10 +44,10 @@ Enrollment отвечает на один вопрос: совпадает ли 
 |---|---|---|
 | Enrollment | Первоначальный pin, точный состав, байты и согласованность companions | Замороженные проверенные факты и копии байтов с происхождением |
 | Release | Подписи, допустимый target, время, версия и неубывающие floors | Собственное непрозрачное разрешение на точные байты |
-| Installation | Совместное потребление разрешений программы и поколения, установка и восстановление | Привязку к реально установленным ресурсам |
+| Endpoint launch и platform delivery | Совместное потребление разрешений программы и поколения, доставка и восстановление | Привязку к реально установленным ресурсам |
 | Execution | Исходный квалифицированный запуск и локальное право операции | Ограниченное право конкретной живой операции |
 
-Enrollment не импортирует Release, Installation, Execution или старых runtime
+Enrollment не импортирует Release, Endpoint launch, Execution или старых runtime
 владельцев. Преобразование проверенных файлов в запрос реального Release
 принадлежит composition с новым Release. Имена и байты существующего формата
 сохраняются; историческое имя companion не даёт ему runtime полномочий.
@@ -60,16 +60,15 @@ grammar identities. Настоящий `ardents-next` Release consumer испо�
 companion bytes. General, headless Linux/Windows и protected inventory имеют
 независимые portable проверки, включая копирование возвращённых имён.
 
-Для [Installation](../../../docs/technical/release-update-custody.md#release-and-update-ownership) требуется отдельный
-successor candidate snapshot без primary pin provenance. `ReadCandidate`
+Для [Endpoint delivery](../../../docs/technical/release-update-custody.md#release-and-update-ownership) требуется отдельный
+candidate snapshot без primary pin provenance. `ReadCandidate`
 загружает distinct opaque `Candidate`: самосогласованные declarations и копии
 байтов, без independent pin и утверждения running-program identity. Его
 наблюдаемый manifest checksum не является доверием; `Candidate` нельзя
 преобразовать в `Bundle`. Bounded physical reads, inventory, final identity и
 cancellation принадлежат той же private Implementation, а классификация
-metadata/static files едина для обоих результатов. Подключение candidate к
-реальной свежей паре Release-разрешений принадлежит новому Installation и
-использует его настоящий command consumer. Проверка пары требует сохранённую
+metadata/static files едина для обоих результатов. Endpoint launch и platform
+delivery передают candidate реальному Release consumer. Проверка пары требует сохранённую
 полную историю Release; эти механизмы сами по себе не дают installed successor
 authority или права перехода поколения.
 
@@ -88,15 +87,16 @@ authority или права перехода поколения.
    `RELEASE`, чтобы typed refusal retired version предшествовал работе с
    companions. Ограничить перечисление допустимым числом плюс одной записью
    для обнаружения переполнения, без предварительного чтения всего каталога.
-4. **Байты.** Проверить digest `RELEASE` до разбора единственной grammar v5.
+4. **Байты.** Проверить digest `RELEASE` до разбора единственной grammar v6.
    Ограниченно прочитать каждую запись, проверить её digest и оставить именно
    эти проверенные байты. Зафиксировать идентичность открытого файла и повторно
    проверить её после чтения; отказать при обнаруженной замене, изменении,
    symlink, nonregular или превышении лимита. Размер из предварительного Stat
    не является ограничителем чтения. Сохранить лимит 64 MiB на запись;
    учёт памяти включает весь удерживаемый комплект, а не только один файл.
-5. **Связность.** Проверить точную привязку текущей программы и наличие
-   отдельного артефакта Authority Custody по [ADR-0130](../../../docs/adr/0130-retire-control-and-aca1-from-alpha-bundles.md).
+5. **Связность.** Проверить точную привязку текущей программы. По
+   [ADR-0131](../../../docs/adr/0131-distribute-authority-custody-separately.md)
+   Custody доставляется отдельно и исключён из Endpoint inventory.
    Если в комплекте есть protected group, он должен быть полным. Пятиполевой
    descriptor до 16 KiB связывает девять именованных файлов с их digest и
    заданными program/platform/release. Отсутствие группы никогда
@@ -125,10 +125,10 @@ descriptor, protected generation и физическое чтение. Не со
 
 Общие правила и их тесты переносимы. Native Adapter требуется лишь там, где
 отличаются ownership, link count или физическое открытие файлов. Unix-проверка
-owner-only single-link файла имеет реальное обоснование. Текущий Windows
-predecessor не проверяет Unix ownership; новый consumer должен честно сохранять
-объявленный уровень гарантии, а не выдавать отсутствие проверки за Ubuntu
-qualification. Поведение на других ОС определяется доступным механизмом и
+owner-only single-link файла имеет реальное обоснование. Текущая Windows
+реализация не проверяет Unix ownership; consumer должен сохранять объявленный
+уровень гарантии, а не выдавать отсутствие проверки за Ubuntu qualification.
+Поведение на других ОС определяется доступным механизмом и
 контрактом отказа, не суффиксом всех файлов `_linux.go`.
 
 Ошибки классифицируют неверный вход, несовпадение pin, retired descriptor,
@@ -136,7 +136,7 @@ qualification. Поведение на других ОС определяетс�
 сохраняет стандартную identity context error; причинная I/O ошибка остаётся
 доступной для диагностики. Consumer выводит конечный класс без содержимого
 комплекта. Точный Go Interface определяется вместе с реальным consumer;
-не добавлять заранее интерфейсы будущих Installation/Execution.
+не добавлять заранее интерфейсы будущих потребителей.
 
 Linux amd64 Infrastructure Enrollment использует отдельные `InfrastructureBundle`
 и `InfrastructureCandidate`. Корень, физическая идентичность файлов и исходный
@@ -147,8 +147,8 @@ Linux amd64 Infrastructure Enrollment использует отдельные `I
 
 ## Проверяемая приёмка
 
-`ValidateProtectedGeneration` предоставляет Installation ту же canonical
-descriptor/static-resource проверку для root-controlled installed snapshot.
+`ValidateProtectedGeneration` предоставляет Endpoint launch и отдельному
+Release signer canonical descriptor/static-resource проверку.
 Этот narrow Interface не проверяет независимый pin, не возвращает Bundle или
 Release proof и не утверждает filesystem ownership либо готовность запуска.
 
