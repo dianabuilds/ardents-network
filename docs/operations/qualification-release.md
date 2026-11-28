@@ -307,7 +307,7 @@ independent-operation/privacy claims.
 
 Build the linux-amd64 Endpoint command and the separately delivered Custody
 executable twice from the exact recorded source tree with `CGO_ENABLED=0`,
-`-trimpath` and `-buildvcs=false`. Retain byte comparisons, toolchain,
+`-trimpath`, `-buildvcs=false` and `-ldflags=-w`. Retain byte comparisons, toolchain,
 module/build settings and build-input commitments. Build the protected worker
 and generate the protected descriptor twice from the actual nine resources;
 retain matching bytes. The descriptor's canonical grammar is owned by
