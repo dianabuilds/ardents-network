@@ -23,7 +23,9 @@
 //     directory_sync_windows.go, lease_unix.go (lease_unix_test.go)
 //   - Windows owner-only root and file creation: root_creation_windows.go,
 //     owner_file_windows.go; existing root and file validation: owner_root_windows.go
-//     (owner_root_windows_test.go)
+//     (owner_root_windows_test.go); the shared Windows lease-handle regular-file
+//     identity check and release: lease_handle_windows.go
+//     (lease_handle_windows_test.go)
 //   - Unix-family (Linux and macOS) inspection port: relative_open_unix.go
 //     (relative_open_unix_test.go) owns the directory-relative open;
 //     relative_rename_unix.go (relative_rename_unix_test.go) owns the

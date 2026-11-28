@@ -3,7 +3,6 @@
 package selection
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 	"syscall"
@@ -35,16 +34,12 @@ func openRootLease(root string, disposition uint32) (rootLease, error) {
 	if err != nil {
 		return rootLease{}, fmt.Errorf("acquire exclusive Entry state lease: %w", err)
 	}
-	var info syscall.ByHandleFileInformation
-	if err := syscall.GetFileInformationByHandle(syscall.Handle(handle), &info); err != nil || info.FileAttributes&(syscall.FILE_ATTRIBUTE_REPARSE_POINT|syscall.FILE_ATTRIBUTE_DIRECTORY) != 0 || info.NumberOfLinks != 1 {
-		return rootLease{}, errors.Join(errors.New("Entry state lease is not a regular file"), err, syscall.CloseHandle(syscall.Handle(handle)))
+	if err := durablefile.CheckLeaseIdentity(syscall.Handle(handle), "Entry state lease is not a regular file"); err != nil {
+		return rootLease{}, err
 	}
 	return rootLease{handle: syscall.Handle(handle)}, nil
 }
 
 func (lease rootLease) release() error {
-	if lease.handle == 0 || lease.handle == syscall.InvalidHandle {
-		return nil
-	}
-	return syscall.CloseHandle(lease.handle)
+	return durablefile.ReleaseLeaseHandle(lease.handle)
 }
