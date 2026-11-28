@@ -684,7 +684,7 @@
       "id": "headless-network",
       "state": "active",
       "make_target": "headless-check",
-      "surface": "Endpoint and Authority Custody builds, bounded process journey, and enrollment-v5 artifact inventory",
+      "surface": "Endpoint and Authority Custody builds, bounded process journey, and enrollment-v6 artifact inventory",
       "prerequisites": [
         "Linux x86-64 host",
         "local process execution",
