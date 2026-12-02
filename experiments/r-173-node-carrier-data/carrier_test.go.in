@@ -1,0 +1,508 @@
+//go:build linux || darwin
+
+package dedicatedcarrier
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"math/big"
+	"net"
+	"os"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/channel"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
+	"github.com/dianabuilds/ardents-network/tests/networkfixture"
+)
+
+// One original Node role's likely upper TLS record fits either mechanism.
+const payloadLimit = (16 << 10) - 64
+
+type link func(*testing.T, *tls.Config, *tls.Config) (net.Conn, net.Conn)
+
+func carrierPins(t *testing.T) (*tls.Config, *tls.Config) {
+	t.Helper()
+	certificate := func(serial int64) (tls.Certificate, *x509.CertPool) {
+		pub, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		cert := &x509.Certificate{
+			SerialNumber: big.NewInt(serial), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
+			DNSNames:    []string{"dedicated-test"},
+			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		}
+		raw, err := x509.CreateCertificate(rand.Reader, cert, cert, pub, private)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := x509.ParseCertificate(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roots := x509.NewCertPool()
+		roots.AddCert(parsed)
+		return tls.Certificate{Certificate: [][]byte{raw}, PrivateKey: private}, roots
+	}
+	serverKey, serverRoot := certificate(1)
+	clientKey, clientRoot := certificate(2)
+	protocol := []string{"ardents-dedicated-spike-1"}
+	server := &tls.Config{
+		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{serverKey},
+		NextProtos: protocol, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: clientRoot,
+		DynamicRecordSizingDisabled: true,
+	}
+	client := &tls.Config{
+		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{clientKey},
+		NextProtos: protocol, RootCAs: serverRoot, ServerName: "dedicated-test",
+		DynamicRecordSizingDisabled: true,
+	}
+	return server, client
+}
+
+func tlsLink(t *testing.T, server, client *tls.Config) (net.Conn, net.Conn) {
+	t.Helper()
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	if err := listener.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	type accepted struct {
+		conn *tls.Conn
+		err  error
+	}
+	ready := make(chan accepted, 1)
+	go func() {
+		conn, err := listener.AcceptTCP()
+		if err != nil {
+			ready <- accepted{nil, err}
+			return
+		}
+		secured := tls.Server(conn, server)
+		err = errors.Join(conn.SetDeadline(deadline), secured.Handshake())
+		if err != nil {
+			_ = conn.Close()
+		}
+		ready <- accepted{secured, err}
+	}()
+	sending, dialErr := tls.DialWithDialer(&net.Dialer{Deadline: deadline}, "tcp4", listener.Addr().String(), client)
+	receiving := <-ready
+	if err := errors.Join(dialErr, receiving.err); err != nil {
+		if sending != nil {
+			_ = sending.Close()
+		}
+		t.Fatal(err)
+	}
+	if sending.ConnectionState().NegotiatedProtocol != client.NextProtos[0] ||
+		len(receiving.conn.ConnectionState().VerifiedChains) != 1 {
+		t.Fatal("mutual TLS setup missing")
+	}
+	return transport.Retain(sending), transport.Retain(receiving.conn)
+}
+
+type checks struct {
+	owner *state.State
+	calls atomic.Uint64
+}
+
+type traffic struct {
+	net.Conn
+	data, credit atomic.Uint64
+}
+
+func (t *traffic) NetConn() net.Conn { return t.Conn }
+
+func (t *traffic) Write(p []byte) (int, error) {
+	n, err := t.Conn.Write(p)
+	if n == len(p) && err == nil && len(p) >= ardp.HeaderSize && ardp.ValidHeader(p[:ardp.HeaderSize]) {
+		switch p[6] {
+		case ardp.KindBytes:
+			t.data.Add(1)
+		case ardp.KindCredit:
+			t.credit.Add(1)
+		}
+	}
+	return n, err
+}
+
+func (c *checks) current() error {
+	c.calls.Add(1)
+	witness, err := c.owner.CurrentRuntimeWitness()
+	if err != nil {
+		return err
+	}
+	return witness.CheckCommit(witness.View().ProfileBinding())
+}
+
+// The candidate owner uses the bounded, canonical BYTES/EOF records directly
+// over a single reserved Carrier. It keeps the full observation at each
+// outgoing admission and each complete inbound record before publication.
+// Egress and ingress each own a separate instance and exactly one scratch span.
+type dedicatedStream struct {
+	conn    net.Conn
+	check   func() error
+	budget  uint64
+	buffer  []byte
+	header  [ardp.HeaderSize]byte
+	pending []byte
+	ended   bool
+}
+
+func newDedicatedStream(conn net.Conn, limit uint64, check func() error) *dedicatedStream {
+	return &dedicatedStream{conn: conn, check: check, budget: limit, buffer: make([]byte, ardp.HeaderSize+payloadLimit)}
+}
+
+func (stream *dedicatedStream) admit(size int) error {
+	if err := stream.check(); err != nil {
+		return err
+	}
+	cost := uint64(ardp.HeaderSize + size)
+	if cost > stream.budget {
+		return errors.New("dedicated stream allowance exhausted")
+	}
+	stream.budget -= cost
+	return nil
+}
+
+func (stream *dedicatedStream) Read(body []byte) (int, error) {
+	if stream.ended {
+		return 0, io.EOF
+	}
+	if len(body) == 0 {
+		return 0, nil
+	}
+	if len(stream.pending) == 0 {
+		frame, err := ardp.ReadFrameInto(stream.conn, &stream.header, false, func(lane uint32, size int) []byte {
+			if lane != 1 || size > payloadLimit {
+				return nil
+			}
+			return stream.buffer[ardp.HeaderSize : ardp.HeaderSize+size]
+		})
+		if err == io.EOF {
+			return 0, io.ErrUnexpectedEOF
+		}
+		if err != nil {
+			return 0, err
+		}
+		if frame.Lane != 1 || (frame.Kind != ardp.KindEOF && frame.Kind != ardp.KindBytes) || len(frame.Body) > payloadLimit {
+			return 0, errors.New("invalid dedicated Carrier frame")
+		}
+		if err := stream.admit(len(frame.Body)); err != nil {
+			return 0, err
+		}
+		if frame.Kind == ardp.KindEOF {
+			stream.ended = true
+			return 0, io.EOF
+		}
+		stream.pending = frame.Body
+	}
+	n := copy(body, stream.pending)
+	stream.pending = stream.pending[n:]
+	return n, nil
+}
+
+func (stream *dedicatedStream) Write(body []byte) (int, error) {
+	if stream.ended {
+		return 0, net.ErrClosed
+	}
+	if len(body) == 0 {
+		return 0, nil
+	}
+	if len(body) > payloadLimit {
+		return 0, errors.New("record crosses the dedicated limit")
+	}
+	if err := stream.admit(len(body)); err != nil {
+		return 0, err
+	}
+	wire := stream.buffer[:ardp.HeaderSize+len(body)]
+	copy(wire[ardp.HeaderSize:], body)
+	if err := ardp.EncodeBytesInPlace(wire, 1, false); err != nil {
+		return 0, err
+	}
+	if err := writeRecord(stream.conn, wire); err != nil {
+		return 0, err
+	}
+	return len(body), nil
+}
+
+func (stream *dedicatedStream) CloseWrite() error {
+	if stream.ended {
+		return net.ErrClosed
+	}
+	stream.ended = true
+	if err := stream.admit(0); err != nil {
+		return err
+	}
+	return ardp.WriteFrame(stream.conn, ardp.Frame{Lane: 1, Kind: ardp.KindEOF})
+}
+
+func writeRecord(w io.Writer, b []byte) error {
+	for len(b) != 0 {
+		n, err := w.Write(b)
+		if err != nil {
+			return err
+		}
+		if n < 1 || n > len(b) {
+			return io.ErrShortWrite
+		}
+		b = b[n:]
+	}
+	return nil
+}
+
+// Both sides feed the same real signed State owner to the unmodified Node
+// multiplexing session. The actual role debit that would precede this
+// lane's handoff is represented by test-local admission, not a product grant.
+func multiplex(t *testing.T, tx, rx net.Conn, deadline time.Time, check func() error) (*channel.Lane, *channel.Lane, func() error) {
+	t.Helper()
+	type opened struct {
+		lane *channel.Lane
+		err  error
+	}
+	ready, joined := make(chan opened, 1), make(chan struct{})
+	receive := channel.PrepareNodeCarrier(t.Context(), rx, deadline, check, false, channel.NewBudget(4<<20), channel.Handlers{
+		Open: func(ctx context.Context, lane *channel.Lane, _ []byte) error {
+			err := lane.Admit(deadline)
+			ready <- opened{lane, err}
+			if err != nil {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+			case <-joined:
+			}
+			return nil
+		},
+	})
+	send := channel.PrepareNodeCarrier(t.Context(), tx, deadline, check, false, channel.NewBudget(4<<20), channel.Handlers{})
+	var sender *channel.Lane
+	var cleanup error
+	closeLane := sync.OnceFunc(func() {
+		if sender != nil {
+			cleanup = sender.Close()
+			sender.Finish()
+		}
+		close(joined)
+		// Close's retained failure distinguishes unexpected protocol errors
+		// from the underlying connection ending after the clean lane.
+		cleanup = errors.Join(cleanup, send.Close(), receive.Close())
+	})
+	t.Cleanup(closeLane)
+	receive.Start()
+	send.Start()
+	body := ardp.EncodeOpen(ardp.Open{RecipientNodeID: [32]byte{1}, RecipientDutyGeneration: 1,
+		Purpose: uint8(ardp.PurposeForwarding), Deadline: deadline}, true)
+	openedSender, err := send.Open(t.Context(), t.Context(), body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender = openedSender
+	if err := sender.Admit(deadline); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case receiver := <-ready:
+		if receiver.err != nil {
+			t.Fatal(receiver.err)
+		}
+		return sender, receiver.lane, func() error {
+			// Both orders can observe EOF after the authenticated lane's
+			// physical CLOSE. The actual payload and directional EOF were
+			// required before this cleanup opened.
+			closeLane()
+			if !onlyEOF(cleanup) {
+				return cleanup
+			}
+			return nil
+		}
+	case <-time.After(time.Until(deadline)):
+		t.Fatal("Node receive lane did not admit")
+	}
+	return nil, nil, nil
+}
+
+func onlyEOF(err error) bool {
+	if err == nil || err == io.EOF {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, cause := range joined.Unwrap() {
+			if !onlyEOF(cause) {
+				return false
+			}
+		}
+		return true
+	}
+	if wrapper, ok := err.(interface{ Unwrap() error }); ok {
+		return onlyEOF(wrapper.Unwrap())
+	}
+	return false
+}
+
+func sample(t *testing.T, open link, server, client *tls.Config, check *checks, payload []byte, mode string) {
+	t.Helper()
+	const MiB = 1 << 20
+	tx, rx := open(t, server, client)
+	defer func() {
+		_ = tx.Close()
+		_ = rx.Close()
+		for _, conn := range []net.Conn{tx, rx} {
+			if quic, ok := conn.(*quicLinkStream); ok {
+				_ = quic.conn.CloseWithError(0, "finished")
+			}
+		}
+	}()
+	end := time.Now().UTC().Add(45 * time.Second).Truncate(time.Second)
+	if err := errors.Join(tx.SetDeadline(end), rx.SetDeadline(end)); err != nil {
+		t.Fatal(err)
+	}
+	var writer io.Writer = tx
+	var reader io.Reader = rx
+	var terminal func() error
+	var closeLane func() error
+	sent, returned := &traffic{Conn: tx}, &traffic{Conn: rx}
+	if mode == "mux" {
+		sender, receiver, cleanup := multiplex(t, sent, returned, end, check.current)
+		writer, reader, terminal, closeLane = sender, receiver, sender.CloseWrite, cleanup
+	} else if mode == "dedicated" {
+		length := uint64(len(payload))
+		budget := length + ardp.HeaderSize*((length+payloadLimit-1)/payloadLimit+1)
+		sender, receiver := newDedicatedStream(sent, budget, check.current), newDedicatedStream(returned, budget, check.current)
+		writer, reader, terminal = sender, receiver, sender.CloseWrite
+	}
+	before := check.calls.Load()
+	written := make(chan error, 1)
+	got := sha256.New()
+	want := sha256.Sum256(payload)
+	start := time.Now()
+	go func() {
+		for offset := 0; offset < len(payload); offset += payloadLimit {
+			if err := writeRecord(writer, payload[offset:min(len(payload), offset+payloadLimit)]); err != nil {
+				written <- err
+				return
+			}
+		}
+		if terminal != nil {
+			written <- terminal()
+			return
+		}
+		written <- nil
+	}()
+	length, readErr := io.Copy(got, io.LimitReader(reader, int64(len(payload))))
+	elapsed := time.Since(start)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if terminal != nil {
+		var final [1]byte
+		if n, err := reader.Read(final[:]); n != 0 || err != io.EOF {
+			t.Fatal("missing authenticated directional EOF", n, err)
+		}
+	}
+	if err := <-written; err != nil || int(length) != len(payload) || !bytes.Equal(got.Sum(nil), want[:]) {
+		t.Fatal("incomplete bytes or wrong SHA-256", length, err)
+	}
+	observationCount := check.calls.Load() - before
+	records := uint64((len(payload)+payloadLimit-1)/payloadLimit + 1)
+	if mode == "dedicated" && observationCount != 2*records {
+		t.Fatal("dedicated stream skipped a fresh signed observation", observationCount, 2*records)
+	}
+	if closeLane != nil {
+		if err := closeLane(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("MEASURE mode=%s bytes=%d rate=%.4f observed=%d data=%d credit=%d", mode, length,
+		float64(length)/MiB/elapsed.Seconds(), observationCount, sent.data.Load(), returned.credit.Load())
+}
+
+func TestDedicatedCarrierRechecksSignedStateAfterIO(t *testing.T) {
+	fixture := networkfixture.OpenSignedAdmission(t)
+	owner := &checks{owner: fixture.State}
+	if err := owner.current(); err != nil {
+		t.Fatal(err)
+	}
+	tx, rx := net.Pipe()
+	defer tx.Close()
+	defer rx.Close()
+	if err := errors.Join(tx.SetDeadline(time.Now().Add(time.Second)), rx.SetDeadline(time.Now().Add(time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	receiver := newDedicatedStream(rx, 1<<20, owner.current)
+	frame, err := ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte{11, 22}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	read := make(chan result, 1)
+	body := []byte{4, 5}
+	go func() {
+		n, err := receiver.Read(body)
+		read <- result{n, err}
+	}()
+	if err := writeRecord(tx, frame[:len(frame)-1]); err != nil {
+		t.Fatal(err)
+	}
+	fixture.StopClock()
+	if err := os.Remove(fixture.Config.ClockObservationFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecord(tx, frame[len(frame)-1:]); err != nil {
+		t.Fatal(err)
+	}
+	got := <-read
+	if got.n != 0 || got.err == nil || !bytes.Equal(body, []byte{4, 5}) || receiver.budget != 1<<20 {
+		t.Fatal("late body was published or debited despite authority loss", got, body, receiver.budget)
+	}
+}
+
+func TestDedicatedCarrierComparison(t *testing.T) {
+	fixture := networkfixture.OpenSignedAdmission(t)
+	owner := &checks{owner: fixture.State}
+	server, client := carrierPins(t)
+	size := 33 << 20
+	if requested := os.Getenv("ARDENTS_DEDICATED_PROBE_BYTES"); requested != "" {
+		value, err := strconv.Atoi(requested)
+		if err != nil || value < 1<<20 || value > size {
+			t.Fatal("probe length outside 1..33 MiB")
+		}
+		size = value
+	}
+	payload := make([]byte, size)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, carrier := range []struct {
+		name string
+		open link
+	}{{"TCP-TLS", tlsLink}, {"QUIC", quicLink}} {
+		t.Run(carrier.name, func(t *testing.T) {
+			for _, mode := range []string{"mux", "dedicated", "dedicated", "mux"} {
+				sample(t, carrier.open, server, client, owner, payload, "direct")
+				sample(t, carrier.open, server, client, owner, payload, mode)
+				sample(t, carrier.open, server, client, owner, payload, "direct")
+			}
+		})
+	}
+}

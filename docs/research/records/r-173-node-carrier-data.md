@@ -1,0 +1,890 @@
+---
+id: R-173
+title: Dedicated Node Carrier data path
+status: decided
+owner: Product Owner and Codex
+started: 2026-12-01
+reviewed: 2026-12-01
+---
+
+# R-173 — Dedicated Node Carrier data path
+
+## Decision this unlocks
+
+Determine whether to replace the shared Node Carrier data path for a paid
+Forwarding child. The [protected Route protocol](../../technical/protected-route-protocol.md#flow-control-and-scheduling)
+assigns each ordinary lane a 64 KiB window and returns credit as the receiving
+lane drains. The [Network](../../technical/successor-network-state.md#contracts-for-subsequent-domain-replacements)
+and [Route migration](../../development/route-migration-contract.md#r05-preserve-authority-bytes-and-failure-ordering)
+contracts require fresh authority at admitted effects. [ADR-0135](../../adr/0135-continue-byte-transfers-across-admitted-connections.md)
+keeps the healthy Service flow on its original authenticated path. This work
+concerns hop-local scheduling below the role and Service TLS sessions.
+
+## Hypothesis and criteria
+
+Native backpressure can replace the added ARDP queue and CREDIT exchange on a
+dedicated, bounded Node stream. Compare the maintained Node multiplexer with a
+test Carrier that transports the same canonical BYTES records after admission.
+The test checks the original signed State before each output and before
+publishing each full input. Withhold the last byte of one record, remove clock
+evidence, then complete the physical read. Refusal must precede delivery and
+debit. Successful runs require exact length, SHA-256 and directional EOF.
+Interpret normalized speed only when before/after direct controls and the
+median controls across the two arms differ by at most 10%.
+
+## Evidence
+
+**Sourced fact.** QUIC gives each stream and its connection separate flow
+limits. The libp2p connection specification uses native transport streams
+when available and negotiates a multiplexer for other transports. These supply
+transport precedents. Ardents retains its own role insulation and
+authorization. Sources checked 2026-12-01.
+[RFC 9000 §4](https://www.rfc-editor.org/rfc/rfc9000.html#section-4)
+· [libp2p connection specification](https://github.com/libp2p/specs/blob/master/connections/README.md).
+
+**Measurement.** The [experiment](../../../experiments/r-173-node-carrier-data/README.md)
+compares one Node leg over real, mutually authenticated TCP/TLS and native
+QUIC. Each mode has direct protected socket controls. Each Carrier runs A/B/B/A
+with one immutable payload and a real retained signed State. The fixture
+supplies the local lane admission. The paying Admission and Hosting owners
+and the higher Route, role TLS and Service flows require an integrated proof.
+
+| Environment | Carrier | Payload per arm | Multiplexer | Dedicated stream |
+| --- | --- | ---: | ---: | ---: |
+| macOS arm64, local sockets | TCP/TLS | 33 MiB | 35.33 MiB/s | 56.12 MiB/s |
+| macOS arm64, local sockets | QUIC | 33 MiB | 30.64 MiB/s | 45.40 MiB/s |
+| Physical Linux amd64, Docker loopback, 12 ms egress delay | TCP/TLS | 8 MiB | 1.97 MiB/s | 28.35 MiB/s |
+| Physical Linux amd64, Docker loopback, 12 ms egress delay | QUIC | 8 MiB | 1.71 MiB/s | 2.38 MiB/s |
+
+**Measurement.** The physical namespace used a 500 Mbit/s rate and netem
+reported zero drops. Direct TCP/TLS ranged from 27.44 to 32.92 MiB/s. Three of
+four TCP/TLS pairs exceeded the drift bound. The absolute TCP/TLS intervals
+were 1.9476–1.9975 and 27.4285–29.2702 MiB/s. The stable QUIC direct controls
+ranged from 2.3381 to 2.4342 MiB/s with the same fixed 64 KiB flow windows
+as the two candidates. The dedicated stream used 515 BYTES, zero CREDIT
+and 1,032 fresh observations per 8 MiB. The multiplexer used 667–684 BYTES,
+154–170 CREDIT and 1,643–1,709 observations. The clock-loss refusal passed on
+physical Linux and in six macOS race-detector repetitions. The native
+verification snapshot was `621718850d914ea1c46db8fea449af82ef447642`,
+with binary SHA-256 `12beb9188ca06162e1e5a04f140674a6e886d0b6d4fbc4cefc92a85f7c24d984`.
+
+**Inference.** The added ordinary lane window and CREDIT round trips can
+dominate TCP/TLS on a delayed Node hop. For QUIC, removing that second credit
+exchange leaves the same native stream and connection window as the direct
+control.
+
+**Measurement.** The integrated TCP/TLS prototype gives one paid Forwarding
+or JOIN child exclusive ownership of a Node Carrier. It retains signed State
+observations, original role TLS, Admission spend and Hosting release. This
+prototype passed the paired JOIN on physical Linux with TCP/TLS and the
+existing QUIC path. Its original late-State refusal and joined resource return
+also passed focused race tests. The verification snapshot was
+`ae2782b7d2df227d230a8805537a9a5dcf695340`.
+
+On the same pair of x86-64 Ubuntu QEMU guests, with 12 ms egress delay and a
+500 Mbit/s rate limit per guest, the installed TCP/TLS file gave these results:
+
+| 33 MiB installed file | Body | Direct TCP before / after | Share of direct TCP |
+| --- | ---: | ---: | ---: |
+| Maintained Node Carrier | 0.958 MiB/s | 21.78 / 22.66 MiB/s | 4.31% |
+| Dedicated Node Carrier | 0.921 MiB/s | 21.54 / 22.51 MiB/s | 4.18% |
+| Dedicated Node Carrier, interrupted | 0.944 MiB/s | 22.60 / 23.02 MiB/s | 4.14% |
+
+All three arms verified 34,603,008 bytes, SHA-256, withdrawal and zero retained
+Hosting reserve. Each healthy arm used two original JOIN admissions and four
+same-channel refills. In the interrupted arm the fixture joined the original
+Rendezvous and restarted the same duty after live traffic. The file completed
+with two original and two replacement JOIN admissions, following a 3.335 s
+pause after 16,613,376 delivered bytes. Node receiver processes shared the
+reader guest in this fixture. The configured inter-guest delay applied
+between the Endpoint hosts. The isolated, delayed Node hop and the installed
+journey therefore exercise different topology. The installed experiment
+measured TCP/TLS only.
+
+## Recommendation
+
+Replace nested forwarding of Service ciphertext across the complete Route.
+Keep the original role connections for authenticated setup, refill and
+terminal exchanges. Forward the Service TLS bytes through a bounded data
+association on each authenticated adjacency. Each node joins its two
+adjacent associations and charges its original admitted role for actual
+wire bytes. The delivery and replay protocol stays at the Service endpoints.
+
+The isolated Carrier change improved a delayed Node hop and failed to lift
+the installed file rate. That result directs the redesign at the full
+Route data path. Tor's circuit control provides a precedent for using
+measured RTT and local queue pressure. The final route still needs measured
+capacity bounds, synchronous refusal and release after joined retirement.
+[The Tor congestion-control specification](https://spec.torproject.org/tor-spec/congestion-control.html),
+checked 2026-12-01.
+
+### Complete fixture data path
+
+**Measurement.** A follow-up put one authenticated Service TLS and the
+production record codecs, delivery receipts and replay ledger above five
+relays and six independently authenticated adjacent links. The credited arm
+used the current Node framing session on each link. The other arm used one
+bounded, 32 KiB native data record with no relay CREDIT per link. Both arms
+used full signed State observations at complete input and before output.
+The first candidate reused the smaller ARDP frame and split an encrypted
+Service TLS record at every hop. Allowing a full ciphertext record to pass
+each relay reduced that repeat work.
+
+On the physical Linux amd64 `lab-1` container, native TCP/TLS and QUIC used
+unshaped loopback. Each arm delivered 33 MiB with matching SHA-256 and
+authenticated Terminal receipts. The comparison used A/B/B/A per Carrier:
+
+| Carrier | Credited path | Native flow | Relative change |
+| --- | ---: | ---: | ---: |
+| TCP/TLS | 24.12 MiB/s | 29.67 MiB/s | +23.0% |
+| QUIC | 18.69 MiB/s | 27.52 MiB/s | +47.2% |
+
+Each transfer had one-hop protected controls before and after. They ranged
+from 362.47 to 693.53 MiB/s for TCP/TLS and 115.49 to 172.39 MiB/s for
+QUIC. Six of eight brackets exceeded 10% drift. The comparison supports
+the absolute measured five-relay results. It does not provide a stable
+normalized comparison to a direct route. The new path produced about
+19,000 data records rather than 26,000–27,000, no relay CREDIT rather than
+5,577–5,749 and about 38,000 signed observations rather than 63,500–65,300.
+Both QUIC arms and the direct protected control used the same fixed 64 KiB
+native window limits.
+
+**Measurement.** The recovery oracle closed the original physical TLS
+socket or the whole QUIC connection at the third relay after 16 MiB of
+application delivery. After joining the actors, the replacement used the
+same pinned Service key, original continuity key and a fresh TLS exporter.
+The real ledger accepted the peer's confirmed offset of 16,809,984 bytes.
+The file completed with the exact 34,603,008 bytes and SHA-256 for both
+Carriers. A separate TCP test removed real clock evidence after relay input
+and before output. The relay published zero held bytes and joined the old
+path. Two smaller macOS runs with the race detector passed the same oracles.
+Verification archive `f6b7d34cce94571de864c166fbf472dce36cd898`.
+
+**Inference.** The gain on both Carriers justifies testing this architecture
+with genuine paid Route and Endpoint roles. Keep protected role TLS for
+control. Bind each adjacent data stream to one finite, already admitted
+local reservation before handing off bytes. Keep refill, joined retirement
+and timely revocation independent of a blocked data write. A Node gets no
+end-to-end offset or new path identity. The fixture supplies peer pins and
+setup. It does not qualify real Admission or Hosting, installed Endpoint
+authentication, the role separation claim, or a production wire format.
+
+### Paid Route and installed Endpoint integration
+
+The next prototype kept the original inner role TLS, Service TLS and delivery
+ledger. A separate experimental ALPN negotiated 32 KiB frames on admitted
+Forwarding and exclusive Node channels, with native backpressure on exclusive
+Node channels for TCP/TLS and QUIC. Paired JOIN selected native backpressure
+only when both peers held their original 256 KiB receive offers and frame
+staging. Shared Forwarding kept its receive credit and separate control
+capacity. The original admission, refills, effect-time State observations,
+traffic accounting and physical retirement held the same authority and bounds.
+
+**Measurement.** On the physical Linux amd64 `lab-1` container the exact
+verification source `738c11a27a9d49ed094deb3994b6067dd1037f54` passed paid
+encrypted JOIN and sibling survival after prefix close on both Carriers. This
+verified actual Admission and Hosting in a Route scenario. The installed file
+suite ran separately in two Ubuntu amd64 QEMU TCG guests with 12 ms and
+500 Mbit/s on each inter-guest egress and Node processes on the Reader guest.
+The whole installed series used Endpoint SHA-256
+`9a9c58246fe709aab88612bcd7d3fc9713d55627cb5e02baa14a49784b476ad2`.
+
+| Installed 33 MiB file | Useful body | Direct before / after, same Carrier | Useful share |
+| --- | ---: | ---: | ---: |
+| Prior maintained TCP/TLS | 0.958 MiB/s | 21.78 / 22.66 MiB/s | 4.31% |
+| Experimental TCP/TLS | 1.075 MiB/s | 22.32 / 22.86 MiB/s | 4.76% |
+| Experimental TCP/TLS, physical interruption | 1.026 MiB/s | 20.11 / 22.11 MiB/s | 4.86% |
+| Experimental QUIC | 0.771 MiB/s | 12.683 / 13.475 MiB/s | 5.90% |
+| Experimental QUIC, physical interruption | 0.774 MiB/s | 13.227 / 12.923 MiB/s | 5.92% |
+
+Both healthy transfers had one paired JOIN, four refills, exact length and
+SHA-256, authenticated completion, withdrawal and zero remaining JOIN reserve.
+Both interruption arms closed and joined the original Rendezvous, restarted
+the same duty, and opened one replacement pair. The bodies include gaps of
+3.106 s for TCP and 3.516 s for QUIC after 16,662,528 useful bytes. Both files
+remained exact and the JOIN reserve was zero after withdrawal. The candidate
+recorded wide writes and confirmed native mode on the real paid JOINs. First
+byte on the healthy path took 4.836 s for TCP and 5.896 s for QUIC. The matched
+TCP before/after comparison gained 12.2% in absolute speed or 10.4% after
+normalization. Direct TCP bracket means differed by 1.7% across the two boots.
+The earlier installed QUIC build had an unstable direct bracket, so it
+supplies no matched before value for this comparison. The native lease and
+both QEMU guests were released after their suites ended.
+
+**Inference.** Widening frames and removing redundant credits from the paid
+segments leaves the installed protocol an order of magnitude away from direct
+transport. At the observed inter-guest RTT of about 26.9 ms, the 80% TCP
+target requires about 497 KiB in flight before relay work and ACK batching.
+The current 256 KiB Service replay window cannot sustain that target on this
+pair under a delivery-ACK clock. Increasing the cap alone previously failed
+to accelerate the slower route. QUIC's fixed 64 KiB receive allowance can
+also constrain a delayed hop. QUIC advertises both connection and stream flow
+limits, which must have actual memory backing. [RFC 9000, flow control](https://www.rfc-editor.org/rfc/rfc9000.html#section-4).
+
+The next candidate keeps the protected role channels for setup, admission,
+refills and retirement. It binds the admitted data path to each adjacent
+peer's exact live local reservation so only the ordered Service ciphertext
+traverses it. Keep control progress independent of a blocked data writer.
+Design both Carrier receive bounds and the Service delivery window for the
+measured path, with bounded memory and exact joined return. The path change
+needs a distinct negotiated profile and a role-field privacy oracle. Changing
+the unit for repeated Network observations also needs an explicit design for
+external state loss and stale trusted time, alongside the original local
+revocation and physical join. The current RuntimeWitness supplies no accepting
+authority for that change.
+
+### Payload separated from role control on native links
+
+The next prototype bound a separate one-MiB payload window to an admitted
+adjacent lane. The receiver reserved its storage before acknowledging the
+binding. Payload and its credit used the original role's byte allowance.
+When the window filled, the writer waited outside the Carrier scheduler and
+the original control channel progressed in both directions. A held physical
+read retained its reservation across revocation and published no bytes.
+Tests also verified that a write exceeding the original allowance emitted no
+payload and caused no extra debit.
+
+On an Apple M4 Pro host, three native links and two relays forwarded one
+end-to-end TLS stream over loopback. Every arm transferred 33 MiB with
+matching SHA-256 and a protected receipt. The comparison bracketed each
+transfer with one-link protected controls using the same native Carrier.
+
+| Carrier | Three-link body median | Median share of paired direct protected control |
+| --- | ---: | ---: |
+| TCP/TLS | 707.28 MiB/s | 60.56% |
+| QUIC | 69.87 MiB/s | 59.93% |
+
+Direct control drift stayed below 4%. The fixture supplied role admission and
+adjacent relay selection. The result covers the payload mechanism, physical
+Carriers and shutdown. Installed qualification still needs the original paid
+Forwarding and JOIN owners, durable State checks and Service recovery.
+
+### Binding on a paid Entry–Interior adjacency
+
+The next experiment negotiated 64 KiB for each original Forwarding control
+window before token presentation and spend. This made space for a separate
+one-MiB payload window and its staging within the existing Prefix budget.
+The receiving Interior borrowed the payload allowance from its exact paid
+role. Component tests denied a foreign payer, exhausted allowance, an
+unmatched relay, and delivery after revocation during physical input. The
+paying role joined that input before returning its original reservations.
+
+The first physical run bound three adjacencies in the two-Endpoint JOIN
+fixture. The Publisher opens a Source Prefix as well as its Responder Prefix,
+so early allocation reserved data on an unused path. The corrected prototype
+requests the binding only when the Interior authorizes the JOIN opening.
+Entry reserves the body window before acknowledging that request.
+
+On Linux amd64 `lab-1`, verification archive
+`e16995bd4deac4c1db72c57b70e37f52094baa17` observed exactly two bindings and
+zero retained Hosting reservations after the original encrypted JOIN, for
+both TCP/TLS and QUIC. The independent sibling survived prefix closure in
+both cases. The fixture still sent its body through the installed role
+stream. This result verifies genuine admission and the physical handoff to
+the paid Entry–Interior adjacency. The separated data path still needs the
+original Rendezvous pairing and the endpoint's Service attachment.
+
+### Matched Rendezvous ownership
+
+The next profile attached both protected Interior–Rendezvous data lanes
+to the original matched JOIN pair before returning the pair result. Each
+side used its own existing byte ledger, deadline and currentness check.
+A held-reader race test required revocation to deny subsequent delivery
+and retain the JOIN until its selected physical input returned. The
+test also rejected a lower lane owned by another role and checked the
+original JOIN debit and zero residual Carrier memory.
+
+The Linux amd64 archive `ef0596920bc27bd8f2c0d62408ae20b722919d9c`
+passed the encrypted paid JOIN and release on TCP/TLS. On QUIC, the
+paid pair bound both sides and exchanged the fixture's protected payload.
+One endpoint then received unexpected EOF during record-owner retirement.
+Independent prefixes survived adjacent prefix closure on both Carriers.
+The archive used the original role stream for its application body.
+
+The retirement path stopped the entire native Carrier at the same point as
+the JOIN payload seal. That can cut off original terminal bytes still in
+reliable transport output. The follow-up makes the physical stop conditional
+on an outstanding native input borrower. With no native input retained, the
+JOIN still joins its selected writes while the original Carrier retains
+responsibility for terminal delivery.
+
+The complete prototype sends the Service TLS body through all six paid
+adjacencies on a fresh paired route. The receiver side refuses body frames
+on terminal control in this arm. The experiment has one native association
+on each original Prefix. The product Prefix can retain multiple JOIN
+acquisitions, so product adoption needs separate bounded association
+ownership for each attachment and explicit compatibility.
+
+### Complete paid protected body on physical Linux
+
+The original protected terminal exchange passed on TCP/TLS and QUIC after
+the exact native-reader retirement change. The full body scenario then
+found that the explicit JOIN composition omitted its original Hosting
+refill handler. The maintained composition now supplies it, with the same
+reserve and release order as the installed Endpoint. The trial used three
+genuine tokens per duty from one allowed 30-token batch. The 33 MiB body
+can cross the existing 16 MiB low watermark twice.
+
+On physical `lab-1` amd64 using container loopback, archive
+`3f729ed821adbb640016d4851809acb262bbad20` transferred 34,603,008 bytes
+with identical expected SHA-256 over the complete paid path on both
+Carriers. TCP/TLS delivered 49.356 MiB/s, with direct protected controls
+530.057 and 727.546 MiB/s. That TCP/TLS bracket exceeds the drift bound.
+QUIC delivered 24.636 MiB/s, with controls 139.577 and 132.639 MiB/s
+(18.1% of the direct mean). On both Carriers the second holder subsequently
+reported unexpected EOF while waiting for JOIN retirement. The figures
+measure the body and neither arm qualifies as completed installed delivery.
+
+The next archive, `8ad32010629cf10390a66b30ff2537c26a6d21d2`, left
+closing to the authenticated role control pumps. The forwarding role
+joined its payload relay after control retirement. Both Carriers then
+passed on `lab-1` with 33 MiB, the expected SHA-256, one original paired
+JOIN, normal half-close and close, and zero retained Hosting reservations.
+
+| Carrier | Paid protected body | Direct before / after (MiB/s) | Share of direct mean |
+| --- | ---: | ---: | ---: |
+| TCP/TLS | 60.927 MiB/s | 795.326 / 724.266 | 8.0% |
+| QUIC | 26.262 MiB/s | 122.141 / 124.736 | 21.3% |
+
+These are physical Linux container-loopback measurements of the paid
+protected stream. The fixture authenticates the end-to-end TLS peers and
+checks the digest. It does not exercise installed file publication or
+logical Connection recovery. Direct controls use one protected transport.
+
+On the Ubuntu x86-64 QEMU pair, the preceding full-path build negotiated
+the paid bindings and opened the installed authenticated Service stream.
+The Reader's connection record loop then waited for its first application
+record. The CLI emitted zero file bytes during that wait. A diagnostic
+interruption of the Reader captured this stack. The direct TCP run before
+the transfer delivered 21.78 MiB/s. There is no paired after-control for
+that arm. An instrumented run captured the sender from its own installed
+Publisher journal. Publisher received the authenticated end of the empty
+request and failed on the first 48 KiB Data record. The native stream had
+advertised its 32 KiB hop-frame limit as the TLS write capacity. The original
+JOIN already reserved a 64 KiB TLS batch, and the stream can split that batch
+across adjacent frames.
+
+Archive `c632db5dc6d7b03ccce6d9cb028ff39fa8682595` returns the original
+TLS batch capacity and verifies the actual first 48 KiB Data record through
+the production wire writer and TLS batching code before transferring the
+33 MiB body. Both Carriers passed the entire sequence and the previous
+closure and Hosting checks on `lab-1`. TCP/TLS reached 52.464 MiB/s with
+direct controls 695.273 and 519.579 MiB/s, an unstable bracket. QUIC reached
+28.122 MiB/s with stable controls 127.808 and 126.190 MiB/s, or 22.1% of
+the direct mean.
+
+With that batch fix, the installed TCP/TLS Endpoint on the Ubuntu QEMU
+pair published and read the exact 34,603,008-byte file and verified
+SHA-256. It used two original JOIN admissions and four live JOIN refills,
+then withdrew, closed and released every Hosting reservation. The measured
+body was 24.477 s, or 1.348 MiB/s. Its direct TCP controls were 23.48 and
+23.59 MiB/s, for 5.72% of their mean. The earlier maintained Endpoint
+delivered 0.958 MiB/s at 4.31% of its own paired direct control on the
+same guest topology. These runs used separate boots and compare observed
+body rate and normalized rate across those boots.
+
+The experimental one-association recovery variant sealed the original
+data-bearing Prefix on a failed attachment and left reacquisition with the
+retained Source and Responder. The separate QEMU loss test delivered
+16,662,528 bytes and restarted the same original Rendezvous duty after
+closing it. Recovery stopped before a replacement paired JOIN formed.
+Direct controls were 22.21 and 22.46 MiB/s. This run does not qualify for
+resume or complete-file throughput. Both guest processes and ports closed.
+
+The stage-instrumented repeat confirmed the first refusal on Reader.
+Each of the three replacement proposals stopped while reopening the
+Source Prefix because it had no remaining Forwarding token for that
+original leg. None could reach a new paired JOIN. The new data path should
+retire the failed JOIN's individual attachment and preserve the admitted
+Forwarding Prefix for other uses and the next authenticated attachment.
+Replacing the whole Prefix for each JOIN failure adds a dependency on
+fresh Forwarding stock to recovery.
+
+### Rebinding a JOIN on retained Forwarding
+
+Experimental revision `4afd9925c69d182ac5fad4fb64a49984f84445ee` gives each
+adjacent association a local identifier and an ordered retirement exchange.
+The receiving owner returns the previous window after its readers and
+writers join. A relay may retain one early proof for the next association,
+and acknowledges it only after it owns both relay sides. The prototype
+supports one active native association per original Prefix. Component race
+tests exercised replacement on the same control lanes, delayed physical
+input and a next proof arriving before the previous relay had completed.
+
+The same installed binary ran both TCP/TLS cases on one Ubuntu x86-64 QEMU
+pair with 12 ms egress delay in both directions. Both files contained
+34,603,008 bytes with the expected SHA-256. Both completed authenticated
+delivery, withdrawal and shutdown with no retained JOIN Hosting reserve.
+
+| Case | Body duration | Useful rate | Direct TCP before / after | Share of direct mean | JOIN admissions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original channel throughout | 24.559 s | 1.344 MiB/s | 23.65 / 23.23 MiB/s | 5.73% | Two original |
+| Rendezvous stopped and restarted | 25.313 s | 1.304 MiB/s | 22.12 / 21.40 MiB/s | 5.99% | Two original, two replacement |
+
+The fault closed the actual original Rendezvous before restarting the same
+duty. The longest delivery gap was 3.319 s, after 16,662,528 delivered bytes.
+The replacement verified the original Service identity and the complete file
+arrived through the original CLI invocation. The test counted terminal JOIN
+admissions and did not independently count Forwarding Prefix openings. The
+original source and responder paths still own recovery if a Forwarding
+physical link itself fails. Installed endpoint SHA-256
+`9a69115009c83a64bc5b261365e57e514b2bb3e4ef1e7e486c1fe652aa87ad05`.
+
+### Same-host-pair comparison with the complete file
+
+One Ubuntu QEMU boot used the same two guests, receiving roles, signed
+Network, TCP/TLS Carrier, network delay and deterministic bytes. The
+installed arm used the original Endpoint artifact. The comparison arm
+used independent genuine Admission holders and sent the bytes through
+mutually authenticated TLS over one paid JOIN pair. Both arms verified
+34,603,008 bytes and the same SHA-256, two original JOIN admissions,
+four refills and zero retained JOIN Hosting reservation. The individual
+role selections could differ within the same fixture topology.
+
+| 33 MiB arm | Body duration | Useful rate | Direct TCP before / after | Share of direct mean |
+| --- | ---: | ---: | ---: | ---: |
+| Installed file | 26.297 s | 1.25 MiB/s | 22.38 / 22.54 MiB/s | 5.58% |
+| Paid protected JOIN | 6.776 s | 4.87 MiB/s | 22.79 / 23.03 MiB/s | 21.26% |
+
+The protected-only body rate was 3.88 times the installed rate. The direct
+means differed by 2.0%, and each bracket was stable. This comparison
+places a substantial part of the elapsed difference above JOIN. It does
+not attribute that difference to one particular Service Connection loop,
+Publication or local adapter. The earlier installed stdin/file comparison
+found nearly equal rates, and repeated State observations remain costly
+even in the protected-only path.
+
+Process-local counters in the controller recorded 41,883 Network State
+observations and 8,846 native physical writes across file setup and body.
+Their cumulative durations were 25.926 and 11.546 s. The protected body
+recorded 26,378 and 5,357 with cumulative durations 43.898 and 5.037 s.
+Counters include concurrent goroutines, exclude the installed Endpoint
+subprocesses and cover different phase envelopes. Their sums cannot be
+used as shares of elapsed time. The failure of the first comparison
+occurred while opening an absent fixture holder root, after the complete
+file and before the protected stream. The second run created the private
+holder roots and both arms completed.
+
+### Service replay capacity on the native Route
+
+Both installed variants retained the same circular ledgers, Service record
+grammar, 64 KiB acknowledgement threshold and experimental Route. The
+only transfer change was the queue capacity from 256 KiB to 4 MiB. On
+one Ubuntu QEMU boot, each variant passed the 34,603,008-byte SHA-256,
+two original JOIN admissions, four refills and joined reservation checks.
+
+| Replay and receive capacity | Body duration | Useful rate | Direct TCP before / after | Share of direct mean |
+| --- | ---: | ---: | ---: | ---: |
+| 256 KiB | 25.303 s | 1.30 MiB/s | 22.30 / 21.39 MiB/s | 5.97% |
+| 4 MiB | 17.830 s | 1.85 MiB/s | 21.29 / 23.10 MiB/s | 8.33% |
+
+The larger capacity increased the body rate by 42%, about 40% after
+normalization against the paired direct controls. Publisher wait for
+replay space fell from 19.159 to 8.624 s, and its record writer's idle
+time fell from 13.731 to 0.744 s. Both sent 704 Data records and received
+352 cumulative ACKs. The largest unacknowledged backlog grew from
+245,760 to 4,177,920 bytes, within one Data record of their respective
+bounds. The mean time from starting a record write to committing its
+cumulative acknowledgement rose from 160 to 1,166 ms while more data
+remained in flight. These process-local intervals overlap other work.
+The greater capacity proves a bottleneck on this Route and exposes
+the remaining processing cost. The 4 MiB setting is an experimental
+parameter for both ledgers. Original cancellation, memory and recovery
+limits remain part of any integrated change.
+
+With this ledger, the same 256 KiB cap covers data accepted from the
+Application, including bytes still awaiting the peer's receipt. The
+two 12 ms egress delays alone cap this mechanism at about 10.4 MiB/s,
+even with instantaneous Endpoint and relay processing. The 80% goal on
+this pair requires about 18 MiB/s. The [V1 queue requirement](../../product/functional-map.md#accepted-requirements-registry)
+caps locally queued data at 256 KiB per Connection and direction. A
+design for the speed goal needs an explicit budget for replay of data
+already sent, separate from admission of queued Application data, or a
+revised product ceiling.
+TCP models sent and acknowledged offsets independently. QUIC explains
+the throughput consequence when available credit is smaller than the
+bandwidth-delay product. [RFC 9293 §3.4](https://www.rfc-editor.org/rfc/rfc9293.html#section-3.4)
+· [RFC 9000 §4.3](https://www.rfc-editor.org/rfc/rfc9000.html#section-4.3).
+
+### Sender replay capacity with a fixed receive queue
+
+One QEMU boot compared the readiness rewrite in both arms on the
+same experimental Route. The only transfer change widened the continuous
+sender from 256 KiB to 4 MiB. Both used 256 KiB receive queues, the same
+record format and the same cumulative acknowledgement threshold.
+
+| Send replay capacity | Body duration | Useful rate | Direct TCP before / after | Share of direct mean |
+| --- | ---: | ---: | ---: | ---: |
+| 256 KiB | 23.939 s | 1.38 MiB/s | 23.59 / 23.05 MiB/s | 5.91% |
+| 4 MiB | 17.256 s | 1.91 MiB/s | 23.49 / 22.32 MiB/s | 8.35% |
+
+Both arms completed the entire 34,603,008 bytes, verified the SHA-256,
+withdrew the file, closed the two original JOIN admissions with four
+refills, and retained zero Hosting reserve. The body rate gained 38.7%
+and the paired control share gained 41.2%. Publisher replay-space wait
+fell from 18.919 to 9.148 s and writer idle from 13.235 to 0.996 s.
+Reader receive-capacity wait was zero in both arms. Publisher still wrote
+704 Data records, and the cumulative time spent writing them increased
+from 9.159 to 14.675 s. The sender reached 4,177,920 unconfirmed bytes
+and mean write-to-acknowledgement rose from 156 to 1,121 ms. This arm
+qualifies the sender as the source of the measured window effect.
+The 4 MiB sender remains an experimental artifact. The local race test
+also verified the fixed capacity, backpressure and exact authenticated
+replay offset. Both QEMU guests exited and released their test ports.
+
+Endpoint SHA-256
+`6ea284fadf0bfc8f03a4d31e6d474d401abfdd1df3ba763a014f65e3ff8fc77a`.
+
+### Separate application and replay bounds in the maintained Endpoint
+
+The maintained sender now tracks first physical send separately from the
+current Attachment cursor and the peer's acknowledged offset. It keeps
+the 256 KiB unsent Application limit and acquires an expanded replay
+reservation only at backpressure. The original Reader or Publication
+owns the aggregate limit. Replacement retains the reservation and the
+original byte history. Final joined retirement drops the buffers and
+returns the capacity. Tests exercised wrapped replay, failed physical
+completion, exact continuation, exhaustion and joined release.
+
+The Endpoint built directly from the working tree used the maintained
+TCP/TLS Route on Ubuntu QEMU. Both installed cases verified 34,603,008
+bytes and SHA-256, one Reader invocation, withdrawal and zero retained
+Hosting reserve.
+
+| Case | Body duration | Useful rate | Direct TCP before / after | JOIN admissions |
+| --- | ---: | ---: | ---: | ---: |
+| Original channel throughout | 31.631 s | 1.04 MiB/s | 10.49 / 10.84 MiB/s | Two original |
+| Rendezvous stopped and restarted | 32.908 s | 1.00 MiB/s | 10.79 / 10.77 MiB/s | Two original, two replacement |
+
+The healthy stream used four in-place refills. The interruption caused a
+3.306 s delivery gap after 16,613,376 bytes. Both guests and test ports
+closed. The direct controls were stable within this boot and roughly half
+of the earlier 21–23 MiB/s brackets. This result establishes maintained
+functionality and one within-boot control ratio. It gives no causal
+speed comparison with an earlier boot.
+
+A separate repeat changed host CPU load while using the same QEMU pair,
+direct TCP code, 33 MiB payload and verified digest. The four idle samples
+were 22.72–23.17 MiB/s. Four loaded samples were 9.74–13.15 MiB/s.
+Returning the host to idle restored the baseline. The slow installed boot
+lacks matching CPU pressure samples. Direct TCP therefore brackets each
+body test on its own boot.
+
+The identical Endpoint binary on a separate Ubuntu QEMU boot used a
+signed fixture selecting QUIC. Installed delivery took 42.241 s
+(0.78 MiB/s). Direct QUIC transferred the same size in the same direction
+at 12.249 and 13.043 MiB/s before and after, giving 6.18% of the direct
+mean and a 6.48% bracket drift. Both direct controls verified their
+payload digests. The installed file verified 34,603,008 bytes and SHA-256,
+two original JOIN admissions, four refills, withdrawal and zero retained
+Hosting reserve.
+
+Endpoint SHA-256
+`31f10678d2e64172b6f229c4845f775634f777c275b5e92e13a8b2ed8b1ab2e2`.
+
+The same maintained Service changes on the experimental adjacent Route
+retained the measured replay-window benefit. The healthy QEMU file took
+17.839 s (1.85 MiB/s) at direct TCP 22.04 / 22.37 MiB/s. This was 8.33%
+of direct, compared with the earlier artificial sender-window arm's 8.35%.
+It verified the 33 MiB and SHA-256, the original pair, four refills and
+zero retained Hosting. The Publisher retained up to 3,981,312 bytes
+awaiting acknowledgement. Its single writer spent a cumulative 15.338 s
+writing the 704 Data records and 0.816 s idle. That shifts the throughput
+question to the write path below the Service writer.
+
+The actual Rendezvous stop and restart on the same artifact also passed.
+It retained one Reader invocation, delivered the complete digest-checked
+file after a 3.380 s gap at 16,662,528 bytes and recorded two original
+and two replacement JOIN admissions with zero retained Hosting. The body
+took 18.926 s (1.74 MiB/s), with direct TCP 21.54 / 22.42 MiB/s.
+The Publisher retained 3,194,880 bytes when Service entered recovery.
+The writer exposed 706 Data records over both Attachments, and the Reader
+accepted 704 Data records for the exact file. Both guests and all test
+ports closed. Instrumented Endpoint SHA-256
+`3e266e556b62541400224442b49c6b3b3665b8d3c9fafa0d8c6167c1847cc391`.
+
+### Repeated JOIN observation at TLS write completion
+
+An A/B on one Ubuntu QEMU boot used the same experimental Route and
+maintained replay bounds. The changed arm relied on the original JOIN's
+full observation after a complete TLS batch and still checked the exact
+local JOIN fence and fresh Instance custody before returning. Reads and
+failed writes used their usual observations.
+
+| 33 MiB installed file | Body duration | Useful rate | Direct TCP before / after | Share of direct |
+| --- | ---: | ---: | ---: | ---: |
+| Repeated outer observation | 17.839 s | 1.850 MiB/s | 22.80 / 23.58 MiB/s | 7.98% |
+| One full observation after physical write | 18.074 s | 1.826 MiB/s | 23.60 / 22.99 MiB/s | 7.84% |
+
+Both runs verified 34,603,008 bytes and SHA-256, two original JOINs,
+four in-place refills, withdrawal and zero retained reserve. Publisher
+wrote 704 Data records in both arms and spent 15.094 and 15.496 s in
+those writes. The changed arm also delivered the exact file through a
+Rendezvous stop and restart, with a 3.327 s gap after 16,662,528 bytes,
+two original and two replacement JOINs and zero retained reserve. It
+delivered 1.732 MiB/s against direct TCP 22.95 / 23.55 MiB/s. Both
+guest processes and test ports closed. The speed result leaves the
+maintained Attachment's full observations in place.
+
+### One native frame for a complete JOIN TLS batch
+
+The experimental adjacent Route raised only its paid data frame bound
+from 32 to 64 KiB, the original JOIN TLS batch limit. Each hop can receive
+and forward a complete 48 KiB Service Data batch without splitting it
+solely at its frame bound. The frame and relay staging buffers retain
+their own charged capacity. The association's one-MiB flight limit,
+fresh authority checks, wire debit and joined release use the same paths.
+The variant has a distinct experimental ALPN. A focused race test verified
+one physical charge for a full batch. The original full-window and
+borrowed-input revocation tests also passed.
+
+The same Ubuntu QEMU boot used the maintained replay bounds in both
+installed variants. Both verified the 34,603,008-byte SHA-256, two original
+JOINs, four live refills, withdrawal and zero retained Hosting reserve.
+
+| Native frame bound | Body duration | Useful rate | Direct TCP before / after |
+| --- | ---: | ---: | ---: |
+| 32 KiB | 18.431 s | 1.790 MiB/s | 20.33 / 22.59 MiB/s |
+| 64 KiB | 16.623 s | 1.985 MiB/s | 20.92 / 22.94 MiB/s |
+
+The absolute body rate increased 10.9%, below the 15% experiment
+threshold. The baseline's direct bracket differed by 11.1%, outside
+the 10% limit. Publisher spent 15.720 and 11.824 s writing 704 Data
+records in the two arms. Its writer-idle intervals rose from 1.022 to
+3.057 s, so the body absorbed less gain than the sender's write time.
+Time to first file byte remained about 4.88 s in both arms.
+Instrumented Endpoint SHA-256
+`56a34ef81604a974ba797cdf4e0da659a85b9b9854884d902e8f6e4b6f654a50`.
+
+After the original Rendezvous was stopped and restarted, the 64 KiB
+arm delivered the same 33 MiB and SHA-256 through the original Reader
+invocation. The delivery gap was 3.226 s after 16,662,528 bytes. The
+body reached 1.843 MiB/s against direct TCP 22.82 / 22.64 MiB/s, with
+two original and two replacement JOINs and zero retained Hosting reserve.
+
+On physical Linux `lab-1`, both arms ran in the same container on
+loopback. The protected fixture wrote every Data record through TLS and
+checked its offset, total 33 MiB, SHA-256, terminal close and joined
+Hosting release. It exercised both Carriers over the same paid Route.
+
+| Carrier | 32 KiB protected body | 64 KiB protected body | Direct protected controls, 32 KiB / 64 KiB arms |
+| --- | ---: | ---: | --- |
+| TCP/TLS | 46.603 MiB/s | 62.856 MiB/s | 741.395, 755.072 / 754.506, 679.346 MiB/s |
+| QUIC | 28.257 MiB/s | 27.860 MiB/s | 131.116, 131.801 / 121.416, 88.459 MiB/s |
+
+The changed physical arm exceeded the direct drift limit on both
+Carriers. Its observed protected TCP/TLS rate was 34.9% higher. QUIC
+remained in the same range. These are absolute protected body rates
+from the container loopback fixture. Both artifacts and the stand lease
+were verified and released.
+
+### Independent associations on shared adjacent channels
+
+The next experimental profile gives each registered offer separate credit,
+staging, data scheduling and joined retirement on the same authenticated
+adjacency. Its receiver verifies the exact association number before reading
+the binding proof. The relay matches two adjacent offers under a single
+local owner. Each number is scoped to its own lane. A mismatched pair fails
+before the relay can borrow either stream. Admission and debit still belong
+to the original lane and retained role.
+
+In the component scenario, two live relays share the same two adjacent
+Carriers. Each relay uses a different number at each end, and the orders on
+the two links differ. Closing the first joins both of its directions. The
+second still carries data in the reverse direction over the original
+sockets. Separate cases verify cancellation before binding, refusal of an
+old number, memory exhaustion and a cancellation while the sibling owns
+the physical writer. Started frames keep their original physical bound.
+
+An initial physical run exposed an early assertion in the fixture. The
+relay had received the final DETACH while the distant writer was still
+returning that write and publishing its own release. The revised test first
+checks the relay's two joined reservations, then joins and checks the
+distant owner separately. One hundred local race-detector runs passed.
+
+The corrected relay scenario passed 20 repetitions on physical Linux
+`lab-1`, with both TCP/TLS and QUIC sockets on container loopback. The
+physical verification snapshot is
+`ec85678bd036d2a0e8fd2728a63a1fcc2d28cdd2` and its test binary SHA-256 is
+`8042ae7e98bf1621aaa564f3ad6e1193fdb47659a170f077b7cca6e35b04f2c3`.
+
+This component proof uses a fixture-owned pairing. The next test moves the
+pairing into the signed Prefix and JOIN setup.
+
+### Paid offers in authenticated JOIN setup
+
+In the experimental profile, the Endpoint requests a numbered offer on its
+original paid Entry Forwarding lane. Entry prepares a corresponding offer on
+its paid Interior lane and returns the Interior reference. The Endpoint
+presents that reference inside the authenticated OPEN to Interior. Interior
+consumes it once under the matching Forwarding owner and binds the accepted
+terminal JOIN. Interior clears the reference before forwarding the canonical
+terminal OPEN to Rendezvous. The two numbers are local to their adjacencies.
+Data starts after the matching bindings are ready. Authority, origin lane
+debit and joined reservation return stay with the existing owners.
+
+The first physical run reached both offers, then failed at a second local OPEN
+length check. The corrected code uses the frame validator for that check. The
+corrected verification snapshot `b2b724f095edfb7fe7bde5bb54e79e0864853237`
+ran on physical Linux `lab-1`. Its `route.test` binary SHA-256 was
+`bac947bc99a90e267a5465e56266c82aab4024e1f8a73358164130dfd982f55f`.
+On both Carriers two genuine JOIN pairs shared the same Source and Responder
+Prefix. After the first closed, the second still delivered its reverse body
+and completed a subsequent authenticated exchange on the same association.
+Both tests observed four Interior bindings, two Rendezvous pairs and zero
+remaining Hosting reservations. The short-body case printed invalid speed
+figures because its log used the long-body count without a direct control.
+The byte and lifecycle assertions used the actual short body.
+
+The separate physical long-body case sent 34,603,008 bytes on each Carrier
+with SHA-256 `dfe1bfa4481cb438a055586178f779050a74c1ffb34dc84f3e1cda04f4a4c768`.
+It observed two Interior bindings, one Rendezvous pair and zero remaining
+Hosting reservations. The Carriers ran on container loopback.
+
+| Carrier | Paid protected body | Direct protected controls before and after |
+| --- | ---: | ---: |
+| TCP/TLS | 51.805 MiB/s | 770.051 / 680.096 MiB/s |
+| QUIC | 26.537 MiB/s | 116.611 / 117.020 MiB/s |
+
+The TCP/TLS controls exceeded the 10% drift limit. The QUIC protected body
+ran at about 23% of its direct control. These figures isolate the protected
+Route up to the joined body on physical loopback.
+
+The same experimental profile was then run on two Ubuntu QEMU guests as
+an installed file transfer. The healthy TCP/TLS arm verified all 34,603,008
+bytes and the expected SHA-256, two initial JOIN admissions, four refills,
+CLI completion and zero retained Hosting reserve. The file body took
+17.324 s at 1.90 MiB/s against direct TCP at 21.21 and 22.38 MiB/s
+(8.74% of the paired control). The Endpoint SHA-256 was
+`49a4241083e3569094e95931a47ce6bd4afea3fd231f1c43487dd7926c25069c`.
+
+On a separate boot of the same Ubuntu QEMU pair, the same Endpoint bytes
+used a QUIC-only signed fixture. The healthy file body took 26.419 s at
+1.25 MiB/s, or 9.45% of the mean of the direct QUIC controls (12.683 and
+13.755 MiB/s). Both direct controls verified their 33 MiB digest. The
+installed scenario verified its 34,603,008-byte digest, two initial JOIN
+admissions, four refills, CLI completion and zero remaining reserve.
+Both guests and local test ports closed. The first QUIC attempt failed
+before Application work because executable permissions were missing on
+the measurement tool and guest participant executable. The repeat kept
+the same binary contents and explicitly set the executable modes.
+
+The physical interruption arm stopped the original Rendezvous after a
+successful in-place refill and restarted the same duty. The Reader received
+16,662,528 bytes before ending at its recovery cutoff. Its first replacement
+JOIN timed out; later attempts reported original Source failure. The retained
+Publisher journal showed cancellation inside its own replacement JOIN. The
+controller saw one additional Interior offer and no second matched pair. This
+run established neither exact restored bytes nor zero JOIN reserve. The
+guest processes and local test ports closed. Earlier successful recovery
+receipts have a different Route and artifact identity.
+
+Two diagnostic runs reproduced the failed offset. The Publisher accepted the
+replacement capsule; it failed inside the new paid offer before opening the
+terminal role. The retained Prefix, logical caller and setup contexts were
+still live. The Reader had already sent its JOIN request and waited for the
+second side. The experimental offer used the last data writer's deadline on
+the shared Forwarding child. A regression using the same paid child reproduced
+`i/o timeout` for the second offer after expiring the previous data deadline.
+It passed under the race detector when the offer and its receipt used the
+original Forwarding child bound and control output path. Ordinary data still
+refused under the expired write deadline.
+
+The corrected experimental Endpoint SHA-256 was
+`389389c147c049eeebec1768279b52824ad62da3722c8756742f511fdf02e9d8`.
+On Ubuntu QEMU, stopping and restarting Rendezvous after the first refill
+caused a 3.240 s gap after 16,662,528 delivered bytes. The original CLI
+completed in the same authenticated Connection with all 34,603,008 bytes
+and the expected SHA-256. The fixture observed two original and two
+replacement JOIN admissions and zero retained Hosting reserve. The body
+took 17.831 s including the interruption, at 1.85 MiB/s against direct
+TCP at 23.11 and 22.41 MiB/s.
+
+On the same boot the corrected healthy TCP/TLS file completed with the
+original two JOIN admissions, four refills, exact bytes and digest, and
+zero retained reserve. The body took 16.712 s at 1.97 MiB/s against direct
+TCP at 23.54 and 23.36 MiB/s, or 8.42% of the direct mean. The corrected
+arm establishes recovery and healthy delivery. Its direct-normalized rate
+stayed in the earlier experimental range.
+
+The SSH connection grammar bounds traffic per named channel and acknowledges
+channel closure on that channel. QUIC accounts a canceled direction's final
+size against its connection window, with independent state for the other
+direction. The pinned quic-go receiver records the reset's final offset before
+returning consumed connection credit. These examples support keeping the
+old association's accounting live through its retirement without tying a
+replacement to every association on the Carrier. Ardents still needs its own
+paid owner, effect fences and joined release. Sources inspected 2026-12-02.
+[RFC 4254 §§5.1, 5.3](https://www.rfc-editor.org/rfc/rfc4254.html#section-5),
+[RFC 9000 §§4.4–4.5](https://www.rfc-editor.org/rfc/rfc9000.html#section-4.4),
+[quic-go receive stream](../../../third_party/quic-go/receive_stream.go).
+
+### Directional readiness and local worker batches
+
+The maintained Connection now wakes its workers according to the specific
+readiness change. The host worker bridge uses its existing available credit
+in one read, then preserves the original worker frames and credit receipts.
+The installed experiment applied both changes above the same native Route
+with the original 256 KiB Service window.
+
+The healthy file completed in 25.254 s at 1.31 MiB/s with direct TCP
+23.19 / 23.19 MiB/s. The earlier instrumented baseline on a separate boot
+completed in 25.303 s at 1.30 MiB/s. The healthy rewrite retained all
+33 MiB and the expected SHA-256, the original paired JOIN, four refills
+and zero retained Hosting reservation. The recorded checks of logical
+authority dropped from 3,230 to 2,824 on Publisher and from 4,450 to 3,528
+on Reader. Publisher replay wait entries dropped from 751 to 345, while
+their cumulative blocked time was 19.159 and 20.219 s. The rewrite cut
+unnecessary work while body throughput stayed in the previous range.
+
+The same candidate also completed the real Rendezvous stop and restart
+case. It finished the exact file with the original logical transfer and
+one replacement JOIN pair. The longest delivery gap was 3.384 s after
+16,662,528 bytes. The body including recovery reached 1.28 MiB/s against
+direct controls of 22.19 / 23.66 MiB/s. The test retained zero Hosting
+reservation and reported normal withdrawal and participant completion.
+
+### Batching Service record preparation
+
+A separate Endpoint prepared up to four ready Data records under one logical
+write ticket. Each record retained its own TLS and Route write checks, and a
+pending acknowledgement could interrupt the batch between records. Both
+writers used a 256 KiB Service window.
+
+The QEMU healthy run verified the exact 33 MiB and SHA-256, completed the
+original JOIN pair with four refills, and returned the Hosting reserve.
+The body took 25.965 s (1.27 MiB/s), compared with 25.254 s (1.31 MiB/s)
+for the readiness rewrite on the preceding boot. The direct TCP bracket
+was 22.57 / 18.84 MiB/s, outside the 10% comparison threshold. Publisher
+logical commits fell from 2,824 to 2,801 across 704 physical Data writes,
+and its cumulative replay-space wait was 20.429 s. The batch is excluded
+from the maintained writer.
+
+Stopping and restarting the actual Rendezvous also passed with the batch
+artifact. The original Reader CLI received 34,603,008 bytes and the
+expected SHA-256, following a 3.775 s pause after 16,613,376 bytes. The
+body including recovery achieved 1.29 MiB/s against 21.26 / 22.36 MiB/s
+direct TCP. The two original and two replacement JOIN admissions
+completed with zero retained Hosting reserve.
+
+## Disposition
+
+The protected-only and installed comparisons locate costs in both the
+paid Route and the Service Connection data path. One complete batch per
+frame reduces time spent writing and leaves most of the direct-speed gap.
+The paid-offer experiment implements a bounded association for each exact
+JOIN under its retained Forwarding Prefix. Physical loopback evidence covers
+concurrent JOIN pairs, different local association numbers and clean sibling
+retirement. The experimental ALPN and OPEN changes require a coordinated
+wire decision and matching refusal and recovery evidence before an accepted
+Route can use them.
+
+The maintained installed file passed on QEMU over TCP/TLS and QUIC,
+including real Rendezvous loss over TCP/TLS. The experimental frame bounds
+have installed TCP/TLS evidence on QEMU and protected TCP/TLS and QUIC
+evidence on physical Linux loopback. Paid offers passed healthy installed
+TCP/TLS and QUIC. Separating the offer deadline from the data writer's
+deadline restored the installed file after real TCP/TLS Rendezvous loss.
+Recovery with concurrent siblings, physical Forwarding loss, same-pair
+protected-body comparisons and the installed speed objective remain open
+for that experiment.

@@ -1,0 +1,101 @@
+package dedicatedcarrier
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/quic-go/quic-go"
+)
+
+// This adapter uses one native ordered stream on the original connection. A
+// complete application terminal flushes the stream's FIN. The test still owns
+// and closes the underlying connection after observing downstream completion.
+type quicLinkStream struct {
+	*quic.Stream
+	conn   *quic.Conn
+	once   sync.Once
+	writer sync.Mutex
+	err    error
+}
+
+func (s *quicLinkStream) LocalAddr() net.Addr  { return s.conn.LocalAddr() }
+func (s *quicLinkStream) RemoteAddr() net.Addr { return s.conn.RemoteAddr() }
+
+func (s *quicLinkStream) Write(body []byte) (int, error) {
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	return s.Stream.Write(body)
+}
+
+func (s *quicLinkStream) Close() error {
+	s.once.Do(func() {
+		// Interrupt local operations without sending STOP_SENDING to the
+		// peer's healthy write half, which still needs to send its FIN.
+		deadlineErr := s.SetDeadline(time.Now())
+		s.writer.Lock()
+		s.err = errors.Join(deadlineErr, s.Stream.Close())
+		s.writer.Unlock()
+	})
+	return s.err
+}
+
+func quicLink(t *testing.T, server, client *tls.Config) (net.Conn, net.Conn) {
+	t.Helper()
+	const window = 64 << 10
+	config := &quic.Config{
+		MaxIncomingStreams: 1, MaxIncomingUniStreams: -1, InitialPacketSize: 1200,
+		InitialStreamReceiveWindow: window, MaxStreamReceiveWindow: window,
+		InitialConnectionReceiveWindow: window, MaxConnectionReceiveWindow: window,
+	}
+	listener, err := quic.ListenAddr("127.0.0.1:0", server, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	sendingConn, err := quic.DialAddr(ctx, listener.Addr().String(), client, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sendingConn.CloseWithError(0, "finished") })
+	receivingConn, err := listener.Accept(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = receivingConn.CloseWithError(0, "finished") })
+	if sendingConn.ConnectionState().TLS.NegotiatedProtocol != "ardents-dedicated-spike-1" {
+		t.Fatal("test connection has a different protocol")
+	}
+	sender, err := sendingConn.OpenStreamSync(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline, _ := ctx.Deadline()
+	if err := sender.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	// Seeing OPEN is implicit in quic-go. Use one byte to establish the
+	// stream before the measured fragment and control path begins.
+	if _, err := sender.Write([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	receiver, err := receivingConn.AcceptStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := receiver.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var marker [1]byte
+	if _, err := io.ReadFull(receiver, marker[:]); err != nil || marker[0] != 1 {
+		t.Fatal(errors.Join(err, errors.New("test stream marker unavailable")))
+	}
+	return &quicLinkStream{Stream: sender, conn: sendingConn}, &quicLinkStream{Stream: receiver, conn: receivingConn}
+}
