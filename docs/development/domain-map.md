@@ -862,7 +862,10 @@ Connection retains logical bytes and recovery. The original participant joins
 all requests/publications before closing shared parents, Stock and authority.
 The local Application listeners keep their original socket entry in
 `application/internal/socketfile`. After joining their own accepted clients,
-they retire that entry within the original parent.
+they retire that entry within the original parent. Execution reports its first
+generation failure after revocation. Each open listener reports a terminal
+accept error. Endpoint uses either signal to initiate ordered shutdown and
+retains the original owners' joined results.
 `endpoint` owns the original participant's use of verified startup plans, State, local Execution
 and shared parents. `endpoint/launch` verifies the installed plans and closes its observations before returning them.
 Endpoint’s `permission_handover_linux.go` retains the local file exchange under the

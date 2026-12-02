@@ -1485,6 +1485,15 @@ change this limitation, but the maintained runtime has no such recovery path.
 
 ## Endpoint process contract
 
+A running installed Endpoint supervises Network, the Execution generation and
+each open local listener. Reader-only opens the Connection listener. The
+combined role also opens Administration. A terminal accept error or generation
+failure cancels participant admission before the Endpoint joins the Reader,
+Administration, Publisher and shared owners in dependency order. An individual
+request refusal leaves the listener serving. Requested listener closure is
+expected. A physical failure observed during shutdown remains in the joined
+result.
+
 ### v1 startup retirement
 
 The selected successor behavior for an `ardents-headless-runtime-v1` input is

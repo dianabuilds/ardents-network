@@ -17,6 +17,7 @@ type Supervisor struct {
 	sessions      map[*Session]struct{}
 	closed        bool
 	first         error
+	failed        chan error
 	cleanupMetric measurement.Gauge
 }
 
@@ -24,7 +25,7 @@ func NewSupervisor(authority *Authority) (*Supervisor, error) {
 	if authority == nil {
 		return nil, errors.New("local authority is absent")
 	}
-	return &Supervisor{authority: authority, sessions: make(map[*Session]struct{}), cleanupMetric: measurement.Track(runtimeevent.ExecutionCleanupSlots)}, nil
+	return &Supervisor{authority: authority, failed: make(chan error, 1), sessions: make(map[*Session]struct{}), cleanupMetric: measurement.Track(runtimeevent.ExecutionCleanupSlots)}, nil
 }
 
 // Activate consumes exact local authority before retaining the independent
@@ -59,6 +60,10 @@ func (supervisor *Supervisor) Activate(ctx context.Context, capability, principa
 	return session, nil
 }
 
+// Failed reports the first generation failure to the participant after revocation.
+// It has one observer. Close still joins every session and retains the cause.
+func (supervisor *Supervisor) Failed() <-chan error { return supervisor.failed }
+
 // fail denies effects in every retained session before any join or capacity
 // return. The first physical cleanup failure belongs to this generation.
 func (supervisor *Supervisor) fail(err error) {
@@ -67,11 +72,13 @@ func (supervisor *Supervisor) fail(err error) {
 	}
 	supervisor.mu.Lock()
 	defer supervisor.mu.Unlock()
-	if supervisor.first == nil {
-		supervisor.first = err
+	if supervisor.first != nil {
+		return
 	}
+	supervisor.first = err
 	supervisor.closed = true
 	supervisor.authority.Close()
+	supervisor.failed <- err
 }
 
 func (supervisor *Supervisor) release(session *Session, err error) {

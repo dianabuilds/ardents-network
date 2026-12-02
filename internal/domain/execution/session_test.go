@@ -209,6 +209,36 @@ func TestCleanupFailureSynchronouslyClosesIdleSiblingAndRetainsFirstResult(t *te
 	}
 }
 
+func TestSupervisorReportsFirstFailureBeforeJobJoin(t *testing.T) {
+	_, supervisor, session := executionFixture(t, Connection)
+	job, err := session.BeginJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { job.Retire(); _ = job.Finish(nil) })
+	first := errors.New("attachment close failed")
+	job.FailCleanup(first)
+	job.FailCleanup(errors.New("later close failed"))
+	select {
+	case cause := <-supervisor.Failed():
+		if cause != first || session.Check() == nil {
+			t.Fatalf("generation failure = %v, session still live = %t", cause, session.Check() == nil)
+		}
+	default:
+		t.Fatal("generation failure waited for the original Job to join")
+	}
+	if _, joined := session.Completion(); joined {
+		t.Fatal("failure notification released the unjoined Job")
+	}
+	job.Retire()
+	if err := job.Finish(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.Close(); err != first {
+		t.Fatalf("joined generation lost its first failure: %v", err)
+	}
+}
+
 func TestSupervisorRevokesAllBeforeJoiningBlockedJob(t *testing.T) {
 	authority, supervisor, first := executionFixture(t, Connection)
 	capability, err := authority.Admit([32]byte{2}, Connection)

@@ -155,7 +155,9 @@ late replacement current. An exported event API requires a real consumer.
 9. Retain the first joined error, release only the exact reservation, and reject
    a result unless its successful joined Job is still the session's last Job.
    A replacement that has already finished still invalidates the old result.
-   Cleanup failure closes the generation; repeat Close cannot make it green.
+   Cleanup failure closes the generation. After revoking admission, the
+   supervisor reports the first physical cause to the installed participant.
+   Its Close still waits for the original sessions and returns that cause.
 
 Local cleanup capacity and Broker active count are distinct. Releasing a revoked
 lease does not prove joined descendants or create new cleanup capacity. Network

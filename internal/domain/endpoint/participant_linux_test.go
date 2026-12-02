@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
@@ -62,5 +63,87 @@ func TestSourceInputRefusesOriginalPreparationLossBeforeRead(t *testing.T) {
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) != 0 {
 		t.Fatal("configuration touched runtime roots", err)
+	}
+}
+
+type participantTestReader struct {
+	failure chan error
+	close   func() error
+}
+
+func (reader participantTestReader) Failed() <-chan error { return reader.failure }
+func (reader participantTestReader) Close() error         { return reader.close() }
+
+func TestRunningParticipantStopsAndJoinsOnOwnerFailure(t *testing.T) {
+	for _, source := range []string{"execution", "reader", "administration", "network", "cancel", "failure-during-stop"} {
+		t.Run(source, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				failure := errors.New(source)
+				execution := make(chan error, 1)
+				reader := participantTestReader{failure: make(chan error, 1)}
+				// A Reader-only participant has no Administration listener.
+				var administration chan error
+				if source == "administration" {
+					administration = make(chan error, 1)
+				}
+				networkFailure := make(chan error, 1)
+				networkJoined := false
+				waitNetwork := func(ctx context.Context) error {
+					defer func() { networkJoined = true }()
+					select {
+					case <-ctx.Done():
+						return nil
+					case err := <-networkFailure:
+						return err
+					}
+				}
+				readerClosing := false
+				allowJoin := make(chan struct{})
+				reader.close = func() error {
+					if ctx.Err() == nil || !networkJoined {
+						t.Error("joined Reader before revoking admission and joining Network waiter")
+					}
+					readerClosing = true
+					<-allowJoin
+					if source == "failure-during-stop" {
+						return failure
+					}
+					return nil
+				}
+				result := make(chan error, 1)
+				go func() { result <- runParticipant(ctx, cancel, waitNetwork, execution, reader, administration) }()
+				synctest.Wait()
+				if readerClosing || ctx.Err() != nil {
+					t.Fatal("healthy participant stopped")
+				}
+				switch source {
+				case "execution":
+					execution <- failure
+				case "reader":
+					reader.failure <- failure
+				case "administration":
+					administration <- failure
+				case "network":
+					networkFailure <- failure
+				default:
+					cancel()
+				}
+				synctest.Wait()
+				if !readerClosing || len(result) != 0 {
+					t.Fatalf("participant omitted physical join: closing=%t returned=%t", readerClosing, len(result) != 0)
+				}
+				close(allowJoin)
+				err := <-result
+				if source == "cancel" {
+					if err != nil {
+						t.Fatalf("requested stop = %v", err)
+					}
+				} else if !errors.Is(err, failure) {
+					t.Fatalf("participant lost %s cause: %v", source, err)
+				}
+			})
+		})
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	endpointclient "github.com/dianabuilds/ardents-network/internal/application/endpointstream/client"
@@ -112,4 +113,46 @@ func shortClientSocketPath(t *testing.T) string {
 		}
 	})
 	return path
+}
+
+func TestListenerReportsAcceptFailureAndRetainsItThroughClose(t *testing.T) {
+	for _, mode := range []string{"running", "stopping", "normal-close"} {
+		t.Run(mode, func(t *testing.T) {
+			public, err := Listen(shortClientSocketPath(t), &cleanupSequenceOwner{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner := public.(*server)
+			defer owner.Close()
+			if mode == "normal-close" {
+				if err := public.Close(); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case err := <-public.Failed():
+					t.Fatalf("requested listener close reported failure: %v", err)
+				default:
+				}
+				return
+			}
+			if mode == "stopping" {
+				// Close marks the server stopped before interrupting AcceptUnix.
+				owner.cancel()
+			}
+			if err := owner.listener.SetDeadline(time.Now().Add(-time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case cause := <-public.Failed():
+				if !errors.Is(cause, os.ErrDeadlineExceeded) {
+					t.Fatalf("accept cause = %v", cause)
+				}
+				if err := public.Close(); !errors.Is(err, cause) {
+					t.Fatalf("joined listener lost accept cause: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("listener did not report the failed accept")
+			}
+		})
+	}
 }

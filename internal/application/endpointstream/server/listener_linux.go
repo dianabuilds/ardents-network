@@ -15,20 +15,25 @@ import (
 // Server owns one private local Connection transport. Copies of this handle
 // retain the same original listener and joined Close operation.
 type Server interface {
+	// Failed reports an unexpected end of acceptance to the participant.
+	// It has one observer. Close joins the handlers and retains the cause.
+	Failed() <-chan error
 	Close() error
 }
 
 type server struct {
-	entry    *socketfile.Entry
-	listener *net.UnixListener
-	ctx      context.Context
-	cancel   context.CancelFunc
-	work     sync.WaitGroup
-	mu       sync.Mutex
-	clients  map[*net.UnixConn]struct{}
-	once     sync.Once
-	err      error
-	owner    endpointstream.Interface
+	entry     *socketfile.Entry
+	listener  *net.UnixListener
+	failed    chan error
+	acceptErr error // written by serve, read after work.Wait
+	ctx       context.Context
+	cancel    context.CancelFunc
+	work      sync.WaitGroup
+	mu        sync.Mutex
+	clients   map[*net.UnixConn]struct{}
+	once      sync.Once
+	err       error
+	owner     endpointstream.Interface
 }
 
 // Listen exposes owner on one explicit absolute Unix-socket path.
@@ -44,18 +49,24 @@ func Listen(path string, owner endpointstream.Interface) (Server, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	server := &server{entry: entry, listener: listener, ctx: ctx, cancel: cancel, owner: owner,
+	server := &server{entry: entry, listener: listener, failed: make(chan error, 1), ctx: ctx, cancel: cancel, owner: owner,
 		clients: make(map[*net.UnixConn]struct{})}
 	server.work.Add(1)
 	go server.serve()
 	return server, nil
 }
 
+func (server *server) Failed() <-chan error { return server.failed }
+
 func (server *server) serve() {
 	defer server.work.Done()
 	for {
 		connection, err := server.listener.AcceptUnix()
 		if err != nil {
+			if server.ctx.Err() == nil || !errors.Is(err, net.ErrClosed) {
+				server.acceptErr = err
+				server.failed <- err
+			}
 			return
 		}
 		acceptedAt := time.Now()
@@ -140,7 +151,7 @@ func (server *server) Close() error {
 		}
 		server.mu.Unlock()
 		server.work.Wait()
-		server.err = errors.Join(server.err, server.entry.Retire())
+		server.err = errors.Join(server.err, server.acceptErr, server.entry.Retire())
 	})
 	return server.err
 }

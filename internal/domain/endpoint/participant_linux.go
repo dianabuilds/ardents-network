@@ -237,6 +237,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 			return phase, errors.Join(ErrUnavailable, err)
 		}
 	}
+	var administrationFailure <-chan error
 	{
 		phase = "service-route"
 		readerPlan := funding.Plan{EntryRoot: filepath.Join(plan.EntryStateRoot, "entry"), InteriorRoot: filepath.Join(plan.EntryStateRoot, "reader-interior"), Domain: 1}
@@ -293,6 +294,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 			if err != nil {
 				return phase, errors.Join(ErrUnavailable, err)
 			}
+			administrationFailure = administrationServer.Failed()
 			defer func() {
 				cancel()
 				result = errors.Join(result, administrationServer.Close())
@@ -306,20 +308,36 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 		if err != nil {
 			return phase, errors.Join(ErrUnavailable, err)
 		}
-		defer func() {
-			cancel()
-			result = errors.Join(result, server.Close())
-		}()
 		if err := ctx.Err(); err != nil {
-			return phase, errors.Join(ErrUnavailable, err)
+			return phase, errors.Join(ErrUnavailable, err, server.Close())
 		}
+		startupMeasurement.End()
+		return "running", runParticipant(ctx, cancel, network.Wait, owner.Failed(), server, administrationFailure)
 	}
-	startupMeasurement.End()
-	phase = "running"
-	if err := network.Wait(ctx); err != nil {
-		return phase, errors.Join(ErrUnavailable, err)
+}
+
+// runParticipant owns the opened Reader through its physical join. The caller
+// then joins Administration, Publisher and the remaining owners in dependency order.
+func runParticipant(ctx context.Context, cancel context.CancelFunc, waitNetwork func(context.Context) error, execution <-chan error, reader endpointserver.Server, administration <-chan error) (result error) {
+	defer func() {
+		cancel()
+		result = errors.Join(result, reader.Close())
+	}()
+	network := make(chan error, 1)
+	go func() { network <- waitNetwork(ctx) }()
+	var failure error
+	select {
+	case err := <-network:
+		if err != nil {
+			return errors.Join(ErrUnavailable, err)
+		}
+		return nil
+	case failure = <-execution:
+	case failure = <-reader.Failed():
+	case failure = <-administration:
 	}
-	return phase, nil
+	cancel()
+	return errors.Join(ErrUnavailable, failure, <-network)
 }
 
 // openParticipantStock cannot reconstruct a lost role directory or journal.
