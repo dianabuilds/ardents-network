@@ -867,6 +867,49 @@ body including recovery achieved 1.29 MiB/s against 21.26 / 22.36 MiB/s
 direct TCP. The two original and two replacement JOIN admissions
 completed with zero retained Hosting reserve.
 
+### Funded CREDIT returns on the installed file path
+
+**Hypothesis.** On revision `0b2eeac6f221346fc03a2d0dcfd0214c920f67ec`, synchronous CREDIT on adjacent funded lanes might account for a large, recoverable part of complete file time. The [experimental sources and procedure](../../../experiments/r-173-node-carrier-data/file-path/README.md) compare the original 32 KiB return threshold with 64 KiB only where at least 128 KiB of receive capacity was already reserved. A file-rate gain of at least 15% after normalization was the criterion. Both variants retain per-frame write checks, receive allocations, JOIN lifetime and the existing wire format.
+
+**Source inspection.** The installed Publisher stages the Snapshot and feeds its worker, which supplies blocks to the 48 KiB continuous Service Data writer. The Connection retains unsent and exposed data in its bounded send ledger. The paired JOIN pump reads and validates a complete incoming frame before writing to the opposite side. On a Forwarding hop, `Lane.RelayFrom` reads into its bounded staging buffer and writes to the next lane. A consuming `Lane.Read` that crosses the CREDIT threshold waits for its original control write before returning the bytes. The Reader observes the final CLI output and exit. Separate 256 KiB Application admission and expandable 4 MiB replay were present in both arms.
+
+**Measurement, 2026-12-03 (Asia/Colombo).** Go 1.27.4 built the linux/amd64 artifacts. The reference Endpoint SHA-256 was `2f2f552ef8444f4ae8f08ebe542a884d53a60b23eb868ec62faf7aeca85d961e` and the larger-batch Endpoint was `cd2faa99f3d83e31ff57695efde23beb783262680b50ab8ee7aaa51576792db7`. The recovery repeat added a numeric observation at the committed replay handoff. Two dedicated Ubuntu 24.04.5 amd64 guests on one arm64 QEMU TCG host ran the same unpaced Publisher-to-Reader payload with 12 ms egress delay per guest. Receiving Nodes shared the Reader guest. Every successful arm checked 34,603,008 bytes against SHA-256 `7e60ce8ffa4d601d36a4105a2f5a472ba4efab328cee3f70eb2f8e4ca61fdce1`. The lower control established its own signed State, Admission stock, funded prefixes and mutually pinned TLS over the paid JOIN. It timed body input after the TLS handshake. The installed first-byte clock starts at the local receiver and includes setup. Each healthy arm opened two JOINs, refilled its original channels four times and returned all JOIN Hosting reserve.
+
+| 500 Mbit/s egress cap | First byte | Body | MiB/s | Direct TCP before / after, MiB/s | Last byte to CLI exit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Protected JOIN, reference | 0.058 s | 15.092 s | 2.19 | 30.59 / 29.57 | n/a |
+| Installed file, reference | 5.291 s | 30.937 s | 1.07 | 24.09 / 26.35 | 0.204 s |
+| Installed file, larger CREDIT batch | 5.272 s | 31.214 s | 1.06 | 28.14 / 29.49 | 0.142 s |
+| Installed reference with Rendezvous loss | 5.312 s | 33.346 s | 0.99 | 16.91 / 29.63 | 0.125 s |
+
+The healthy installed brackets drifted by 9.4% and 4.8%, but their means differed by 14.3%. The protected bracket drifted by 3.5%. Its mean exceeded the installed reference mean by 19.3%. These cross-arm comparisons are unstable. The interrupted bracket drifted by 75.3%. Nevertheless the installed Reader finished on its original invocation after a 3.142 s gap at byte 16,662,528. The original Rendezvous joined with zero reserve before restart. The complete journey recorded four distinct JOIN admissions, four refills and zero final reserve. Publisher and Reader Endpoint peak RSS grew by 16,532 and 15,448 KiB. The Publisher retained at most 638,976 bytes including unsent data. Its separate unsent peak was 245,760 bytes. These are ledger high-water marks.
+
+The repeat reversed the candidate/reference order, reduced the inter-guest cap to 96 Mbit/s and counted synchronous funded CREDIT returns during the installed read. Direct throughput held at about 10.60 MiB/s.
+
+| Healthy installed file at 96 Mbit/s | Reference | Larger CREDIT batch |
+| --- | ---: | ---: |
+| Direct before / after, MiB/s | 10.60 / 10.59 | 10.60 / 10.60 |
+| Publication through accepting Link | 7.894 s | 8.060 s |
+| Reader first byte / body / last byte to CLI exit | 5.251 / 31.634 / 0.136 s | 5.300 / 29.226 / 0.157 s |
+| Useful body rate / share of paired direct | 1.04 MiB/s / 9.84% | 1.13 MiB/s / 10.64% |
+| Reader operation / subsequent withdrawal | 37.204 / 0.543 s | 34.867 / 0.553 s |
+| Funded CREDIT returns on controller | 1,767 | 1,072 |
+| Bytes credited / cumulative return-call duration | 70,319,444 / 6.425 s | 70,254,592 / 3.161 s |
+| Publisher Connection write / Reader Connection read, cumulative | 26.893 / 30.048 s | 24.916 / 27.649 s |
+| Publisher / Reader Endpoint peak RSS growth, KiB | 19,048 / 16,004 | 19,056 / 19,088 |
+
+The controller's 39.3% decrease in funded CREDIT calls coincided with an 8.2% increase in body rate and a 6.3% decrease in elapsed Reader operation time. Both direct brackets and their means agreed within 0.1%. Publisher send-ledger and unsent peaks were 638,976 and 245,760 bytes in both arms. Reader unread bytes peaked at 81,920. All three gauges returned to zero. The stage clocks cover concurrent owners and different intervals. Summing them does not partition wall time. One stable matched pair bounds the result to these artifacts and this workload. The larger batch missed the preset 15% threshold.
+
+The reference paid JOIN at 96 Mbit/s delivered 2.145 MiB/s in 15.382 s against 10.60 / 10.60 MiB/s direct, with 0.01% drift. First body byte arrived 0.114 s after the receiver started reading the established TLS stream. Both directions saw TLS EOF and the holder paths joined. Controller output-admission waits totaled 3.375 s across 46,995 calls. The remote holder measured 0.328 s across 10,958. These stage measurements cover scheduling admission and exclude waiting for peer credit before entering the scheduler.
+
+At 96 Mbit/s the interrupted reference passed. Direct controls were 10.61 / 10.60 MiB/s. The first byte arrived in 5.220 s, body delivery including replacement took 33.338 s (0.99 MiB/s), and CLI exit followed the last byte by 0.125 s. The longest gap was 3.124 s at byte 16,662,528. On the committed replacement the Publisher retained 288 KiB beyond the peer's receive position, including 48 KiB already completed by the old writer and 96 KiB exposed to that writer in total. The Reader's reverse range was empty. Four fresh JOIN admissions and four refills completed with zero final reserve.
+
+The larger batch failed the equivalent installed recovery run. The original Rendezvous returned its reserve and restarted. At replacement, the Publisher retained 240 KiB beyond the peer position, with zero previously completed bytes and 48 KiB previously exposed. The Reader's reverse range was empty. Its stream command returned in 37.921 s. Publisher withdrawal then failed with `local Service Administration request failed`. The controller received fixture EOF and stopped before checking the final digest, taking the second direct control or asserting final JOIN accounting. The installed run failed. The evidence does not isolate the cause of the withdrawal failure.
+
+**Inference.** With matching direct controls, the reference installed body took 16.252 s longer than the protected body. The protected control itself took about 12.27 s longer than direct TCP. This reproduces the direction of the earlier 4.87 versus 1.25 MiB/s result on a different Route artifact. The earlier dedicated-Carrier installed comparison moved from 0.958 to 0.921 MiB/s. Together these results favor measuring the complete installed operation before selecting either change. The control removes the Service record/ACK/replay loops, workers and local CLI delivery together. It cannot assign the difference to one of them. Reducing synchronous CREDIT traffic relieved a measured cost while leaving most of the full-path gap. Keep the maintained threshold. This comparison supplies no basis for a new ALPN or wire grammar or for removing any currentness check.
+
+**Verification scope.** Both the reference and the isolated candidate verification snapshot `3658ecf5cfd383787125f53f9040d50d9dccda46` on Linux `lab-1` passed `TestRoutePairedJoinEncryptedTraffic` and `TestRouteSharedPeersSurviveOtherPrefixClose` under the race detector for both TCP/TLS and QUIC. The first offline reference runner lacked three pinned modules in the read-only cache and failed before tests. The subsequent online run used a writable module cache. The first protected-only probe also stopped before transfer when it tried to reopen the Issuer already owned by the receiving fixture. The completed probe submitted the real batch through the existing Issuer. Both funded variants passed focused queue, replay, memory-retirement and sibling checks. The 33 MiB installed measurements cover TCP/TLS only. The 60-second direction-specific p05, impaired-network profiles, multi-client resource gates and installed QUIC performance remain unmeasured here.
+
 ## Disposition
 
 The protected-only and installed comparisons locate costs in both the

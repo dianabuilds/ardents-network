@@ -1,0 +1,88 @@
+--- a/internal/domain/route/channel/lane.go
++++ b/internal/domain/route/channel/lane.go
+@@ -220,8 +220,12 @@
+-					l.queuedCredit += credited
+-				}
+-			}
+-			l.s.mu.Unlock()
+-			if !closed && credited != 0 {
+-				body := binary.BigEndian.AppendUint32(nil, credited)
+-				before := l.retirementWitness()
+-				if err := l.s.write(l, ardp.Frame{Kind: ardp.KindCredit, Lane: l.id, Body: body}, false); err != nil {
++					l.queuedCredit += credited
++				}
++			}
++			funded := l.receiveWindow >= 2*Window
++			l.s.mu.Unlock()
++			if !closed && credited != 0 {
++				if funded {
++					defer fileCreditReturned(time.Now(), credited)
++				}
++				body := binary.BigEndian.AppendUint32(nil, credited)
++				before := l.retirementWitness()
++				if err := l.s.write(l, ardp.Frame{Kind: ardp.KindCredit, Lane: l.id, Body: body}, false); err != nil {
+--- /dev/null
++++ b/internal/domain/route/channel/file_credit_capture.go
+@@ -0,0 +1,17 @@
++package channel
++
++import (
++	"sync/atomic"
++	"time"
++)
++
++var fileCredits, fileCreditBytes, fileCreditNanos atomic.Uint64
++
++func fileCreditReturned(start time.Time, n uint32) {
++	fileCredits.Add(1)
++	fileCreditBytes.Add(uint64(n))
++	fileCreditNanos.Add(uint64(time.Since(start)))
++}
++func FileCreditSample() (uint64, uint64, time.Duration) {
++	return fileCredits.Load(), fileCreditBytes.Load(), time.Duration(fileCreditNanos.Load())
++}
+--- a/internal/domain/endpoint/endpoint_journey_native_linux_test.go
++++ b/internal/domain/endpoint/endpoint_journey_native_linux_test.go
+@@ -8,6 +8,7 @@
+-	"crypto/rand"
+-	"encoding/hex"
+-	"fmt"
+-	"io"
+-	"net"
+-	"os"
++	"crypto/rand"
++	"encoding/hex"
++	"fmt"
++	"github.com/dianabuilds/ardents-network/internal/domain/route/channel"
++	"io"
++	"net"
++	"os"
+@@ -817,6 +818,7 @@
+-		if published.Link == "" || published.Original != identities[0] {
+-			t.Fatal("installed stream publisher supplied no Link for its original invocation")
+-		}
+-		started := time.Now()
+-		read := exchange(1, endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &streams[1]})
+-		if read.Failure != "" && read.Proof != nil {
++		if published.Link == "" || published.Original != identities[0] {
++			t.Fatal("installed stream publisher supplied no Link for its original invocation")
++		}
++		priorCalls, priorBytes, priorWait := channel.FileCreditSample()
++		started := time.Now()
++		read := exchange(1, endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &streams[1]})
++		if read.Failure != "" && read.Proof != nil {
+@@ -824,6 +826,8 @@
+-			t.Logf("installed Reader failed after receiving %d bytes: %s", read.Proof.Bytes, read.Failure)
+-		}
+-		transferDuration := time.Since(started)
+-		results := []endpointfixture.PairMessage{read}
+-		if filePublication {
+-			withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"})
++			t.Logf("installed Reader failed after receiving %d bytes: %s", read.Proof.Bytes, read.Failure)
++		}
++		transferDuration := time.Since(started)
++		calls, octets, delay := channel.FileCreditSample()
++		t.Logf("funded CREDIT returns=%d bytes=%d cumulative=%s", calls-priorCalls, octets-priorBytes, delay-priorWait)
++		results := []endpointfixture.PairMessage{read}
++		if filePublication {
++			withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"})

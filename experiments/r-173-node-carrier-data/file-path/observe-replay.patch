@@ -1,0 +1,34 @@
+--- a/internal/domain/connection/transfer/send_ledger.go
++++ b/internal/domain/connection/transfer/send_ledger.go
+@@ -2,6 +2,8 @@
+-
+-import (
+-	"errors"
+-
+-	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
+-	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
++
++import (
++	"errors"
++	"fmt"
++	"os"
++
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
+@@ -217,6 +219,10 @@
+-}
+-
+-func (ledger *sendLedger) finishReplacement(next *sendLedger) {
+-	next.retainedMetric, next.queueMetric = ledger.retainedMetric, ledger.queueMetric
+-	next.retainedMetric.Decrease(next.base - ledger.base)
+-	next.queueMetric.Decrease(next.firstSent - ledger.firstSent)
++}
++
++func (ledger *sendLedger) finishReplacement(next *sendLedger) {
++	// Record only lengths at the committed handoff, before retiring the old cursor.
++	fmt.Fprintf(os.Stderr, "file-recovery pending=%d previously_completed=%d previously_exposed=%d\n",
++		next.end-next.base, max(ledger.firstSent, next.base)-next.base, ledger.exposedEnd-next.base)
++
++	next.retainedMetric, next.queueMetric = ledger.retainedMetric, ledger.queueMetric
++	next.retainedMetric.Decrease(next.base - ledger.base)
++	next.queueMetric.Decrease(next.firstSent - ledger.firstSent)

@@ -1,0 +1,131 @@
+--- a/internal/domain/endpoint/installed_service_linux_test.go
++++ b/internal/domain/endpoint/installed_service_linux_test.go
+@@ -3,7 +3,11 @@
+-package endpoint_test
+-
+-import (
+-	endpointfixture "github.com/dianabuilds/ardents-network/tests/e2e/endpoint"
+-
+-	"path/filepath"
+-	"testing"
++package endpoint_test
++
++import (
++	"context"
++	"fmt"
++	"github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
++	endpointfixture "github.com/dianabuilds/ardents-network/tests/e2e/endpoint"
++	"sync"
++
++	"path/filepath"
++	"testing"
+@@ -28,7 +32,53 @@
+-	if len(evidence) == 1 {
+-		observed = evidence[0]
+-	}
+-	installedPublisherReceiversObserved(t, f, reservations, certificates, store, observed, nil, nil)
+-	return f, store
+-}
+-
++	if len(evidence) == 1 {
++		observed = evidence[0]
++	}
++	var lost error
++	var mu sync.Mutex
++	done := make(chan error, 1)
++	stop, cancel := context.WithCancel(t.Context())
++	installedPublisherReceiversObserved(t, f, reservations, certificates, store, observed,
++		func(e error) bool { mu.Lock(); defer mu.Unlock(); return lost != nil && e == lost },
++		func(id [32]byte, conf receiver.ReceiverConfig, orig *receiver.Receiver) {
++			if id != installedRecoveryRendezvous {
++				return
++			}
++			go func() {
++				tick := time.NewTicker(25 * time.Millisecond)
++				defer tick.Stop()
++				for observed.recovery.joinRefilled.Load() < 2 {
++					select {
++					case <-stop.Done():
++						done <- stop.Err()
++						return
++					case <-tick.C:
++					}
++				}
++				closing := orig.Close()
++				<-orig.Done()
++				mu.Lock()
++				lost = closing
++				mu.Unlock()
++				obs, e := observed.recovery.joinBudget.Observe(stop)
++				if e != nil || obs.ReservedBytes != 0 {
++					done <- fmt.Errorf("original reserve %d: %v", obs.ReservedBytes, e)
++					return
++				}
++				next, e := receiver.Listen(stop, conf)
++				if e != nil {
++					done <- e
++					return
++				}
++				t.Logf("joined original Rendezvous after two paid refills, reserve=%d, retained close=%v; restarted same duty", obs.ReservedBytes, closing)
++				<-stop.Done()
++				done <- next.Close()
++			}()
++		})
++	t.Cleanup(func() {
++		cancel()
++		if e := <-done; e != nil {
++			t.Error("Rendezvous loss experiment", e)
++		}
++	})
++	return f, store
++}
++
+--- a/internal/domain/endpoint/endpoint_journey_native_linux_test.go
++++ b/internal/domain/endpoint/endpoint_journey_native_linux_test.go
+@@ -970,8 +970,8 @@
+-func requireTransferAccounting(t *testing.T, proof *installedRecoverySpends, payload int64) {
+-	t.Helper()
+-	actual := proof.joinAccepted.Load()
+-	if actual != 2 {
+-		t.Fatalf("healthy transfer opened %d JOIN roles, want exactly two", actual)
+-	}
+-	if err := proof.presentations.Check(int(actual)); err != nil {
+-		t.Fatal(err)
++func requireTransferAccounting(t *testing.T, proof *installedRecoverySpends, payload int64) {
++	t.Helper()
++	actual := proof.joinAccepted.Load()
++	if actual != 4 {
++		t.Fatalf("interrupted transfer opened %d JOIN roles, want exactly four", actual)
++	}
++	if err := proof.presentations.Check(int(actual)); err != nil {
++		t.Fatal(err)
+@@ -982,7 +982,7 @@
+-		refilledSides++
+-		return true
+-	})
+-	if payload > int64(admission.ForwardClass.ByteLimit()) && refilledSides != 2 {
+-		t.Fatalf("transfer beyond the original JOIN allowance refilled %d of the two original sides", refilledSides)
+-	}
+-	proof.requireJoinBudgetReleased(t, t.Context())
++		refilledSides++
++		return true
++	})
++	if payload > int64(admission.ForwardClass.ByteLimit()) && refilledSides < 2 {
++		t.Fatalf("transfer beyond the original JOIN allowance refilled %d of the two original sides", refilledSides)
++	}
++	proof.requireJoinBudgetReleased(t, t.Context())
+@@ -990,7 +990,7 @@
+-	if err != nil || observation.UsedBytes == 0 {
+-		t.Fatalf("JOIN Hosting usage was not retained: %+v, %v", observation, err)
+-	}
+-	t.Logf("original JOIN admissions=%d, accepted JOIN refills=%d, JOIN Hosting used bytes=%d, retained reserve bytes=%d",
+-		actual, refilled, observation.UsedBytes, observation.ReservedBytes)
+-}
+-
++	if err != nil || observation.UsedBytes == 0 {
++		t.Fatalf("JOIN Hosting usage was not retained: %+v, %v", observation, err)
++	}
++	t.Logf("total fresh JOIN admissions=%d, accepted JOIN refills=%d, JOIN Hosting used bytes=%d, retained reserve bytes=%d",
++		actual, refilled, observation.UsedBytes, observation.ReservedBytes)
++}
++

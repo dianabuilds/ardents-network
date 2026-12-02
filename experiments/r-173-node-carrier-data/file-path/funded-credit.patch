@@ -1,0 +1,21 @@
+--- a/internal/domain/route/channel/lane.go
++++ b/internal/domain/route/channel/lane.go
+@@ -214,7 +214,11 @@
+-			if !closed {
+-				l.pendingCredit += credited
+-				credited = 0
+-				if l.pendingCredit >= Window/2 {
+-					credited = min(l.pendingCredit, Window)
+-					l.pendingCredit -= credited
+-					l.queuedCredit += credited
++			if !closed {
++				l.pendingCredit += credited
++				credited = 0
++				threshold := Window / 2
++				if l.receiveWindow >= 2*Window {
++					threshold = Window
++				}
++				if l.pendingCredit >= threshold {
++					credited = min(l.pendingCredit, Window)
++					l.pendingCredit -= credited
++					l.queuedCredit += credited

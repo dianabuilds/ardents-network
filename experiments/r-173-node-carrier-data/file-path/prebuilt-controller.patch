@@ -1,0 +1,33 @@
+--- a/internal/domain/endpoint/endpoint_journey_native_linux_test.go
++++ b/internal/domain/endpoint/endpoint_journey_native_linux_test.go
+@@ -1102,23 +1102,7 @@
+-// forward-compatibility assumption across hosts.
+-func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, string) {
+-	t.Helper()
+-	dir := t.TempDir()
+-	build := func(name, pkg string, args ...string) string {
+-		path := filepath.Join(dir, name)
+-		full := append([]string{}, args...)
+-		full = append(full, "-o", path, pkg)
+-		cmd := exec.CommandContext(t.Context(), "go", full...)
+-		cmd.Dir = repoRoot
+-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+-		if out, err := cmd.CombinedOutput(); err != nil {
+-			t.Fatalf("cross-host build %s: %v: %s", name, err, out)
+-		}
+-		return path
+-	}
+-	participant := build("journey.test", "./tests/e2e/endpointinstalled", "test", "-c", "-tags=endpoint_pair_native,document_worker_installed", "-trimpath", "-buildvcs=false", "-ldflags=-w")
+-	next := build("ardents-next", "./cmd/ardents-next", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w")
+-	workerPath := build("ardents-document-worker", "./internal/application/document/worker", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w")
+-	return participant, next, workerPath
+-}
+-
+-// crossHostCleanupScript mirrors the single-real-host publication cleanup: the
++// forward-compatibility assumption across hosts.
++func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, string) {
++	t.Helper()
++	return "/root/diag/journey.test", "/root/diag/ardents-next", "/root/diag/ardents-document-worker"
++}
++
++// crossHostCleanupScript mirrors the single-real-host publication cleanup: the

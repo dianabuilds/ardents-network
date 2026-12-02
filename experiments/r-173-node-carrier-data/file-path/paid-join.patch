@@ -1,0 +1,344 @@
+--- a/internal/domain/endpoint/installed_service_linux_test.go
++++ b/internal/domain/endpoint/installed_service_linux_test.go
+@@ -3,6 +3,8 @@
+-package endpoint_test
+-
+-import (
+-	endpointfixture "github.com/dianabuilds/ardents-network/tests/e2e/endpoint"
+-
+-	"path/filepath"
++package endpoint_test
++
++import (
++	"context"
++	"github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
++	endpointfixture "github.com/dianabuilds/ardents-network/tests/e2e/endpoint"
++
++	"path/filepath"
+@@ -12,6 +14,8 @@
+-	descriptorstore "github.com/dianabuilds/ardents-network/internal/domain/reachability/store"
+-	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
+-)
+-
+-func installedServiceNetwork(t *testing.T, carrier string, evidence ...*installedReceiverEvidence) (*networkAdmissionFixture, *descriptorstore.Store) {
+-	f, reservations, certificates := publicationRouteNetwork(t, transport.CarrierProfile(carrier), true)
++	descriptorstore "github.com/dianabuilds/ardents-network/internal/domain/reachability/store"
++	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
++)
++
++var measuredIssue func(context.Context, []byte, bool) ([]byte, error)
++
++func installedServiceNetwork(t *testing.T, carrier string, evidence ...*installedReceiverEvidence) (*networkAdmissionFixture, *descriptorstore.Store) {
++	f, reservations, certificates := publicationRouteNetwork(t, transport.CarrierProfile(carrier), true)
+@@ -28,7 +32,11 @@
+-	if len(evidence) == 1 {
+-		observed = evidence[0]
+-	}
+-	installedPublisherReceiversObserved(t, f, reservations, certificates, store, observed, nil, nil)
+-	return f, store
+-}
+-
++	if len(evidence) == 1 {
++		observed = evidence[0]
++	}
++	installedPublisherReceiversObserved(t, f, reservations, certificates, store, observed, nil, func(id [32]byte, c receiver.ReceiverConfig, _ *receiver.Receiver) {
++		if id == f.profile.IssuerNodeID {
++			measuredIssue = c.Issue
++		}
++	})
++	return f, store
++}
++
+--- /dev/null
++++ b/internal/domain/endpoint/measured_join_linux_test.go
+@@ -0,0 +1,290 @@
++//go:build linux && endpoint_pair_native && document_worker_installed
++
++package endpoint_test
++
++import (
++	"bytes"
++	"context"
++	"crypto/ed25519"
++	"crypto/rand"
++	"crypto/tls"
++	"encoding/gob"
++	"errors"
++	"io"
++	"net"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
++	"github.com/dianabuilds/ardents-network/internal/domain/admission"
++	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
++	"github.com/dianabuilds/ardents-network/internal/domain/admission/token"
++	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
++	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/session"
++	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
++	endpointfixture "github.com/dianabuilds/ardents-network/tests/e2e/endpoint"
++	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
++	epochfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
++	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
++)
++
++func probeCheck(t *testing.T, err error) {
++	t.Helper()
++	if err != nil {
++		t.Fatal(err)
++	}
++}
++
++// TestMeasuredPaidJoin starts a Reader-side controller and an independent remote
++// Publisher holder on the isolated fixture network. Both verify signed State.
++func TestMeasuredPaidJoin(t *testing.T) {
++	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
++	defer cancel()
++	capture, err := measurement.Start()
++	probeCheck(t, err)
++	defer func() {
++		capture.Stop()
++		for _, m := range capture.History()[0].Values {
++			t.Logf("instrument %s count=%d sec=%.4f peak=%d final=%d", m.Name, m.Count, m.Seconds, m.Peak, m.Current)
++		}
++	}()
++	peer := os.Getenv("ARDENTS_PROBE_CONTROL")
++	remote := peer != ""
++	var f *networkAdmissionFixture
++	var public endpointfixture.SignedNetwork
++	var conn net.Conn
++	var cmd *exec.Cmd
++	streams := continuationFile()
++	evidence := transferJourneyEvidence(&streams)
++	if !remote {
++		bind := os.Getenv("ARDENTS_XH_BIND_HOST")
++		previous := routeFixtureBindHost
++		defer func() { routeFixtureBindHost = previous }()
++		routeFixtureBindHost = bind
++		f, _ = installedServiceNetwork(t, string(transport.ClosedCarrierTCP), evidence)
++		public = endpointfixture.BuildSignedNetwork(t, f.spec)
++		ln, e := net.Listen("tcp", bind+":0")
++		probeCheck(t, e)
++		defer ln.Close()
++		exe, e := os.Executable()
++		probeCheck(t, e)
++		target := os.Getenv("ARDENTS_XH_PUBLISHER_SSH")
++		guestDir := strings.TrimSpace(string(crossHostRun(t, ctx, target, "mktemp -d /root/ardents-join.XXXXXXXX\n")))
++		if len(guestDir) != len("/root/ardents-join.XXXXXXXX") || !strings.HasPrefix(guestDir, "/root/ardents-join.") || strings.Trim(guestDir[len("/root/ardents-join."):], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != "" {
++			t.Fatal("unexpected remote fixture directory")
++		}
++		guestPath := guestDir + "/holder.test"
++		t.Cleanup(func() {
++			cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
++			defer stop()
++			crossHostRun(t, cleanup, target, "rm -f "+guestPath+" && rmdir "+guestDir+"\n")
++		})
++		crossHostCopy(t, target, exe, guestPath)
++		cmd = exec.CommandContext(ctx, "ssh", append(crossHostSSHArgs(), target, "env", "ARDENTS_PROBE_CONTROL="+ln.Addr().String(), guestPath, "-test.run=^TestMeasuredPaidJoin$", "-test.v", "-test.timeout=5m")...)
++		cmd.Stdout = os.Stdout
++		cmd.Stderr = os.Stderr
++		probeCheck(t, cmd.Start())
++		defer func() {
++			if cmd.ProcessState == nil {
++				cancel()
++				_ = cmd.Wait()
++			}
++		}()
++		probeCheck(t, ln.(*net.TCPListener).SetDeadline(time.Now().Add(30*time.Second)))
++		conn, err = ln.Accept()
++	} else {
++		conn, err = net.DialTimeout("tcp", peer, 10*time.Second)
++	}
++	probeCheck(t, err)
++	defer conn.Close()
++	end, _ := ctx.Deadline()
++	probeCheck(t, conn.SetDeadline(end))
++	enc, dec := gob.NewEncoder(conn), gob.NewDecoder(conn)
++	send := func(v any) { t.Helper(); probeCheck(t, enc.Encode(v)) }
++	recv := func(v any) { t.Helper(); probeCheck(t, dec.Decode(v)) }
++	if remote {
++		recv(&public)
++	} else {
++		send(public)
++	}
++	var bundle epochfixture.Closed
++	bundle.Epoch.Raw, bundle.Epoch.Inputs, bundle.Epoch.Materials, bundle.Profile = public.Epoch, public.Inputs, public.Materials, public.Profile
++	clock, stop := networkinputs.StartObservedClock(t)
++	defer stop()
++	declaration := networkinputs.SeedNetworkState(t, public.NetworkID, public.Authority, bundle, clock)
++	auth, err := funding.OpenAdmissionAuthority("", &declaration)
++	probeCheck(t, err)
++	defer func() { probeCheck(t, auth.Close()) }()
++	facts, now, err := auth.ObserveFacts()
++	probeCheck(t, err)
++	role, domain := admission.AllocationUser, uint8(1)
++	if remote {
++		role, domain = admission.AllocationPublisher, 3
++	}
++	holder, err := stock.Open(t.TempDir(), role, auth.ObserveFacts)
++	probeCheck(t, err)
++	defer func() { probeCheck(t, holder.Close()) }()
++	req, digest, err := holder.Request([3]uint32{0, 30, 0})
++	probeCheck(t, err)
++	var signed []byte
++	if remote {
++		send(req)
++		recv(&signed)
++	} else {
++		var ask []byte
++		recv(&ask)
++		send(processfixture.FixturePermission(t, ask, facts, f.spec.Authority, now))
++		signed = processfixture.FixturePermission(t, req, facts, f.spec.Authority, now)
++	}
++	probeCheck(t, holder.Import(digest, signed))
++	var challenges []token.ClosedTokenContext
++	for _, id := range []byte{12, 13, 14, 15, 31, 32, 33, 34, 41, 41} {
++		for range 3 {
++			challenges = append(challenges, token.ClosedTokenContext{NetworkID: facts.NetworkID, ProfileDigest: facts.Digest, IssuerNodeID: facts.IssuerNodeID, ReceiverNodeID: [32]byte{id}, ReceiverDutyGeneration: 9, Class: 2, WindowStart: now.UTC().Truncate(time.Hour)})
++		}
++	}
++	att, err := holder.Begin(stock.IssuanceIntent{Challenges: challenges, Bootstrap: true, Deadline: facts.NotAfter, Selection: stock.ExchangeBinding{ID: [32]byte{91, domain}, ProfileDigest: facts.Digest}})
++	probeCheck(t, err)
++	batch, _, err := att.Request()
++	probeCheck(t, err)
++	if remote {
++		send(batch)
++		recv(&signed)
++	} else {
++		issue := func(b []byte) []byte {
++			response, e := measuredIssue(ctx, b, true)
++			probeCheck(t, e)
++			return response
++		}
++		var ask []byte
++		recv(&ask)
++		send(issue(ask))
++		signed = issue(batch)
++	}
++	probeCheck(t, att.Complete(signed, nil))
++	pub, key, err := ed25519.GenerateKey(rand.Reader)
++	probeCheck(t, err)
++	defer clear(key)
++	var pin []byte
++	if remote {
++		send([]byte(pub))
++		recv(&pin)
++	} else {
++		recv(&pin)
++		send([]byte(pub))
++	}
++	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{processfixture.RoleCertificate(t, key)}, VerifyConnection: func(s tls.ConnectionState) error {
++		if len(s.PeerCertificates) == 1 {
++			if k, ok := s.PeerCertificates[0].PublicKey.(ed25519.PublicKey); ok && bytes.Equal(k, pin) {
++				return nil
++			}
++		}
++		return errors.New("wrong measured TLS peer")
++	}}
++	root := t.TempDir()
++	plan := funding.Plan{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), SourceInteriorRoot: filepath.Join(root, "source"), Domain: domain, Deadline: time.Now().Add(2 * time.Minute).UTC().Truncate(time.Second)}
++	for _, path := range []string{plan.EntryRoot, plan.InteriorRoot, plan.SourceInteriorRoot} {
++		probeCheck(t, os.Mkdir(path, 0700))
++	}
++	joined, err := session.OpenJoinContext(ctx, plan, funding.Observe(auth.Current, auth.Witness, auth.Presentation), holder)
++	probeCheck(t, err)
++	defer joined.Close()
++	path, err := joined.Open(ctx)
++	probeCheck(t, err)
++	defer path.Close()
++	var direction int
++	if !remote {
++		direction = 1
++	}
++	want := endpointfixture.NewJourneyStreamOutput()
++	_, err = io.Copy(want, streams[0].Reader())
++	probeCheck(t, err)
++	measure := func(c net.Conn, label string) float64 {
++		out, e := endpointfixture.ExchangeJourneyBaseline(ctx, c, streams[direction], streams[1-direction])
++		probeCheck(t, e)
++		if !remote {
++			if out.Proof() != want.Proof() {
++				t.Fatal("payload SHA-256 mismatch")
++			}
++			logJourneyTiming(t, label, &out.Timing)
++			t.Logf("%s sha256=%x bytes=%d", label, out.Proof().SHA256, out.Proof().Bytes)
++		}
++		return out.Timing.MiBPerSecond()
++	}
++	direct := func(label string) float64 {
++		var c net.Conn
++		if !remote {
++			ln, e := net.Listen("tcp", os.Getenv("ARDENTS_XH_BIND_HOST")+":0")
++			probeCheck(t, e)
++			defer ln.Close()
++			probeCheck(t, ln.(*net.TCPListener).SetDeadline(end))
++			send(ln.Addr().String())
++			c, e = ln.Accept()
++			probeCheck(t, e)
++		} else {
++			var a string
++			recv(&a)
++			c, err = net.DialTimeout("tcp", a, 5*time.Second)
++			probeCheck(t, err)
++		}
++		defer c.Close()
++		return measure(c, label)
++	}
++	before := direct("direct before")
++	var intent session.JoinIntent
++	if !remote {
++		recipient, e := path.Recipient(0)
++		probeCheck(t, e)
++		intent.Node, intent.Generation = recipient.Node, recipient.Generation
++		intent.Deadline = time.Now().Add(75 * time.Second).UTC().Truncate(time.Second)
++		intent.SetupDeadline = time.Now().Add(8 * time.Second).UTC().Truncate(time.Second)
++		_, e = rand.Read(intent.Secret[:])
++		probeCheck(t, e)
++		_, e = rand.Read(intent.Context[:])
++		probeCheck(t, e)
++		send(intent)
++	} else {
++		recv(&intent)
++	}
++	stream, err := path.Join(ctx, intent)
++	probeCheck(t, err)
++	defer stream.Close()
++	var tlsPeer *tls.Conn
++	if remote {
++		cfg.ClientAuth = tls.RequireAnyClientCert
++		tlsPeer = tls.Server(stream, cfg)
++	} else {
++		cfg.InsecureSkipVerify = true
++		tlsPeer = tls.Client(stream, cfg)
++	}
++	probeCheck(t, tlsPeer.HandshakeContext(ctx))
++	rate := measure(tlsPeer, "protected JOIN")
++	probeCheck(t, tlsPeer.CloseWrite())
++	var one [1]byte
++	if n, e := tlsPeer.Read(one[:]); n != 0 || e != io.EOF {
++		t.Fatalf("peer TLS EOF: %d %v", n, e)
++	}
++	// Both peers consumed the TLS close before either tears down the paid path.
++	if remote {
++		send(true)
++		var ok bool
++		recv(&ok)
++	} else {
++		var ok bool
++		recv(&ok)
++		send(true)
++	}
++	probeCheck(t, stream.Close())
++	probeCheck(t, path.Close())
++	probeCheck(t, joined.Close())
++	after := direct("direct after")
++	if !remote {
++		probeCheck(t, cmd.Wait())
++		requireTransferAccounting(t, evidence.recovery, streams[0].Bytes)
++		t.Logf("protected %.4f normalized %.4f%% drift %.2f%%", rate, 200*rate/(before+after), 100*(max(before, after)/min(before, after)-1))
++	}
++}
