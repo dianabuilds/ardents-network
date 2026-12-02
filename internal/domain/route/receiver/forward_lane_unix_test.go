@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -17,11 +18,112 @@ import (
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
 
+// Pause the next selected writer while it installs its deadline, before Write.
+type relayDeadlineGate struct {
+	net.Conn
+	next chan chan struct{}
+}
+
+func (c *relayDeadlineGate) SetWriteDeadline(end time.Time) error {
+	select {
+	case resume := <-c.next:
+		<-resume
+	default:
+	}
+	return c.Conn.SetWriteDeadline(end)
+}
+
+type relayFixture struct {
+	upstream, downstream net.Conn
+	result               chan error
+	gate                 *relayDeadlineGate
+	end                  time.Time
+}
+
+func newRelayFixture(t *testing.T, run func(context.Context, *framing.Lane, *framing.Lane) error) *relayFixture {
+	t.Helper()
+	end := time.Now().Add(time.Minute)
+	sourceConn, upstream := net.Pipe()
+	targetConn, downstream := net.Pipe()
+	gate := &relayDeadlineGate{targetConn, make(chan chan struct{}, 1)}
+	targetParent := framing.PrepareNodeCarrier(t.Context(), gate, end, nil, false, framing.NewBudget(1<<20), framing.Handlers{})
+	targetParent.Start()
+	result := make(chan error, 2)
+	open := func(ctx context.Context, source *framing.Lane, body []byte) error {
+		target, err := targetParent.Open(ctx, ctx, append(body, byte(ardp.OrdinaryChild)))
+		if err == nil {
+			defer target.FinishDiscardInput()
+			err = run(ctx, source, target)
+		}
+		result <- err
+		return err
+	}
+	sourceParent := framing.Prepare(t.Context(), sourceConn, end, 1<<20, nil, false, framing.NewBudget(1<<20), framing.Handlers{Open: open})
+	sourceParent.Start()
+	t.Cleanup(func() {
+		_ = upstream.Close()
+		_ = downstream.Close()
+		_ = sourceParent.Close()
+		_ = targetParent.Close()
+	})
+	return &relayFixture{upstream, downstream, result, gate, end}
+}
+
+func (r *relayFixture) open(t *testing.T, id uint32) {
+	t.Helper()
+	body := ardp.EncodeOpen(ardp.Open{RecipientNodeID: [32]byte{1}, RecipientDutyGeneration: 1, Purpose: uint8(ardp.PurposeDataJoin), Deadline: r.end}, false)
+	sendRelayFrame(t, r.upstream, id, ardp.KindOpen, body)
+	wantRelayFrame(t, r.downstream, id, ardp.KindOpen, append(body, byte(ardp.OrdinaryChild)))
+	synctest.Wait()
+}
+
+func ordinaryRelay(ctx context.Context, source, target *framing.Lane) error {
+	return relayLanes(ctx, source, target, nil)
+}
+
+func (r *relayFixture) finishSibling(t *testing.T) {
+	t.Helper()
+	sendRelayFrame(t, r.upstream, 3, ardp.KindEOF, nil)
+	wantRelayFrame(t, r.downstream, 3, ardp.KindEOF, nil)
+	sendRelayFrame(t, r.downstream, 3, ardp.KindBytes, []byte("reply"))
+	wantRelayFrame(t, r.upstream, 3, ardp.KindBytes, []byte("reply"))
+	sendRelayFrame(t, r.downstream, 3, ardp.KindEOF, nil)
+	wantRelayFrame(t, r.upstream, 3, ardp.KindEOF, nil)
+	wantRelayFrame(t, r.downstream, 3, ardp.KindClose, []byte{0})
+	wantRelayFrame(t, r.upstream, 3, ardp.KindClose, []byte{0})
+	if err := <-r.result; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRelayLanesCleanCloseBeforePhysicalEOF(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRelayFixture(t, ordinaryRelay)
+		r.open(t, 1)
+		r.open(t, 3)
+		resume := make(chan struct{})
+		r.gate.next <- resume
+		sendRelayFrame(t, r.upstream, 1, ardp.KindEOF, nil)
+		synctest.Wait()
+		if len(r.gate.next) != 0 {
+			t.Fatal("forward EOF never reached deadline installation")
+		}
+		sendRelayFrame(t, r.downstream, 1, ardp.KindClose, []byte{0})
+		wantRelayFrame(t, r.upstream, 1, ardp.KindEOF, nil)
+		close(resume)
+		err := <-r.result
+		f, readErr := ardp.ReadFrame(r.upstream)
+		if err != nil || readErr != nil || f.Kind != ardp.KindClose || f.Lane != 1 || !bytes.Equal(f.Body, []byte{0}) {
+			t.Fatalf("clean peer CLOSE produced relay result %v and terminal %+v (%v)", err, f, readErr)
+		}
+		r.finishSibling(t)
+	})
+}
+
 func TestRelayLanesPropagatesPeerRefusal(t *testing.T) {
 	for _, tc := range []struct {
-		name            string
-		upstreamRefuses bool
-		afterEOF        bool
+		name                      string
+		upstreamRefuses, afterEOF bool
 	}{
 		{name: "downstream"},
 		{name: "downstream after forward EOF", afterEOF: true},
@@ -29,67 +131,97 @@ func TestRelayLanesPropagatesPeerRefusal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				end := time.Now().Add(time.Minute)
-				sourceConn, upstream := net.Pipe()
-				targetConn, downstream := net.Pipe()
-				targetParent := framing.PrepareNodeCarrier(t.Context(), targetConn, end, nil, false, framing.NewBudget(1<<20), framing.Handlers{})
-				targetParent.Start()
-				result := make(chan error, 2)
-				open := func(ctx context.Context, source *framing.Lane, body []byte) error {
-					target, err := targetParent.Open(ctx, ctx, append(body, byte(ardp.OrdinaryChild)))
-					if err == nil {
-						defer target.FinishDiscardInput()
-						err = relayLanes(ctx, source, target)
-					}
-					result <- err
-					return err
-				}
-				sourceParent := framing.Prepare(t.Context(), sourceConn, end, 1<<20, nil, false, framing.NewBudget(1<<20), framing.Handlers{Open: open})
-				sourceParent.Start()
-				defer func() {
-					_ = upstream.Close()
-					_ = downstream.Close()
-					_ = sourceParent.Close()
-					_ = targetParent.Close()
-				}()
-
-				body := ardp.EncodeOpen(ardp.Open{RecipientNodeID: [32]byte{1}, RecipientDutyGeneration: 1, Purpose: uint8(ardp.PurposeDataJoin), Deadline: end}, false)
-				for _, id := range []uint32{1, 3} {
-					sendRelayFrame(t, upstream, id, ardp.KindOpen, body)
-					wantRelayFrame(t, downstream, id, ardp.KindOpen, append(body, byte(ardp.OrdinaryChild)))
-				}
-				synctest.Wait() // Both sibling relays are copying before either peer retires.
+				r := newRelayFixture(t, ordinaryRelay)
+				r.open(t, 1)
+				r.open(t, 3)
 				if tc.afterEOF {
-					sendRelayFrame(t, upstream, 1, ardp.KindEOF, nil)
-					wantRelayFrame(t, downstream, 1, ardp.KindEOF, nil)
-					synctest.Wait() // One copier has returned successfully.
+					sendRelayFrame(t, r.upstream, 1, ardp.KindEOF, nil)
+					wantRelayFrame(t, r.downstream, 1, ardp.KindEOF, nil)
+					synctest.Wait()
 				}
-				refusing, live := downstream, upstream
+				refusing, live := r.downstream, r.upstream
 				if tc.upstreamRefuses {
-					refusing, live = upstream, downstream
+					refusing, live = r.upstream, r.downstream
 				}
 				sendRelayFrame(t, refusing, 1, ardp.KindClose, []byte{1})
 				wantRelayFrame(t, live, 1, ardp.KindClose, []byte{1})
-				if err := <-result; err == nil || !strings.Contains(err.Error(), "route peer refused lane") {
+				if err := <-r.result; err == nil || !strings.Contains(err.Error(), "route peer refused lane") {
 					t.Fatalf("relay lost the peer refusal: %v", err)
 				}
+				r.finishSibling(t)
+			})
+		})
+	}
+}
 
-				// The already open sibling can still half-close, carry reverse
-				// data, and finish with a clean terminal on both shared parents.
-				sendRelayFrame(t, upstream, 3, ardp.KindEOF, nil)
-				wantRelayFrame(t, downstream, 3, ardp.KindEOF, nil)
-				sendRelayFrame(t, downstream, 3, ardp.KindBytes, []byte("reply"))
-				wantRelayFrame(t, upstream, 3, ardp.KindBytes, []byte("reply"))
-				sendRelayFrame(t, downstream, 3, ardp.KindEOF, nil)
-				wantRelayFrame(t, upstream, 3, ardp.KindEOF, nil)
-				wantRelayFrame(t, downstream, 3, ardp.KindClose, []byte{0})
-				wantRelayFrame(t, upstream, 3, ardp.KindClose, []byte{0})
-				if err := <-result; err != nil {
+func TestIssuerRelayReverseEOFWaitsForClose(t *testing.T) {
+	for _, cancelWait := range []bool{false, true} {
+		name := "clean"
+		if cancelWait {
+			name = "canceled"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var cancel context.CancelCauseFunc
+				r := newRelayFixture(t, func(ctx context.Context, source, target *framing.Lane) error {
+					ctx, cancel = context.WithCancelCause(ctx)
+					defer cancel(nil)
+					return relayLanes(ctx, source, target, target.WaitPeerRetirement)
+				})
+				r.open(t, 1)
+				sendRelayFrame(t, r.upstream, 1, ardp.KindEOF, nil)
+				wantRelayFrame(t, r.downstream, 1, ardp.KindEOF, nil)
+				sendRelayFrame(t, r.downstream, 1, ardp.KindEOF, nil)
+				next := make(chan ardp.Frame, 1)
+				go func() { f, _ := ardp.ReadFrame(r.upstream); next <- f }()
+				synctest.Wait()
+				select {
+				case f := <-next:
+					t.Fatalf("reverse output before Issuer CLOSE: %+v", f)
+				default:
+				}
+				if cancelWait {
+					cause := errors.New("caller canceled waiting for Issuer release")
+					cancel(cause)
+					wantRelayFrame(t, r.downstream, 1, ardp.KindClose, []byte{1})
+					f := <-next
+					if f.Kind != ardp.KindClose || f.Lane != 1 || !bytes.Equal(f.Body, []byte{1}) || !errors.Is(<-r.result, cause) {
+						t.Fatal("Issuer cancellation lost its refusal or cause", f)
+					}
+					return
+				}
+				sendRelayFrame(t, r.downstream, 1, ardp.KindClose, []byte{0})
+				if f := <-next; f.Kind != ardp.KindEOF || f.Lane != 1 {
+					t.Fatal("expected reverse EOF after Issuer released work", f)
+				}
+				wantRelayFrame(t, r.upstream, 1, ardp.KindClose, []byte{0})
+				if err := <-r.result; err != nil {
 					t.Fatal(err)
 				}
 			})
 		})
 	}
+}
+
+func TestRelayRetainsStartedEOFFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRelayFixture(t, ordinaryRelay)
+		r.open(t, 1)
+		sendRelayFrame(t, r.upstream, 1, ardp.KindEOF, nil)
+		var prefix [1]byte
+		if _, err := io.ReadFull(r.downstream, prefix[:]); err != nil {
+			t.Fatal(err)
+		}
+		sendRelayFrame(t, r.downstream, 1, ardp.KindClose, []byte{0})
+		wantRelayFrame(t, r.upstream, 1, ardp.KindEOF, nil)
+		if err := r.downstream.Close(); err != nil {
+			t.Fatal(err)
+		}
+		wantRelayFrame(t, r.upstream, 1, ardp.KindClose, []byte{1})
+		if err := <-r.result; !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("lost partial physical write failure: %v", err)
+		}
+	})
 }
 
 func sendRelayFrame(t *testing.T, peer net.Conn, id uint32, kind uint8, body []byte) {
@@ -126,7 +258,9 @@ func TestForwardLaneFitsDestinationFrames(t *testing.T) {
 		body[i] = byte(i % 251)
 	}
 	done := make(chan error, 1)
-	go func() { done <- forwardLane(lane, io.LimitReader(bytes.NewReader(body), int64(len(body)))) }()
+	go func() {
+		done <- forwardLane(t.Context(), lane, io.LimitReader(bytes.NewReader(body), int64(len(body))), nil)
+	}()
 	firstPart := int(framing.Window) - 4*width
 	offset := 0
 	for i, size := range []int{width, width, width, width, firstPart, width - firstPart} {

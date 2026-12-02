@@ -308,6 +308,13 @@ OPEN allocation and complete emission are serialized together, with one
 immutable setup deadline no later than ten seconds or the original child/parent
 bound. Waiting for that operation is cancellable and grants no child authority.
 
+A forwarding relay joins both copies before selecting the outgoing CLOSE status.
+Each copy finishes its destination direction through the lane. Only a clean
+peer CLOSE on that same lane can supersede its specific EOF refused before
+physical output. The lane joins selected output and retains physical failures.
+An ordinary admitted Issuer additionally waits for downstream peer retirement
+before forwarding reverse EOF.
+
 EOF preserves the reverse direction. CLOSE retires queued work and interrupts
 the child's physical writer; retained input leaves its queue through actual
 consumption or joined owner cleanup. Withdrawal interrupts listeners, pending

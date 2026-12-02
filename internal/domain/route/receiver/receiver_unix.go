@@ -776,16 +776,18 @@ func (r *Receiver) forward(ctx context.Context, source *framing.Lane, parent ard
 			return errors.Join(err, target.CloseRefused())
 		}
 	}
+	var beforeReverseEOF func(context.Context) error
 	if issuance && restriction == ardp.OrdinaryChild {
-		return relayIssuer(ctx, source, target)
+		// The Issuer releases its exclusive work slot before its clean CLOSE.
+		beforeReverseEOF = target.WaitPeerRetirement
 	}
-	return relayLanes(ctx, source, target)
+	return relayLanes(ctx, source, target, beforeReverseEOF)
 }
 
-func relayLanes(ctx context.Context, source, target *framing.Lane) error {
+func relayLanes(ctx context.Context, source, target *framing.Lane, beforeReverseEOF func(context.Context) error) error {
 	results := make(chan error, 2)
-	go func() { results <- forwardLane(target, source) }()
-	go func() { results <- forwardLane(source, target) }()
+	go func() { results <- forwardLane(ctx, target, source, nil) }()
+	go func() { results <- forwardLane(ctx, source, target, beforeReverseEOF) }()
 
 	remaining := 2
 	var err error
@@ -813,13 +815,18 @@ func relayLanes(ctx context.Context, source, target *framing.Lane) error {
 	return errors.Join(err, target.CloseRefused())
 }
 
-func forwardLane(destination *framing.Lane, source io.Reader) error {
+func forwardLane(ctx context.Context, destination *framing.Lane, source io.Reader, beforeEOF func(context.Context) error) error {
 	buffer := forwardCopyBuffers.Get().(*[]byte)
 	defer forwardCopyBuffers.Put(buffer)
 	if err := destination.RelayFrom(source, *buffer); err != nil {
 		return err
 	}
-	return destination.CloseWrite()
+	if beforeEOF != nil {
+		if err := beforeEOF(ctx); err != nil {
+			return err
+		}
+	}
+	return destination.FinishRelayWrite(ctx)
 }
 
 func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.Session, release func(), result error) {
