@@ -18,7 +18,7 @@ type Invocation struct {
 	job              *execution.Job
 	administration   AdministrationContext
 	activation       *worker.Activation
-	cleanup          *worker.Cleanup
+	joinWorker       func() error
 	grant            *execution.Authority
 	lease            *execution.ActiveSession
 	stop             func() bool
@@ -80,7 +80,7 @@ func (invocation *Invocation) beginJoin() {
 			<-operationDone
 			physical = errors.Join(physical, operation.cleanupError())
 		}
-		physical = errors.Join(physical, invocation.cleanup.Close())
+		physical = errors.Join(physical, invocation.joinWorker())
 		invocation.cleanupResult = invocation.job.Finish(physical)
 		invocation.result = errors.Join(invocation.cleanupResult, invocation.observationError)
 		close(invocation.done)

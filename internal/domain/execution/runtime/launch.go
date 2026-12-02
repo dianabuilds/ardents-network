@@ -33,6 +33,7 @@ var launchGate = make(chan struct{}, 1)
 type Owner struct {
 	authority  *execution.Authority
 	supervisor *execution.Supervisor
+	pinCleanup func(worker.Instance, func(error)) (func() error, error)
 }
 
 func New(config execution.Config) (*Owner, error) {
@@ -45,8 +46,19 @@ func New(config execution.Config) (*Owner, error) {
 		authority.Close()
 		return nil, err
 	}
-	return &Owner{authority: authority, supervisor: supervisor}, nil
+	return &Owner{authority: authority, supervisor: supervisor, pinCleanup: pinWorkerCleanup}, nil
 }
+
+func pinWorkerCleanup(instance worker.Instance, firstFailure func(error)) (func() error, error) {
+	cleanup, err := worker.NewCleanup(instance, firstFailure)
+	if err != nil {
+		return nil, err
+	}
+	return cleanup.Close, nil
+}
+
+// Failed reports the original generation failure before its physical join.
+func (owner *Owner) Failed() <-chan error { return owner.supervisor.Failed() }
 
 func (owner *Owner) Close() error {
 	if owner == nil {
@@ -152,7 +164,7 @@ func (owner *Owner) launchInitializedJob(job *execution.Job, surface execution.S
 	bounded, cancel := context.WithTimeout(job.Context(), 15*time.Second)
 	defer cancel()
 	var activation *worker.Activation
-	var cleanup *worker.Cleanup
+	var joinWorker func() error
 	var grant *execution.Authority
 	var lease *execution.ActiveSession
 	var stop func() bool
@@ -178,8 +190,8 @@ func (owner *Owner) launchInitializedJob(job *execution.Job, surface execution.S
 			physical = activation.Attachment.Close()
 			job.FailCleanup(physical)
 		}
-		if cleanup != nil {
-			physical = errors.Join(physical, cleanup.Close())
+		if joinWorker != nil {
+			physical = errors.Join(physical, joinWorker())
 		} else if activation != nil && activation.Queued {
 			physical = errors.Join(physical, errors.New("original activation cleanup is unverified"))
 		}
@@ -204,11 +216,13 @@ func (owner *Owner) launchInitializedJob(job *execution.Job, surface execution.S
 	if err != nil {
 		return nil, err
 	}
-	if err := job.ClaimLifetime(); err != nil {
+	// Once activation identifies the original worker, its cleanup is owed
+	// even if the caller has already canceled the Job before INIT.
+	joinWorker, err = owner.pinCleanup(activation.Instance, job.FailCleanup)
+	if err != nil {
 		return nil, err
 	}
-	cleanup, err = worker.NewCleanup(activation.Instance, job.FailCleanup)
-	if err != nil {
+	if err := job.ClaimLifetime(); err != nil {
 		return nil, err
 	}
 	stop = context.AfterFunc(job.Context(), func() { defer close(callbackDone); _ = activation.Attachment.Close() })
@@ -257,7 +271,7 @@ func (owner *Owner) launchInitializedJob(job *execution.Job, surface execution.S
 	if err := activation.Attachment.SetDeadline(time.Time{}); err != nil {
 		return nil, err
 	}
-	invocation := &Invocation{job: job, activation: activation, cleanup: cleanup, grant: grant, lease: lease,
+	invocation := &Invocation{job: job, activation: activation, joinWorker: joinWorker, grant: grant, lease: lease,
 		stop: stop, callbackDone: callbackDone, done: make(chan struct{}), publisher: publisher, readerCaller: readerCaller, surface: surface,
 		observationDone: make(chan struct{})}
 	protocol.startObservation(invocation)
