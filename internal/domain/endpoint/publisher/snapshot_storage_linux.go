@@ -62,20 +62,21 @@ func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStor
 	if err != nil {
 		return err
 	}
-	var staging *snapshotStaging
+	setup := newPublicationSetup(request.Context())
+	ctx = setup.ctx
+	defer setup.cancel(context.Canceled)
+	var staging *publicationSetup
 	defer func() {
-		result = errors.Join(result, request.Close())
+		result = withSetupCleanup(result, request.Close())
 		if staging != nil {
 			owner.mu.Lock()
 			owner.staging = nil
-			close(staging.done)
+			staging.finish(result)
 			owner.mu.Unlock()
 			owner.flights.Done()
 		}
 	}()
-	ctx, cancel := context.WithCancel(request.Context())
-	defer cancel()
-	stopOwner := context.AfterFunc(owner.ctx, cancel)
+	stopOwner := context.AfterFunc(owner.ctx, func() { setup.cancel(context.Canceled) })
 	defer stopOwner()
 	if err := errors.Join(request.Check(), ctx.Err()); err != nil {
 		return err
@@ -85,7 +86,7 @@ func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStor
 		owner.mu.Unlock()
 		return errSnapshotStage
 	}
-	staging = &snapshotStaging{cancel: cancel, done: make(chan struct{})}
+	staging = setup
 	owner.staging = staging
 	owner.flights.Add(1)
 	owner.mu.Unlock()
@@ -98,19 +99,19 @@ func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStor
 		if canRelease && cleanupErr == nil {
 			storage.busy.Store(false)
 		}
-		result = errors.Join(result, cleanupErr)
+		result = withSetupCleanup(result, cleanupErr)
 	}()
 	if err := storage.root.CheckOriginalAccess(); err != nil {
-		return errors.Join(errSnapshotStage, err)
+		return setupFailure{errSnapshotStage, err}
 	}
 	private, err := instance.Open(ctx, owner.plan.InstanceRoot)
 	if err != nil {
-		return errors.Join(errPublicationInstance, err)
+		return setupFailure{errPublicationInstance, err}
 	}
-	defer func() { result = errors.Join(result, private.Close()) }()
+	defer func() { result = withSetupCleanup(result, private.Close()) }()
 	credential, err := private.Credential(ctx)
 	if err != nil {
-		return errors.Join(errPublicationInstance, err)
+		return setupFailure{errPublicationInstance, err}
 	}
 	value := credential.Delegation()
 	now := time.Now()
@@ -119,17 +120,17 @@ func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStor
 	}
 	history, err := durable.Open(ctx, durable.Config{Root: owner.plan.Root, Target: value.Target, Network: value.Network})
 	if err != nil {
-		return errors.Join(errPublicationInstance, err)
+		return setupFailure{errPublicationInstance, err}
 	}
-	if err := errors.Join(private.CheckGeneration(ctx, history), history.Close()); err != nil {
-		return errors.Join(errPublicationInstance, err)
+	if err := withSetupCleanup(private.CheckGeneration(ctx, history), history.Close()); err != nil {
+		return setupFailure{errPublicationInstance, err}
 	}
 	if err := errors.Join(ctx.Err(), request.Check()); err != nil {
 		return err
 	}
 	stage, err := snapshot.OpenStage(storage.root.Descriptor(), size)
 	if err != nil {
-		return errors.Join(errSnapshotStage, err)
+		return setupFailure{errSnapshotStage, err}
 	}
 	defer func() { cleanupErr = errors.Join(cleanupErr, stage.Close()) }()
 	if err := receive(ctx, stage); err != nil {
@@ -142,7 +143,7 @@ func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStor
 	if err != nil {
 		// A failed descriptor handoff can leave cleanup uncertain.
 		canRelease = false
-		return errors.Join(errSnapshotStage, err)
+		return setupFailure{errSnapshotStage, err}
 	}
 	// publish consumes the finished source even when handoff fails.
 	canRelease = false

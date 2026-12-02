@@ -1310,6 +1310,12 @@ preserves old current while a replacement awaits ACK, and caps a joined
 predecessor at first switch+60s/original expiry. Acquisition stops before
 pending cancellation, owning withdrawal and physical joins; the Instance key
 and durable reservation remain retained until that original lifetime returns.
+The first terminal transition seals admission. During owning withdrawal, later
+Withdraw and Close callers await its joined result. A predecessor already
+claimed by the scheduler occupies its slot through physical join. Its work
+and physical results survive removal, and Execution receives the physical
+result. A local withdrawal that cancels snapshot staging or Publisher setup
+waits for its original result and reports an independent cleanup failure.
 Publication seals each handed-out original Registration before canceling its
 owned flight contexts. Registration handoff shares that stop barrier; a late
 REGISTER owner is sealed and retained for physical join. This ordering does

@@ -24,28 +24,27 @@ var errPublicationAcknowledgement = errors.New("Publisher did not complete regis
 // still owns readiness/refresh/withdrawal and Instance authority; Execution
 // owns the original snapshot worker, and Route owns its shared resources.
 type Publisher struct {
-	ctx           context.Context
-	cancel        context.CancelFunc
-	local         *executionruntime.Owner
-	principal     [32]byte
-	plan          Plan
-	routePlan     funding.Plan
-	routes        *funding.Parents
-	authority     funding.Authority
-	holder        *stock.Owner
-	check         func() error
-	failed        context.CancelFunc
-	mu            sync.Mutex
-	closed        bool
-	busy          bool
-	withdrawing   bool
-	pendingCancel context.CancelFunc
-	pendingDone   chan struct{}
-	staging       *snapshotStaging
-	active        *published
-	flights       sync.WaitGroup
-	once          sync.Once
-	result        error
+	ctx         context.Context
+	cancel      context.CancelFunc
+	local       *executionruntime.Owner
+	principal   [32]byte
+	plan        Plan
+	routePlan   funding.Plan
+	routes      *funding.Parents
+	authority   funding.Authority
+	holder      *stock.Owner
+	check       func() error
+	failed      context.CancelFunc
+	mu          sync.Mutex
+	closed      bool
+	busy        bool
+	withdrawing bool
+	pending     *publicationSetup
+	staging     *publicationSetup
+	active      *published
+	flights     sync.WaitGroup
+	once        sync.Once
+	result      error
 }
 
 type published struct {
@@ -76,42 +75,44 @@ func (owner *Publisher) PublishByteStream(caller context.Context, port document.
 }
 
 func (owner *Publisher) publish(caller context.Context, port document.ByteStreamPort, source *snapshotSource, prepared *instance.Root) (result error) {
-	defer func() { result = errors.Join(result, prepared.Close()) }()
-	if source != nil {
-		defer func() {
-			if result != nil {
-				result = errors.Join(result, source.close())
-			}
-		}()
-	}
+	var pending *publicationSetup
+	defer func() {
+		if source != nil && result != nil {
+			result = withSetupCleanup(result, source.close())
+		}
+		result = withSetupCleanup(result, prepared.Close())
+		if pending != nil {
+			owner.mu.Lock()
+			owner.busy = false
+			owner.pending = nil
+			pending.finish(result)
+			owner.mu.Unlock()
+			owner.flights.Done()
+		}
+	}()
 	if owner == nil || caller == nil || owner.ctx == nil || owner.local == nil || owner.holder == nil || owner.check == nil || !owner.authority.Available() || !owner.routes.Matches(owner.routePlan) {
 		return errors.New("installed Publisher is unavailable")
 	}
 	if err := errors.Join(caller.Err(), owner.ctx.Err(), owner.check()); err != nil {
 		return err
 	}
-	ctx, setupCancel := context.WithCancel(owner.ctx)
 	owner.mu.Lock()
+	if err := caller.Err(); err != nil {
+		owner.mu.Unlock()
+		return err
+	}
 	if owner.closed || owner.busy || owner.withdrawing || owner.active != nil ||
 		owner.staging != nil && (source == nil || source.staging != owner.staging) {
 		owner.mu.Unlock()
-		setupCancel()
 		return errors.New("installed Publication transition is unavailable")
 	}
 	owner.busy = true
-	owner.pendingCancel = setupCancel
-	pendingDone := make(chan struct{})
-	owner.pendingDone = pendingDone
+	pending = newPublicationSetup(owner.ctx)
+	owner.pending = pending
+	ctx := pending.ctx
+	setupCancel := func() { pending.cancel(context.Canceled) }
 	owner.flights.Add(1)
 	owner.mu.Unlock()
-	defer func() {
-		owner.mu.Lock()
-		owner.busy = false
-		owner.pendingCancel, owner.pendingDone = nil, nil
-		close(pendingDone)
-		owner.mu.Unlock()
-		owner.flights.Done()
-	}()
 	candidate := &published{cancel: setupCancel, served: make(chan struct{})}
 	callbackDone := make(chan struct{})
 	stopCaller := context.AfterFunc(caller, func() { defer close(callbackDone); setupCancel() })
@@ -127,6 +128,10 @@ func (owner *Publisher) publish(caller context.Context, port document.ByteStream
 		joinCaller()
 		if result != nil {
 			result = errors.Join(result, candidate.Close())
+			if candidate.worker != nil {
+				physical, _ := candidate.worker.CleanupResult() // Close joined this worker.
+				result = withSetupCleanup(result, physical)
+			}
 		}
 	}()
 	view, err := owner.authority.Current()
@@ -172,7 +177,7 @@ func (owner *Publisher) publish(caller context.Context, port document.ByteStream
 		return err
 	}
 	if _, err := candidate.handle.owner.Publish(caller); err != nil {
-		return errors.Join(errPublicationAcknowledgement, err)
+		return setupFailure{errPublicationAcknowledgement, err}
 	}
 	if err := errors.Join(caller.Err(), ctx.Err(), owner.check(), candidate.operation.CheckPublisher()); err != nil {
 		return err
@@ -186,11 +191,14 @@ func (owner *Publisher) publish(caller context.Context, port document.ByteStream
 	owner.mu.Lock()
 	if owner.closed || owner.withdrawing || owner.active != nil || caller.Err() != nil || ctx.Err() != nil {
 		owner.mu.Unlock()
+		if context.Cause(ctx) == errWithdrawSetup {
+			return ctx.Err()
+		}
 		return errors.New("installed Publication retired before handoff")
 	}
 	candidate.snapshot = source
 	owner.active = candidate
-	owner.pendingCancel, owner.pendingDone = nil, nil
+	owner.pending = nil
 	candidate.started = true
 	go func() {
 		candidate.serveErr = candidate.handle.Serve(ctx)
@@ -262,49 +270,59 @@ func (owner *Publisher) Withdraw(caller context.Context) (result error) {
 	}
 	defer func() { result = errors.Join(result, request.Close()) }()
 	owner.mu.Lock()
-	if owner.closed || owner.withdrawing || owner.busy && owner.pendingCancel == nil {
+	if owner.closed || owner.withdrawing {
 		owner.mu.Unlock()
 		return errors.New("installed Publication transition is unavailable")
 	}
 	owner.withdrawing = true
-	pendingCancel, pendingDone, staging := owner.pendingCancel, owner.pendingDone, owner.staging
+	pending, staging, active := owner.pending, owner.staging, owner.active
+	owner.active = nil
+	if active != nil {
+		active.retiring.Store(true)
+	}
+	if pending != nil {
+		pending.cancel(errWithdrawSetup)
+	}
+	if staging != nil {
+		staging.cancel(errWithdrawSetup)
+	}
 	owner.flights.Add(1)
 	owner.mu.Unlock()
 	defer func() {
 		owner.mu.Lock()
-		owner.busy = false
 		owner.withdrawing = false
 		owner.mu.Unlock()
 		owner.flights.Done()
 	}()
+	var setupErr error
 	if staging != nil {
-		staging.cancel()
+		// Staging owns the nested publish call and all its outer cleanup.
+		setupErr = staging.withdrawalResult()
+	} else if pending != nil {
+		setupErr = pending.withdrawalResult()
 	}
-	if pendingCancel != nil {
-		pendingCancel()
-		<-pendingDone
-	}
-	if staging != nil {
-		<-staging.done
-	}
-	owner.mu.Lock()
-	active := owner.active
-	owner.active = nil
-	owner.busy = true
-	owner.mu.Unlock()
 	if active == nil {
-		return errors.Join(errors.New("installed Publication is unavailable"), request.Check(), caller.Err(), owner.ctx.Err(), owner.check())
+		if staging == nil && pending == nil {
+			setupErr = errors.New("installed Publication is unavailable")
+		}
+		return errors.Join(setupErr, request.Check(), caller.Err(), owner.ctx.Err(), owner.check())
 	}
-	active.retiring.Store(true)
-	return errors.Join(active.handle.owner.Withdraw(request.Context()), active.Close(), request.Check(), caller.Err(), owner.ctx.Err(), owner.check())
+	return errors.Join(setupErr, active.handle.owner.Withdraw(request.Context()), active.Close(), request.Check(), caller.Err(), owner.ctx.Err(), owner.check())
 }
 
 func (publication *published) Close() error {
 	publication.retiring.Store(true)
 	publication.once.Do(func() {
-		publication.cancel()
+		if !publication.started {
+			publication.cancel()
+		}
 		if publication.handle.owner != nil {
 			publication.result = publication.handle.Close()
+		}
+		if publication.started {
+			// Runtime Close first joins any withdrawal already sending on the
+			// original Operation. Canceling its parent here earlier aborts it.
+			publication.cancel()
 		}
 		if publication.operation != nil {
 			publication.operation.Close()

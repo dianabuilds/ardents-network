@@ -5,15 +5,18 @@ package endpoint_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/administration"
 	"github.com/dianabuilds/ardents-network/internal/application/document"
+	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	endpointserver "github.com/dianabuilds/ardents-network/internal/application/endpointstream/server"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
@@ -21,6 +24,7 @@ import (
 	endpointreader "github.com/dianabuilds/ardents-network/internal/domain/endpoint/reader"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
+	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/reachability"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
@@ -36,7 +40,7 @@ func TestInstalledDocumentCommandsThroughJoinedNetworkTCP(t *testing.T) {
 			name string
 			size int
 		}{
-			{"empty", 0}, {"reference", 64 << 10}, {"maximum", document.MaximumBytes}, {"refresh", 64 << 10},
+			{"empty", 0}, {"reference", 64 << 10}, {"maximum", document.MaximumBytes}, {"refresh", 64 << 10}, {"stream-withdraw", 0},
 		} {
 			t.Run(scenario.name, func(t *testing.T) {
 				binary := scenario.name == "reference"
@@ -46,15 +50,15 @@ func TestInstalledDocumentCommandsThroughJoinedNetworkTCP(t *testing.T) {
 						snapshot[index] = byte(index)
 					}
 				}
-				runInstalledDocumentCommandsThroughJoinedNetwork(t, snapshot, binary, scenario.name == "refresh")
+				runInstalledDocumentCommandsThroughJoinedNetwork(t, snapshot, binary, scenario.name)
 			})
 		}
 	})
 }
 
-func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []byte, binary, refresh bool) {
+func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []byte, binary bool, scenario string) {
 	t.Helper()
-	if refresh && time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)) < 16*time.Minute {
+	if scenario == "refresh" && time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)) < 16*time.Minute {
 		t.Fatal("invalid environment: installed document command test needs sixteen minutes in the original token hour")
 	}
 	f, store := installedServiceNetwork(t, string(transport.ClosedCarrierTCP))
@@ -107,6 +111,24 @@ func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []b
 	}()
 	reader := endpointreader.New(endpointreader.Config{Local: local, Principal: readerPrincipal, Plan: plan, Authority: authority,
 		Holder: routePermissionStock(t, f, admission.AllocationUser, [3]uint32{32, 32, 0}), Check: ctx.Err, Parents: routes})
+	var withdrawEntered, resume chan struct{}
+	if scenario == "stream-withdraw" {
+		withdrawEntered, resume = make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		current := authority.Current
+		authority = funding.Observe(func() (network.RuntimeView, error) {
+			if publicationSwitchFrame("github.com/dianabuilds/ardents-network/internal/domain/route/introduction.(*HolderRegistration).Withdraw") {
+				once.Do(func() {
+					close(withdrawEntered)
+					select {
+					case <-resume:
+					case <-ctx.Done():
+					}
+				})
+			}
+			return current()
+		}, authority.Witness, authority.Presentation)
+	}
 	publisher := endpointpublisher.New(endpointpublisher.Config{Context: ctx, Local: local, Principal: publisherPrincipal,
 		Plan: instance, Route: publisherRoute, Authority: authority,
 		Holder: routePermissionStock(t, f, admission.AllocationPublisher, [3]uint32{32, 32, 8}), Check: ctx.Err, Failed: cancel, Parents: routes})
@@ -115,6 +137,10 @@ func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []b
 			t.Error(err)
 		}
 	}()
+	if scenario == "stream-withdraw" {
+		verifyInstalledStreamWithdrawal(t, ctx, publisher, reader, withdrawEntered, resume)
+		return
+	}
 	sockets := t.TempDir()
 	readSocket, publishSocket := filepath.Join(sockets, "read"), filepath.Join(sockets, "publish")
 	readerListener, err := endpointserver.Listen(readSocket, reader)
@@ -147,7 +173,7 @@ func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []b
 		}
 	}()
 	var awaitRefresh func()
-	if refresh {
+	if scenario == "refresh" {
 		awaitRefresh = func() {
 			endpointfixture.VerifyInstalledDocumentRefresh(t, ctx, store, f.profile.NetworkID, f.profile.Digest, target, func(first reachability.Descriptor) {
 				installedPublisherSubmitNonce(t, f, first, false)
@@ -155,4 +181,75 @@ func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []b
 		}
 	}
 	endpointfixture.VerifyInstalledDocumentCommands(t, ctx, readSocket, publishSocket, snapshot, f.profile.NetworkID, target, binary, awaitRefresh)
+}
+
+// Hold the actual automatic owning request after authenticated terminal. The
+// fresh Administration request must take the committed Endpoint Publication
+// while the same runtime is still sending that original WITHDRAW.
+func verifyInstalledStreamWithdrawal(t *testing.T, ctx context.Context, publisher *endpointpublisher.Publisher, reader *endpointreader.Reader, entered <-chan struct{}, resume chan struct{}) {
+	t.Helper()
+	var once sync.Once
+	release := func() { once.Do(func() { close(resume) }) }
+	published, err := publisher.OpenByteStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer published.Close()
+	defer release()
+	link, err := publisher.PublishedLink(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := reader.Open(ctx, endpointstream.Request{Destination: endpointstream.TargetLink, Value: link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	defer release()
+	for i, direction := range [][2]endpointstream.Stream{{published, read}, {read, published}} {
+		want := []byte{byte(i), 0xff}
+		if n, err := direction[0].Write(want); n != len(want) || err != nil {
+			t.Fatal("write", n, err)
+		}
+		var got [2]byte
+		if _, err := io.ReadFull(direction[1], got[:]); err != nil || !bytes.Equal(got[:], want) {
+			t.Fatal("read", got, err)
+		}
+	}
+	if err := errors.Join(read.CloseInput(), published.CloseInput()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case outcome := <-published.Done():
+		t.Fatal("stream ended before automatic withdrawal reached Route", outcome)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	done := make(chan error, 1)
+	go func() { done <- publisher.Withdraw(ctx) }()
+	// Before explicit withdrawal, Link reaches the sealed runtime. Once the
+	// Endpoint hands its active owner to the request, Link refuses locally.
+	for {
+		_, err := publisher.PublishedLink(ctx)
+		if err != nil && err.Error() == "installed Publication is unavailable" {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatal("explicit withdrawal preceded registration join", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal("explicit withdrawal", err)
+	}
+	for _, stream := range []endpointstream.Stream{published, read} {
+		if outcome, ok := <-stream.Done(); !ok || outcome.Class != endpointstream.CleanClose {
+			t.Fatal("original byte-stream result", outcome, ok)
+		}
+	}
 }

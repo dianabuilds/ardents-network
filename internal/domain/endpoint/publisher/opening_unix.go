@@ -101,12 +101,12 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 	if private == nil {
 		private, err = instance.Open(ctx, plan.InstanceRoot)
 		if err != nil {
-			return Publication{}, errors.Join(errPublicationInstance, err)
+			return Publication{}, setupFailure{errPublicationInstance, err}
 		}
 	}
 	credential, err := private.Credential(ctx)
 	if err != nil {
-		return Publication{}, errors.Join(errPublicationInstance, err)
+		return Publication{}, setupFailure{errPublicationInstance, err}
 	}
 	view, err := authority.Current()
 	if err != nil {
@@ -118,11 +118,11 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 	}
 	history, err = durable.Open(ctx, durable.Config{Root: plan.Root, Target: value.Target, Network: value.Network})
 	if err != nil {
-		return Publication{}, errors.Join(errPublicationInstance, err)
+		return Publication{}, setupFailure{errPublicationInstance, err}
 	}
 	binding, err := private.Bind(ctx, history)
 	if err != nil {
-		return Publication{}, errors.Join(errPublicationInstance, err)
+		return Publication{}, setupFailure{errPublicationInstance, err}
 	}
 	if ownedParents {
 		installation, err = selection.OpenInstallation(selection.InstallationConfig{EntryRoot: routePlan.EntryRoot, Current: authority.Current, Exclusions: routePlan.Exclusions})

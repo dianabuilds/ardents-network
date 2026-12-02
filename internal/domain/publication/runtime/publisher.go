@@ -60,7 +60,8 @@ type Publisher struct {
 	flight                        bool
 	flights                       sync.WaitGroup
 	closed                        bool
-	closeOnce                     sync.Once
+	retirement                    chan struct{}
+	withdrawCaller                context.Context
 	closeErr                      error
 	cleanupErr                    error
 	cleanupJoined                 atomic.Bool
@@ -109,7 +110,7 @@ func New(ctx context.Context, config Config) (*Publisher, error) {
 	// original caller/Operation/Instance loss still interrupts both lifetimes.
 	physicalContext, cancelPhysical := context.WithDeadline(ctx, config.Deadline)
 	child, cancel := context.WithCancel(physicalContext)
-	p := &Publisher{config: config, lifetime: lifetime, credential: credential, administration: administration, history: history, ctx: child, cancel: cancel, physicalContext: physicalContext, cancelPhysical: cancelPhysical, lifetimeCallback: make(chan struct{}), operationCallback: make(chan struct{}), watcherDone: make(chan struct{}), schedulerDone: make(chan struct{}), wake: make(chan struct{}, 1)}
+	p := &Publisher{config: config, lifetime: lifetime, credential: credential, administration: administration, history: history, ctx: child, cancel: cancel, physicalContext: physicalContext, cancelPhysical: cancelPhysical, lifetimeCallback: make(chan struct{}), operationCallback: make(chan struct{}), watcherDone: make(chan struct{}), schedulerDone: make(chan struct{}), wake: make(chan struct{}, 1), retirement: make(chan struct{})}
 	p.self = p
 	p.config.Exclusions = append([]route.Member(nil), config.Exclusions...)
 	p.sourceScope, err = prefix.NewSourceScope(config.Operation.Context(), config.Source, config.PrepareSource)
@@ -147,8 +148,12 @@ func New(ctx context.Context, config Config) (*Publisher, error) {
 	p.stopOperation = context.AfterFunc(config.Operation.Context(), func() { defer close(p.operationCallback); cancelPhysical() })
 	go func() {
 		defer close(p.watcherDone)
-		<-child.Done()
-		p.stop()
+		select {
+		case <-child.Done():
+			p.stop()
+		case <-p.retirement:
+		}
+		p.finishWithdrawal()
 		p.drain()
 	}()
 	go p.schedule()
@@ -231,11 +236,10 @@ func (p *Publisher) Refresh(ctx context.Context) (string, error) {
 func (p *Publisher) stop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.stopLocked()
+	p.retireLocked(nil)
 }
 
-func (p *Publisher) stopLocked() {
-	p.closed = true
+func (p *Publisher) interruptLocked() {
 	// Seal original registration outcomes before interrupting our owned
 	// contexts. Stop does not join; drain retains every physical owner.
 	for _, pair := range []*registrationPair{p.pending, p.current, p.predecessor} {
@@ -257,78 +261,77 @@ func (p *Publisher) Close() error {
 		return errors.New("copied or detached Publisher")
 	}
 	p.stop()
-	p.drain()
 	<-p.watcherDone
 	return p.closeErr
 }
 
 func (p *Publisher) drain() {
-	p.closeOnce.Do(func() {
-		<-p.schedulerDone
-		p.flights.Wait()
-		p.initialUsers.Wait()
-		p.joinConnections()
-		p.mu.Lock()
-		p.closeErr = p.failure
-		physical := p.cleanupErr
-		p.mu.Unlock()
-		// No producer remains. Physical registrations/prefixes join before any
-		// private recipient is erased or the Instance reservation is returned.
-		for _, pair := range []*registrationPair{p.pending, p.current, p.predecessor} {
-			if pair != nil {
-				p.closeErr = errors.Join(p.closeErr, pair.close())
-				physical = errors.Join(physical, pair.cleanupErr)
-			}
-		}
-		// TLS borrowers join before returning either original Prefix claim.
-		// Their Instance key remains retained through actual physical cleanup.
-		// Admission and registration users are already joined. Detach the
-		// external lifetime-loss callback before our own lifetime retirement:
-		// that intentional cancellation must not abort graceful Prefix cleanup.
-		// If external loss already started, join its original interruption.
-		if !p.stopLifetime() {
-			<-p.lifetimeCallback
-		}
-		lifetimeCleanup := p.lifetime.Close()
-		p.closeErr = errors.Join(p.closeErr, lifetimeCleanup)
-		physical = errors.Join(physical, lifetimeCleanup)
-		// Private/Connection users are joined. Retire exact Responder
-		// generations before their retained Source scope and Instance binding.
-		responderWork := p.responderScope.Close()
-		responderCleanup, responderJoined := p.responderScope.CleanupResult()
-		if !responderJoined {
-			responderCleanup = errors.Join(responderCleanup, errors.New("publisher Responder scope did not join"))
-		}
-		p.closeErr = errors.Join(p.closeErr, responderWork)
-		physical = errors.Join(physical, responderCleanup)
-		p.closeErr = errors.Join(p.closeErr, p.config.Introduction.Close(), p.sourceScope.Close())
-		for _, original := range []*prefix.Prefix{p.config.Introduction} {
-			cleanup, complete := original.CleanupResult()
-			if !complete {
-				cleanup = errors.Join(cleanup, errors.New("original Publisher Prefix cleanup did not join"))
-			}
+	<-p.schedulerDone
+	p.flights.Wait()
+	p.initialUsers.Wait()
+	p.joinConnections()
+	p.mu.Lock()
+	p.closeErr = p.failure
+	physical := p.cleanupErr
+	p.mu.Unlock()
+	// No producer remains. Physical registrations/prefixes join before any
+	// private recipient is erased or the Instance reservation is returned.
+	for _, pair := range []*registrationPair{p.pending, p.current, p.predecessor} {
+		if pair != nil {
+			work, cleanup := p.closeRegistration(pair)
+			p.closeErr = errors.Join(p.closeErr, work)
 			physical = errors.Join(physical, cleanup)
 		}
-		sourceCleanup, sourceJoined := p.sourceScope.CleanupResult()
-		if !sourceJoined {
-			sourceCleanup = errors.Join(sourceCleanup, errors.New("publisher Source scope did not join"))
+	}
+	// TLS borrowers join before returning either original Prefix claim.
+	// Their Instance key remains retained through actual physical cleanup.
+	// Admission and registration users are already joined. Detach the
+	// external lifetime-loss callback before our own lifetime retirement:
+	// that intentional cancellation must not abort graceful Prefix cleanup.
+	// If external loss already started, join its original interruption.
+	if !p.stopLifetime() {
+		<-p.lifetimeCallback
+	}
+	lifetimeCleanup := p.lifetime.Close()
+	p.closeErr = errors.Join(p.closeErr, lifetimeCleanup)
+	physical = errors.Join(physical, lifetimeCleanup)
+	// Private/Connection users are joined. Retire exact Responder
+	// generations before their retained Source scope and Instance binding.
+	responderWork := p.responderScope.Close()
+	responderCleanup, responderJoined := p.responderScope.CleanupResult()
+	if !responderJoined {
+		responderCleanup = errors.Join(responderCleanup, errors.New("publisher Responder scope did not join"))
+	}
+	p.closeErr = errors.Join(p.closeErr, responderWork)
+	physical = errors.Join(physical, responderCleanup)
+	p.closeErr = errors.Join(p.closeErr, p.config.Introduction.Close(), p.sourceScope.Close())
+	for _, original := range []*prefix.Prefix{p.config.Introduction} {
+		cleanup, complete := original.CleanupResult()
+		if !complete {
+			cleanup = errors.Join(cleanup, errors.New("original Publisher Prefix cleanup did not join"))
 		}
-		physical = errors.Join(physical, sourceCleanup)
-		p.cancelPhysical()
-		bindingCleanup := p.config.Binding.Close()
-		p.closeErr = errors.Join(p.closeErr, bindingCleanup)
-		physical = errors.Join(physical, bindingCleanup)
-		if !p.stopOperation() {
-			<-p.operationCallback
-		}
-		p.cleanupErr = physical
-		p.config.Operation.RetainCleanup(physical)
-		p.mu.Lock()
-		p.readyMetric.Decrease(uint64(len(p.readyInitial)))
-		p.readyMetric = measurement.Gauge{}
-		p.mu.Unlock()
-		p.cleanupJoined.Store(true)
-	})
+		physical = errors.Join(physical, cleanup)
+	}
+	sourceCleanup, sourceJoined := p.sourceScope.CleanupResult()
+	if !sourceJoined {
+		sourceCleanup = errors.Join(sourceCleanup, errors.New("publisher Source scope did not join"))
+	}
+	physical = errors.Join(physical, sourceCleanup)
+	p.cancelPhysical()
+	bindingCleanup := p.config.Binding.Close()
+	p.closeErr = errors.Join(p.closeErr, bindingCleanup)
+	physical = errors.Join(physical, bindingCleanup)
+	if !p.stopOperation() {
+		<-p.operationCallback
+	}
+	p.closeErr = errors.Join(p.closeErr, physical)
+	p.cleanupErr = physical
+	p.config.Operation.RetainCleanup(physical)
+	p.mu.Lock()
+	p.readyMetric.Decrease(uint64(len(p.readyInitial)))
+	p.readyMetric = measurement.Gauge{}
+	p.mu.Unlock()
+	p.cleanupJoined.Store(true)
 }
 
 // CleanupResult reports this original Publisher's physically joined borrowers,

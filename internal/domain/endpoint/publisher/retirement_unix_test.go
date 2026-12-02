@@ -64,3 +64,18 @@ func TestBodylessPublishRefusesBeforePublicationEffects(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWithdrawKeepsPhysicalCancellationAndSetupDiagnostics(t *testing.T) {
+	for _, physical := range []error{nil, context.Canceled} {
+		setup := newPublicationSetup(t.Context())
+		setup.cancel(errWithdrawSetup)
+		original := withSetupCleanup(setupFailure{errPublicationAcknowledgement, context.Canceled}, physical)
+		setup.finish(original)
+		if !errors.Is(setup.result, errPublicationAcknowledgement) || !errors.Is(setup.result, context.Canceled) {
+			t.Fatal("lost original setup diagnosis", setup.result)
+		}
+		if got := setup.withdrawalResult(); (got == nil) != (physical == nil) || got != setup.withdrawalResult() {
+			t.Fatal("withdrawal changed physical receipt", got, physical)
+		}
+	}
+}

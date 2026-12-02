@@ -200,3 +200,58 @@ func acceptSnapshotInstance(t *testing.T, plan Plan) publication.Credential {
 	}
 	return credential
 }
+
+func TestWithdrawJoinsOriginalSnapshotReceive(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "clean", true: "cleanup-error"}[failed], func(t *testing.T) {
+			owner, storage := newSnapshotPublisher(t)
+			acceptSnapshotInstance(t, owner.plan)
+			entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			staged, withdrawn := make(chan error, 1), make(chan error, 1)
+			input, err := os.CreateTemp(t.TempDir(), "input")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if failed {
+				// Original input is already closed when receive goes to release it.
+				if err := input.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			go func() {
+				staged <- owner.StageSnapshot(t.Context(), storage, 1, func(ctx context.Context, sink io.Writer) error {
+					close(entered)
+					<-ctx.Done()
+					close(canceled)
+					<-release
+					return errors.Join(ctx.Err(), input.Close())
+				})
+			}()
+			select {
+			case <-entered:
+			case err := <-staged:
+				t.Fatal("staging did not reach receive", err)
+			}
+			go func() { withdrawn <- owner.Withdraw(t.Context()) }()
+			select {
+			case <-canceled:
+			case err := <-withdrawn:
+				t.Fatal("withdraw did not cancel receive", err)
+			}
+			if !storage.busy.Load() {
+				t.Error("quota returned before receive joined")
+			}
+			select {
+			case err := <-withdrawn:
+				t.Fatal("withdraw preceded cleanup", err)
+			default:
+			}
+			close(release)
+			original, result := <-staged, <-withdrawn
+			if !errors.Is(original, context.Canceled) || errors.Is(original, os.ErrClosed) != failed ||
+				(result != nil) != failed || errors.Is(result, os.ErrClosed) != failed || storage.busy.Load() {
+				t.Fatal("staging and withdrawal results after physical join", original, result, storage.busy.Load())
+			}
+		})
+	}
+}

@@ -42,7 +42,7 @@ func (p *Publisher) schedule() {
 			tick = timer.C
 		}
 		select {
-		case <-p.ctx.Done():
+		case <-p.retirement:
 			if timer != nil {
 				timer.Stop()
 			}
@@ -58,7 +58,7 @@ func (p *Publisher) schedule() {
 			}
 			p.mu.Lock()
 			if !p.closed && p.current == current {
-				p.stopLocked()
+				p.retireLocked(nil)
 			}
 			p.mu.Unlock()
 			continue
@@ -69,18 +69,7 @@ func (p *Publisher) schedule() {
 		case <-tick:
 		}
 		if prior != nil {
-			if err := prior.close(); err != nil {
-				p.mu.Lock()
-				p.failure = errors.Join(p.failure, err)
-				p.mu.Unlock()
-				p.stop()
-				return
-			}
-			p.mu.Lock()
-			if p.predecessor == prior {
-				p.predecessor = nil
-			}
-			p.mu.Unlock()
+			p.retirePredecessor(prior)
 			continue
 		}
 		if pending != nil {
@@ -91,7 +80,7 @@ func (p *Publisher) schedule() {
 			}
 			if current == nil || pending.retired {
 				// Initial publication failed, or the retained current pair expired.
-				p.stopLocked()
+				p.retireLocked(nil)
 				p.mu.Unlock()
 				return
 			}
@@ -99,12 +88,16 @@ func (p *Publisher) schedule() {
 			p.mu.Unlock()
 			// The spent revision stays pending to prevent another REGISTER.
 			// Its original close and physical results remain with Publisher.drain.
-			_ = pending.close()
+			_, physical := p.closeRegistration(pending)
+			if physical != nil {
+				p.stop()
+				return
+			}
 			if err := current.check(p, p.ctx); err != nil {
 				p.mu.Lock()
 				if !p.closed {
 					p.failure = errors.Join(p.failure, err)
-					p.stopLocked()
+					p.retireLocked(nil)
 				}
 				p.mu.Unlock()
 				return
@@ -118,7 +111,9 @@ func (p *Publisher) schedule() {
 			// A failed exact refresh retains its pending proof and cleanup;
 			// background wakeups never invent a fresh slot or widen retries.
 			p.mu.Lock()
-			p.failure = errors.Join(p.failure, err)
+			if !p.closed {
+				p.failure = errors.Join(p.failure, err)
+			}
 			stopped, retained := p.closed, p.pending != nil
 			p.mu.Unlock()
 			if stopped {
@@ -130,4 +125,25 @@ func (p *Publisher) schedule() {
 			}
 		}
 	}
+}
+
+// Keep the predecessor slot occupied until its physical join. Withdrawal can
+// claim both registrations first, or join this scheduler through schedulerDone.
+func (p *Publisher) retirePredecessor(prior *registrationPair) {
+	p.mu.Lock()
+	if p.closed || p.predecessor != prior {
+		p.mu.Unlock()
+		return
+	}
+	prior.retired = true
+	p.mu.Unlock()
+	work, physical := p.closeRegistration(prior)
+	p.mu.Lock()
+	p.predecessor = nil
+	p.failure = errors.Join(p.failure, work)
+	p.cleanupErr = errors.Join(p.cleanupErr, physical)
+	if work != nil || physical != nil {
+		p.retireLocked(nil)
+	}
+	p.mu.Unlock()
 }

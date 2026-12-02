@@ -265,7 +265,7 @@ if [ "$test_root" = TestInstalledDocumentCommandsThroughJoinedNetworkTCP ]; then
     set -- "$test_root"
     for carrier in ardents-carrier-tcp-tls-v2; do
         set -- "$@" "$test_root/$carrier"
-        for size in empty reference maximum refresh; do
+        for size in empty reference maximum refresh stream-withdraw; do
             set -- "$@" "$test_root/$carrier/$size"
         done
     done

@@ -3,7 +3,6 @@
 package publisher
 
 import (
-	"context"
 	"io"
 	"os"
 )
@@ -11,7 +10,7 @@ import (
 type snapshotSource struct {
 	file    *os.File
 	size    int64
-	staging *snapshotStaging
+	staging *publicationSetup
 	release func()
 }
 
@@ -27,9 +26,4 @@ func (source *snapshotSource) close() error {
 	}
 	source.release()
 	return nil
-}
-
-type snapshotStaging struct {
-	cancel context.CancelFunc
-	done   chan struct{}
 }

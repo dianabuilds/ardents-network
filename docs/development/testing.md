@@ -2632,6 +2632,8 @@ The maintained local profiles are:
   genuine installed `ardents publish`, `ardents link` and `ardents read` against successor
   Reader and Publisher on one installed Endpoint. It requires empty, 64 KiB and
   4 MiB documents and a fresh read after elapsed refresh and predecessor refusal.
+  The stream-withdraw case exchanges bytes in both directions, holds the
+  automatic registration withdrawal and joins it through fresh Administration.
   Each case obtains the Service Credential through pinned `ardents-next` and
   `ardents-custody` commands. Network provisioning uses the signed fixture.
   `publication-timing` checks the original creation and ACK timing brackets;

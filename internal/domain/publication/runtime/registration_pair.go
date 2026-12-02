@@ -22,7 +22,7 @@ type registrationPair struct {
 	receipt        introduction.Receipt
 	recipient      *instance.Recipient
 	descriptor     []byte
-	retired        bool // Publisher mutex; a failed pending refresh cannot allocate another slot.
+	retired        bool // Publisher mutex; claimed for retirement; the slot remains occupied through join.
 	firstACK       time.Time
 	cutoff         time.Time
 	closeOnce      sync.Once
@@ -63,7 +63,7 @@ func (pair *registrationPair) joinCaller() {
 	})
 }
 
-func (pair *registrationPair) close() error {
+func (p *Publisher) closeRegistration(pair *registrationPair) (work, physical error) {
 	pair.closeOnce.Do(func() {
 		if pair.registration != nil {
 			pair.registration.Stop()
@@ -83,6 +83,7 @@ func (pair *registrationPair) close() error {
 			pair.cleanupErr = errors.Join(pair.cleanupErr, cleanup)
 		}
 		pair.joinCaller()
+		p.config.Operation.RetainCleanup(pair.cleanupErr)
 	})
-	return pair.closeErr
+	return pair.closeErr, pair.cleanupErr
 }

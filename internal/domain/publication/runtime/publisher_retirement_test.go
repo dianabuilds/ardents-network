@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
 )
@@ -105,5 +106,79 @@ func TestRegistrationSetupCallerTransfer(t *testing.T) {
 				t.Fatal("transfer detached original Publisher lifetime")
 			}
 		})
+	}
+}
+
+// Reproduce a scheduler tick already selected when withdrawal sealed admission.
+// The runtime's original watcher completion is held until both callers are
+// waiting; neither may cancel the context funding the original owning request.
+func TestRetirementWaitersLeaveClaimedRegistrationsWithWithdraw(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		pairCtx, stopPair := context.WithCancel(ctx)
+		defer stopPair()
+		prior := &registrationPair{ctx: pairCtx, cancel: stopPair, stopCaller: func() bool { return true }}
+		p := &Publisher{ctx: ctx, cancel: cancel, predecessor: prior, retirement: make(chan struct{}), watcherDone: make(chan struct{})}
+		p.self = p
+		p.retireLocked(t.Context())
+		done := make(chan error, 2)
+		go func() { done <- p.Withdraw(t.Context()) }()
+		go func() { done <- p.Close() }()
+		p.retirePredecessor(prior)
+		synctest.Wait()
+		if ctx.Err() != nil || pairCtx.Err() != nil || p.predecessor != prior {
+			t.Fatal("waiter or stale timer interrupted the owning withdrawal")
+		}
+		select {
+		case <-done:
+			t.Fatal("returned before original cleanup")
+		default:
+		}
+		p.closeErr = errors.New("original withdrawal failed")
+		close(p.watcherDone)
+		if <-done != p.closeErr || <-done != p.closeErr || p.Withdraw(ctx) != p.closeErr {
+			t.Fatal("terminal result changed between callers")
+		}
+	})
+}
+
+func TestRetiredPredecessorRetainsPhysicalOnlyFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	physical := errors.New("joined registration cleanup failed")
+	pair := &registrationPair{cleanupErr: physical}
+	// Downstream Close and CleanupResult are separate receipts. Exercise the
+	// upper owner's handoff with a completed pair whose work result was nil.
+	pair.closeOnce.Do(func() {})
+	p := &Publisher{ctx: ctx, cancel: cancel, predecessor: pair, retirement: make(chan struct{})}
+	p.retirePredecessor(pair)
+	if p.predecessor != nil || !p.closed || ctx.Err() == nil || !errors.Is(p.cleanupErr, physical) {
+		t.Fatal("evicted predecessor lost physical refusal", p.cleanupErr)
+	}
+}
+
+func TestWithdrawalLeavesJoiningPredecessorWithScheduler(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	prior := &registrationPair{cancel: func() { close(entered); <-release }, stopCaller: func() bool { return true }}
+	p := &Publisher{ctx: ctx, cancel: cancel, predecessor: prior, retirement: make(chan struct{})}
+	schedulerDone := make(chan struct{})
+	go func() { defer close(schedulerDone); p.retirePredecessor(prior) }()
+	<-entered
+	p.mu.Lock()
+	if !prior.retired || p.predecessor != prior {
+		t.Error("released predecessor slot before join")
+	}
+	p.retireLocked(t.Context())
+	p.mu.Unlock()
+	// The scheduler owns this pair. An attempt to send on its absent
+	// registration here would be refused and retained as a withdrawal error.
+	p.finishWithdrawal()
+	close(release)
+	<-schedulerDone
+	if p.failure != nil || p.predecessor != nil {
+		t.Fatal("withdrawal reused scheduler's registration", p.failure)
 	}
 }
