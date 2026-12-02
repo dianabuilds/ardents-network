@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/spending"
-	"github.com/dianabuilds/ardents-network/internal/durablefile"
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 

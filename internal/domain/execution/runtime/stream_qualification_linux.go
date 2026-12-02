@@ -8,7 +8,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/application/streamqualification"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
-	"github.com/dianabuilds/ardents-network/internal/domain/execution/worker"
+	"github.com/dianabuilds/ardents-network/internal/host/worker"
 )
 
 // streamProtocol is the fixed Stream qualification inventory. It mirrors the

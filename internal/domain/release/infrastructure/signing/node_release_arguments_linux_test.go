@@ -1,7 +1,7 @@
 package signing
 
 import (
-	artifactio "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"testing"
 )
 

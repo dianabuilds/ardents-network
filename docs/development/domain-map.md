@@ -180,7 +180,7 @@ Public infrastructure descriptor and inventory preparation belongs to
 root-controlled input, ext4 check and exclusive durable output.
 
 The owner-only generation stores share filesystem operations and generation
-encodings in `internal/durablefile` (R1, #764). The package implements bounded
+encodings in `internal/host/durablefile` (R1, #764). The package implements bounded
 reads, exclusive creation, staged replacement, generation pruning, the
 watermark floor codec, owned-root inspection, directory sync and Unix root
 lease acquisition with a regular-file and single-link identity check. Each
@@ -423,7 +423,7 @@ delivery: `source prepare-state`, `ardents-next platform initialize-trust`/`unit
 `systemctl start ardents-source` with the mandatory `platform check`
 ExecStartPre gate and `source serve-retained`, stop/relaunch/forward program
 change, and `source repair-retained` for a dead retained producer. The existing
-`internal/platform/systemd` owner renders the canonical infrastructure unit and
+`internal/host/systemd` owner renders the canonical infrastructure unit and
 compares the loaded policy with the admitted command and actual ControlPID. Release
 retains trust/floors; State alone supplies opaque signed/time/participation
 inspection. Native manager matching and zero-execution observations grant no
@@ -460,7 +460,7 @@ keep their independent custody; no accepting cache crosses these lifetimes.
 | Process resource protection | `processguard` owns the original process and cgroup observations and the fail-closed resource profile check. | `node` and `network/source/serving` own the runtime reaction and joined completion. Network State and Hosting retain their own acceptance and provider-period budget policies. |
 | Provisioning composition and signing owner | `ardents-next network prepare-initial-keys` owns a strict finite public count, fresh distinct State/Node keys, original protected files, secret erasure and a public-only receipt, without creating identities or accepting authority. `ardents-next network prepare-initial-node-record`, `prepare-initial-epoch` and `prepare-closed-profile` adapt bounded public declarations directly to Network's canonical unsigned preparation, retaining fresh native output custody. Its separate `sign-initial-node-record`, `sign-initial-epoch` and `sign-closed-profile` consumers retain exact reviewed preparations, independent purpose-specific public pins, original protected private custody/time and exclusive durable output | Private keys stay in offline command composition, outside Network; State acceptance, assignment redraw and runtime launch are not admitted. Unsigned grammar and durable output grant neither signature nor current authority; private issuer-profile signing belongs to Admission; no new Control domain or generic signing service is introduced |
 | Integration/regression harness | Registered test composition across genuine new public/application contracts | It is not a product domain, production coordinator or new test-only command; domain-local tests remain with domain rules |
-| Document Application | `internal/application/localsnapshot` reads the selected local file for publication. `internal/application/document` owns bounded byte exchange, multiplexing and credit. Its `localread` package reads the supplied Target Link, obtains the completed document and writes escaped text to the local terminal. | Application semantics remain outside Execution and Service Connection. The confined worker receives the selected snapshot and bounded bytes, never destination, publication or Endpoint authority. This product-specific owner is not another network authority |
+| Document Application | `internal/host/snapshot` reads the selected local file for publication. `internal/application/document` owns bounded byte exchange, multiplexing and credit. Its `localread` package reads the supplied Target Link, obtains the completed document and writes escaped text to the local terminal. | Application semantics remain outside Execution and Service Connection. The confined worker receives the selected snapshot and bounded bytes, never destination, publication or Endpoint authority. This product-specific owner is not another network authority |
 | Local Application IPC | AAI4 byte-stream Connection requests, ordered local streams and separately authorized Administration publication/withdrawal and fixed byte-stream upgrade; shared `internal/application/endpointstream`, its `client`, `server` and `targetlink`, separate `application/console` and `administration` | Interface admission and local transport cleanup remain explicit; an IPC request, peer socket or READY message cannot attest a qualified Job. The Administration upgrade admits a local attachment. The authenticated Service Connection supplies the remote profile and terminal result |
 | Disclosure and diagnostics | Receipt-bound heap-dump verification in `tests/diagnostics/heapdump`, shared finite local/OTLP observation catalogue, retained-event decoding and canonical command-report formatting in `diagnostics/runtimeevent`; the SDK exporter remains in `diagnostics/telemetry`. The explicit `diagnostics/measurement` leaf records finite internal stage and resource aggregates without I/O or authority. Original owners retain queue/stock/credit and physical release semantics; capture owns only detached numeric observations and bounded history. Genuine command/runtime composition supplies owner results and joins cleanup before terminal reporting. The [diagnostic owner](local-diagnostics.md#domain-observation-boundaries) distinguishes observed command boundaries from unmeasured internal activity. The ACA1 disclosure-catalog reader and its unified inspection report retired with ADR-0127 (#647); authority facts are verified and reported by their own successor domain owners, and acceptance outcomes come only from the qualification harness | Observations never decide admission, authorize State, Release or runtime work, or create a global cross-role trace. These are supporting mechanisms, not a generic Control authority |
 | Qualification | Selected Run/workload composition, observers, measurements, completion barriers and retained reports; current `application/streamqualification` and its fixed stream worker | Qualification is a proof producer with its own selected environment, not an ordinary Job, a permission issuer or a runtime domain substitute. A passing module test cannot qualify an installed product |
@@ -581,7 +581,7 @@ initializes and owns Store. Native deployment may supply paths/access but cannot
 write their contents or interpret detached observations as runtime rights.
 
 Source's actual original plan/TLS/input lifetime and State Current/Wait/Close
-remain with its command/runtime owners. `internal/platform/artifacts` shares the
+remain with its command/runtime owners. `internal/host/artifacts` shares the
 Linux directory traversal and original-descriptor reobservation used by Source,
 platform pre-start, and offline Network commands. It also owns the bounded
 regular-file read shared by Source and platform pre-start. Each invocation retains its
@@ -794,7 +794,7 @@ remove a successor's guard. Program authorization remains separate in Release; n
 software proof nor lease availability certifies predecessor completion.
 
 Platform infrastructure launch is supporting command composition in
-`internal/platform/launch/native_linux.go`, not a restored Installation domain.
+`internal/command/launch/native_linux.go`, not a restored Installation domain.
 Enrollment/Release bind the exact signed program/template; root-controlled
 operator configuration binds the immutable runtime copy and configuration
 digest. A mandatory privileged systemd pre-start checks the actual loaded

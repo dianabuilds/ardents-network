@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/dianabuilds/ardents-network/internal/durablefile"
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
 type rootLease struct{ file *os.File }

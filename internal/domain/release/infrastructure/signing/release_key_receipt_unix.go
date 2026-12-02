@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"io"
 
-	artifactio "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // releaseKeyInventory contains only the detached public parts of the five

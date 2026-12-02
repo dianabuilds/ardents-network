@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // RunCommand owns the native infrastructure artifact operation and its bounded report.

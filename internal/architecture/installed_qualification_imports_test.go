@@ -15,7 +15,7 @@ func installedQualificationImport(source, dependency, local string, localImport 
 	if source == "internal/domain/release/infrastructure/platform_release_linux_test.go" {
 		switch dependency {
 		case modulePath + "/internal/domain/network/duty", modulePath + "/internal/domain/network/state",
-			modulePath + "/internal/platform/systemd", modulePath + "/tests/epochfixture/network",
+			modulePath + "/internal/host/systemd", modulePath + "/tests/epochfixture/network",
 			"github.com/theupdateframework/go-tuf/v2/metadata":
 			return importAllowed
 		}
@@ -25,7 +25,7 @@ func installedQualificationImport(source, dependency, local string, localImport 
 		switch source {
 		case "internal/domain/endpoint/connection_accepted_request_installed_linux_test.go":
 			switch local {
-			case "internal/domain/admission/receiving", "internal/domain/connection", "internal/domain/execution/runtime", "internal/domain/execution/worker",
+			case "internal/domain/admission/receiving", "internal/domain/connection", "internal/domain/execution/runtime", "internal/host/worker",
 				"internal/domain/hosting", "internal/domain/route/ardp", "internal/domain/route/receiver", "internal/domain/route/transport",
 				"tests/e2e/endpoint", "tests/e2e/node/processfixture":
 				return importAllowed
@@ -156,7 +156,7 @@ func installedQualificationImport(source, dependency, local string, localImport 
 
 	if localImport && (source == "tests/e2e/nodeinstalled/descriptor_platform_native_linux_test.go" || source == "tests/e2e/nodeinstalled/forwarding_platform_native_linux_test.go" || source == "tests/e2e/nodeinstalled/join_platform_native_linux_test.go") {
 		switch local {
-		case "internal/domain/admission", "internal/domain/hosting", "internal/domain/network/duty", "internal/domain/network/state", "internal/platform/systemd",
+		case "internal/domain/admission", "internal/domain/hosting", "internal/domain/network/duty", "internal/domain/network/state", "internal/host/systemd",
 			"internal/platform/processguard", "internal/domain/reachability", "internal/domain/release/infrastructure", "internal/domain/release/infrastructure/launch",
 			"tests/e2e/node/processfixture", "tests/epochfixture/network", "tests/networkfixture", "tests/releasefixture":
 			return importAllowed
@@ -164,7 +164,7 @@ func installedQualificationImport(source, dependency, local string, localImport 
 	}
 	if localImport && source == "tests/e2e/nodeinstalled/introduction_repair_platform_native_linux_test.go" {
 		switch local {
-		case "internal/domain/hosting", "internal/domain/network/duty", "internal/domain/network/state", "internal/platform/systemd",
+		case "internal/domain/hosting", "internal/domain/network/duty", "internal/domain/network/state", "internal/host/systemd",
 			"internal/platform/processguard", "internal/domain/release/infrastructure", "internal/domain/release/infrastructure/launch",
 			"tests/e2e/node/processfixture", "tests/epochfixture/network", "tests/networkfixture", "tests/releasefixture":
 			return importAllowed

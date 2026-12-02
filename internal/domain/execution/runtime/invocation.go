@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
-	"github.com/dianabuilds/ardents-network/internal/domain/execution/worker"
+	"github.com/dianabuilds/ardents-network/internal/host/worker"
 )
 
 // Invocation retains the original qualified launch and its one complete use.

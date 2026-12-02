@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/dianabuilds/ardents-network/internal/domain/execution/worker"
+	"github.com/dianabuilds/ardents-network/internal/host/worker"
 )
 
 func (documentProtocol) initialize(context.Context, *worker.Attachment, [32]byte, string) error {

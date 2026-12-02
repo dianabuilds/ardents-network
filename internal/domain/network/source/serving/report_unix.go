@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 

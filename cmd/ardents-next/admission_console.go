@@ -7,7 +7,7 @@ import (
 	"os"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/console"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 func admissionConfig(args []string, value any) error {

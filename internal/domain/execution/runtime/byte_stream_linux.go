@@ -8,7 +8,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/application/document"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
-	"github.com/dianabuilds/ardents-network/internal/domain/execution/worker"
+	"github.com/dianabuilds/ardents-network/internal/host/worker"
 )
 
 type byteStreamProtocol struct{ textWorkerInventory }

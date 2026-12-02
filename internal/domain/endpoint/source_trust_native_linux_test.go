@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	sourcefixture "github.com/dianabuilds/ardents-network/tests/e2e/source"
 )
 

@@ -6,7 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
-	artifactio "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"strings"
 	"testing"
 	"time"

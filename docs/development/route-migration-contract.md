@@ -152,7 +152,7 @@ complete registration.
 The current Route implementation lives at `internal/domain/route`. Its local imports
 are restricted to the current registered owners and exact package-map edges.
 `internal/domain/route/selection` additionally consumes the shared durable filesystem
-mechanism `internal/durablefile` (R1, #764), a new foundation mechanism with
+mechanism `internal/host/durablefile` (R1, #764), a new foundation mechanism with
 no old-runtime lineage; this is a registered package-map edge, not a predecessor
 import. `internal/domain/route/introduction` likewise consumes the shared pure
 path-validation grammar leaf `internal/pathcheck` (G7, #772), another new

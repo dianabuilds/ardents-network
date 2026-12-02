@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
 // Detached policy fixtures grant no manager/cgroup proof. The public adapter

@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"os"
 
-	artifactio "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 var errInitialKeys = errors.New("initial Network key preparation unavailable")

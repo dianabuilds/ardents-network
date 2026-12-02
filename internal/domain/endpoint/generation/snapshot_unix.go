@@ -14,7 +14,7 @@ import (
 	"syscall"
 
 	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
-	"github.com/dianabuilds/ardents-network/internal/durablefile"
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 

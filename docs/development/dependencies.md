@@ -1067,7 +1067,7 @@ acquisition, polling and close. This test-only mechanism grants no production
 Forwarding import, native Start, bootstrap acceptance or installed qualification.
 No dependency version, first-party unsafe or cgo is introduced.
 
-**Unix-family inspection port (#850):** only the shared `internal/durablefile`
+**Unix-family inspection port (#850):** only the shared `internal/host/durablefile`
 mechanism leaf (`relative_open_unix.go`, Linux and macOS) uses the already
 selected `golang.org/x/sys v0.50.0/unix` for the directory-relative `Openat`
 the durable-store inspection idiom requires. The port normalizes the two
@@ -1079,7 +1079,7 @@ is a capability port under ADR-0125/ADR-0129, not a new platform commitment.
 **Windows platform use:** current platform-specific owners use
 `golang.org/x/sys/windows` on Windows to create owner-only roots and files
 with explicit security descriptors and to inspect existing roots and files by
-handle. The shared `internal/durablefile` mechanism (`owner_root_windows.go`,
+handle. The shared `internal/host/durablefile` mechanism (`owner_root_windows.go`,
 `root_creation_windows.go` and `owner_file_windows.go`) is consumed by
 `internal/domain/route/selection` and `internal/domain/network/duty`; their
 Windows lease owners retain their own lock handles. Existing security descriptors

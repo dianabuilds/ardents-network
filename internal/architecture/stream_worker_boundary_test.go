@@ -19,10 +19,10 @@ import (
 // routine edit.
 func TestStreamWorkerActivationHasOnlyTrustedCallers(t *testing.T) {
 	root := repositoryRoot(t)
-	workerPackage := modulePath + "/internal/domain/execution/worker"
+	workerPackage := modulePath + "/internal/host/worker"
 	allowed := map[string]bool{
-		"internal/domain/execution/worker/stream_activation_installed_linux_test.go": true,
-		"internal/domain/execution/runtime/stream_qualification_linux.go":            true,
+		"internal/host/worker/stream_activation_installed_linux_test.go":  true,
+		"internal/domain/execution/runtime/stream_qualification_linux.go": true,
 	}
 	walk(t, root, func(filename string, entry os.DirEntry) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
@@ -36,7 +36,7 @@ func TestStreamWorkerActivationHasOnlyTrustedCallers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		inWorkerPackage := strings.HasPrefix(relative, "internal/domain/execution/worker/")
+		inWorkerPackage := strings.HasPrefix(relative, "internal/host/worker/")
 		importsWorker := false
 		for _, imported := range file.Imports {
 			if dependency, err := strconv.Unquote(imported.Path.Value); err == nil && dependency == workerPackage {

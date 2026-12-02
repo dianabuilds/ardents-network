@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
-	"github.com/dianabuilds/ardents-network/internal/domain/execution/worker"
+	"github.com/dianabuilds/ardents-network/internal/host/worker"
 )
 
 // textWorkerInventory is shared by the Document and Byte Stream launch profiles.

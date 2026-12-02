@@ -148,7 +148,7 @@ func networkFixtureImport(source, dependency, local string, localImport bool) im
 		return explicitImportResult(local == "tests/e2e/node" || local == "tests/e2e/source")
 	}
 	if source == "internal/domain/release/infrastructure/preparation_native_linux_test.go" && localImport {
-		return explicitImportResult(local == "internal/platform/artifacts")
+		return explicitImportResult(local == "internal/host/artifacts")
 	}
 	if localImport && local == "tests/e2e/node/processfixture" {
 		switch source {

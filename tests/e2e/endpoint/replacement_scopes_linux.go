@@ -6,9 +6,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dianabuilds/ardents-network/internal/platform/cgroup"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd/observation"
+	"github.com/dianabuilds/ardents-network/internal/host/cgroup"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd/observation"
 )
 
 // RequireStoppedEndpointScopes checks the original kernel scopes and activation sockets after Stop.

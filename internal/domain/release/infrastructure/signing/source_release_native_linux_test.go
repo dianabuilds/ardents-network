@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
 

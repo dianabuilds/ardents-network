@@ -6,11 +6,11 @@ import (
 	"debug/elf"
 	"encoding/json"
 	"errors"
-	artifactio "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
 // Roles select only their existing Release plan namespace and immutable target.

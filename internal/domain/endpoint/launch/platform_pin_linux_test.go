@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/plan"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // The privileged pre-start check binds the exact launch declaration digest before

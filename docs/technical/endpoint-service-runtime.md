@@ -296,7 +296,7 @@ attachment. The authenticated Service terminal outcome covers network
 completion.
 
 Administration and the local Endpoint publisher read the selected file through
-`internal/application/localsnapshot`. Each clears its copy after transferring
+`internal/host/snapshot`. Each clears its copy after transferring
 the bytes.
 
 The Endpoint declaration may bind a distinct Publisher storage root with

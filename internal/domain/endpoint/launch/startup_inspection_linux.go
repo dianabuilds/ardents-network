@@ -12,8 +12,8 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/generation"
-	"github.com/dianabuilds/ardents-network/internal/platform/process"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/process"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
 // Startup retains independently observed installed bytes, the original service

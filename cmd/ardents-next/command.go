@@ -6,11 +6,11 @@ import (
 	"io"
 	"os"
 
+	platformlaunch "github.com/dianabuilds/ardents-network/internal/command/launch"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/operator"
 	endpointcommand "github.com/dianabuilds/ardents-network/internal/domain/endpoint/command"
 	nodereceive "github.com/dianabuilds/ardents-network/internal/domain/node/receive"
-	platformlaunch "github.com/dianabuilds/ardents-network/internal/platform/launch"
 )
 
 func run(ctx context.Context, arguments []string, out, diagnostic io.Writer) (code int) {

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dianabuilds/ardents-network/internal/durablefile"
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
 const (

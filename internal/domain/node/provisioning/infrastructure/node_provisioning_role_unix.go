@@ -2,7 +2,7 @@
 
 package infrastructure
 
-import "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+import "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 
 // Provisioning shares a mechanism, while the entry point fixes the role and
 // therefore the independent declarations, key purpose and receipt namespace.

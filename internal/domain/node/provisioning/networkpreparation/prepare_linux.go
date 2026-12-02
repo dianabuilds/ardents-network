@@ -12,8 +12,8 @@ import (
 	"syscall"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkdraft"
-	"github.com/dianabuilds/ardents-network/internal/durablefile"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
 // Prepare writes one unsigned artifact from the original public

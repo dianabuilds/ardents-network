@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkdraft"
-	artifactio "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 func parseNetworkSigningKey(raw []byte) (ed25519.PrivateKey, error) {

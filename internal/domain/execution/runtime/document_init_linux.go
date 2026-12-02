@@ -7,7 +7,7 @@ import (
 	"errors"
 
 	"github.com/dianabuilds/ardents-network/internal/application/document"
-	"github.com/dianabuilds/ardents-network/internal/domain/execution/worker"
+	"github.com/dianabuilds/ardents-network/internal/host/worker"
 )
 
 // Fixed bounded document INIT belongs to the document Application. This platform seam performs only that

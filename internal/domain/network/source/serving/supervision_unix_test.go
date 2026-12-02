@@ -10,7 +10,7 @@ import (
 	"testing/synctest"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // These barriers model only the supervisor's physical join contract. They do

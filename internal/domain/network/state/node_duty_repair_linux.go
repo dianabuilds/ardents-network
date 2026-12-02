@@ -14,7 +14,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/stoppedunit"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd/observation"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd/observation"
 )
 
 // nodeDutyRepairNative binds one node-duty role's portable repair descriptor to

@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	endpointunit "github.com/dianabuilds/ardents-network/internal/domain/endpoint/unit"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd/observation"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd/observation"
+	endpointunit "github.com/dianabuilds/ardents-network/internal/host/systemd/unit"
 )
 
 type managerProperties = observation.Properties

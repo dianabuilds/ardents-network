@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
 // VerifyNativeEndpointReplacement exercises the original Endpoint and its signed replacement.

@@ -28,7 +28,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 
 	sourcefixture "github.com/dianabuilds/ardents-network/tests/e2e/source"

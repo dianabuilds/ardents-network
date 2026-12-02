@@ -5,7 +5,7 @@ package selection
 import (
 	"os"
 
-	"github.com/dianabuilds/ardents-network/internal/durablefile"
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
 // validateOwnerOnlyRoot checks the original Windows root and entries without

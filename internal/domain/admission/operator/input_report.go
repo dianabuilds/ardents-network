@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/telemetry"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 func readAdmissionOperatorConfig(ctx context.Context, args []string) (raw []byte, collector, outcome string) {

@@ -23,8 +23,8 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/introduction"
 	routereceiver "github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
 )
 
 func issueRouteBatch(ctx context.Context, authority routeAdmissionAuthority, plan issuer.Plan, batch []byte, bootstrap bool) ([]byte, error) {

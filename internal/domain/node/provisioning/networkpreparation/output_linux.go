@@ -6,7 +6,7 @@ import (
 	"os"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkdraft"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // publish writes one of the three fixed unsigned artifacts.

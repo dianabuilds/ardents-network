@@ -6,7 +6,7 @@ import (
 	"os"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkdraft"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // publishInventory holds finite output through the original custody check.

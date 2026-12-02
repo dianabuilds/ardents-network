@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd/observation"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd/observation"
 )
 
 // NodeDeclaration checks the retained declaration bound to a Node role.

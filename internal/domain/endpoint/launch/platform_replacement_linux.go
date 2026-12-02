@@ -9,11 +9,11 @@ import (
 	"strings"
 
 	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
-	endpointunit "github.com/dianabuilds/ardents-network/internal/domain/endpoint/unit"
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment"
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
-	"github.com/dianabuilds/ardents-network/internal/platform/cgroup"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/cgroup"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
+	endpointunit "github.com/dianabuilds/ardents-network/internal/host/systemd/unit"
 )
 
 // StagePlatformSuccessor seals a different generation in a new immutable

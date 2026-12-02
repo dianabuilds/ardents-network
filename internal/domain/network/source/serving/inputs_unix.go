@@ -8,7 +8,7 @@ import (
 	"os"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // AcquireInputs retains the original serving declaration and its declared

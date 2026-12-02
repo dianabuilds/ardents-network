@@ -5,8 +5,8 @@ package publisher
 import (
 	"context"
 
-	"github.com/dianabuilds/ardents-network/internal/application/localsnapshot"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
+	"github.com/dianabuilds/ardents-network/internal/host/snapshot"
 )
 
 // LaunchSnapshotFile freezes the selected bounded document input before launching

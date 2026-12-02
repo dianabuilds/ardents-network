@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dianabuilds/ardents-network/internal/durablefile"
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
 // maximumStateBytes bounds one serialized closed Entry set generation.

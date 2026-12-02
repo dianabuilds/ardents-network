@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd/observation"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd/observation"
 )
 
 // platformCheckBinding projects the sole privileged F-25 pre-start argv from the

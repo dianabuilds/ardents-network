@@ -2,7 +2,7 @@ package launch
 
 import (
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/plan"
-	endpointunit "github.com/dianabuilds/ardents-network/internal/domain/endpoint/unit"
+	endpointunit "github.com/dianabuilds/ardents-network/internal/host/systemd/unit"
 )
 
 // Template checks precede writable-root admission, retaining the original first refusal.

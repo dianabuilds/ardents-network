@@ -22,7 +22,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkdraft"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkpreparation"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networksigning"
-	artifactio "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	provisionfixture "github.com/dianabuilds/ardents-network/tests/networkfixture"
 )
 

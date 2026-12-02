@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	artifactio "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	provisionfixture "github.com/dianabuilds/ardents-network/tests/networkfixture"
 )
 

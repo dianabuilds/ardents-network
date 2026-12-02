@@ -4,7 +4,7 @@ package infrastructure
 
 import (
 	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // controlPublic32 decodes one non-zero public 32-byte identifier for the

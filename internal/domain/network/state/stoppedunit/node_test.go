@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd/observation"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd/observation"
 )
 
 func nodeDutyRepairPolicyFixture(t *testing.T, role string) (observation.Properties, observation.Properties) {

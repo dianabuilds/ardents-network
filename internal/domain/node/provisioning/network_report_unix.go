@@ -4,7 +4,7 @@ package provisioning
 
 import (
 	"context"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"io"
 )
 

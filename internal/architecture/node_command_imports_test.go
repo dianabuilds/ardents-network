@@ -7,7 +7,7 @@ func nodeAndSourceCommandImport(source, dependency, local string, localImport bo
 	if localImport {
 		switch source {
 		case "internal/domain/node/runtime/credential_unix.go", "internal/domain/node/runtime/join_credential_unix.go":
-			return explicitImportResult(local == "internal/durablefile" || local == "internal/pathcheck")
+			return explicitImportResult(local == "internal/host/durablefile" || local == "internal/pathcheck")
 		}
 		switch local {
 		case "internal/domain/node", "internal/domain/node/internal/credential":
@@ -36,7 +36,7 @@ func nodeAndSourceCommandImport(source, dependency, local string, localImport bo
 		case "internal/domain/node/command/process.go":
 			return explicitImportResult(local == "internal/platform/processguard")
 		case "internal/domain/node/command/input.go", "internal/domain/node/command/role_input.go":
-			return explicitImportResult(local == "internal/platform/artifacts")
+			return explicitImportResult(local == "internal/host/artifacts")
 		case "internal/domain/node/command/report.go", "internal/domain/node/command/report_test.go",
 			"internal/domain/node/command/role_report.go", "internal/domain/node/command/role_report_test.go":
 			return explicitImportResult(local == "internal/domain/node/runtime")
@@ -55,17 +55,17 @@ func nodeAndSourceCommandImport(source, dependency, local string, localImport bo
 	if strings.HasPrefix(source, "internal/domain/network/source/command/") && localImport {
 		switch source {
 		case "internal/domain/network/source/command/prepare_linux.go":
-			return explicitImportResult(local == "internal/domain/endpoint" || local == "internal/domain/network/source/preparation" || local == "internal/pathcheck" || local == "internal/platform/artifacts")
+			return explicitImportResult(local == "internal/domain/endpoint" || local == "internal/domain/network/source/preparation" || local == "internal/pathcheck" || local == "internal/host/artifacts")
 		case "internal/domain/network/source/command/inspect_linux.go":
-			return explicitImportResult(local == "internal/domain/network/source/inspection" || local == "internal/platform/artifacts" || local == "internal/canonicaldigest")
+			return explicitImportResult(local == "internal/domain/network/source/inspection" || local == "internal/host/artifacts" || local == "internal/canonicaldigest")
 		case "internal/domain/network/source/command/serve_linux.go":
-			return explicitImportResult(local == "internal/domain/network/source/serving" || local == "internal/platform/artifacts")
+			return explicitImportResult(local == "internal/domain/network/source/serving" || local == "internal/host/artifacts")
 		case "internal/domain/network/source/command/command_linux_test.go":
 			return explicitImportResult(local == "internal/domain/network/source/serving")
 		case "internal/domain/network/source/command/serving_output_linux_test.go":
 			return explicitImportResult(local == "internal/domain/network/source/serving" || local == "internal/domain/network/state")
 		case "internal/domain/network/source/command/state_lifetime_linux_test.go":
-			return explicitImportResult(local == "internal/platform/artifacts" || local == "internal/domain/network/duty" ||
+			return explicitImportResult(local == "internal/host/artifacts" || local == "internal/domain/network/duty" ||
 				local == "internal/domain/network/source" || local == "internal/domain/network/source/serving" ||
 				local == "internal/domain/network/source/servingdeclaration" || local == "internal/domain/network/state" ||
 				local == "tests/e2e/node" || local == "tests/e2e/source" || local == "tests/epochfixture/network")

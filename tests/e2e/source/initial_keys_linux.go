@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	artifactio "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 func InitialKeyArguments(t *testing.T, parent string, count int) (string, string) {

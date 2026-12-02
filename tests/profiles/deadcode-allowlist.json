@@ -706,7 +706,7 @@
           "internal/application/document.initializeWorker",
           "internal/application/document.publisherConnections.supplySnapshotBlock",
           "internal/application/document.serveWorkerConnections",
-          "internal/application/localsnapshot.Read",
+          "internal/host/snapshot.Read",
           "internal/domain/connection.AuthenticatedAttachment.OpenPublisherSegment",
           "internal/domain/connection.AuthenticatedAttachment.OpenPublisherTransferSegment",
           "internal/domain/connection.AuthenticatedAttachment.openPublisherStream",
@@ -935,7 +935,7 @@
           "internal/domain/node/provisioning/networkdraft.ParseTime",
           "internal/domain/node/provisioning/networkdraft.profilePreparationKey.UnmarshalJSON",
           "internal/domain/node/provisioning/networkdraft.profilePreparationNode.UnmarshalJSON",
-          "internal/platform/artifacts.DecodeDeclaration"
+          "internal/host/artifacts.DecodeDeclaration"
         ],
         "classification": "portable unsigned Network formats behind native offline custody",
         "rationale": "The fixed production preparation and signing paths use these functions after a native standalone original-file open. The non-Linux preparation and signing adapters refuse before custody acquisitions. Portable independent Record, Epoch and Closed Profile byte tests still execute these canonical format rules.",
@@ -954,11 +954,11 @@
       {
         "symbols": [
           "internal/domain/admission/issuance.DecodeInstalledResultSetup",
-          "internal/platform/systemd.InfrastructureAccount",
-          "internal/platform/systemd.InfrastructureUnit.Render",
-          "internal/platform/systemd.InfrastructureUnit.checkProgram",
-          "internal/platform/systemd.InfrastructureUnit.prestartArgs",
-          "internal/platform/systemd.InfrastructureUnit.runtimeArgs",
+          "internal/host/systemd.InfrastructureAccount",
+          "internal/host/systemd.InfrastructureUnit.Render",
+          "internal/host/systemd.InfrastructureUnit.checkProgram",
+          "internal/host/systemd.InfrastructureUnit.prestartArgs",
+          "internal/host/systemd.InfrastructureUnit.runtimeArgs",
           "internal/domain/release/infrastructure/launch.Declaration.unit",
           "internal/domain/release/infrastructure/launch.below",
           "internal/domain/release/infrastructure/launch.credentialPaths",
@@ -1257,9 +1257,9 @@
           "internal/domain/release/endpoint.coherentReleasePair",
           "internal/domain/release/endpoint.CoherentTargets",
           "internal/domain/release/endpoint.authenticate",
-          "internal/platform/cgroup.parseEvents",
-          "internal/platform/cgroup.scopeUnit",
-          "internal/platform/cgroup.workerScope",
+          "internal/host/cgroup.parseEvents",
+          "internal/host/cgroup.scopeUnit",
+          "internal/host/cgroup.workerScope",
           "internal/domain/endpoint/launch.ReadOwnedRequest",
           "internal/domain/endpoint/launch.Request.BundleRoot",
           "internal/domain/endpoint/launch.Request.ManifestSHA256",
@@ -1281,31 +1281,31 @@
           "internal/domain/endpoint/launch.successorContinuity",
           "internal/domain/endpoint/launch.targetObservation.observation",
           "internal/domain/endpoint/generation.Names",
-          "internal/platform/process.credentials",
-          "internal/platform/process.invocationMatches",
-          "internal/platform/process.startClock",
+          "internal/host/process.credentials",
+          "internal/host/process.invocationMatches",
+          "internal/host/process.startClock",
           "internal/domain/endpoint/plan.PlatformBelow",
           "internal/domain/endpoint/plan.PlatformLaunch.Valid",
           "internal/domain/endpoint/plan.PlatformSourceCredentials",
           "internal/domain/endpoint/plan.PlatformWritableRoots",
           "internal/domain/endpoint/plan.ReadOwned",
           "internal/domain/endpoint/plan.readOwned",
-          "internal/platform/systemd/observation.Contains",
-          "internal/platform/systemd/observation.Decode",
-          "internal/platform/systemd/observation.Matches",
-          "internal/platform/systemd/observation.observeJSONValue",
-          "internal/domain/endpoint/unit.EndpointTemplate.Render",
-          "internal/domain/endpoint/unit.PrepareEndpointTemplate",
-          "internal/domain/endpoint/unit.RenderPlatform",
-          "internal/domain/endpoint/unit.VerifyListeningSocket",
-          "internal/domain/endpoint/unit.VerifyNoJob",
-          "internal/domain/endpoint/unit.VerifyStoppedSocket",
-          "internal/domain/endpoint/unit.endpointExecObservation",
-          "internal/domain/endpoint/unit.platformCheckArgs",
-          "internal/domain/endpoint/unit.quoteUnitPath",
-          "internal/domain/endpoint/unit.unitPath",
-          "internal/domain/endpoint/unit.verifyActivationSocketState",
-          "internal/domain/endpoint/unit.verifyRunningInvocation",
+          "internal/host/systemd/observation.Contains",
+          "internal/host/systemd/observation.Decode",
+          "internal/host/systemd/observation.Matches",
+          "internal/host/systemd/observation.observeJSONValue",
+          "internal/host/systemd/unit.EndpointTemplate.Render",
+          "internal/host/systemd/unit.PrepareEndpointTemplate",
+          "internal/host/systemd/unit.RenderPlatform",
+          "internal/host/systemd/unit.VerifyListeningSocket",
+          "internal/host/systemd/unit.VerifyNoJob",
+          "internal/host/systemd/unit.VerifyStoppedSocket",
+          "internal/host/systemd/unit.endpointExecObservation",
+          "internal/host/systemd/unit.platformCheckArgs",
+          "internal/host/systemd/unit.quoteUnitPath",
+          "internal/host/systemd/unit.unitPath",
+          "internal/host/systemd/unit.verifyActivationSocketState",
+          "internal/host/systemd/unit.verifyRunningInvocation",
           "internal/pathcheck.LiteralPOSIXPath",
           "internal/domain/release.OpenRetained"
         ],
@@ -2254,10 +2254,10 @@
       },
       {
         "symbols": [
-          "internal/durablefile.ReplaceWatermark"
+          "internal/host/durablefile.ReplaceWatermark"
         ],
-        "classification": "Linux-native successor composition, no Windows production path (internal/durablefile)",
-        "rationale": "This exact internal/durablefile helper is the shared watermark-floor replacement (R1, #764) consumed only by the internal/domain/route/selection durable owner, whose native composition Windows refuses before opening. It is production-dead on windows-amd64 only; the other durablefile helpers remain Windows-reachable through their duty/State/release consumers, and Linux production reachability is unchanged and required. No Windows native/runtime support is granted.",
+        "classification": "Linux-native successor composition, no Windows production path (internal/host/durablefile)",
+        "rationale": "This exact internal/host/durablefile helper is the shared watermark-floor replacement (R1, #764) consumed only by the internal/domain/route/selection durable owner, whose native composition Windows refuses before opening. It is production-dead on windows-amd64 only; the other durablefile helpers remain Windows-reachable through their duty/State/release consumers, and Linux production reachability is unchanged and required. No Windows native/runtime support is granted.",
         "owner": "Product Owner and Codex; successor platform-led delivery",
         "retirement": "Remove this exact Windows entry when a selected genuine Windows native composition reaches it, or when the owning operation is retired. Lost Linux production reachability requires repair, not another allowance."
       },
@@ -2291,11 +2291,11 @@
       },
       {
         "symbols": [
-          "internal/platform/process.sourceRecoveryPrincipal",
-          "internal/platform/process.sourceRecoveryProcMount"
+          "internal/host/process.sourceRecoveryPrincipal",
+          "internal/host/process.sourceRecoveryProcMount"
         ],
-        "classification": "Linux-native successor composition, no Windows production path (internal/platform/process)",
-        "rationale": "These exact internal/platform/process functions are reached by the genuine Linux native composition (platform unit/check, installed runtime, native manager observation) but Windows refuses the corresponding native operation before opening these owners. They are production-dead on windows-amd64 only; Linux production reachability is unchanged and required. Portable rule tests retain behavior coverage where applicable. No Windows native/runtime support is granted.",
+        "classification": "Linux-native successor composition, no Windows production path (internal/host/process)",
+        "rationale": "These exact internal/host/process functions are reached by the genuine Linux native composition (platform unit/check, installed runtime, native manager observation) but Windows refuses the corresponding native operation before opening these owners. They are production-dead on windows-amd64 only; Linux production reachability is unchanged and required. Portable rule tests retain behavior coverage where applicable. No Windows native/runtime support is granted.",
         "owner": "Product Owner and Codex; successor platform-led delivery",
         "retirement": "Remove each exact Windows entry when a selected genuine Windows native composition reaches it, or when the owning operation is retired. Lost Linux production reachability requires repair, not another allowance."
       },
@@ -2323,15 +2323,15 @@
       },
       {
         "symbols": [
-          "internal/domain/endpoint/unit.VerifyListeningSocketAt",
-          "internal/domain/endpoint/unit.VerifyPlatformConfiguration",
-          "internal/domain/endpoint/unit.VerifyPlatformRunning",
-          "internal/domain/endpoint/unit.VerifyStoppedSocketAt",
-          "internal/domain/endpoint/unit.platformPreExecMatches",
-          "internal/domain/endpoint/unit.verifyEndpointConfiguration"
+          "internal/host/systemd/unit.VerifyListeningSocketAt",
+          "internal/host/systemd/unit.VerifyPlatformConfiguration",
+          "internal/host/systemd/unit.VerifyPlatformRunning",
+          "internal/host/systemd/unit.VerifyStoppedSocketAt",
+          "internal/host/systemd/unit.platformPreExecMatches",
+          "internal/host/systemd/unit.verifyEndpointConfiguration"
         ],
-        "classification": "Linux-native successor composition, no Windows production path (internal/domain/endpoint/unit)",
-        "rationale": "These exact internal/domain/endpoint/unit functions are reached by the genuine Linux native composition (platform unit/check, installed runtime, native manager observation) but Windows refuses the corresponding native operation before opening these owners. They are production-dead on windows-amd64 only; Linux production reachability is unchanged and required. Portable rule tests retain behavior coverage where applicable. No Windows native/runtime support is granted. VerifyListeningSocketAt and VerifyStoppedSocketAt carry the explicit socket name/listen path for the worker inventory parameterization; Linux reaches them through the installed worker activation socket observation and the text wrappers, while Windows production refuses native installation and worker activation before opening these owners.",
+        "classification": "Linux-native successor composition, no Windows production path (internal/host/systemd/unit)",
+        "rationale": "These exact internal/host/systemd/unit functions are reached by the genuine Linux native composition (platform unit/check, installed runtime, native manager observation) but Windows refuses the corresponding native operation before opening these owners. They are production-dead on windows-amd64 only; Linux production reachability is unchanged and required. Portable rule tests retain behavior coverage where applicable. No Windows native/runtime support is granted. VerifyListeningSocketAt and VerifyStoppedSocketAt carry the explicit socket name/listen path for the worker inventory parameterization; Linux reaches them through the installed worker activation socket observation and the text wrappers, while Windows production refuses native installation and worker activation before opening these owners.",
         "owner": "Product Owner and Codex; successor platform-led delivery",
         "retirement": "Remove each exact Windows entry when a selected genuine Windows native composition reaches it, or when the owning operation is retired. Lost Linux production reachability requires repair, not another allowance."
       },
@@ -2499,8 +2499,8 @@
       {
         "symbols": [
           "internal/domain/execution/runtime.Owner.LaunchStreamQualification",
-          "internal/domain/execution/worker.ActivateStream",
-          "internal/domain/execution/worker.ObserveInstanceStream"
+          "internal/host/worker.ActivateStream",
+          "internal/host/worker.ObserveInstanceStream"
         ],
         "classification": "Linux-native Stream qualification surface, no Windows production path (execution/worker + execution/runtime)",
         "rationale": "ActivateStream/ObserveInstanceStream and LaunchStreamQualification are reached on Linux by the trusted Stream qualification protocol and launch flow (the private worker-protocol parameterization of the one fixed launch path) and the native-tagged installed tests. Windows refuses native stream worker activation and qualification launch before opening these owners, and the Linux-only stream protocol/composition is absent, so the unsupported-platform adapters are production-dead on windows-amd64 only. Linux production reachability is unchanged and required; the architecture gate restricts the qualification seams to the trusted qualification composition. No Windows native/runtime support is granted.",
@@ -2744,11 +2744,11 @@
       },
       {
         "symbols": [
-          "internal/domain/execution/worker.ActivateStream",
-          "internal/domain/execution/worker.ObserveInstanceStream"
+          "internal/host/worker.ActivateStream",
+          "internal/host/worker.ObserveInstanceStream"
         ],
-        "classification": "Linux-native composition covered by native-tagged Linux tests, no Windows test path (internal/domain/execution/worker)",
-        "rationale": "These exact internal/domain/execution/worker functions are covered by the native-tagged Linux installed test (document_worker_installed) against the real qualification inventory and reached by the pending Linux qualification runner composition. Windows excludes the Linux-only native test executable and refuses native worker activation, so the functions are fully-dead in the windows-amd64 native-tag analysis only. This is reviewed platform-native coverage, not unreviewed test-only dead; Linux native-tag test analysis remains empty.",
+        "classification": "Linux-native composition covered by native-tagged Linux tests, no Windows test path (internal/host/worker)",
+        "rationale": "These exact internal/host/worker functions are covered by the native-tagged Linux installed test (document_worker_installed) against the real qualification inventory and reached by the pending Linux qualification runner composition. Windows excludes the Linux-only native test executable and refuses native worker activation, so the functions are fully-dead in the windows-amd64 native-tag analysis only. This is reviewed platform-native coverage, not unreviewed test-only dead; Linux native-tag test analysis remains empty.",
         "owner": "Product Owner and Codex; successor Execution qualification (#654)",
         "retirement": "Remove each exact Windows entry when a selected genuine Windows test or production path reaches it, or when the owning operation is retired. The Linux native-tag test analysis must remain empty."
       },

@@ -12,13 +12,13 @@ import (
 	"time"
 
 	requestinput "github.com/dianabuilds/ardents-network/internal/domain/endpoint/plan"
-	endpointunit "github.com/dianabuilds/ardents-network/internal/domain/endpoint/unit"
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment"
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
 	generationauthorization "github.com/dianabuilds/ardents-network/internal/domain/release/endpoint"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/platform/process"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/process"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
+	endpointunit "github.com/dianabuilds/ardents-network/internal/host/systemd/unit"
 )
 
 var errPlatformInput = errors.New("invalid Endpoint platform input")

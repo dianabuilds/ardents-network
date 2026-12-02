@@ -3220,7 +3220,7 @@ durable behavior tests. The other 21 files keep their Linux constraint:
 - The Linux command profile runs `internal/application/administration/document_publisher_linux_test.go`
   against the Administration socket. The selected file reader itself runs on
   Linux and macOS, with separate no-follow and byte-stability tests in
-  `internal/application/localsnapshot`.
+  `internal/host/snapshot`.
 - Tests whose exact refusal projection is produced only by the Linux command
   composition; the `!linux` stubs project `unsupported-platform` instead:
   `command/installed_cancellation_linux_test.go`,

@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd/observation"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd/observation"
 )
 
 // SourceDeclaration checks the loaded Source declaration.

@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
-	"github.com/dianabuilds/ardents-network/internal/domain/execution/worker"
+	"github.com/dianabuilds/ardents-network/internal/host/worker"
 )
 
 const endpointDeathReady = "execution-endpoint-death-ready "

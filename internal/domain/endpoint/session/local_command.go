@@ -7,7 +7,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 type LocalCommand struct {

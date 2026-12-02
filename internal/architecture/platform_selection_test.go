@@ -94,12 +94,12 @@ func TestInfrastructureExecutableMechanismHasExactPlatformSelection(t *testing.T
 			"internal/domain/enrollment/infrastructure_snapshot_linux.go",
 			"internal/domain/enrollment/infrastructure_snapshot_linux_test.go",
 			"internal/domain/enrollment/infrastructure_process_linux.go",
-			"internal/platform/systemd/infrastructure_prestart_linux.go",
-			"internal/platform/systemd/infrastructure_prestart_linux_test.go",
+			"internal/host/systemd/infrastructure_prestart_linux.go",
+			"internal/host/systemd/infrastructure_prestart_linux_test.go",
 			"internal/domain/release/infrastructure/admission.go",
 			"internal/domain/release/infrastructure/source_release_inspection_linux.go",
 			"internal/domain/release/infrastructure/preparation_linux.go",
-			"internal/platform/cgroup/quiescence_linux.go",
+			"internal/host/cgroup/quiescence_linux.go",
 			"internal/domain/network/state/source_inspection_linux.go",
 			"internal/domain/network/source/preparation/state_config_linux.go",
 			"internal/domain/endpoint/source_trust_preparation_linux.go",
@@ -112,8 +112,8 @@ func TestInfrastructureExecutableMechanismHasExactPlatformSelection(t *testing.T
 			"internal/domain/network/source/command/command_linux_test.go",
 			"internal/domain/network/source/preparation/state_files_linux.go",
 			"internal/domain/network/source/preparation/state_files_linux_test.go",
-			"internal/platform/artifacts/protected_input_linux.go",
-			"internal/platform/artifacts/protected_storage_linux.go",
+			"internal/host/artifacts/protected_input_linux.go",
+			"internal/host/artifacts/protected_storage_linux.go",
 			"internal/domain/network/source/command/inspect_linux.go",
 			"internal/domain/network/source/inspection/inspection_linux.go",
 			"internal/domain/network/source/inspection/inspection_linux_test.go",
@@ -128,7 +128,7 @@ func TestInfrastructureExecutableMechanismHasExactPlatformSelection(t *testing.T
 			"internal/domain/release/infrastructure/signing/node_release_predecessor_linux.go",
 			"internal/domain/release/infrastructure/signing/join_release_plan_linux_test.go",
 			"internal/domain/release/infrastructure/join_admission.go",
-			"internal/platform/artifacts/output_linux.go",
+			"internal/host/artifacts/output_linux.go",
 			"internal/domain/release/infrastructure/signing/source_release_linux.go",
 			"internal/domain/release/infrastructure/signing/source_release_predecessor_linux.go",
 			"internal/domain/release/infrastructure/signing/source_release_plan_linux.go",
@@ -138,12 +138,12 @@ func TestInfrastructureExecutableMechanismHasExactPlatformSelection(t *testing.T
 			"internal/domain/node/provisioning/sourcegenesis/artifacts_linux.go",
 			"internal/domain/node/provisioning/sourcegenesis/plan_linux_test.go",
 			"internal/domain/node/provisioning/sourcegenesis/plan_linux.go",
-			"internal/platform/artifacts/key_linux.go",
-			"internal/platform/systemd/node_slots_linux.go",
-			"internal/platform/systemd/node_slots_linux_test.go",
-			"internal/platform/systemd/reference_objects_linux_test.go",
-			"internal/platform/systemd/manager_properties_linux.go",
-			"internal/platform/systemd/source_manager_linux.go",
+			"internal/host/artifacts/key_linux.go",
+			"internal/host/systemd/node_slots_linux.go",
+			"internal/host/systemd/node_slots_linux_test.go",
+			"internal/host/systemd/reference_objects_linux_test.go",
+			"internal/host/systemd/manager_properties_linux.go",
+			"internal/host/systemd/source_manager_linux.go",
 			"internal/domain/release/history_binding_linux.go",
 			"internal/domain/release/history_binding_linux_test.go",
 		} {
@@ -157,9 +157,9 @@ func TestInfrastructureExecutableMechanismHasExactPlatformSelection(t *testing.T
 			}
 		}
 		for _, name := range []string{
-			"internal/platform/systemd/infrastructure_unit_template.go",
-			"internal/platform/systemd/observation/properties.go",
-			"internal/platform/systemd/observation/properties_test.go",
+			"internal/host/systemd/infrastructure_unit_template.go",
+			"internal/host/systemd/observation/properties.go",
+			"internal/host/systemd/observation/properties_test.go",
 			"internal/domain/release/infrastructure/doc.go",
 			"internal/domain/release/infrastructure/artifact.go",
 			"internal/domain/release/infrastructure/artifact_test.go",
@@ -215,7 +215,7 @@ func TestInfrastructureExecutableMechanismHasExactPlatformSelection(t *testing.T
 
 // Cohort 0 (#850, portability design audit #848) ported the durable-store
 // inspection idiom to the Unix family (Linux and macOS): the shared
-// internal/durablefile inspection port and the de-tagged consumer mechanisms
+// internal/host/durablefile inspection port and the de-tagged consumer mechanisms
 // keep their exact inode-identity, root-custody, mode-bit and single-link
 // semantics on both platforms. Every other platform receives the same explicit
 // typed refusal; the genuine Linux ext4 storage floor and the Linux output
@@ -226,12 +226,12 @@ func TestCohort0UnixFamilyInspectionPortSelection(t *testing.T) {
 		profile := build.Default
 		profile.GOOS, profile.GOARCH, profile.CgoEnabled = target, "amd64", false
 		for _, name := range []string{
-			"internal/durablefile/relative_open_unix.go",
-			"internal/durablefile/relative_open_unix_test.go",
-			"internal/durablefile/inspection_identity_unix.go",
-			"internal/durablefile/inspection_identity_unix_test.go",
-			"internal/application/localsnapshot/read_unix.go",
-			"internal/application/localsnapshot/read_unix_test.go",
+			"internal/host/durablefile/relative_open_unix.go",
+			"internal/host/durablefile/relative_open_unix_test.go",
+			"internal/host/durablefile/inspection_identity_unix.go",
+			"internal/host/durablefile/inspection_identity_unix_test.go",
+			"internal/host/snapshot/read_unix.go",
+			"internal/host/snapshot/read_unix_test.go",
 			"internal/domain/endpoint/generation/file_unix.go",
 			"internal/domain/endpoint/generation/snapshot_unix.go",
 			"internal/domain/endpoint/generation/directory_unix.go",
@@ -241,10 +241,10 @@ func TestCohort0UnixFamilyInspectionPortSelection(t *testing.T) {
 			"internal/domain/node/runtime/credential_unix_test.go",
 			"internal/domain/node/runtime/join_credential_unix.go",
 			"internal/domain/node/runtime/join_credential_unix_test.go",
-			"internal/platform/artifacts/input_unix.go",
-			"internal/platform/artifacts/input_unix_test.go",
-			"internal/platform/artifacts/directory_unix.go",
-			"internal/platform/artifacts/retained_file_unix.go",
+			"internal/host/artifacts/input_unix.go",
+			"internal/host/artifacts/input_unix_test.go",
+			"internal/host/artifacts/directory_unix.go",
+			"internal/host/artifacts/retained_file_unix.go",
 		} {
 			selected, err := profile.MatchFile(path.Join(root, path.Dir(name)), path.Base(name))
 			if err != nil {
@@ -255,8 +255,8 @@ func TestCohort0UnixFamilyInspectionPortSelection(t *testing.T) {
 			}
 		}
 		for _, name := range []string{
-			"internal/application/localsnapshot/read_other.go",
-			"internal/application/localsnapshot/read_other_test.go",
+			"internal/host/snapshot/read_other.go",
+			"internal/host/snapshot/read_other_test.go",
 			"internal/domain/endpoint/plan/custody_other.go",
 		} {
 			selected, err := profile.MatchFile(path.Join(root, path.Dir(name)), path.Base(name))
@@ -268,8 +268,8 @@ func TestCohort0UnixFamilyInspectionPortSelection(t *testing.T) {
 			}
 		}
 		for _, name := range []string{
-			"internal/durablefile/inode_times_linux.go",
-			"internal/platform/artifacts/protected_storage_linux.go",
+			"internal/host/durablefile/inode_times_linux.go",
+			"internal/host/artifacts/protected_storage_linux.go",
 			"internal/domain/node/provisioning/networkpreparation/prepare_linux.go",
 		} {
 			selected, err := profile.MatchFile(path.Join(root, path.Dir(name)), path.Base(name))
@@ -280,7 +280,7 @@ func TestCohort0UnixFamilyInspectionPortSelection(t *testing.T) {
 				t.Errorf("Linux inspection boundary %s on %s: %v, want %v", name, target, selected, want)
 			}
 		}
-		selected, err := profile.MatchFile(path.Join(root, "internal/durablefile"), "inode_times_darwin.go")
+		selected, err := profile.MatchFile(path.Join(root, "internal/host/durablefile"), "inode_times_darwin.go")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -399,7 +399,7 @@ func TestCohort2bReleaseProvisioningUnixPortSelection(t *testing.T) {
 			"internal/domain/node/provisioning/networksigning/profile_unix.go",
 			"internal/domain/node/provisioning/networksigning/profile_unix_test.go",
 			"internal/domain/release/infrastructure/signing/release_key_receipt_unix.go",
-			"internal/platform/artifacts/flag_options_unix.go",
+			"internal/host/artifacts/flag_options_unix.go",
 			"internal/domain/network/closedprofile/signing_transcript_unix.go",
 		} {
 			selected, err := profile.MatchFile(path.Join(root, path.Dir(name)), path.Base(name))
@@ -426,9 +426,9 @@ func TestCohort2bReleaseProvisioningUnixPortSelection(t *testing.T) {
 			"internal/domain/node/provisioning/infrastructure/command_linux.go",
 			"internal/domain/node/provisioning/networksigning/protected_linux.go",
 			"internal/domain/node/provisioning/initial_network_keys_linux.go",
-			"internal/platform/artifacts/output_linux.go",
-			"internal/platform/artifacts/protected_input_linux.go",
-			"internal/platform/artifacts/protected_storage_linux.go",
+			"internal/host/artifacts/output_linux.go",
+			"internal/host/artifacts/protected_input_linux.go",
+			"internal/host/artifacts/protected_storage_linux.go",
 			"internal/domain/enrollment/infrastructure_snapshot_linux.go",
 			"internal/domain/enrollment/infrastructure_process_linux.go",
 			"internal/domain/release/infrastructure/preparation_linux.go",
@@ -453,7 +453,7 @@ func TestCohort2bReleaseProvisioningUnixPortSelection(t *testing.T) {
 
 // Cohort 1 N2 (#853, portability design audit #848) ported the Introduction
 // slot-history root to the Unix family (Linux and macOS): the shared
-// internal/durablefile directory-relative Openat/Renameat anchor every mutation
+// internal/host/durablefile directory-relative Openat/Renameat anchor every mutation
 // to the held inode and the shared full-identity comparison retains the
 // anti-substitution semantics on both platforms. The kernel root-move watch is
 // a point capability at the Introduction boundary (Linux inotify, macOS kqueue
@@ -467,8 +467,8 @@ func TestCohort1N2IntroductionUnixPortSelection(t *testing.T) {
 		profile := build.Default
 		profile.GOOS, profile.GOARCH, profile.CgoEnabled = target, "amd64", false
 		for _, name := range []string{
-			"internal/durablefile/relative_rename_unix.go",
-			"internal/durablefile/relative_rename_unix_test.go",
+			"internal/host/durablefile/relative_rename_unix.go",
+			"internal/host/durablefile/relative_rename_unix_test.go",
 			"internal/domain/route/introduction/slot_history_unix.go",
 			"internal/domain/route/introduction/slot_history_unix_test.go",
 			"internal/domain/route/introduction/receiving_history_unix.go",
@@ -570,8 +570,8 @@ func TestCohort2aDomainDetagSelection(t *testing.T) {
 			"internal/domain/network/source/serving/declaration_unix_test.go",
 			"internal/domain/network/source/serving/inputs_unix_test.go",
 			"internal/domain/network/source/serving/supervision_unix_test.go",
-			"internal/platform/artifacts/observed_inputs_unix.go",
-			"internal/platform/artifacts/receipt_unix.go",
+			"internal/host/artifacts/observed_inputs_unix.go",
+			"internal/host/artifacts/receipt_unix.go",
 		} {
 			selected, err := profile.MatchFile(path.Join(root, path.Dir(name)), path.Base(name))
 			if err != nil {

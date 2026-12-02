@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
-	"github.com/dianabuilds/ardents-network/internal/application/localsnapshot"
+	"github.com/dianabuilds/ardents-network/internal/host/snapshot"
 )
 
 // PublishLocal imports an explicit snapshot and transfers its bytes through the

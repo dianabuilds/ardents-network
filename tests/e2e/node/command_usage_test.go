@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
 func TestCommandUsageNamesSnapshotPublicationAndCommitBoundary(t *testing.T) {

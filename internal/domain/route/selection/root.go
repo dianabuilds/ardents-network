@@ -3,7 +3,7 @@ package selection
 import (
 	"os"
 
-	"github.com/dianabuilds/ardents-network/internal/durablefile"
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
 // rootLockName is the exclusive-lease file shared by every claimed Entry

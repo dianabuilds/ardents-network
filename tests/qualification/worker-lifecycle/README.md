@@ -36,7 +36,7 @@ invoked as `sh run-ubuntu.sh stream-activation` with the same independent
 ARDENTS_TEXT_LIFECYCLE_SHA256 and ARDENTS_TEXT_LIFECYCLE_UNIT_SHA256 digests.
 It runs TestInstalledStreamWorkerActivation from the successor worker package
 test binary: build it outside the repository with
-go test -c -tags document_worker_installed -trimpath -buildvcs=false -o OUTPUT ./internal/domain/execution/worker
+go test -c -tags document_worker_installed -trimpath -buildvcs=false -o OUTPUT ./internal/host/worker
 and install it root:root mode 0555 at
 /usr/lib/ardents/qualification/worker-stream.test. The temporary unit has the
 same shape and ExecStart flags with

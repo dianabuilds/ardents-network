@@ -7,9 +7,9 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	descriptorstore "github.com/dianabuilds/ardents-network/internal/domain/reachability/store"
-	"github.com/dianabuilds/ardents-network/internal/platform/cgroup"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd/observation"
+	"github.com/dianabuilds/ardents-network/internal/host/cgroup"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd/observation"
 )
 
 // RepairRetainedForwardingProducer abandons one stopped Forwarding duty after

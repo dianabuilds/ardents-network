@@ -12,7 +12,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment"
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment/infrastructureinventory"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // PrepareRuntimeDescriptorFile reads and retains the original program and

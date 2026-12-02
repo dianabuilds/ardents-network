@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	artifactio "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // SigningWorkspace creates a root-controlled temporary directory on ext4.

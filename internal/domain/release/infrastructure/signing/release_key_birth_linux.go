@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 
-	artifactio "github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // This finite physical producer creates five fresh distinct Ed25519 files.

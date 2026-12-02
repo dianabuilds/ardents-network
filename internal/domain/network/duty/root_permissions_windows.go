@@ -4,7 +4,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/dianabuilds/ardents-network/internal/durablefile"
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
 func validateRetainedRootPermissions(string) error {

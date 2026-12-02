@@ -11,9 +11,9 @@ import (
 	"syscall"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/stoppedunit"
-	"github.com/dianabuilds/ardents-network/internal/platform/cgroup"
-	"github.com/dianabuilds/ardents-network/internal/platform/process"
-	"github.com/dianabuilds/ardents-network/internal/platform/systemd"
+	"github.com/dianabuilds/ardents-network/internal/host/cgroup"
+	"github.com/dianabuilds/ardents-network/internal/host/process"
+	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
 // RepairRetainedSourceProducer explicitly abandons a dead platform Source's

@@ -10,7 +10,7 @@ func descriptorRetainedImportAllowed(source, dependency string) bool {
 		return dependency == modulePath+"/internal/domain/release/infrastructure" || dependency == "github.com/theupdateframework/go-tuf/v2/metadata"
 	case "internal/domain/release/infrastructure/signing/descriptor_forward_release_native_linux_test.go":
 		return dependency == modulePath+"/internal/domain/release/infrastructure"
-	case "internal/platform/systemd/descriptor_manager_linux.go":
+	case "internal/host/systemd/descriptor_manager_linux.go":
 		return dependency == "github.com/godbus/dbus/v5"
 	default:
 		return false
@@ -19,7 +19,7 @@ func descriptorRetainedImportAllowed(source, dependency string) bool {
 
 func joinRetainedImportAllowed(source, dependency string) bool {
 	switch source {
-	case "internal/platform/systemd/join_manager_linux.go":
+	case "internal/host/systemd/join_manager_linux.go":
 		switch dependency {
 		case "github.com/godbus/dbus/v5":
 			return true

@@ -7,7 +7,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"flag"
-	"github.com/dianabuilds/ardents-network/internal/platform/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"io"
 	"net"
 	"strconv"
