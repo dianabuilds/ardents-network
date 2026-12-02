@@ -1,0 +1,146 @@
+--- a/internal/diagnostics/measurement/file_window.go
++++ b/internal/diagnostics/measurement/file_window.go
+@@ -30,10 +30,17 @@
+-	RawTLSRead
+-	RawTLSReadObserve
+-	AttachmentReadCheck
+-	filePoints
+-)
+-
+-var fileNames = [filePoints]string{"app_read_empty", "app_write_full", "record_read_wake", "writer_idle", "physical_read", "physical_write_data", "physical_write_ack", "physical_write_terminal", "commit_prechecks", "state_witness", "state_queued", "worker_slot_wait", "reader_local_write", "snapshot_block", "ack_accepted", "reader_tls_plain_read", "reader_tls_raw_read", "reader_tls_raw_observe", "reader_attachment_check"}
+-
+-type fileSample struct{ n, ns atomic.Int64 }
+-type FileWindow struct{ samples [filePoints]fileSample }
++	RawTLSRead
++	RawTLSReadObserve
++	AttachmentReadCheck
++	JoinCurrent
++	JoinFunding
++	JoinLaneOutput
++	JoinZeroCredit
++	JoinFrameWrite
++	NestedZeroCredit
++	NestedFrameWrite
++	filePoints
++)
++
++var fileNames = [filePoints]string{"app_read_empty", "app_write_full", "record_read_wake", "writer_idle", "physical_read", "physical_write_data", "physical_write_ack", "physical_write_terminal", "commit_prechecks", "state_witness", "state_queued", "worker_slot_wait", "reader_local_write", "snapshot_block", "ack_accepted", "reader_tls_plain_read", "reader_tls_raw_read", "reader_tls_raw_observe", "reader_attachment_check", "join_write_current", "join_write_funding", "join_write_lane", "join_lane_zero_credit", "join_lane_frame", "other_lane_zero_credit", "other_lane_frame"}
++
++type fileSample struct{ n, ns atomic.Int64 }
++type FileWindow struct{ samples [filePoints]fileSample }
+--- a/internal/domain/route/join/stream.go
++++ b/internal/domain/route/join/stream.go
+@@ -9,6 +9,8 @@
+-	"sync/atomic"
+-	"time"
+-
+-	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
+-	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
+-)
++	"sync/atomic"
++	"time"
++
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
++
++	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
++	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
++)
+@@ -183,16 +185,27 @@
+-	if j == nil || j.acquisition == nil || j.lane == nil {
+-		return 0, errors.New("route JOIN original stream unavailable")
+-	}
+-	if err := j.acquisition.current(); err != nil {
+-		return 0, err
+-	}
+-	if j.fund != nil && len(body) > 0 {
+-		if err := j.fund(j.acquisition.ctx); err != nil {
+-			return 0, err
+-		}
+-	}
+-	n, err := j.lane.Write(body)
+-	return n, errors.Join(err, j.acquisition.current())
+-}
+-
+-// RecordWriteLimit reports the largest write that fits one BYTES frame at
++	if j == nil || j.acquisition == nil || j.lane == nil {
++		return 0, errors.New("route JOIN original stream unavailable")
++	}
++	end := measurement.FileTimer(measurement.JoinCurrent)
++	err := j.acquisition.current()
++	end()
++	if err != nil {
++		return 0, err
++	}
++	if j.fund != nil && len(body) > 0 {
++		end = measurement.FileTimer(measurement.JoinFunding)
++		err = j.fund(j.acquisition.ctx)
++		end()
++		if err != nil {
++			return 0, err
++		}
++	}
++	end = measurement.FileTimer(measurement.JoinLaneOutput)
++	n, err := j.lane.Write(body)
++	end()
++	end = measurement.FileTimer(measurement.JoinCurrent)
++	current := j.acquisition.current()
++	end()
++	return n, errors.Join(err, current)
++}
++
++// RecordWriteLimit reports the largest write that fits one BYTES frame at
+--- a/internal/domain/route/channel/lane.go
++++ b/internal/domain/route/channel/lane.go
+@@ -316,6 +316,10 @@
+-	// Relays write opaque bytes directly, without an inner TLS writer to
+-	// project the enclosing record capacity. Apply that same physical bound
+-	// here so a full BYTES frame does not split again in the parent TLS.
+-	limit := l.RecordWriteLimit()
+-	if len(p) != 0 && limit <= 0 {
+-		return 0, errors.New("nested lane record capacity unavailable")
++	// Relays write opaque bytes directly, without an inner TLS writer to
++	// project the enclosing record capacity. Apply that same physical bound
++	// here so a full BYTES frame does not split again in the parent TLS.
++	creditPoint, framePoint := measurement.NestedZeroCredit, measurement.NestedFrameWrite
++	if l.s.joinReceiveLane == l {
++		creditPoint, framePoint = measurement.JoinZeroCredit, measurement.JoinFrameWrite
++	}
++	limit := l.RecordWriteLimit()
++	if len(p) != 0 && limit <= 0 {
++		return 0, errors.New("nested lane record capacity unavailable")
+@@ -351,7 +355,10 @@
+-		}
+-		l.s.mu.Unlock()
+-		if credit == 0 {
+-			if err := waitLane(waiter.ch, end, &timer); err != nil {
+-				return n, err
+-			}
+-			continue
++		}
++		l.s.mu.Unlock()
++		if credit == 0 {
++			finish := measurement.FileTimer(creditPoint)
++			err := waitLane(waiter.ch, end, &timer)
++			finish()
++			if err != nil {
++				return n, err
++			}
++			continue
+@@ -363,7 +370,10 @@
+-			// reuse bytes whose preceding physical write has already returned.
+-			wire = buffer[n : n+ardp.HeaderSize+count]
+-		}
+-		if err := l.s.writeFrame(l, ardp.Frame{Kind: ardp.KindBytes, Lane: l.id, Body: p[:count]}, false, wire); err != nil {
+-			return n, err
+-		}
+-		n += count
++			// reuse bytes whose preceding physical write has already returned.
++			wire = buffer[n : n+ardp.HeaderSize+count]
++		}
++		finish := measurement.FileTimer(framePoint)
++		err := l.s.writeFrame(l, ardp.Frame{Kind: ardp.KindBytes, Lane: l.id, Body: p[:count]}, false, wire)
++		finish()
++		if err != nil {
++			return n, err
++		}
++		n += count

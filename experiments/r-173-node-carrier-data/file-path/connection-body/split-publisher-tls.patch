@@ -1,0 +1,17 @@
+--- a/internal/domain/publication/instance/service_attachment.go
++++ b/internal/domain/publication/instance/service_attachment.go
+@@ -411,7 +411,7 @@
+-	if !ready {
+-		return 0, ErrUnavailable
+-	}
+-	n, err := transport.WriteTLSBatch(service.connection, body)
+-	return n, errors.Join(err, service.recheck())
+-}
+-
++	if !ready {
++		return 0, ErrUnavailable
++	}
++	n, err := service.connection.Write(body)
++	return n, errors.Join(err, service.recheck())
++}
++

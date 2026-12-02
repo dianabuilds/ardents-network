@@ -1,0 +1,130 @@
+--- a/internal/domain/connection/transfer/send_ledger.go
++++ b/internal/domain/connection/transfer/send_ledger.go
+@@ -2,6 +2,9 @@
+-
+-import (
+-	"errors"
+-
+-	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
+-	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
++
++import (
++	"errors"
++	"fmt"
++	"os"
++	"time"
++
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
+@@ -16,15 +19,24 @@
+-// sendLedger owns one direction's accepted bytes across every Attachment.
+-// The surrounding stream serializes calls and checks original live authority
+-// before admission and after physical I/O. This ledger grants no authority.
+-type sendLedger struct {
+-	retainedMetric, queueMetric measurement.Gauge
+-	generation, limit           uint64
+-	base, end, next, exposedEnd uint64
+-	firstSent, capacity         uint64
+-	data                        []byte
+-	closed                      bool
+-	active                      *dataWrite
+-	dataLimit                   int
+-}
+-
+-type dataWrite struct {
++// sendLedger owns one direction's accepted bytes across every Attachment.
++// The surrounding stream serializes calls and checks original live authority
++// before admission and after physical I/O. This ledger grants no authority.
++// One healthy, monotonic 33 MiB run only. Skip instrumenting replacement.
++type ackObservation struct {
++	end uint64
++	at  time.Time
++}
++type sendLedger struct {
++	measuredOutstanding                   []ackObservation
++	measuredAckCount                      int
++	measuredAckTotal, measuredAckMax      time.Duration
++	measuredQueueFull, measuredReplayFull int
++	retainedMetric, queueMetric           measurement.Gauge
++	generation, limit                     uint64
++	base, end, next, exposedEnd           uint64
++	firstSent, capacity                   uint64
++	data                                  []byte
++	closed                                bool
++	active                                *dataWrite
++	dataLimit                             int
++}
++
++type dataWrite struct {
+@@ -68,6 +80,12 @@
+-		return ErrIntegrity
+-	}
+-	if uint64(len(payload)) > ledger.space() {
+-		return ErrBackpressure
+-	}
+-	return nil
++		return ErrIntegrity
++	}
++	if uint64(len(payload)) > ledger.space() {
++		if uint64(len(payload)) > logicalQueueLimit-(ledger.end-ledger.firstSent) {
++			ledger.measuredQueueFull++
++		}
++		if uint64(len(payload)) > ledger.capacity-(ledger.end-ledger.base) {
++			ledger.measuredReplayFull++
++		}
++		return ErrBackpressure
++	}
++	return nil
+@@ -121,6 +139,9 @@
+-	}}
+-	ticket.self = ticket
+-	ledger.active = ticket
+-	ledger.exposedEnd = max(ledger.exposedEnd, ledger.next+size)
+-	return ticket, nil
+-}
++	}}
++	ticket.self = ticket
++	ledger.active = ticket
++	if ledger.generation == 1 {
++		ledger.measuredOutstanding = append(ledger.measuredOutstanding, ackObservation{ledger.next + size, time.Now()})
++	}
++	ledger.exposedEnd = max(ledger.exposedEnd, ledger.next+size)
++	return ticket, nil
++}
+@@ -158,6 +179,16 @@
+-	// stays at its original absolute offsets in the replay window.
+-	ledger.retainedMetric.Decrease(offset - ledger.base)
+-	ledger.base = offset
+-	ledger.next = max(ledger.next, offset)
+-	ledger.markSent(offset)
+-	return nil
++	// stays at its original absolute offsets in the replay window.
++	ledger.retainedMetric.Decrease(offset - ledger.base)
++	ledger.base = offset
++	if generation == 1 {
++		now := time.Now()
++		for len(ledger.measuredOutstanding) > 0 && ledger.measuredOutstanding[0].end <= offset {
++			age := now.Sub(ledger.measuredOutstanding[0].at)
++			ledger.measuredAckCount++
++			ledger.measuredAckTotal += age
++			ledger.measuredAckMax = max(ledger.measuredAckMax, age)
++			ledger.measuredOutstanding = ledger.measuredOutstanding[1:]
++		}
++	}
++	ledger.next = max(ledger.next, offset)
++	ledger.markSent(offset)
++	return nil
+@@ -199,6 +230,7 @@
+-}
+-
+-func (ledger *sendLedger) retireObservation() {
+-	ledger.retainedMetric.Decrease(ledger.end - ledger.base)
+-	ledger.queueMetric.Decrease(ledger.end - ledger.firstSent)
+-	ledger.retainedMetric = measurement.Gauge{}
++}
++
++func (ledger *sendLedger) retireObservation() {
++	fmt.Fprintf(os.Stderr, "r173-acks records=%d sum=%s max=%s pending=%d unsent_capacity_refusals=%d replay_capacity_refusals=%d\n", ledger.measuredAckCount, ledger.measuredAckTotal, ledger.measuredAckMax, len(ledger.measuredOutstanding), ledger.measuredQueueFull, ledger.measuredReplayFull)
++	ledger.retainedMetric.Decrease(ledger.end - ledger.base)
++	ledger.queueMetric.Decrease(ledger.end - ledger.firstSent)
++	ledger.retainedMetric = measurement.Gauge{}

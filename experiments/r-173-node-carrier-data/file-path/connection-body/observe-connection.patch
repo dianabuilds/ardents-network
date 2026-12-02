@@ -1,0 +1,501 @@
+--- a/internal/application/document/publisher_source.go
++++ b/internal/application/document/publisher_source.go
+@@ -2,10 +2,12 @@
+-
+-import (
+-	"errors"
+-	"io"
+-)
+-
+-func (owner *publisherConnections) supplySnapshotBlock(stream *publisherStream) error {
+-	if owner.source == nil || stream.sourceEOF || len(stream.sourcePending) != 0 || stream.receiveCredit == 0 {
+-		return errors.New("publisher worker requested an unsolicited snapshot block")
+-	}
++
++import (
++	"errors"
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
++	"io"
++)
++
++func (owner *publisherConnections) supplySnapshotBlock(stream *publisherStream) error {
++	defer measurement.FileTimer(measurement.SnapshotBlock)()
++	if owner.source == nil || stream.sourceEOF || len(stream.sourcePending) != 0 || stream.receiveCredit == 0 {
++		return errors.New("publisher worker requested an unsolicited snapshot block")
++	}
+--- a/internal/application/document/worker_stream_attachment.go
++++ b/internal/application/document/worker_stream_attachment.go
+@@ -4,6 +4,7 @@
+-	"context"
+-	"encoding/binary"
+-	"errors"
+-	"io"
+-	"sync"
+-)
++	"context"
++	"encoding/binary"
++	"errors"
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
++	"io"
++	"sync"
++)
+@@ -117,9 +118,12 @@
+-		if available > 0 {
+-			return available, ctx.Err()
+-		}
+-		select {
+-		case <-credit.changed:
+-		case <-ctx.Done():
+-			return 0, ctx.Err()
+-		}
+-	}
++		if available > 0 {
++			return available, ctx.Err()
++		}
++		end := measurement.FileTimer(measurement.WorkerCredit)
++		select {
++		case <-credit.changed:
++			end()
++		case <-ctx.Done():
++			end()
++			return 0, ctx.Err()
++		}
++	}
+@@ -314,7 +318,15 @@
+-			if frame.kind == 4 {
+-				return port.CloseInput()
+-			}
+-			if err := writeWorkerBytes(port, frame.body); err != nil {
+-				return errors.Join(errWorkerRelayWrite, err)
+-			}
+-			credit := binary.BigEndian.AppendUint32(nil, uint32(len(frame.body)))
++			if frame.kind == 4 {
++				return port.CloseInput()
++			}
++			var end func()
++			if frame.id == 1 {
++				end = measurement.FileTimer(measurement.WorkerLocalWrite)
++			}
++			err := writeWorkerBytes(port, frame.body)
++			if end != nil {
++				end()
++			}
++			if err != nil {
++				return errors.Join(errWorkerRelayWrite, err)
++			}
++			credit := binary.BigEndian.AppendUint32(nil, uint32(len(frame.body)))
+--- /dev/null
++++ b/internal/diagnostics/measurement/file_window.go
+@@ -0,0 +1,65 @@
++// Research-only counters for one installed file per process.
++package measurement
++
++import (
++	"fmt"
++	"os"
++	"sync/atomic"
++	"time"
++)
++
++type FilePoint int
++
++const (
++	AppReadWait FilePoint = iota
++	AppWriteWait
++	RecordReadWait
++	WriterIdle
++	RecordInput
++	WriteData
++	WriteACK
++	WriteTerminal
++	CommitChecks
++	RuntimeObservation
++	RuntimeQueue
++	WorkerCredit
++	WorkerLocalWrite
++	SnapshotBlock
++	ACKReceived
++	TLSPlainRead
++	RawTLSRead
++	RawTLSReadObserve
++	AttachmentReadCheck
++	filePoints
++)
++
++var fileNames = [filePoints]string{"app_read_empty", "app_write_full", "record_read_wake", "writer_idle", "physical_read", "physical_write_data", "physical_write_ack", "physical_write_terminal", "commit_prechecks", "state_witness", "state_queued", "worker_slot_wait", "reader_local_write", "snapshot_block", "ack_accepted", "reader_tls_plain_read", "reader_tls_raw_read", "reader_tls_raw_observe", "reader_attachment_check"}
++
++type fileSample struct{ n, ns atomic.Int64 }
++type FileWindow struct{ samples [filePoints]fileSample }
++
++var activeFile atomic.Pointer[FileWindow]
++
++func StartFile() *FileWindow {
++	window := new(FileWindow)
++	activeFile.Store(window)
++	return window
++}
++func (window *FileWindow) Finish() {
++	if window == nil {
++		return
++	}
++	activeFile.CompareAndSwap(window, nil)
++	for i := range filePoints {
++		s := &window.samples[i]
++		fmt.Fprintf(os.Stderr, "r173-wait %s n=%d ns=%d\n", fileNames[i], s.n.Load(), s.ns.Load())
++	}
++}
++func FileTimer(id FilePoint) func() {
++	window := activeFile.Load()
++	if window == nil {
++		return func() {}
++	}
++	started := time.Now()
++	return func() { s := &window.samples[id]; s.n.Add(1); s.ns.Add(time.Since(started).Nanoseconds()) }
++}
+--- a/internal/domain/connection/reader_attachment.go
++++ b/internal/domain/connection/reader_attachment.go
+@@ -4,6 +4,7 @@
+-	"context"
+-	"crypto/tls"
+-	"errors"
+-	"net"
+-	"sync"
+-	"time"
++	"context"
++	"crypto/tls"
++	"errors"
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
++	"net"
++	"sync"
++	"time"
+@@ -41,6 +42,7 @@
+-}
+-
+-func (attachment *initiatorAttachment) check() error {
+-	return attachment.observe(true)
+-}
+-
++}
++
++func (attachment *initiatorAttachment) check() error {
++	defer measurement.FileTimer(measurement.AttachmentReadCheck)()
++	return attachment.observe(true)
++}
++
+@@ -49,6 +51,9 @@
+-// match and logical seals locally. Setup and callers that can receive already
+-// buffered plaintext still perform their own full observations.
+-func (attachment *initiatorAttachment) observe(physical bool) error {
+-	if attachment == nil || attachment.self != attachment || attachment.binding == nil || attachment.physical == nil {
+-		return errIntegrity
+-	}
++// match and logical seals locally. Setup and callers that can receive already
++// buffered plaintext still perform their own full observations.
++func (attachment *initiatorAttachment) observe(physical bool) error {
++	if !physical {
++		defer measurement.FileTimer(measurement.RawTLSReadObserve)()
++	}
++	if attachment == nil || attachment.self != attachment || attachment.binding == nil || attachment.physical == nil {
++		return errIntegrity
++	}
+@@ -122,7 +127,9 @@
+-		return 0, err
+-	}
+-	defer attachment.users.Done()
+-	n, err := attachment.connection.Read(body)
+-	return n, errors.Join(err, attachment.check())
+-}
+-
++		return 0, err
++	}
++	defer attachment.users.Done()
++	end := measurement.FileTimer(measurement.TLSPlainRead)
++	n, err := attachment.connection.Read(body)
++	end()
++	return n, errors.Join(err, attachment.check())
++}
++
+@@ -186,7 +193,9 @@
+-	if err := borrow.attachment.observe(false); err != nil {
+-		return 0, err
+-	}
+-	n, err := borrow.attachment.physical.Read(body)
+-	return n, errors.Join(err, borrow.attachment.observe(false))
+-}
+-
++	if err := borrow.attachment.observe(false); err != nil {
++		return 0, err
++	}
++	end := measurement.FileTimer(measurement.RawTLSRead)
++	n, err := borrow.attachment.physical.Read(body)
++	end()
++	return n, errors.Join(err, borrow.attachment.observe(false))
++}
++
+--- a/internal/domain/connection/stream.go
++++ b/internal/domain/connection/stream.go
+@@ -3,6 +3,7 @@
+-import (
+-	"context"
+-	"errors"
+-	"io"
+-	"sync"
+-	"time"
++import (
++	"context"
++	"errors"
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
++	"io"
++	"sync"
++	"time"
+@@ -31,6 +32,7 @@
+-// Recovery source composition and replacement are additional admission work,
+-// not permission to expose an incompletely composed ordinary Service path.
+-type Stream struct {
+-	self              *Stream
+-	owner             *AuthenticatedAttachment
+-	contract          executionruntime.StreamContract
++// Recovery source composition and replacement are additional admission work,
++// not permission to expose an incompletely composed ordinary Service path.
++type Stream struct {
++	window            *measurement.FileWindow
++	self              *Stream
++	owner             *AuthenticatedAttachment
++	contract          executionruntime.StreamContract
+@@ -126,6 +128,7 @@
+-		stream = &Stream{owner: owner, contract: contract, ctx: ctx, cancel: cancel, transfer: flow, replayBudget: replay, publisherRoute: publisherRoute,
+-			initiatorRoute: initiatorRoute, key: owner.key, recipientRevision: owner.recipientRevision, lastProgress: time.Now(), outcome: make(chan endpointstream.Outcome, 1), joined: make(chan struct{}), settledDone: make(chan struct{}), watcherDone: make(chan struct{})}
+-		stream.self = stream
+-		if initiatorRoute != nil {
+-			initiatorRoute.mu.Lock()
+-			if err := initiatorRoute.localLocked(); err != nil || initiatorRoute.owner != owner || initiatorRoute.stream != nil || owner.role != wire.RoleInitiator || publisherRoute != nil {
++		stream = &Stream{owner: owner, contract: contract, ctx: ctx, cancel: cancel, transfer: flow, replayBudget: replay, publisherRoute: publisherRoute,
++			initiatorRoute: initiatorRoute, key: owner.key, recipientRevision: owner.recipientRevision, lastProgress: time.Now(), outcome: make(chan endpointstream.Outcome, 1), joined: make(chan struct{}), settledDone: make(chan struct{}), watcherDone: make(chan struct{})}
++		stream.self = stream
++		stream.window = measurement.StartFile()
++		if initiatorRoute != nil {
++			initiatorRoute.mu.Lock()
++			if err := initiatorRoute.localLocked(); err != nil || initiatorRoute.owner != owner || initiatorRoute.stream != nil || owner.role != wire.RoleInitiator || publisherRoute != nil {
+@@ -192,7 +195,10 @@
+-			}
+-		}
+-	}()
+-	if err := errors.Join(stream.owner.checkLogical(), stream.publisherRoute.check(stream.owner)); err != nil {
+-		return err
+-	}
+-	handoff := func(checkOriginal func() error) error {
++			}
++		}
++	}()
++	endChecks := measurement.FileTimer(measurement.CommitChecks)
++	checkErr := errors.Join(stream.owner.checkLogical(), stream.publisherRoute.check(stream.owner))
++	endChecks()
++	if err := checkErr; err != nil {
++		return err
++	}
++	handoff := func(checkOriginal func() error) error {
+--- a/internal/domain/connection/stream_io.go
++++ b/internal/domain/connection/stream_io.go
+@@ -44,7 +44,9 @@
+-		if changed == nil {
+-			return n, readErr
+-		}
+-		stream.waitChange(changed)
+-	}
+-}
+-
++		if changed == nil {
++			return n, readErr
++		}
++		endWait := measurement.FileTimer(measurement.AppReadWait)
++		stream.waitChange(changed)
++		endWait()
++	}
++}
++
+@@ -95,7 +97,9 @@
+-			return accepted, err
+-		}
+-		if changed != nil {
+-			stream.waitChange(changed)
+-		}
+-	}
+-}
++			return accepted, err
++		}
++		if changed != nil {
++			endWait := measurement.FileTimer(measurement.AppWriteWait)
++			stream.waitChange(changed)
++			endWait()
++		}
++	}
++}
+--- a/internal/domain/connection/stream_records.go
++++ b/internal/domain/connection/stream_records.go
+@@ -2,6 +2,7 @@
+-
+-import (
+-	"errors"
+-	"time"
+-
+-	"github.com/dianabuilds/ardents-network/internal/domain/connection/recordio"
++
++import (
++	"errors"
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
++	"time"
++
++	"github.com/dianabuilds/ardents-network/internal/domain/connection/recordio"
+@@ -43,7 +44,9 @@
+-	}
+-	defer input.Discard()
+-	for {
+-		decoded, received, readErr := input.ReadRecord()
+-		record := wire.Record{Data: decoded.Data, Acknowledgement: decoded.Acknowledgement, Terminal: decoded.Terminal}
+-		result = readErr
+-		// The decoded clean CLOSE is an immutable fact of this exact child,
++	}
++	defer input.Discard()
++	for {
++		endRead := measurement.FileTimer(measurement.RecordInput)
++		decoded, received, readErr := input.ReadRecord()
++		endRead()
++		record := wire.Record{Data: decoded.Data, Acknowledgement: decoded.Acknowledgement, Terminal: decoded.Terminal}
++		result = readErr
++		// The decoded clean CLOSE is an immutable fact of this exact child,
+@@ -113,7 +116,9 @@
+-			if changed == nil {
+-				break
+-			}
+-			stream.waitChange(changed)
+-		}
+-	}
+-}
++			if changed == nil {
++				break
++			}
++			endWait := measurement.FileTimer(measurement.RecordReadWait)
++			stream.waitChange(changed)
++			endWait()
++		}
++	}
++}
+@@ -138,6 +143,9 @@
+-	space := stream.transfer.SendSpace()
+-	if err := stream.transfer.AcceptRecord(record); err != nil {
+-		return err
+-	}
+-	after := stream.transfer.ReplayOffsets()
+-	if after.ReceiveNext != before.ReceiveNext || record.Terminal != nil {
++	space := stream.transfer.SendSpace()
++	if err := stream.transfer.AcceptRecord(record); err != nil {
++		return err
++	}
++	if record.Acknowledgement != nil {
++		measurement.FileTimer(measurement.ACKReceived)()
++	}
++	after := stream.transfer.ReplayOffsets()
++	if after.ReceiveNext != before.ReceiveNext || record.Terminal != nil {
+@@ -165,7 +173,9 @@
+-	}
+-	for {
+-		if changed := stream.idleWriterChange(records); changed != nil {
+-			stream.waitChange(changed)
+-			continue
+-		}
+-		var record wire.Record
++	}
++	for {
++		if changed := stream.idleWriterChange(records); changed != nil {
++			endWait := measurement.FileTimer(measurement.WriterIdle)
++			stream.waitChange(changed)
++			endWait()
++			continue
++		}
++		var record wire.Record
+@@ -199,7 +209,15 @@
+-			stream.waitChange(changed)
+-			continue
+-		}
+-		writeErr := writeRecord(records.physical, record)
+-		result = writeErr
+-		err = stream.commit(func() error {
+-			if stream.records != records || stream.transfer.Generation() != records.generation {
++			stream.waitChange(changed)
++			continue
++		}
++		point := measurement.WriteTerminal
++		if record.Data != nil {
++			point = measurement.WriteData
++		} else if record.Acknowledgement != nil {
++			point = measurement.WriteACK
++		}
++		endWrite := measurement.FileTimer(point)
++		writeErr := writeRecord(records.physical, record)
++		endWrite()
++		result = writeErr
++		err = stream.commit(func() error {
++			if stream.records != records || stream.transfer.Generation() != records.generation {
+--- a/internal/domain/connection/stream_retirement.go
++++ b/internal/domain/connection/stream_retirement.go
+@@ -153,6 +153,7 @@
+-			outcome = endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: reason}
+-		}
+-		stream.mu.Unlock()
+-		close(stream.joined)
+-		stream.outcome <- outcome
+-		close(stream.outcome)
++			outcome = endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: reason}
++		}
++		stream.mu.Unlock()
++		stream.window.Finish()
++		close(stream.joined)
++		stream.outcome <- outcome
++		close(stream.outcome)
+--- a/internal/domain/network/state/runtime_observation.go
++++ b/internal/domain/network/state/runtime_observation.go
+@@ -2,6 +2,7 @@
+-
+-import (
+-	"errors"
+-
+-	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
+-	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
++
++import (
++	"errors"
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
++
++	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
++	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
+@@ -26,6 +27,7 @@
+-// retains its original local refusal projection for a later bounded handoff.
+-// Fresh observations remain mandatory; this does not lend authority or storage.
+-func (s *State) CurrentRuntimeWitness() (RuntimeWitness, error) {
+-	if s.config.permitWork != nil {
+-		if err := s.config.permitWork(); err != nil {
+-			s.invalidateRuntime()
++// retains its original local refusal projection for a later bounded handoff.
++// Fresh observations remain mandatory; this does not lend authority or storage.
++func (s *State) CurrentRuntimeWitness() (RuntimeWitness, error) {
++	defer measurement.FileTimer(measurement.RuntimeObservation)()
++	if s.config.permitWork != nil {
++		if err := s.config.permitWork(); err != nil {
++			s.invalidateRuntime()
+@@ -44,7 +46,9 @@
+-			s.pendingRead = round
+-		}
+-		s.runtimeMu.Unlock()
+-		<-round.done
+-		return round.witness, round.err
+-	}
+-	s.readingProfile = true
++			s.pendingRead = round
++		}
++		s.runtimeMu.Unlock()
++		end := measurement.FileTimer(measurement.RuntimeQueue)
++		<-round.done
++		end()
++		return round.witness, round.err
++	}
++	s.readingProfile = true

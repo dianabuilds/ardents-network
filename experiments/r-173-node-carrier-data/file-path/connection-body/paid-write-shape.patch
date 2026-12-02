@@ -1,0 +1,76 @@
+--- a/internal/domain/endpoint/measured_join_linux_test.go
++++ b/internal/domain/endpoint/measured_join_linux_test.go
+@@ -253,6 +253,15 @@
+-	stream, err := path.Join(ctx, intent)
+-	probeCheck(t, err)
+-	defer stream.Close()
+-	var tlsPeer *tls.Conn
+-	if remote {
+-		cfg.ClientAuth = tls.RequireAnyClientCert
++	stream, err := path.Join(ctx, intent)
++	probeCheck(t, err)
++	defer stream.Close()
++	lane, ok := stream.(interface {
++		RecordWriteLimit() int
++		RetainTLSBatch() (func(), error)
++	})
++	if !ok {
++		t.Fatal("original paid JOIN does not expose its own write reservation")
++	}
++	cfg.DynamicRecordSizingDisabled = true
++	stream = transport.BatchTLSRecords(stream, lane.RecordWriteLimit(), lane.RetainTLSBatch)
++	var tlsPeer *tls.Conn
++	if remote {
++		cfg.ClientAuth = tls.RequireAnyClientCert
+@@ -262,7 +271,9 @@
+-		tlsPeer = tls.Client(stream, cfg)
+-	}
+-	probeCheck(t, tlsPeer.HandshakeContext(ctx))
+-	rate := measure(tlsPeer, "protected JOIN")
+-	probeCheck(t, tlsPeer.CloseWrite())
+-	var one [1]byte
+-	if n, e := tlsPeer.Read(one[:]); n != 0 || e != io.EOF {
++		tlsPeer = tls.Client(stream, cfg)
++	}
++	probeCheck(t, tlsPeer.HandshakeContext(ctx))
++	window := measurement.StartFile()
++	rate := measure(sizedPaidTLS{tlsPeer}, "protected JOIN")
++	window.Finish()
++	probeCheck(t, tlsPeer.CloseWrite())
++	var one [1]byte
++	if n, e := tlsPeer.Read(one[:]); n != 0 || e != io.EOF {
+@@ -288,3 +299,31 @@
+-		t.Logf("protected %.4f normalized %.4f%% drift %.2f%%", rate, 200*rate/(before+after), 100*(max(before, after)/min(before, after)-1))
+-	}
+-}
++		t.Logf("protected %.4f normalized %.4f%% drift %.2f%%", rate, 200*rate/(before+after), 100*(max(before, after)/min(before, after)-1))
++	}
++}
++
++// Same useful bytes and genuine paid TLS. Only the application's 48 KiB
++// offer and the placement of its ciphertext on the original JOIN change.
++type sizedPaidTLS struct{ *tls.Conn }
++
++func (peer sizedPaidTLS) ReadFrom(source io.Reader) (int64, error) {
++	var block [48 << 10]byte
++	var total int64
++	for {
++		n, err := io.ReadFull(source, block[:])
++		if n > 0 {
++			written, writeErr := transport.WriteTLSBatch(peer.Conn, block[:n])
++			total += int64(written)
++			if writeErr != nil {
++				return total, writeErr
++			}
++			if written != n {
++				return total, io.ErrShortWrite
++			}
++		}
++		if err == io.EOF || err == io.ErrUnexpectedEOF {
++			return total, nil
++		}
++		if err != nil {
++			return total, err
++		}
++	}
++}

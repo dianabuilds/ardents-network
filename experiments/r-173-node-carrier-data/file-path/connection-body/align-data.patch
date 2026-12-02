@@ -1,0 +1,17 @@
+--- a/internal/domain/connection/stream_records.go
++++ b/internal/domain/connection/stream_records.go
+@@ -168,7 +168,7 @@
+-	dataLimit := records.physical.dataWriteLimit()
+-	writeRecord := wire.Write
+-	if stream.contract.Continuous() {
+-		dataLimit = wire.MaximumContinuousDataBytes
+-		writeRecord = wire.WriteContinuousRecord
+-	}
+-	for {
++	dataLimit := records.physical.dataWriteLimit()
++	writeRecord := wire.Write
++	if stream.contract.Continuous() {
++		dataLimit = wire.MaximumContinuousDataBytes - wire.DataEnvelopeOverhead
++		writeRecord = wire.WriteContinuousRecord
++	}
++	for {

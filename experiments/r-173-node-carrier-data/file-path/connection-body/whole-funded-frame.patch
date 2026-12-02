@@ -1,0 +1,29 @@
+--- a/internal/domain/route/channel/lane.go
++++ b/internal/domain/route/channel/lane.go
+@@ -350,11 +350,15 @@
+-			return n, os.ErrDeadlineExceeded
+-		}
+-		credit, end := l.credit, l.writeEnd
+-		if credit == 0 && waiter == nil {
+-			waiter = l.notifyLocked()
+-		}
+-		l.s.mu.Unlock()
+-		if credit == 0 {
+-			finish := measurement.FileTimer(creditPoint)
+-			err := waitLane(waiter.ch, end, &timer)
+-			finish()
++			return n, os.ErrDeadlineExceeded
++		}
++		credit, end := l.credit, l.writeEnd
++		// Research control: a fully funded JOIN can wait for the complete
++		// already offered batch. Ordinary lanes and small control writes keep
++		// their usual progress rule. The existing deadline bounds every wait.
++		waitCredit := credit == 0 || l.s.joinReceiveLane == l && l.sendWindow >= 2*Window && len(p) > int(Window/2) && len(p) <= int(Window) && int(credit) < len(p)
++		if waitCredit && waiter == nil {
++			waiter = l.notifyLocked()
++		}
++		l.s.mu.Unlock()
++		if waitCredit {
++			finish := measurement.FileTimer(creditPoint)
++			err := waitLane(waiter.ch, end, &timer)
++			finish()

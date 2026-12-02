@@ -1,0 +1,75 @@
+--- a/internal/diagnostics/measurement/file_window.go
++++ b/internal/diagnostics/measurement/file_window.go
+@@ -36,8 +36,17 @@
+-var fileNames = [filePoints]string{"app_read_empty", "app_write_full", "record_read_wake", "writer_idle", "physical_read", "physical_write_data", "physical_write_ack", "physical_write_terminal", "commit_prechecks", "state_witness", "state_queued", "worker_slot_wait", "reader_local_write", "snapshot_block", "ack_accepted", "reader_tls_plain_read", "reader_tls_raw_read", "reader_tls_raw_observe", "reader_attachment_check"}
+-
+-type fileSample struct{ n, ns atomic.Int64 }
+-type FileWindow struct{ samples [filePoints]fileSample }
+-
+-var activeFile atomic.Pointer[FileWindow]
+-
+-func StartFile() *FileWindow {
++var fileNames = [filePoints]string{"app_read_empty", "app_write_full", "record_read_wake", "writer_idle", "physical_read", "physical_write_data", "physical_write_ack", "physical_write_terminal", "commit_prechecks", "state_witness", "state_queued", "worker_slot_wait", "reader_local_write", "snapshot_block", "ack_accepted", "reader_tls_plain_read", "reader_tls_raw_read", "reader_tls_raw_observe", "reader_attachment_check"}
++
++type fileSample struct{ n, ns atomic.Int64 }
++type FileWindow struct {
++	samples  [filePoints]fileSample
++	lastBody atomic.Pointer[time.Time]
++}
++
++func MarkReceivedFile(last time.Time) {
++	if window := activeFile.Load(); window != nil {
++		window.lastBody.Store(&last)
++	}
++}
++
++var activeFile atomic.Pointer[FileWindow]
++
++func StartFile() *FileWindow {
+@@ -49,6 +58,9 @@
+-	if window == nil {
+-		return
+-	}
+-	activeFile.CompareAndSwap(window, nil)
+-	for i := range filePoints {
+-		s := &window.samples[i]
++	if window == nil {
++		return
++	}
++	if last := window.lastBody.Load(); last != nil {
++		fmt.Fprintf(os.Stderr, "r173-stage last_to_join_retirement=%s\n", time.Since(*last))
++	}
++	activeFile.CompareAndSwap(window, nil)
++	for i := range filePoints {
++		s := &window.samples[i]
+--- a/internal/application/document/measured_file.go
++++ b/internal/application/document/measured_file.go
+@@ -7,6 +7,8 @@
+-	"io"
+-	"os"
+-	"time"
+-)
+-
+-const measuredSize = 33 << 20
++	"io"
++	"os"
++	"time"
++
++	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
++)
++
++const measuredSize = 33 << 20
+@@ -51,6 +53,7 @@
+-				return 0, io.ErrNoProgress
+-			}
+-		}
+-		if err := verifyMeasuredFile(body); err != nil {
+-			return 0, err
+-		}
++				return 0, io.ErrNoProgress
++			}
++		}
++		measurement.MarkReceivedFile(last)
++		if err := verifyMeasuredFile(body); err != nil {
++			return 0, err
++		}

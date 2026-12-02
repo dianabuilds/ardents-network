@@ -1,0 +1,61 @@
+--- a/internal/domain/endpoint/measured_join_linux_test.go
++++ b/internal/domain/endpoint/measured_join_linux_test.go
+@@ -203,10 +203,14 @@
+-	want := endpointfixture.NewJourneyStreamOutput()
+-	_, err = io.Copy(want, streams[0].Reader())
+-	probeCheck(t, err)
+-	measure := func(c net.Conn, label string) float64 {
+-		out, e := endpointfixture.ExchangeJourneyBaseline(ctx, c, streams[direction], streams[1-direction])
+-		probeCheck(t, e)
+-		if !remote {
+-			if out.Proof() != want.Proof() {
+-				t.Fatal("payload SHA-256 mismatch")
+-			}
++	want := endpointfixture.NewJourneyStreamOutput()
++	_, err = io.Copy(want, streams[0].Reader())
++	probeCheck(t, err)
++	var paidOutput *endpointfixture.MeasuredJourneyOutput
++	measure := func(c net.Conn, label string) float64 {
++		out, e := endpointfixture.ExchangeJourneyBaseline(ctx, c, streams[direction], streams[1-direction])
++		probeCheck(t, e)
++		if !remote {
++			if label == "protected JOIN" {
++				paidOutput = out
++			}
++			if out.Proof() != want.Proof() {
++				t.Fatal("payload SHA-256 mismatch")
++			}
+@@ -267,6 +271,10 @@
+-	var one [1]byte
+-	if n, e := tlsPeer.Read(one[:]); n != 0 || e != io.EOF {
+-		t.Fatalf("peer TLS EOF: %d %v", n, e)
+-	}
+-	// Both peers consumed the TLS close before either tears down the paid path.
+-	if remote {
++	var one [1]byte
++	if n, e := tlsPeer.Read(one[:]); n != 0 || e != io.EOF {
++		t.Fatalf("peer TLS EOF: %d %v", n, e)
++	}
++	if paidOutput != nil {
++		paidOutput.Finish()
++		t.Logf("r173-paid-tail last_to_tls_eof=%s", paidOutput.Timing.AfterLast)
++	}
++	// Both peers consumed the TLS close before either tears down the paid path.
++	if remote {
+@@ -281,6 +289,10 @@
+-	probeCheck(t, stream.Close())
+-	probeCheck(t, path.Close())
+-	probeCheck(t, joined.Close())
+-	after := direct("direct after")
+-	if !remote {
+-		probeCheck(t, cmd.Wait())
++	probeCheck(t, stream.Close())
++	probeCheck(t, path.Close())
++	probeCheck(t, joined.Close())
++	if paidOutput != nil {
++		paidOutput.Finish()
++		t.Logf("r173-paid-tail last_to_joined=%s", paidOutput.Timing.AfterLast)
++	}
++	after := direct("direct after")
++	if !remote {
++		probeCheck(t, cmd.Wait())

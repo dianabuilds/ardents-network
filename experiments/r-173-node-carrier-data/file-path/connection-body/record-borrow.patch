@@ -1,0 +1,47 @@
+--- a/internal/domain/connection/stream_records.go
++++ b/internal/domain/connection/stream_records.go
+@@ -41,11 +41,33 @@
+-	input := recordio.NewStreamReader(records.physical)
+-	if stream.contract.Continuous() {
+-		input = recordio.NewContinuousStreamReader(records.physical)
+-	}
+-	defer input.Discard()
+-	for {
+-		endRead := measurement.FileTimer(measurement.RecordInput)
+-		decoded, received, readErr := input.ReadRecord()
+-		endRead()
+-		record := wire.Record{Data: decoded.Data, Acknowledgement: decoded.Acknowledgement, Terminal: decoded.Terminal}
+-		result = readErr
++	input := recordio.NewStreamReader(records.physical)
++	if stream.contract.Continuous() {
++		input = recordio.NewContinuousStreamReader(records.physical)
++	}
++	// Diagnostic: borrow the exact established Reader attachment for one
++	// decoded record. TLS still uses its original checked physical JOIN.
++	readRecord := input.ReadRecord
++	if stream.contract.Continuous() && records.physical.initiator != nil {
++		attachment := records.physical.initiator
++		input = recordio.NewContinuousStreamReader(attachment.connection)
++		readRecord = func() (wire.StreamRecord, int, error) {
++			if err := records.physical.checkIOOwner(); err != nil {
++				return wire.StreamRecord{}, 0, err
++			}
++			if err := attachment.enter(); err != nil {
++				return wire.StreamRecord{}, 0, err
++			}
++			defer attachment.users.Done()
++			decoded, n, readErr := input.ReadRecord()
++			err := errors.Join(readErr, attachment.check(), records.physical.checkIOOwner())
++			if err != nil {
++				return wire.StreamRecord{}, n, err
++			}
++			return decoded, n, nil
++		}
++	}
++	defer input.Discard()
++	for {
++		endRead := measurement.FileTimer(measurement.RecordInput)
++		decoded, received, readErr := readRecord()
++		endRead()
++		record := wire.Record{Data: decoded.Data, Acknowledgement: decoded.Acknowledgement, Terminal: decoded.Terminal}
++		result = readErr

@@ -1,0 +1,17 @@
+--- a/internal/domain/connection/transfer/stream_state.go
++++ b/internal/domain/connection/transfer/stream_state.go
+@@ -34,7 +34,7 @@
+-
+-// NewContinuous coalesces cumulative acknowledgements for the ordinary byte stream.
+-func NewContinuous(generation, sendLimit, receiveLimit uint64) (*State, error) {
+-	state, err := newState(generation, sendLimit, receiveLimit, 64<<10)
+-	if err != nil {
+-		return nil, err
+-	}
++
++// NewContinuous coalesces cumulative acknowledgements for the ordinary byte stream.
++func NewContinuous(generation, sendLimit, receiveLimit uint64) (*State, error) {
++	state, err := newState(generation, sendLimit, receiveLimit, 192<<10)
++	if err != nil {
++		return nil, err
++	}
