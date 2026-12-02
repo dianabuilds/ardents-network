@@ -25,7 +25,7 @@ func walk(t *testing.T, root string, visit func(string, os.DirEntry)) {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() && (entry.Name() == ".git" || entry.Name() == ".idea" ||
+		if entry.IsDir() && (entry.Name() == ".git" || entry.Name() == ".idea" || entry.Name() == ".vscode" ||
 			entry.Name() == ".codex-tmp" || entry.Name() == ".codex-remote-attachments" ||
 			entry.Name() == ".claude" || entry.Name() == "third_party") {
 			// third_party holds the dependency source of ADR-0136. It is not
