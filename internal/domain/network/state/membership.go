@@ -17,8 +17,13 @@ type membership struct {
 	accepted     networkdomain.AcceptedState
 }
 
-func (s *State) bindCurrentMembership(profile closedprofile.Profile) (membership, error) {
-	return bindAcceptedMembership(s.current, profile)
+// The State owner replaces the Epoch decision as one immutable value. This
+// binding has no live clock, file handle, or accepting authority of its own.
+type profileVerification struct {
+	decision  *epoch.Decision
+	authority [32]byte
+	raw       []byte
+	bound     membership
 }
 
 func bindAcceptedMembership(current *epoch.Decision, profile closedprofile.Profile) (membership, error) {

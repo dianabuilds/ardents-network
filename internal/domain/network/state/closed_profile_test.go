@@ -43,11 +43,11 @@ type closedProfileSubjectPublicKeyInfo struct {
 	SubjectPublicKey asn1.BitString
 }
 
-func testClosedProfile(t *testing.T, authority ed25519.PrivateKey, network, generation, epochDigest [32]byte, now time.Time, nodes []closedProfileNode) []byte {
+func testClosedProfile(t testing.TB, authority ed25519.PrivateKey, network, generation, epochDigest [32]byte, now time.Time, nodes []closedProfileNode) []byte {
 	return testClosedProfileAt(t, authority, network, generation, epochDigest, 9, now, nodes)
 }
 
-func testClosedProfileAt(t *testing.T, authority ed25519.PrivateKey, network, generation, epochDigest [32]byte, epoch uint64, now time.Time, nodes []closedProfileNode) []byte {
+func testClosedProfileAt(t testing.TB, authority ed25519.PrivateKey, network, generation, epochDigest [32]byte, epoch uint64, now time.Time, nodes []closedProfileNode) []byte {
 	t.Helper()
 	var body bytes.Buffer
 	body.WriteString(closedProfileMagic)
@@ -96,7 +96,7 @@ func testClosedProfileAt(t *testing.T, authority ed25519.PrivateKey, network, ge
 	return append(unsigned, ed25519.Sign(authority, append([]byte("ardents-closed-profile-v3\x00"), unsigned...))...)
 }
 
-func testClosedProfileSPKI(t *testing.T) []byte {
+func testClosedProfileSPKI(t testing.TB) []byte {
 	t.Helper()
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

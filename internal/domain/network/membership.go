@@ -75,15 +75,17 @@ func BindMembership(profile ProfileBinding, assignments []Assignment, records []
 // Observe binds member use to the owner's trusted observation. Older caller
 // timestamps cannot extend a member's validity. It does not accept a profile.
 func (membership Membership) Observe(now time.Time) Membership {
-	membership.members = append([]Member(nil), membership.members...)
 	membership.observed = now
-	for index := range membership.members {
-		membership.members[index].observed = now
-	}
 	return membership
 }
 
-func (membership Membership) Members() []Member { return append([]Member(nil), membership.members...) }
+func (membership Membership) Members() []Member {
+	members := append([]Member(nil), membership.members...)
+	for i := range members {
+		members[i].observed = membership.observed
+	}
+	return members
+}
 
 func (membership Membership) Member(id [32]byte, now time.Time) (Member, error) {
 	index, exists := membership.byNode[id]
@@ -96,10 +98,15 @@ func (membership Membership) MemberByKey(key [32]byte, now time.Time) (Member, e
 }
 
 func (membership Membership) lookup(identity [32]byte, index int, exists bool, now time.Time) (Member, error) {
-	if membership.observed.IsZero() || identity == [32]byte{} || !exists || index < 0 || !membership.members[index].Current(now) {
+	if membership.observed.IsZero() || identity == [32]byte{} || !exists || index < 0 {
 		return Member{}, errors.New("network member is absent, ambiguous or no longer current")
 	}
-	return membership.members[index], nil
+	member := membership.members[index]
+	member.observed = membership.observed
+	if !member.Current(now) {
+		return Member{}, errors.New("network member is absent, ambiguous or no longer current")
+	}
+	return member, nil
 }
 
 // roleDomain is the fixed closed-profile correspondence. Retired assignments

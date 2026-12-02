@@ -117,6 +117,62 @@ func TestAcceptedStateRejectsMixedGenerationsAndProfiles(t *testing.T) {
 	}
 }
 
+func TestMatchDutyChecksProfileExpiryWhileEpochAndMemberAreCurrent(t *testing.T) {
+	now := time.Unix(1800000000, 0).UTC()
+	binding := membershipProfile(now)
+	binding.NotAfter = now.Add(10 * time.Second)
+	assignments, records := membershipInputs(now)
+	membership, err := network.BindMembership(binding, assignments, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch := network.EpochFacts{Network: binding.Network, Number: binding.Epoch, Digest: binding.EpochDigest, ValidFrom: binding.NotBefore, ValidUntil: now.Add(time.Minute)}
+	profile := network.ProfileFacts{ProfileBinding: binding, IssuanceAuthorityKey: [32]byte{7},
+		IssuerNodeID: records[0].NodeID, IssuerDutyGeneration: records[0].Generation,
+		TokenKeys: []network.TokenKey{{WindowStart: now, Class: 1, SPKI: [346]byte{1}}}}
+	accepted, err := network.BindAcceptedState(epoch, binding.Generation, profile, membership)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock, err := network.ConfirmTime(network.ClockEvidence{Wall: now, Independent: now}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := accepted.Observe(clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	duty, err := view.RetainDuty(records[0].NodeID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := view.MatchDuty(duty, binding.NotAfter.Add(-time.Nanosecond)); err != nil {
+		t.Fatalf("before profile expiry: %v", err)
+	}
+	beforeExpiry := binding.NotAfter.Add(-time.Nanosecond)
+	current, err := view.Member(duty.NodeID, beforeExpiry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matched, err := view.MemberForDuty(duty, beforeExpiry); err != nil || matched != current {
+		t.Fatalf("matching duty did not return the same current member: %v", err)
+	}
+	if _, err := membership.Observe(now).Member(duty.NodeID, binding.NotAfter); err != nil {
+		t.Fatalf("member must remain current at profile expiry: %v", err)
+	}
+	if err := view.MatchDuty(duty, binding.NotAfter); err == nil {
+		t.Fatal("matching an existing duty accepted the expired profile")
+	}
+	if matched, err := view.MemberForDuty(duty, binding.NotAfter); err == nil || matched != (network.Member{}) {
+		t.Fatal("expired profile returned member facts", err)
+	}
+	changed := duty
+	changed.RecordGeneration++
+	if matched, err := view.MemberForDuty(changed, beforeExpiry); err == nil || matched != (network.Member{}) {
+		t.Fatal("changed duty returned member facts", err)
+	}
+}
+
 func TestRuntimeProfileOwnsCopiedInventoryAndExactIssuerBinding(t *testing.T) {
 	now := time.Unix(1800000000, 0).UTC()
 	binding := membershipProfile(now)

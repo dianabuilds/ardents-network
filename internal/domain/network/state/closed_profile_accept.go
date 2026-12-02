@@ -13,15 +13,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/durable"
 )
 
-// profileVerification retains only authentication of exact public bytes. It
-// never substitutes for durable history, trusted time or current membership.
-type profileVerification struct {
-	generation, network, epochDigest, authority [32]byte
-	epoch                                       uint64
-	raw                                         []byte
-	profile                                     closedprofile.Profile
-}
-
 // ProfileReceipt confirms a committed profile identity, never current authority.
 // Consumers obtain runtime facts from the opened owner's CurrentRuntime.
 type ProfileReceipt struct {
@@ -52,13 +43,11 @@ func (s *State) acceptClosedProfileWithCommit(raw []byte, commit func(durable.Cl
 		return ProfileReceipt{}, err
 	}
 	now := s.config.clock().UTC()
-	profile, err := s.verifyClosedProfileLocked(raw, generation, now)
+	bound, err := s.verifiedMembershipLocked(raw, generation, now)
 	if err != nil {
 		return ProfileReceipt{}, errors.New("closed profile does not match accepted State")
 	}
-	if _, err := s.bindCurrentMembership(profile); err != nil {
-		return ProfileReceipt{}, err
-	}
+	profile := bound.profile
 	stored, storedRaw, err := s.storage.LoadClosedProfile(generation)
 	if err != nil {
 		return ProfileReceipt{}, err
@@ -98,47 +87,40 @@ func (s *State) acceptClosedProfileWithCommit(raw []byte, commit func(durable.Cl
 	return ProfileReceipt{Generation: profile.StateGeneration, EpochDigest: profile.EpochDigest, Digest: profile.Digest, Epoch: profile.Epoch}, nil
 }
 
-// verifyClosedProfileLocked supplies the exact current authenticated Epoch
-// context; the grammar verifier itself has no State acceptance authority.
-func (s *State) verifyClosedProfileLocked(raw []byte, generation [32]byte, now time.Time) (closedprofile.Profile, error) {
+// verifiedMembershipLocked binds exact signed bytes to the original immutable
+// Epoch decision. Callers still observe disk and trusted time on every frame.
+func (s *State) verifiedMembershipLocked(raw []byte, generation [32]byte, now time.Time) (membership, error) {
 	context := closedprofile.Context{
 		StateGeneration: generation, NetworkID: s.current.Snapshot.NetworkID,
 		EpochDigest: s.current.Snapshot.Digest, Epoch: s.current.Snapshot.Epoch,
 		Authority: s.config.closedProfileAuthority, Now: now,
 	}
 	if len(context.Authority) != ed25519.PublicKeySize {
-		return closedprofile.Verify(raw, context)
+		return membership{}, errors.New("closed profile authority unavailable")
 	}
 	var authority [32]byte
 	copy(authority[:], context.Authority)
-	// CurrentRuntime holds a read lock; authentication retention has its own
-	// lock, always below State's lock. There is no I/O or foreign callback here.
 	s.profileMu.Lock()
 	defer s.profileMu.Unlock()
 	p := s.verifiedProfile
-	if p != nil && p.generation == generation && p.network == context.NetworkID &&
-		p.epochDigest == context.EpochDigest && p.epoch == context.Epoch && p.authority == authority && bytes.Equal(p.raw, raw) {
-		if now.Before(p.profile.NotBefore) || !now.Before(p.profile.NotAfter) {
-			return closedprofile.Profile{}, errors.New("closed profile validity is unavailable")
+	if p != nil && p.decision == s.current && p.authority == authority && bytes.Equal(p.raw, raw) {
+		profile := p.bound.profile
+		if profile.StateGeneration != generation || profile.NetworkID != context.NetworkID ||
+			profile.EpochDigest != context.EpochDigest || profile.Epoch != context.Epoch ||
+			now.Before(profile.NotBefore) || !now.Before(profile.NotAfter) {
+			return membership{}, errors.New("closed profile validity is unavailable")
 		}
-		return copyVerifiedProfile(p.profile), nil
+		return p.bound, nil
 	}
 	profile, err := closedprofile.Verify(raw, context)
+	if err != nil {
+		return membership{}, err
+	}
+	bound, err := bindAcceptedMembership(s.current, profile)
 	if err == nil {
-		s.verifiedProfile = &profileVerification{generation: generation, network: context.NetworkID,
-			epochDigest: context.EpochDigest, authority: authority, epoch: context.Epoch,
-			raw: append([]byte(nil), raw...), profile: copyVerifiedProfile(profile)}
+		s.verifiedProfile = &profileVerification{decision: s.current, authority: authority, raw: bytes.Clone(raw), bound: bound}
 	}
-	return profile, err
-}
-
-func copyVerifiedProfile(profile closedprofile.Profile) closedprofile.Profile {
-	profile.Nodes = append([]closedprofile.Node(nil), profile.Nodes...)
-	profile.Keys = append([]closedprofile.TokenKey(nil), profile.Keys...)
-	for i := range profile.Keys {
-		profile.Keys[i].SPKI = append([]byte(nil), profile.Keys[i].SPKI...)
-	}
-	return profile
+	return bound, err
 }
 
 func closedProfileGeneration(encoded string) ([32]byte, error) {

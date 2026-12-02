@@ -94,11 +94,11 @@ func TestAcceptClosedProfileRetriesInterruptedPublication(t *testing.T) {
 	}
 }
 
-func closedProfileStoreFixture(t *testing.T) (*State, []byte) {
+func closedProfileStoreFixture(t testing.TB) (*State, []byte) {
 	return closedProfileStoreFixtureAt(t, t.TempDir())
 }
 
-func closedProfileStoreFixtureAt(t *testing.T, rootPath string) (*State, []byte) {
+func closedProfileStoreFixtureAt(t testing.TB, rootPath string) (*State, []byte) {
 	t.Helper()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	authority := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))

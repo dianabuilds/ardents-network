@@ -1,8 +1,14 @@
 package state
 
 import (
+	"crypto/sha256"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
@@ -41,6 +47,72 @@ func TestRepeatedProfileAuthenticationStillChecksLoadedBytesAndAuthority(t *test
 	}
 }
 
+func TestRuntimeExactProfileAndDurableRecordAreBothRequired(t *testing.T) {
+	root := t.TempDir()
+	owner, signed := closedProfileStoreFixtureAt(t, root)
+	if _, err := owner.AcceptClosedProfile(signed); err != nil {
+		t.Fatal(err)
+	}
+	original, err := owner.CurrentRuntimeWitness()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := original.View().ProfileBinding()
+	generation := owner.current.Snapshot.Generation
+	statePath := filepath.Join(root, "closed-profile-state-"+generation)
+	profilePath := filepath.Join(root, "closed-profile-"+generation+".bin")
+	record, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(record) != 112 || string(record[:8]) != "ARDCPST1" {
+		t.Fatal("fixture lacks the original durable profile record")
+	}
+	changedProfile := append([]byte(nil), signed...)
+	changedProfile[len(changedProfile)-1] ^= 1
+	changedDigest := sha256.Sum256(changedProfile)
+	changedRecord := append([]byte(nil), record...)
+	const acceptedDigestOffset = 48
+	copy(changedRecord[acceptedDigestOffset:], changedDigest[:])
+	write := func(path string, contents []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, contents, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, profile := range [][]byte{signed[:len(signed)-1], append(append([]byte(nil), signed...), 0), nil} {
+		write(profilePath, profile)
+		if _, err := owner.CurrentRuntime(); err == nil {
+			t.Fatalf("prior valid read masked a profile of length %d", len(profile))
+		}
+	}
+	write(profilePath, signed)
+	write(statePath, append(append([]byte(nil), record...), 0))
+	if _, err := owner.CurrentRuntime(); err == nil {
+		t.Fatal("durable record accepted a trailing byte")
+	}
+	write(statePath, record)
+
+	write(statePath, changedRecord)
+	if _, err := owner.CurrentRuntime(); err == nil {
+		t.Fatal("authenticated original was accepted against the wrong durable digest")
+	}
+	if err := original.CheckCommit(binding); err == nil {
+		t.Fatal("an actual mismatch did not retire the initial witness")
+	}
+	write(profilePath, changedProfile)
+	if _, err := owner.CurrentRuntime(); err == nil {
+		t.Fatal("matching durable digest replaced signature authentication")
+	}
+	write(profilePath, signed)
+	write(statePath, record)
+	restored, err := owner.CurrentRuntimeWitness()
+	if err != nil || restored.SameOriginal(original) {
+		t.Fatal("expected a fresh witness after restoring both files", err)
+	}
+}
+
 func TestClosedProfileRejectsAmbiguousRecordBindingBeforeCommit(t *testing.T) {
 	owner, raw := closedProfileStoreFixture(t)
 	owner.current.Candidates = append(owner.current.Candidates, owner.current.Candidates[0])
@@ -67,11 +139,11 @@ func TestClosedRuntimeRejectsExpiryDuringDurableProfileRead(t *testing.T) {
 	owner.config.observe = owner.config.clock
 	owner.mu.RLock()
 	defer owner.mu.RUnlock()
-	if _, _, _, err := owner.currentMembershipLocked(owner.storage.LoadClosedProfile); err != nil {
+	if _, _, _, err := owner.currentMembershipLocked(owner.loadRuntimeProfile); err != nil {
 		t.Fatalf("positive control: %v", err)
 	}
 	_, _, _, err := owner.currentMembershipLocked(func(generation [32]byte) (durable.ClosedProfileState, []byte, error) {
-		stored, body, err := owner.storage.LoadClosedProfile(generation)
+		stored, body, err := owner.loadRuntimeProfile(generation)
 		// The durable read completes at the expiry boundary, before State
 		// verifies the returned bytes and publishes a usable observation.
 		now = owner.current.Snapshot.ValidUntil
@@ -244,4 +316,170 @@ func TestClosedRuntimeMemberValidityIsLocal(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRuntimeBindsReplacementEpochEvenWithSameSignedProfile(t *testing.T) {
+	owner, raw := closedProfileStoreFixture(t)
+	if _, err := owner.AcceptClosedProfile(raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.CurrentRuntime(); err != nil {
+		t.Fatal(err)
+	}
+	replacement := *owner.current
+	replacement.Candidates = nil
+	owner.current = &replacement
+	if _, err := owner.CurrentRuntime(); err == nil {
+		t.Fatal("previous Epoch supplied a retired member")
+	}
+}
+
+func BenchmarkCurrentRuntime(b *testing.B) {
+	owner, raw := closedProfileStoreFixture(b)
+	if _, err := owner.AcceptClosedProfile(raw); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := owner.CurrentRuntime(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestWaitingRuntimeObservationsReadOriginalFilesAfterAdmission(t *testing.T) {
+	root := t.TempDir()
+	owner, raw := closedProfileStoreFixtureAt(t, root)
+	if _, err := owner.AcceptClosedProfile(raw); err != nil {
+		t.Fatal(err)
+	}
+	clock := owner.config.observe
+	path := filepath.Join(root, "closed-profile-"+owner.current.Snapshot.Generation+".bin")
+	synctest.Test(t, func(t *testing.T) {
+		var observations, permits atomic.Int32
+		first, next := make(chan struct{}), make(chan struct{})
+		owner.config.permitWork = func() error { permits.Add(1); return nil }
+		owner.config.observe = func() time.Time {
+			switch observations.Add(1) {
+			case 1:
+				<-first
+			case 2:
+				<-next
+			}
+			return clock()
+		}
+		observe := func(result chan<- error) {
+			_, err := owner.CurrentRuntimeWitness()
+			result <- err
+		}
+		leader := make(chan error, 1)
+		go observe(leader)
+		synctest.Wait()
+		const waiters = 5
+		group := make(chan error, waiters)
+		for range waiters {
+			go observe(group)
+		}
+		synctest.Wait()
+		close(first)
+		synctest.Wait()
+		if err := <-leader; err != nil {
+			t.Fatal(err)
+		}
+		if observations.Load() != 2 {
+			t.Fatalf("expected a fresh read for queued requests, observed %d", observations.Load())
+		}
+		// The second round already read disk. A later request must see the
+		// missing signed bytes even while that valid result has not returned.
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		late := make(chan error, 1)
+		go observe(late)
+		synctest.Wait()
+		close(next)
+		for range waiters {
+			if err := <-group; err != nil {
+				t.Fatal("previous valid observation lost", err)
+			}
+		}
+		if err := <-late; err == nil {
+			t.Fatal("late request inherited another request's verified disk bytes")
+		}
+		if permits.Load() != waiters+2 || observations.Load() != 2 {
+			t.Fatalf("permission checks %d, trusted-time samples %d", permits.Load(), observations.Load())
+		}
+	})
+}
+
+func TestCloseJoinsQueuedRuntimeObservations(t *testing.T) {
+	owner, raw := closedProfileStoreFixture(t)
+	if _, err := owner.AcceptClosedProfile(raw); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		clock := owner.config.observe
+		first, queued := make(chan struct{}), make(chan struct{})
+		queuedStarted := make(chan struct{})
+		var reads int
+		owner.config.observe = func() time.Time {
+			reads++
+			switch reads {
+			case 1:
+				<-first
+			case 2:
+				close(queuedStarted)
+				<-queued
+			}
+			return clock()
+		}
+		observe := func(result chan<- error) {
+			_, err := owner.CurrentRuntime()
+			result <- err
+		}
+		firstResult, queuedResult := make(chan error, 1), make(chan error, 1)
+		go observe(firstResult)
+		synctest.Wait()
+		go observe(queuedResult)
+		synctest.Wait()
+		closed := make(chan error, 1)
+		go func() { closed <- owner.Close() }()
+		// synctest.Wait does not treat an RWMutex writer as durably blocked.
+		// Wait for Close to be the pending writer before releasing the read.
+		writerWaiting := false
+		for range 10_000 {
+			if !owner.mu.TryRLock() {
+				writerWaiting = true
+				break
+			}
+			owner.mu.RUnlock()
+			runtime.Gosched()
+		}
+		if !writerWaiting {
+			t.Error("Close did not reach the State write lock")
+		}
+		close(first)
+		select {
+		case <-queuedStarted:
+			if len(closed) != 0 {
+				t.Error("Close returned while the queued observation was active")
+			}
+			close(queued)
+			if err := <-queuedResult; err != nil {
+				t.Error("queued observation failed:", err)
+			}
+		case err := <-queuedResult:
+			close(queued)
+			t.Error("queued observation finished without a fresh clock sample:", err)
+		}
+		if err := <-firstResult; err != nil {
+			t.Error("first observation failed:", err)
+		}
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := owner.CurrentRuntime(); err == nil {
+			t.Fatal("closed State accepted a new observation")
+		}
+	})
 }

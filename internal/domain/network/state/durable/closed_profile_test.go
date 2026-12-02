@@ -369,3 +369,36 @@ func TestClosedProfileStateFailureBeforeRenameIsNotSyncUncertain(t *testing.T) {
 		t.Fatalf("pre-rename failure = %v, sync called=%t", err, syncCalled)
 	}
 }
+
+func TestClosedProfileVerificationReopensPathsAcrossGenerations(t *testing.T) {
+	path := t.TempDir()
+	limits := testLimits()
+	root, err := Open(path, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	var states []ClosedProfileState
+	profiles := [][]byte{[]byte("first profile"), []byte("second profile")}
+	for i, profile := range profiles {
+		state := ClosedProfileState{Generation: sha256.Sum256(profile), Epoch: uint64(i + 1), Accepted: sha256.Sum256(profile)}
+		if err := root.CommitClosedProfile(state, profile); err != nil {
+			t.Fatal(err)
+		}
+		states = append(states, state)
+	}
+	scratch := make([]byte, limits.ClosedProfileBytes+1)
+	for _, i := range []int{0, 0, 1, 0, 1, 1} {
+		stored, raw, err := root.ReadClosedProfileForVerification(states[i].Generation, scratch)
+		if err != nil || stored != states[i] || !bytes.Equal(raw, profiles[i]) {
+			t.Fatalf("generation %d read incorrectly: %v", i, err)
+		}
+	}
+	if err := os.Remove(filepath.Join(path, closedProfileBytesName(states[1].Generation))); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := root.ReadClosedProfileForVerification(states[1].Generation, scratch); err == nil {
+		t.Fatal("a previously read profile remained available after removal")
+	}
+}

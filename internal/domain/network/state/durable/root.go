@@ -31,12 +31,13 @@ var generationName = durablefile.GenerationName
 
 // Root owns the only writer lease and physical State-root transaction.
 type Root struct {
-	limits   Limits
-	mu       sync.Mutex
-	path     string
-	lease    rootLease
-	closed   bool
-	closeErr error
+	profilePaths closedProfilePaths // root.mu; names only
+	limits       Limits
+	mu           sync.Mutex
+	path         string
+	lease        rootLease
+	closed       bool
+	closeErr     error
 }
 
 func Open(path string, limits Limits) (openedRoot *Root, resultErr error) {

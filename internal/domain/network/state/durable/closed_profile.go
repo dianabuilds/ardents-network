@@ -59,14 +59,55 @@ func closedProfileBytesName(generation [32]byte) string {
 	return fmt.Sprintf("closed-profile-%x.bin", generation)
 }
 
+type closedProfilePaths struct {
+	generation     [32]byte
+	state, profile string
+}
+
+func (root *Root) closedProfilePathsLocked(generation [32]byte) closedProfilePaths {
+	paths := root.profilePaths
+	if paths.state == "" || paths.generation != generation {
+		paths = closedProfilePaths{
+			generation: generation,
+			state:      filepath.Join(root.path, closedProfileStateName(generation)),
+			profile:    filepath.Join(root.path, closedProfileBytesName(generation)),
+		}
+		root.profilePaths = paths
+	}
+	return paths
+}
+
 func (root *Root) LoadClosedProfile(generation [32]byte) (ClosedProfileState, []byte, error) {
 	root.mu.Lock()
 	defer root.mu.Unlock()
+	state, profile, err := root.readClosedProfileLocked(generation, nil)
+	if err == nil && state != (ClosedProfileState{}) && sha256.Sum256(profile) != state.Accepted {
+		return ClosedProfileState{}, nil, errors.New("closed profile bytes disagree with durable state")
+	}
+	return state, profile, err
+}
+
+// ReadClosedProfileForVerification reads the original durable pair for State.
+// Before using the result, State must authenticate the exact profile bytes
+// and check their verified digest against the record returned by this read.
+// The returned bytes belong to scratch, which must have room for the framing
+// bound plus the overflow byte.
+func (root *Root) ReadClosedProfileForVerification(generation [32]byte, scratch []byte) (ClosedProfileState, []byte, error) {
+	root.mu.Lock()
+	defer root.mu.Unlock()
+	if int64(len(scratch))-1 != root.limits.ClosedProfileBytes {
+		return ClosedProfileState{}, nil, errors.New("closed profile verification buffer is invalid")
+	}
+	return root.readClosedProfileLocked(generation, scratch)
+}
+
+func (root *Root) readClosedProfileLocked(generation [32]byte, scratch []byte) (ClosedProfileState, []byte, error) {
 	if err := root.available(); err != nil {
 		return ClosedProfileState{}, nil, err
 	}
-	stateName, profileName := closedProfileStateName(generation), closedProfileBytesName(generation)
-	stateRaw, err := readBoundedFile(filepath.Join(root.path, stateName), closedProfileStateSize)
+	paths := root.closedProfilePathsLocked(generation)
+	var record [closedProfileStateSize + 1]byte
+	stateRaw, err := durablefile.ReadBoundedInto(paths.state, record[:], "file exceeds its framing bound")
 	if os.IsNotExist(err) {
 		// A crash can leave the immutable bytes before the state record. They
 		// are not accepted until State verifies an exact retry and CommitClosedProfile
@@ -83,8 +124,13 @@ func (root *Root) LoadClosedProfile(generation [32]byte) (ClosedProfileState, []
 	if state.Generation != generation {
 		return ClosedProfileState{}, nil, errors.New("closed profile state generation is wrong")
 	}
-	profile, err := readBoundedFile(filepath.Join(root.path, profileName), root.limits.ClosedProfileBytes)
-	if err != nil || sha256.Sum256(profile) != state.Accepted {
+	var profile []byte
+	if scratch == nil {
+		profile, err = readBoundedFile(paths.profile, root.limits.ClosedProfileBytes)
+	} else {
+		profile, err = durablefile.ReadBoundedInto(paths.profile, scratch, "file exceeds its framing bound")
+	}
+	if err != nil {
 		return ClosedProfileState{}, nil, errors.New("closed profile bytes disagree with durable state")
 	}
 	return state, profile, nil

@@ -31,8 +31,15 @@ func (view RuntimeView) RetainDuty(id [32]byte, now time.Time) (RetainedDuty, er
 }
 
 func (view RuntimeView) MatchDuty(duty RetainedDuty, now time.Time) error {
+	_, err := view.MemberForDuty(duty, now)
+	return err
+}
+
+// MemberForDuty returns the current member only if it matches the exact
+// retained duty in this observation.
+func (view RuntimeView) MemberForDuty(duty RetainedDuty, now time.Time) (Member, error) {
 	if err := view.Check(now); err != nil {
-		return err
+		return Member{}, err
 	}
 	if now.Before(view.ObservedAt()) {
 		now = view.ObservedAt()
@@ -42,13 +49,13 @@ func (view RuntimeView) MatchDuty(duty RetainedDuty, now time.Time) error {
 		duty.Epoch.Number != profile.Epoch ||
 		now.Before(duty.Epoch.ValidFrom) || !now.Before(duty.Epoch.ValidUntil) || now.Before(duty.RecordValidFrom) || !now.Before(duty.RecordValidUntil) ||
 		!duty.Epoch.ValidFrom.Equal(view.accepted.epoch.ValidFrom) || !duty.Epoch.ValidUntil.Equal(view.accepted.epoch.ValidUntil) {
-		return errors.New("network observation does not match retained duty")
+		return Member{}, errors.New("network observation does not match retained duty")
 	}
-	member, err := view.Member(duty.NodeID, now)
+	member, err := view.membership.Member(duty.NodeID, now)
 	if err != nil || member.DutyGeneration != duty.RecordGeneration || member.PublicKey != duty.PublicKey || member.FamilyID != duty.FamilyID ||
 		member.Assignment != duty.Assignment || member.Endpoint != duty.Endpoint || member.CarrierProfile != duty.CarrierProfile ||
 		!member.ValidFrom.Equal(duty.RecordValidFrom) || !member.ValidUntil.Equal(duty.RecordValidUntil) {
-		return errors.New("network local duty changed")
+		return Member{}, errors.New("network local duty changed")
 	}
-	return nil
+	return member, nil
 }

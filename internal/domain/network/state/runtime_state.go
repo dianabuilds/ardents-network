@@ -19,6 +19,9 @@ type State struct {
 	mu                  sync.RWMutex
 	profileMu           sync.Mutex
 	runtimeMu           sync.Mutex
+	readingProfile      bool          // runtimeMu
+	pendingRead         *runtimeRound // runtimeMu; detached before physical I/O
+	runtimeProfile      []byte        // used only by the active runtime observer
 	runtimeAdmission    *runtimeAdmission
 	verifiedProfile     *profileVerification
 	config              config

@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
+	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/durable"
 )
 
@@ -33,12 +34,76 @@ func (s *State) CurrentRuntimeWitness() (RuntimeWitness, error) {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	_, _, view, err := s.currentMembershipLocked(s.storage.LoadClosedProfile)
+	// The uncontended caller owns its read directly. Contended callers
+	// retain their State read locks until their common result is ready.
+	s.runtimeMu.Lock()
+	if s.readingProfile {
+		round := s.pendingRead
+		if round == nil {
+			round = &runtimeRound{done: make(chan struct{})}
+			s.pendingRead = round
+		}
+		s.runtimeMu.Unlock()
+		<-round.done
+		return round.witness, round.err
+	}
+	s.readingProfile = true
+	s.runtimeMu.Unlock()
+
+	witness, err := s.readRuntimeLocked()
+	s.runtimeMu.Lock()
+	if s.pendingRead == nil {
+		s.readingProfile = false
+	} else {
+		go s.readPendingRuntime()
+	}
+	s.runtimeMu.Unlock()
+	return witness, err
+}
+
+type runtimeRound struct {
+	done    chan struct{}
+	witness RuntimeWitness
+	err     error
+}
+
+// Each queued caller keeps the State read-locked while this worker observes
+// the original files. Detaching a round before I/O keeps later arrivals out of
+// its observation. The worker exits when there are no more callers to serve.
+func (s *State) readPendingRuntime() {
+	s.runtimeMu.Lock()
+	for {
+		round := s.pendingRead
+		s.pendingRead = nil
+		s.runtimeMu.Unlock()
+		round.witness, round.err = s.readRuntimeLocked()
+		s.runtimeMu.Lock()
+		if s.pendingRead == nil {
+			s.readingProfile = false
+			s.runtimeMu.Unlock()
+			close(round.done)
+			return
+		}
+		close(round.done)
+	}
+}
+
+func (s *State) readRuntimeLocked() (RuntimeWitness, error) {
+	_, _, view, err := s.currentMembershipLocked(s.loadRuntimeProfile)
 	if err != nil {
 		s.invalidateRuntime()
 		return RuntimeWitness{}, err
 	}
 	return s.witnessLocked(view), nil
+}
+
+// Only the active round may use these bytes. No returned RuntimeView or
+// verified profile retains the storage; the next round starts after this one.
+func (s *State) loadRuntimeProfile(generation [32]byte) (durable.ClosedProfileState, []byte, error) {
+	if s.runtimeProfile == nil {
+		s.runtimeProfile = make([]byte, closedprofile.MaxSize+1)
+	}
+	return s.storage.ReadClosedProfileForVerification(generation, s.runtimeProfile)
 }
 
 // closedRuntimeAvailableLocked requires s.mu and performs no time observation.
@@ -77,13 +142,11 @@ func (s *State) currentMembershipLocked(load func([32]byte) (durable.ClosedProfi
 		return membership{}, networkdomain.TrustedTime{}, networkdomain.RuntimeView{}, err
 	}
 	now := observed.Instant()
-	profile, err := s.verifyClosedProfileLocked(raw, generation, now)
-	if err != nil || profile.Digest != stored.Accepted {
+	// If the new bytes exactly match the original authenticated profile,
+	// compare its verified digest with the freshly read record.
+	bound, err := s.verifiedMembershipLocked(raw, generation, now)
+	if err != nil || bound.profile.Digest != stored.Accepted {
 		return membership{}, networkdomain.TrustedTime{}, networkdomain.RuntimeView{}, errors.New("closed profile is unavailable")
-	}
-	bound, err := s.bindCurrentMembership(profile)
-	if err != nil {
-		return membership{}, networkdomain.TrustedTime{}, networkdomain.RuntimeView{}, err
 	}
 	view, err := bound.accepted.Observe(observed)
 	if err != nil {

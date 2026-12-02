@@ -143,13 +143,12 @@ Source exclusion identity; it has no member inventory or Node lifecycle view.
 not permission to work. `RetainedDuty` contains exact identity and intervals;
 caller-declared freshness/conflict/presence flags do not grant authority.
 
-State retains at most one authentication result for exact signed profile bytes
-and the exact generation, Network, Epoch digest/number and pinned authority.
-Parsed public fields are defensive copies. Every observation still reads the
-original durable profile/history, refuses conflict or digest disagreement,
-samples trusted time after that I/O and binds membership to current authenticated
-Epoch records. Expiry, owner failure and changed bytes/context cannot use the
-retained result as permission; it only avoids repeating identical cryptography.
+State retains one binding of exact signed profile bytes to the original
+immutable Epoch decision and pinned authority. Each observation rereads the
+durable profile and history, verifies the bytes and current binding, refuses
+conflict, and samples trusted time after I/O. Replacing the decision rebuilds
+the membership index. A clock sample binds the returned view and each member
+lookup; enumerating members returns a private copy.
 
 `OpenRetained` is the separate portable already-initialized opening used by a
 subsequent installed Source invocation. Durable storage requires the existing ownership
@@ -463,8 +462,19 @@ reserve Hosting, execute transport or call back into the Admission owner whose
 lock is held. Network never calls consumers under its authority lock.
 
 `CurrentRuntimeWitness` performs that same full observation and additionally
-returns an opaque original-State refusal witness. The immutable `RuntimeView`
-is unchanged. The witness cannot replace fresh reads, authenticate copied
+returns an opaque original-State refusal witness. Concurrent requests already
+waiting for physical I/O may share one observation. State closes that set of
+requests before opening either original file and samples trusted time after
+the reads. A request arriving during a read requires a subsequent read.
+Every caller checks its own work permission and retains the State read lock
+until its result. An uncontended caller reads directly. During contention one
+State worker drains successive queued rounds and exits when the queue is empty.
+Sequential observations always reread disk. The immutable `RuntimeView`
+is unchanged. State compares the verified digest of the exact bytes with the
+freshly read acceptance record. When the read bytes equal the entire original
+authenticated profile for the same authority and Epoch, State uses that
+profile's verified digest. Any different bytes require signature verification.
+The witness cannot replace fresh reads, authenticate copied
 facts, renew a deadline or grant an operation. Its local `CheckCommit` compares
 the exact profile and an atomic retirement projection without storage I/O,
 callbacks or acquisition of the State mutex. Close, unsafe retirement,
@@ -474,6 +484,16 @@ observation cannot revive an invalidated original witness. An exact repeated
 profile does not revoke it. Source/Responder retain the original witness across
 physical replacement and refuse a different owner or invalidation generation.
 Network still owns its own roots and joins; the witness transfers neither.
+The active observation round reuses one signed-profile buffer, bounded by the
+maximum profile size plus one overflow byte. Its acceptance-record reader uses
+separate fixed-size scratch. Each original file is reopened and read through
+EOF or the overflow byte. The verified profile and returned RuntimeView own
+their data and cannot be changed by the next round. The durable root reuses
+only the two path strings for the exact generation under its storage mutex.
+On Linux the bounded reader owns one private blocking descriptor at a time and
+reads it directly through EOF or the overflow byte. It preserves the original
+open, read and close error boundary. Other platforms use the same bounded
+read with their native os.File handling.
 
 ## Verification boundary
 
