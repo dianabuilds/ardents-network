@@ -124,7 +124,7 @@ func TestRecoveryEpisodeSuccessAdvancesOnceWithoutRenewingCutoff(t *testing.T) {
 	}
 }
 
-func TestRecoveryEpisodePeerProgressStartsFreshBound(t *testing.T) {
+func TestRecoveryEpisodeConfirmationKeepsLastProgressAnchor(t *testing.T) {
 	episode, started := recoveryFixture(t)
 	ticket, err := episode.BeginOffered(1, 4, started.Add(time.Second))
 	if err != nil {
@@ -133,16 +133,17 @@ func TestRecoveryEpisodePeerProgressStartsFreshBound(t *testing.T) {
 	if err := episode.Commit(ticket, started.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	episode.Progress(started.Add(3 * time.Second))
+	progress := started.Add(3 * time.Second)
+	episode.Progress(progress)
 	if _, err := episode.Begin(4, started.Add(4*time.Second)); !errors.Is(err, ErrRecoveryExhausted) {
 		t.Fatal("local write renewed the exhausted proposals", err)
 	}
-	progress := started.Add(5 * time.Second)
-	episode.PeerProgress(progress)
-	if _, err := episode.BeginOffered(4, 4, progress); !errors.Is(err, ErrIntegrity) {
+	confirmed := started.Add(5 * time.Second)
+	episode.confirmGeneration()
+	if _, err := episode.BeginOffered(4, 4, confirmed); !errors.Is(err, ErrIntegrity) {
 		t.Fatal("installed generation could be offered again", err)
 	}
-	next, err := episode.Begin(4, progress.Add(time.Second))
+	next, err := episode.Begin(4, confirmed.Add(time.Second))
 	if err != nil || next.Generation() != 5 || next.IsRetry() ||
 		!next.Deadline().Equal(progress.Add(recoveryEpisodeLimit-recoveryJoinReserve)) {
 		t.Fatalf("current peer progress did not start the next episode: %+v %v", next, err)

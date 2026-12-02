@@ -18,22 +18,9 @@ import (
 )
 
 func TestSnapshotStorageReservesBeforeReceiveAndReleasesOnAbort(t *testing.T) {
-	root := t.TempDir()
-	if err := os.Chmod(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	storage, err := OpenSnapshotStorage(t.Context(), root, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer storage.Close()
-	principal := [32]byte{2}
-	local, err := executionruntime.New(execution.Config{ID: [32]byte{1}, Grants: []execution.Grant{{Principal: principal, Surface: execution.Administration}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer local.Close()
-	owner := &Publisher{ctx: t.Context(), check: func() error { return nil }, local: local, principal: [32]byte{3}}
+	owner, storage := newSnapshotPublisher(t)
+	principal := owner.principal
+	owner.principal = [32]byte{3}
 	refusedReceive := func(context.Context, io.Writer) error {
 		t.Error("refused reservation called receive")
 		return nil
@@ -45,22 +32,13 @@ func TestSnapshotStorageReservesBeforeReceiveAndReleasesOnAbort(t *testing.T) {
 	if err := owner.StageSnapshot(t.Context(), storage, 3, refusedReceive); !errors.Is(err, errSnapshotStage) {
 		t.Fatalf("over-quota staging = %v", err)
 	}
-	owner.plan = Plan{InstanceRoot: filepath.Join(t.TempDir(), "instance"), Root: filepath.Join(t.TempDir(), "publication")}
-	before := time.Now().UTC().Truncate(time.Second)
-	private, err := instance.Initialize(t.Context(), instance.Config{Root: owner.plan.InstanceRoot, NetworkID: [32]byte{4}, NotBefore: before, NotAfter: before.Add(time.Hour)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := private.Close(); err != nil {
-		t.Fatal(err)
-	}
 	if err := owner.StageSnapshot(t.Context(), storage, 2, refusedReceive); !errors.Is(err, instance.ErrPending) || storage.busy.Load() || SnapshotFailureStage(err) != "publication-instance-response-pending" {
 		t.Fatal("pending Instance reached staging or lost its refusal cause", err)
 	}
 	acceptSnapshotInstance(t, owner.plan)
 
 	aborted := errors.New("client aborted after sending input")
-	err = owner.StageSnapshot(t.Context(), storage, 2, func(_ context.Context, output io.Writer) error {
+	err := owner.StageSnapshot(t.Context(), storage, 2, func(_ context.Context, output io.Writer) error {
 		if err := owner.StageSnapshot(t.Context(), storage, 1, refusedReceive); !errors.Is(err, errSnapshotStage) {
 			t.Errorf("overlapping reservation = %v", err)
 		}
@@ -85,7 +63,7 @@ func TestSnapshotStorageReservesBeforeReceiveAndReleasesOnAbort(t *testing.T) {
 		t.Fatalf("failed Publisher handoff retained the reservation: %v", err)
 	}
 
-	private, err = instance.Open(t.Context(), owner.plan.InstanceRoot)
+	private, err := instance.Open(t.Context(), owner.plan.InstanceRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +89,78 @@ func TestSnapshotStorageReservesBeforeReceiveAndReleasesOnAbort(t *testing.T) {
 	}
 }
 
-func acceptSnapshotInstance(t *testing.T, plan Plan) {
+func TestStageSnapshotReconcilesSpentAcceptedInstanceBeforeReceive(t *testing.T) {
+	owner, storage := newSnapshotPublisher(t)
+	credential := acceptSnapshotInstance(t, owner.plan)
+	value := credential.Delegation()
+	config := durable.Config{Root: owner.plan.Root, Network: value.Network, Target: value.Target}
+	history, err := durable.Open(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation, err := history.Reserve(t.Context(), credential)
+	if err != nil {
+		t.Fatal(errors.Join(err, history.Close()))
+	}
+	// Stop after the durable write, before Binding.Consume persists redaction.
+	if err := errors.Join(generation.Advance(t.Context()), generation.Close(), history.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	err = owner.StageSnapshot(t.Context(), storage, 2, func(context.Context, io.Writer) error {
+		t.Error("spent generation reached file receive")
+		return errors.New("unexpected file receive")
+	})
+	if !errors.Is(err, instance.ErrSuccessorRequired) || SnapshotFailureStage(err) != "publication-instance-successor-required" {
+		t.Fatalf("staging spent generation = %v", err)
+	}
+	if storage.busy.Load() || owner.staging != nil {
+		t.Fatal("refused publication retained snapshot staging")
+	}
+	private, err := instance.Open(t.Context(), owner.plan.InstanceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer private.Close()
+	if _, err := private.Credential(t.Context()); !errors.Is(err, instance.ErrSuccessorRequired) {
+		t.Fatalf("reopened Instance after reconciliation = %v", err)
+	}
+	if floor, err := durable.PrepareRoot(t.Context(), config); err != nil || floor != value.Generation {
+		t.Fatalf("reopened publication floor = %d, %v", floor, err)
+	}
+}
+
+func newSnapshotPublisher(t *testing.T) (*Publisher, *SnapshotStorage) {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	storage, err := OpenSnapshotStorage(t.Context(), root, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { storage.Close() })
+	principal := [32]byte{2}
+	local, err := executionruntime.New(execution.Config{ID: [32]byte{1}, Grants: []execution.Grant{{Principal: principal, Surface: execution.Administration}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { local.Close() })
+	owner := &Publisher{ctx: t.Context(), check: func() error { return nil }, local: local, principal: principal}
+	owner.plan = Plan{InstanceRoot: filepath.Join(t.TempDir(), "instance"), Root: filepath.Join(t.TempDir(), "publication")}
+	before := time.Now().UTC().Truncate(time.Second)
+	private, err := instance.Initialize(t.Context(), instance.Config{Root: owner.plan.InstanceRoot, NetworkID: [32]byte{4}, NotBefore: before, NotAfter: before.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := private.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return owner, storage
+}
+
+func acceptSnapshotInstance(t *testing.T, plan Plan) publication.Credential {
 	t.Helper()
 	private, err := instance.Open(t.Context(), plan.InstanceRoot)
 	if err != nil {
@@ -142,7 +191,12 @@ func acceptSnapshotInstance(t *testing.T, plan Plan) {
 	if _, err := private.Accept(t.Context(), response); err != nil {
 		t.Fatal(err)
 	}
+	credential, err := private.Credential(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := private.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return credential
 }

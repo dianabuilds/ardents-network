@@ -55,11 +55,9 @@ func (episode *RecoveryEpisode) Progress(at time.Time) {
 	}
 }
 
-// PeerProgress confirms that the peer installed this local generation. A local
-// commit or write alone cannot renew an episode whose response may have been
-// lost. Only the original record reader supplies new peer progress.
-func (episode *RecoveryEpisode) PeerProgress(at time.Time) {
-	episode.Progress(at)
+// confirmGeneration follows the peer's post-installation ACK. It changes the
+// proposal base without moving the byte/control progress clock.
+func (episode *RecoveryEpisode) confirmGeneration() {
 	if !episode.stopped && episode.active == nil && episode.generation > episode.base {
 		episode.base = episode.generation
 		episode.deadline = time.Time{}

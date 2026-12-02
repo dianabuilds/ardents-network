@@ -62,6 +62,17 @@ type observeRequest struct {
 // Bind reconciles through the actual durable owner, never a supplied scalar
 // floor. A previously spent Credential is durably redacted before refusal.
 func (root *Root) Bind(ctx context.Context, history *durable.Root) (*Binding, error) {
+	return root.reconcileGeneration(ctx, history, true)
+}
+
+// CheckGeneration reconciles the Instance and releases the reservation.
+// Bind reserves again when publication starts.
+func (root *Root) CheckGeneration(ctx context.Context, history *durable.Root) error {
+	_, err := root.reconcileGeneration(ctx, history, false)
+	return err
+}
+
+func (root *Root) reconcileGeneration(ctx context.Context, history *durable.Root, retainBinding bool) (*Binding, error) {
 	if root == nil || history == nil || ctx == nil {
 		return nil, ErrUnavailable
 	}
@@ -127,6 +138,10 @@ func (root *Root) Bind(ctx context.Context, history *durable.Root) (*Binding, er
 	if err = root.check(ctx); err != nil {
 		root.mu.Unlock()
 		return nil, errors.Join(err, generation.Close())
+	}
+	if !retainBinding {
+		root.mu.Unlock()
+		return nil, generation.Close()
 	}
 	binding := &Binding{root: root, generation: generation, credential: credential}
 	binding.observePhysical = func(ctx context.Context, lease rootLease) error {

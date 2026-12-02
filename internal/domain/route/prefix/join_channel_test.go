@@ -3,15 +3,89 @@ package prefix
 import (
 	"context"
 	"errors"
+	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/network"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
+
+func TestJoinCloseParentReturnsWindowWithUnreadInput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		end := time.Now().Add(time.Minute).UTC().Truncate(time.Second)
+		local, peer := net.Pipe()
+		defer peer.Close()
+		budget := framing.NewBudget(4 << 20)
+		receive, err := budget.ReserveForwardingReceive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &Prefix{interior: framing.Prepare(ctx, local, end, 1<<20, nil, false, budget, framing.Handlers{})}
+		defer p.interior.Close()
+		if err := p.interior.UseForwardingReceive(receive); err != nil {
+			t.Fatal(err)
+		}
+		p.interior.Start()
+		frames := make(chan ardp.Frame, 8)
+		go func() {
+			for {
+				frame, err := ardp.ReadFrame(peer)
+				if err != nil {
+					return
+				}
+				frames <- frame
+			}
+		}()
+
+		duty := network.RetainedDuty{NodeID: [32]byte{1}, RecordGeneration: 1}
+		openFundedJoin := func() (*JoinChannel, uint32) {
+			t.Helper()
+			lane, interruption, err := p.openRoleLane(ctx, ctx, duty, ardp.PurposeDataJoin, end)
+			if err != nil {
+				t.Fatal(err)
+			}
+			interruption.join()
+			id := openedRecipient(t, frames, duty, ardp.PurposeDataJoin, end)
+			synctest.Wait()
+			select {
+			case grant := <-frames:
+				if grant.Kind != ardp.KindForwardingCredit || grant.Lane != id {
+					t.Fatalf("expected forwarding window on lane %d, got %+v", id, grant)
+				}
+			default:
+				t.Fatalf("JOIN lane %d opened with only the base window", id)
+			}
+			return &JoinChannel{parent: lane}, id
+		}
+
+		first, id := openFundedJoin()
+		if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: id, Body: []byte("ab")}); err != nil {
+			t.Fatal(err)
+		}
+		// Reading the first byte proves the whole frame arrived and leaves the second queued.
+		var one [1]byte
+		if n, err := first.parent.Read(one[:]); n != 1 || err != nil || one[0] != 'a' {
+			t.Fatal("could not read the start of the lower frame", n, err, one)
+		}
+		if err := first.CloseParent(); err != nil {
+			t.Fatal(err)
+		}
+		if closed := <-frames; closed.Kind != ardp.KindClose || closed.Lane != id {
+			t.Fatalf("expected CLOSE on lane %d, got %+v", id, closed)
+		}
+		second, _ := openFundedJoin()
+		if err := second.CloseParent(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
 
 func TestPrefixJoinSetupCleanupSeparatesActualLowerWorkRefusal(t *testing.T) {
 	physical := newLifecycleConn(false)

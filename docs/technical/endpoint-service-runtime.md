@@ -317,12 +317,14 @@ the unit's checked write inventory. It must be disjoint from other local
 state, socket and trust inputs. A reader-only declaration cannot select it.
 With no separate storage declaration, the installed Publisher uses its private
 publication directory. After local Administration admission, the Publisher
-checks that the retained Instance has a current accepted Credential before
-accepting file bytes. It passes that same open Instance to Publication, which
-reconciles the durable generation before acquiring Route resources. The
-Publisher reserves physical space for the declared length in an anonymous file
-before acknowledging receipt readiness. The file remains private
-through validation. The Publication retains the read-only source and its
+checks the retained Instance's current Credential against durable Publication
+history before opening the staging file or sending `ready`. A generation spent
+before an interruption requires a successor even if the Instance still records
+`Accepted`. For an eligible generation, the Publisher releases the history
+reservation and reserves physical space for the declared length in an anonymous
+file before acknowledging receipt readiness. The file remains private through
+validation. Publication binds the same open Instance and checks the history
+again before acquiring Route resources. The Publication retains the read-only source and its
 reservation until its worker and stream borrowers join. Initialization of a
 file-backed Publisher sends no snapshot payload. The original attachment
 supplies verified blocks of up to 16 KiB for each admitted stream. The
@@ -744,8 +746,14 @@ The Publisher retains that exact number. Missing a proposal or its response
 can leave only one peer on the proposed generation. A later proposal can skip
 unused numbers within the same three-proposal allowance. Both peers reconcile
 the authenticated byte offsets before changing their ledgers. A local commit
-or write does not renew a replacement episode. Progress received from the peer
-on the installed Attachment confirms that generation for the next episode.
+or write does not renew a replacement episode. After installing the Attachment,
+the Reader's first record is a plain ACK of the ReceiveNext it sent in Continuity.
+The Publisher checks this ACK within the original setup deadline before committing
+the replacement and advancing its proposal base. Its first installed record echoes
+its own Continuity ReceiveNext in a plain ACK. The Reader advances its proposal base
+on receipt, so it can only propose from a generation already confirmed at the
+Publisher. These installation ACKs do not advance byte offsets or the progress
+clock. Subsequent data ACKs retain their ordinary batching.
 
 Trusted worker composition also supplies one checked directional byte contract
 before the job can receive a Service stream. The ordinary byte contract binds

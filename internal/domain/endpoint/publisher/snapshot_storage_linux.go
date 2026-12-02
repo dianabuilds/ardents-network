@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/publication/durable"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication/instance"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/host/snapshot"
@@ -115,6 +116,13 @@ func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStor
 	now := time.Now()
 	if now.Before(value.NotBefore) || !now.Before(value.NotAfter) {
 		return errPublicationInstance
+	}
+	history, err := durable.Open(ctx, durable.Config{Root: owner.plan.Root, Target: value.Target, Network: value.Network})
+	if err != nil {
+		return errors.Join(errPublicationInstance, err)
+	}
+	if err := errors.Join(private.CheckGeneration(ctx, history), history.Close()); err != nil {
+		return errors.Join(errPublicationInstance, err)
 	}
 	if err := errors.Join(ctx.Err(), request.Check()); err != nil {
 		return err

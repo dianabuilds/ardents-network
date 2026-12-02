@@ -92,7 +92,7 @@ func (stream *Stream) readRecords(records *attachmentRecords) {
 					}
 					return err
 				}
-				stream.noteRecordProgressLocked(before, true)
+				stream.noteRecordProgressLocked(before)
 				return nil
 			}, func() {
 				if retireTail {
@@ -225,7 +225,7 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 			if stream.transfer.SendSpace() > space {
 				stream.notifyLocked(applicationWriteReady)
 			}
-			stream.noteRecordProgressLocked(before, false)
+			stream.noteRecordProgressLocked(before)
 			if record.Terminal != nil || record.Acknowledgement != nil && record.Acknowledgement.Terminal {
 				stream.notifyLocked(recordReadReady)
 			}
@@ -257,17 +257,13 @@ func (stream *Stream) idleWriterChange(records *attachmentRecords) <-chan struct
 
 // Matching replay and repeated ACKs cannot renew the progress anchor. Only
 // changed authenticated byte/control facts do; an active episode stays fixed.
-func (stream *Stream) noteRecordProgressLocked(before transfer.Progress, fromPeer bool) {
+func (stream *Stream) noteRecordProgressLocked(before transfer.Progress) {
 	if before == stream.transfer.Progress() || stream.checkLocked() != nil {
 		return
 	}
 	at := time.Now()
 	stream.lastProgress = at
 	if stream.recovery != nil {
-		if fromPeer {
-			stream.recovery.PeerProgress(at)
-		} else {
-			stream.recovery.Progress(at)
-		}
+		stream.recovery.Progress(at)
 	}
 }

@@ -779,25 +779,38 @@ func (r *Receiver) forward(ctx context.Context, source *framing.Lane, parent ard
 	if issuance && restriction == ardp.OrdinaryChild {
 		return relayIssuer(ctx, source, target)
 	}
-	// Cancellation retires only this child, while healthy sibling borrowers
-	// retain the same authenticated Carrier and their physical reservation.
-	interrupted := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { defer close(interrupted); _ = target.Close(); _ = source.Close() })
-	defer func() {
-		if !stop() {
-			<-interrupted
-		}
-	}()
+	return relayLanes(ctx, source, target)
+}
+
+func relayLanes(ctx context.Context, source, target *framing.Lane) error {
 	results := make(chan error, 2)
 	go func() { results <- forwardLane(target, source) }()
 	go func() { results <- forwardLane(source, target) }()
-	first := <-results
-	if first != nil {
-		_ = target.Close()
-		_ = source.Close()
+
+	remaining := 2
+	var err error
+	for remaining > 0 && err == nil {
+		select {
+		case err = <-results:
+			remaining--
+		case <-ctx.Done():
+			err = context.Cause(ctx)
+		}
 	}
-	second := <-results
-	return errors.Join(first, second, target.Close(), source.Close())
+	if err = errors.Join(err, context.Cause(ctx)); err == nil {
+		return target.Close()
+	}
+	if remaining > 0 {
+		// Wake queued work and interrupt active I/O without emitting CLOSE.
+		// The OPEN handler owns the source terminal after forward returns.
+		target.Seal()
+		source.Seal()
+		err = errors.Join(err, target.InterruptIO(), source.InterruptIO())
+		for range remaining {
+			err = errors.Join(err, <-results)
+		}
+	}
+	return errors.Join(err, target.CloseRefused())
 }
 
 func forwardLane(destination *framing.Lane, source io.Reader) error {

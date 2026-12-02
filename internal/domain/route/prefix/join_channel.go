@@ -109,7 +109,7 @@ func (t *JoinChannel) CloseParent() error {
 				cleanup = errors.Join(cleanup, errors.New("original JOIN parent lane cleanup did not join"))
 			}
 			t.parentCleanup = cleanup
-			t.parent.Finish()
+			t.parent.FinishDiscardInput()
 		}
 		if t.release != nil {
 			t.release()

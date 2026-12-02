@@ -129,15 +129,9 @@ func (proposal *initiatorReplacement) commit() (result error) {
 		if attachmentErr != nil {
 			return attachmentErr
 		}
-		nextTransfer, err := stream.transfer.PrepareReplacement(proposal.ticket.Generation(), proposal.peer)
-		if err != nil {
+		if err := stream.transfer.InstallReplacement(stream.recovery, proposal.ticket, proposal.peer, nil); err != nil {
 			return err
 		}
-		if err := stream.recovery.Commit(proposal.ticket, now); err != nil {
-			nextTransfer.Discard()
-			return err
-		}
-		nextTransfer.Commit()
 		stream.recipientRevision = proposal.attachment.binding.revision
 		// Logical provenance stays with the immutable original authentication;
 		// the new record owner retains this exact physical child through Close.
@@ -211,15 +205,9 @@ func (proposal *PublisherReplacement) Commit() (result error) {
 		}
 		// Prepare all next state without trimming the live replay allocation.
 		// None of the three ledger transitions can leave a partial generation.
-		nextTransfer, err := stream.transfer.PrepareReplacement(proposal.ticket.Generation(), proposal.peer)
-		if err != nil {
+		if err := stream.transfer.InstallReplacement(stream.recovery, proposal.ticket, proposal.peer, proposal.readerACK); err != nil {
 			return err
 		}
-		if err := stream.recovery.Commit(proposal.ticket, time.Now()); err != nil {
-			nextTransfer.Discard()
-			return err
-		}
-		nextTransfer.Commit()
 		stream.recipientRevision = proposal.revision
 		next := &attachmentRecords{generation: proposal.ticket.Generation(),
 			physical:   attachmentIO{owner: stream.owner, service: proposal.service, context: proposal.attachment},

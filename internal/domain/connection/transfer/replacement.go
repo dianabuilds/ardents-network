@@ -2,9 +2,53 @@ package transfer
 
 import (
 	"errors"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 )
+
+// ConfirmsInstallation checks the first post-commit record against the exact
+// generation and offset the peer authenticated during Continuity.
+func ConfirmsInstallation(ack *wire.Acknowledgement, generation, receiveNext uint64) bool {
+	return ack != nil && *ack == (wire.Acknowledgement{AttachmentGeneration: generation, Offset: receiveNext})
+}
+
+// InstallReplacement commits the ticket and both byte ledgers under the
+// stream lock. The Publisher requires the Reader's post-installation ACK
+// before it can emit its own ACK or any bytes on this generation.
+func (s *State) InstallReplacement(episode *RecoveryEpisode, ticket *RecoveryTicket, peer wire.Continuity, readerACK *wire.Acknowledgement) error {
+	if episode == nil || !episode.Owns(ticket) || episode.generation != s.Generation() || peer.AttachmentGeneration != ticket.Generation() {
+		return ErrIntegrity
+	}
+	switch peer.Role {
+	case wire.RoleInitiator:
+		if !ConfirmsInstallation(readerACK, ticket.Generation(), peer.ReceiveNext) {
+			return ErrIntegrity
+		}
+	case wire.RolePublisher:
+		if readerACK != nil {
+			return ErrIntegrity
+		}
+	default:
+		return ErrIntegrity
+	}
+	next, err := s.PrepareReplacement(ticket.Generation(), peer)
+	if err != nil {
+		return err
+	}
+	if err := episode.Commit(ticket, time.Now()); err != nil {
+		next.Discard()
+		return err
+	}
+	next.Commit()
+	s.installationACKPending = true
+	if peer.Role == wire.RolePublisher {
+		s.awaitingPublisherACK = episode
+	} else {
+		episode.confirmGeneration()
+	}
+	return nil
+}
 
 // CheckReplacement verifies the peer's retained ranges without changing active
 // bytes. The independent original authority checks belong to the Connection.

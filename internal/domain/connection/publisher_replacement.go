@@ -27,6 +27,7 @@ type PublisherReplacement struct {
 	acquisition                            *join.Acquisition
 	opening                                *instance.Opening
 	peer                                   wire.Continuity
+	readerACK                              *wire.Acknowledgement
 	attachment                             [32]byte
 	previous                               *attachmentRecords
 	revision                               uint64
@@ -269,6 +270,19 @@ func (stream *Stream) PreparePublisherReplacement(ctx context.Context, opening *
 	if err := check(); err != nil {
 		return nil, err
 	}
+	// The Reader sends this ACK only from its installed record writer. Keep
+	// this read inside the original setup deadline, before Publisher commit.
+	record, err = wire.Read(service)
+	if err := errors.Join(err, check()); err != nil {
+		if errors.Is(err, wire.ErrInvalidRecord) {
+			return nil, violation(err)
+		}
+		return nil, err
+	}
+	if !transfer.ConfirmsInstallation(record.Acknowledgement, ticket.Generation(), peer.ReceiveNext) {
+		return nil, violation(nil)
+	}
+	proposal.readerACK = record.Acknowledgement
 	proposal.peer = peer
 	return proposal, nil
 }

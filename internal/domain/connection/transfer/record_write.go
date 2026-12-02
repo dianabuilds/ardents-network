@@ -18,7 +18,7 @@ type RecordWrite struct {
 // ticket or exposing bytes. Terminal readiness may conservatively wake it.
 func (s *State) RecordWritePending() bool {
 	terminal := s.terminal
-	return s.send.next != s.send.end || s.dataAcknowledgementDue() || terminal.active != nil ||
+	return s.installationACKPending || s.send.next != s.send.end || s.dataAcknowledgementDue() || terminal.active != nil ||
 		terminal.localClosed && !terminal.terminalWritten ||
 		terminal.remoteTerminalCurrent && !terminal.receiptWritten ||
 		terminal.receiptReceived && !terminal.confirmationWritten
@@ -35,6 +35,13 @@ func (s *State) dataAcknowledgementDue() bool {
 func (s *State) BeginRecordWrite(dataLimit int) (wire.Record, *RecordWrite, error) {
 	ticket := &RecordWrite{owner: s, generation: s.Generation()}
 	ticket.self = ticket
+	if s.installationACKPending {
+		// Echo exactly the offset in Continuity, even if more Data has arrived.
+		ticket.ackSerial, ticket.ackOffset = s.ackWritten, s.acknowledged
+		return wire.Record{Acknowledgement: &wire.Acknowledgement{
+			AttachmentGeneration: ticket.generation, Offset: ticket.ackOffset,
+		}}, ticket, nil
+	}
 	ackPending := s.dataAcknowledgementDue()
 	if ackPending && !s.lastWasDataACK {
 		return s.beginAcknowledgement(ticket), ticket, nil
@@ -90,6 +97,7 @@ func (s *State) FinishRecordWrite(ticket *RecordWrite, physicalErr error) error 
 		return err
 	}
 	if physicalErr == nil {
+		s.installationACKPending = false
 		s.ackWritten = ticket.ackSerial
 		s.acknowledged = ticket.ackOffset
 		s.lastWasDataACK = true

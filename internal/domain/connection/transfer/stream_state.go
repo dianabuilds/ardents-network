@@ -16,14 +16,16 @@ var (
 // State retains both directions and the exact current exchange of Terminal
 // records. The caller serializes all transitions under the logical Stream lock.
 type State struct {
-	send           *sendLedger
-	receive        *receiveLedger
-	terminal       *terminalExchange
-	ackSerial      uint64
-	ackWritten     uint64
-	acknowledged   uint64
-	ackBatchBytes  uint64
-	lastWasDataACK bool
+	send                   *sendLedger
+	receive                *receiveLedger
+	terminal               *terminalExchange
+	ackSerial              uint64
+	ackWritten             uint64
+	acknowledged           uint64
+	ackBatchBytes          uint64
+	lastWasDataACK         bool
+	installationACKPending bool
+	awaitingPublisherACK   *RecoveryEpisode
 }
 
 func New(generation, sendLimit, receiveLimit uint64) (*State, error) {
@@ -111,6 +113,14 @@ func (s *State) CloseInput() error {
 // Attachment. The caller owns original authority and rejects Data after
 // logical settlement.
 func (s *State) AcceptRecord(record wire.Record) error {
+	if episode := s.awaitingPublisherACK; episode != nil {
+		if !ConfirmsInstallation(record.Acknowledgement, s.Generation(), s.send.base) {
+			return ErrIntegrity
+		}
+		episode.confirmGeneration()
+		s.awaitingPublisherACK = nil
+		return nil
+	}
 	switch {
 	case record.Data != nil:
 		if err := s.receive.accept(*record.Data); err != nil {
