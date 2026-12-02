@@ -55,7 +55,8 @@ func TestParentPresentationRefusesWrongPurposeAndTokenBeforeOutput(t *testing.T)
 		t.Run(test.name, func(t *testing.T) {
 			physical := newLifecycleConn(false)
 			end := time.Now().Add(time.Minute)
-			s := framing.New(t.Context(), physical, end, 400, nil, false, framing.NewBudget(4<<20), nil)
+			s := framing.Prepare(t.Context(), physical, end, 400, nil, false, framing.NewBudget(4<<20), framing.Handlers{})
+			s.Start()
 			defer s.Close()
 			called := false
 			err := replenishParent(s, t.Context(), t.Context(), ardp.Hello{Purpose: test.purpose, Deadline: end}, func(context.Context, ardp.Hello) ([]byte, error) {

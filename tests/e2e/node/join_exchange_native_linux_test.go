@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"net"
 	"os"
 	"os/exec"
@@ -23,7 +24,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
@@ -95,7 +95,7 @@ func nativeJoinWorkload(t *testing.T, mode string) {
 			for nodeID := byte(12); nodeID <= 19; nodeID++ {
 				id := [32]byte{nodeID}
 				cert, key := processfixture.WriteNativeCredential(t, certificates[id])
-				plan := map[string]any{"network": seed(networkClock), "node_id": id, "process_profile": processguard.ForwardingProfile,
+				plan := map[string]any{"network": seed(networkClock), "node_id": id, "process_profile": nodeplanschema.ForwardingProfile,
 					"participation_root": filepath.Join(t.TempDir(), "participation"), "spend_root": t.TempDir(),
 					"hosting_root": processfixture.ProcessBudgetWithCapacity(t, 256), "certificate": cert, "private_key": key,
 					"work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
@@ -116,7 +116,7 @@ func nativeJoinWorkload(t *testing.T, mode string) {
 				if mode == "undercoverage" {
 					work--
 				}
-				plan := map[string]any{"network": seed(clock), "node_id": id, "process_profile": processguard.JoinProfile, "participation_root": filepath.Join(t.TempDir(), "participation"), "spend_root": t.TempDir(), "hosting_root": processfixture.ProcessBudgetWithCapacity(t, 256), "certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: work}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
+				plan := map[string]any{"network": seed(clock), "node_id": id, "process_profile": nodeplanschema.JoinProfile, "participation_root": filepath.Join(t.TempDir(), "participation"), "spend_root": t.TempDir(), "hosting_root": processfixture.ProcessBudgetWithCapacity(t, 256), "certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: work}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
 				listeners[id]()
 				processes[id] = processfixture.StartFreshRole(t, "join", binary, writeNodePlan(t, plan), id[0])
 				plans[id] = plan
@@ -241,16 +241,12 @@ func nativeJoinWorkload(t *testing.T, mode string) {
 			// More than one credit window, bounded duplex bytes and directional EOF.
 			for side := range 2 {
 				processfixture.TransferJoinDirection(t, streams[side], streams[1-side], byte(71+side))
-				if side == 0 && (mode == "caller" || mode == "process-loss" || mode == "clock-loss") {
+				if side == 0 && (mode == "caller" || mode == "clock-loss") {
 					p := processes[recipient.Node]
 					if mode == "caller" {
 						p.Stop(t, true)
 					} else {
-						if mode == "clock-loss" {
-							stopClock()
-						} else if e := exec.Command("systemctl", "set-property", "--runtime", p.Unit, "CPUQuota=50%").Run(); e != nil {
-							t.Fatal(e)
-						}
+						stopClock()
 						e := p.Wait()
 						var exit *exec.ExitError
 						var event map[string]string
@@ -326,7 +322,7 @@ func nativeJoinWorkload(t *testing.T, mode string) {
 }
 
 func TestNativeJoinOriginalCommandLossAfterIOBothCarriers(t *testing.T) {
-	for _, mode := range []string{"caller", "process-loss", "clock-loss"} {
+	for _, mode := range []string{"caller", "clock-loss"} {
 		t.Run(mode, func(t *testing.T) { nativeJoinWorkload(t, mode) })
 	}
 }

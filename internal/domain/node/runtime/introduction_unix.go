@@ -17,7 +17,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 // IntroductionConfig declares one original authenticated Introduction duty. State
@@ -109,11 +108,6 @@ func listenIntroduction(ctx context.Context, config IntroductionConfig, retained
 			result = f.joinedStartupFailure(result)
 		}
 	}()
-	var err error
-	f.process, err = processguard.Open(f.ctx, processguard.IntroductionProfile)
-	if err != nil {
-		return nil, err
-	}
 	if err := f.admission(); err != nil {
 		return nil, err
 	}

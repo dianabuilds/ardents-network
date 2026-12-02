@@ -2,18 +2,10 @@ package launch
 
 import (
 	"os/user"
-
 	"strconv"
 )
 
-// Native account mechanisms are shared by initial preparation and independent
-// installed inspection. Callers retain effect admission and exact expected IDs;
-// these functions grant no journal, lease, recovery or startup authority.
-
-// freeEndpointAccountID selects one unused 100-999 identity for both the user
-// and its private group. It refuses an already-present endpoint account; it
-// creates nothing and grants no authority.
-
+// observeEndpointAccount resolves the installed account and its private primary group.
 func observeEndpointAccount() (uint32, uint32, error) {
 	account, err := user.Lookup("ardents-endpoint")
 	if err != nil {

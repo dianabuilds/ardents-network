@@ -6,8 +6,6 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
-
-	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
 func TestCommandUsageNamesSnapshotPublicationAndCommitBoundary(t *testing.T) {
@@ -49,15 +47,6 @@ func TestInfrastructureRejectsMissingAndUnknownOperation(t *testing.T) {
 		if !errors.As(err, &exit) || exit.ExitCode() != 2 || out.Len() != 0 {
 			t.Errorf("%v: error=%v stdout=%q stderr=%q", args, err, &out, &diagnostic)
 		}
-	}
-}
-
-func TestPlatformTemplateIsAvailableWithoutNativeActivation(t *testing.T) {
-	cmd := exec.CommandContext(t.Context(), buildNodeCommand(t), "platform", "template")
-	var out, diagnostic bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &diagnostic
-	if err := cmd.Run(); err != nil || diagnostic.Len() != 0 || out.String() != systemd.PlatformUnitTemplate {
-		t.Fatalf("platform template: error=%v stderr=%q", err, &diagnostic)
 	}
 }
 

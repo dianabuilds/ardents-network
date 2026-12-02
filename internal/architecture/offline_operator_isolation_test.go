@@ -105,12 +105,12 @@ func offlineOperatorImportAllowed(source, dependency string) bool {
 	switch source {
 	case "internal/domain/network/source/preparation/state_files_linux.go":
 		switch dependency {
-		case modulePath + "/internal/domain/network/duty", modulePath + "/internal/domain/network/source", modulePath + "/internal/domain/network/source/servingdeclaration", modulePath + "/internal/domain/network/state", modulePath + "/internal/host/artifacts", modulePath + "/internal/host/process", modulePath + "/internal/platform/processguard":
+		case modulePath + "/internal/domain/network/duty", modulePath + "/internal/domain/network/source", modulePath + "/internal/domain/network/source/servingdeclaration", modulePath + "/internal/domain/network/state", modulePath + "/internal/host/artifacts", modulePath + "/internal/host/process", modulePath + "/internal/domain/node/plan":
 			return true
 		}
 	case "internal/domain/endpoint/source_trust_preparation_linux.go":
 		switch dependency {
-		case modulePath + "/internal/domain/network/source", modulePath + "/internal/domain/network/source/servingdeclaration", modulePath + "/internal/host/artifacts", modulePath + "/internal/pathcheck", modulePath + "/internal/platform/processguard":
+		case modulePath + "/internal/domain/network/source", modulePath + "/internal/domain/network/source/servingdeclaration", modulePath + "/internal/host/artifacts", modulePath + "/internal/pathcheck", modulePath + "/internal/domain/node/plan":
 			return true
 		}
 	case "internal/host/artifacts/directory_unix.go", "internal/host/artifacts/input_unix.go",
@@ -142,7 +142,7 @@ func offlineOperatorImportAllowed(source, dependency string) bool {
 		return dependency == modulePath+"/internal/host/artifacts"
 	case "internal/domain/network/source/inspection/inspection_linux.go":
 		switch dependency {
-		case modulePath + "/internal/domain/network/source", modulePath + "/internal/domain/network/source/servingdeclaration", modulePath + "/internal/domain/network/source/preparation", modulePath + "/internal/host/artifacts", modulePath + "/internal/platform/processguard":
+		case modulePath + "/internal/domain/network/source", modulePath + "/internal/domain/network/source/servingdeclaration", modulePath + "/internal/domain/network/source/preparation", modulePath + "/internal/host/artifacts":
 			return true
 		}
 	case "internal/domain/network/source/inspection/inspection_other.go", "internal/domain/network/source/inspection/inspection_other_test.go":
@@ -156,11 +156,11 @@ func offlineOperatorImportAllowed(source, dependency string) bool {
 			return true
 		}
 	case "internal/domain/node/provisioning/runtimeplan/command_test.go":
-		return dependency == modulePath+"/internal/domain/admission/issuance" || dependency == modulePath+"/internal/domain/network/state" || dependency == modulePath+"/internal/domain/node/plan" || dependency == modulePath+"/internal/platform/processguard"
+		return dependency == modulePath+"/internal/domain/admission/issuance" || dependency == modulePath+"/internal/domain/network/state" || dependency == modulePath+"/internal/domain/node/plan"
 	case "internal/domain/node/provisioning/runtimeplan/prepare.go":
 		switch dependency {
 		case modulePath + "/internal/domain/admission/issuance", modulePath + "/internal/canonicaldigest", modulePath + "/internal/domain/hosting", modulePath + "/internal/domain/network/state",
-			modulePath + "/internal/domain/node/plan", modulePath + "/internal/pathcheck", modulePath + "/internal/host/artifacts", modulePath + "/internal/platform/processguard":
+			modulePath + "/internal/domain/node/plan", modulePath + "/internal/pathcheck", modulePath + "/internal/host/artifacts":
 			return true
 		}
 	case "internal/domain/node/provisioning/infrastructure/epoch_plan_linux.go",

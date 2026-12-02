@@ -108,8 +108,8 @@ func nativeDescriptorOperationChild(t *testing.T, path string) {
 	})
 	processfixture.WriteOperationMarker(t, plan.Signals, "listening")
 	processfixture.WaitOperationMarker(t, plan.Signals, "stop", 20*time.Second)
-	changedAuthority := p.Fault == "pre-spend-successor" || p.Fault == "pre-spend-process-loss"
-	if p.Fault == "pre-spend-successor" {
+	successor := p.Fault == "pre-spend-successor"
+	if successor {
 		if _, err := owner.AcceptEpoch(t.Context(), p.Successor.Epoch.Raw, p.Successor.Epoch.Inputs, p.Successor.Epoch.Materials); err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +120,7 @@ func nativeDescriptorOperationChild(t *testing.T, path string) {
 		if err != nil || actual.MatchDuty(retained, actual.ObservedAt()) == nil {
 			t.Fatal("genuine successor did not retire original binding", err)
 		}
-	} else if !changedAuthority {
+	} else {
 		if p.Fault != "pre-spend-stop" {
 			cancel()
 		}
@@ -133,7 +133,7 @@ func nativeDescriptorOperationChild(t *testing.T, path string) {
 		t.Fatal("held operation became joined")
 	default:
 	}
-	if changedAuthority {
+	if successor {
 		// This marker proves only the changed input, never an accepting result
 		// or a fake synchronous Node revoke. Real work must observe and deny it.
 		processfixture.WriteOperationMarker(t, plan.Signals, "changed")
@@ -163,16 +163,12 @@ func nativeDescriptorOperationChild(t *testing.T, path string) {
 		if result != nil || original.JoinedOutcome() != "canceled" {
 			t.Fatal("ordinary Stop counterfeited physical failure", result)
 		}
-	} else if !changedAuthority && !errors.Is(result, context.Canceled) {
+	} else if !successor && !errors.Is(result, context.Canceled) {
 		t.Fatal("original caller failure lost", result)
 	}
 	first, cleanup := original.JoinedFailureOwners()
-	if changedAuthority {
-		expected := "network"
-		if p.Fault == "pre-spend-process-loss" {
-			expected = "process"
-		}
-		if first != expected || result == nil || original.JoinedOutcome() != "failed" {
+	if successor {
+		if first != "network" || result == nil || original.JoinedOutcome() != "failed" {
 			t.Fatal("changed input did not retain original owner failure", first, cleanup, result)
 		}
 	} else if p.Fault == "pre-spend-stop" {
@@ -207,7 +203,7 @@ func nativeDescriptorOperationStack(storeOnly bool) bool {
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
 	for {
 		frame, more := frames.Next()
-		if storeOnly && strings.Contains(frame.Function, "/reachability.") && strings.HasSuffix(frame.Function, ".Publish") || !storeOnly && strings.Contains(frame.Function, "/route/receiver.") && strings.HasSuffix(frame.Function, ".serveRole") {
+		if storeOnly && strings.HasSuffix(frame.Function, "/reachability/store.(*Store).Publish") || !storeOnly && strings.Contains(frame.Function, "/route/receiver.") && strings.HasSuffix(frame.Function, ".serveRole") {
 			return true
 		}
 		if !more {
@@ -294,8 +290,8 @@ func nativeIntroductionOperationChild(t *testing.T, path string) {
 	})
 	processfixture.WriteOperationMarker(t, plan.Signals, "listening")
 	processfixture.WaitOperationMarker(t, plan.Signals, "stop", 20*time.Second)
-	changedAuthority := p.Fault == "pre-spend-successor" || p.Fault == "pre-spend-process-loss"
-	if p.Fault == "pre-spend-successor" {
+	successor := p.Fault == "pre-spend-successor"
+	if successor {
 		if _, err := owner.AcceptEpoch(t.Context(), p.Successor.Epoch.Raw, p.Successor.Epoch.Inputs, p.Successor.Epoch.Materials); err != nil {
 			t.Fatal(err)
 		}
@@ -306,7 +302,7 @@ func nativeIntroductionOperationChild(t *testing.T, path string) {
 		if err != nil || actual.MatchDuty(retained, actual.ObservedAt()) == nil {
 			t.Fatal("genuine successor did not retire original binding", err)
 		}
-	} else if !changedAuthority {
+	} else {
 		if p.Fault != "pre-spend-stop" {
 			cancel()
 		}
@@ -319,7 +315,7 @@ func nativeIntroductionOperationChild(t *testing.T, path string) {
 		t.Fatal("held operation became joined")
 	default:
 	}
-	if changedAuthority {
+	if successor {
 		// This marker proves only the changed input, never an accepting result
 		// or a fake synchronous Node revoke. Real work must observe and deny it.
 		processfixture.WriteOperationMarker(t, plan.Signals, "changed")
@@ -349,16 +345,12 @@ func nativeIntroductionOperationChild(t *testing.T, path string) {
 		if result != nil || original.JoinedOutcome() != "canceled" {
 			t.Fatal("ordinary Stop counterfeited physical failure", result)
 		}
-	} else if !changedAuthority && !errors.Is(result, context.Canceled) {
+	} else if !successor && !errors.Is(result, context.Canceled) {
 		t.Fatal("original caller failure lost", result)
 	}
 	first, cleanup := original.JoinedFailureOwners()
-	if changedAuthority {
-		expected := "network"
-		if p.Fault == "pre-spend-process-loss" {
-			expected = "process"
-		}
-		if first != expected || result == nil || original.JoinedOutcome() != "failed" {
+	if successor {
+		if first != "network" || result == nil || original.JoinedOutcome() != "failed" {
 			t.Fatal("changed input did not retain original owner failure", first, cleanup, result)
 		}
 	} else if p.Fault == "pre-spend-stop" {
@@ -653,8 +645,8 @@ func nativeJoinOperationChild(t *testing.T, path string) {
 	})
 	processfixture.WriteOperationMarker(t, plan.Signals, "listening")
 	processfixture.WaitOperationMarker(t, plan.Signals, "stop", 20*time.Second)
-	changedAuthority := p.Fault == "pre-spend-successor" || p.Fault == "pre-spend-process-loss"
-	if p.Fault == "pre-spend-successor" {
+	successor := p.Fault == "pre-spend-successor"
+	if successor {
 		if _, err := owner.AcceptEpoch(t.Context(), p.Successor.Epoch.Raw, p.Successor.Epoch.Inputs, p.Successor.Epoch.Materials); err != nil {
 			t.Fatal(err)
 		}
@@ -665,7 +657,7 @@ func nativeJoinOperationChild(t *testing.T, path string) {
 		if err != nil || actual.MatchDuty(retained, actual.ObservedAt()) == nil {
 			t.Fatal("genuine successor did not retire original binding", err)
 		}
-	} else if !changedAuthority {
+	} else {
 		if p.Fault != "pre-spend-stop" {
 			cancel()
 		}
@@ -678,7 +670,7 @@ func nativeJoinOperationChild(t *testing.T, path string) {
 		t.Fatal("held operation became joined")
 	default:
 	}
-	if changedAuthority {
+	if successor {
 		// This marker proves only the changed input, never an accepting result
 		// or a fake synchronous Node revoke. Real work must observe and deny it.
 		processfixture.WriteOperationMarker(t, plan.Signals, "changed")
@@ -708,16 +700,12 @@ func nativeJoinOperationChild(t *testing.T, path string) {
 		if result != nil || original.JoinedOutcome() != "canceled" {
 			t.Fatal("ordinary Stop counterfeited physical failure", result)
 		}
-	} else if !changedAuthority && !errors.Is(result, context.Canceled) {
+	} else if !successor && !errors.Is(result, context.Canceled) {
 		t.Fatal("original caller failure lost", result)
 	}
 	first, cleanup := original.JoinedFailureOwners()
-	if changedAuthority {
-		expected := "network"
-		if p.Fault == "pre-spend-process-loss" {
-			expected = "process"
-		}
-		if first != expected || result == nil || original.JoinedOutcome() != "failed" {
+	if successor {
+		if first != "network" || result == nil || original.JoinedOutcome() != "failed" {
 			t.Fatal("changed input did not retain original owner failure", first, cleanup, result)
 		}
 	} else if p.Fault == "pre-spend-stop" {

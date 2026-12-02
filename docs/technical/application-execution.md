@@ -2,7 +2,7 @@
 
 Status: **current implemented boundary and lifecycle contract** for new local
 Execution. `internal/domain/execution` owns authority/session/Job rules;
-`execution/runtime` owns launch and supervision; `execution/worker` owns fixed
+`execution/runtime` owns launch and supervision; `internal/host/worker` owns fixed
 native mechanisms. Genuine permission preparation, Route holder, Publication
 and bounded installed bootstrap consume this boundary. Exact imports remain
 in the [package map](../development/package-map.md).

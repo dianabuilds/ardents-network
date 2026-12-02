@@ -122,3 +122,29 @@ func syscallFilterObservation(t *testing.T, names []string) json.RawMessage {
 	}
 	return body
 }
+
+func TestWorkerRequiresObservableEmptyCredentials(t *testing.T) {
+	effective := properties{"LoadCredential": {Type: "a(ss)", Data: json.RawMessage("[]")},
+		"SetCredential": {Type: "a(say)", Data: json.RawMessage("[]")}}
+	if !noCredentialInputs(effective, 249) {
+		t.Fatal("249 defaults refused")
+	}
+	if noCredentialInputs(effective, 250) {
+		t.Fatal("missing encrypted credential observation accepted")
+	}
+	effective["SetCredentialEncrypted"] = value{Type: "a(say)", Data: json.RawMessage("[]")}
+	effective["LoadCredentialEncrypted"] = value{Type: "a(ss)", Data: json.RawMessage("[]")}
+	if !noCredentialInputs(effective, 253) || noCredentialInputs(effective, 254) {
+		t.Fatal("credential import property boundary differs")
+	}
+	effective["ImportCredential"] = value{Type: "as", Data: json.RawMessage("[]")}
+	if !noCredentialInputs(effective, 259) {
+		t.Fatal("later manager with explicit empty resources refused")
+	}
+	effective["ImportCredential"] = value{Type: "as", Data: json.RawMessage(`["secret"]`)}
+	for _, major := range []uint16{249, 253, 259} {
+		if noCredentialInputs(effective, major) {
+			t.Fatalf("observed credential import accepted on %d", major)
+		}
+	}
+}

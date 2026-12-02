@@ -16,16 +16,38 @@ import (
 // authority, stock and spend still require separate command integration.
 func TestHolderRefillAccountsAdmitAndAccept(t *testing.T) {
 	for _, remaining := range []uint64{372, 400} {
-		t.Run(strconv.FormatUint(remaining, 10), func(t *testing.T) { testHolderRefillAccounting(t, remaining) })
+		t.Run(strconv.FormatUint(remaining, 10), func(t *testing.T) { testHolderRefillAccounting(t, remaining, false) })
 	}
 }
 
-func testHolderRefillAccounting(t *testing.T, remainingBeforeAdmit uint64) {
+func TestHolderRefillRefusesAuthorityLossAtHandoff(t *testing.T) {
+	testHolderRefillAccounting(t, 400, true)
+}
+
+func testHolderRefillAccounting(t *testing.T, remainingBeforeAdmit uint64, loseAuthority bool) {
 	t.Helper()
+	const admittedUsage = 392
 	local, peer := net.Pipe()
 	defer peer.Close()
 	end := time.Now().Add(2 * time.Second)
-	s := New(t.Context(), local, end, remainingBeforeAdmit, nil, false, NewBudget(64<<20), nil)
+	refused := errors.New("original authority refused at ACK handoff")
+	var s *Session
+	var handoffChecks atomic.Int32
+	check := func() error {
+		s.mu.Lock()
+		used := s.used
+		s.mu.Unlock()
+		// The reader authorizes and debits the real ACK before handing it
+		// over. Refusal here affects the caller's completion, not the debit.
+		if used == admittedUsage {
+			handoffChecks.Add(1)
+			if loseAuthority {
+				return refused
+			}
+		}
+		return nil
+	}
+	s = New(t.Context(), local, end, remainingBeforeAdmit, check, false, NewBudget(64<<20), nil)
 	defer s.Close()
 	seen := make(chan error, 1)
 	go func() {
@@ -42,17 +64,21 @@ func testHolderRefillAccounting(t *testing.T, remainingBeforeAdmit uint64) {
 		}
 		seen <- err
 	}()
-	if err := probeParentExchange(s, t.Context(), t.Context(), ardp.Hello{Purpose: ardp.PurposeForwarding, Deadline: end}, func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil }); err != nil {
-		t.Fatal(err)
+	err := probeParentExchange(s, t.Context(), t.Context(), ardp.Hello{Purpose: ardp.PurposeForwarding, Deadline: end}, func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil })
+	if loseAuthority && !errors.Is(err, refused) || !loseAuthority && err != nil {
+		t.Fatalf("wrong ACK completion with authority loss %v: %v", loseAuthority, err)
 	}
 	if err := <-seen; err != nil {
 		t.Fatal(err)
 	}
 	s.mu.Lock()
-	used, remaining := s.used, s.limit-s.used
+	stopped, used, remaining := s.stopped, s.used, s.limit-s.used
 	s.mu.Unlock()
-	if used != 392 || remaining != 33554432-21 {
-		t.Fatalf("ADMIT/ACCEPT debit or replacement wrong: used=%d remaining=%d", used, remaining)
+	if used != admittedUsage || remaining != 33554432-21 || stopped != loseAuthority {
+		t.Fatalf("ADMIT/ACCEPT debit, replacement or retirement wrong: used=%d remaining=%d stopped=%v", used, remaining, stopped)
+	}
+	if count := handoffChecks.Load(); count != 1 {
+		t.Fatalf("ACK completion needs one fresh observation, got %d", count)
 	}
 }
 
@@ -102,10 +128,10 @@ func TestHolderCapacityRefusalStartsNoAdmitAndKeepsParent(t *testing.T) {
 			t.Error("wrong additional exposure", delta)
 		}
 		s.mu.Lock()
-		writer, used := len(s.writer), s.used
+		writing, used := s.writing, s.used
 		s.mu.Unlock()
-		if writer != 0 || used != 0 {
-			t.Error("Hosting called inside writer or after ADMIT debit", writer, used)
+		if writing || used != 0 {
+			t.Error("Hosting called inside writer or after ADMIT debit", writing, used)
 		}
 		return capacityFailure
 	})
@@ -210,7 +236,7 @@ func TestHolderRefillCanceledDuringCurrentnessStartsNoAdmit(t *testing.T) {
 			return nil
 		}
 		s.mu.Lock()
-		writerSelected := len(s.writer) != 0
+		writerSelected := s.writing
 		s.mu.Unlock()
 		if writerSelected {
 			// The writer has selected its turn and its observation completes

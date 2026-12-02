@@ -8,14 +8,14 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile/signing"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 func declarationFields(raw []byte, names ...string) (map[string]json.RawMessage, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
-	if artifacts.UniqueJSON(d) != nil {
+	if strictjson.UniqueJSON(d) != nil {
 		return nil, issuance.ErrInvalid
 	}
 	if _, err := d.Token(); err != io.EOF {

@@ -61,7 +61,7 @@ func TestJoinRecipientCompletionDefersOnlySameLegSupervision(t *testing.T) {
 			Current: func() (network.RuntimeView, error) { calls++; return view, nil }}}
 		for range 2 {
 			time.Sleep(time.Millisecond)
-			if err := p.joinRecipient(incoming, p.config.Deadline); err != nil || !p.observation.at.Equal(time.Now()) {
+			if err := p.joinRecipient(nil, incoming, p.config.Deadline); err != nil || !p.observation.at.Equal(time.Now()) {
 				t.Fatal("complete same-leg recipient observation did not defer supervision", err)
 			}
 		}
@@ -71,11 +71,11 @@ func TestJoinRecipientCompletionDefersOnlySameLegSupervision(t *testing.T) {
 		last := p.observation.at
 		foreign := incoming
 		foreign.RecordGeneration++
-		if err := p.joinRecipient(foreign, p.config.Deadline); err == nil || !p.observation.at.Equal(last) {
+		if err := p.joinRecipient(nil, foreign, p.config.Deadline); err == nil || !p.observation.at.Equal(last) {
 			t.Fatal("foreign recipient deferred supervision", err)
 		}
 		p.config.Current = func() (network.RuntimeView, error) { calls++; cancel(); return view, nil }
-		if err := p.joinRecipient(incoming, p.config.Deadline); !errors.Is(err, context.Canceled) || !p.observation.at.Equal(last) {
+		if err := p.joinRecipient(nil, incoming, p.config.Deadline); !errors.Is(err, context.Canceled) || !p.observation.at.Equal(last) {
 			t.Fatal("revoked original caller deferred supervision", err)
 		}
 	})

@@ -18,6 +18,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/host/process"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 type Operation uint8
@@ -46,7 +47,7 @@ func ReadDeclaration(files *artifacts.PlatformInputs, path string) (RetainedDecl
 		return RetainedDeclaration{}, err
 	}
 	var declaration Declaration
-	if artifacts.DecodeObject(raw, &declaration) != nil {
+	if strictjson.DecodeObject(raw, &declaration) != nil {
 		return RetainedDeclaration{}, ErrInput
 	}
 	return RetainedDeclaration{files: files, path: path, raw: raw, declaration: declaration}, nil
@@ -85,7 +86,7 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 		return ErrInput
 	}
 	for index, name := range names {
-		raw, err := files.ReadRuntime(name, 64<<10, index == 1)
+		raw, err := files.ReadRuntime(name, 64<<10, index == 1, systemd.InfrastructureAccount(decl.Role))
 		if err != nil || digest(raw) != decl.Inputs[name] {
 			return ErrInput
 		}
@@ -129,7 +130,7 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 	}
 	program, _ := inventory.File(infrastructure.ProgramName)
 	template, _ := inventory.File("ardents-" + decl.Role + ".service")
-	if !bytes.Equal(template, []byte(systemd.PlatformUnitTemplate)) {
+	if !bytes.Equal(template, []byte(systemd.InfrastructureTemplate())) {
 		return ErrInput
 	}
 	actual, err := files.Read(decl.Program, 64<<20, true)
@@ -142,14 +143,14 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 		return err
 	}
 	var sourceInspection state.SourceInspection
-	var sourceUID uint32
+	var sourceUID, sourceGID uint32
 	if decl.Role == "source" && operation == CheckStart {
 		// The exact root-controlled plan is reused below and remains under the
 		// existing file owner. This inspection creates no State or producer.
 		defer func() { result = errors.Join(result, sourceInspection.Close()) }()
 	}
 	if operation == CheckStart {
-		uid, err := readPlatformAccount(files, systemd.InfrastructureAccount(decl.Role))
+		uid, gid, err := readPlatformAccount(files, systemd.InfrastructureAccount(decl.Role))
 		if err != nil {
 			return err
 		}
@@ -161,7 +162,7 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 			return err
 		}
 		if decl.Role == "source" {
-			sourceUID = uid
+			sourceUID, sourceGID = uid, gid
 			config, err := sourceInspectionConfig(plan)
 			if err != nil {
 				return err
@@ -170,7 +171,7 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 			if err != nil {
 				return err
 			}
-			if err := sourceInspection.Check(ctx, plan, sourceUID, sourceUID); err != nil {
+			if err := sourceInspection.Check(ctx, plan, sourceUID, sourceGID); err != nil {
 				return err
 			}
 		}
@@ -209,7 +210,7 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 		err = decl.unit(path, pin).ObservePrestart(ctx)
 	}
 	if err == nil && decl.Role == "source" && operation == CheckStart {
-		err = sourceInspection.Check(ctx, plan, sourceUID, sourceUID)
+		err = sourceInspection.Check(ctx, plan, sourceUID, sourceGID)
 	}
 	// Returning success from ExecStartPre happens only after the genuine
 	// verifier and every original file observer physically close successfully.
@@ -229,16 +230,16 @@ func sourceInspectionConfig(raw []byte) (state.Config, error) {
 	return config, nil
 }
 
-func readPlatformAccount(files *artifacts.PlatformInputs, name string) (uint32, error) {
+func readPlatformAccount(files *artifacts.PlatformInputs, name string) (uint32, uint32, error) {
 	passwd, group, err := files.ReadAccountFiles()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	uid, ok := process.DedicatedAccountID(passwd, group, name)
+	uid, gid, ok := process.DedicatedAccountIDs(passwd, group, name)
 	if !ok {
-		return 0, ErrInput
+		return 0, 0, ErrInput
 	}
-	return uid, nil
+	return uid, gid, nil
 }
 
 func digest(raw []byte) string {

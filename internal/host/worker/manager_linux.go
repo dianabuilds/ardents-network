@@ -46,7 +46,10 @@ func validUnit(inv inventory, unit, role string) bool {
 }
 
 func readProperties(ctx context.Context, inv inventory, unit, role string) (properties, properties, error) {
-	return readNamedProperties(ctx, inv, unit, role, managerCall)
+	if ctx == nil || !validUnit(inv, unit, role) {
+		return nil, nil, errors.New("document worker unit identity is invalid")
+	}
+	return readFixedUnitProperties(ctx, unit, "Service", managerCall)
 }
 
 type managerQuery func(context.Context, string, string, string, string, ...string) (value, error)
@@ -59,25 +62,22 @@ func readCleanupProperties(ctx context.Context, instance Instance, query manager
 	// The original invocation path only resolves that retained invocation;
 	// its disappearance remains unavailable, never a replacement Stop right.
 	path := "/org/freedesktop/systemd1/unit/" + hex.EncodeToString(instance.Invocation[:])
-	return readPropertiesAtPath(ctx, path, query)
+	return readPropertiesAtPath(ctx, path, "Service", query)
 }
 
-func readNamedProperties(ctx context.Context, inv inventory, unit, role string, query managerQuery) (properties, properties, error) {
-	if ctx == nil || query == nil || !validUnit(inv, unit, role) {
-		return nil, nil, errors.New("document worker unit identity is invalid")
-	}
+func readFixedUnitProperties(ctx context.Context, unit, kind string, query managerQuery) (properties, properties, error) {
 	var paths []string
 	answer, err := query(ctx, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "GetUnit", "s", unit)
 	if err != nil || answer.Type != "o" || json.Unmarshal(answer.Data, &paths) != nil || len(paths) != 1 || !strings.HasPrefix(paths[0], "/org/freedesktop/systemd1/unit/") {
 		return nil, nil, errors.New("document worker system manager binding is unavailable")
 	}
-	return readPropertiesAtPath(ctx, paths[0], query)
+	return readPropertiesAtPath(ctx, paths[0], kind, query)
 }
 
-func readPropertiesAtPath(ctx context.Context, path string, query managerQuery) (properties, properties, error) {
+func readPropertiesAtPath(ctx context.Context, path, kind string, query managerQuery) (properties, properties, error) {
 	var observations [2]properties
-	for index, kind := range []string{"Unit", "Service"} {
-		answer, err := query(ctx, path, "org.freedesktop.DBus.Properties", "GetAll", "s", "org.freedesktop.systemd1."+kind)
+	for index, iface := range []string{"Unit", kind} {
+		answer, err := query(ctx, path, "org.freedesktop.DBus.Properties", "GetAll", "s", "org.freedesktop.systemd1."+iface)
 		var payload []properties
 		if err != nil || answer.Type != "a{sv}" || json.Unmarshal(answer.Data, &payload) != nil || len(payload) != 1 || payload[0] == nil {
 			return nil, nil, errors.New("document worker effective properties are unavailable")
@@ -136,18 +136,6 @@ func (output *managerOutput) Write(body []byte) (int, error) {
 	return output.buffer.Write(body)
 }
 
-func (properties properties) exact(name, signature string, expected any) bool {
-	value, ok := properties[name]
-	if !ok || value.Type != signature {
-		return false
-	}
-	want, err := json.Marshal(expected)
-	if err != nil {
-		return false
-	}
-	var compact bytes.Buffer
-	if json.Compact(&compact, value.Data) != nil {
-		return false
-	}
-	return bytes.Equal(compact.Bytes(), want)
+func (p properties) exact(name, signature string, expected any) bool {
+	return observation.Matches(observation.Properties(p), name, signature, expected)
 }

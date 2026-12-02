@@ -112,6 +112,44 @@ module and its `./...` quality gates do not treat it as maintained project code.
 It does not create a nested `go.mod`; its question record and README own the run
 instructions and disposition.
 
+## Host operations and package boundaries
+
+Place shared native operations under `internal/host/<capability>`. The grouping
+directory contains no Go package. Keep Windows, Darwin and Linux implementations
+of one operation together. Introduce a child package when independent callers
+need a smaller physical capability. Register each real package and its exact
+imports in the package map.
+
+| Owner | Input and result | Reason to contact the host |
+|---|---|---|
+| `host/artifacts`, `host/durablefile` | Checked handles, relative file operations, locks, synchronization and close results | Ensure signed bytes and committed state refer to the original object through replacement or failure. Release verifies signatures. Each domain owns its state and retention rules. |
+| `host/snapshot` | Selected file, byte bound and streaming sink, or private directory and reservation size | Detect changing input before commit and hand a read-only source to the Publisher. Publisher authorizes the operation, sets its storage budget and retires readers. |
+| `host/systemd` and `host/systemd/observation` | Fixed unit, manager identity, typed properties and bounded job results | The installed Ubuntu profile authenticates worker confinement and joins a specific service invocation. Pure property decoding performs no I/O. |
+| `host/worker`, `host/systemd/unit` | Fixed artifact and role, authenticated attachment, original invocation and joined close | Enforce the installed worker sandbox before issuing an Application grant. Execution owns the grant and job. |
+| `host/cgroup`, `host/cgroup/events`, `host/process` | Original scope, pinned events descriptor or fixed principal | Prove that descendants have stopped before releasing their resources or reopening retained state. The worker and recovery owner decide whether that evidence is sufficient. |
+| `command/launch` | Parsed explicit launch, staging or pre-start request and exit status | Compose Enrollment and Release checks for a selected installed generation. Package delivery and normal service supervision belong to the OS and operator. |
+
+Domain packages own authorization, effect ordering and failure outcomes.
+An adapter may return a verified native observation or a retained handle.
+Its caller owns the decision that observation permits. State exactly who
+cancels a blocking call, who closes a returned handle and when its borrowers
+have joined. Use a concrete function for one operation. Place an interface
+where a real consumer needs multiple implementations. Use bounded streaming
+I/O for payloads and fixed-size frames for protocol credit.
+
+Keep one-product decisions close to their owning use case. Put their native
+primitives in the appropriate host leaf when sharing them or replacing an
+OS implementation. A change introducing a direct syscall, manager property,
+host path, executable or mount requirement must identify the product effect,
+the failure it prevents and the pre-effect refusal in the owning document.
+Demonstrate ordinary useful work without each retired prerequisite. Startup,
+one-time installation, protected worker activation, packet transfer and
+explicit recovery have distinct authorities. A dependency on the host at one
+phase grants no dependency in another.
+
+The [direct native call index](native-boundaries.md) locates the remaining
+use-case-specific operations and their product obligations.
+
 ## Subsystem hierarchy
 
 Start from supported operations: identify the state and resources each operation

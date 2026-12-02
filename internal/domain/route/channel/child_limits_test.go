@@ -229,6 +229,12 @@ func TestChildTrafficInputLimitKeepsBufferedBytesAndOrdinarySibling(t *testing.T
 	local, remote := net.Pipe()
 	defer remote.Close()
 	ready := make(chan *Lane, 2)
+	type readResult struct {
+		value byte
+		n     int
+		err   error
+	}
+	retained := make(chan readResult, 1)
 	s := Prepare(t.Context(), local, time.Now().Add(10*time.Second), 1<<20, nil, true, NewBudget(1<<20), Handlers{
 		PrepareOpen: func(l *Lane, _ []byte) error {
 			if l.id == 1 {
@@ -240,6 +246,11 @@ func TestChildTrafficInputLimitKeepsBufferedBytesAndOrdinarySibling(t *testing.T
 		Open: func(ctx context.Context, l *Lane, _ []byte) error {
 			ready <- l
 			<-ctx.Done()
+			if l.id == 1 {
+				var data [1]byte
+				n, err := l.Read(data[:])
+				retained <- readResult{value: data[0], n: n, err: err}
+			}
 			return context.Cause(ctx)
 		},
 	})
@@ -265,15 +276,14 @@ func TestChildTrafficInputLimitKeepsBufferedBytesAndOrdinarySibling(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	waitChildQueue(t, limited, 1, true)
 	waitChildQueue(t, ordinary, 1, false)
 	if f := <-terminal; f.Kind != ardp.KindClose || f.Lane != 1 {
 		t.Fatal("limited input lost its terminal", f.Kind, f.Lane)
 	}
-	data := make([]byte, 1)
-	if n, err := limited.Read(data); n != 1 || err != nil || data[0] != 1 {
-		t.Fatal("already retained input was discarded", n, err, data)
+	if got := <-retained; got.n != 1 || got.err != nil || got.value != 1 {
+		t.Fatal("already retained input was discarded before its handler read it", got)
 	}
+	data := make([]byte, 1)
 	if n, err := ordinary.Read(data); n != 1 || err != nil || data[0] != 3 || !s.Live() {
 		t.Fatal("ordinary sibling lost input", n, err, data)
 	}

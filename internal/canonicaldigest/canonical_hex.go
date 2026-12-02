@@ -10,11 +10,16 @@ func Decode(value string) ([32]byte, bool) {
 	if len(value) != hex.EncodedLen(len(digest)) {
 		return digest, false
 	}
-	raw, err := hex.DecodeString(value)
-	if err != nil || hex.EncodeToString(raw) != value {
-		return digest, false
+	// hex.Decode accepts uppercase. Exclude it before decoding directly into
+	// the result so a current-generation check needs no temporary encodings.
+	for i := 0; i < len(value); i++ {
+		if value[i] >= 'A' && value[i] <= 'F' {
+			return digest, false
+		}
 	}
-	copy(digest[:], raw)
+	if _, err := hex.Decode(digest[:], []byte(value)); err != nil {
+		return [32]byte{}, false
+	}
 	return digest, true
 }
 

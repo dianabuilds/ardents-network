@@ -117,29 +117,44 @@ func (state *initialDelivery) publishJoined() error {
 			return err
 		}
 		state.wireJoined = true
-		p.readyInitial = append(p.readyInitial, state)
-		p.readyMetric.Add(1)
-		if len(p.readyInitial) > 2*maximumInitialDeliveries {
-			p.compactReadyInitial()
-		}
-		select {
-		case p.initialWake <- struct{}{}:
-		default:
-		}
+		p.queueInitial(state)
 		return nil
 	})
 }
 
-// compactReadyInitial rebuilds the candidate queue from the retained map so
-// stale (closed/claimed) entries cannot grow it without bound. Caller owns mu.
+// Caller owns Publisher.mu. Replacement deliveries go directly to the
+// original Stream after the same wire and authority checks.
+func (p *Publisher) queueInitial(state *initialDelivery) {
+	if !p.readyForInitialAuthentication(state) {
+		return
+	}
+	p.readyInitial = append(p.readyInitial, state)
+	p.readyMetric.Add(1)
+	if len(p.readyInitial) > 2*maximumInitialDeliveries {
+		p.compactReadyInitial()
+	}
+	select {
+	case p.initialWake <- struct{}{}:
+	default:
+	}
+}
+
+func (p *Publisher) readyForInitialAuthentication(state *initialDelivery) bool {
+	return p.initialDeliveries[state.nonce] == state && state.wireJoined && !state.serviceClaimed &&
+		state.opening.stream == nil && state.ctx.Err() == nil
+}
+
+// compactReadyInitial removes stale entries in place and preserves the
+// order in which deliveries joined. Caller owns Publisher.mu.
 func (p *Publisher) compactReadyInitial() {
-	ready := make([]*initialDelivery, 0, len(p.initialDeliveries))
-	for _, state := range p.initialDeliveries {
-		if state.wireJoined && !state.serviceClaimed {
+	ready := p.readyInitial[:0]
+	for _, state := range p.readyInitial {
+		if p.readyForInitialAuthentication(state) {
 			ready = append(ready, state)
 		}
 	}
 	p.readyMetric.Add(int64(len(ready)) - int64(len(p.readyInitial)))
+	clear(p.readyInitial[len(ready):])
 	p.readyInitial = ready
 }
 

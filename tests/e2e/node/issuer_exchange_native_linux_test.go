@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +20,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
@@ -33,7 +33,7 @@ func TestNativeIssuerBootstrapOrdinaryAndFreshSpendBothCarriers(t *testing.T) {
 }
 
 func TestNativeIssuerOriginalFailureBothCarriers(t *testing.T) {
-	for _, fault := range []string{"protection-loss", "clock-loss", "key-loss"} {
+	for _, fault := range []string{"clock-loss", "key-loss"} {
 		t.Run(fault, func(t *testing.T) { testNativeIssuerWorkload(t, fault) })
 	}
 }
@@ -85,7 +85,7 @@ func testNativeIssuerWorkload(t *testing.T, fault string) {
 					networkPlan.ClockObservationFile = issuerClock
 					plan["network"] = networkPlan
 					plan["issuance"] = IssuerDeclaration(issuerPlan)
-					plan["process_profile"], plan["participation_root"], plan["retirement_wait_ms"] = processguard.IssuerProfile, filepath.Join(t.TempDir(), "participation"), 5000
+					plan["process_profile"], plan["participation_root"], plan["retirement_wait_ms"] = nodeplanschema.IssuerProfile, filepath.Join(t.TempDir(), "participation"), 5000
 					plan["work"], plan["bootstrap_work"] = hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, hosting.Traffic{Tx: 128 << 10, Rx: 128 << 10}
 					original = processfixture.StartFreshRole(t, "issuer", binary, writeNodePlan(t, plan), 0)
 					continue
@@ -156,7 +156,7 @@ func testNativeIssuerWorkload(t *testing.T, fault string) {
 				}
 			}
 			for _, prepared := range peerPlans {
-				prepared.plan["process_profile"], prepared.plan["participation_root"], prepared.plan["retirement_wait_ms"] = processguard.ForwardingProfile, filepath.Join(t.TempDir(), "participation"), 5000
+				prepared.plan["process_profile"], prepared.plan["participation_root"], prepared.plan["retirement_wait_ms"] = nodeplanschema.ForwardingProfile, filepath.Join(t.TempDir(), "participation"), 5000
 				prepared.plan["work"] = hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}
 				peers = append(peers, processfixture.StartFreshRole(t, "forwarding", binary, writeNodePlan(t, prepared.plan), prepared.index))
 			}
@@ -171,11 +171,6 @@ func testNativeIssuerWorkload(t *testing.T, fault string) {
 			switch fault {
 			case "cancel":
 				// All original callers are canceled together below, before joins.
-			case "protection-loss":
-				if err := exec.Command("systemctl", "set-property", "--runtime", original.Unit, "CPUQuota=50%").Run(); err != nil {
-					t.Fatal(err)
-				}
-				original.FailedJoin(t, "process")
 			case "clock-loss":
 				stopIssuerClock()
 				if err := os.Remove(issuerClock); err != nil {

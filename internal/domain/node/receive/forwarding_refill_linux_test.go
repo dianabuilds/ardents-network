@@ -110,11 +110,11 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 						Refill: func(ctx context.Context, channel routereceiver.Channel, prior receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
 							next, err := owner.Refill(ctx, prior, remaining, raw, func() (func() error, error) {
 								limit := admission.ForwardClass.ByteLimit()
-								if err := budget.CoversJoint(ctx, original, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit}); err != nil {
-									return nil, err
-								}
 								delta := limit - remaining
-								addition, err := budget.ReserveAdditionalJoint(ctx, original, hosting.JointTraffic{Tx: delta, Rx: delta, Total: delta})
+								addition, err := budget.ReserveAdditionalJoint(ctx, original, hosting.AdditionalReservationRequest{
+									Work:                 hosting.JointTraffic{Tx: delta, Rx: delta, Total: delta},
+									RequiredOriginalWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
+								})
 								if err != nil {
 									return nil, err
 								}
@@ -160,6 +160,13 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 					if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindHello, Body: body}); err != nil {
 						t.Fatal(err)
 					}
+					if err := ardp.WriteFrame(conn, ardp.ForwardingCredit(0)); err != nil {
+						t.Fatal(err)
+					}
+					window, err := ardp.ReadFrame(conn)
+					if err != nil || window.Kind != ardp.KindForwardingCredit || window.Lane != 0 {
+						t.Fatal("original receive reservation was not confirmed", err)
+					}
 					presentation := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration, StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID, RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
 					take := func() []byte {
 						if err := authority.Presentation(presentation); err != nil {
@@ -202,8 +209,8 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 					case <-time.After(5 * time.Second):
 						t.Fatal("refill did not reach genuine owner")
 					}
-					// Initial HELLO/ADMIT/ACCEPT = 617; later ADMIT = 371.
-					if observed.remaining != (32<<20)-617-371 {
+					// Initial HELLO/offers/ADMIT/ACCEPT = 657; later ADMIT = 371.
+					if observed.remaining != (32<<20)-657-371 {
 						t.Fatal("old wire accounting", observed.remaining)
 					}
 					if !clockUnavailable.Load() {

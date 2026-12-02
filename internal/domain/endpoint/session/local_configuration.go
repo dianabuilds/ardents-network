@@ -23,10 +23,10 @@ func ValidateLocalConfiguration(ctx context.Context, root, profile string, netwo
 	if ctx == nil || !pathcheck.IsCleanAbsolute(root) || !funding.ValidAdmissionAuthority(profile, network, root) {
 		return ErrInvalidLocalConfiguration
 	}
-	if config.Route != nil && (network == nil || !pathcheck.DisjointRoots(network.Root, root, config.Route.EntryRoot, config.Route.InteriorRoot, config.Route.HostingRoot)) {
+	if config.Route != nil && (network == nil || !config.Route.DisjointRoots(network.Root, root, config.Route.EntryRoot, config.Route.InteriorRoot)) {
 		return ErrInvalidLocalConfiguration
 	}
-	if config.Route != nil && config.Route.SourceInteriorRoot != "" && !pathcheck.DisjointRoots(network.Root, root, config.Route.EntryRoot, config.Route.InteriorRoot, config.Route.HostingRoot, config.Route.SourceInteriorRoot) {
+	if config.Route != nil && config.Route.SourceInteriorRoot != "" && !config.Route.DisjointRoots(network.Root, root, config.Route.EntryRoot, config.Route.InteriorRoot, config.Route.SourceInteriorRoot) {
 		return ErrInvalidLocalConfiguration
 	}
 	if err := ctx.Err(); err != nil {
@@ -34,7 +34,7 @@ func ValidateLocalConfiguration(ctx context.Context, root, profile string, netwo
 	}
 	if config.Publication != nil {
 		operation, ok := permission.(*executionruntime.Operation)
-		if !ok || operation.CheckPublisher() != nil || role != admission.AllocationPublisher || config.Route == nil || config.Route.Domain != 4 || !pathcheck.DisjointRoots(network.Root, root, config.Route.EntryRoot, config.Route.InteriorRoot, config.Route.SourceInteriorRoot, config.Route.ResponderInteriorRoot, config.Route.HostingRoot, config.Publication.InstanceRoot, config.Publication.Root) {
+		if !ok || operation.CheckPublisher() != nil || role != admission.AllocationPublisher || config.Route == nil || config.Route.Domain != 4 || !config.Route.DisjointRoots(network.Root, root, config.Route.EntryRoot, config.Route.InteriorRoot, config.Route.SourceInteriorRoot, config.Route.ResponderInteriorRoot, config.Publication.InstanceRoot, config.Publication.Root) {
 			return ErrInvalidLocalConfiguration
 		}
 	}

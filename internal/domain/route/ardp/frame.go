@@ -12,34 +12,47 @@ const (
 	closedLaneGeneration = uint16(3)
 	HeaderSize           = 16
 	MaximumBodySize      = 16 << 10
+	MaximumJoinBytes     = 64 << 10 // Only on a dedicated paired JOIN lane.
 
-	KindHello     = uint8(1)
-	KindAdmit     = uint8(2)
-	KindBootstrap = uint8(3)
-	KindOpen      = uint8(4)
-	KindAccept    = uint8(5)
-	KindBytes     = uint8(6)
-	KindCredit    = uint8(7)
-	KindEOF       = uint8(8)
-	KindClose     = uint8(9)
-	KindOperation = uint8(10)
-	KindResult    = uint8(11)
-	KindKeepalive = uint8(12)
+	KindHello            = uint8(1)
+	KindAdmit            = uint8(2)
+	KindBootstrap        = uint8(3)
+	KindOpen             = uint8(4)
+	KindAccept           = uint8(5)
+	KindBytes            = uint8(6)
+	KindCredit           = uint8(7)
+	KindEOF              = uint8(8)
+	KindClose            = uint8(9)
+	KindOperation        = uint8(10)
+	KindResult           = uint8(11)
+	KindKeepalive        = uint8(12)
+	KindForwardingCredit = uint8(13)
+
+	// ForwardingWindow is the funded receive window of a bulk forwarding child.
+	ForwardingWindow = uint32(1536 << 10)
 )
 
 // ValidHeader checks a complete header and its kind/lane/size grammar before a
 // caller allocates or charges its declared body. It grants no channel authority.
 func ValidHeader(header []byte) bool {
+	return validHeader(header, false)
+}
+
+func ValidJoinHeader(header []byte) bool {
+	return validHeader(header, true)
+}
+
+func validHeader(header []byte, joined bool) bool {
 	return len(header) == HeaderSize && string(header[:4]) == closedLaneMagic &&
 		binary.BigEndian.Uint16(header[4:6]) == closedLaneGeneration && header[7] == 0 &&
-		validShape(header[6], binary.BigEndian.Uint32(header[8:12]), int(binary.BigEndian.Uint32(header[12:16])))
+		validShape(header[6], binary.BigEndian.Uint32(header[8:12]), int(binary.BigEndian.Uint32(header[12:16])), joined)
 }
 
 // validShape uses only the header, before any body allocation or read. Channel
 // owners still enforce admission state and their exact 49/50-byte OPEN grammar.
-func validShape(kind uint8, lane uint32, size int) bool {
+func validShape(kind uint8, lane uint32, size int, joined bool) bool {
 	if size < 0 || size > MaximumBodySize {
-		return false
+		return joined && kind == KindBytes && lane == 1 && size > 0 && size <= MaximumJoinBytes
 	}
 	switch kind {
 	case KindHello:
@@ -66,6 +79,8 @@ func validShape(kind uint8, lane uint32, size int) bool {
 		return size == 16384
 	case KindKeepalive:
 		return lane == 0 && size == 0
+	case KindForwardingCredit:
+		return size == 4
 	}
 	return false
 }
@@ -104,42 +119,85 @@ type Hello struct {
 
 // EncodeFrame writes the one canonical ARDP frame representation.
 func EncodeFrame(frame Frame) ([]byte, error) {
-	if !ValidFrame(frame) {
+	return encodeFrame(frame, false)
+}
+
+func EncodeJoinFrame(frame Frame) ([]byte, error) {
+	return encodeFrame(frame, true)
+}
+
+func encodeFrame(frame Frame, joined bool) ([]byte, error) {
+	if !validFrame(frame, joined) {
 		return nil, errors.New("closed lane frame is invalid")
 	}
 	raw := make([]byte, HeaderSize+len(frame.Body))
-	copy(raw[:4], closedLaneMagic)
-	binary.BigEndian.PutUint16(raw[4:6], closedLaneGeneration)
-	raw[6], raw[7] = frame.Kind, 0
-	binary.BigEndian.PutUint32(raw[8:12], frame.Lane)
-	binary.BigEndian.PutUint32(raw[12:16], uint32(len(frame.Body)))
+	putHeader(raw, frame.Kind, frame.Lane)
 	copy(raw[HeaderSize:], frame.Body)
 	return raw, nil
+}
+
+// EncodeBytesInPlace fills the reserved header before an already retained body.
+// It uses the same frame grammar as the ordinary allocating encoder.
+func EncodeBytesInPlace(raw []byte, lane uint32, joined bool) error {
+	if !validShape(KindBytes, lane, len(raw)-HeaderSize, joined) {
+		return errors.New("closed lane frame is invalid")
+	}
+	putHeader(raw, KindBytes, lane)
+	return nil
+}
+
+func putHeader(raw []byte, kind uint8, lane uint32) {
+	copy(raw[:4], closedLaneMagic)
+	binary.BigEndian.PutUint16(raw[4:6], closedLaneGeneration)
+	raw[6], raw[7] = kind, 0
+	binary.BigEndian.PutUint32(raw[8:12], lane)
+	binary.BigEndian.PutUint32(raw[12:16], uint32(len(raw)-HeaderSize))
 }
 
 // ReadFrame reads one bounded frame without accepting a declared
 // body before its header and maximum have been checked.
 func ReadFrame(reader io.Reader) (Frame, error) {
+	return readFrame(reader, false)
+}
+
+func ReadJoinFrame(reader io.Reader) (Frame, error) {
+	return readFrame(reader, true)
+}
+
+func readFrame(reader io.Reader, joined bool) (Frame, error) {
+	var header [HeaderSize]byte
+	return ReadFrameInto(reader, &header, joined, nil)
+}
+
+// ReadFrameInto uses the caller's header scratch. After validating the header
+// of a BYTES frame, it may read into an exact-sized buffer lent by its queue
+// owner. The owner keeps that buffer through the read and decides whether to
+// publish it. Control bodies remain independently owned.
+func ReadFrameInto(reader io.Reader, header *[HeaderSize]byte, joined bool, payload func(lane uint32, size int) []byte) (Frame, error) {
 	if reader == nil {
 		return Frame{}, errors.New("closed lane reader is missing")
 	}
-	header := make([]byte, HeaderSize)
-	if _, err := io.ReadFull(reader, header); err != nil {
+	if header == nil {
+		return Frame{}, errors.New("closed lane header storage is missing")
+	}
+	if _, err := io.ReadFull(reader, header[:]); err != nil {
 		return Frame{}, err
 	}
-	if !ValidHeader(header) {
+	if !validHeader(header[:], joined) {
 		return Frame{}, errors.New("closed lane header is invalid")
 	}
 	length := int(binary.BigEndian.Uint32(header[12:16]))
-	if length < 0 || length > MaximumBodySize {
-		return Frame{}, errors.New("closed lane length is invalid")
+	frame := Frame{Kind: header[6], Lane: binary.BigEndian.Uint32(header[8:12])}
+	if frame.Kind == KindBytes && payload != nil {
+		frame.Body = payload(frame.Lane, length)
 	}
-	body := make([]byte, length)
-	if _, err := io.ReadFull(reader, body); err != nil {
+	if frame.Body == nil || len(frame.Body) != length {
+		frame.Body = make([]byte, length)
+	}
+	if _, err := io.ReadFull(reader, frame.Body); err != nil {
 		return Frame{}, err
 	}
-	frame := Frame{Kind: header[6], Lane: binary.BigEndian.Uint32(header[8:12]), Body: body}
-	if !ValidFrame(frame) {
+	if !validBody(frame) {
 		return Frame{}, errors.New("closed lane frame is invalid")
 	}
 	return frame, nil
@@ -229,46 +287,37 @@ func DecodeAcceptFrame(frame Frame) (status uint8, credit uint32, err error) {
 
 // ValidFrame checks a complete frame's kind, lane, and exact body size.
 func ValidFrame(frame Frame) bool {
-	if !validShape(frame.Kind, frame.Lane, len(frame.Body)) {
-		return false
+	return validFrame(frame, false)
+}
+
+func ValidJoinFrame(frame Frame) bool {
+	return validFrame(frame, true)
+}
+
+func validFrame(frame Frame, joined bool) bool {
+	return validShape(frame.Kind, frame.Lane, len(frame.Body), joined) && validBody(frame)
+}
+
+// validBody checks values after the frame shape has been validated.
+func validBody(frame Frame) bool {
+	switch frame.Kind {
+	case KindBootstrap:
+		return frame.Body[0] == 1 || frame.Body[0] == 2
+	case KindCredit:
+		credit := binary.BigEndian.Uint32(frame.Body)
+		return credit != 0 && credit <= 65536
+	case KindForwardingCredit:
+		return binary.BigEndian.Uint32(frame.Body) == ForwardingWindow
+	case KindClose:
+		return frame.Body[0] <= 6
 	}
-	if frame.Kind == KindHello {
-		return frame.Lane == 0 && len(frame.Body) == 209
-	}
-	if frame.Kind == KindAdmit {
-		return frame.Lane == 0 && len(frame.Body) == 355
-	}
-	if frame.Kind == KindBootstrap {
-		return frame.Lane == 0 && len(frame.Body) == 1 && (frame.Body[0] == 1 || frame.Body[0] == 2)
-	}
-	if frame.Kind == KindOpen {
-		return frame.Lane != 0 && (len(frame.Body) == 49 || len(frame.Body) == 50)
-	}
-	if frame.Kind == KindAccept {
-		return frame.Lane == 0 && len(frame.Body) == 5
-	}
-	if frame.Kind == KindBytes {
-		return frame.Lane != 0 && len(frame.Body) >= 1
-	}
-	if frame.Kind == KindCredit {
-		return frame.Lane != 0 && len(frame.Body) == 4 && binary.BigEndian.Uint32(frame.Body) != 0 && binary.BigEndian.Uint32(frame.Body) <= 65536
-	}
-	if frame.Kind == KindEOF {
-		return frame.Lane != 0 && len(frame.Body) == 0
-	}
-	if frame.Kind == KindClose {
-		return frame.Lane != 0 && len(frame.Body) == 1 && frame.Body[0] <= 6
-	}
-	if frame.Kind == KindOperation {
-		return len(frame.Body) == 16384 || len(frame.Body) == 4096
-	}
-	if frame.Kind == KindResult {
-		return len(frame.Body) == 16384
-	}
-	if frame.Kind == KindKeepalive {
-		return frame.Lane == 0 && len(frame.Body) == 0
-	}
-	return false
+	return true
+}
+
+// ForwardingCredit binds the fixed window to either the admission exchange
+// (lane zero) or the one child borrowing that reservation in this direction.
+func ForwardingCredit(lane uint32) Frame {
+	return Frame{Kind: KindForwardingCredit, Lane: lane, Body: binary.BigEndian.AppendUint32(nil, ForwardingWindow)}
 }
 
 // ValidHello checks the fixed nonzero and canonical HELLO facts.

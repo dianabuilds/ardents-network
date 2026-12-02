@@ -28,13 +28,9 @@ Native Enrollment parses that same grammar after the independent pin check for
 an initial Bundle. The portable byte oracles independently specify Source,
 Forwarding, JOIN and Descriptor encodings.
 
-`infrastructureinventory.Validate` checks the canonical document against all
-seven bounded supplied byte images. Its copied declarations and fresh digest
-map supply no initial pin, native file custody,
-running-program proof, Candidate, Bundle or installation permission. A caller
-may compare the same image's digests with other public commitments within that
-one validation; independently pinned loading and executable verification remain
-separate obligations.
+Native Enrollment reads the declared companions and compares their digests
+with the canonical inventory. It retains the original files for the candidate
+or independently pinned Bundle.
 
 [ADR-0119](../adr/0119-bind-protected-endpoint-generation-to-release.md)
 binds the complete protected resource group to the same Release set as the

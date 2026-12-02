@@ -7,7 +7,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 type LocalCommand struct {
@@ -61,7 +61,7 @@ func (conversation *Session) HandleLocalCommand(ctx context.Context, raw []byte,
 		return nil, true, err
 	}
 	var c LocalCommand
-	if err := artifacts.DecodeObject(raw, &c); err != nil {
+	if err := strictjson.DecodeObject(raw, &c); err != nil {
 		return nil, false, err
 	}
 	var err error

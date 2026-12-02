@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // HandleLocalCommand executes a bounded receiving operation against this allowance.
@@ -18,7 +18,7 @@ func (o *LocalAllowance) HandleLocalCommand(ctx context.Context, raw []byte) (an
 		Deadline  time.Time       `json:"deadline"`
 		Remaining uint64          `json:"remaining"`
 	}
-	if err := artifacts.DecodeObject(raw, &c); err != nil {
+	if err := strictjson.DecodeObject(raw, &c); err != nil {
 		return nil, false, err
 	}
 	var err error

@@ -6,7 +6,8 @@ import "github.com/dianabuilds/ardents-network/internal/host/systemd/observation
 // exact loaded platform configuration. An unloaded or never-started unit
 // has no exit evidence. Physical scope and socket observations are separate.
 func VerifyPlatformCompleted(version string, unit, service managerProperties, request Configuration, generationDigest, checkProgram, manifest, pin string) error {
-	if err := VerifyPlatformConfiguration(version, unit, service, request, generationDigest, checkProgram, manifest, pin); err != nil {
+	parts, err := verifyEndpointConfiguration(version, unit, service, request, generationDigest, checkProgram, manifest, pin)
+	if err != nil {
 		return err
 	}
 	if err := VerifyNoJob(unit); err != nil {
@@ -15,10 +16,6 @@ func VerifyPlatformCompleted(version string, unit, service managerProperties, re
 	if !observation.Matches(unit, "ActiveState", "s", "inactive") || !observation.Matches(unit, "SubState", "s", "dead") ||
 		!observation.Matches(service, "MainPID", "u", uint32(0)) || !observation.Matches(service, "Result", "s", "success") {
 		return ErrBinding
-	}
-	parts, err := endpointExecObservation(service, request.InstallationRoot, generationDigest)
-	if err != nil {
-		return err
 	}
 	var clocks [4]uint64
 	for index := range clocks {

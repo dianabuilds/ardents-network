@@ -26,7 +26,7 @@ func StagePlatformGeneration(ctx context.Context, request Request, authorization
 		return ErrAuthorization
 	}
 	uid, gid, err := observeEndpointAccount()
-	if err != nil || uid != gid || uid < 100 || uid > 999 {
+	if err != nil {
 		return errors.Join(ErrNativeUnavailable, err)
 	}
 	prepared := preparedInstallation{uid: uid, gid: gid}

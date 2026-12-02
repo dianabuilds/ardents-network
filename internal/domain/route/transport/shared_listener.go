@@ -103,9 +103,9 @@ func ValidateSharedAcceptance(ctx context.Context, handshakeTimeout time.Duratio
 // authenticated Node. Classification must precede Route framing on both.
 func SharedServerTLS(certificate tls.Certificate) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate},
-		ClientAuth: tls.RequestClientCert, SessionTicketsDisabled: true, DynamicRecordSizingDisabled: true, NextProtos: []string{ClosedRouteProfile},
+		ClientAuth: tls.RequestClientCert, SessionTicketsDisabled: true, DynamicRecordSizingDisabled: true, NextProtos: []string{ClosedRouteALPN},
 		CurvePreferences: ClosedProfileKeyExchangeGroups(), VerifyConnection: func(state tls.ConnectionState) error {
-			if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != ClosedRouteProfile || len(state.PeerCertificates) > 1 {
+			if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != ClosedRouteALPN || len(state.PeerCertificates) > 1 {
 				return errors.New("closed shared carrier TLS state is invalid")
 			}
 			return nil
@@ -115,7 +115,7 @@ func SharedServerTLS(certificate tls.Certificate) *tls.Config {
 // ClassifySharedTLS applies the same principal and certificate rules to TLS and
 // QUIC. A direct connection conveys no stable client identity or Admission right.
 func ClassifySharedTLS(state tls.ConnectionState, verify ClosedSharedPeerVerifier) (ClosedSharedCarrier, error) {
-	if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != ClosedRouteProfile || verify == nil {
+	if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != ClosedRouteALPN || verify == nil {
 		return ClosedSharedCarrier{}, errors.New("closed shared carrier TLS state is invalid")
 	}
 	if len(state.PeerCertificates) == 0 {

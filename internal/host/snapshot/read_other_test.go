@@ -1,6 +1,6 @@
 //go:build !linux && !darwin
 
-package localsnapshot
+package snapshot
 
 import (
 	"os"
@@ -13,7 +13,7 @@ func TestReadRefusesExistingFileOnUnsupportedPlatform(t *testing.T) {
 	if err := os.WriteFile(path, []byte("selected"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	body, err := Read(t.Context(), path)
+	body, err := Read(t.Context(), path, 4<<20)
 	if err == nil || body != nil {
 		t.Fatalf("unsupported import returned %d bytes, error %v", len(body), err)
 	}

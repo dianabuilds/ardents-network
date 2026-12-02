@@ -28,7 +28,7 @@ func TestRoleEpochProvisionNativeCanonicalRecordsSignatureAndSelectedProof(t *te
 
 func testRoleEpochProvisionNativeCanonicalRecordsSignatureAndSelectedProof(t *testing.T, role nodeProvisioningRole) {
 	t.Helper()
-	parent := networkfixture.ProtectedExt4Parent(t)
+	parent := networkfixture.ProtectedParent(t)
 	command, _ := networkfixture.PinnedProvisionProgram(t, "ARDENTS_INFRASTRUCTURE_PROVISION_PROGRAM")
 	call := func(args ...string) []byte {
 		t.Helper()

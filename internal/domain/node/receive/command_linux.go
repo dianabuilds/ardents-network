@@ -25,17 +25,8 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
-
-func issueRouteBatch(ctx context.Context, authority routeAdmissionAuthority, plan issuer.Plan, batch []byte, bootstrap bool) ([]byte, error) {
-	kind := quota.Admitted
-	if bootstrap {
-		kind = quota.Bootstrap
-	}
-	return issuer.IssueCurrentBatch(ctx, plan, batch, kind, func() (admission.AuthorityFacts, time.Time, error) {
-		return authority.issuer(plan.KeyBinding.Signer)
-	})
-}
 
 // RunRouteReceive owns the development receiving Route and its original borrowers.
 func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writer) (code int) {
@@ -99,15 +90,10 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 	if issuerDuty != (plan.Issuer != nil) {
 		return 2
 	}
-	var issue func(context.Context, []byte, bool) ([]byte, error)
-	if plan.Issuer != nil {
-		if plan.Issuer.KeyBinding.Issuer != m.NodeID || !pathcheck.DisjointRoots(plan.Network.Root, plan.SpendRoot, plan.HostingRoot, plan.Issuer.AdmissionRoot, plan.Issuer.KeyRoot, plan.Issuer.ResultRoot) {
-			return 2
-		}
-		issue = func(ctx context.Context, batch []byte, bootstrap bool) ([]byte, error) {
-			return issueRouteBatch(ctx, authority, *plan.Issuer, batch, bootstrap)
-		}
+	if plan.Issuer != nil && (plan.Issuer.KeyBinding.Issuer != m.NodeID || !pathcheck.DisjointRoots(plan.Network.Root, plan.SpendRoot, plan.HostingRoot, plan.Issuer.AdmissionRoot, plan.Issuer.KeyRoot, plan.Issuer.ResultRoot)) {
+		return 2
 	}
+
 	if !pathcheck.IsCleanAbsolute(plan.Certificate) || !pathcheck.IsCleanAbsolute(plan.PrivateKey) {
 		return 2
 	}
@@ -161,6 +147,30 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 			}
 		}()
 	}
+	var issue func(context.Context, []byte, bool) ([]byte, error)
+	if plan.Issuer != nil {
+		issuing, opened := issuer.OpenCurrent(ctx, *plan.Issuer, func() (admission.AuthorityFacts, time.Time, error) {
+			return authority.issuer(plan.Issuer.KeyBinding.Signer)
+		})
+		if opened.Outcome != "opened" {
+			return 1
+		}
+		defer func() {
+			closed := issuing.Close(context.Background())
+			for _, c := range closed.Cleanup {
+				if c.Phase != "" && c.Outcome != "closed" {
+					code = 1
+				}
+			}
+		}()
+		issue = func(ctx context.Context, batch []byte, bootstrap bool) ([]byte, error) {
+			kind := quota.Admitted
+			if bootstrap {
+				kind = quota.Bootstrap
+			}
+			return issuing.IssueCurrent(ctx, batch, kind).BatchResponse(ctx)
+		}
+	}
 	server, err := routereceiver.Listen(ctx, routereceiver.ReceiverConfig{Authority: role.Authority{Current: networkOwner.CurrentRuntime, Duty: duty, Profile: p}, Certificate: certificate, Introduction: introductionRegistry, Issue: issue, DescriptorStore: descriptorStore,
 		ReserveBootstrap: func(ctx context.Context, end time.Time) (func() error, error) {
 			reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: end, HoldUntil: end.Add(5 * time.Second)})
@@ -197,7 +207,7 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 			reservationMu.Lock()
 			held := reservations[c]
 			reservationMu.Unlock()
-			return nodeadmission.RefillForwarding(ctx, c, original, remaining, raw, admissionOwner, budget, held)
+			return nodeadmission.RefillChannel(ctx, c, original, remaining, raw, admissionOwner, budget, held)
 		}})
 	if err != nil {
 		return 1
@@ -227,5 +237,5 @@ func decodeRouteConfig(args []string, target any) error {
 	if err != nil {
 		return err
 	}
-	return artifacts.DecodeObject(raw, target)
+	return strictjson.DecodeObject(raw, target)
 }

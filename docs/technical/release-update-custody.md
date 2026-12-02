@@ -70,22 +70,13 @@ receipt and writes the signed 228-byte permission only to the specified
 owner-only, same-directory no-replace output. Private delivery checks that the
 original output is owned by the effective user and that group/other access is
 absent before writing the staged Permission and when admitting an exact retry.
-The Linux mechanism accepts ext4 and tmpfs, whose POSIX ACL mask follows the
-mode bits; tmpfs is volatile and supplies no persistence claim. Since Linux
-uses the same filesystem magic for ext2, ext3 and ext4, ext4 is identified by
-the held object’s mount ID and the kernel mount table, never by magic or a
-path lookup alone. If the mount ID or trusted procfs table is unavailable,
-private delivery refuses. On Windows, NTFS with persistent ACLs and hard links
-is required. The staging file is created with an explicit protected owner-only
-DACL and held through no-replace publication; exact retries check the existing
-object without changing its DACL. Windows preflight checks an empty temporary
-object before opening the Vault, and delivery rechecks the original object.
-Other Linux filesystems, macOS and unsupported Windows volumes return typed
-unavailable before opening the Vault or writing sensitive bytes. Preflight is
-not a reservation. macOS ACLs are evaluated separately from POSIX mode bits,
-and Windows may inherit a DACL from its parent, so `0600` alone does not
-establish the required access boundary ([Apple](https://developer.apple.com/library/archive/documentation/Security/Conceptual/AuthenticationAndAuthorizationGuide/Permissions/Permissions.html),
-[Microsoft](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights)).
+Linux checks the effective UID and owner-only mode on the actual file.
+The operator supplies storage that enforces POSIX access for the relevant local
+users. Windows checks persistent ACL and hard-link capability, then verifies
+the owner's protected DACL on the held file. An empty staging file tests access
+before the Vault opens. Publication rechecks the actual staged file before the
+first private byte and checks the existing destination before accepting a retry.
+macOS private Permission delivery remains unavailable pending native ACL evidence.
 The boundary addresses other unprivileged local users; it does not protect
 against the same UID, privileged processes, compromised kernels, or prove
 crash/power-loss durability. Public Service Credential response delivery keeps
@@ -260,7 +251,7 @@ opaque authorization. It does not download artifacts, run a repository,
 maintain an ambient cache, sign metadata, select a mirror, or expose its floor
 storage.
 
-On Windows the history owner accepts NTFS volumes with persistent ACLs. A new
+On Windows the history owner requires a volume with persistent ACLs. A new
 root is born with an owner-only protected DACL; an existing root is checked
 without changing its security descriptor. The original parent and root handles
 remain held without delete sharing through the verifier lifetime. Before

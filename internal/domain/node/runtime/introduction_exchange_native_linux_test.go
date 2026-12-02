@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
+	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +26,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/capsule"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/introduction"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
@@ -46,9 +46,7 @@ func TestNativeIntroductionOriginalHistoryLossBothCarriers(t *testing.T) {
 }
 
 func TestNativeIntroductionOriginalCommandFailureBothCarriers(t *testing.T) {
-	for _, fault := range []string{"protection-loss", "clock-loss"} {
-		t.Run(fault, func(t *testing.T) { nativeIntroductionCommandWorkload(t, fault) })
-	}
+	nativeIntroductionCommandWorkload(t, "clock-loss")
 }
 
 func nativeIntroductionCommandWorkload(t *testing.T, mode string) {
@@ -116,7 +114,7 @@ func nativeIntroductionCommandWorkload(t *testing.T, mode string) {
 			for _, id := range []byte{12, 13, 14, 15, 21, 22, 23, 24} {
 				nodeID := [32]byte{id}
 				cert, key := processfixture.WriteNativeCredential(t, certificates[nodeID])
-				plan := map[string]any{"network": seed(networkClock), "node_id": nodeID, "process_profile": processguard.ForwardingProfile,
+				plan := map[string]any{"network": seed(networkClock), "node_id": nodeID, "process_profile": nodeplanschema.ForwardingProfile,
 					"participation_root": filepath.Join(t.TempDir(), "participation"), "spend_root": t.TempDir(),
 					"hosting_root": processfixture.ProcessBudget(t), "certificate": cert, "private_key": key,
 					"work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
@@ -128,7 +126,7 @@ func nativeIntroductionCommandWorkload(t *testing.T, mode string) {
 			if err := os.Chmod(historyRoot, 0700); err != nil {
 				t.Fatal(err)
 			}
-			nodePlan := map[string]any{"network": seed(clock), "node_id": [32]byte{25}, "process_profile": processguard.IntroductionProfile,
+			nodePlan := map[string]any{"network": seed(clock), "node_id": [32]byte{25}, "process_profile": nodeplanschema.IntroductionProfile,
 				"participation_root": filepath.Join(t.TempDir(), "participation"), "spend_root": spendRoot, "hosting_root": processfixture.ProcessBudget(t), "introduction_root": historyRoot,
 				"certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: 1 << 20, Rx: 1 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
 			if mode == "undercoverage" {
@@ -136,6 +134,12 @@ func nativeIntroductionCommandWorkload(t *testing.T, mode string) {
 			}
 			listeners[[32]byte{25}]()
 			process := processfixture.StartFreshRole(t, "introduction", commandBinary, writeAuthorityProcessPlan(t, nodePlan), 25)
+			if mode == "withdraw" {
+				// Exercise registration, delivery and withdrawal under the operator's CPU policy.
+				if err := exec.Command("systemctl", "set-property", "--runtime", process.Unit, "CPUQuota=50%").Run(); err != nil {
+					t.Fatal(err)
+				}
+			}
 			root := t.TempDir()
 			plan := funding.Plan{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), HostingRoot: processfixture.ProcessBudget(t),
 				Domain: 4, Deadline: time.Now().Add(40 * time.Second).UTC().Truncate(time.Second),
@@ -289,11 +293,6 @@ func nativeIntroductionCommandWorkload(t *testing.T, mode string) {
 				if err := os.WriteFile(path, before, 0600); err != nil {
 					t.Fatal(err)
 				}
-			} else if mode == "protection-loss" {
-				if err := exec.Command("systemctl", "set-property", "--runtime", process.Unit, "CPUQuota=50%").Run(); err != nil {
-					t.Fatal(err)
-				}
-				process.FailedJoin(t, "process")
 			} else if mode == "clock-loss" {
 				stopClock()
 				if err := os.Remove(clock); err != nil {

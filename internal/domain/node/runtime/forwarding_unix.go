@@ -6,19 +6,15 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"sync"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/receiving"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
-	nodeadmission "github.com/dianabuilds/ardents-network/internal/domain/node/admission"
 	nodeplan "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 // ForwardingConfig identifies exactly one authenticated original duty. Current
@@ -84,10 +80,8 @@ func (handle *Forwarding) FirstFailure() *FailureDiagnostic {
 
 type forwarding struct {
 	nodeLifetime
-	config         ForwardingConfig
-	credential     *credentialMaterial
-	reservationsMu sync.Mutex
-	reservations   map[receiver.Channel]*hosting.Reservation
+	config     ForwardingConfig
+	credential *credentialMaterial
 }
 
 // ListenForwarding acquires original owners and rejects/joins every partial
@@ -112,10 +106,10 @@ const (
 )
 
 func listenForwarding(ctx context.Context, config ForwardingConfig, opening forwardingOpening) (_ *Forwarding, result error) {
-	if ctx == nil || config.Authority.Current == nil || !pathcheck.DisjointRoots(config.ParticipationRoot, config.SpendRoot, config.HostingRoot) {
+	if ctx == nil || config.Authority.Current == nil || !relayRootsValid(config.ParticipationRoot, config.SpendRoot, config.HostingRoot, config.Work, config.Termination) {
 		return nil, errors.New("original Node configuration invalid")
 	}
-	f := &forwarding{nodeLifetime: newNodeLifetime(ctx, config.Authority, "Node", config.ParticipationRoot, config.SpendRoot, config.HostingRoot), config: config, reservations: make(map[receiver.Channel]*hosting.Reservation)}
+	f := &forwarding{nodeLifetime: newNodeLifetime(ctx, config.Authority, "Node", config.ParticipationRoot, config.SpendRoot, config.HostingRoot), config: config}
 	f.hooks = f
 	defer func() {
 		if result != nil {
@@ -123,11 +117,6 @@ func listenForwarding(ctx context.Context, config ForwardingConfig, opening forw
 			result = f.joinedStartupFailure(result)
 		}
 	}()
-	var err error
-	f.process, err = processguard.Open(f.ctx, processguard.ForwardingProfile)
-	if err != nil {
-		return nil, err
-	}
 	m, err := config.Authority.Member()
 	if err != nil || !((m.RoleDomain == 1 || m.RoleDomain == 3 || m.RoleDomain == 4) && (m.Subrole == 1 || m.Subrole == 2)) {
 		return nil, errors.Join(errors.New("original Forwarding assignment unavailable"), err)
@@ -165,30 +154,30 @@ func listenForwarding(ctx context.Context, config ForwardingConfig, opening forw
 // the original admission latch. Native and producer I/O cannot publish a late
 // successful observation for a retired invocation.
 func (f *forwarding) current() (network.RuntimeView, error) {
-	observation, err := f.checkLocal()
-	if err != nil {
-		return network.RuntimeView{}, err
+	f.mu.Lock()
+	denied := f.denied
+	f.mu.Unlock()
+	if denied || f.ctx.Err() != nil {
+		return network.RuntimeView{}, f.retired
 	}
-	view, err := f.config.Authority.Current()
-	failureOwner := "network"
+	if err := f.producer.Check(); err != nil {
+		return network.RuntimeView{}, f.failedObservation(err, "participation")
+	}
+	view, err := observeState(f.config.Authority)
 	if err == nil && view.ProfileBinding() != f.config.Authority.Profile {
 		err = errors.New("original Node profile changed")
 	}
 	if err == nil {
 		err = view.MatchDuty(f.config.Authority.Duty, time.Now())
 	}
-	if err == nil && time.Since(observation.Completed) > time.Second {
-		err = expiredMeasurement(observation)
-		failureOwner = "process"
-	}
 	f.mu.Lock()
-	denied := f.denied
+	denied = f.denied
 	f.mu.Unlock()
 	if err == nil && (denied || f.ctx.Err() != nil) {
 		err = f.retired
 	}
 	if err != nil {
-		f.deny(err, failureOwner)
+		f.deny(err, "network")
 	}
 	return view, err
 }
@@ -230,7 +219,7 @@ func (f *forwarding) deny(cause error, owners ...string) {
 
 // Route's original watcher already calls current every 100 ms and retains the
 // full State/duty observation through its physical join. The independent Node
-// supervisor checks its own process and producer, including while State I/O is
+// supervisor checks the producer, including while State I/O is
 // held. It grants no RuntimeView; every effect still calls current synchronously.
 func (f *forwarding) supervise() {
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -246,7 +235,8 @@ func (f *forwarding) supervise() {
 			f.finish()
 			return
 		case <-ticker.C:
-			if _, err := f.checkLocal(); err != nil {
+			if err := f.producer.Check(); err != nil {
+				f.deny(err, "participation")
 				f.finish()
 				return
 			}
@@ -295,35 +285,6 @@ func startForwarding(ctx context.Context, authority role.Authority, plan nodepla
 	})
 }
 
-// checkLocal reobserves the original Guard and participation producer without
-// borrowing State. It is shared by the independent Node supervisor and the full
-// effect observation. No successful authority or previous measurement is cached.
-func (f *forwarding) checkLocal() (processguard.Observation, error) {
-	f.mu.Lock()
-	denied := f.denied
-	f.mu.Unlock()
-	if denied || f.ctx.Err() != nil {
-		return processguard.Observation{}, f.retired
-	}
-	observation, err := f.process.Check()
-	if err != nil {
-		return processguard.Observation{}, f.failedObservation(err, "process")
-	}
-	if err := f.producer.Check(); err != nil {
-		return processguard.Observation{}, f.failedObservation(err, "participation")
-	}
-	if time.Since(observation.Completed) > time.Second {
-		return processguard.Observation{}, f.failedObservation(expiredMeasurement(observation), "process")
-	}
-	f.mu.Lock()
-	denied = f.denied
-	f.mu.Unlock()
-	if denied || f.ctx.Err() != nil {
-		return processguard.Observation{}, f.retired
-	}
-	return observation, nil
-}
-
 // Forwarding admission retains actual work and refill reservations until the
 // Route borrower joins; local lifetime supervision remains with the invocation.
 func (f *forwarding) observeAdmission(binding receiving.Receiver) (receiving.Observation, error) {
@@ -350,30 +311,10 @@ func (f *forwarding) admit(ctx context.Context, c receiver.Channel, raw []byte) 
 		return receiving.Grant{}, errors.Join(errors.New("original Forwarding purpose differs"), err)
 	}
 	return f.receiving.Accept(ctx, class, raw, c.Hello.Deadline, func() (func() error, error) {
-		held, err := f.budget.Reserve(ctx, hosting.ReservationRequest{Work: f.config.Work, Termination: f.config.Termination, WorkUntil: c.Hello.Deadline, HoldUntil: c.Hello.Deadline.Add(5 * time.Second)})
+		held, err := f.reserveChannel(ctx, c, class, f.config.Work, f.config.Termination)
 		if err != nil {
 			return nil, err
 		}
-		limit := class.ByteLimit()
-		if err := f.budget.CoversJoint(ctx, held, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit}); err != nil {
-			// No physical borrower or receiving spend exists yet. An operator's
-			// smaller envelope cannot back the token's complete allowance.
-			return nil, errors.Join(err, held.ReleaseJoined())
-		}
-		f.reservationsMu.Lock()
-		f.reservations[c] = held
-		f.reservationsMu.Unlock()
-		return c.HoldReservation(func() error {
-			f.reservationsMu.Lock()
-			delete(f.reservations, c)
-			f.reservationsMu.Unlock()
-			return held.ReleaseJoined()
-		})
+		return f.holdChannelReservation(c, held)
 	})
-}
-func (f *forwarding) refill(ctx context.Context, c receiver.Channel, original receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
-	f.reservationsMu.Lock()
-	held := f.reservations[c]
-	f.reservationsMu.Unlock()
-	return nodeadmission.RefillForwarding(ctx, c, original, remaining, raw, f.receiving, f.budget, held)
 }

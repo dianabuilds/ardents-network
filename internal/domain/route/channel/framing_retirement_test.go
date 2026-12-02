@@ -142,7 +142,7 @@ func TestNestedTLSUnemittedControlRequiresActualPeerCLOSE(t *testing.T) {
 				lower, peer, secured := nestedRetirementTLS(t)
 				ctx, cancel := context.WithCancel(t.Context())
 				// Write-only upper owner: there is no fabricated successful reader.
-				upper := &Session{conn: transport.Retain(secured), ctx: ctx, cancel: cancel, end: time.Now().Add(5 * time.Second), lanes: make(map[uint32]*Lane), next: 1, limit: 32 << 20, writer: make(chan struct{}, 1), opening: make(chan struct{}, 1), queues: &Budget{maximum: 64 << 20}, readerDone: make(chan struct{})}
+				upper := &Session{conn: transport.Retain(secured), ctx: ctx, cancel: cancel, end: time.Now().Add(5 * time.Second), lanes: make(map[uint32]*Lane), next: 1, limit: 32 << 20, opening: make(chan struct{}, 1), queues: &Budget{maximum: 64 << 20}, readerDone: make(chan struct{})}
 				upper.readerOnce.Do(func() { close(upper.readerDone) })
 				defer upper.Close()
 				child := lifecycleLane(t, upper, 1)
@@ -378,7 +378,7 @@ func TestNestedDeadlineRefusalAfterLowerRetirementIsNotUpperPhysicalFailure(t *t
 	authority := errors.New("original lower owner retired")
 	lowerOwner.Retire(authority)
 	ctx, cancel := context.WithCancel(t.Context())
-	upper := &Session{conn: transport.Retain(lower), ctx: ctx, cancel: cancel, end: end, lanes: make(map[uint32]*Lane), next: 1, limit: 32 << 20, writer: make(chan struct{}, 1), opening: make(chan struct{}, 1), queues: &Budget{maximum: 64 << 20}, readerDone: make(chan struct{})}
+	upper := &Session{conn: transport.Retain(lower), ctx: ctx, cancel: cancel, end: end, lanes: make(map[uint32]*Lane), next: 1, limit: 32 << 20, opening: make(chan struct{}, 1), queues: &Budget{maximum: 64 << 20}, readerDone: make(chan struct{})}
 	upper.readerOnce.Do(func() { close(upper.readerDone) })
 	defer upper.Close()
 	child := lifecycleLane(t, upper, 1)

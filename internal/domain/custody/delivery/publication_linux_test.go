@@ -67,9 +67,9 @@ func TestPrivatePermissionFirstDeliveryAndExactRetry(t *testing.T) {
 	}
 }
 
-func TestPrivatePermissionRefusesUnsupportedFilesystemBeforeStaging(t *testing.T) {
+func TestPrivatePermissionRefusesUnwritableDestination(t *testing.T) {
 	receipt := custody.Receipt{Operation: custody.OperationIssueAdmissionPermission, AdmissionPermission: make([]byte, admission.PermissionSize)}
 	if err := PublishAdmissionPermission("/proc/ardents-private-permission-test", receipt); !errors.Is(err, ErrPrivatePermissionUnavailable) {
-		t.Fatal("unsupported filesystem did not return the typed refusal", err)
+		t.Fatal("unwritable destination did not return the typed refusal", err)
 	}
 }

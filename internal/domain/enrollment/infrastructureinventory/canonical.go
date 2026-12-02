@@ -13,10 +13,7 @@ import (
 
 const schema = "ardents-infrastructure-enrollment-v1"
 
-var (
-	ErrInventory = errors.New("invalid infrastructure inventory")
-	ErrBinding   = errors.New("infrastructure inventory differs from supplied bytes")
-)
+var ErrInventory = errors.New("invalid infrastructure inventory")
 
 // Facts are the declarations carried in the public inventory.
 type Facts struct {
@@ -62,25 +59,6 @@ func Prepare(f Facts, files map[string][]byte) ([]byte, error) {
 		return nil, errors.Join(ErrInventory, err)
 	}
 	return append(raw, '\n'), nil
-}
-
-// Validate checks the canonical inventory against all
-// seven bounded, immutable byte images supplied by the caller. The caller owns
-// the returned declarations and digest map. They supply no initial pin, native
-// custody, running-program proof, Candidate, Bundle or installation permission.
-func Validate(raw []byte, files map[string][]byte) (Facts, map[string]string, error) {
-	facts, digests, err := Parse(raw)
-	if err != nil {
-		return Facts{}, nil, err
-	}
-	expected, err := Prepare(facts, files)
-	if err != nil {
-		return Facts{}, nil, err
-	}
-	if !bytes.Equal(raw, expected) {
-		return Facts{}, nil, ErrBinding
-	}
-	return facts, digests, nil
 }
 
 // Parse returns canonical declarations and digests without verifying companion bytes.

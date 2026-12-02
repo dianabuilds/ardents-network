@@ -151,9 +151,9 @@ func (x *terminalExchange) finishWrite(ticket *terminalWrite, physicalErr error)
 
 // replace is called only after authenticated Continuity and live authority
 // commit at the surrounding owner. It renews control proofs, never Application
-// EOF or accepted byte counters. Every generation advances by exactly one.
+// EOF or accepted byte counters. An unused proposal number has no byte state.
 func (x *terminalExchange) replace(generation uint64) error {
-	if x.generation == ^uint64(0) || generation != x.generation+1 {
+	if !ReplacementGenerationAllowed(x.generation, generation) {
 		return ErrIntegrity
 	}
 	x.generation = generation
@@ -166,8 +166,11 @@ func (x *terminalExchange) replace(generation uint64) error {
 	return nil
 }
 
-func (x *terminalExchange) complete(sendAcknowledged uint64) bool {
+func (x *terminalExchange) peerConfirmed(sendAcknowledged uint64) bool {
 	return x.localClosed && x.remoteClosed && x.remoteTerminalCurrent && sendAcknowledged == x.localOffset &&
-		x.terminalWritten && x.receiptWritten && x.receiptReceived && x.receiptConfirmed &&
-		x.confirmationWritten && x.active == nil
+		x.receiptReceived && x.receiptConfirmed
+}
+
+func (x *terminalExchange) complete(sendAcknowledged uint64) bool {
+	return x.peerConfirmed(sendAcknowledged) && x.terminalWritten && x.receiptWritten && x.confirmationWritten && x.active == nil
 }

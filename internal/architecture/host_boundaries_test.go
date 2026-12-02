@@ -1,0 +1,92 @@
+package architecture
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Host operations can use other registered physical capabilities or pure path
+// grammar. They cannot consult application policy when called from a domain.
+func TestHostCapabilitiesHaveNoProductAuthority(t *testing.T) {
+	root := repositoryRoot(t)
+	walk(t, filepath.Join(root, "internal", "host"), func(path string, e os.DirEntry) {
+		if e.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range f.Imports {
+			pkg, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			local, ok := strings.CutPrefix(pkg, modulePath+"/")
+			if ok && !strings.HasPrefix(local, "internal/host/") && local != "internal/pathcheck" && local != "internal/canonicaldigest" {
+				t.Errorf("%s imports %s: its caller must own the product decision", relativePath(t, root, path), local)
+			}
+		}
+	})
+}
+
+// Keep the directly host-dependent product sites discoverable across build tags.
+// A source move or retirement removes its old entry in the same change.
+func TestDirectNativeCallsHaveRegisteredOwners(t *testing.T) {
+	root := repositoryRoot(t)
+	owners := make(map[string]bool)
+	for line := range strings.SplitSeq(string(readProjectFile(t, root, "docs/development/native-boundaries.md")), "\n") {
+		if !strings.HasPrefix(line, "| `internal/") {
+			continue
+		}
+		cells := strings.Split(line, " | ")
+		for _, name := range strings.Split(strings.Trim(cells[1], "`"), "`, `") {
+			dir := strings.TrimPrefix(strings.TrimSuffix(cells[0], "`"), "| `")
+			owners[dir+"/"+name] = true
+		}
+	}
+	walk(t, filepath.Join(root, "internal"), func(path string, e os.DirEntry) {
+		rel := relativePath(t, root, path)
+		if e.IsDir() || !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") || strings.HasPrefix(rel, "internal/host/") {
+			return
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		ast.Inspect(f, func(node ast.Node) bool {
+			lit, ok := node.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			s, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch s {
+			case "syscall", "os/exec", "os/user", "golang.org/x/sys/unix", "golang.org/x/sys/windows", "github.com/godbus/dbus/v5", "/usr/bin/busctl", "/usr/bin/systemctl", "systemctl":
+				found = true
+			}
+			if strings.HasPrefix(s, "/proc/") || strings.HasPrefix(s, "/sys/fs/cgroup") {
+				found = true
+			}
+			return !found
+		})
+		if found {
+			if !owners[rel] {
+				t.Errorf("%s has a direct native call: extract to its host capability or document the owner's product requirement", rel)
+			}
+			delete(owners, rel)
+		}
+	})
+	for stale := range owners {
+		t.Errorf("obsolete native call entry: %s", stale)
+	}
+}

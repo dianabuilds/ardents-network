@@ -8,8 +8,8 @@
 //
 // The fixed role and Endpoint references retain their own original manager.
 // Each transport admits its exact read-only reply vocabulary and joins the
-// original connection on Close. The absence-only connection admits no unit
-// objects. Job objects are refused by every connection. Endpoint retains its
+// original connection on Close. Role repair reads the selected service.
+// Job objects are refused by every connection. Endpoint retains its
 // fixed unit reference without acquiring Start or Stop authority.
 //
 // startup_observation_linux.go reads the version and two complete fixed-object

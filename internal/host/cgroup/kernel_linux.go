@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/dianabuilds/ardents-network/internal/host/cgroup/events"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
@@ -105,23 +106,7 @@ func (pin *pin) read() (removed, populated bool, returnedErr error) {
 	if !ok || native.Uid != 0 || native.Gid != 0 || filesystemErr != nil || filesystem.Type != cgroup2Magic {
 		return false, false, errors.Join(errBinding, filesystemErr)
 	}
-	// ENODEV is completion evidence only on this verified original core file.
-	// Directory nlink, path absence and arbitrary filesystem errors are not join.
-	if _, err := pin.events.Seek(0, io.SeekStart); err != nil {
-		if errors.Is(err, syscall.ENODEV) {
-			return true, false, nil
-		}
-		return false, false, err
-	}
-	body, err := io.ReadAll(io.LimitReader(pin.events, 1025))
-	if errors.Is(err, syscall.ENODEV) && len(body) == 0 {
-		return true, false, nil
-	}
-	if err != nil {
-		return false, false, err
-	}
-	populated, err = parseEvents(body)
-	return false, populated, err
+	return events.Read(pin.events)
 }
 
 func (pin *pin) close() error {

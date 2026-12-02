@@ -61,7 +61,7 @@ func stoppedEndpointFixture(t *testing.T) (managerProperties, managerProperties,
 	for _, name := range []string{"CapabilityBoundingSet", "AmbientCapabilities", "LimitCORE"} {
 		put(service, name, "t", uint64(0))
 	}
-	for _, name := range []string{"NoNewPrivileges", "PrivateTmp", "ProtectControlGroups", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs", "RestrictSUIDSGID", "LockPersonality", "MemoryAccounting", "CPUAccounting", "TasksAccounting"} {
+	for _, name := range []string{"NoNewPrivileges", "PrivateTmp", "ProtectControlGroups", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs", "RestrictSUIDSGID", "LockPersonality"} {
 		put(service, name, "b", true)
 	}
 	put(service, "RemainAfterExit", "b", false)

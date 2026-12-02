@@ -10,13 +10,14 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
+	"github.com/dianabuilds/ardents-network/internal/domain/connection"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 )
 
 // Reader uses the Endpoint's original qualified local runtime and
-// already imported Stock. The retained startup/State observer belongs to the
+// already imported Stock. The live Network observer belongs to the
 // constructing installed participant; it is never supplied by an Application.
 type Reader struct {
 	local     *executionruntime.Owner
@@ -25,17 +26,15 @@ type Reader struct {
 	authority funding.Authority
 	holder    *stock.Owner
 	check     func() error
-	boundary  func() error
 	route     *funding.Parents
+	replay    connection.ReplayBudget
 }
 
 func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (_ endpointstream.Stream, result error) {
 	if ctx == nil || owner == nil || owner.local == nil || owner.holder == nil || owner.check == nil || !owner.authority.Available() || request.Destination != endpointstream.TargetLink {
 		return nil, endpointstream.Refuse(endpointstream.Outcome{Class: endpointstream.ServiceUnavailable})
 	}
-	// Operation admission boundary: full-content installed observation. Inner
-	// effect brackets below use the identity-only check.
-	if err := errors.Join(ctx.Err(), owner.boundary()); err != nil {
+	if err := errors.Join(ctx.Err(), owner.check()); err != nil {
 		return nil, err
 	}
 	view, err := owner.authority.Current()
@@ -57,9 +56,6 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 	authority := owner.authority
 	originalCurrent := authority.Current
 	current := func() (network.RuntimeView, error) {
-		// The installed authority reobserves the original Startup before and
-		// after CurrentRuntime. Retain this operation's rights around that
-		// observation without repeating the same full native file/manager I/O.
 		if err := errors.Join(ctx.Err(), read.check()); err != nil {
 			return network.RuntimeView{}, err
 		}
@@ -67,7 +63,7 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 		return view, errors.Join(err, ctx.Err(), read.check())
 	}
 	authority = funding.Observe(current, authority.Witness, authority.Presentation)
-	pending, err := read.prepare(plan, authority, owner.holder, request.Value, owner.route)
+	pending, err := read.prepare(plan, authority, owner.holder, request.Value, owner.route, &owner.replay)
 	if err != nil {
 		return nil, err
 	}
@@ -86,19 +82,11 @@ type Config struct {
 	Authority funding.Authority
 	Holder    *stock.Owner
 	Check     func() error
-	// Boundary is the full-content installed observation at each read operation's
-	// admission entry; Check is the identity-only inner bracket. When Boundary is
-	// nil it falls back to Check (the caller then supplies one granularity).
-	Boundary func() error
-	Parents  *funding.Parents
+	Parents   *funding.Parents
 }
 
 // New binds the participant. Every Open independently rechecks its original
 // admission and launches one qualified Reader; construction is not acceptance.
 func New(c Config) *Reader {
-	boundary := c.Boundary
-	if boundary == nil {
-		boundary = c.Check
-	}
-	return &Reader{local: c.Local, principal: c.Principal, plan: c.Plan, authority: c.Authority, holder: c.Holder, check: c.Check, boundary: boundary, route: c.Parents}
+	return &Reader{local: c.Local, principal: c.Principal, plan: c.Plan, authority: c.Authority, holder: c.Holder, check: c.Check, route: c.Parents}
 }

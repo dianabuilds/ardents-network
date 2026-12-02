@@ -254,7 +254,7 @@ func prepareNodeProfile(ctx context.Context, role nodeProvisioningRole, args []s
 		return p, nil, artifacts.ErrInput
 	}
 	check := func() error {
-		return errors.Join(p.current(role, time.Now().UTC()), inputs.CheckProtected(), ctx.Err())
+		return errors.Join(p.current(role, time.Now().UTC()), inputs.CheckRootOwned(), ctx.Err())
 	}
 	if err := artifacts.Publish(ctx, output, []artifacts.Content{{Name: "profile-plan.json", Data: append(raw, '\n')}, {Name: "profile.unsigned", Data: prepared.body}}, check, observe); err != nil {
 		return p, nil, err

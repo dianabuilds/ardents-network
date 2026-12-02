@@ -24,7 +24,7 @@ func TestAdministrationClosePreservesReplacementFile(t *testing.T) {
 		}
 	})
 	path := filepath.Join(parent, "service.sock")
-	server, err := Listen(path, testInterface{})
+	server, err := Listen(path, testInterface{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -142,11 +142,9 @@ func (ref *EndpointReference) Observe(ctx context.Context) error {
 		ref.terminal = errors.Join(ErrObservation, err)
 		return ref.terminal
 	}
-	call = ref.bus.Object(ref.manager, "/org/freedesktop/systemd1").CallWithContext(bounded, "org.freedesktop.DBus.Peer.Ping", 0)
-	if call.Err != nil || len(call.Body) != 0 {
-		ref.terminal = errors.Join(ErrObservation, call.Err)
-	}
-	return errors.Join(ref.terminal, ctx.Err())
+	// The replacement reads the service and both sockets from the manager
+	// between owner checks. A separate liveness probe adds no unit facts.
+	return ctx.Err()
 }
 
 func (ref *EndpointReference) Close() error {

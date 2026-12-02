@@ -17,7 +17,6 @@ func TestManagerReferenceAcceptsOnlyItsFixedUnitObject(t *testing.T) {
 		{"JOIN", joinUnitReply, unit + "join_2eservice"},
 		{"Descriptor", descriptorUnitReply, unit + "descriptor_2eservice"},
 		{"Introduction", introductionUnitReply, unit + "introduction_2eservice"},
-		{"absence", nodeSlotsReply, ""},
 	}
 	foreign := []string{
 		"", "/", unit + "issuer_2eservice", unit + "endpoint_2eservice",
@@ -25,9 +24,7 @@ func TestManagerReferenceAcceptsOnlyItsFixedUnitObject(t *testing.T) {
 		"/org/freedesktop/systemd1/job/4294967295", "/org/freedesktop/systemd1/job/4294967296",
 	}
 	for _, entry := range fixed {
-		if entry.object != "" {
-			foreign = append(foreign, entry.object)
-		}
+		foreign = append(foreign, entry.object)
 	}
 	const manager = ":1.4"
 	for _, entry := range fixed {

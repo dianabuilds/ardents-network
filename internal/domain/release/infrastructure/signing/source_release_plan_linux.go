@@ -62,7 +62,7 @@ func decodeSourceReleasePurpose(raw []byte, now time.Time, purpose sourceRelease
 
 func validateSourceReleaseResources(plan sourceReleasePlan, program, descriptor, template []byte) error {
 	d, err := infrastructure.ValidateResources(descriptor, program, template)
-	if err != nil || (plan.Schema == "ardents-source-initial-release-plan-v1" && d.ReleaseVersion != 1) || !bytes.Equal(template, []byte(systemd.PlatformUnitTemplate)) {
+	if err != nil || (plan.Schema == "ardents-source-initial-release-plan-v1" && d.ReleaseVersion != 1) || !bytes.Equal(template, []byte(systemd.InfrastructureTemplate())) {
 		return errors.Join(artifactio.ErrInput, err)
 	}
 	info, err := buildinfo.Read(bytes.NewReader(program))

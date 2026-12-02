@@ -20,8 +20,7 @@ number of domains that import it. A domain owns the rules and lifecycle of a
 specific Ardents concept; a shared mechanism serves many domains and owns no
 product authority. `internal/connection` is a domain (the Service Connection
 bounded context retains the identity of one authenticated logical stream, with
-explicit exclusions). Process guarding is a platform adapter that owns workload
-profiles and refuses admission when resource limits or observation checks fail.
+explicit exclusions).
 
 ## Decision
 
@@ -31,11 +30,14 @@ Adopt a target tree that separates domains from technical groups by name:
   `publication`, `endpoint`, `admission`, `node`, `custody`, `enrollment`,
   `release`, `hosting`, `reachability`, `execution`, `connection`. Opening
   `internal/domain/` shows every Ardents domain in one place.
-- Technical groups keep purpose names at `internal/` top level: `platform/`
-  (OS adapters, including `processguard`), `diagnostics/`, `architecture/`
-  (engineering checks), `application/` (application-layer contracts), and the
-  self-documenting standalone mechanisms `durablefile`, `pathcheck`,
-  `canonicaldigest`.
+- `internal/host/<capability>` holds native operations including verified
+  artifacts, durable files, pinned processes and cgroups, worker confinement
+  and installed systemd adapters. The operator owns general resource limits.
+  `internal/command/launch` composes explicit installed-service commands.
+  Diagnostics, architecture checks and application contracts keep their
+  respective technical groups. Pure path and digest grammar remain standalone.
+  The [repository layout](../development/repository-layout.md#host-operations-and-package-boundaries)
+  defines dependency and lifecycle rules.
 
 The path distinguishes `domain/connection` (Service Connection protocol) from
 `application/connection` (the local application Interface). A generic

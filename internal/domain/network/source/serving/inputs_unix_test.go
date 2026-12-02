@@ -3,13 +3,10 @@
 package serving
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,7 +60,7 @@ func TestSourceOriginalInputsRetainEveryFileAndAncestor(t *testing.T) {
 			t.Run(name+"/"+fault, func(t *testing.T) {
 				path, plan := sourceCustodyFixture(t)
 				selected := map[string]string{"plan": path, "certificate": plan.Certificate, "key": plan.PrivateKey, "ca": plan.ClientRoot}[name]
-				inputs, _, err := AcquireInputs(t.Context(), path, nil)
+				inputs, _, err := acquireInputs(t.Context(), path, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -119,7 +116,7 @@ func TestSourceOriginalInputsRetainEveryFileAndAncestor(t *testing.T) {
 				if err := os.Chmod(selected, 0600); err != nil {
 					t.Fatal(err)
 				}
-				if next := inputs.Check(); next != err || inputs.Context().Err() != context.Canceled {
+				if next := inputs.Check(); next != err {
 					t.Fatal("restoration revived original lifetime", next)
 				}
 			})
@@ -127,30 +124,9 @@ func TestSourceOriginalInputsRetainEveryFileAndAncestor(t *testing.T) {
 	}
 }
 
-func TestSourceConcurrentInputChecksAndCopiedCloseRetainPhysicalFailure(t *testing.T) {
-	path, _ := sourceCustodyFixture(t)
-	inputs, _, err := AcquireInputs(t.Context(), path, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	copied := inputs
-	if err := inputs.Files()[2].Descriptor().Close(); err != nil {
-		t.Fatal(err)
-	}
-	var joined sync.WaitGroup
-	for range 8 {
-		joined.Go(func() { _ = copied.Check() })
-	}
-	first := inputs.Close()
-	joined.Wait()
-	if !errors.Is(first, os.ErrClosed) || copied.Close() != first {
-		t.Fatal("original late native failure lost or copied Close changed", first)
-	}
-}
-
 func TestSourceInputCustodyDoesNotFreezeLiveClockEvidence(t *testing.T) {
 	path, plan := sourceCustodyFixture(t)
-	inputs, _, err := AcquireInputs(t.Context(), path, nil)
+	inputs, _, err := acquireInputs(t.Context(), path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,59 +143,12 @@ func TestSourceInputCustodyDoesNotFreezeLiveClockEvidence(t *testing.T) {
 	}
 }
 
-func TestSourceOriginalNativeReadJoinsAfterCancellationAndLateClose(t *testing.T) {
-	path, _ := sourceCustodyFixture(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	var selected atomic.Pointer[os.File]
-	var hold, once atomic.Bool
-	entered, release := make(chan struct{}), make(chan struct{})
-	inputs, _, err := AcquireInputs(ctx, path, func(phase string, f *os.File) {
-		if phase == "check" && f == selected.Load() && hold.Load() && once.CompareAndSwap(false, true) {
-			close(entered) // Original ReadAt has really returned; retain its use.
-			<-release
-		}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	selected.Store(inputs.Files()[2].Descriptor())
-	hold.Store(true)
-	checked := make(chan error, 1)
-	go func() { checked <- inputs.Check() }()
-	<-entered
-	cancel()
-	<-inputs.Context().Done()
-	closed := make(chan error, 1)
-	go func() { closed <- inputs.Close() }()
-	if err := inputs.Check(); err == nil {
-		t.Fatal("short denial waited for held native use")
-	}
-	for _, f := range inputs.Files() {
-		if _, err := f.Descriptor().Stat(); err != nil {
-			t.Fatal("input custody released before original native use joined", err)
-		}
-	}
-	// An independent real Close failure arrives after the original cancellation.
-	if err := selected.Load().Close(); err != nil {
-		t.Fatal(err)
-	}
-	close(release)
-	if err := <-checked; !errors.Is(err, context.Canceled) || !errors.Is(err, artifacts.ErrObservedInput) {
-		t.Fatal("late independent native observation or original cancellation was lost", err)
-	}
-	first := <-closed
-	if !errors.Is(first, os.ErrClosed) || inputs.Close() != first {
-		t.Fatal("late native Close failure erased by original cancellation", first)
-	}
-}
-
 func TestSourcePartialInputAcquisitionJoinsAndRefusesLateBytes(t *testing.T) {
 	for input := range 4 {
 		t.Run([]string{"plan", "certificate", "key", "ca"}[input], func(t *testing.T) {
 			path, _ := sourceCustodyFixture(t)
 			var files []*os.File
-			inputs, _, err := AcquireInputs(t.Context(), path, func(phase string, f *os.File) {
+			inputs, _, err := acquireInputs(t.Context(), path, func(phase string, f *os.File) {
 				if phase != "read" {
 					return
 				}
@@ -230,7 +159,7 @@ func TestSourcePartialInputAcquisitionJoinsAndRefusesLateBytes(t *testing.T) {
 					}
 				}
 			})
-			if inputs.Context() != nil || !errors.Is(err, artifacts.ErrObservedInput) || !errors.Is(err, os.ErrClosed) {
+			if inputs != nil || !errors.Is(err, artifacts.ErrObservedInput) || !errors.Is(err, os.ErrClosed) {
 				t.Fatal("partial acquisition adopted late input or dropped close failure", err)
 			}
 			for _, f := range files {

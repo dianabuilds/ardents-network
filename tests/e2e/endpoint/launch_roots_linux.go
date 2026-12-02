@@ -13,8 +13,8 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
 )
 
-// PrepareLaunchRoots initializes the Endpoint history and Hosting root as the installed account.
-func PrepareLaunchRoots(t testing.TB, base, program, request, provider, historyOperation string, uid, gid uint32, epoch, profile []byte, inputs, materials [][]byte) {
+// PrepareLaunchRoots initializes the Endpoint history as the installed account.
+func PrepareLaunchRoots(t testing.TB, base, program, request, historyOperation string, uid, gid uint32, epoch, profile []byte, inputs, materials [][]byte) {
 	t.Helper()
 	credential := &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}}
 
@@ -41,7 +41,13 @@ func PrepareLaunchRoots(t testing.TB, base, program, request, provider, historyO
 	WriteLaunchFile(t, profilePath, profile, 0644)
 	prepareEndpointHistory(t, program, credential, historyOperation, historyPlan, bundlePath, profilePath)
 
-	// Hosting provider budget is an explicit input, initialized under the account.
+}
+
+// PrepareLaunchQuota initializes the separate meter for the idle measurement
+// or for a pinned predecessor whose original startup requires it.
+func PrepareLaunchQuota(t testing.TB, base, program, provider string, uid, gid uint32) {
+	t.Helper()
+	credential := &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}}
 	period := time.Now().UTC().Truncate(time.Second)
 	budgetInput, err := json.Marshal(map[string]any{
 		"root": filepath.Join(base, "entry", "hosting"),
@@ -53,7 +59,7 @@ func PrepareLaunchRoots(t testing.TB, base, program, request, provider, historyO
 	if err != nil {
 		t.Fatal(err)
 	}
-	budgetPath := filepath.Join(bootstrap, "hosting.json")
+	budgetPath := filepath.Join(base, "bootstrap", "hosting.json")
 	WriteLaunchFile(t, budgetPath, budgetInput, 0644)
 	RunStartupCommand(t, program, credential, "completed", "hosting", "initialize", "--config", budgetPath)
 }

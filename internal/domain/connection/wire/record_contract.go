@@ -5,6 +5,9 @@ const (
 	Profile = "ardents-service-connection-profile-v3"
 	// MaximumDataBytes bounds one record allocation, not the logical stream.
 	MaximumDataBytes = 16 << 10
+	// MaximumContinuousDataBytes bounds one ordinary byte-stream Data record.
+	// Its payload and header fit the existing uint16 envelope length.
+	MaximumContinuousDataBytes = 48 << 10
 	// InitialRequestBytes is exactly Challenge followed by initial Continuity.
 	// It bounds read-ahead of that flight, never subsequent Application records.
 	InitialRequestBytes = 2*(len(connectionPrefix)+2+commonHeaderSize) + 136 + 161
@@ -70,12 +73,10 @@ type Record struct {
 	Data            *Data
 	Acknowledgement *Acknowledgement
 	Terminal        *Terminal
-	Continuation    *Continuation
 }
 
 // StreamRecord excludes every initial and recovery authentication record.
 type StreamRecord struct {
-	Continuation    *Continuation
 	Data            *Data
 	Acknowledgement *Acknowledgement
 	Terminal        *Terminal

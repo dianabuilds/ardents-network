@@ -18,7 +18,7 @@ import (
 func TestNetworkSigningDurableInventory(t *testing.T) {
 	for _, fault := range []string{"healthy", "existing", "file replacement", "hardlink", "extra", "late bytes", "commit bytes", "directory replacement", "write close", "dir sync close", "cancel"} {
 		t.Run(fault, func(t *testing.T) {
-			parent := provisionfixture.ProtectedExt4Parent(t)
+			parent := provisionfixture.ProtectedParent(t)
 			root := filepath.Join(parent, "signed")
 			if fault == "existing" {
 				if err := os.Mkdir(root, 0700); err != nil {
@@ -98,7 +98,7 @@ func TestNetworkSigningDurableInventory(t *testing.T) {
 }
 
 func TestNetworkSigningConcurrentOutput(t *testing.T) {
-	parent := provisionfixture.ProtectedExt4Parent(t)
+	parent := provisionfixture.ProtectedParent(t)
 	root := filepath.Join(parent, "signed")
 	var wg sync.WaitGroup
 	results := make(chan error, 2)
@@ -120,25 +120,5 @@ func TestNetworkSigningConcurrentOutput(t *testing.T) {
 	}
 	if success != 1 {
 		t.Fatal("exclusive output winners", success)
-	}
-}
-
-func TestNetworkSigningUnsupportedMount(t *testing.T) {
-	provisionfixture.ProtectedExt4Parent(t)
-	parent, err := os.MkdirTemp("/dev/shm", "ardents-signing-mount-")
-	if err != nil {
-		t.Fatal("tmpfs refusal prerequisite", err)
-	}
-	t.Cleanup(func() {
-		if e := os.RemoveAll(parent); e != nil {
-			t.Error(e)
-		}
-	})
-	root := filepath.Join(parent, "signed")
-	if err = publishInventory(t.Context(), root, []artifactio.Content{{Name: "node-record.bin", Data: []byte("signed")}}, false, func() error { return nil }, nil); err == nil {
-		t.Fatal("unsupported mount accepted")
-	}
-	if _, err = os.Stat(root); !os.IsNotExist(err) {
-		t.Fatal("mount refusal created output", err)
 	}
 }

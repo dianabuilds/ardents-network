@@ -15,7 +15,10 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
+	"github.com/dianabuilds/ardents-network/internal/domain/publication/instance"
 )
+
+var errPublicationAcknowledgement = errors.New("Publisher did not complete registration and Descriptor acknowledgement")
 
 // Publisher serializes local Administration handoffs. Publication
 // still owns readiness/refresh/withdrawal and Instance authority; Execution
@@ -31,7 +34,6 @@ type Publisher struct {
 	authority     funding.Authority
 	holder        *stock.Owner
 	check         func() error
-	boundary      func() error
 	failed        context.CancelFunc
 	mu            sync.Mutex
 	closed        bool
@@ -64,20 +66,17 @@ func (owner *Publisher) Publish(context.Context) error {
 	return errors.New("document publication requires an authorized snapshot")
 }
 
-func (owner *Publisher) PublishSnapshot(caller context.Context, snapshot []byte) error {
-	return owner.publish(caller, snapshot, nil, nil)
-}
-
 // PublishByteStream exposes one authenticated exchange with a locally supplied
 // Application port. The retained Publication still owns readiness and withdrawal.
 func (owner *Publisher) PublishByteStream(caller context.Context, port document.ByteStreamPort) error {
 	if port == nil {
 		return errors.New("local byte-stream Application is unavailable")
 	}
-	return owner.publish(caller, nil, port, nil)
+	return owner.publish(caller, port, nil, nil)
 }
 
-func (owner *Publisher) publish(caller context.Context, snapshot []byte, port document.ByteStreamPort, source *snapshotSource) (result error) {
+func (owner *Publisher) publish(caller context.Context, port document.ByteStreamPort, source *snapshotSource, prepared *instance.Root) (result error) {
+	defer func() { result = errors.Join(result, prepared.Close()) }()
 	if source != nil {
 		defer func() {
 			if result != nil {
@@ -88,7 +87,7 @@ func (owner *Publisher) publish(caller context.Context, snapshot []byte, port do
 	if owner == nil || caller == nil || owner.ctx == nil || owner.local == nil || owner.holder == nil || owner.check == nil || !owner.authority.Available() || !owner.routes.Matches(owner.routePlan) {
 		return errors.New("installed Publisher is unavailable")
 	}
-	if err := errors.Join(caller.Err(), owner.ctx.Err(), owner.boundary()); err != nil {
+	if err := errors.Join(caller.Err(), owner.ctx.Err(), owner.check()); err != nil {
 		return err
 	}
 	ctx, setupCancel := context.WithCancel(owner.ctx)
@@ -146,8 +145,6 @@ func (owner *Publisher) publish(caller context.Context, snapshot []byte, port do
 	candidate.cancel = func() { setupCancel(); deadlineCancel() }
 	if source != nil {
 		candidate.worker, err = owner.local.LaunchSnapshotPublisher(ctx, owner.principal, source.openReader(), source.size)
-	} else if port == nil {
-		candidate.worker, err = owner.local.LaunchPublisher(ctx, owner.principal, snapshot)
 	} else {
 		candidate.worker, err = owner.local.LaunchByteStreamPublisher(ctx, owner.principal)
 	}
@@ -161,10 +158,6 @@ func (owner *Publisher) publish(caller context.Context, snapshot []byte, port do
 	authority := owner.authority
 	originalCurrent := authority.Current
 	current := func() (network.RuntimeView, error) {
-		// The installed authority already reobserves the original Startup on
-		// both sides of CurrentRuntime. Add only this operation's live rights;
-		// repeating the same full installed observation here doubles native I/O
-		// without adding another effect or authority boundary.
 		if err := errors.Join(ctx.Err(), candidate.operation.CheckPublisher()); err != nil {
 			return network.RuntimeView{}, err
 		}
@@ -172,12 +165,14 @@ func (owner *Publisher) publish(caller context.Context, snapshot []byte, port do
 		return view, errors.Join(err, ctx.Err(), candidate.operation.CheckPublisher())
 	}
 	authority = funding.Observe(current, authority.Witness, authority.Presentation)
-	candidate.handle, err = openPublication(candidate.operation.Context(), owner.plan, plan, authority, owner.holder, candidate.operation, port, owner.routes)
+	private := prepared
+	prepared = nil // The composed Publication now owns the original root.
+	candidate.handle, err = openPublication(candidate.operation.Context(), owner.plan, plan, authority, owner.holder, candidate.operation, port, private, owner.routes)
 	if err != nil {
 		return err
 	}
 	if _, err := candidate.handle.owner.Publish(caller); err != nil {
-		return err
+		return errors.Join(errPublicationAcknowledgement, err)
 	}
 	if err := errors.Join(caller.Err(), ctx.Err(), owner.check(), candidate.operation.CheckPublisher()); err != nil {
 		return err
@@ -232,7 +227,7 @@ func (owner *Publisher) PublishedLink(caller context.Context) (_ string, result 
 	if caller == nil || owner == nil || owner.ctx == nil || owner.local == nil || owner.check == nil {
 		return "", errors.New("installed Publication is unavailable")
 	}
-	if err := errors.Join(caller.Err(), owner.ctx.Err(), owner.boundary()); err != nil {
+	if err := errors.Join(caller.Err(), owner.ctx.Err(), owner.check()); err != nil {
 		return "", err
 	}
 	request, err := owner.local.AdmitAdministration(caller, owner.principal)
@@ -258,7 +253,7 @@ func (owner *Publisher) Withdraw(caller context.Context) (result error) {
 	if owner == nil || caller == nil || owner.ctx == nil || owner.local == nil || owner.check == nil {
 		return errors.New("installed Publication is unavailable")
 	}
-	if err := errors.Join(caller.Err(), owner.ctx.Err(), owner.boundary()); err != nil {
+	if err := errors.Join(caller.Err(), owner.ctx.Err(), owner.check()); err != nil {
 		return err
 	}
 	request, err := owner.local.AdmitAdministration(caller, owner.principal)
@@ -365,21 +360,13 @@ type Config struct {
 	Authority funding.Authority
 	Holder    *stock.Owner
 	Check     func() error
-	// Boundary is the full-content installed observation at each publication
-	// operation's admission entry (PublishSnapshot/PublishedLink/Withdraw); Check
-	// is the identity-only inner bracket. Nil Boundary falls back to Check.
-	Boundary func() error
-	Failed   context.CancelFunc
+	Failed    context.CancelFunc
 }
 
 // New retains one participant lifetime. Snapshot authority is checked afresh
-// through Execution and Publication for every actual PublishSnapshot.
+// through Execution and Publication for each file publication.
 func New(c Config) *Publisher {
 	ctx, cancel := context.WithCancel(c.Context)
-	boundary := c.Boundary
-	if boundary == nil {
-		boundary = c.Check
-	}
 	return &Publisher{ctx: ctx, cancel: cancel, local: c.Local, principal: c.Principal, plan: c.Plan,
-		routePlan: c.Route, routes: c.Parents, authority: c.Authority, holder: c.Holder, check: c.Check, boundary: boundary, failed: c.Failed}
+		routePlan: c.Route, routes: c.Parents, authority: c.Authority, holder: c.Holder, check: c.Check, failed: c.Failed}
 }

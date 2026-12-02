@@ -12,23 +12,6 @@ import (
 	"time"
 )
 
-func TestDocumentWorkerCgroupObservationNeverInfersEmptyFromMissingData(t *testing.T) {
-	for _, body := range []string{"", "populated 0\n", "frozen 0\n", "populated 0\npopulated 0\n", "populated 0\nfrozen 0\nextra 0\n",
-		"populated 2\nfrozen 0\n", "populated 0\nfrozen null\n", strings.Repeat(" ", 1025) + "populated 0 frozen 0"} {
-		if _, err := decodeCgroupEvents([]byte(body)); err == nil {
-			t.Fatalf("unknown cgroup observation accepted: %q", body[:min(len(body), 80)])
-		}
-	}
-	for _, body := range []string{"populated 0\nfrozen 0\n", "frozen 1\npopulated 0\n"} {
-		if populated, err := decodeCgroupEvents([]byte(body)); err != nil || populated {
-			t.Fatalf("known empty cgroup: populated=%v err=%v", populated, err)
-		}
-	}
-	if populated, err := decodeCgroupEvents([]byte("populated 1\nfrozen 0\n")); err != nil || !populated {
-		t.Fatal("live descendants were classified as empty")
-	}
-}
-
 func TestDocumentWorkerCgroupPathRejectsTraversalAndForeignUnits(t *testing.T) {
 	name := "ardents-text-reader@0-12-997.service"
 	for _, group := range []string{"", "/" + name, "/system.slice/../" + name, "/system.slice//" + name,

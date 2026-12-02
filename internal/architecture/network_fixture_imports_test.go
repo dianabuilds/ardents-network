@@ -152,7 +152,7 @@ func networkFixtureImport(source, dependency, local string, localImport bool) im
 	}
 	if localImport && local == "tests/e2e/node/processfixture" {
 		switch source {
-		case "tests/e2e/admissioncli/admission_authority_test.go", "tests/e2e/node/forwarding_exchange_native_linux_test.go", "tests/e2e/admissioncli/admission_console_input_test.go",
+		case "tests/e2e/node/direct_network_linux_test.go", "tests/e2e/admissioncli/admission_authority_test.go", "tests/e2e/node/forwarding_exchange_native_linux_test.go", "tests/e2e/admissioncli/admission_console_input_test.go",
 			"tests/e2e/node/descriptor_exchange_native_linux_test.go", "tests/e2e/node/issuer_exchange_native_linux_test.go", "tests/e2e/node/network_commands_unix_test.go",
 			"tests/e2e/node/admission_cycle_test.go", "tests/e2e/admissioncli/admission_receiver_test.go", "tests/e2e/admissioncli/admission_interrupt_unix_test.go":
 			return importAllowed

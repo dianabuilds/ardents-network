@@ -46,24 +46,24 @@ import (
 // and its joined cleanup. Every immutable/trust path is root-controlled; the
 // dedicated account and loaded system unit are removed before the test returns.
 type endpointPlatformNativeStand struct {
-	binary           string
-	binaryBytes      []byte
-	base             string
-	distribution     string
-	installationRoot string
-	releaseFloorRoot string
-	generationDir    string
-	program          string
-	manifest         string
-	requestPath      string
-	certPath         string
-	keyPath          string
-	launch           launch.Declaration
-	decl             requestinput.Declaration
-	pin              string
-	unit             []byte
-	authority        *releasefixture.ReleaseAuthority
-	accountUID       int
+	binary                 string
+	binaryBytes            []byte
+	base                   string
+	distribution           string
+	installationRoot       string
+	releaseFloorRoot       string
+	generationDir          string
+	program                string
+	manifest               string
+	requestPath            string
+	certPath               string
+	keyPath                string
+	launch                 launch.Declaration
+	decl                   requestinput.Declaration
+	pin                    string
+	unit                   []byte
+	authority              *releasefixture.ReleaseAuthority
+	accountUID, accountGID int
 }
 
 func TestNativeEndpointPlatformPrestartTrustTransfer(t *testing.T) {
@@ -162,7 +162,7 @@ func TestNativeEndpointPlatformStagesGeneration(t *testing.T) {
 	decl.InstallationRoot = filepath.Join(stand.base, "platform-staged")
 	roots := requestinput.MutableRoots(decl.Headless)
 	for _, root := range roots {
-		if err := os.Chown(root, stand.accountUID, stand.accountUID); err != nil {
+		if err := os.Chown(root, stand.accountUID, stand.accountGID); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chmod(root, 0700); err != nil {
@@ -496,7 +496,7 @@ func provisionEndpointPlatformNativeStand(t *testing.T) *endpointPlatformNativeS
 	if err := os.WriteFile("/etc/systemd/system/ardents-endpoint.service", stand.unit, 0644); err != nil {
 		t.Fatal(err)
 	}
-	stand.accountUID = endpointfixture.CreateNativeAccount(t)
+	stand.accountUID, stand.accountGID = endpointfixture.CreateNativeAccount(t)
 	if err := exec.Command("systemctl", "daemon-reload").Run(); err != nil {
 		t.Fatal("daemon-reload:", err)
 	}
@@ -648,7 +648,14 @@ func mutateEndpointPlatformNativeStand(t *testing.T, stand *endpointPlatformNati
 			t.Fatal(err)
 		}
 		return func() {
-			_ = exec.Command("useradd", "-u", fmt.Sprintf("%d", stand.accountUID), "-g", fmt.Sprintf("%d", stand.accountUID), "-d", "/nonexistent", "-s", "/usr/sbin/nologin", "-M", "ardents-endpoint").Run()
+			if exec.Command("getent", "group", "ardents-endpoint").Run() != nil {
+				if out, err := exec.Command("groupadd", "-g", fmt.Sprint(stand.accountGID), "ardents-endpoint").CombinedOutput(); err != nil {
+					t.Fatalf("restore Endpoint group: %v: %s", err, out)
+				}
+			}
+			if out, err := exec.Command("useradd", "-u", fmt.Sprint(stand.accountUID), "-g", fmt.Sprint(stand.accountGID), "-d", "/nonexistent", "-s", "/usr/sbin/nologin", "-M", "ardents-endpoint").CombinedOutput(); err != nil {
+				t.Fatalf("restore Endpoint account: %v: %s", err, out)
+			}
 		}
 	case "authority-loss":
 		if err := os.Rename(stand.releaseFloorRoot, stand.releaseFloorRoot+".held"); err != nil {

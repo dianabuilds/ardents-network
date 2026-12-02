@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	cgroupevents "github.com/dianabuilds/ardents-network/internal/host/cgroup/events"
 )
 
 // Cleanup owns only one observed invocation and its pinned cgroup.
@@ -76,7 +78,7 @@ func (owner *Cleanup) join() error {
 	// selected two-second stop is inside this independent finite join bound.
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	return owner.joinObserved(ctx, readCgroup, func(ctx context.Context, _, _ string) (properties, properties, error) {
+	return owner.joinObserved(ctx, cgroupevents.Read, func(ctx context.Context, _, _ string) (properties, properties, error) {
 		return readCleanupProperties(ctx, owner.instance, managerCall)
 	}, func(ctx context.Context, name, role string) error {
 		return stopInstance(ctx, owner.instance.inv, name, role)

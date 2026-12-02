@@ -10,7 +10,7 @@ import (
 )
 
 // DualInstallationRequest projects the independent request into the dual-role scenario.
-func DualInstallationRequest(t testing.TB, raw, base string, segmented bool) string {
+func DualInstallationRequest(t testing.TB, raw, base string, largeTransfer bool) string {
 	t.Helper()
 	quoted := func(value string) string {
 		encoded, err := json.Marshal(value)
@@ -19,12 +19,9 @@ func DualInstallationRequest(t testing.TB, raw, base string, segmented bool) str
 		}
 		return string(encoded)
 	}
-	// The small journey uses its original grant. The segmented profile must
-	// pay for repeated Descriptor lookup, Introduction and issuer exchanges
-	// in addition to the fresh forwarding admissions. A 33 MiB direction
-	// needs at least nine Connections even at the full 4 MiB segment budget.
+	// The large-transfer profile funds forwarding refills and interruption cases.
 	readerMaxima, publisherMaxima := "[32,32,0]", "[32,32,8]"
-	if segmented {
+	if largeTransfer {
 		readerMaxima, publisherMaxima = "[128,96,0]", "[96,96,8]"
 	}
 	for _, change := range [][2]string{

@@ -263,7 +263,6 @@ persisted identities retain their existing State compatibility boundary.
 | internal/domain/network/state/durable | Hold the exclusive State-root lease and preserve opaque generations, the distribution journal, and closed-profile bytes with bounded, synced physical transactions. | Epoch authority verification, Source selection, conflict decisions, or runtime View publication. |
 | internal/domain/network/source | Obtain one finite selected Direct-Origin source input with its credential, TLS transport, network-scoped request digest and response-bundle framing, material selector, ordering, and exposure identity. | Verifying Epoch authority, accepting State, or selecting a peer protocol. |
 | internal/domain/network/duty | Persist the Endpoint-local Role Domain generation, watermark, expiry, and current conflict Duties. Its root schema is version 2. The `SpendTransitGrant` operation was retired with the Route v2 execution closure (ADR-0093), and ADR-0107 then retired the persisted spend ledger itself (F-53): a strictly validated version-1 generation converts in place at load, dropping its spend records while preserving conflict duties, generation continuity, and the watermark; every committed generation is version 2. No current receiving-Node admission path exists. | Network State publication, assignment creation, Route ownership, issuer custody, or Node process lifecycle. |
-| `internal/platform/processguard` | Retain the original Linux process and cgroup observations, check the selected development resource profile and retain the first failure in a process-local Guard. Node and Direct-Origin Source hold their own Guards through runtime supervision. | Runtime authority belongs to the consuming owners. Provider-period accounting belongs to `internal/domain/hosting`. |
 | internal/entry | Own the protected Endpoint's durable closed Entry sets: select exactly two State-current members per adjacent Role Domain before use, revalidate a selected member, retain the generation floor, and refuse legacy-root substitution. The Invite subsystem — the `entry recipient/import` operator commands and their older Invite root — is retired by ADR-0106; existing Invite roots stay on disk byte-for-byte with no reader, converter, or deleter. | Complete Route selection, receiving Entry admission, carrier choice, User identity, or any read, conversion, or deletion of a legacy Invite root. |
 | internal/domain/route | Implement the closed v3 Node Carrier/wire used by `internal/domain/node` through `OpenClosedNodeCarrier`. The former aggregate Interactive User Route v2 runtime and its whole v2 execution closure (Attachment, EndpointTransitBinding, EntryBinding, credential-relay, Introduction slot/outcome, LegBinding, and Transit Grant verifier files) are absent under ADR-0093. What remains is only the retired v2 `Profile` identity used for Node typed refusals; the sealed Introduction v1 grammar and the publication v1 Introduction instruction codecs are retired by ADR-0094, which supersedes ADR-0035. Nothing provides a second supported Route. The [package map](../development/package-map.md) records the current consumer boundary. | Reintroducing the removed User-route composition as a maintained product path or treating its removal as successor-network readiness; candidate ranking, carrier policy/fallback, H3 compatibility, peer runtime, Node profile, or durable State/Duty/credential-journal writing. |
 | internal/domain/node | Run one bounded current closed Node duty from authenticated admission through listener readiness, pressure reaction, drain, withdrawal, and a bounded terminal cleanup outcome. All five old native duty engines are absent; their plan stanzas remain only at the command refusal boundary. | State-root authority, assignment creation, an old native duty listener, or a separate probe runtime. |
@@ -574,7 +573,8 @@ path reads a legacy Invite root.
 `internal/domain/route.Carrier` is the transport-neutral reliable ordered byte lane
 used by current Node duties. The maintained closed Node path selects exactly
 `ardents-carrier-tcp-tls-v2` or `ardents-carrier-quic-v2`, TLS 1.3,
-`ardents-route-v3` ALPN, and the State-pinned Ed25519 peer. It does not
+`ardents-route-v3-join-refill-1` ALPN, and the State-pinned Ed25519 peer.
+The ALPN revision is independent of the signed Network profile. The Carrier does not
 exchange the old reciprocal `LegBinding`, whose codec is retired (ADR-0093).
 QUIC uses one bidirectional
 stream, an initial packet size of 1200, no 0-RTT or datagrams, and bounded
@@ -791,223 +791,35 @@ measured by the live cgroup adapter, including its invalid-sample rule when a
 process disappears during measurement. A component fixture with a declared
 owner-use model cannot qualify real OS placement or resource use.
 
-### Forwarding development process profile
+### Node and Source processes
 
-The new-domain Forwarding runtime selects one mandatory local development
-profile, `ardents-forwarding-process-v1`. The Product Owner approved this
-bounded envelope on 2026-10-12. It is separate from the predecessor command's
-unselected resource-profile input and does not revive a historical profile.
-Selection is not evidence of an implemented accepting Node, supported host,
-installed invocation, throughput, capacity or privacy qualification.
+An operator may use a service manager to set quotas and supervise the process.
+Node and Source use the declared roles, retained history and authenticated
+protocol to admit work. Local CPU, memory and pressure samples no longer gate
+startup or network effects. The existing profile values remain part of the
+persisted declaration format.
 
-| Checked native setting | Required value |
-|---|---|
-| Platform and placement | Linux, cgroup v2, one original process in a separate leaf cgroup |
-| `cpu.max` | `100000 100000` |
-| `memory.high` | `805306368` bytes (768 MiB) |
-| `memory.max` | `1073741824` bytes (1 GiB) |
-| `pids.max` | `256` |
-| `RLIMIT_NOFILE` soft and hard | `1024` |
-| `GOMAXPROCS` | `1` |
-| `GOMEMLIMIT` | `536870912` bytes (512 MiB) |
+Node observes signed authority and its retained participation at the existing
+effect boundaries. The State observation deadline bounds fresh authority reads. The watchdog can detect participation loss during a blocked
+State read. Denial cancels work and physical join precedes release of role
+roots, reservations, participation and the loaded TLS key.
 
-The process-resource mechanism checks the original process/cgroup and actual
-kernel limits; supplied declarations alone cannot admit work. Its observations
-include actual process and cgroup memory, cumulative CPU, an elapsed CPU
-baseline, native pressure and memory events, descriptors, threads and Go-managed
-memory. Each observation declares its scope, observation interval, freshness
-and availability. An initial CPU counter without an elapsed baseline is not a
-measured CPU rate. Missing, stale, ambiguous or changed original placement
-refuses admission. Unsupported platforms refuse before runtime effects.
-
-Protection admission is synchronous at the original work owner's checks.
-Notifications and periodic sampling do not give an old accepting observation
-a polling grace period. Pressure or evidence loss denies dependent effects and
-interrupts original users; the Node lifetime still joins Route before returning
-reservations, closing purpose roots, removing its participation producer or
-releasing remaining State/resource/key owners. A bounded wait failure cannot
-publish joined completion or create a replacement invocation.
-
-First-cause diagnostics are a local read of the original retained phase/cause,
-elapsed/deadline and available resource facts. Reading them must not wait for a
-physical join or perform a foreign observation. In particular, the bounded
-`completion-unavailable` report may include an already known original cause
-while cleanup is still unknown. An already canceled original caller is retained
-when Stop denies effects; later cleanup errors stay separate. Missing first facts
-remain absent. Neither this projection nor the bounded report grants admission,
-releases resources, changes the terminal result or establishes physical completion.
-The original role report remains one JSON object with string-valued fields.
-Optional `first_failure` carries compact JSON as a string within that object;
-appending another JSON document or changing existing field types is not permitted.
-Retirement filtering preserves unchanged joined-error identities. Removing the
-exact private retirement notice cannot reconstruct a neighboring owner's retained
-operational failure and thereby relabel it as Route physical cleanup. Subsequent
-owner-specific filtering removes only that exact operational subtree; independent
-physical errors and wrappers remain retained through actual join.
-
-The Node and Source development profiles use the kernel's ten-second PSI trend (`avg10`,
-percentage units), not a claim that every durable operation is stall-free.
-CPU `some` or I/O `full` at **1.00% or above** retires the original owner;
-positive memory `some`, any high/emergency/PID event, and the table's existing
-memory/FD/thread bounds still retire immediately. There is no delayed accepting
-decision, second observation requirement, revival, or reset of a failed owner.
-Every effect still requires an actual original observation completed within one
-second; the existing 100 ms supervisor supplies additional checks. Kernel trend
-publication and scheduler delay are distinct from that synchronous effect gate:
-this is not an instantaneous stall-duration or availability guarantee.
-
-This development refinement separates short measured scheduling/durable stalls
-from established trend pressure. Its evidence was obtained before implementation
-on Ubuntu 24.04/systemd 255.4, WSL2 kernel 6.6.87.2 and native ext4 storage:
-32 serial 4 KiB create/write/file-fsync/rename/directory-fsync/readback/unlink
-transactions used 0.32–1.18 s, with 0.016–0.066 s maximum transaction time in the
-initial sample and 8.2 ms additional I/O full stall. Two bounded external 50%
-CPU workers with the same durable workload produced CPU avg10 0.54%, whereas
-the genuine original Issuer with those competitors reached 3.80% and refused
-ordinary issuance. Previously captured original durable work produced I/O
-avg10 0.18% and CPU avg10 0.54% (retained #523 evidence). These measurements do
-not demonstrate a classifier or Issuer defect under the earlier zero criterion.
-
-The selected 1% trend budget is a finite development allowance between those
-observed brief and disruptive cases, fixed before final candidate trials;
-it is not tuned per role or raised on failure. The kernel trend is an exponentially
-weighted average, so it cannot be interpreted as exactly 100 ms in every ten
-seconds. Required real sync, floors/readback, native identity/caller custody,
-hard limits, Network authority, protocol/Work Safety deadlines and physical
-join-before-release are independent requirements. Installed Source/Node, arbitrary host load, long-run capacity and platform support are unqualified.
-The [kernel PSI specification](https://docs.kernel.org/accounting/psi.html)
-(accessed 2026-10-20) owns trend and cumulative-stall semantics; the selected
-issue retains raw finite measurements, failed attempts and source identities.
-
-The Descriptor CPU negative control must establish the selected 1% overload,
-not merely positive PSI. Its fixed twelve external 50%-quota helper groups share
-one pinned allowed CPU; their aggregate declared caps are 384 MiB and 24 helper
-tasks. The six-second detection bound and eight-second helper lifetime do not
-extend the original Node or protocol deadlines. A finite original-three versus
-twelve-helper comparison measured CPU avg10 peaks 1.62%/1.26% and joined original
-retirement in both cases; the twelve-helper case completed in 6.37 s. A retained
-earlier three-helper control failed to obtain retirement before the role bound;
-that missing first PSI history is not retrospective proof of a Guard defect.
-Failure to establish actual overload remains failed/invalid evidence, never a
-passing refusal test. Ordinary workloads use no such affinity or competing load.
-
-Route continues to own its finite queues and physical users. Queue/timer
-diagnostics must distinguish measured, unavailable and unmeasured observations;
-unobserved counts are never emitted as zero or used as capacity evidence.
-Whole-process/cgroup limits include resources that cannot be attributed to one
-Route queue. Hosting continues to own provider-period bytes and reservations;
-this local process profile grants no token, assignment, Carrier choice or extra
-Hosting allowance. Independent native observations and both-Carrier causal
-tests must verify the actual new command; a component model, a container sharing
-its measured cgroup or a Windows gate does not establish that result.
-
-### Source development process profile
-
-The Direct-Origin Source distribution command selects `ardents-source-process-v1`
-under the exact finite settings and pressure/freshness rules in the Forwarding
-table above: original sole-process Linux cgroup-v2 leaf, cpu.max `100000 100000`,
-memory.high `805306368`, memory.max `1073741824`, pids.max `256`, soft/hard
-NOFILE `1024`, GOMAXPROCS `1`, GOMEMLIMIT `536870912`. Each actual observation
-must complete within one second. CPU some/I/O full avg10 >=1%, positive memory
-pressure, event/hard limits and missing or changed evidence retire without revival;
-the additional supervisor runs every 100 ms. Source requires its own native
-command/resource evidence. Another workload's receipt supplies no Source proof.
-
-`ardents-next source serve <plan>` constructs only existing new State and process
-owners over an independently prepared State root. It serves authenticated Epoch
-bundles; it is neither a receiving Node duty nor Route Source/Responder. Network
-State owns trusted time, serving guards, current decisions, Wait and joined Close;
-Source transport owns mTLS/framing and original sockets. Command supplies original
-caller/process admission outside State locks, supervises background failure and
-orders State Close before process pin release. No acquisition, signing, refresh,
-certificate issuer, hot reload or expired-Epoch response-policy change is added.
-This development envelope selects no installed, platform or capacity claim.
-
-Command composition retains one original plan, certificate, private key and
-client CA lifetime in `source_custody_linux.go`. Direct no-symlink ancestor/file
-descriptors, inode and UID/GID/mode, single-link regular files, metadata and exact
-bounded bytes are reobserved before and after native reads. The private file
-belongs to the invoking user and excludes group/other access: retaining a
-publicly accessible private key would not protect this consumer's credential.
-This is runtime input custody, not offline signing's root-only/ext4/0700 policy
-or an installed account/delivery rule. Public inputs retain their admitted access;
-unrelated ancestor contents may evolve without replacing its identity/access.
-
-Loss permanently denies the original lifetime and cancels dependent admission.
-A 100-ms observer also detects loss during held work; effect and handoff checks
-remain synchronous through State's existing PermitWork outside State locks.
-Recovery/exposure I/O and listener creation each have post-I/O checks. Original
-caller cancellation starts the same one-time State.Close even while a command
-Check is held in native I/O. Native observations, callbacks and joins never hold
-the input lifetime's short state mutex. Composition joins State.Close, its
-original Wait and command observations before input Close joins its observers,
-erases retained file bytes and releases descriptors. The command's loaded key
-and process pins remain until that Close actually joins. The same failed
-five-second notice covers held input Close as well as State/Wait/command uses.
-Partial acquisition remains creator-owned; copied
-handles share retained Close outcomes. Independent input/State/process/output
-failures survive; fixed reports contain no raw paths or secret bytes. The
-five-second unavailable notice is failed work and keeps custody until actual join.
-Replacement requires a separately admitted new invocation, with no live reload
-or revival after restoring a pathname. Only the clock path declaration is fixed:
-State continues to verify live clock-file mtime and owns trusted time and floors.
-
-### Issuer development process profile
-
-The selected Issuer composition requires `ardents-issuer-process-v1`. It uses
-the exact native settings and original measurement/freshness/pressure boundary
-in the Forwarding table above: a sole original Linux cgroup-v2 leaf,
-cpu.max `100000 100000`, memory.high `805306368`, memory.max `1073741824`,
-pids.max `256`, NOFILE soft/hard `1024`, GOMAXPROCS `1` and GOMEMLIMIT
-`536870912`. It is a distinct workload/profile identity; Forwarding's profile
-and protocol allowances remain unchanged. Selection grants no capacity,
-installed or platform qualification. Issuer's checked native workload must
-independently exercise its actual command and both Carriers.
-
-### Descriptor development process profile
-
-The selected Descriptor composition requires `ardents-descriptor-process-v1`,
-a distinct bounded development workload under the same exact native envelope
-and original placement/freshness/pressure rules in the Forwarding table above:
-sole original Linux cgroup-v2 leaf, cpu.max `100000 100000`, memory.high
-`805306368`, memory.max `1073741824`, pids.max `256`, NOFILE soft/hard `1024`,
-GOMAXPROCS `1` and GOMEMLIMIT `536870912`. Its native command and resource
-workloads require separate source-matched checks; another role's receipts cannot
-qualify Descriptor. Selection grants no installed, capacity, platform or privacy
-qualification.
-
-### Introduction development process profile
-
-The selected Introduction composition requires `ardents-introduction-process-v1`,
-with the same mandatory native envelope and original placement, measurement,
-pressure and one-second freshness rules above: sole original Linux cgroup-v2 leaf,
-cpu.max `100000 100000`, memory.high `805306368`, memory.max `1073741824`,
-pids.max `256`, NOFILE soft/hard `1024`, GOMAXPROCS `1`, GOMEMLIMIT `536870912`.
-Its independently pinned native command/resource workload is distinct from the
-other roles. Selection grants no installed, capacity, platform or privacy
-qualification. Registration remains 1 MiB/600s and submission Control64KiB/30s,
-with the unchanged ten-second capsule and original slot bounds.
-
-### JOIN development process profile
-
-The original Rendezvous DataJoin composition requires
-`ardents-join-process-v1`, a separate fixed native workload under the same
-Forwarding table envelope: sole original Linux cgroup-v2 leaf, cpu.max
-`100000 100000`, memory.high `805306368`, memory.max `1073741824`, pids.max
-`256`, NOFILE soft/hard `1024`, GOMAXPROCS `1`, GOMEMLIMIT `536870912`.
-Actual original process/cgroup/PSI evidence and its one-second freshness bound
-are mandatory. A profile string is no admission or qualification evidence.
+Source loads its plan, server certificate, private key and client CA at startup.
+It verifies file identity, access and bounded bytes before closing the
+descriptors. The running Source uses the loaded configuration until stopped.
+State continues to verify trusted time, authenticated history and TLS peer
+authority while serving. State joins the listener and handlers before Source
+clears its loaded key.
 
 ### Original JOIN composition
 
 `node.ListenJoin` and `ardents-next node join` compose one original
 Role2/subrole4 invocation. Command owns genuine State and closes it last.
-Node retains its caller, process guard, Network participation producer, exact
+Node retains its caller, Network participation producer, exact
 credential files and in-memory TLS key, Receiving and Hosting owners. Original
 credential checks refuse lost/replaced files or altered bytes; no key hot reload
-or successor adoption exists. Native/producer/credential checks fence foreign
-State I/O outside local lifetime locks; late returns also check original caller
-and synchronous denial. Peer refusal cannot grant a replacement invocation.
+or successor adoption exists. After State I/O, JOIN checks the retained credential, producer and original
+caller before handing authority back to the Receiver. Peer refusal cannot grant a replacement invocation.
 
 Each side reserves the complete shared class-2 allowance plus declared finite
 termination coverage, then Receiver reserves actual JOIN frame/child capacity
@@ -1019,18 +831,18 @@ under ADR-0121. No JOIN refill, refund, renewal or retry is added.
 
 Stop seals original admission and interrupts dependents before waiting.
 Receiver joins both sides, selected writers, listener and Carrier before
-Receiving/Hosting close; producer, native pins, TLS and command-owned State
+Receiving/Hosting close; producer, credential pins, TLS and command-owned State
 follow. First operational and independent physical failures remain retained
 through concurrent/copied/repeated Close. A bounded unavailable report keeps
 resources until actual completion; absent PID or path never proves join.
 
 | JOIN invariant | Owner and real consumer | Reproducing controls |
 |---|---|---|
-| Genuine original authority and final handoff | Node observes signed State, exact duty/process/producer/credential; canonical command exposes original listener | `TestNativeJoinOriginalAuthorityAndJoinBothCarriers`, signed successor/conflict/expiry, direct caller/Stop, held State return, process/key/participation loss and canceled partial startup |
-| Full reserve before spend and no refund | Hosting and Receiving; Receiver owns capacity and delayed physical return | `TestNativeJoinUndercoverageBeforeSpendBothCarriers`, `TestNativeJoinOperationBoundariesBothCarriers`, pre/post-spend Stop/caller/successor/process loss and concurrent copied Close |
+| Genuine original authority and final handoff | Node observes signed State, exact duty, producer and credential; canonical command exposes original listener | `TestNativeJoinOriginalAuthorityAndJoinBothCarriers`, signed successor/conflict/expiry, direct caller/Stop, held State return, key or participation loss and canceled partial startup |
+| Full reserve before spend and no refund | Hosting and Receiving; Receiver owns capacity and delayed physical return | `TestNativeJoinUndercoverageBeforeSpendBothCarriers`, `TestNativeJoinOperationBoundariesBothCarriers`, pre/post-spend Stop, caller cancellation and authority change and concurrent copied Close |
 | Actual pair bytes, terminal and reopen | Existing Pairing/Receiver through two canonical native JOIN commands | `TestNativeJoinDuplexAndReopenBothCarriers`, independent duplex byte/credit/EOF oracle, typed CLOSE, retained spends and same endpoint/root reopen |
 | Refusal and original physical loss | Route owns pair refusal/RESULT barrier/physical failures; Node retains original lifetime | `TestNativeJoinMismatchedPairRefusesBothCarriers`, `TestNativeJoinOriginalCommandLossAfterIOBothCarriers`; existing Pairing/Receiver causal queued/partial RESULT, third arrival and late writer controls |
-| Partial acquisitions and unavailable completion | Creator joins rejected work; command retains State through original join | `TestNativeJoinPartialStartupRefusalsBothCarriers`, `TestNativeJoinUnavailableCompletionRetainsOriginalProducerBothCarriers`; fixed process resource controls under separate JOIN profile |
+| Partial acquisitions and unavailable completion | Creator joins rejected work; command retains State through original join | `TestNativeJoinPartialStartupRefusalsBothCarriers`, `TestNativeJoinUnavailableCompletionRetainsOriginalProducerBothCarriers` |
 
 These are required source-matched development controls, not receipts or installed,
 capacity, privacy, independent-security or whole-Route qualification.
@@ -1039,7 +851,7 @@ capacity, privacy, independent-security or whole-Route qualification.
 
 `internal/successor/node` and `ardents-next node forwarding` compose one exact
 new-domain Forwarding duty. The original State owner remains command-owned;
-the invocation retains native process admission, its private producer,
+the invocation retains its private producer,
 purpose-specific TLS material, receiving Admission, Hosting and Route users.
 Copied handles share that original lifetime and late terminal failure; a zero
 handle supplies no admission or completion evidence.
@@ -1048,13 +860,12 @@ Forward class allowance before spend. Refill keeps the original reservation,
 deadline and termination dependency. A smaller operator envelope refuses;
 neither a small test workload nor successful HELLO can certify full coverage.
 
-Checks cross owners outside the Node state mutex, reobserve process/producer/
-State and compare the original profile and duty after I/O. Stop denies locally
+Checks cross owners outside the Node state mutex and compare the signed
+State observation with the original profile and duty. Stop denies locally
 and cancels the original users; Receiver.Close interrupts before its actual
 join. Only after that join may purpose roots, Hosting, the original producer,
-native pins, TLS material and then State close. The one-second observation cap
-is rechecked after State I/O; expiry of that process observation retains the
-process owner category. No cached positive or notification grants work.
+TLS material and then State close. The one-second State observation cap
+rejects a delayed authority read. No cached positive or notification grants work.
 An expired Epoch/Record denies original work but cannot release the live Node's
 local identity/family conflict while its physical users are still joining.
 Network retains the `node-duty/live` restriction until original producer Close;
@@ -1067,7 +878,7 @@ a physical cleanup failure. All foreign causes and physical wrappers remain
 failures, including a wrapper around cancellation or the local notice. First
 failure and actual cleanup failures remain in the retained result; a bounded
 command wait can report completion-unavailable but cannot publish joined success.
-An exact bare context error returned by the original process/producer mechanism
+An exact bare context error returned by the original producer
 while its own caller is already canceled is retained as the first failure and
 translated to that private notice for the Route watcher. Joined or wrapped
 mechanism errors are never translated. This preserves the distinction between
@@ -1106,7 +917,7 @@ measured cgroup. A scheduling barrier delays only the return of a completed
 actual State observation. Stop does not wait under a Node mutex for that foreign
 return; the original completion, producer and purpose root remain retained until
 the watcher joins. Signed successor, signed profile conflict, member expiry and
-stale process evidence refuse the original duty and survive applicable reopen.
+an expired State observation refuse the original duty and survive applicable reopen.
 Late startup cancellation occurs after observing the actual bound listener and
 before successful handoff; it returns the original caller cause and joins its
 partial listener, producer and roots. Copied handles retain the same result.
@@ -1124,9 +935,8 @@ issue owns full bounded acceptance and source-matched verification receipts.
 
 | Original Forwarding invariant | Owner and concrete behavior evidence |
 |---|---|
-| Genuine startup and both-Carrier forwarding | Actual canonical command in `TestNativeNodeForwardingBothCarriers`; signed State, Stock, receiving Admission, Hosting and original native process/producer |
+| Genuine startup and both-Carrier forwarding | Actual canonical command in `TestNativeNodeForwardingBothCarriers`; signed State, Stock, receiving Admission, Hosting and original producer |
 | Key/role/profile/root/conflict refusal and partial cleanup | Actual command in `TestNativeNodePartialStartupRefusalsBothCarriers`; preserved foreign Source/file bytes, absent early spend, empty late journal, root/producer cleanup and restored-input control |
-| Native protection, availability and pressure | Actual command's CPU-protection loss; actual process-resource descriptor loss and resident-memory tests; `TestNativeNodeOriginalAuthorityAndJoinBothCarriers` post-State-I/O freshness refusal |
 | Original authority, caller and final acquisition handoff | Genuine original State/Node native composition with signed successor/conflict, member expiry, held observation return, Stop/caller cancellation and late startup cancellation |
 | Physical join before root/producer return | Held original watcher in native composition; occupied-lease actual-command unavailable completion; live producer expiry/durable foreign-replacement controls in new Network/duty |
 | Initial/refill reservation and irreversible spend | Actual command in `TestNativeNodeParentRefillAndReopenBothCarriers`; exact 988-byte additional coverage, real pre-spend capacity loss, retained journals, replay refusal and measured-use floor |
@@ -1137,7 +947,7 @@ issue owns full bounded acceptance and source-matched verification receipts.
 
 `internal/successor/node` and `ardents-next node issuer` retain one original
 authenticated Role2/subrole6/PurposeIssuer invocation. State stays command-owned;
-process admission, private participation producer, exact-member Ed25519 TLS,
+private participation producer, exact-member Ed25519 TLS,
 Receiving and Hosting are independent owners. Admission's retained issuing
 application opens prepared quota, keys and results once, before accepting Route.
 Private RSA and quota/result decisions remain exclusively with Admission.
@@ -1145,11 +955,10 @@ No profile signing, root creation, rotation, recovery or automatic replacement
 is performed by this runtime.
 
 The original caller is checked directly before and after foreign observations,
-in addition to the derived cancellation context. Base process/producer/State
-observations never call back into Admission. Route's additional issuing check
-uses that base observer, then reobserves native/State after key/journal I/O;
+in addition to the derived cancellation context. Base producer and State observations never call back into Admission. Route's additional issuing check
+uses that base observer, then reobserves producer and State after key and journal I/O;
 no recursion or foreign I/O under the Node lifecycle mutex is permitted.
-The exact original binding and one-second process freshness cap apply at effects.
+The exact original binding and one-second State observation cap apply at effects.
 Request refusal and original owner failure remain distinct; only definite original
 authority/caller/resource/custody loss retires the invocation.
 
@@ -1202,7 +1011,7 @@ refuses the partial checksum chain without truncation, repair or floor reset.
 
 `internal/successor/node` and `ardents-next node descriptor` compose one original
 authenticated Role2/subrole5/PurposeReachability3 invocation. State remains
-command-owned. Node retains the original caller, native process guard, exact
+command-owned. Node retains the original caller, exact
 member TLS material and private participation producer; Reachability owns its
 independent original Store, proof/conflict policy, native custody and durability.
 Admission owns Control verification and irreversible spend, Hosting owns full
@@ -1210,10 +1019,10 @@ Admission owns Control verification and irreversible spend, Hosting owns full
 No Descriptor or Identity domain, general aggregate or event-driven revoke is
 introduced by this supporting composition.
 
-Base process/producer/State observations run outside Node state locks and check
+Base producer and State observations run outside Node state locks and check
 the original caller directly. Store custody inspection calls no foreign observer;
-Node reobserves native process/State after Store I/O. The exact retained duty,
-profile and one-second process freshness cap apply at effects and handoff.
+Node reobserves producer and State after Store I/O. The exact retained duty,
+profile and one-second State observation cap apply at effects and handoff.
 An invalid/stale/conflicting/capacity-refused request cannot retire an otherwise
 healthy invocation. Definite original authority, caller, protection or Store
 failure denies work permanently; restored paths never revive the original.
@@ -1240,11 +1049,10 @@ owner defines complete profile dispatch and artifact pinning.
 | Original Descriptor invariant | Owner, genuine caller and effect boundary | Positive / causal refusal controls |
 |---|---|---|
 | Strict original startup and partial custody | `internal/domain/node/command/role_command.go` opens State and passes the typed Descriptor plan to `node/runtime.StartReceivingRole`, which selects the original Descriptor constructor; each rejected acquisition joins before a fresh invocation | `TestNativeDescriptorPartialStartupRefusalsBothCarriers`, canceled original startup and unsupported-platform controls; corrected inputs start a separate original command |
-| Full Control coverage precedes spend | Node `admit` calls Hosting Reserve/CoversJoint inside genuine Receiving Accept; Receiver retains the transferred reservation | `TestNativeDescriptorPublishLookupAndReopenBothCarriers`, `TestNativeDescriptorUndercoverageBeforeSpendBothCarriers`; unchanged Receiving/Store before coverage, no refund after spend |
-| Fresh original authority at effects and ACK | Node `currentBase/current`, Network MatchDuty, original process Check and genuine Receiver/Store operations | `TestNativeDescriptorOriginalAuthorityAndJoinBothCarriers` and `TestNativeDescriptorOperationBoundariesBothCarriers`; signed successor/conflict/expiry, stale post-I/O process evidence, caller/Stop/process loss before spend and before/after commit |
+| Full Control coverage precedes spend | Node `admit` requests full Control work coverage in the Hosting `Reserve` transaction inside genuine Receiving Accept; Receiver retains the transferred reservation | `TestNativeDescriptorPublishLookupAndReopenBothCarriers`, `TestNativeDescriptorUndercoverageBeforeSpendBothCarriers`; unchanged Receiving/Store before coverage, no refund after spend |
+| Fresh original authority at effects and ACK | Node `currentBase/current`, Network MatchDuty and genuine Receiver/Store operations | `TestNativeDescriptorOriginalAuthorityAndJoinBothCarriers` and `TestNativeDescriptorOperationBoundariesBothCarriers`; signed successor/conflict/expiry, expired State observations, caller cancellation and Stop before spend and before/after commit |
 | Signed bytes and retained floors remain owner-verified | Reachability Verify/Store and real Prefix publish/lookup; Store commit is distinct from Route ACK | Independent Descriptor draft/signature and ARDP byte vectors; Store revision/publication conflict, expiry/overlap/capacity controls and native partial-write/process-crash reopen; actual TLS/truncated RESULT/half-close refusal controls |
 | Delayed work cannot release custody or revive admission | Node denial interrupts dependents; Receiver and Store join before Receiving/Hosting/producer/TLS release | Native held actual State returns, concurrent same-Source lookup and copied Close; root/record/marker/lock loss and restoration; late Store failure after caller denial remains a failed original result |
-| Native protection loss and pressure retire the original | processguard measures original placement/limits/PSI; Node retains first cause and command closes State last | `TestNativeDescriptorOriginalCommandFailureBothCarriers` plus the three mandatory original Descriptor resource controls; bounded helper pressure never changes the role envelope |
 | Bounded reporting cannot manufacture completion | Canonical command waits for original Done/Close before State Close and process exit; Network owns producer conflicts | `TestNativeDescriptorUnavailableCompletionRetainsOriginalProducerBothCarriers`; shared NodeProducer identity/family, foreign Source and expired-work controls retain conflicts until actual original removal |
 
 ### Original Introduction composition
@@ -1275,7 +1083,7 @@ not qualified private binding or installed Service/Connection acceptance.
 
 | Introduction invariant | Owner and actual consumer/effect | Positive and causal refusal controls |
 |---|---|---|
-| Original authority and freshness | Node base observes genuine State/process/producer outside locks, then original Registry and fresh base; `node introduction` owns State last | `TestNativeIntroductionOriginalAuthorityAndJoinBothCarriers`: held real State, Stop/direct caller, signed successor/conflict/expiry, native memory/descriptor/custody loss; copied terminal result |
+| Original authority and freshness | Node base observes genuine State and producer outside locks, then original Registry and fresh base; `node introduction` owns State last | `TestNativeIntroductionOriginalAuthorityAndJoinBothCarriers`: held real State, Stop/direct caller, signed successor/conflict/expiry, registry custody loss; copied terminal result |
 | Admission and durable ACK ordering | Route capacity precedes Receiving spend; Hosting covers the whole respective class; History claim precedes REGISTER RESULT | `TestNativeIntroductionUndercoverageBeforeSpendBothCarriers`; `TestNativeIntroductionOperationBoundariesBothCarriers`: unchanged pre-spend journals, irreversible post-spend/claim, cancellation before ACK, concurrent copied Close, late native failure and physical retention |
 | Original slot and opaque delivery | Route Registry/History/Receiver plus real Domain4/Domain1 Prefix; Node sees no recipient plaintext | `TestNativeIntroductionRegisterSubmitWithdrawBothCarriers`, independent stdlib HPKE recipient/ARDISL01 bytes; `TestNativeIntroductionOriginalHistoryLossBothCarriers`; Route's queue/rate/reserve/RESULT/CLOSE and crash/partial-write controls remain with Introduction |
 | Startup and terminal custody | Command validates independent roots/member/TLS/profile; Node joins partial acquisitions and retains producer conflicts | `TestNativeIntroductionPartialStartupRefusalsBothCarriers`, retained-empty Receiving refuses renewed birth; `TestNativeIntroductionOriginalCommandFailureBothCarriers`; `TestNativeIntroductionUnavailableCompletionRetainsOriginalProducerBothCarriers` |
@@ -1478,16 +1286,16 @@ under `/etc/ardents`; their original root-controlled files/ancestors remain
 observed until verification finishes. The declaration's SHA256 is a literal
 argument in the rendered pre-start command. The role configuration's bytes
 must match `config_sha256`. Writable paths equal the runtime plan's exact
-ordered domain roots, all below `/var/lib/ardents/roles/<role>/`; they cannot
-contain artifact/configuration/Release trust. Issuer additionally needs its
+ordered domain roots below `/var/lib/ardents/roles/<role>/`. A Node plan can
+also name `/var/lib/ardents/roles/hosting` for its Hosting history alone.
+Writable paths exclude artifact/configuration/Release trust. Issuer additionally needs its
 existing key-store `issuer.lock` file writable for the genuine native lease;
 private key bytes remain outside writable paths. Runtime owners validate their
 complete plans, current authority, credentials, protection and state before work.
 
 Command ownership:
 
-- `platform template` emits the exact immutable template to authenticate as the
-  role's signed resource. Offline `infrastructure prepare-runtime-descriptor`
+- The role signs the unit template at `internal/host/systemd/infrastructure.service.in`. Offline `infrastructure prepare-runtime-descriptor`
   and `prepare-runtime-inventory` prepare only canonical public bytes for the
   six fixed artifact purposes; they sign nothing and authorize no activation.
 - `platform unit <launch.json>` validates the local declaration/configuration
@@ -1503,12 +1311,21 @@ Command ownership:
   copy/configuration and fixed local non-root account. It compares both the
   original on-disk unit and loaded typed Unit/Service properties, including its
   own actual ControlPID, start-pre phase, literal precheck/main argv, privileges,
-  confinement, resources, write paths, no drop-ins and no extra commands. It
-  independently requires the other four Node service/socket slots and its own
-  activation socket absent (Source checks its own socket). Only the original
-  manager's exact typed absence replies count; failed reads never prove absence.
-  repeats loaded/file checks after Release handoff and joins every observer and
+  confinement, write paths, no drop-ins and no extra commands. Host CPU,
+  memory, file descriptor and task limits belong to the operator. The signed
+  unit inherits host policy. The installed profile continues to forbid extra
+  commands and environment directives. The loaded service must have no
+  activation trigger (`TriggeredBy`). Other installed service names have no
+  bearing on this check.
+  The verifier repeats loaded/file checks after Release handoff and joins every observer and
   verifier before returning success. It emits no replayable authorization ticket.
+
+For one provider allowance the operator supplies the same retained Hosting
+directory to every participating role. Hosting serializes reservations there,
+including across processes, and preserves measured usage and abandoned
+reservations on reopen. Independent directories have independent histories,
+even if their provider labels match. State, participation, spend and each
+role's other roots stay private to its plan.
 
 The template uses a mandatory `+:` privileged pre-start and a distinct `:`
 non-root main command. systemd prevents ExecStart after a failed mandatory
@@ -1544,6 +1361,63 @@ projection. Platform stop or process death alone supplies no domain completion;
 unresolved producer/history obligations still block a subsequent invocation.
 No full installed/platform acceptance follows from unit policy fixtures.
 
+### OS calls on the working path
+
+The host assigns each installed service its non-root UID and private primary
+GID independently. Pre-start resolves both from the named account and rejects
+shared IDs or additional groups. Source checks each State and participation
+owner against that pair. A non-root private runtime key under `/etc/ardents`
+must belong to its declared service. Explicit repair verifies the invoking
+account once before opening the manager connection and still requires the
+role's stopped unit, empty cgroup and exclusive history leases.
+
+
+| Entry point and phase | OS operation and consumer | Product property and refusal |
+|---|---|---|
+| Ubuntu package build and install | `packaging/ubuntu-deb/build.sh` checks the staged Enrollment inventory, invokes `dpkg-deb` and writes the CLI wrapper. The operator installs the package. | Substituted inventory bytes fail validation. The package contains no service-start or root-migration hook. Independent enrollment and Release authorization run at their own boundaries. |
+| Direct Source start and first request | `source serve[-retained]` reads the plan, certificate, private key and client CA using retained descriptors. Each acquisition validates its file. One final check reobserves the complete set before returning decoded configuration. Network State opens the listener and checks signed history and peer credentials. | A new start with missing or changed invalid credentials refuses. Existing connections and new connections to the same process use its loaded credentials. Stop joins State and reporting before the producer can be removed. |
+| Direct Node start and first exchange | `node ROLE --config/--retained-config` reads the bounded declaration and credentials. The role claims participation, opens its semantic roots and Hosting allowance, then opens the Carrier listener. Hosting reads interface counters on Linux for the provider's byte allowance. | An underfunded Forwarding operation refuses before a durable spend. Cancellation joins admitted traffic and returns its actual reservations. The provider byte limit applies on every launch. |
+| Installed Source and Node start or forward update | `internal/command/launch` dispatches `platform check` to Release launch. It binds the enrolled executable through `/proc/self/exe`, root-owned files, account and signed template. Typed D-Bus checks bind the privileged pre-start to its own service, ControlPID and activation policy. The operator issues start and stop. | A changed binary, plan, unit or stale Release fails before activation. Pre-start reobserves native facts after Release I/O. The current pre-start is bound to its ControlPID. The manager’s historical restart count supplies no proof of shutdown. The retained runtime repeats domain admission when it takes its own leases. |
+| Installed Endpoint start | `endpoint start-installed` → `launch.ReadStartupPlans` binds the selected generation, actual process, cgroup, manager and activation sockets. The configuration and PID/exit checks consume the same decoded ExecStart entry from each observation. | A different executable, lost confinement or foreign invocation refuses before participant work. The installed plans outlive inspection. Each restart repeats inspection. |
+| Worker start, operation and termination | Execution verifies the activated peer on Unix IPC, the actual worker PID, unit, namespace and cgroup. Its fixed worker profile limits privileges, address families, filesystem and resources. A bounded manager stop and kernel population check cover remaining descendants. | A malicious or mismatched worker cannot obtain a qualified Job through IPC readiness alone. The owner revokes the permit and joins the original worker before returning custody. |
+| Endpoint replacement | The adapter holds the original fixed unit reference, checks successful exit of the bound invocation, inactive activation sockets, absent jobs and empty scopes before staging an authorized successor. | A missing exit record or surviving worker blocks replacement. Original bytes, floors and mutable data remain available for inspection. |
+| Source or Node crash and explicit repair | `source repair-retained` or `node ROLE repair-retained` binds the public plan, fixed account, stopped service and empty kernel scope while State and participation hold both leases. Recovery binds the original manager by its unique bus owner. It reads the selected unit directly and needs no manager version. Both stopped-unit observations happen under the leases, where State consumes them. Source additionally checks procfs for other processes of its dedicated account. Role-specific Store and slot checks remain with their owners. | Missing manager or kernel evidence leaves the producer fence in place. A clean stop is established by the original joined result. Repair may abandon only an admitted dead producer. Issuer has no retained repair command. |
+
+The offline Source trust plan and its output use root-controlled storage. Its six public certificate/CA inputs can reside on a separate
+filesystem. Each must match the digest in the privileged plan and pass original
+file and ancestor checks through publication. The filesystem of those read-only
+bytes supplies neither a trust pin nor a durability guarantee. The unsigned
+Network preparation commands can write reproducible draft bytes to tmpfs.
+Their signer independently verifies the bytes and its protected inputs. Custody's
+owner-only Permission has a separate access policy. For retained State and
+participation, the operator supplies durable storage with working exclusive
+locks and sync. The Linux inspector checks the writable original directory,
+principal, exclusive leases and journal continuity. Missing history blocks
+startup and repair.
+
+The direct CLI reaches TCP/TLS or QUIC through Node and Route. It never asks
+a service manager to authorize a packet or start a peer. The managed Ubuntu
+launch adds a Release check before the network process starts. Worker queries
+bind a different principal across local IPC. Each observation of the Endpoint
+service or worker instance queries the manager version once to select the
+property grammar. The pre-dial socket check and the post-activation check
+read fresh properties on their respective sides of the activation effect.
+
+| Kernel or manager mechanism | Caller, effect and failure boundary |
+|---|---|
+| Dedicated account records, protected files and `/proc/self/exe` | Infrastructure pre-start compares the actual executable, signed bytes, role account, loaded unit and writable roots before authorizing the generation. General machine provisioning belongs to the operator. |
+| Original file and directory descriptors | Protected artifact operations bind the owner, access, inode and bytes. Retained State and participation check the original descriptors, named writable mount, leases and journals. Their guarantees across a crash depend on the operator’s storage honoring synced writes and directory publication. |
+| Boot ID, interface index and tx/rx counters | Hosting binds measured traffic to the same boot and interface across a provider period. A reset or replaced interface cannot create new byte allowance. |
+| Directory watchers and `/proc/self/fd` | Introduction binds its slot-history watch to an already opened directory. The local console identifies its original input/output; the worker separately inventories inherited descriptors before processing a request. |
+| Activation socket, peer credentials, procfs and cgroup | Execution binds a real peer, invocation and limits. Endpoint reads loaded socket and worker properties; the worker has a separate filesystem, privilege and address-family policy. |
+| Fixed D-Bus observations, bounded `systemctl stop` and `cgroup.events` | The worker cleanup owner may stop only its qualified instance. It uses the pinned kernel group to join descendants. A stop of the manager job by itself cannot release Execution cleanup capacity. |
+| Explicit diagnostics | The diagnostics command can launch capture and analysis tools; these subprocesses belong to an explicitly selected diagnostic session. The serving and forwarding commands do not run them. |
+
+The [native test profiles](../development/testing.md) distinguish the manager-free
+network command check from the installed Ubuntu worker and crash-recovery checks.
+The [worker contract](application-confinement.md) owns the worker's fixed resource
+limits. Diagnostics may separately read PSI, procfs or cgroup counters.
+
 ### Source lifecycle and forward program change
 
 The existing owners compose this sequence without another lifecycle manager:
@@ -1553,12 +1427,11 @@ The existing owners compose this sequence without another lifecycle manager:
    separately from platform trust initialization and launch.
 2. Each launch authenticates the exact program/template/configuration through
    the mandatory platform check. `serve-retained` independently validates its
-   original inputs/process and opens the same retained State/participation.
+   startup inputs, releases their descriptors and opens the same retained State/participation.
    The server producer must be absent: a retained original producer refuses
    before listening, including after its time bound.
-3. A requested stop cancels runtime admission. `superviseSource` waits for
-   original State Close, Wait and observations, then input cleanup; the caller
-   releases process protection last. A retained State-owned SourceCompletion
+3. A requested stop cancels runtime admission. `serving.Supervise` joins the
+   original State Close, Wait, current observation and readiness report. A retained State-owned SourceCompletion
    keeps the live producer beyond State.Close, through command cleanup and final
    diagnostic output. Only successful original completion removes it. Every
    late failure preserves the producer; the completion-unavailable notice does
@@ -1669,7 +1542,7 @@ typed before-effect refusals. Descriptor was the last canonical native installed
 consumer, so no transitional installed role consumer remains; source relocation
 or these unit checks cannot supply installed qualification. Descriptor Release
 signing is preserved and bound to `cmd/ardents-next` plus the canonical platform
-unit template (`infrastructure.PlatformUnitTemplate`); the former
+unit template (`internal/host/systemd/infrastructure.service.in`); the former
 `descriptorinstallation.Template` and `cmd/ardents-node` program binding retired
 with the orchestration.
 
@@ -1705,12 +1578,12 @@ recorded source; source inspection alone is not execution.
 
 | Composition / exact consumer | Inputs, genuine verification and effect | Resource and terminal owners / current limit |
 |---|---|---|
-| Source: `cmd/ardents-next/source_linux.go`, `source_input_linux.go`, `source_custody_linux.go` | Closed serve plan; `network` root/ID/authority list/threshold/profile pin/clock file; Source process profile; independent participation root; address, server certificate/key, client CA and 1..3 exact client pins. Original plan/cert/key/CA file/ancestor custody, `networkStateConfig`, `state.Open/Current`, Source mTLS and Guard.Check retain their separate boundaries. An independently prepared State root is required; serving does not acquire/sign/refresh State | State owns authenticated responses, exposure guards, transport/background Wait/Close and its root. Composition denies PermitWork and interrupts before waiting; original State Close/Wait and command observations join before input Close, then loaded command key and process pins release. Five-second notice retains failure and continues waiting through all original uses and input Close. This development custody is not an installed binding |
-| Forwarding: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.ForwardingPlan` | Common Node inputs below; `work`, `termination`, finite retirement wait. CurrentRuntime → RetainDuty → exact role.Authority; original process and participation producer precede receiver work; full Forward allowance reserve precedes irreversible Receiving spend | Route owns listener/parents/children/refill/physical joins; Node owns original lifetime and purpose roots/Hosting/producer/Guard/key; command owns State last. Its bounded command wait can return completion-unavailable before its retained cleanup goroutine finishes; process exit is not proof of producer release |
+| Source: `internal/domain/network/source/serving` | Startup verifies the plan, server certificate/key and client CA. Source opens a prepared State with accepted authority, TLS client pins and a clock source. | State owns authenticated responses, exposure and transport join. Serving joins State before clearing the loaded key. |
+| Forwarding: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.ForwardingPlan` | Common Node inputs below; `work`, `termination`, finite retirement wait. CurrentRuntime → RetainDuty → exact role.Authority; the participation producer precedes receiver work; full Forward allowance reserve precedes irreversible Receiving spend | Route owns listener/parents/children/refill/physical joins; Node owns original lifetime and purpose roots/Hosting/producer/key; command owns State last. Its bounded command wait can return completion-unavailable before its retained cleanup goroutine finishes; process exit is not proof of producer release |
 | Issuer: `internal/domain/node/command/role_command.go` → `runtime.StartIssuingRole` with `plan.IssuerPlan` | Common inputs plus `issuance` plan with separate Admission quota, private key and result roots/bindings; Control work, bootstrap work and termination. Admission issuer application opens exact prepared material; signed current State binds its issuer reference | Admission owns quotas/key/results and durable debit before response; Route owns Credential listener and physical users; Hosting owns separate Control/Bootstrap coverage. Node retains all until join. No Forward refill, generic signer or key export |
-| Descriptor: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.DescriptorPlan` | Common inputs plus independent Descriptor root, Control/termination coverage. Genuine `reachability/store.Open` verifies proof/history, Receiver owns transport/admission | Store owns proof/conflict/floors and ACK; Node joins Receiver before Store/Receiving/Hosting/producer/process/key; State last. Store ACK is not Publication readiness |
-| Introduction: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.IntroductionPlan` | Common inputs plus independent Introduction root. `introduction.OpenReceivingRegistry` consumes the genuine Receiving fresh-root fact before listening; Registry checks native/history binding | Route owns slots/non-reclaim floors/capsule delivery, not Admission. Join Receiver/children before Registry/Receiving/Hosting and producer/Guard/key; State last. REGISTER ACK is not installed or Service readiness |
-| JOIN: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.JoinPlan` | Common inputs with JOIN profile and full class-2/termination coverage. Exact Rendezvous DataJoin duty; original credential file pins (`node/runtime/join_credential_unix.go`); genuine Receiver/Pairing | Route owns opposite-side match, both RESULT barrier, credit/EOF/CLOSE and physical join. Node retains Receiving/Hosting/producer/native pins/TLS until actual join; command keeps State. No refill, retry or renewed setup deadline |
+| Descriptor: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.DescriptorPlan` | Common inputs plus independent Descriptor root, Control/termination coverage. Genuine `reachability/store.Open` verifies proof/history, Receiver owns transport/admission | Store owns proof/conflict/floors and ACK; Node joins Receiver before Store/Receiving/Hosting/producer/key; State last. Store ACK is not Publication readiness |
+| Introduction: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.IntroductionPlan` | Common inputs plus independent Introduction root. `introduction.OpenReceivingRegistry` consumes the genuine Receiving fresh-root fact before listening; Registry checks native/history binding | Route owns slots/non-reclaim floors/capsule delivery, not Admission. Join Receiver/children before Registry/Receiving/Hosting and producer/key; State last. REGISTER ACK is not installed or Service readiness |
+| JOIN: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.JoinPlan` | Common inputs with JOIN profile and full class-2/termination coverage. Exact Rendezvous DataJoin duty; original credential file pins (`node/runtime/join_credential_unix.go`); genuine Receiver/Pairing | Route owns opposite-side match, both RESULT barrier, credit/EOF/CLOSE and physical join. Node retains Receiving/Hosting/producer/credential pins/TLS until actual join; command keeps State. No refill, retry or renewed setup deadline |
 
 Common Node declarations are exact Network config, NodeID, distinct participation,
 spend and Hosting roots, certificate/private-key paths, exact role process profile,
@@ -1719,7 +1592,7 @@ pairwise independent including ancestors (`node/plan/root_paths.go` and command
 validation); changing directory names cannot create new authority or erase history.
 Network alone binds signed member/key/family/assignment/endpoint/Carrier/windows.
 Node retains its original producer and admission latch; Receiver reobserves
-current authority at effects. Process protection is not Hosting byte capacity.
+current authority at effects. Hosting owns byte capacity.
 `node/runtime/credential_unix.go` (Unix-family, #850) loads exact matching Ed25519 material with owner-only
 private file access; Forwarding/Issuer/Descriptor/Introduction retain the loaded
 pair, whereas JOIN additionally pins and rechecks original files. Do not claim
@@ -1843,13 +1716,10 @@ boolean cannot recreate a fresh Release proof, live startup or domain permit.
 
 For the first Source, propose one fixed `ardents-source` account/group and
 `/etc/systemd/system/ardents-source.service`. For the bounded installed Node
-extension, propose one fixed `ardents-node` account/group, five exact
-`ardents-<invocation>.service` units and at most one active Node invocation on a
-host/provider allowance. All five unit observations must exclude a second active
-invocation before start. Retain one canonical Hosting root for that allowance
-across role/generation changes; never mint a new allowance by selecting another
-account, unit or path. Source owns no Hosting allowance. This proposed installed
-restriction does not change existing Hosting policy or prove host isolation.
+extension, the original proposal specified one fixed `ardents-node` account/group
+and exclusive service slots. ADR-0123 subsequently retired slot exclusion.
+Hosting retains one provider history across roles and generations. Source owns
+no Hosting allowance.
 Resolve actual numeric UID/GID once and bind
 them; no dynamic user, supplementary groups, reused foreign account or password
 login. Root performs only admitted installation mutations and manager control;
@@ -1883,17 +1753,13 @@ physical errors remain retained through the original join.
 Manager restart/disconnect, extra child, changed namespace/path/argv/account/unit
 or cgroup fails closed; reconnection cannot recreate the original custody.
 
-Use the current Source/role process envelope exactly: CPU quota 100000/100000,
-memory.high 805306368, memory.max 1073741824, pids.max 256, soft/hard NOFILE 1024,
-GOMAXPROCS=1, GOMEMLIMIT=536870912 and existing PSI/event/one-second freshness
-rules. No new capacity profile is selected. Render and check accounting, strict
-system protection, no-new-privileges, private tmp, protected kernel/control groups,
-zero core/capabilities and exact address families. Installation verifies loaded
-policy; processguard independently checks actual kernel observations. Read-only
-cgroup/proc access needed by Guard must be proven on the actual non-root stand;
-a missing readable metric denies rather than grants an unprotected exception.
-Native candidate is Ubuntu 24.04/systemd 255/cgroup-v2/native ext4; this proposed
-installed profile needs its own evidence, not the development driver's receipt.
+The amended ADR-0123 places host CPU, memory, task and descriptor limits
+with the operator. New infrastructure units inherit these through the manager
+and its parent slice. The signed template still binds no-new-privileges,
+filesystem and kernel protection, zero core dumps, capability sets, address
+families, service account and shutdown behavior. Test drivers can set quotas
+for a measured run. Neither PSI nor an accounting toggle grants network work.
+The installed Ubuntu profile uses systemd and cgroup v2 to observe the original invocation and its descendants. Durable history requires working locks, atomic publication and sync on operator-selected storage.
 
 | Input class | Proposed custody / write boundary / reobservation |
 |---|---|
@@ -1934,7 +1800,7 @@ Source server or automatic refresh worker. Its composition supervises the
 original Node and Startup. Node rechecks State `CurrentRuntime`, signed duty
 and time synchronously at effects and through Route's original 100-ms authority
 watcher, which calls the same full Node observation. Node's independent 100-ms
-supervisor reobserves its actual Guard and participation producer without
+supervisor reobserves its participation producer without
 borrowing State. This preserves process protection while a foreign authority
 read is held and avoids a second periodic full State/Startup read. No local
 observation supplies a RuntimeView. Route joins its original watcher before Node
@@ -1977,7 +1843,10 @@ process exit cannot supply it. Source shares only the private physical reading
 mechanism, with its own fixed opener and live resources. Installation still
 owns effect admission, domain completion and release after actual native join.
 
-Forwarding manager observation has distinct native root and non-root owners.
+The following describes the retired native Forwarding installation transaction.
+The platform-managed implementation above observes only its selected role.
+
+Forwarding manager observation had distinct native root and non-root owners.
 The runtime connection exposes only fixed-unit read operations and checks the
 other four Node service/socket slots and Forwarding socket before and after
 each complete property observation. Root control independently retains the
@@ -2031,7 +1900,7 @@ directory/file/socket intent, birth and readiness; `start-attempt`,
 The root producer and independent retained reader must additionally enforce
 the actual transition order and native/domain evidence before any authority.
 
-Each journal is an exclusively created root-only 0600 native ext4 file under
+The retired installer created each journal as a root-only 0600 file under
 original retained ancestors, with its own nonblocking exclusive flock. The
 completion directory is born root-only 0700 and promoted on the same inode to
 root:Node 0750 after durable birth evidence. Its only private record names are
@@ -2244,7 +2113,7 @@ composition must independently supply every installed admission and join proof.
 declaration owner, its `join prepare-request`/`join prepare-plan`/
 `join prepare-template` producers and the fixed `join start-installed` unit are
 removed; the producers return typed before-effect refusals and
-`ardents-next platform template` emits the canonical platform unit template.
+The canonical unit template is `internal/host/systemd/infrastructure.service.in`.
 The platform-led JOIN lifecycle (canonical platform unit with the mandatory
 `platform check` ExecStartPre gate, `ardents-next node join --retained-config`,
 `join repair-retained`) replaces this declaration. The contract text below is
@@ -2276,7 +2145,7 @@ paths; the live clock remains Network's separate observation.
 **JOIN orchestration retired (#604 FJD stage D, ADR-0125); Release signing
 preserved and cut over.** After the signing cutover the closed version-one
 purpose checks the actual static Linux-amd64 `ardents-next` program and the
-exact canonical platform unit template (`infrastructure.PlatformUnitTemplate`);
+exact canonical platform unit template (`internal/host/systemd/infrastructure.service.in`);
 the descriptor/inventory file identities below remain the retained compatibility
 names for the enrolled `ardents-next` bytes. The former
 `prepare-join-release-plan.py` public plan preparer and its build-records native
@@ -2299,9 +2168,8 @@ and cleanup causes and supplies no public success or reusable output prefix.
 The initial Root fixes the existing ordinary three-of-five policy. Forward
 signing independently reads a complete original public JOIN distribution and
 verifies its genuine pair under the same keys before signatures. It preserves
-Root bytes and strictly advances the three linked metadata versions. The
-separate opaque `infrastructure.JoinAuthorization` is candidate verification,
-not first-pin provenance, account/native mutation, Startup or domain retirement.
+Root bytes and strictly advances the three linked metadata versions. The signer checks the original candidate against the expected JOIN role and
+retained Release history before signing.
 Initial installation still needs its separately admitted genuine initial
 Enrollment and Release lifetimes; these producers create no such permission.
 The former public build-bound plan tool consumed the existing actual
@@ -2342,7 +2210,7 @@ refreshed after this operation's Reload; every other original remains pinned.
 |---|---|
 | Initial journal and pending | Fresh original inputs, exact initial pair and fixed absent namespace; exclusive root0600 journal/flock, original synced root0600 pending birth before subsequent effects |
 | Account | Exact original four database/auxiliary preimages, reviewed fixed native helper and independently checked absent NSS identity; original helper/descendants join, exact database delta, native postimages and current principal before subsequent effects |
-| Six roots plus generation containers | Original absent paths and writable ext4/traversable native parents; exclusive root0700 birth recorded before same-inode account/mode delivery; four semantic roots stay empty |
+| Six roots plus generation containers | Original absent paths and writable, traversable native parents; exclusive root0700 birth recorded before same-inode account/mode delivery; four semantic roots stay empty |
 | Credential and generation files | Exact finite inventory; exclusive empty root0600 birth recorded before physical bytes, same-inode access promotion and independent readback. Program0555, public artifacts0444, private key root:Node0640 |
 | Seal, selection, unit and Reload | Complete original twelve-file generation, seal intent before same-inode0555, exact root0644 selection/unit births, recorded one-use reload intent and two genuine stopped-policy rounds |
 | Publication | Complete canonical120-record initial transcript and independent native birth/byte readback; join original manager, account, namespace, identities, physical writers/readers, inputs and Release before unlinking the same original pending guard |
@@ -2541,9 +2409,9 @@ interruption acceptance and installed qualification require their own evidence.
 **Forwarding orchestration retired (#604 FJD stage D, ADR-0125); Release signing
 preserved and cut over.** The former `prepare-request`, `prepare-plan`,
 `prepare-template`, `prepare-hosting` and `prepare-state` routes were removed.
-`ardents-next platform template` emits the canonical platform unit template. After the signing cutover the closed version-one purpose
+The canonical unit template is `internal/host/systemd/infrastructure.service.in`. After the signing cutover the closed version-one purpose
 checks the actual static Linux-amd64 `ardents-next` program and the exact
-canonical platform unit template (`infrastructure.PlatformUnitTemplate`); the
+canonical platform unit template (`internal/host/systemd/infrastructure.service.in`); the
 descriptor/inventory file identities below remain the retained compatibility
 names for the enrolled `ardents-next` bytes. The former
 `prepare-forwarding-release-plan.py` public plan preparer and its build-records
@@ -2590,7 +2458,7 @@ inputs, not runtime-writable files. Runtime destinations and clock must remain
 visible under PrivateTmp/ProtectHome, excluding `/tmp`, `/var/tmp`, `/home`,
 `/root` and `/run/user`. The separate fixed template uses `ardents-node`, exact
 `forwarding start-installed` argv and exactly State/participation/spend/Hosting
-writable roots; it keeps the unchanged fixed protection/resource envelope.
+writable roots; it keeps the fixed confinement and inherits host limits.
 Canonical Control's flag-based request/template producers prepare bytes only;
 they neither open declared inputs nor create these future destinations. Actual
 Installation must independently admit births and runtime input matching.
@@ -2632,7 +2500,7 @@ Signed currentness, actual credential match and protection remain runtime checks
 Root-only `forwarding.ReadInputs` independently retains original request, plan,
 certificate, private-key and ancestor descriptors before native effects. Paths
 are bounded to 4096 bytes and 128 components. Existing delivery files must be
-direct root-owned regular files on native ext4, without hard links or writable
+direct root-owned regular files, without hard links or writable
 group/other access; request, plan and key use 0600. Original bytes, inode,
 ownership, access, timestamps and named ancestor links are reobserved around
 reads. The certificate/private-key pair must match Ed25519. Its declared live
@@ -2668,8 +2536,7 @@ consumed: all native users, account/helper custody, inputs, journal and verifier
 must close successfully before final pending publication. It never starts a unit
 or initializes State, participation, spend or Hosting history. Every native
 destination parent already exists, is root-controlled and traversable by the
-future principal, and has writable native ext4 storage. Ubuntu24.04 and the
-original systemd255 manager are required. Unknown resources are not adopted.
+future principal, and supports the required writes. This historical transaction used the original Ubuntu manager. Unknown resources are not adopted.
 
 The shared fixed `ardents-node` account is created through one fixed bounded
 `useradd`, with original host database/helper/configuration preimages, closed
@@ -2757,7 +2624,7 @@ The independent non-root selected-file reader acquires its own original
 descriptors under the exact bound Node UID/GID. It reads the same closed
 twelve-file byte grammar and two matching credential files, selected binding,
 fixed unit and clock custody; it cannot open the root journal or Release history.
-It reobserves root-owned immutable directories on read-only native ext4 mounts
+It reobserves root-owned immutable directories on read-only mounts
 and exactly the four Node-owned writable native directories. Both retained and
 freshly named directory descriptors are measured: a new bind mount of the same
 inode cannot borrow the old descriptor's read-only flags. It opens no semantic
@@ -2918,9 +2785,9 @@ cases, exact source/artifacts/inputs and observed results before installed use.
 | Enrollment and Release | Independent first pin and actual executable; two fresh coherent Node/Forwarding target decisions | Wrong pin/program/descriptor/role/target/resource, unknown or partial inventory, mixed metadata or retained floor conflict: no native installation effect; committed Release floors never decrease | Original immutable input reads and Release observations join; copied receipt grants nothing |
 | Initial Installation | Exact finite request/template; original fixed account, empty independent semantic directories, immutable generation, selection and stopped unit | Existing unknown account/root/unit, alternate Hosting allowance, partial or uncertain birth/write/seal/reload: retain provenance and repair-required; no adoption, reset or automatic continuation | Original input/native/journal users join before returning; uncertainty retains blocking evidence |
 | Root start and independent non-root Startup | Fresh Release pair; exact program/argv/IDs/groups/unit/manager/InvocationID/proc/cgroup/input inventory; all five Node unit slots checked | Substituted inputs/ancestors/credentials/account/manager/invocation or another active slot: no State producer, Receiving spend, Hosting reservation or Route listener | Root barrier and independent startup own their physical observations; no borrowed Source Startup |
-| Network, Node and process protection | Genuine signed current duty, separate local producer, original Guard and loaded purpose credential | Wrong member/key/profile, signed conflict/successor/expiry, unavailable time/metrics, changed limits or real pressure: synchronous denial before dependent effects | Held observation/cancellation/late result keeps original producer and native custody until join |
+| Network and Node | Genuine signed current duty, separate local producer, original runtime and loaded purpose credential | Wrong member/key/profile, signed conflict/successor/expiry, unavailable time, signed authority or admission: immediate refusal. Hosting refuses work exceeding its admitted byte budget | Held observation/cancellation/late result keeps original producer and native custody until join |
 | Admission, Hosting and Route | Real authenticated TCP/TLS initial Forward admission and parent refill; full class coverage reserved before spend | Undercoverage or genuine capacity/authority loss before spend leaves exact spend history unchanged; post-spend failure never refunds; deferred QUIC refuses before effects without fallback | Real held parent/child/receiver work keeps the physical reservation until Route join; Hosting independently proves actual return |
-| Explicit stop | Deny synchronously, interrupt Receiver/Route, join original users, then purpose roots/Hosting/producer/Guard/key, with State last | Held borrower/native Close, cancellation and late failure retain resources and every original cleanup cause; unavailable completion notice, PID absence or inactive unit is insufficient | Independently proved original domain result and native scope join precede retirement commitment |
+| Explicit stop | Deny synchronously, interrupt Receiver/Route, join original users, then purpose roots/Hosting/producer/key, with State last | Held borrower/native Close, cancellation and late failure retain resources and every original cleanup cause; unavailable completion notice, PID absence or inactive unit is insufficient | Independently proved original domain result and native scope join precede retirement commitment |
 | Explicit restart | Reopen retained State/participation/spend/Hosting/Release histories; fresh independently admitted invocation of the same immutable generation; real contact and final stop | Concurrent restart while predecessor held, unknown join, missing/damaged history or stale Release/time/credential/protection: refuse without initialization or transferred live handles | Preserve account/keys and all histories; new invocation has its own producer/native/startup custody |
 
 Compatibility with the next lifecycle is deliberately bounded. Resource/program
@@ -3847,8 +3714,8 @@ checks remain mandatory; the read-only preflight's original pins never rebind.
 | Account, directory and generation birth | Installation acquires its exclusive original lease, durably records exact intended births before exclusive creation, then writes/syncs/readbacks same-inode resources and records seal. Partial creation retains original evidence and first failure. No adoption of existing directories/accounts or writer-prefix cleanup by a different invocation |
 | Publish selection / reload | Retain a known stopped or fully joined predecessor and original manager reference. Verify forward candidate plus every input again, record preimages, publish/sync exact selection/fixed unit, then explicit manager reload and complete loaded-property check. Filesystem and manager are not one atomic commit. Failure keeps exact partial state, no start or automatic rollback |
 | Explicit start / startup barrier | Fresh start admission revalidates selected resources and current Release policy under surviving floors. Root starts only the fixed exact unit. Non-root startup independently retains files/proc/cgroup/manager, checks exact generation and completes an original root-peer barrier after durable start archival. Only then can its opaque original startup Check admit Source/Node construction. ACK is transaction completion only, not State authority or runtime readiness |
-| First and continuing work | Source checks its original inputs/process/startup before State.Open can create exposure/listen, and again after I/O/handoff. State owns current signed responses/time/exposure. Node adds exact duty/producer, receiving/Hosting and selected Store/Registry/issuer owners before Receiver.Listen. Checks run outside foreign state locks; local commit latch only compares original identity/denial, never performs foreign I/O or callbacks |
-| Deny / interruption / original join | Startup or input/protection loss synchronously seals dependent admission and cancels original caller. Source State.Close joins handlers/transport/refresh and exposure cleanup while retaining its root; command joins Wait, then input/key/process custody. Node Stop interrupts Route, joins physical users, closes role roots/reservations/producer/process/key, and command closes State last. Installation separately joins original manager/process/cgroup/completion users before releasing transition custody |
+| First and continuing work | Source verifies startup files before State.Open. Source gates State work on cancellation of the original invocation. State owns current signed responses/time/exposure. Node adds exact duty/producer, receiving/Hosting and selected Store/Registry/issuer owners before Receiver.Listen. Checks run outside foreign state locks; local commit latch only compares original identity/denial, never performs foreign I/O or callbacks |
+| Deny / interruption / original join | Startup or input/protection loss synchronously seals dependent admission and cancels original caller. Source State.Close joins handlers/transport/refresh and exposure cleanup while retaining its root; command joins Wait and reporting, then clears its loaded key. Node Stop interrupts Route, joins physical users, closes role roots/reservations/producer/process/key, and command closes State last. Installation separately joins original manager/process/cgroup/completion users before releasing transition custody |
 | Result / late failure | Preserve first domain failure plus independent physical close/sync/release errors. A bounded unavailable notice, output success, ACK, inactive unit, absent PID or empty path does not prove domain join. No copied handle or late callback can admit a new generation. A failed wait never becomes success because physical work finishes later |
 | Explicit restart | No manager automatic restart/enable-on-boot is authorized. A new explicit invocation rechecks actual artifacts/unit/account/process absence, retained histories, fresh Release safety, current State/time and exact credentials. It creates no authority by repeating an old ACK. Expired/conflicting/missing State, unknown old producer completion or unavailable floor refuses; restoring files does not revive an already denied lifetime |
 | Explicit replacement | Requires strictly forward exact generation proofs even if only resources changed. Deny and join predecessor first; retain its complete bytes and all semantic histories. Fresh invocation performs independent startup. No live key reload, shared roots with a concurrent generation, silent continuity or automatic rollback |
@@ -4226,9 +4093,7 @@ Earlier stopped-only evidence grants no startup admission for a hidden path.
 The exact closed Source release template lives in the infrastructure policy,
 with an independent complete byte vector. Rendering binds only future generation
 program, binding reference and State/participation writable paths. It does not
-publish a unit or claim loaded protection. Native preflight requires actual
-Ubuntu24.04/systemd255/cgroup-v2, readable required controllers and writable ext4
-future ancestors traversable by the future non-root account. Local files/systemd
+publish a unit or claim loaded protection. The retired native preflight checked its Ubuntu manager, controllers and ancestor access. The current launch and recovery requirements are listed in [OS calls on the working path](#os-calls-on-the-working-path). Local files/systemd
 NSS and both fixed account/group queries exclude foreign existing identities.
 The manager's complete unit search path and fixed namespace must be fresh;
 unknown existing roots, unit fragments or drop-ins refuse. Original manager
@@ -4246,7 +4111,7 @@ interrupts and joins manager/helpers, joins input borrowers and physical Close,
 and retains first failure plus independent cleanup errors. Every future mutation
 must perform fresh native admission; no observation is serialized permission.
 
-There is no stages 2–4 cycle. Committed State/source/processguard and original
+There is no stages 2–4 cycle. Committed State and Source and original
 input custody support component checks now. Exact infrastructure verifier,
 artifact producer, fixed-unit policy and source startup are named components,
 not a requirement to finish every operator action. A temporary `ardents-next`
@@ -4281,8 +4146,7 @@ or Source-as-sixth-Node dispatch is introduced.
 All rows require exact source/tree, command/test binary digests, actual input
 inventory, native environment/account/unit/manager/process/cgroup identities,
 positive result and causal refusal observations with original failures retained.
-Use Ubuntu 24.04/systemd 255/cgroup-v2/ext4 for native installed cases; driver
-outside measured leaves. Missing prerequisite is invalid, not a skip. Ordinary
+Record the actual Ubuntu release, manager, cgroup and storage for each installed case. Run the driver outside the measured service scopes. Missing prerequisite is invalid, not a skip. Ordinary
 quick/full/hook gates remain necessary; Windows checks cannot prove Linux admission.
 Existing native profile names below identify development oracles, not new
 registered installed profiles. Future installed tests require explicit checked
@@ -4291,10 +4155,9 @@ profile ownership before execution.
 | Invariant / owner | Real positive and causal refusal / independent oracle | Existing source and future required evidence |
 |---|---|---|
 | Exact program/generation, initial provenance and forward Release floors | Independently encode descriptor/enrollment bytes; verify identical target set and initial running artifact; alter every resource/target/version/pin/metadata input, partial and extra inventory, same-version different resources; prove refusal before native mutation and no floor decrease | `generation_authentication.go`, new Enrollment/Release and Endpoint pair tests are comparison mechanisms only. Source verifier/producer now have independent canonical/signature and compiled-consumer controls; native installed inventory evidence remains required |
-| Source original inputs / command | Genuine prepared trust and signed State serve LATEST/BY_DIGEST to actual clients. Replace/mutate/unlink plan/cert/key/CA/ancestor/access before listener and while I/O is held; deny before next effect, retain original cause and held Close, independent original root reopen only after join | Implemented development custody uses `source-process-linux` / `make source-process-check`, `source_*linux_test.go`, Source transport and State race suites. It supplies no installed input/startup binding; fixtures cannot supply those remaining mechanisms |
+| Source startup inputs / command | A running Source serves the original signed digest after changes to plan, certificate, key or CA. Fresh startup verifies the files again. Loss of current network authority or an original State failure still retires the Source. | `source-process-linux` exercises authenticated LATEST/BY_DIGEST requests, process retirement and State-root reopen. |
 | Exact installed native binding / Installation | Actual non-root fixed unit reaches independent startup and genuine Source response; substitute executable/argv/UID/GID/groups/unit/drop-in/plan/generation/manager/InvocationID/proc/cgroup and prove no Source/Node effect; root impostor/completion replay refused | Existing Endpoint native process/manager/completion mechanisms are reusable evidence of their own scope only. New Source/unit/account and two complete manager rounds must be observed on final artifacts |
 | State, time, TLS / Network and Source | Genuine prepare/sign/accept chain plus explicit external credential trust; actual mTLS verifies CA/name/EKU/key pins/live State clock and signed Epoch materializations. Wrong CA/key/pin/digest/index, stale clock, signed conflict/successor/expiry deny; original guards retained during blocked handlers | `network-signing-linux`, `source-process-linux`, native State/duty race, `tests/e2e/node/source_preparation_process_linux_test.go` and `internal/domain/network/source/command/state_lifetime_linux_test.go`. Independent test authorities/families are not operational bootstrap |
-| Process protection / processguard | Actual selected Source or role profile, measured resource use/freshness; changed placement/limits, lost descriptors, real memory/CPU/I/O pressure and event controls deny without revival; missing overload evidence fails test | Source profile separately; `node-process-linux`, `node-issuer-linux`, `node-descriptor-linux`, `node-introduction-linux`, `node-join-linux` / their exact Make targets and `run-*-native.sh` discovery. Each final non-root installed workload needs its own coverage, not another role's PASS |
 | Reserve/spend/owned data / Node and neighbors | Actual Forwarding traffic/refill, Issuer issuing/bootstrap, Descriptor publication/lookup, Introduction registration/submission/withdrawal, paired JOIN duplex/terminal. Causal undercoverage/State loss pre-effect leaves spend unchanged; post-spend loss never refunds; retained histories reopen after actual joins | Role `node_*native_linux_test.go` authority/startup/operation/completion cases, Receiving/Hosting/Store/Registry suites. Development proof exists per source receipts; installed role/command/artifact continuity remains required |
 | Denial, late output and original joins / every original owner | Hold actual reader/writer/Close/producer/native observation; cancel/Stop/lose authority before and after handoff; retain needed resources/conflicts until actual join and preserve independent late failures through repeated/copied Close. Unavailable notice cannot become joined success | Existing Source lifetime/Node authority+completion controls; new startup/input/manager interlock and installed stop tests must exercise both neighbors. Process Wait alone is insufficient, especially Forwarding's bounded command exit |
 | Restart/replacement/interruption/recovery / Installation | Same exact admitted generation explicitly restarts only after known completion; expired credential/State/Release or unresolved producer refuses. Resource-only forward replacement, failures before/after seal, selection, reload, Start, durable archival and ACK; kill original process then Wait, independently reopen exact prefix with fresh proofs, no repeat effects/adoption | Endpoint process-cut receipts are inspected precedent, not infrastructure PASS. Each new phase needs causal cut and uncertainty cases. Crash with unknown domain join may correctly remain repair-required; no automatic restart/reset |
@@ -4311,6 +4174,11 @@ outside that bounded evidence. No new claim is qualified by this design.
 
 
 ## Hosting domain boundary
+
+Forwarding and JOIN installations may omit the provider quota. Their signed
+Network authority, receiving token spends, channel credit, occupied queue slots
+and joined termination remain mandatory. A metered relay opens the named
+provider journal before listening and charges it through physical retirement.
 
 `internal/domain/hosting` owns provider-period policy, interface-counter charging, durable
 work/termination reservations and shared observation freshness. `internal/domain/node/hosting`
@@ -4409,7 +4277,7 @@ completion-unavailable notice retains every original owner until actual join.
 Canonical `descriptor stop` retains the exact archived process/pidfd, cgroup,
 manager, native namespace and entire original start chain. The original command
 reports through its one-use Startup only after Node (including Store and every
-transport/Admission/Hosting/producer/Guard/key user), State and all Startup inputs
+transport/Admission/Hosting/producer/key user), State and all Startup inputs
 and observations physically join. The report binds the actual original startup
 frame to a fresh root challenge. Cancellation, process exit, path absence and a
 copied ACK or result cannot replace it. A retained physical error blocks the

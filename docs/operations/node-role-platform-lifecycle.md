@@ -30,7 +30,7 @@ evidence.
 
 ## First installation
 
-Requires vacant State, participation, spend and Hosting roots (plus the
+Requires vacant State, participation and spend roots for the new role (plus the
 Descriptor Store root or Introduction Registry/History root for those roles, and
 the Issuer's separately prepared Admission/key/results roots).
 
@@ -42,15 +42,28 @@ the Issuer's separately prepared Admission/key/results roots).
    accept-profile ...` (or `network inspect` to verify). These consume already
    signed bytes; they create no roots and sign nothing. The State root must already
    exist and be vacant of history before the fresh pre-init below.
-3. `ardents-next hosting initialize --config HOSTING.json` initializes the durable
-   Hosting budget through `hosting.Initialize`. It is generic and role-agnostic.
+3. For Forwarding and JOIN, omit this step when the operator has no [provider quota](../adr/0138-make-relay-provider-quotas-optional.md). For a metered relay or another Node role,
+   `ardents-next hosting initialize --config HOSTING.json` initializes the durable
+   Hosting budget once for a new allowance. For an existing allowance, use its
+   original Hosting directory, including when deploying another role. Node roles
+   can name `/var/lib/ardents/roles/hosting` as their common `--hosting-root`.
+   An existing single-role plan can keep its role-local Hosting directory.
+
+   To adopt the shared location for an existing period, stop every user of the
+   old directory and complete any required recovery first. Expose the same
+   directory at the shared path or move it there on the same filesystem.
+   Update the affected plans, launch pins and units before relaunch. A newly
+   initialized directory or independent copy would grant a second budget.
+   If multiple independent histories already exist for one allowance, resolve
+   the provider accounting before deploying roles together. Ardents cannot
+   merge those histories.
 4. `ardents-next node prepare-plan ROLE --network NETWORK.json --node-id HEX
    --participation-root ... --spend-root ... --hosting-root ... --certificate ...
    --private-key ... --work TX:RX --termination TX:RX --retirement-wait-ms N
    --output PLAN.json` writes the role's exact runtime plan JSON from operator
    inputs (`--descriptor-root` for Descriptor, `--introduction-root` for
    Introduction, `--issuance` and `--bootstrap-work` for Issuer). It validates the
-   closed grammar and role-specific roots before exclusive output creation. A
+   closed grammar and role-specific roots before exclusive output creation. For an unmetered Forwarding or JOIN installation omit all three flags `--hosting-root`, `--work` and `--termination`. Omit the Hosting directory from the launch declaration’s writable roots. To change an existing metered installation, stop it, prepare and pin the new plan and install the matching unit before relaunch. Preserve the original journal for any other users of that allowance. A
    completed write and close precede the success receipt. It performs no State acceptance, no `hosting.Initialize` and no root
    creation; those stay the separate commands above. The produced plan decodes
    through the same node codec the runtime consumes.
@@ -71,8 +84,8 @@ the Issuer's separately prepared Admission/key/results roots).
 
 ## Stop and clean-stop verification
 
-`systemctl stop ardents-ROLE` cancels the runtime, which joins State, its
-observations, inputs and process protection before exit (`KillMode=control-group`,
+`systemctl stop ardents-ROLE` cancels the runtime, which joins its
+role listener, Route work, State and retained domain owners before exit (`KillMode=control-group`,
 `SendSIGKILL=no`, infinite stop wait). The operator confirms a clean stop: exit 130
 (clean requested cancellation) with a joined report. A failure exit, a retained
 producer or a completion-unavailable notice means completion is not established —

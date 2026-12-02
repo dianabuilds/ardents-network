@@ -32,7 +32,6 @@ Ubuntu profile. The manager invokes endpoint start-installed and the confined
 document worker.
 
 Network infrastructure
-  ardents platform template
   ardents network inspect --config <path>
   ardents diagnostics timeline
 

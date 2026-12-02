@@ -5,6 +5,8 @@ package endpoint_test
 import (
 	"bytes"
 	"context"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,7 +21,6 @@ import (
 	endpointreader "github.com/dianabuilds/ardents-network/internal/domain/endpoint/reader"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
-	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/reachability"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
@@ -73,16 +74,7 @@ func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []b
 		}
 	}()
 	root := t.TempDir()
-	budgetRoot := filepath.Join(root, "hosting")
-	start := time.Now().UTC().Truncate(time.Hour)
-	// Several actual Publisher and Reader reservations coexist on one provider.
-	if err := hosting.Initialize(budgetRoot, hosting.Policy{Provider: "installed document command test", Start: start, End: start.Add(2 * time.Hour), Unit: "GiB", Quantity: 1, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
-		t.Fatal(err)
-	}
-	plan := funding.Plan{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "reader"), HostingRoot: budgetRoot, Domain: 1,
-		Work:        hosting.Traffic{Tx: admission.ForwardClass.ByteLimit(), Rx: admission.ForwardClass.ByteLimit()},
-		Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()},
-	}
+	plan := funding.Plan{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "reader"), Domain: 1}
 	publisherRoute := plan
 	publisherRoute.Domain = 4
 	publisherRoute.InteriorRoot = filepath.Join(root, "introduction")
@@ -134,7 +126,18 @@ func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []b
 			t.Error(err)
 		}
 	}()
-	publisherListener, err := administration.Listen(publishSocket, publisher)
+	storage, err := endpointpublisher.OpenSnapshotStorage(ctx, instance.Root, math.MaxInt64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := storage.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	publisherListener, err := administration.Listen(publishSocket, publisher, func(caller context.Context, size int64, receive func(context.Context, io.Writer) error) error {
+		return publisher.StageSnapshot(caller, storage, size, receive)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

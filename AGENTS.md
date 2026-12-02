@@ -161,6 +161,8 @@ verification, or acceptance obligations.
   [ADR-0129](docs/adr/0129-require-platform-portability.md). Keep contracts,
   domain rules and implementation portable wherever possible. Use native code
   only for the host operation that requires it and keep the code at that boundary.
+- Group native mechanisms by capability under `internal/host/`; follow the
+  [host boundary and ownership rules](docs/development/repository-layout.md#host-operations-and-package-boundaries).
 - The repository has one root Go module. Maintained Go code belongs in thin
   `cmd/<name>` adapters and cohesive deep modules under `internal/<domain>`.
 - Do not create empty packages, speculative interfaces, or generic dumping

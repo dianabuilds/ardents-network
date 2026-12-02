@@ -1,4 +1,4 @@
-// Package endpoint owns one original installed participant: Startup, local
+// Package endpoint owns one original installed participant: local
 // Execution, State, permission exchange, shared funding parents and IPC children.
 // It joins children before returning their original roots. Domain authority and
 // policy remain with Installation, Execution, Network, Admission and Service owners.
@@ -12,11 +12,11 @@
 //
 // Start at command for CLI preparation, installed start and bounded reports.
 // history_preparation_linux.go owns the first signed State and local history
-// effects. launch authenticates and retains the original installed startup.
+// effects. launch verifies the installed generation before returning its plans.
 // participant_linux.go owns the shared funding and Execution lifetime and
 // joins Reader, Publisher and local IPC before returning those owners.
 // internal/permission owns original file exchange, while Stock authenticates
-// its response under the participant's live Startup check.
+// its response under the participant's preparation and Network checks.
 //
 // Responsibility clusters and their tests:
 //   - declaration binding: declarations.go (declarations_test.go; portable);

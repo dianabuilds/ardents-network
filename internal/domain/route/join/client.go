@@ -54,22 +54,18 @@ func (a *Acquisition) Join(ctx context.Context, config Config) (_ *Joined, resul
 		if err := errors.Join(ctx.Err(), a.caller.Err()); err != nil {
 			return err
 		}
-		// Prefix validates each original leg and its exact recipient together
-		// against a fresh view. Scoped claims additionally check their original
-		// logical owners before that observation. Do not repeat the same full
-		// owner checks immediately ahead of this read-only validation.
+		// Prefix freshly verifies the original legs and their exact recipient.
+		// Scoped claims also fence that observation with their logical owners.
 		if err := a.borrows.CheckRecipient(config.Duty, config.Deadline); err != nil {
 			return err
 		}
-		return errors.Join(ctx.Err(), a.originalCurrent())
+		return ctx.Err()
 	}
 	check := func() error {
 		if err := a.checkLocal(); err != nil {
 			return err
 		}
-		// physicalCheck already fully observes the original owners with and
-		// after the recipient check. Fence it locally instead of observing those same
-		// owners twice more without an intervening exchange or handoff.
+		// Fence the original acquisition again after the authority observation.
 		return errors.Join(physicalCheck(), a.checkLocal())
 	}
 	if err := check(); err != nil {
@@ -77,6 +73,7 @@ func (a *Acquisition) Join(ctx context.Context, config Config) (_ *Joined, resul
 	}
 	terminal, side, err := a.borrows.OpenChannel(child, ctx, config.Duty, config.Deadline, config.SetupDeadline)
 	var joined *Joined
+	var receive *framing.JoinReceiveReservation
 	defer func() {
 		callerFailure := ctx.Err()
 		terminal.JoinSetupInterruption()
@@ -88,6 +85,7 @@ func (a *Acquisition) Join(ctx context.Context, config Config) (_ *Joined, resul
 			}
 			result = errors.Join(result, a.cleanupJoin(joined, terminal))
 		}
+		receive.Release()
 	}()
 	if err != nil {
 		return nil, err
@@ -95,7 +93,14 @@ func (a *Acquisition) Join(ctx context.Context, config Config) (_ *Joined, resul
 	if err := check(); err != nil {
 		return nil, err
 	}
-	request := ardp.JoinRequest{Secret: config.Secret, Context: config.Context, Side: side, Deadline: config.SetupDeadline}
+	receive, err = terminal.ReserveJoinReceive()
+	if err != nil {
+		return nil, err
+	}
+	request := ardp.JoinRequest{
+		Secret: config.Secret, Context: config.Context, Side: side, Deadline: config.SetupDeadline,
+		ReceiveCredit: receive.Credit(),
+	}
 	if _, err := rand.Read(request.Nonce[:]); err != nil {
 		return nil, err
 	}
@@ -109,18 +114,19 @@ func (a *Acquisition) Join(ctx context.Context, config Config) (_ *Joined, resul
 	if err != nil {
 		return nil, err
 	}
-	status, err := ardp.DecodeJoinResult(frame.Body, request.Nonce)
-	if err != nil || frame.Kind != ardp.KindResult || frame.Lane != 1 || status != 0 {
+	grant, err := ardp.DecodeJoinResult(frame.Body, request.Nonce)
+	if err != nil || frame.Kind != ardp.KindResult || frame.Lane != 1 || grant.Status != 0 ||
+		grant.ReceiveCredit != request.ReceiveCredit {
 		return nil, errors.Join(errors.New("route JOIN refused"), err)
 	}
 	if err := check(); err != nil {
 		return nil, err
 	}
-	session, lane, err := terminal.PrepareJoined(physicalCheck)
+	session, lane, err := terminal.PrepareJoined(physicalCheck, receive, grant.SendCredit)
 	if err != nil {
 		return nil, err
 	}
-	joined = &Joined{acquisition: a, session: session, lane: lane, parent: terminal, retiring: make(chan struct{}), watcherDone: make(chan struct{}), end: config.Deadline,
+	joined = &Joined{fund: terminal.FundTraffic, acquisition: a, session: session, lane: lane, parent: terminal, retiring: make(chan struct{}), watcherDone: make(chan struct{}), end: config.Deadline,
 		setupEnd: config.SetupDeadline, side: side, secretDigest: sha256.Sum256(config.Secret[:]), intent: config.Context}
 	go joined.watch(ctx)
 	session.Start()

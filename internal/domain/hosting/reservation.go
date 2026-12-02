@@ -14,6 +14,7 @@ import (
 type ReservationRequest struct {
 	Work, Termination    Traffic
 	WorkUntil, HoldUntil time.Time
+	RequiredWork         JointTraffic // Optional provider-counted minimum, excluding Termination.
 }
 
 // Reservation holds admitted work and termination capacity until the
@@ -49,6 +50,9 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 		}
 		workCost, err := state.Policy.cost(request.Work)
 		if err != nil {
+			return err
+		}
+		if err := request.RequiredWork.checkCoverage(state.Policy, workCost); err != nil {
 			return err
 		}
 		terminalCost, err := state.Policy.cost(request.Termination)

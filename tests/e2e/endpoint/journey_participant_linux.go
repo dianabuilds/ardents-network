@@ -41,7 +41,7 @@ type JourneyParticipant struct {
 // no start-guard.json) and the S1 platform launch (platform main unit + canonical
 // workers, systemd start without root ACK, F-25 pre-start transfer).
 func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network SignedNetwork,
-	segmented bool, approve func(base, role string, request []byte) []byte, exercise func(JourneyParticipant)) {
+	largeTransfer bool, approve func(base, role string, request []byte) []byte, exercise func(JourneyParticipant)) {
 	t.Helper()
 	for _, dir := range []string{base, etcDir} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
@@ -90,7 +90,7 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 	candidateBundle, _, _ := releasefixture.SignedRelease(t, binary, "linux-amd64", true, true, 1, resources, rootAuthority, 2, 1)
 	candidateBundle, _ = CopyNativeDistribution(t, candidateBundle, filepath.Join(base, "candidate-distribution"))
 	request := string(InstallationRequest(t, bundle, pin, filepath.Join(base, "floors")))
-	request = DualInstallationRequest(t, request, base, segmented)
+	request = DualInstallationRequest(t, request, base, largeTransfer)
 	quoted := func(s string) string {
 		raw, err := json.Marshal(s)
 		if err != nil {
@@ -125,8 +125,12 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 	if err != nil {
 		t.Fatal("decode original journey declaration", err)
 	}
-	declaration.Headless.SnapshotRoot = filepath.Join(base, "snapshot-storage")
-	declaration.Headless.SnapshotQuotaBytes = 64 << 20
+	// The large-transfer journey also exercises declarations with default snapshot storage.
+	// Small installed journeys use an explicit quota.
+	if !largeTransfer {
+		declaration.Headless.SnapshotRoot = filepath.Join(base, "snapshot-storage")
+		declaration.Headless.SnapshotQuotaBytes = 64 << 20
+	}
 	boundRequest, err := json.Marshal(declaration)
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +152,7 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 	}
 	program := filepath.Join(installationRoot, "generations", selected.GenerationDigest, "ardents-linux-amd64")
 	credential := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}
-	PrepareLaunchRoots(t, base, program, request, "platform-led-journey-fixture", prepareHistoryOperation, uid, gid,
+	PrepareLaunchRoots(t, base, program, request, prepareHistoryOperation, uid, gid,
 		network.Epoch, network.Profile, network.Inputs, network.Materials)
 	InstallNativeUnit(t, requestPath, candidateBundle, program)
 	original := StartOriginalEndpoint(t)

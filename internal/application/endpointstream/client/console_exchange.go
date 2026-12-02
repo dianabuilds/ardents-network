@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"errors"
-	"time"
 
 	appconsole "github.com/dianabuilds/ardents-network/internal/application/console"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
@@ -56,8 +55,6 @@ func PublishLocalStream(ctx context.Context, socket string) error {
 	if err := checkHost(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
 	return runConsoleStream(ctx, "local byte-stream publication failed", func() (endpointstream.Stream, error) {
 		return DialPublishedStream(ctx, socket)
 	})

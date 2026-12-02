@@ -9,8 +9,7 @@
 //     (artifact_test.go, descriptor_artifact_test.go,
 //     forwarding_artifact_test.go, join_artifact_test.go)
 //   - candidate authorization, outer guards and retained release history:
-//     admission.go, descriptor_admission.go, forwarding_admission.go,
-//     join_admission.go (admission_linux_test.go, source_release_linux_test.go,
+//     admission.go (admission_linux_test.go, source_release_linux_test.go,
 //     forwarding_artifact_linux_test.go; linux)
 //   - authorization custody to handoff: admission.go
 //     (authorization_lifetime_linux_test.go; linux)

@@ -27,19 +27,17 @@ func TestInstallationNativeFreshStartupProperties(t *testing.T) {
 	if fresh.Manager == "" || fresh.Version == "" {
 		t.Fatal("native manager identity unavailable")
 	}
-	if !observation.Matches(fresh.Rounds[1].EndpointService, "MainPID", "u", uint32(os.Getpid())) {
+	if !observation.Matches(fresh.EndpointService, "MainPID", "u", uint32(os.Getpid())) {
 		t.Fatal("native test does not belong to original Endpoint MainPID")
 	}
-	for _, round := range fresh.Rounds {
-		if len(round.EndpointUnit) == 0 || len(round.EndpointService) == 0 || len(round.ReaderUnit) == 0 || len(round.ReaderSocket) == 0 || len(round.PublisherUnit) == 0 || len(round.PublisherSocket) == 0 {
-			t.Fatal("native fixed-object round incomplete")
-		}
+	if len(fresh.EndpointUnit) == 0 || len(fresh.EndpointService) == 0 || len(fresh.ReaderUnit) == 0 || len(fresh.ReaderSocket) == 0 || len(fresh.PublisherUnit) == 0 || len(fresh.PublisherSocket) == 0 {
+		t.Fatal("native fixed-object observation incomplete")
 	}
 	unit, service, err := Endpoint(ctx)
 	if err != nil {
 		t.Fatal("independent subprocess property observation", err)
 	}
-	for index, pair := range [][2]observation.Properties{{fresh.Rounds[1].EndpointUnit, unit}, {fresh.Rounds[1].EndpointService, service}} {
+	for index, pair := range [][2]observation.Properties{{fresh.EndpointUnit, unit}, {fresh.EndpointService, service}} {
 		for _, key := range []string{"Id", "ActiveState", "FragmentPath", "InvocationID", "ExecStartEx", "MainPID", "User", "Group", "Type", "RestrictAddressFamilies", "CapabilityBoundingSet", "NoNewPrivileges", "ProtectSystem", "ReadWritePaths"} {
 			fresh, found := pair[0][key]
 			original, known := pair[1][key]

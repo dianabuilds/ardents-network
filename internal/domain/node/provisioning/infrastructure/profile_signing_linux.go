@@ -68,7 +68,7 @@ func signNodeProfile(ctx context.Context, role nodeProvisioningRole, args []stri
 		return plan, nil, artifacts.ErrInput
 	}
 	check := func() error {
-		return errors.Join(plan.current(role, time.Now().UTC()), inputs.CheckProtected(), ctx.Err())
+		return errors.Join(plan.current(role, time.Now().UTC()), inputs.CheckRootOwned(), ctx.Err())
 	}
 	if err := check(); err != nil {
 		return plan, nil, err

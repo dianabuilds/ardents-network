@@ -201,19 +201,19 @@ func runNetworkPreparedStateChain(t *testing.T, command string, signer func(*tes
 		t.Fatal(err)
 	}
 	secondPlan["carrier"] = epoch.CarrierClosedQUIC
-	secondMessage = prepare("prepare-initial-node-record", secondPlan, "node-record.signing-input")
-	secondRecord = signPreparedNodeForTest(secondKey, secondMessage)
+	quicMessage := prepare("prepare-initial-node-record", secondPlan, "node-record.signing-input")
+	quicRecord := signPreparedNodeForTest(secondKey, quicMessage)
 	if signer != nil {
-		secondRecord, _ = signer(t, "node-record", secondPlan, secondKey, secondMessage)
+		quicRecord, _ = signer(t, "node-record", secondPlan, secondKey, quicMessage)
 	}
-	if !bytes.Equal(secondRecord, mixedFixture.Epoch.Inputs[1]) {
+	if !bytes.Equal(quicRecord, mixedFixture.Epoch.Inputs[1]) {
 		t.Fatal("QUIC record differs from independent oracle")
 	}
 	var mixedPlan map[string]any
 	_ = json.Unmarshal(preparationJSON(t, epochPlan), &mixedPlan)
-	mixedPlan["records"] = []string{preparationHex(record), preparationHex(secondRecord)}
+	mixedPlan["records"] = []string{preparationHex(record), preparationHex(quicRecord)}
 	mixedMessage := prepare("prepare-initial-epoch", mixedPlan, "epoch.unsigned")
-	if !bytes.Equal(mixedMessage, mixedFixture.Epoch.Raw[:len(mixedFixture.Epoch.Raw)-ed25519.SignatureSize]) {
+	if !bytes.Equal(signPreparedEpochForTest(stateKey, mixedMessage), mixedFixture.Epoch.Raw) {
 		t.Fatal("mixed-Carrier Epoch differs from independent oracle")
 	}
 	nodes := []map[string]any{}

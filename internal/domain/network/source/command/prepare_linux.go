@@ -57,7 +57,7 @@ func runSourceStatePreparation(ctx context.Context, args []string, out, diagnost
 		if errors.Is(err, preparation.ErrPrincipal) {
 			owner = "input"
 		}
-		return sourceStartupFailure(diagnostic, owner, err, nil)
+		return sourceStartupFailure(diagnostic, owner, err)
 	}
 	const receipt = "{\"operation\":\"source.prepare-state\",\"outcome\":\"state-prepared\"}\n"
 	if artifacts.WriteReport(ctx, out, []byte(receipt)) != nil {

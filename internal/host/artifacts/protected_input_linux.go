@@ -12,7 +12,6 @@ import (
 	"syscall"
 
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
-	"github.com/dianabuilds/ardents-network/internal/platform/ext4"
 )
 
 // ProtectedInput retains the original file and every direct ancestor. A later
@@ -139,15 +138,4 @@ func (s *ProtectedInput) Descriptor() *os.File {
 // Info reports the original admitted metadata.
 func (s *ProtectedInput) Info() os.FileInfo {
 	return s.info
-}
-
-// ErrNotExt4 reports refusal of a descriptor without native ext4 storage.
-var ErrNotExt4 = errors.New("original artifact requires native ext4")
-
-// RequireExt4 checks the filesystem of an already owned original descriptor.
-func RequireExt4(file *os.File) error {
-	if err := ext4.Require(file); err != nil {
-		return errors.Join(ErrNotExt4, err)
-	}
-	return nil
 }

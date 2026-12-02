@@ -17,7 +17,7 @@ const windowsFileAllAccess = 0x001f01ff
 // Preflight proves the selected parent volume and an empty original staging
 // object can carry the required descriptor before opening the Vault. It is not
 // a reservation; publication repeats the same checks on its own original file.
-func checkPrivatePermissionDestination(path string) error {
+func checkPrivatePermissionDestination(path string, beforeVault bool) error {
 	destination, err := filepath.Abs(path)
 	if err != nil {
 		return errors.Join(ErrPrivatePermissionUnavailable, err)
@@ -51,7 +51,7 @@ func checkPrivatePermissionDestination(path string) error {
 		if statErr != nil || !privatePermissionMetadata(opened) || !sameCredentialFile(existing, destination) {
 			validation = errors.Join(ErrPrivatePermissionUnavailable, statErr)
 		} else {
-			validation = checkPrivatePermissionProtection(existing)
+			validation = checkPrivatePermissionAccess(existing, opened)
 		}
 		if err := errors.Join(validation, existing.Close()); err != nil {
 			return errors.Join(ErrPrivatePermissionUnavailable, err, windows.CloseHandle(handle))
@@ -59,21 +59,11 @@ func checkPrivatePermissionDestination(path string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return errors.Join(ErrPrivatePermissionUnavailable, err, windows.CloseHandle(handle))
 	}
-	probe, err := createCredentialStaging(parent, ".ardents-permission-check-", true)
-	if err != nil {
-		return errors.Join(ErrPrivatePermissionUnavailable, err, windows.CloseHandle(handle))
+	var probeErr error
+	if beforeVault {
+		probeErr = probePrivatePermission(parent)
 	}
-	opened, statErr := probe.Stat()
-	var validation error
-	if statErr != nil || !privatePermissionMetadata(opened) || !sameCredentialFile(probe, probe.Name()) {
-		validation = errors.Join(ErrPrivatePermissionUnavailable, statErr)
-	} else {
-		validation = checkPrivatePermissionProtection(probe)
-	}
-	if err := errors.Join(validation, closeCredentialStaging(probe, probe.Name(), true, true), windows.CloseHandle(handle)); err != nil {
-		return errors.Join(ErrPrivatePermissionUnavailable, err)
-	}
-	return nil
+	return errors.Join(probeErr, windows.CloseHandle(handle))
 }
 
 func privatePermissionMetadata(info os.FileInfo) bool {
@@ -82,18 +72,24 @@ func privatePermissionMetadata(info os.FileInfo) bool {
 
 func checkPrivatePermissionVolume(handle windows.Handle) error {
 	var flags uint32
-	var filesystem [32]uint16
-	if err := windows.GetVolumeInformationByHandle(handle, nil, 0, nil, nil, &flags, &filesystem[0], uint32(len(filesystem))); err != nil {
+	if err := windows.GetVolumeInformationByHandle(handle, nil, 0, nil, nil, &flags, nil, 0); err != nil {
 		return errors.Join(ErrPrivatePermissionUnavailable, err)
 	}
-	if windows.UTF16ToString(filesystem[:]) != "NTFS" || flags&windows.FILE_PERSISTENT_ACLS == 0 || flags&windows.FILE_SUPPORTS_HARD_LINKS == 0 {
+	if flags&windows.FILE_PERSISTENT_ACLS == 0 || flags&windows.FILE_SUPPORTS_HARD_LINKS == 0 {
 		return ErrPrivatePermissionUnavailable
 	}
 	return nil
 }
 
-// checkPrivatePermissionProtection observes the held object's owner and DACL.
+// checkPrivatePermissionAccess observes the held object's owner and DACL.
 // No existing object's descriptor is changed to make a retry succeed.
+func checkPrivatePermissionAccess(file *os.File, metadata os.FileInfo) error {
+	if !privatePermissionMetadata(metadata) {
+		return ErrPrivatePermissionUnavailable
+	}
+	return checkPrivatePermissionProtection(file)
+}
+
 func checkPrivatePermissionProtection(file *os.File) error {
 	if file == nil {
 		return ErrPrivatePermissionUnavailable

@@ -21,7 +21,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 // IssuerConfig declares one original authenticated duty and prepared issuing
@@ -115,11 +114,6 @@ func listenIssuer(ctx context.Context, config IssuerConfig, retained bool) (_ *I
 			result = f.joinedStartupFailure(result)
 		}
 	}()
-	var err error
-	f.process, err = processguard.Open(f.ctx, processguard.IssuerProfile)
-	if err != nil {
-		return nil, err
-	}
 	if err := f.admission(); err != nil {
 		return nil, err
 	}
@@ -175,7 +169,7 @@ func (f *issuerInvocation) current() (network.RuntimeView, error) {
 	if err := f.issuing.Check(); err != nil {
 		return network.RuntimeView{}, f.failedObservation(err, "issuance")
 	}
-	// Reobserve process/State after key and journal I/O, before transport effects.
+	// Reobserve participation and signed State after key and journal I/O, before transport effects.
 	return f.currentBase()
 }
 
@@ -248,12 +242,12 @@ func (f *issuerInvocation) reserve(ctx context.Context, end time.Time, work host
 	if _, err := f.current(); err != nil {
 		return nil, err
 	}
-	held, err := f.budget.Reserve(ctx, hosting.ReservationRequest{Work: work, Termination: f.config.Termination, WorkUntil: end, HoldUntil: end.Add(5 * time.Second)})
+	held, err := f.budget.Reserve(ctx, hosting.ReservationRequest{
+		Work: work, Termination: f.config.Termination, WorkUntil: end, HoldUntil: end.Add(5 * time.Second),
+		RequiredWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
+	})
 	if err != nil {
 		return nil, err
-	}
-	if err := f.budget.CoversJoint(ctx, held, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit}); err != nil {
-		return nil, errors.Join(err, held.ReleaseJoined())
 	}
 	if _, err := f.current(); err != nil {
 		return nil, errors.Join(err, held.ReleaseJoined())

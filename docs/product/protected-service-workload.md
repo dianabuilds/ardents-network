@@ -23,11 +23,12 @@ including text, uses the same bidirectional byte stream. Endpoint selects the
 protected Route. File publication serves an immutable snapshot.
 
 [ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md)
-removes the fixed total-size ceiling from the product contract. One user
-transfer may span independently admitted Service Connections and reports one
-authenticated result. The current implementation still applies the 4 MiB
-bounds described below. Publication and transfer retain storage reservations,
-bounded buffers, backpressure and authority checks.
+keeps the whole file on its original authenticated Connection while the
+protected transport is healthy. After a transport break, the endpoints can
+resume at confirmed offsets with the same Target and Service Instance. Each
+transfer reports one authenticated result. Bounded buffers and backpressure
+limit memory independently of file size. Private staging space, the active
+Publication and the original permissions still bound what can finish.
 
 The first delivery is a closed test network with explicitly provisioned Nodes,
 State authority, time witness, issuers and finite resource permissions.
@@ -45,9 +46,7 @@ The admitted Endpoint/worker engineering profiles are Ubuntu 22.04 LTS
 security-updated package revisions enter each candidate's inventory. The
 platform contract is a capability floor (Ubuntu 22.04+, fail-closed) rather
 than a frozen version whitelist, accepted under
-[ADR-0126](../adr/0126-admit-platform-by-capability-floor.md). Infrastructure
-(Source/Forwarding) runtime code still pins Ubuntu 24.04/systemd 255 until the
-gated #643 migration adopts the same floor there.
+[ADR-0126](../adr/0126-admit-platform-by-capability-floor.md). Direct Source and Node roles can serve the network without a service manager.
 A WSL run can test mechanisms but cannot qualify the complete Ubuntu host.
 
 The protected job includes both the reader and Publisher Application process
@@ -89,16 +88,16 @@ ordered bytes, flow control, continuity and terminal result. Local AAI4 framing
 and the authenticated byte-stream context apply to every ordinary connection.
 Content type does not select a protocol or Service profile.
 
-Each direction admits up to 4 MiB per Connection within the existing bounded
-operation lifetime. Authority loss and earlier resource deadlines still stop
+Both directions share one healthy authenticated Connection for the duration of the transfer.
+Memory use is bounded independently of total file length. Authority loss and earlier resource deadlines still stop
 the exchange. Qualification must exercise arbitrary binary bytes, directional
 EOF, backpressure, interruption, revocation and joined cleanup.
 
 ## Interaction
 
-1. The Publisher selects one regular local file, at most 4 MiB. A trusted
+1. The Publisher selects one regular local file. A trusted
    local importer opens it without following symlinks and produces an immutable
-   owner-authorized snapshot. Reject special files, changing input and oversize input before publication. No arbitrary path is accepted
+   owner-authorized snapshot. Reject special files, changing input and a failed storage reservation before publication. No arbitrary path is accepted
    from a network request.
 2. The isolated worker receives only that snapshot and its scoped local
    Application attachment. The Endpoint owns Instance authentication,
@@ -106,8 +105,8 @@ EOF, backpressure, interruption, revocation and joined cleanup.
    those operations succeed.
 3. The reader enters a Target Link. Endpoint admits local
    authority, verifies the exact destination, and makes one ordinary protected
-   Connection before transferring bytes.
-4. The Service returns a bounded response and closes its send direction.
+   Connection before transferring bytes. After a physical interruption, the reader reconnects to the same Instance within the original recovery bounds.
+4. The Service streams the response and closes its send direction.
    The reader waits for EOF and authenticated terminal completion before presenting a completed result.
    Render plain text: escape terminal control characters, including ESC,
    C0/C1 controls other than line feed and tab, and bidi control characters.
@@ -130,7 +129,7 @@ and its large-stream tests remain broader than this document viewer.
 
 The receiver closes its sending direction. The Publisher writes the selected
 snapshot bytes directly and closes its sending direction. Empty files are valid.
-The receiver enforces the byte bound and accepts success only after directional
+The receiver accepts success only after directional
 EOF, authenticated terminal success and joined cleanup. The transfer has no
 content-specific request, header, status record or encoding validation.
 

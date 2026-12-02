@@ -24,7 +24,7 @@ import (
 // installed ardents-source principal/unit. Actual signatures, State acceptance,
 // original files and CLI are genuine; no startup/Guard/serving is supplied.
 func TestSourcePreparationNativeInitialNetworkAndNonrootState(t *testing.T) {
-	parent := networkfixture.ProtectedExt4Parent(t)
+	parent := networkfixture.ProtectedParent(t)
 	command, commandBytes := networkfixture.PinnedProvisionProgram(t, "ARDENTS_INFRASTRUCTURE_PROVISION_PROGRAM")
 	run := func(args ...string) []byte {
 		t.Helper()

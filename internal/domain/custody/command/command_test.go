@@ -10,7 +10,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -481,23 +480,7 @@ func (probe *privateDeliveryProbe) ReadAdmissionRequestCommitment(context.Contex
 
 func TestPrivatePermissionUnavailableBeforeVaultOrPrompt(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "absent-vault")
-	destination := filepath.Join(t.TempDir(), "permission")
-	if runtime.GOOS == "linux" {
-		destination = "/proc/ardents-private-permission-test"
-		// The native filesystem profile selects actual ext2; the ordinary
-		// portable test uses procfs as a separately unsupported filesystem.
-		if root := os.Getenv("ARDENTS_TEST_EXT2"); root != "" {
-			directory, err := os.MkdirTemp(root, "permission-command-")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.RemoveAll(directory) })
-			destination = filepath.Join(directory, "permission")
-		}
-	}
-	if runtime.GOOS == "windows" {
-		destination = filepath.Join(t.TempDir(), "missing-parent", "permission")
-	}
+	destination := filepath.Join(t.TempDir(), "missing-parent", "permission")
 	probe := &privateDeliveryProbe{}
 	var output bytes.Buffer
 	err := run(t.Context(), []string{"issue-admission-permission", "-vault-root", root,

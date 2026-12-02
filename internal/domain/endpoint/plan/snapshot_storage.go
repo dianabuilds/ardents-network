@@ -3,7 +3,7 @@ package plan
 import "errors"
 
 // validateSnapshotStorage admits only a distinct storage root and a finite
-// byte reservation. Absence declares no staging storage for this Endpoint.
+// byte reservation. When omitted, the installed Publisher stages an anonymous file in its existing private publication root.
 func validateSnapshotStorage(plan Headless) error {
 	if plan.SnapshotRoot == "" && plan.SnapshotQuotaBytes == 0 {
 		return nil

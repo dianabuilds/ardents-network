@@ -2,13 +2,19 @@ package publisher
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
+	"github.com/dianabuilds/ardents-network/internal/domain/publication"
+	"github.com/dianabuilds/ardents-network/internal/domain/publication/durable"
+	"github.com/dianabuilds/ardents-network/internal/domain/publication/instance"
 )
 
 func TestSnapshotStorageReservesBeforeReceiveAndReleasesOnAbort(t *testing.T) {
@@ -27,7 +33,7 @@ func TestSnapshotStorageReservesBeforeReceiveAndReleasesOnAbort(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer local.Close()
-	owner := &Publisher{ctx: t.Context(), boundary: func() error { return nil }, local: local, principal: [32]byte{3}}
+	owner := &Publisher{ctx: t.Context(), check: func() error { return nil }, local: local, principal: [32]byte{3}}
 	refusedReceive := func(context.Context, io.Writer) error {
 		t.Error("refused reservation called receive")
 		return nil
@@ -39,6 +45,19 @@ func TestSnapshotStorageReservesBeforeReceiveAndReleasesOnAbort(t *testing.T) {
 	if err := owner.StageSnapshot(t.Context(), storage, 3, refusedReceive); !errors.Is(err, errSnapshotStage) {
 		t.Fatalf("over-quota staging = %v", err)
 	}
+	owner.plan = Plan{InstanceRoot: filepath.Join(t.TempDir(), "instance"), Root: filepath.Join(t.TempDir(), "publication")}
+	before := time.Now().UTC().Truncate(time.Second)
+	private, err := instance.Initialize(t.Context(), instance.Config{Root: owner.plan.InstanceRoot, NetworkID: [32]byte{4}, NotBefore: before, NotAfter: before.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := private.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.StageSnapshot(t.Context(), storage, 2, refusedReceive); !errors.Is(err, instance.ErrPending) || storage.busy.Load() || SnapshotFailureStage(err) != "publication-instance-response-pending" {
+		t.Fatal("pending Instance reached staging or lost its refusal cause", err)
+	}
+	acceptSnapshotInstance(t, owner.plan)
 
 	aborted := errors.New("client aborted after sending input")
 	err = owner.StageSnapshot(t.Context(), storage, 2, func(_ context.Context, output io.Writer) error {
@@ -64,5 +83,66 @@ func TestSnapshotStorageReservesBeforeReceiveAndReleasesOnAbort(t *testing.T) {
 	}
 	if err := owner.StageSnapshot(t.Context(), storage, 2, func(context.Context, io.Writer) error { return aborted }); !errors.Is(err, aborted) {
 		t.Fatalf("failed Publisher handoff retained the reservation: %v", err)
+	}
+
+	private, err = instance.Open(t.Context(), owner.plan.InstanceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer private.Close()
+	credential, err := private.Credential(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := credential.Delegation()
+	history, err := durable.Open(t.Context(), durable.Config{Root: owner.plan.Root, Network: value.Network, Target: value.Target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := private.Bind(t.Context(), history)
+	if err != nil {
+		t.Fatal(errors.Join(err, history.Close()))
+	}
+	if err := errors.Join(binding.Consume(t.Context()), private.Close(), history.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.StageSnapshot(t.Context(), storage, 2, refusedReceive); !errors.Is(err, instance.ErrSuccessorRequired) || storage.busy.Load() || SnapshotFailureStage(err) != "publication-instance-successor-required" {
+		t.Fatal("consumed Instance reached staging or lost its refusal cause", err)
+	}
+}
+
+func acceptSnapshotInstance(t *testing.T, plan Plan) {
+	t.Helper()
+	private, err := instance.Open(t.Context(), plan.InstanceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer private.Close()
+	raw, err := private.Request(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := publication.ParseServiceRequest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, signer, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(signer)
+	transcript, err := publication.ServiceCredentialTranscript(request, [32]byte(public), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := publication.BuildServiceResponse(raw, append(transcript, ed25519.Sign(signer, transcript)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := private.Accept(t.Context(), response); err != nil {
+		t.Fatal(err)
+	}
+	if err := private.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -13,6 +13,8 @@ func (connection *client) receive() {
 	defer close(connection.receiveDone)
 	reader := bufio.NewReader(connection.connection)
 	var header [4]byte
+	var payload []byte
+	defer func() { clear(payload) }()
 	outputEnded := false
 	for {
 		if _, err := io.ReadFull(reader, header[:]); err != nil {
@@ -38,7 +40,10 @@ func (connection *client) receive() {
 			connection.finishReceive(endpointstream.Outcome{Class: endpointstream.LocalFailure, Reason: "Endpoint Application response frame is invalid"}, errors.New("local Application response frame is invalid"))
 			return
 		}
-		data := make([]byte, int(length))
+		if payload == nil {
+			payload = make([]byte, endpointstream.MaximumFrame)
+		}
+		data := payload[:length]
 		if _, err := io.ReadFull(reader, data); err != nil {
 			connection.finishReceive(endpointstream.Outcome{Class: endpointstream.LocalFailure, Reason: "Endpoint Application response frame was incomplete"}, err)
 			return

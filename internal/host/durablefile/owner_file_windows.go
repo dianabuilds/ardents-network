@@ -70,9 +70,9 @@ func CreateOwnerOnlyTemp(root, prefix string) (*os.File, error) {
 	return nil, errors.New("temporary file name attempts exhausted")
 }
 
-// OpenOwnerOnlyLease opens a fixed-name, non-sharing lease file on Windows.
+// openOwnerOnlyLease opens a fixed-name, non-sharing lease file on Windows.
 // On creation it sets the owner and DACL before the file becomes visible.
-func OpenOwnerOnlyLease(path string, disposition uint32) (windows.Handle, error) {
+func openOwnerOnlyLease(path string, disposition uint32) (windows.Handle, error) {
 	attributes, err := ownerOnlyAttributes()
 	if err != nil {
 		return 0, err

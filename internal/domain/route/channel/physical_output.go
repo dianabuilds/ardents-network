@@ -97,19 +97,33 @@ func frameDeadlineResult(conn net.Conn, err error) FrameOutput {
 	return result
 }
 
-// WriteFrame writes one canonical frame for a caller that already owns its
-// serialization, allowance and deadline. Nested framing witnesses stay here.
+// WriteRelayedJoinFrame emits the exact canonical frame retained by the JOIN
+// relay. The relay has checked the frame and owns its buffer through output.
+// The lower transport retains the same physical failure provenance as for a
+// locally generated frame.
+func WriteRelayedJoinFrame(conn net.Conn, raw []byte) FrameOutput {
+	if len(raw) < ardp.HeaderSize {
+		return FrameOutput{failure: errors.New("route JOIN relay frame unavailable")}
+	}
+	return writeExternalFrameBytes(conn, raw[6], raw)
+}
+
+// WriteFrame writes one frame owned by the caller, retaining lower failures.
 func WriteFrame(conn net.Conn, frame ardp.Frame) FrameOutput {
 	raw, err := ardp.EncodeFrame(frame)
 	if err != nil {
 		return FrameOutput{failure: err}
 	}
-	out := writePhysicalOutput(conn, frame.Kind, raw, nil, frame.Kind == ardp.KindCredit)
+	return writeExternalFrameBytes(conn, frame.Kind, raw)
+}
+
+func writeExternalFrameBytes(conn net.Conn, kind uint8, raw []byte) FrameOutput {
+	out := writePhysicalOutput(conn, kind, raw, nil, kind == ardp.KindCredit)
 	result := FrameOutput{failure: out.err}
 	if out.failure != nil {
 		result.physical = out.failure
 		if !out.nested {
-			result.physical = &physicalWriteFailure{kind: frame.Kind, cause: out.failure}
+			result.physical = &physicalWriteFailure{kind: kind, cause: out.failure}
 		}
 	}
 	return result
@@ -223,15 +237,33 @@ func writePhysicalOutput(conn net.Conn, kind uint8, raw []byte, initial error, c
 // queued work consumes neither physical output nor credit. A failed started
 // frame invalidates the shared framing boundary even when Write returns zero.
 func (s *Session) write(l *Lane, f ardp.Frame, terminal bool) error {
-	raw, err := ardp.EncodeFrame(f)
-	if err != nil {
-		return err
+	return s.writeFrame(l, f, terminal, nil)
+}
+
+func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte) error {
+	valid, encode := ardp.ValidFrame, ardp.EncodeFrame
+	joined := s.joinReceiveLane == l
+	if joined {
+		valid, encode = ardp.ValidJoinFrame, ardp.EncodeJoinFrame
 	}
-	release, err := s.turn(l, f, terminal, uint64(len(raw)))
+	if raw != nil {
+		if err := ardp.EncodeBytesInPlace(raw, f.Lane, joined); err != nil {
+			return err
+		}
+	} else if !valid(f) {
+		return errors.New("closed lane frame is invalid")
+	}
+	release, err := s.turn(l, f, terminal, uint64(ardp.HeaderSize+len(f.Body)))
 	if err != nil {
 		return err
 	}
 	defer release()
+	if raw == nil {
+		raw, err = encode(f)
+		if err != nil {
+			return err
+		}
+	}
 	if s.check != nil {
 		if err := s.check(); err != nil {
 			s.Retire(err)
@@ -258,7 +290,8 @@ func (s *Session) write(l *Lane, f ardp.Frame, terminal bool) error {
 		}
 	}
 	cost := uint64(len(raw))
-	if cost > s.limit-s.used {
+	charge := s.sessionChargeLocked(l, f.Kind, cost)
+	if charge > s.limit-s.used {
 		s.mu.Unlock()
 		return errors.New("route byte allowance exhausted")
 	}
@@ -313,7 +346,7 @@ func (s *Session) write(l *Lane, f ardp.Frame, terminal bool) error {
 			l.handshakeOutput += uint32(len(f.Body))
 		}
 	}
-	s.used += cost
+	s.debitLocked(l, charge)
 	if f.Kind == ardp.KindAdmit && f.Lane == 0 {
 		if l.refill != nil {
 			l.refill.witness = s.used
@@ -326,7 +359,8 @@ func (s *Session) write(l *Lane, f ardp.Frame, terminal bool) error {
 	// selected CREDIT it must join its actual writer under bounded cleanup;
 	// expiring it inside TLS can poison a healthy multiplexed parent.
 	joinRequest := f.Kind == ardp.KindBytes && l.joinRequestOutput
-	control := f.Kind == ardp.KindCredit || f.Kind == ardp.KindEOF || l.controlOutput != 0 || joinRequest
+	creditGrant := f.Kind == ardp.KindCredit || f.Kind == ardp.KindForwardingCredit
+	control := creditGrant || f.Kind == ardp.KindEOF || l.controlOutput != 0 || joinRequest
 	s.activeControl = control
 	s.activeEnd = end
 	s.activeDeadline = &outputDeadline{lane: l, end: end, cutoff: end}
@@ -353,8 +387,11 @@ func (s *Session) write(l *Lane, f ardp.Frame, terminal bool) error {
 			// Cleanup may emit CLOSE only once this original OPEN is
 			// admitted to Write, never merely because its deadline started.
 			l.openEmitted = true
-		} else if f.Kind == ardp.KindCredit {
+		} else if creditGrant {
 			credit := binary.BigEndian.Uint32(f.Body)
+			if f.Kind == ardp.KindForwardingCredit {
+				credit -= Window
+			}
 			if credit > l.queuedCredit {
 				output.err = errors.New("route unearned receive credit")
 				refused = true
@@ -379,7 +416,7 @@ func (s *Session) write(l *Lane, f ardp.Frame, terminal bool) error {
 	// nested TLS still retains every preceding physical record from this write.
 	if output.physical {
 		l.physicalAttempts++
-		if f.Kind != ardp.KindCredit {
+		if !creditGrant {
 			l.payloadAttempts++
 		}
 	}

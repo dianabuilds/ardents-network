@@ -131,8 +131,8 @@ func writeNodeReleasePlan(role nodeReleaseRole, ctx context.Context, args []stri
 		return nil, err
 	}
 	files := []artifactio.Content{{Name: string(role) + "-release-plan.json", Data: result}}
-	if err := artifactio.Publish(ctx, destination, files, inputs.CheckProtected, nil); err != nil {
+	if err := artifactio.Publish(ctx, destination, files, inputs.CheckRootOwned, nil); err != nil {
 		return nil, err
 	}
-	return bytes.Clone(result), inputs.CheckProtected()
+	return bytes.Clone(result), inputs.CheckRootOwned()
 }

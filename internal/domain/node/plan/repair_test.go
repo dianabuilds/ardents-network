@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 func TestRepairDeclarationBindsRoleAndOrderedRoots(t *testing.T) {
@@ -20,7 +18,7 @@ func TestRepairDeclarationBindsRoleAndOrderedRoots(t *testing.T) {
 		roots = append(roots, path)
 		plan[name] = path
 	}
-	plan["process_profile"] = processguard.DescriptorProfile
+	plan["process_profile"] = DescriptorProfile
 	original := marshalTestPlan(t, plan)
 	pins, got, err := RepairDeclaration("descriptor", original)
 	if err != nil || pins.NetworkID != network.NetworkID || !slices.Equal(roots, got) {

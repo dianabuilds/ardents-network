@@ -4,6 +4,8 @@ This bounded successor slice reuses the maintained Hosting arithmetic and
 durable transaction semantics described in network-route-node.md and
 private-admission.md. It grants no admission, token or network authority.
 
+Installed Endpoint file transfer uses no provider journal. Forwarding and JOIN relays opt in by declaring their provider root and reservation bounds together. An explicitly configured budget must reopen successfully before service. Removing or losing a journal never switches a configured relay to unmetered operation.
+
 The `internal/domain/hosting` owner provides Initialize,
 Open, Observe, Sample, Reserve, Close and Reservation.Release. Policy, Traffic and
 Observation retain finite provider-period bounds and separate Tx/Rx counts.
@@ -28,7 +30,7 @@ shared canonical byte decoder owns the same policy/checksum/floor validation as
 ordinary runtime opening. Inspection does not call runtime observation, measure
 or charge new traffic, reserve capacity, return a reservation, or lend a Budget.
 It is historical observation, not current capacity or installation permission.
-Check reobserves original bytes/native identities and writable ext4 path flags;
+Check reobserves original bytes/native identities and whether the retained filesystem is writable;
 real failure permanently denies that lifetime. Close seals local admission before
 joining its original readers and physical closes, returning the allowance lease
 last and retaining late failure/cancellation. No timeout or process-exit claim
@@ -180,11 +182,11 @@ possibly committed return.
 `JointTraffic` declares maximum Tx, Rx and their shared Total: both component
 maxima fit Total and together cover it. Provider `tx` costs Tx, `rx` costs Rx,
 and `tx+rx` costs Total. This accounts a shared bidirectional workload without
-charging both directional maxima as independent traffic. `CoversJoint` checks
-that its provider-counted capacity fits the original Work reservation, excluding
-Termination; it neither certifies directional workload behavior nor attributes
-interface measurements or Carrier overhead. Role envelope construction remains
-with the caller, not Hosting.
+charging both directional maxima as independent traffic. `Reserve` can require
+minimum coverage from the initial Work, and `ReserveAdditionalJoint` can require
+it from the original Work. Each checks the minimum in the same durable
+transaction as the reservation, with Termination excluded. The caller owns
+role envelope construction and Carrier overhead.
 
 For a deterministic tx+rx example, suppose total capacity is 100 MiB, measured
 use is 10 MiB, watermark is 1 MiB and original Work/Termination reserve is

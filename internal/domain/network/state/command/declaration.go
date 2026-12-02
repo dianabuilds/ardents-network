@@ -4,7 +4,7 @@ import (
 	"errors"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // offlineDeclaration contains detached inputs for one local State operation.
@@ -25,7 +25,7 @@ func decodeDeclaration(raw []byte, operation string) (offlineDeclaration, error)
 		Materials [][]byte                    `json:"materials,omitempty"`
 		Profile   []byte                      `json:"profile,omitempty"`
 	}
-	if (operation != "accept-epoch" && operation != "accept-profile" && operation != "inspect") || artifacts.DecodeObject(raw, &input) != nil ||
+	if (operation != "accept-epoch" && operation != "accept-profile" && operation != "inspect") || strictjson.DecodeObject(raw, &input) != nil ||
 		(operation != "accept-epoch" && (len(input.Epoch) != 0 || len(input.Inputs) != 0 || len(input.Materials) != 0)) ||
 		(operation != "accept-profile" && len(input.Profile) != 0) {
 		return offlineDeclaration{}, errors.New("invalid offline State declaration")

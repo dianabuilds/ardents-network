@@ -21,10 +21,11 @@ var ErrRecoveryExhausted = errors.New("service Connection recovery bound reached
 // neither proves that work joined nor grants a replacement Attachment.
 type RecoveryEpisode struct {
 	generation   uint64
+	base         uint64 // Last generation confirmed by progress from the peer.
+	lastOffered  uint64 // Includes rejected and unanswered proposals.
 	lastProgress time.Time
 	cutoff       time.Time
 	deadline     time.Time
-	proposals    int
 	active       *RecoveryTicket
 	stopped      bool
 }
@@ -43,7 +44,7 @@ func NewRecoveryEpisode(generation uint64, started, cutoff time.Time) (*Recovery
 	if generation == 0 || started.IsZero() || !started.Before(cutoff) {
 		return nil, ErrIntegrity
 	}
-	return &RecoveryEpisode{generation: generation, lastProgress: started, cutoff: cutoff}, nil
+	return &RecoveryEpisode{generation: generation, base: generation, lastOffered: generation, lastProgress: started, cutoff: cutoff}, nil
 }
 
 // Progress records actual authenticated byte/control progress, never an open
@@ -54,19 +55,51 @@ func (episode *RecoveryEpisode) Progress(at time.Time) {
 	}
 }
 
-// Begin spends a proposal and retains its ticket until Commit or joined Reject.
+// PeerProgress confirms that the peer installed this local generation. A local
+// commit or write alone cannot renew an episode whose response may have been
+// lost. Only the original record reader supplies new peer progress.
+func (episode *RecoveryEpisode) PeerProgress(at time.Time) {
+	episode.Progress(at)
+	if !episode.stopped && episode.active == nil && episode.generation > episode.base {
+		episode.base = episode.generation
+		episode.deadline = time.Time{}
+	}
+}
+
+// ReplacementGenerationAllowed permits skipped proposals inside the original
+// finite episode. No attachment can install a generation already used locally.
+func ReplacementGenerationAllowed(base, offered uint64) bool {
+	return offered > base && offered-base <= recoveryProposalLimit
+}
+
+// Begin spends a fresh Reader proposal number, including when a prior proposal
+// could not be answered. It retains the ticket until Commit or joined Reject.
 func (episode *RecoveryEpisode) Begin(failedGeneration uint64, detected time.Time) (*RecoveryTicket, error) {
+	if episode.lastOffered == ^uint64(0) {
+		return nil, ErrIntegrity
+	}
+	next := episode.lastOffered + 1
+	if !ReplacementGenerationAllowed(episode.base, next) {
+		return nil, ErrRecoveryExhausted
+	}
+	return episode.BeginOffered(failedGeneration, next, detected)
+}
+
+// BeginOffered retains the Reader's exact number on the Publisher. Missing an
+// earlier proposal does not renew its budget or require it to replay that
+// proposal. An already offered generation can never open a second attachment.
+func (episode *RecoveryEpisode) BeginOffered(failedGeneration, offered uint64, detected time.Time) (*RecoveryTicket, error) {
+	if offered <= episode.lastOffered || !ReplacementGenerationAllowed(episode.base, offered) {
+		return nil, ErrIntegrity
+	}
 	if err := episode.Start(failedGeneration, detected); err != nil {
 		return nil, err
 	}
 	if episode.active != nil {
 		return nil, errors.New("service Connection recovery proposal already retained")
 	}
-	if episode.proposals >= recoveryProposalLimit {
-		return nil, ErrRecoveryExhausted
-	}
-	ticket := &RecoveryTicket{generation: episode.generation + 1, deadline: episode.deadline, retry: episode.proposals > 0}
-	episode.proposals++
+	ticket := &RecoveryTicket{generation: offered, deadline: episode.deadline, retry: offered-episode.base > 1}
+	episode.lastOffered = offered
 	episode.active = ticket
 	return ticket, nil
 }
@@ -120,8 +153,6 @@ func (episode *RecoveryEpisode) Commit(ticket *RecoveryTicket, at time.Time) err
 	ticket.consumed = true
 	episode.active = nil
 	episode.generation = ticket.generation
-	episode.proposals = 0
-	episode.deadline = time.Time{}
 	return nil
 }
 
@@ -132,7 +163,7 @@ func (episode *RecoveryEpisode) Stop() { episode.stopped = true }
 // Owns checks the original unconsumed ticket at the current generation.
 func (episode *RecoveryEpisode) Owns(ticket *RecoveryTicket) bool {
 	return ticket != nil && !ticket.consumed && episode.active == ticket &&
-		episode.generation != ^uint64(0) && ticket.generation == episode.generation+1
+		ticket.generation == episode.lastOffered && ticket.generation > episode.generation
 }
 
 // Deadline returns the original deadline fixed by Start.
@@ -140,7 +171,8 @@ func (episode *RecoveryEpisode) Deadline() time.Time { return episode.deadline }
 
 // CanRetry reports whether the bound permits another proposal after retirement.
 func (episode *RecoveryEpisode) CanRetry(at time.Time) bool {
-	return !episode.stopped && episode.proposals < recoveryProposalLimit && at.Before(episode.deadline)
+	return !episode.stopped && episode.lastOffered != ^uint64(0) &&
+		episode.lastOffered-episode.base < recoveryProposalLimit && at.Before(episode.deadline)
 }
 
 // Generation returns the Attachment generation reserved by the proposal.

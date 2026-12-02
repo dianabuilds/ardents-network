@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/administration"
-	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
@@ -160,17 +159,44 @@ func TestNativeInstalledEndpointByteStream(t *testing.T) {
 // its own outcome, plus setup and joined cleanup outside that product lifetime.
 const fullInstalledJourneyParticipantTimeout = 12 * time.Minute
 
-func TestNativeEndpointSegmentedInstalledPair(t *testing.T) {
-	payload := int64(admission.ForwardClass.ByteLimit()) + (1 << 20)
+func transferJourneyEvidence(streams *[2]endpointfixture.JourneyStream) *installedReceiverEvidence {
+	if streams == nil {
+		return nil
+	}
+	// Fixture receivers meter the same loopback interface. Each of six
+	// payload legs can contribute to both Tx and Rx. Allow framing and
+	// control traffic on top of that aggregate. Two diagnostic TCP reference
+	// transfers add at most four loopback-counter bytes per payload byte.
+	const mib = 1 << 20
+	payload := uint64(streams[0].Bytes + streams[1].Bytes)
+	return &installedReceiverEvidence{
+		recovery:          &installedRecoverySpends{},
+		sharedLoopbackMiB: 100 + (20*payload+mib-1)/mib,
+	}
+}
+
+// Use the same offered traffic on the local manager pair and across hosts.
+func continuationDuplex(replyRate int64) [2]endpointfixture.JourneyStream {
+	size := int64(admission.ForwardClass.ByteLimit()) + (1 << 20)
+	return [2]endpointfixture.JourneyStream{{Bytes: size, Seed: 1}, {Bytes: size, Seed: 2, BytesPerSecond: replyRate}}
+}
+
+func continuationFile() [2]endpointfixture.JourneyStream {
+	size := int64(admission.ForwardClass.ByteLimit()) + (1 << 20)
+	return [2]endpointfixture.JourneyStream{{Bytes: size, Seed: 3}, {}}
+}
+
+func TestNativeEndpointLargeTransferInstalledPair(t *testing.T) {
 	t.Run("bidirectional", func(t *testing.T) {
-		streams := [2]endpointfixture.JourneyStream{
-			{Bytes: payload, Seed: 1},
-			{Bytes: payload, Seed: 2, BytesPerSecond: 512 << 10},
-		}
+		streams := continuationDuplex(512 << 10)
+		runNativeEndpointPlatformLedJourney(t, true, &streams, false)
+	})
+	t.Run("bidirectional-unpaced", func(t *testing.T) {
+		streams := continuationDuplex(0)
 		runNativeEndpointPlatformLedJourney(t, true, &streams, false)
 	})
 	t.Run("published-binary-file", func(t *testing.T) {
-		streams := [2]endpointfixture.JourneyStream{{Bytes: payload, Seed: 3}, {}}
+		streams := continuationFile()
 		runNativeEndpointPlatformLedJourney(t, true, &streams, true)
 	})
 }
@@ -193,11 +219,8 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 	buildCache := endpointfixture.GoEnv(t, "GOCACHE")
 	base := endpointfixture.EnsurePairBaseRootfs(t)
 	carrier := string(transport.ClosedCarrierTCP)
-	var spends *installedRecoverySpends
-	if streams != nil {
-		spends = &installedRecoverySpends{}
-	}
-	f, _ := installedServiceNetwork(t, carrier, &installedReceiverEvidence{recovery: spends})
+	evidence := transferJourneyEvidence(streams)
+	f, _ := installedServiceNetwork(t, carrier, evidence)
 	network := endpointfixture.BuildSignedNetwork(t, f.spec)
 	guestBinary := journeyCompileParticipant(t, repoRoot)
 	// Prebuild the canonical consumer and static worker on the host so the guests
@@ -217,6 +240,13 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 		guests[i] = endpointfixture.BootPairGuest(t, base, runID, label, goRoot, repoRoot, modCache, buildCache)
 	}
 	endpointfixture.VerifyDistinctManagers(t, guests[:])
+	if byteStream && streams == nil {
+		// Both Ubuntu guests are already booted and independently identified.
+		// Exercise a real reader and confined worker without a distribution label.
+		if err := os.Remove(filepath.Join(guests[1].Rootfs(), "usr/lib/os-release")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -293,7 +323,7 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 		if hello.Operation != "hello" || hello.Role != role || hello.Nonce != hex.EncodeToString(nonce[:]) {
 			t.Fatal("foreign journey fixture client")
 		}
-		endpointfixture.SendPairMessage(t, conn, endpointfixture.PairMessage{Operation: "network", Network: &network, Segmented: streams != nil})
+		endpointfixture.SendPairMessage(t, conn, endpointfixture.PairMessage{Operation: "network", Network: &network, LargeTransfer: streams != nil})
 		approvalRoot := filepath.Join(t.TempDir(), role)
 		if err := os.MkdirAll(approvalRoot, 0700); err != nil {
 			t.Fatal(err)
@@ -319,10 +349,6 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 			publish.Operation = "file-publish"
 		}
 	}
-	publication := exchange(0, publish)
-	if publication.Link == "" {
-		t.Fatal("installed publisher supplied no Link")
-	}
 	identities[1] = startAdmit(1, "reader")
 	if identities[0][1] == identities[1][1] {
 		t.Fatal("participants share a manager invocation")
@@ -331,6 +357,14 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 		if declared[0][j] == "" || declared[1][j] == "" || declared[0][j] == declared[1][j] {
 			t.Fatal("participants share a declared principal")
 		}
+	}
+	var directBefore [2]float64
+	if streams != nil {
+		directBefore = measureJourneyTCP(t, peers[0], *streams, "before")
+	}
+	publication := exchange(0, publish)
+	if publication.Link == "" {
+		t.Fatal("installed publisher supplied no Link")
 	}
 	if byteStream {
 		sent := bytes.Repeat([]byte{129, 0, 254, 3, 5}, 5000)
@@ -345,17 +379,28 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 		started := time.Now()
 		read := exchange(1, request)
 		if read.Failure != "" && read.Proof != nil {
+			logJourneyTiming(t, "interrupted Reader", read.Timing)
 			t.Logf("installed Reader failed after receiving %d bytes: %s", read.Proof.Bytes, read.Failure)
 		}
+		transferDuration := time.Since(started)
 		results := []endpointfixture.PairMessage{read}
 		if filePublication {
-			if withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"}); withdrawn.Original != identities[0] {
+			withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"})
+			if withdrawn.Original != identities[0] {
 				t.Fatal("file was withdrawn by a different invocation")
+			}
+			if withdrawn.Failure != "" {
+				t.Fatalf("installed file withdrawal failed: %s", withdrawn.Failure)
 			}
 		} else {
 			results = append(results, exchange(0, endpointfixture.PairMessage{Operation: "stream-result"}))
 		}
+		var directAfter [2]float64
+		if streams != nil {
+			directAfter = measureJourneyTCP(t, peers[0], *streams, "after")
+		}
 		for i, result := range results {
+			logJourneyTiming(t, fmt.Sprintf("Ardents direction %d", i), result.Timing)
 			if result.Failure != "" || result.Original != identities[1-i] {
 				var received int64
 				if result.Proof != nil {
@@ -376,11 +421,13 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 			if result.Proof == nil || *result.Proof != expected.Proof() || len(result.Body) != 0 {
 				t.Fatalf("installed stream direction %d differs: observed %+v, expected %+v", i, result.Proof, expected.Proof())
 			}
+			logJourneyRatio(t, i, result.Timing, directBefore[i], directAfter[i], streams[i].BytesPerSecond)
 		}
-		if duration := time.Since(started); streams != nil && !filePublication && duration <= 60*time.Second {
-			t.Fatalf("installed local-pair stream completed within the old Reader window: %s", duration)
+		if streams != nil && !filePublication && streams[1].BytesPerSecond > 0 && transferDuration <= 60*time.Second {
+			t.Fatalf("installed local-pair stream completed within the old Reader window: %s", transferDuration)
 		}
 		if streams != nil {
+			t.Logf("authenticated CLI transfer: reader received %d bytes, sent %d bytes in %s (%.2f MiB/s combined)", streams[0].Bytes, streams[1].Bytes, transferDuration, float64(streams[0].Bytes+streams[1].Bytes)/(1<<20)/transferDuration.Seconds())
 			logTransferRSS(t, before, sampleTransferRSS(t, exchange, identities))
 		}
 		for i := range peers {
@@ -391,8 +438,8 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 				t.Fatalf("byte-stream participant did not join: %v: %s", err, &outputs[i])
 			}
 		}
-		if spends != nil {
-			requireTransferAccounting(t, spends, streams[0].Bytes)
+		if evidence != nil {
+			requireTransferAccounting(t, evidence.recovery, streams[0].Bytes+streams[1].Bytes)
 		}
 		t.Log("two independently admitted installed Endpoints exchanged byte-equal data in both directions via the public CLI")
 		return
@@ -508,20 +555,25 @@ func TestNativeEndpointCrossHostJourney(t *testing.T) {
 }
 
 func TestNativeInstalledEndpointByteStreamContinuation(t *testing.T) {
-	bytesPerDirection := int64(admission.ForwardClass.ByteLimit()) + (1 << 20)
-	streams := [2]endpointfixture.JourneyStream{
-		{Bytes: bytesPerDirection, Seed: 1},
-		{Bytes: bytesPerDirection, Seed: 2, BytesPerSecond: 512 << 10},
-	}
+	streams := continuationDuplex(512 << 10)
+	runNativeEndpointCrossHostJourney(t, &streams, false)
+}
+
+func TestNativeInstalledEndpointUnpacedDuplexContinuation(t *testing.T) {
+	streams := continuationDuplex(0)
 	runNativeEndpointCrossHostJourney(t, &streams, false)
 }
 
 func TestNativeInstalledEndpointBinaryFileContinuation(t *testing.T) {
-	streams := [2]endpointfixture.JourneyStream{
-		{Bytes: int64(admission.ForwardClass.ByteLimit()) + (1 << 20), Seed: 3},
-		{},
-	}
+	streams := continuationFile()
 	runNativeEndpointCrossHostJourney(t, &streams, true)
+}
+
+// Uses the same generated bytes, direction, and installed Route as the file
+// scenario. The publishing CLI feeds the protected stream directly.
+func TestNativeInstalledEndpointUnidirectionalByteStream(t *testing.T) {
+	streams := continuationFile()
+	runNativeEndpointCrossHostJourney(t, &streams, false)
 }
 
 func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream, filePublication bool) {
@@ -548,11 +600,8 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 	t.Cleanup(func() { routeFixtureBindHost = previousBind })
 
 	carrier := string(transport.ClosedCarrierTCP)
-	var spends *installedRecoverySpends
-	if streams != nil {
-		spends = &installedRecoverySpends{}
-	}
-	f, store := installedServiceNetwork(t, carrier, &installedReceiverEvidence{recovery: spends})
+	evidence := transferJourneyEvidence(streams)
+	f, store := installedServiceNetwork(t, carrier, evidence)
 	network := endpointfixture.BuildSignedNetwork(t, f.spec)
 	for _, node := range f.spec.Nodes {
 		t.Logf("fixture route node %d endpoint %s", node.NodeID[0], node.Endpoint)
@@ -716,7 +765,7 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 			t.Logf("journey channel bound participant %d (%s) from %s", matched, roles[matched], conn.RemoteAddr())
 		}
 		for i := range peers {
-			endpointfixture.SendPairMessage(t, peers[i], endpointfixture.PairMessage{Operation: "network", Network: &network, Segmented: streams != nil})
+			endpointfixture.SendPairMessage(t, peers[i], endpointfixture.PairMessage{Operation: "network", Network: &network, LargeTransfer: streams != nil})
 		}
 	}
 	var declared [2][3]string
@@ -759,6 +808,7 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 	if streams != nil {
 
 		before := sampleTransferRSS(t, exchange, identities)
+		directBefore := measureJourneyTCP(t, peers[0], *streams, "before")
 		publicationCommand := "stream-publish"
 		if filePublication {
 			publicationCommand = "file-publish"
@@ -770,17 +820,28 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 		started := time.Now()
 		read := exchange(1, endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &streams[1]})
 		if read.Failure != "" && read.Proof != nil {
+			logJourneyTiming(t, "interrupted Reader", read.Timing)
 			t.Logf("installed Reader failed after receiving %d bytes: %s", read.Proof.Bytes, read.Failure)
 		}
+		transferDuration := time.Since(started)
 		results := []endpointfixture.PairMessage{read}
 		if filePublication {
-			if withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"}); withdrawn.Original != identities[0] {
+			withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"})
+			if withdrawn.Original != identities[0] {
 				t.Fatal("file was withdrawn by a different invocation")
+			}
+			if withdrawn.Failure != "" {
+				t.Fatalf("installed file withdrawal failed: %s", withdrawn.Failure)
 			}
 		} else {
 			results = append(results, exchange(0, endpointfixture.PairMessage{Operation: "stream-result"}))
 		}
+		var directAfter [2]float64
+		if streams != nil {
+			directAfter = measureJourneyTCP(t, peers[0], *streams, "after")
+		}
 		for i, result := range results {
+			logJourneyTiming(t, fmt.Sprintf("Ardents direction %d", i), result.Timing)
 			if result.Failure != "" || result.Original != identities[1-i] {
 				t.Fatalf("installed stream direction %d failed or changed invocation: %s", i, result.Failure)
 			}
@@ -791,10 +852,12 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 			if result.Proof == nil || *result.Proof != expected.Proof() || len(result.Body) != 0 {
 				t.Fatalf("installed stream direction %d differs: observed %+v, expected %+v", i, result.Proof, expected.Proof())
 			}
+			logJourneyRatio(t, i, result.Timing, directBefore[i], directAfter[i], streams[i].BytesPerSecond)
 		}
-		if duration := time.Since(started); !filePublication && duration <= 60*time.Second {
-			t.Fatalf("installed stream completed within the old Reader window: %s", duration)
+		if !filePublication && streams[1].BytesPerSecond > 0 && transferDuration <= 60*time.Second {
+			t.Fatalf("installed stream completed within the old Reader window: %s", transferDuration)
 		}
+		t.Logf("authenticated CLI transfer: reader received %d bytes, sent %d bytes in %s (%.2f MiB/s combined)", streams[0].Bytes, streams[1].Bytes, transferDuration, float64(streams[0].Bytes+streams[1].Bytes)/(1<<20)/transferDuration.Seconds())
 		logTransferRSS(t, before, sampleTransferRSS(t, exchange, identities))
 		for i := range peers {
 			exchange(i, endpointfixture.PairMessage{Operation: "finish"})
@@ -807,7 +870,7 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 				t.Fatal("installed stream participant did not join", waitErr)
 			}
 		}
-		requireTransferAccounting(t, spends, streams[0].Bytes)
+		requireTransferAccounting(t, evidence.recovery, streams[0].Bytes+streams[1].Bytes)
 		t.Logf("two real admitted host managers verified %d published bytes and %d reply bytes", streams[0].Bytes, streams[1].Bytes)
 		return
 	}
@@ -902,27 +965,33 @@ func logTransferRSS(t *testing.T, before, after [2]uint64) {
 	}
 }
 
-// Each segmented transfer requires two fresh Rendezvous admissions per
-// Connection. Related controls can add traffic but cannot reuse a token or role
-// channel. Check the genuine Receiving and Hosting owners after both users join.
+// A healthy transfer opens one paired JOIN. Its two original admissions and
+// the fresh rights spent on those same channels are separate observations.
 func requireTransferAccounting(t *testing.T, proof *installedRecoverySpends, payload int64) {
 	t.Helper()
-	limit := int64(endpointstream.ByteStreamSegmentDirectionalLimit)
-	minimum := 2 * ((payload + limit - 1) / limit)
 	actual := proof.joinAccepted.Load()
-	if actual < minimum || actual%2 != 0 {
-		t.Fatalf("accepted %d JOIN roles, need at least %d complete fresh pairs", actual, minimum)
+	if actual != 2 {
+		t.Fatalf("healthy transfer opened %d JOIN roles, want exactly two", actual)
 	}
 	if err := proof.presentations.Check(int(actual)); err != nil {
 		t.Fatal(err)
+	}
+	refilled := proof.joinRefilled.Load()
+	refilledSides := 0
+	proof.joinRefillSides.Range(func(_, _ any) bool {
+		refilledSides++
+		return true
+	})
+	if payload > int64(admission.ForwardClass.ByteLimit()) && refilledSides != 2 {
+		t.Fatalf("transfer beyond the original JOIN allowance refilled %d of the two original sides", refilledSides)
 	}
 	proof.requireJoinBudgetReleased(t, t.Context())
 	observation, err := proof.joinBudget.Observe(t.Context())
 	if err != nil || observation.UsedBytes == 0 {
 		t.Fatalf("JOIN Hosting usage was not retained: %+v, %v", observation, err)
 	}
-	t.Logf("fresh JOIN admissions=%d, JOIN Hosting used bytes=%d, retained reserve bytes=%d",
-		actual, observation.UsedBytes, observation.ReservedBytes)
+	t.Logf("original JOIN admissions=%d, accepted JOIN refills=%d, JOIN Hosting used bytes=%d, retained reserve bytes=%d",
+		actual, refilled, observation.UsedBytes, observation.ReservedBytes)
 }
 
 // crossHostSSHArgs keeps the publisher transport non-interactive: a missing key
@@ -1075,4 +1144,66 @@ for i in $(seq 1 20); do /usr/sbin/groupdel ardents-endpoint 2>/dev/null; getent
 rm -rf ` + base + ` ` + etcDir + `
 echo host-cleanup-done
 `
+}
+
+// The controller runs on the Reader host. The Publisher's existing fixture TCP
+// socket crosses the same physical hosts, including in the cross-host profile.
+func measureJourneyTCP(t *testing.T, publisher net.Conn, streams [2]endpointfixture.JourneyStream, phase string) (rates [2]float64) {
+	t.Helper()
+	const op = "measure-tcp"
+	endpointfixture.SendPairMessage(t, publisher, endpointfixture.PairMessage{Operation: op, Reference: &streams})
+	local, err := endpointfixture.ExchangeJourneyBaseline(t.Context(), publisher, streams[1], streams[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := endpointfixture.ReceivePairMessage(t, publisher)
+	if remote.Operation != op || remote.Proof == nil || remote.Timing == nil {
+		t.Fatal("incomplete direct TCP exchange")
+	}
+	proofs := [2]endpointfixture.JourneyStreamProof{local.Proof(), *remote.Proof}
+	timings := [2]*endpointfixture.JourneyTiming{&local.Timing, remote.Timing}
+	for direction, source := range streams {
+		expected := endpointfixture.NewJourneyStreamOutput()
+		if _, err := io.Copy(expected, source.Reader()); err != nil || proofs[direction] != expected.Proof() {
+			t.Fatal("direct TCP reference changed bytes", err)
+		}
+		if source.Bytes == 0 {
+			continue
+		}
+		m := timings[direction]
+		if m.Windows == 0 || m.Elapsed <= 0 {
+			t.Fatal("incomplete direct TCP measurement")
+		}
+		logJourneyTiming(t, fmt.Sprintf("direct TCP %s direction %d", phase, direction), m)
+		rates[direction] = m.MiBPerSecond()
+	}
+	return rates
+}
+
+func logJourneyRatio(t *testing.T, direction int, timing *endpointfixture.JourneyTiming, before, after float64, pace int64) {
+	t.Helper()
+	if timing == nil || before <= 0 || after <= 0 {
+		return
+	}
+	mean := (before + after) / 2
+	drift := max(before, after) / min(before, after)
+	status := "stable unpaced reference"
+	if pace > 0 {
+		status = "input-paced reference"
+	}
+	if drift > 1.10 {
+		status = "unstable reference; diagnostic only"
+	}
+	t.Logf("direction %d: %s, %.2f%% of paired TCP (%.2f / %.2f MiB/s), baseline drift %.1f%%, input cap %d B/s (0 = unpaced)", direction, status, 100*timing.MiBPerSecond()/mean, timing.MiBPerSecond(), mean, 100*(drift-1), pace)
+}
+
+func logJourneyTiming(t *testing.T, label string, m *endpointfixture.JourneyTiming) {
+	t.Helper()
+	if m == nil || m.Elapsed <= 0 {
+		return
+	}
+	t.Logf("%s: first byte %s, body %s, payload %.2f MiB/s, slowest of %d one-MiB windows %.2f MiB/s, longest delivery gap %s after %d bytes", label, m.FirstByte, m.Elapsed, m.MiBPerSecond(), m.Windows, m.SlowestMiBPerSecond, m.LongestGap, m.LongestGapOffset)
+	if m.AfterLast > 0 {
+		t.Logf("%s: last payload byte to CLI exit %s", label, m.AfterLast)
+	}
 }

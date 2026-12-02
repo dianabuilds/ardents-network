@@ -119,6 +119,20 @@ func (in *Inputs) Read(path string, maximum int64) ([]byte, error) {
 	return original.raw, in.Check()
 }
 
+// CheckRootOwned requires a root caller and root-controlled input files and
+// ancestors. Check compares each original mode and owner with the held file.
+func (in *Inputs) CheckRootOwned() error {
+	if os.Geteuid() != 0 {
+		return ErrInput
+	}
+	for _, input := range in.files {
+		if input.info.Sys().(*syscall.Stat_t).Uid != 0 || input.info.Mode().Perm()&0022 != 0 {
+			return ErrInput
+		}
+	}
+	return in.Check()
+}
+
 func (in *Inputs) Check() error {
 	if in.failed != nil {
 		return in.failed

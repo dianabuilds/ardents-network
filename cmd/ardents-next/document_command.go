@@ -16,7 +16,15 @@ var errDocumentUsage = errors.New("invalid document command arguments")
 
 func runDocumentCommand(ctx context.Context, arguments []string, diagnostic io.Writer) int {
 	if err := executeDocumentCommand(ctx, arguments); err != nil {
-		fmt.Fprintln(diagnostic, documentFailure(err))
+		if errors.Is(err, errDocumentUsage) {
+			fmt.Fprintln(diagnostic, participantUsage)
+			return 2
+		}
+		if arguments[0] == "publish" {
+			fmt.Fprintln(diagnostic, administration.PublishFailure(err))
+			return 1
+		}
+		fmt.Fprintln(diagnostic, localread.Failure(err))
 		return 2
 	}
 	return 0
@@ -37,11 +45,4 @@ func executeDocumentCommand(ctx context.Context, arguments []string) error {
 	default:
 		return errDocumentUsage
 	}
-}
-
-func documentFailure(err error) string {
-	if errors.Is(err, errDocumentUsage) {
-		return participantUsage
-	}
-	return localread.Failure(err)
 }

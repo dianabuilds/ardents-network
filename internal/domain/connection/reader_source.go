@@ -28,6 +28,7 @@ type InitiatorSourceConfig struct {
 	Operation     *executionruntime.Operation
 	Source        *prefix.Prefix
 	PrepareSource func(context.Context) (prefix.Config, error)
+	ReplayBudget  *ReplayBudget
 	// PrepareRoute funds the already selected Introduction and Rendezvous
 	// through this exact retained Source before the short capsule setup starts.
 	// Nil means Stock is provisioned independently; actual HELLO presentation
@@ -59,7 +60,6 @@ type InitiatorSource struct {
 	flights           sync.WaitGroup
 	owner             *AuthenticatedAttachment
 	stream            *Stream
-	previous          *Stream
 	failure           error
 	once              sync.Once
 	closeErr          error
@@ -71,19 +71,6 @@ type InitiatorSource struct {
 // claim precedes ownership transfer and every lookup/presentation effect;
 // failed construction never closes a caller-owned or sibling Source.
 func NewInitiatorSource(config InitiatorSourceConfig) (*InitiatorSource, error) {
-	return newInitiatorSource(config, nil)
-}
-
-// NewContinuedInitiatorSource owns an independently funded Source for the
-// one already confirmed next segment of the original Reader operation.
-func NewContinuedInitiatorSource(config InitiatorSourceConfig, continuation *ReaderContinuation) (*InitiatorSource, error) {
-	if continuation == nil {
-		return nil, errContinuationRefused
-	}
-	return newInitiatorSource(config, continuation)
-}
-
-func newInitiatorSource(config InitiatorSourceConfig, continuation *ReaderContinuation) (*InitiatorSource, error) {
 	if config.Operation == nil || config.Source == nil || config.History == nil || config.Rendezvous == nil {
 		return nil, errIntegrity
 	}
@@ -128,14 +115,6 @@ func newInitiatorSource(config InitiatorSourceConfig, continuation *ReaderContin
 		if err := errors.Join(checkOriginal(), ctx.Err(), config.Operation.CheckReader()); err != nil {
 			return err
 		}
-		if continuation != nil {
-			previous, err := continuation.consume(config, target)
-			if err != nil {
-				return err
-			}
-			source.previous = previous
-			return nil
-		}
 		return config.Operation.ClaimConnection(localContext)
 	})
 	if err == nil {
@@ -174,10 +153,10 @@ func (source *InitiatorSource) localLocked() error {
 }
 
 func (source *InitiatorSource) check() error {
-	return source.checkWithJoin(nil)
+	return source.checkWithJoin(nil, true)
 }
 
-func (source *InitiatorSource) checkWithJoin(physical *join.Joined) error {
+func (source *InitiatorSource) checkWithJoin(physical *join.Joined, observe bool) error {
 	if source == nil || source.self != source || source.ctx == nil || source.config.Operation == nil || source.config.Source == nil {
 		return errIntegrity
 	}
@@ -192,7 +171,9 @@ func (source *InitiatorSource) checkWithJoin(physical *join.Joined) error {
 		if source.scope == nil {
 			return errIntegrity
 		}
-		current = physical.CheckSourceCaller(source.scope, source.config.Operation.Context(), source.config.Network, source.config.Profile, source.config.WorkSafetyMaximum)
+		current = physical.CheckSourceCaller(source.scope, source.config.Operation.Context(), source.config.Network, source.config.Profile, source.config.WorkSafetyMaximum, observe)
+	} else if !observe {
+		return errIntegrity
 	} else if source.scope == nil {
 		// Constructor checks the actual original Prefix before its scope
 		// transfer. No constructed consumer uses this preparation path.
@@ -261,7 +242,9 @@ func (source *InitiatorSource) Close() error {
 // attachmentSetupDeadline selects the original absolute setup bound once.
 // Rounding cannot extend a caller's earlier deadline (ADR-0121).
 func attachmentSetupDeadline(ctx context.Context, now time.Time, bounds ...time.Time) time.Time {
-	end := now.Add(30 * time.Second)
+	// Leave one second for differences between the sender's and receiver's
+	// clocks. Receivers still enforce the original thirty-second ceiling.
+	end := now.Add(29 * time.Second)
 	if callerEnd, ok := ctx.Deadline(); ok && callerEnd.Before(end) {
 		end = callerEnd
 	}
@@ -384,7 +367,7 @@ func (source *InitiatorSource) AuthenticateInitial() (_ *AuthenticatedAttachment
 	}
 	excluded := append(append([]route.Member(nil), source.config.Exclusions...), route.Member{NodeID: intro.NodeID, PublicKey: intro.PublicKey, FamilyID: intro.FamilyID})
 	rendezvous, until, err := handle.Rendezvous(source.config.Rendezvous, 0, excluded)
-	if err != nil || source.config.WorkSafetyMaximum.After(until) {
+	if err != nil {
 		return nil, errors.Join(errIntegrity, err)
 	}
 	if err := handle.CheckRendezvous(rendezvous, excluded); err != nil {
@@ -395,7 +378,11 @@ func (source *InitiatorSource) AuthenticateInitial() (_ *AuthenticatedAttachment
 			return nil, fmt.Errorf("connection initial Route preparation: %w", err)
 		}
 	}
-	setupEnd := attachmentSetupDeadline(source.ctx, time.Now(), source.config.WorkSafetyNotAfter, descriptor.Introduction.NotAfter)
+	// Bind the initial logical lifetime once to signed peer and retained Route bounds.
+	maximum := min(source.config.WorkSafetyMaximum.Unix(), until.Unix(), descriptor.Publication.Delegation().NotAfter.Unix(), descriptor.Introduction.NotAfter.Unix())
+	workEnd := min(maximum, source.config.WorkSafetyNotAfter.Unix())
+	recoveryEnd := min(source.config.NoNewRecoveryAfter.Unix(), workEnd-(source.config.WorkSafetyNotAfter.Unix()-source.config.NoNewRecoveryAfter.Unix()))
+	setupEnd := attachmentSetupDeadline(source.ctx, time.Now(), time.Unix(workEnd, 0), descriptor.Introduction.NotAfter)
 	if !time.Now().Before(setupEnd) {
 		return nil, errIntegrity
 	}
@@ -404,7 +391,7 @@ func (source *InitiatorSource) AuthenticateInitial() (_ *AuthenticatedAttachment
 	request := capsule.Request{Network: source.config.Network, Target: source.target, PublicationDigest: descriptor.PublicationDigest,
 		Revision: descriptor.Introduction.Revision, RendezvousNode: rendezvous.NodeID, RendezvousDutyGeneration: rendezvous.RecordGeneration,
 		ProfileDigest: source.config.Profile, AttachmentGeneration: 1, Deadline: setupEnd,
-		WorkSafetyNotAfter: source.config.WorkSafetyNotAfter.Unix(), WorkSafetyMaximum: source.config.WorkSafetyMaximum.Unix(), NoNewRecoveryAfter: source.config.NoNewRecoveryAfter.Unix()}
+		WorkSafetyNotAfter: workEnd, WorkSafetyMaximum: maximum, NoNewRecoveryAfter: recoveryEnd}
 	defer clear(request.JoinSecret[:])
 	if _, err := rand.Read(request.JoinSecret[:]); err != nil {
 		return nil, err
@@ -437,7 +424,7 @@ func (source *InitiatorSource) AuthenticateInitial() (_ *AuthenticatedAttachment
 		return nil
 	}, func() error {
 		var err error
-		physical, err = acquisition.Join(source.physical, join.Config{Duty: rendezvous, Secret: request.JoinSecret, Context: request.HandshakeContext, Deadline: source.config.WorkSafetyNotAfter, SetupDeadline: setupEnd})
+		physical, err = acquisition.Join(source.physical, join.Config{Duty: rendezvous, Secret: request.JoinSecret, Context: request.HandshakeContext, Deadline: time.Unix(workEnd, 0).UTC(), SetupDeadline: setupEnd})
 		if err != nil {
 			return fmt.Errorf("connection initial JOIN: %w", err)
 		}
@@ -481,17 +468,7 @@ func (source *InitiatorSource) AuthenticateInitial() (_ *AuthenticatedAttachment
 // OpenStream installs this genuine original replacement source before record
 // actors start. It consumes only the same original initial authentication;
 // replacement never constructs another Application operation or byte contract.
-func (source *InitiatorSource) OpenStream(contract executionruntime.StreamContract) (*Stream, error) {
-	return source.openStream(contract, false)
-}
-
-// OpenSegment opens the first Connection in a continuing transfer or resumes
-// the exact confirmed transition retained by a fresh continued Source.
-func (source *InitiatorSource) OpenSegment(contract executionruntime.StreamContract) (*Stream, error) {
-	return source.openStream(contract, true)
-}
-
-func (source *InitiatorSource) openStream(contract executionruntime.StreamContract, segmented bool) (_ *Stream, result error) {
+func (source *InitiatorSource) OpenStream(contract executionruntime.StreamContract) (_ *Stream, result error) {
 	if err := source.check(); err != nil {
 		return nil, err
 	}
@@ -499,11 +476,6 @@ func (source *InitiatorSource) openStream(contract executionruntime.StreamContra
 	if err := source.localLocked(); err != nil || source.stream != nil {
 		source.mu.Unlock()
 		return nil, errors.Join(errIntegrity, err)
-	}
-	previous := source.previous
-	if previous != nil && !segmented {
-		source.mu.Unlock()
-		return nil, errContinuationRefused
 	}
 	source.flights.Add(1)
 	owner := source.owner
@@ -516,11 +488,7 @@ func (source *InitiatorSource) openStream(contract executionruntime.StreamContra
 			return nil, err
 		}
 	}
-	var opening *segmentOpening
-	if segmented {
-		opening = &segmentOpening{reader: previous, start: previous == nil}
-	}
-	stream, err := owner.openStreamWithSegment(contract, nil, source, nil, opening)
+	stream, err := owner.openStream(contract, nil, source, source.config.ReplayBudget)
 	if err != nil {
 		return nil, err
 	}

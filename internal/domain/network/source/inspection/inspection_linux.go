@@ -13,7 +13,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/preparation"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 // Request selects one Source and the original files used to authenticate it.
@@ -65,7 +64,7 @@ func InspectLatest(ctx context.Context, request Request) (response source.Messag
 	if err != nil {
 		return response, err
 	}
-	if plan.ProcessProfile != processguard.SourceProfile {
+	if plan.ProcessProfile != servingdeclaration.ProcessProfile {
 		return response, artifacts.ErrInput
 	}
 	config, err := preparation.StateConfig(plan)

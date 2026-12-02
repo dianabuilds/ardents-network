@@ -12,6 +12,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 var (
@@ -35,7 +36,7 @@ func preparePlansFromFiles(ctx context.Context, networkFile, sourceFile, declara
 		return errPreparationInput
 	}
 	var owner state.AuthorityDeclaration
-	if artifacts.DecodeObject(ownerRaw, &owner) != nil {
+	if strictjson.DecodeObject(ownerRaw, &owner) != nil {
 		return errPreparationInput
 	}
 	// The established local Network owner projection builds the reference
@@ -50,7 +51,7 @@ func preparePlansFromFiles(ctx context.Context, networkFile, sourceFile, declara
 		return errPreparationInput
 	}
 	var declared endpoint.SourcePlan
-	if artifacts.DecodeObject(sourceRaw, &declared) != nil {
+	if strictjson.DecodeObject(sourceRaw, &declared) != nil {
 		return errPreparationInput
 	}
 	declarationRaw, err := artifacts.ReadBoundedFile(declarationFile, 8<<10)
@@ -58,7 +59,7 @@ func preparePlansFromFiles(ctx context.Context, networkFile, sourceFile, declara
 		return errPreparationInput
 	}
 	var declaration endpoint.PlanDeclaration
-	if artifacts.DecodeObject(declarationRaw, &declaration) != nil {
+	if strictjson.DecodeObject(declarationRaw, &declaration) != nil {
 		return errPreparationInput
 	}
 	return endpoint.PreparePlans(ctx, config, declared, declaration, outputDirectory)
@@ -76,7 +77,7 @@ func prepareHistoriesFromFiles(ctx context.Context, planFile, bundleFile, profil
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	if artifacts.UniqueJSON(decoder) != nil {
+	if strictjson.UniqueJSON(decoder) != nil {
 		return errPreparationInput
 	}
 	if _, err := decoder.Token(); err != io.EOF {

@@ -16,6 +16,34 @@ func (p *Prefix) Replenish(ctx context.Context) error {
 	if p == nil || ctx == nil {
 		return errors.New("route refill prefix absent")
 	}
+	release, err := p.beginFunding(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return p.replenish(ctx, 0)
+}
+
+func (p *Prefix) beginFunding(ctx context.Context) (func(), error) {
+	p.lifetimeMu.Lock()
+	if p.fundingTurn == nil {
+		p.fundingTurn = make(chan struct{}, 1)
+	}
+	turn := p.fundingTurn
+	p.lifetimeMu.Unlock()
+	select {
+	case turn <- struct{}{}:
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-p.closing:
+		return nil, net.ErrClosed
+	}
+}
+
+// A nonzero threshold limits live-transfer funding to parents that have
+// reached that allowance threshold. An explicit refill renews both parents.
+func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 	derived, cancel := context.WithCancel(ctx)
 	op := framing.WithRequest(ctx, derived)
 	if p.config.HoldRefill == nil {
@@ -51,7 +79,7 @@ func (p *Prefix) Replenish(ctx context.Context) error {
 		if err := op.Err(); err != nil {
 			return err
 		}
-		return errors.Join(p.originalCurrent(), op.Err())
+		return errors.Join(p.originalCurrent(nil), op.Err())
 	}
 	if err := check(); err != nil {
 		return err
@@ -65,14 +93,18 @@ func (p *Prefix) Replenish(ctx context.Context) error {
 		}
 		return err
 	}
-	if err := replenishParent(p.entry, op, ctx, p.entryHello, p.config.Present, hold); err != nil {
-		return err
+	if threshold == 0 || !p.entry.HasRemaining(threshold) {
+		if err := replenishParent(p.entry, op, ctx, p.entryHello, p.config.Present, hold); err != nil {
+			return err
+		}
 	}
 	if err := check(); err != nil {
 		return err
 	}
-	if err := replenishParent(p.interior, op, ctx, p.interiorHello, p.config.Present); err != nil {
-		return err
+	if threshold == 0 || !p.interior.HasRemaining(threshold) {
+		if err := replenishParent(p.interior, op, ctx, p.interiorHello, p.config.Present); err != nil {
+			return err
+		}
 	}
 	return check()
 }

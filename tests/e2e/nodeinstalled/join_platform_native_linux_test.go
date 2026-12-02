@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +26,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure/launch"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
@@ -89,7 +89,7 @@ func TestNativeJoinPlatformInstalledLifecycle(t *testing.T) {
 	if _, err := exec.Command("/usr/bin/busctl", "--system", "--no-pager", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.DBus.Properties", "Get", "ss", "org.freedesktop.systemd1.Manager", "Version").Output(); err != nil {
 		t.Fatal("real platform systemd manager unavailable:", err)
 	}
-	stand := provisionJoinPlatformStand(t)
+	stand := provisionJoinPlatformStand(t, true)
 
 	// First installed launch: the real ExecStartPre check accepts the genuine
 	// provisioned delivery against the loaded manager, then the retained runtime
@@ -118,7 +118,7 @@ func TestNativeJoinPlatformInstalledLifecycle(t *testing.T) {
 	if err := os.RemoveAll(stand.distribution); err != nil {
 		t.Fatal(err)
 	}
-	releasefixture.InfrastructureDistribution(t, stand.base, forwardBytes, stand.authority, 2, nil, "join", []byte(systemd.PlatformUnitTemplate))
+	releasefixture.InfrastructureDistribution(t, stand.base, forwardBytes, stand.authority, 2, nil, "join", []byte(systemd.InfrastructureTemplate()))
 	if err := os.WriteFile(stand.program, forwardBytes, 0555); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestNativeJoinPlatformInstalledLifecycle(t *testing.T) {
 	if err := os.RemoveAll(stand.distribution); err != nil {
 		t.Fatal(err)
 	}
-	releasefixture.InfrastructureDistribution(t, stand.base, stand.binaryBytes, stand.authority, 1, nil, "join", []byte(systemd.PlatformUnitTemplate))
+	releasefixture.InfrastructureDistribution(t, stand.base, stand.binaryBytes, stand.authority, 1, nil, "join", []byte(systemd.InfrastructureTemplate()))
 	if err := os.WriteFile(stand.program, stand.binaryBytes, 0555); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestNativeJoinPlatformInstalledLifecycle(t *testing.T) {
 	if err := os.RemoveAll(stand.distribution); err != nil {
 		t.Fatal(err)
 	}
-	releasefixture.InfrastructureDistribution(t, stand.base, forwardBytes, stand.authority, 2, nil, "join", []byte(systemd.PlatformUnitTemplate))
+	releasefixture.InfrastructureDistribution(t, stand.base, forwardBytes, stand.authority, 2, nil, "join", []byte(systemd.InfrastructureTemplate()))
 	if err := os.WriteFile(stand.program, forwardBytes, 0555); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,15 @@ func TestNativeJoinPlatformInstalledLifecycle(t *testing.T) {
 	invocation.stop(t, "restored launch")
 }
 
-func provisionJoinPlatformStand(t *testing.T) *joinPlatformStand {
+func TestNativeJoinUnmeteredInstallation(t *testing.T) {
+	stand := provisionJoinPlatformStand(t, false)
+	startJoinPlatformUnit(t)
+	original := waitJoinPlatformReady(t, stand, "unmetered relay")
+	original.stop(t, "unmetered relay")
+	joinPlatformProducerPresent(t, stand, false, "unmetered relay completion")
+}
+
+func provisionJoinPlatformStand(t *testing.T, metered bool) *joinPlatformStand {
 	t.Helper()
 	ctx := t.Context()
 	binary := buildNodeCommand(t)
@@ -340,18 +348,25 @@ func provisionJoinPlatformStand(t *testing.T) *joinPlatformStand {
 		t.Fatal(err)
 	}
 
-	start := time.Now().UTC().Truncate(time.Hour)
-	if err := hosting.Initialize(stand.hostingRoot, hosting.Policy{Provider: "JOIN installed test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: 100, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
-		t.Fatal(err)
-	}
-	if err := chownInstalledNodeTree(stand.hostingRoot, stand.uid); err != nil {
-		t.Fatal(err)
-	}
-
-	plan := map[string]any{"network": stand.networkPlan, "node_id": stand.nodeID, "process_profile": processguard.JoinProfile,
-		"participation_root": stand.participationRoot, "spend_root": stand.spendRoot, "hosting_root": stand.hostingRoot,
+	plan := map[string]any{"network": stand.networkPlan, "node_id": stand.nodeID, "process_profile": nodeplanschema.JoinProfile,
+		"participation_root": stand.participationRoot, "spend_root": stand.spendRoot,
 		"certificate": stand.certPath, "private_key": stand.keyPath,
-		"work": hosting.Traffic{Tx: 32 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
+		"retirement_wait_ms": 5000}
+	writable := []string{stand.stateRoot, stand.participationRoot, stand.spendRoot}
+	if metered {
+		start := time.Now().UTC().Truncate(time.Hour)
+		if err := hosting.Initialize(stand.hostingRoot, hosting.Policy{Provider: "JOIN installed test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: 100, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
+			t.Fatal(err)
+		}
+		if err := chownInstalledNodeTree(stand.hostingRoot, stand.uid); err != nil {
+			t.Fatal(err)
+		}
+
+		plan["hosting_root"] = stand.hostingRoot
+		plan["work"] = hosting.Traffic{Tx: 32 << 20}
+		plan["termination"] = hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}
+		writable = append(writable, stand.hostingRoot)
+	}
 	planRaw, err := json.Marshal(plan)
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +376,7 @@ func provisionJoinPlatformStand(t *testing.T) *joinPlatformStand {
 	}
 
 	stand.authority = releasefixture.NewReleaseAuthority(t, releasefixture.InfrastructureReference().Add(365*24*time.Hour))
-	_, inventoryPin, _ := releasefixture.InfrastructureDistribution(t, stand.base, binaryBytes, stand.authority, 1, nil, "join", []byte(systemd.PlatformUnitTemplate))
+	_, inventoryPin, _ := releasefixture.InfrastructureDistribution(t, stand.base, binaryBytes, stand.authority, 1, nil, "join", []byte(systemd.InfrastructureTemplate()))
 	if err := os.WriteFile(stand.program, binaryBytes, 0555); err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +389,7 @@ func provisionJoinPlatformStand(t *testing.T) *joinPlatformStand {
 		Program:       stand.program,
 		Configuration: stand.planPath,
 		ConfigSHA256:  releasefixture.FixtureDigest(planRaw),
-		WritableRoots: []string{stand.stateRoot, stand.participationRoot, stand.spendRoot, stand.hostingRoot},
+		WritableRoots: writable,
 		Inputs: map[string]string{
 			stand.certPath: certDigest,
 			stand.keyPath:  keyDigest,

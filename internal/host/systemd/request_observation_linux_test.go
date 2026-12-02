@@ -45,31 +45,15 @@ func TestRequestObservationKeepsOriginalRefusalAndBound(t *testing.T) {
 	end, _ := ctx.Deadline()
 	refusal := errors.New("read-only observation refused")
 	var borrowed context.Context
-	var marker *requestObservation
 	err := client.observeRequests(ctx, func(observed context.Context) error {
 		borrowed = observed
-		var ok bool
-		marker, ok = observed.Value(requestObservationKey{}).(*requestObservation)
-		if !ok || marker.client != client || !marker.active.Load() {
-			t.Fatal("original physical frame not retained")
-		}
 		if deadline, ok := observed.Deadline(); !ok || deadline.After(end) {
 			t.Fatal("original deadline extended")
-		}
-		foreign := requestObservationSocket(t)
-		if err := foreign.transport.socket.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := foreign.request(observed, "", "", "unavailable"); !errors.Is(err, net.ErrClosed) {
-			t.Fatal("foreign client borrowed a frame", err)
 		}
 		return refusal
 	})
 	if err != refusal {
 		t.Fatal("original refusal identity changed", err)
-	}
-	if marker == nil || marker.active.Load() {
-		t.Fatal("original physical frame survived return")
 	}
 	if !errors.Is(borrowed.Err(), context.Canceled) {
 		t.Fatal("borrowed context outlived original observation")

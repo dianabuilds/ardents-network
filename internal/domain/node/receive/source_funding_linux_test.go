@@ -338,7 +338,7 @@ func TestFundedSourceBootstrapAndAdmittedIssuanceBothCarriers(t *testing.T) {
 			if x.ordinaryIssues.Load() != 4 || holder.Status().Remaining != before.Remaining || holder.Status().BootstrapRemaining != 0 {
 				t.Fatal("canceled preparation changed finite allowance", holder.Status())
 			}
-			if err := flow.PrepareJoin(canceled, handle, leg.Entry); !errors.Is(err, context.Canceled) {
+			if err := flow.PrepareJoin(canceled, handle, leg.Entry, &leg); !errors.Is(err, context.Canceled) {
 				t.Fatal("canceled JOIN Stock preparation accepted", err)
 			}
 			// A recipient outside the opened leg has no Forward yet. Funding
@@ -355,7 +355,7 @@ func TestFundedSourceBootstrapAndAdmittedIssuanceBothCarriers(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := flow.PrepareJoin(ctx, handle, duty); err != nil {
+				if err := flow.PrepareJoin(ctx, handle, duty, nil); err != nil {
 					t.Fatal("prepare missing Forward", err)
 				}
 				if x.ordinaryIssues.Load() != 6 || holder.Status().Remaining != [3]uint32{0, 0, 0} || x.bootstrapIssues.Load() != 2 {

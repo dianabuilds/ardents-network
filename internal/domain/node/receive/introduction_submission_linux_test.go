@@ -95,7 +95,7 @@ func TestRouteSourceSubmissionRefusalBothCarriers(t *testing.T) {
 					}
 				})
 			}
-			plan := funding.Plan{Deadline: time.Now().Add(40 * time.Second).UTC().Truncate(time.Second), Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
+			plan := funding.Plan{HostingRoot: processfixture.ProcessBudget(t), Deadline: time.Now().Add(40 * time.Second).UTC().Truncate(time.Second), Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 			root := t.TempDir()
 			selected, err := selection.Open(selection.Config{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), Domain: 4, Current: current})
 			if err != nil {
@@ -106,7 +106,7 @@ func TestRouteSourceSubmissionRefusalBothCarriers(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			budget, err := hosting.Open(processfixture.ProcessBudget(t))
+			budget, err := plan.OpenBudget()
 			if err != nil {
 				t.Fatal(err)
 			}

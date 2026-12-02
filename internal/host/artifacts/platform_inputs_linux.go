@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
@@ -33,7 +35,7 @@ type platformInputFile struct {
 // Public trust inputs are root-owned. Private service material excludes other
 // users and retains its original owner/inode/bytes. All ancestors are root-only
 // writable, and all these paths are outside the unit's runtime write grants.
-func (f *PlatformInputs) ReadRuntime(path string, maximum int64, private bool) ([]byte, error) {
+func (f *PlatformInputs) ReadRuntime(path string, maximum int64, private bool, account string) ([]byte, error) {
 	if !pathcheck.LiteralPOSIXPath(path) || !strings.HasPrefix(path, "/etc/ardents/") {
 		return nil, ErrInput
 	}
@@ -57,7 +59,14 @@ func (f *PlatformInputs) ReadRuntime(path string, maximum int64, private bool) (
 		if !private {
 			return owner == 0
 		}
-		return mode.Perm()&0077 == 0 && (owner == 0 || owner >= 100 && owner <= 999)
+		if mode.Perm()&0077 != 0 {
+			return false
+		}
+		if owner == 0 {
+			return true
+		}
+		principal, err := user.Lookup(account)
+		return err == nil && principal.Uid == strconv.FormatUint(uint64(owner), 10)
 	}, nil)
 	if err != nil || input.parent.CheckRetainedFile(input.file, input.info, input.raw, nil) != nil {
 		return nil, ErrInput

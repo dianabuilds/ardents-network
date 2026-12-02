@@ -73,7 +73,7 @@ func TestForwardingArtifactCandidateFreshPairAndRoleSeparation(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			if _, err := infrastructure.AuthenticateForwardingCandidate(t.Context(), verifier, candidate, input); err == nil {
+			if err := infrastructure.CheckNodePredecessor(t.Context(), verifier, candidate, input, "forwarding"); err == nil {
 				t.Fatal("cold candidate obtained initial trust")
 			}
 			if _, err := infrastructure.AuthenticateCandidate(t.Context(), verifier, candidate, input); err == nil {
@@ -89,40 +89,28 @@ func TestForwardingArtifactCandidateFreshPairAndRoleSeparation(t *testing.T) {
 			if _, ok := decision.Authorization(); !ok {
 				t.Fatal("healthy program counterpart", decision.Outcome, decision.Err())
 			}
-			authorization, err := infrastructure.AuthenticateForwardingCandidate(t.Context(), verifier, candidate, input)
+			err = infrastructure.CheckNodePredecessor(t.Context(), verifier, candidate, input, "forwarding")
 			if scenario != "healthy" {
 				if err == nil {
 					t.Fatal("invalid Forwarding pair authorized")
 				}
-				p, g := authorization.Targets()
-				for _, proof := range []release.Authorization{p, g} {
-					if _, ok := proof.AcceptedDecision(); ok {
-						t.Fatal("partial authorization escaped")
-					}
-				}
 				return
 			}
-			if err != nil || authorization.Check(t.Context(), verifier) != nil {
+			if err != nil {
 				t.Fatal("healthy pair", err)
 			}
-			if _, ok := authorization.InitialFacts(); ok {
-				t.Fatal("candidate fabricated initial provenance")
-			}
-			p, g := authorization.Targets()
-			for _, proof := range []release.Authorization{p, g} {
-				if d, ok := proof.AcceptedDecision(); !ok || d.Outcome != release.OutcomeNoUpdate {
-					t.Fatal("fresh no-update proof absent")
-				}
+			if err := infrastructure.CheckNodePredecessor(t.Context(), verifier, candidate, input, "join"); err == nil {
+				t.Fatal("Forwarding inventory accepted as JOIN predecessor")
 			}
 			canceled, cancel := context.WithCancel(t.Context())
 			cancel()
-			if authorization.Check(canceled, verifier) == nil {
+			if infrastructure.CheckNodePredecessor(canceled, verifier, candidate, input, "forwarding") == nil {
 				t.Fatal("canceled handoff authorized")
 			}
 			if err := verifier.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if authorization.Check(t.Context(), verifier) == nil {
+			if infrastructure.CheckNodePredecessor(t.Context(), verifier, candidate, input, "forwarding") == nil {
 				t.Fatal("closed Release owner authorized")
 			}
 		})

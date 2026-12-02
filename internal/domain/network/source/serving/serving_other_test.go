@@ -11,9 +11,9 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
 )
 
-// The selected Unix-family input-custody and process-guard mechanism is absent
+// The selected Unix-family input custody is absent
 // on this platform, so the Direct-Origin Source operation must return the same
-// explicit typed unavailable outcome (ADR-0129): no input, process guard or
+// explicit typed unavailable outcome (ADR-0129): no input or
 // State is acquired and nothing is created. This is the refusal boundary, never
 // a weaker accepting path.
 func TestUnsupportedServingPlatformRefusesBeforeAnyState(t *testing.T) {
@@ -29,14 +29,14 @@ func TestUnsupportedServingPlatformRefusesBeforeAnyState(t *testing.T) {
 		t.Fatal("unsupported platform admitted a declaration")
 	}
 	var out bytes.Buffer
-	if err := WriteFailureReport(&out, "serve", errors.New("operation"), nil); err != errServingPlatformUnavailable || out.Len() != 0 {
+	if err := WriteFailureReport(&out, "serve", errors.New("operation")); err != errServingPlatformUnavailable || out.Len() != 0 {
 		t.Fatal("unsupported report opened output or lost the typed refusal", err, out.Len())
 	}
-	if facts := DescribeFailure(errors.New("operation"), nil); facts.FirstOwner != "" || facts.CleanupOwners != "" || facts.Resource != nil {
+	if facts := DescribeFailure(errors.New("operation")); facts.FirstOwner != "" || facts.CleanupOwners != "" {
 		t.Fatal("unsupported platform classified an original failure order", facts)
 	}
 	cause := errors.New("original")
-	terminal := &Terminal{FirstOwner: "process", First: cause}
+	terminal := &Terminal{FirstOwner: "input", First: cause}
 	if terminal.Error() != "original Source failed" {
 		t.Fatal("terminal failure lost its fixed message", terminal.Error())
 	}

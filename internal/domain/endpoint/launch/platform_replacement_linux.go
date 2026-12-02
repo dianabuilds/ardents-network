@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment"
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
 	"github.com/dianabuilds/ardents-network/internal/host/cgroup"
@@ -48,7 +47,7 @@ func StagePlatformSuccessor(ctx context.Context, request Request, candidate enro
 		return err
 	}
 	uid, gid, err := observeEndpointAccount()
-	if err != nil || uid != gid || uid < 100 || uid > 999 {
+	if err != nil {
 		return errors.Join(ErrNativeUnavailable, err)
 	}
 	reader := &installedFiles{directory: previousRoot, gid: gid, files: make(map[string]fileObservation),
@@ -56,10 +55,11 @@ func StagePlatformSuccessor(ctx context.Context, request Request, candidate enro
 	if err := reader.pinGenerationDirectory(previousRoot); err != nil {
 		return err
 	}
-	previous, err := inspectPlatformPredecessor(ctx, reader)
+	previous, snapshot, err := openSelectedGeneration(ctx, reader)
 	if err != nil {
 		return err
 	}
+	defer func() { returnedErr = errors.Join(returnedErr, snapshot.Close()) }()
 	roots := mutableRoots(previous.request.Headless)
 	if previous.binding.UID != uid || previous.binding.GID != gid ||
 		request.ReleaseHistoryRoot() != previous.binding.ReleaseFloorRoot ||
@@ -85,7 +85,7 @@ func StagePlatformSuccessor(ctx context.Context, request Request, candidate enro
 	}
 	observe := func() error {
 		if err := errors.Join(observeRequestCustody(ctx, request), refusePlatformTransitionRecords(previousRoot),
-			reader.observe(ctx), reader.observeAccountAndRoots(previous), reference.Observe(ctx)); err != nil {
+			snapshot.Observe(), reader.observe(ctx), reader.observeAccountAndRoots(previous), reference.Observe(ctx)); err != nil {
 			return err
 		}
 		unit, service, err := systemd.Endpoint(ctx)
@@ -99,15 +99,6 @@ func StagePlatformSuccessor(ctx context.Context, request Request, candidate enro
 		if err := observeStoppedActivationSockets(ctx); err != nil {
 			return err
 		}
-		for _, role := range []string{"reader", "publisher"} {
-			unit, _, err := systemd.Activation(ctx, role)
-			if err != nil {
-				return err
-			}
-			if err := endpointunit.VerifyNoJob(unit); err != nil {
-				return err
-			}
-		}
 		return errors.Join(cgroup.ObserveEmpty(ctx), reference.Observe(ctx))
 	}
 	if err := observe(); err != nil {
@@ -119,31 +110,6 @@ func StagePlatformSuccessor(ctx context.Context, request Request, candidate enro
 	}
 	prepared := preparedInstallation{uid: uid, gid: gid, roots: previous.binding.MutableRoots}
 	return sealPlatformGeneration(ctx, request, authorization, verifier, prepared, observe)
-}
-
-func inspectPlatformPredecessor(ctx context.Context, reader *installedFiles) (inspectedGeneration, error) {
-	if err := refusePlatformTransitionRecords(reader.directory); err != nil {
-		return inspectedGeneration{}, err
-	}
-	selectedRaw, err := reader.read(ctx, filepath.Join(reader.directory, "selection.json"), 4<<10, 0640, reader.gid)
-	if err != nil {
-		return inspectedGeneration{}, err
-	}
-	var selected generationSelection
-	if decodeCanonical(selectedRaw, 4<<10, &selected) != nil || !canonicaldigest.Valid(selected.GenerationDigest) {
-		return inspectedGeneration{}, ErrBinding
-	}
-	parent := filepath.Join(reader.directory, "generations")
-	for _, name := range []string{parent, filepath.Join(parent, selected.GenerationDigest)} {
-		if err := reader.pinGenerationDirectory(name); err != nil {
-			return inspectedGeneration{}, err
-		}
-	}
-	binding, files, err := reader.readSealedGeneration(ctx, selected.GenerationDigest)
-	if err != nil {
-		return inspectedGeneration{}, err
-	}
-	return inspectGeneration(reader.directory, selectedRaw, binding, files)
 }
 
 func refusePlatformTransitionRecords(directory string) error {

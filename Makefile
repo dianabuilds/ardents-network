@@ -103,15 +103,15 @@ platform-launch-unit:
 	go test ./internal/domain/release/infrastructure/launch -run '^Test(Platform|IssuerProjectionRetainsKeyLeaseOnly$$)' -count=1 -timeout=3m
 	go test ./internal/domain/release/infrastructure -run '^TestPlatform(RuntimeRelease|SourceForwardProgram)' -count=1 -timeout=3m
 	go test ./tests/e2e/node -run '^TestNodeRolesRefuseMissingNetworkHistoryWithoutInitializing$$' -count=1 -timeout=3m
-	go test ./internal/domain/network/source/command -run '^TestSourcePreparationRefusesOtherPrincipalBeforeInputEffects$$' -count=1 -timeout=3m
-	go test ./internal/domain/network/source/serving -run '^TestSourceCancellationJoinsWaitCloseAndInputsBeforeCompletion$$' -count=1 -timeout=3m
+	go test ./internal/domain/network/source/command -run '^TestDispatchRefusesInvalidOrCanceledSourceBeforeEffects$$' -count=1 -timeout=3m
+	go test ./internal/domain/network/source/serving -run '^TestSourceCancellationJoinsWaitAndCloseBeforeCompletion$$' -count=1 -timeout=3m
 	go test ./internal/domain/node/provisioning/sourcegenesis -run '^TestSourceInitialNetworkPlanKeepsDistinctPurposeAndPublicPins$$' -count=1 -timeout=3m
 	go test ./internal/host/artifacts -run '^TestArtifactInputs' -count=1 -timeout=3m
-	go test ./internal/host/process -run '^TestDedicatedAccountID$$' -count=1 -timeout=3m
+	go test ./internal/host/process -run '^TestDedicatedAccountIDs$$' -count=1 -timeout=3m
 	go test ./internal/domain/network/state -run '^Test(Source(Participation|Completion|InitialPreparation|PreparationConfig).*|FreshStateAuthenticatesOnceAndRetainedOpeningKeepsHistory|RetainedStateReopensRealSignedHistoryAndKeepsSuccessorFloor|RetainedStateDoesNotInitializeAbsentOrEmptiedRoot)$$' -count=1 -timeout=3m
 	go test ./internal/domain/network/duty -run '^TestSourceCompletionInspectionPolicyRefusesUnjoinedProducer$$' -count=1 -timeout=3m
 	go test ./internal/domain/route/introduction -run '^TestRetainedReceivingRegistryPreservesClaimAndRejectsErasedHistory$$' -count=1 -timeout=3m
-	go test ./internal/host/systemd -run '^TestPlatform(SiblingVocabularyPreservesFixedNodeExclusion|PrestartRejectsDifferentLoadedInvocationAndPolicy)$$' -count=1 -timeout=3m
+	go test ./internal/host/systemd -run '^TestPlatformPrestartRejectsDifferentLoadedInvocationAndPolicy$$' -count=1 -timeout=3m
 
 heapdump-capture:
 	@test -n "$(ARDENTS_HEAPDUMP_INPUT_ROOT)" || (echo "ARDENTS_HEAPDUMP_INPUT_ROOT is required"; exit 2)
@@ -192,7 +192,7 @@ tools-check:
 	go run ./scripts/check-tools.go
 
 staticcheck: tools-check standalone-staticcheck
-	staticcheck ./...
+	staticcheck -matrix ./... < tests/profiles/staticcheck-platforms.txt
 
 .PHONY: standalone-staticcheck standalone-staticcheck-linux
 standalone-staticcheck: tools-check
@@ -439,7 +439,7 @@ installation-native-compile-check:
 # Hosting measures whole interfaces shared by these packages.
 .PHONY: route-check
 route-check:
-	$(if $(filter linux,$(shell go env GOOS)),go test -p 1 -race ./internal/domain/network/... ./internal/domain/admission/... ./internal/domain/hosting/... ./internal/domain/publication/... ./internal/domain/connection/... ./internal/domain/reachability/... ./internal/domain/enrollment/... ./internal/domain/release/... ./internal/platform/... ./internal/host/... ./internal/domain/execution/... ./internal/domain/route/... ./internal/domain/endpoint/... $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=5m,$(error route-check requires Linux))
+	$(if $(filter linux,$(shell go env GOOS)),go test -p 1 -race ./internal/domain/network/... ./internal/domain/admission/... ./internal/domain/hosting/... ./internal/domain/publication/... ./internal/domain/connection/... ./internal/domain/reachability/... ./internal/domain/enrollment/... ./internal/domain/release/... ./internal/host/... ./internal/strictjson ./internal/domain/execution/... ./internal/domain/route/... ./internal/domain/endpoint/... $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=5m,$(error route-check requires Linux))
 	go test -race ./tests/e2e/routeprocess -run '^TestRoute' -count=1 -timeout=5m
 	go test ./internal/architecture -run '^(TestRouteMigration(ImportIsolation|IsolationPolicy)|TestSuccessor.*|TestPackageProfileMembershipIsComplete|TestProfilePackageEntriesAreCurrent|TestLinuxOnlyProfileNamesActualPlatformPackages|TestTestProfileRegistryIsFactualAndWired|TestMakeProfileSelectorsHaveTests)$$' -count=1
 
@@ -478,24 +478,12 @@ endpointstream-private-input-check:
 	@test "$(HEADLESS_GOOS)" = linux && [ "$$(id -u)" -eq 0 ] || (echo "Linux root and UID switching required"; exit 2)
 	go test -race -tags endpointstream_native ./internal/application/endpointstream/targetlink -run '^TestPrivateLinkOwnerAndForeignUserBeforeDial$$' -count=1 -v -timeout=3m
 
-.PHONY: custody-permission-filesystems-check
-custody-permission-filesystems-check:
-	@test "$(HEADLESS_GOOS)" = linux && [ "$$(id -u)" -eq 0 ] || (echo "Linux root and four real filesystem mounts required"; exit 2)
-	@set -eu; for item in "ext2:$${ARDENTS_TEST_EXT2:-}" "ext3:$${ARDENTS_TEST_EXT3:-}" "ext4:$${ARDENTS_TEST_EXT4:-}" "tmpfs:$${ARDENTS_TEST_TMPFS:-}"; do \
-		kind=$${item%%:*}; path=$${item#*:}; \
-		[ -n "$$path" ] && [ -d "$$path" ] && [ "$$(findmnt -n -o FSTYPE -T "$$path")" = "$$kind" ] || { echo "missing or wrong $$kind mount"; exit 2; }; \
-	done
-	go test -race -tags custody_private_permission_native ./internal/domain/custody/delivery -run '^TestPrivatePermissionMountedFilesystems$$' -count=1 -v -timeout=3m
-	go test -race ./internal/domain/custody/command -run '^TestPrivatePermissionUnavailableBeforeVaultOrPrompt$$' -count=1 -v -timeout=3m
-
-.PHONY: ext4-identity-native-check
-ext4-identity-native-check:
-	@test "$(HEADLESS_GOOS)" = linux && [ "$$(id -u)" -eq 0 ] || (echo "Linux root and four real filesystem mounts required"; exit 2)
-	@set -eu; for item in "ext2:$${ARDENTS_TEST_EXT2:-}" "ext3:$${ARDENTS_TEST_EXT3:-}" "ext4:$${ARDENTS_TEST_EXT4:-}" "tmpfs:$${ARDENTS_TEST_TMPFS:-}"; do \
-		kind=$${item%%:*}; path=$${item#*:}; \
-		[ -n "$$path" ] && [ -d "$$path" ] && [ "$$(findmnt -n -o FSTYPE -T "$$path")" = "$$kind" ] || { echo "missing or wrong $$kind mount"; exit 2; }; \
-	done
-	go test -race -tags ext4_identity_native ./internal/host/artifacts ./internal/domain/network/duty ./internal/domain/network/state/durable -run '^Test(ArtifactNativeFilesystemIdentity|ParticipationInspectionRejectsOtherExtFilesystems|StateInspectionRejectsOtherExtFilesystems)$$' -count=1 -v -timeout=3m
+.PHONY: direct-network-check
+direct-network-check:
+	@test "$(HEADLESS_GOOS)" = linux && [ "$$(id -u)" -eq 0 ] || (echo "Linux root direct-network driver required"; exit 2)
+	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	go test -c -race -tags node_process_native -o "$$dir/direct.test" ./tests/e2e/node; \
+	(cd tests/e2e/node && sh ../../../scripts/node/run-test-group.sh "$$dir/direct.test" -timeout=3m TestDirectForwardingCommands TestNativeSourceAuthenticatedDistributionAndJoinedRetirement)
 
 .PHONY: custody-check
 custody-check:
@@ -509,7 +497,7 @@ source-process-check:
 
 .PHONY: network-preparation-check network-preparation-compile-check
 network-preparation-check:
-	@test "$(HEADLESS_GOOS)" = linux || (echo "network-preparation-check requires Linux and native ext4 TMPDIR"; exit 2)
+	@test "$(HEADLESS_GOOS)" = linux || (echo "network-preparation-check requires Linux"; exit 2)
 	go test -race ./internal/host/artifacts -run '^TestWriteReportJoinsCanceledFullPipe$$' -count=1 -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_preparation_native ./tests/e2e/node -run '^TestNetworkPreparation' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_preparation_native ./internal/domain/node/provisioning/networkpreparation -run '^TestNetworkPreparation' -count=1 -v -timeout=3m
@@ -525,19 +513,19 @@ network-preparation-compile-check:
 .PHONY: network-signing-check network-signing-compile-check
 
 network-signing-check:
-	@test "$(HEADLESS_GOOS)" = linux || (echo "network-signing-check requires Linux root and root-controlled native ext4 TMPDIR"; exit 2)
+	@test "$(HEADLESS_GOOS)" = linux || (echo "network-signing-check requires Linux root and root-controlled TMPDIR"; exit 2)
 	go test -race ./internal/host/artifacts -run '^TestWriteReportJoinsCanceledFullPipe$$' -count=1 -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/endpoint -run '^TestSourcePreparationNative(CommitmentsAndCustody|OriginalProcessCuts|PartialWrite|ReferenceExpiry|Child)$$' -count=1 -v -timeout=3m
+	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/endpoint -run '^TestSourcePreparationNative(CommittedPublicInputs|CommitmentsAndCustody|OriginalProcessCuts|PartialWrite|ReferenceExpiry|Child)$$' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure -run '^Test(NetworkSigning|SourcePreparationNative)' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./tests/e2e/node -run '^Test(NetworkSigning(NodeCertificate(Command|Receipt)|StaticNativeRefusals|CommandsGenuineStateChain|Infrastructure(Preparation|RoleInventories)|InitialKeys(Command|StateChain|ReceiptFailure|BlockedReceipt|StaticRefusals))|SourcePreparationNative(PublicOnlyCommand|ReceiptFailure))$$' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/network/state -run '^TestSourceInspectionNative' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/network/source/preparation -run '^TestSourcePreparationNativeStateCommand$$' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/network/state -run '^TestIntroductionRepairRootsNative' -count=1 -v -timeout=3m
+	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/launch -run '^TestIntroductionRepairRootsNative' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/network/duty -run '^TestSourceInspectionNative' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false ./internal/domain/admission/spending -run '^TestRetained(OpeningRefusesEmptiedOriginalHistory|OpeningPreservesDamagedHistoryAndReturnsOwnLease|EmptyHeaderHasNoCreationFactAndKeepsExclusiveLease)$$' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false ./internal/domain/hosting -run '^Test(HostingReopenDoesNotRefundAbandonedWork|HostingCorruptStateIsNeverInitializedAgain|ForeignAndPendingStateRefusedWithoutMutation|SharedSnapshotFreshnessAndReservationVisibility|HostingLeaseIsExclusiveAcrossOpens|HostingReservationAcrossProcesses)$$' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/host/systemd -run '^TestSourceReferenceLibraryCloseCause' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/host/artifacts -run '^TestSourcePreparationNative(OutputSubstitutionRefuses|PublicMountRefusal)$$' -count=1 -v -timeout=3m
+	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/host/artifacts -run '^Test(PlatformRuntimeKeyOwner|SourcePreparationNativeOutputSubstitutionRefuses)$$' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning -run '^Test(NetworkSigning(InitialKeys|OriginalCancellationBeforeEffects|OriginalTimeAfterIO|OriginalInputCustody|OriginalRefusalCannotRevive|InterruptedChild|ActualPartialAndProcessCuts|Profile(NativeCommit|ActualExpiry|ReceiptExpiry|Contention)|NodeCertificate(LateTime|FinalOutputAndPhysicalFailure|Contention)))' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning/infrastructure -run '^Test(ControlProvisioningKeysNativeRoleAndPurpose|Role(NodeProvision|EpochProvision|Profile|TokenMaterial)Native|Forwarding(TokenAuthority|TokenMaterial)Native)' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^TestControlReleaseKeyReceiptsNative' -count=1 -v -timeout=3m
@@ -545,7 +533,7 @@ network-signing-check:
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^Test(Forwarding|Join)PreparationNative(InitialReleasePurposeAndKeyCustody|ForwardReleasePreservesRootAndRaisesFloors)$$|^TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody$$' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^TestSourcePreparationNativeInitialReleasePurposeAndKeyCustody$$' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning -run '^TestSourcePreparationNativeInitialNetworkAndNonrootState$$' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning/networksigning -run '^TestNetworkSigning(DurableInventory|ConcurrentOutput|UnsupportedMount)$$' -count=1 -v -timeout=3m
+	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning/networksigning -run '^TestNetworkSigning(DurableInventory|ConcurrentOutput)$$' -count=1 -v -timeout=3m
 
 network-signing-compile-check: export GOOS := linux
 network-signing-compile-check: export GOARCH := amd64
@@ -567,12 +555,12 @@ network-signing-compile-check:
 
 .PHONY: descriptor-store-retained-check
 descriptor-store-retained-check:
-	@test "$(HEADLESS_GOOS)" = linux || (echo "descriptor-store-retained-check requires Linux root/ext4"; exit 2)
+	@test "$(HEADLESS_GOOS)" = linux || (echo "descriptor-store-retained-check requires Linux root-controlled"; exit 2)
 	@set -eu; \
 	path="$${TMPDIR:-}"; \
 	case "$$path" in /*) ;; *) echo "absolute TMPDIR required"; exit 2;; esac; \
-	if [ "$$(id -u)" -ne 0 ] || [ ! -d "$$path" ] || [ "$$(realpath -e "$$path")" != "$$path" ] || [ "$$(stat -f -c %t "$$path")" != ef53 ] || [ "$$(findmnt -n -o FSTYPE -T "$$path")" != ext4 ]; then \
-		echo "root and an original ext4 TMPDIR are required"; exit 2; \
+	if [ "$$(id -u)" -ne 0 ] || [ ! -d "$$path" ] || [ "$$(realpath -e "$$path")" != "$$path" ]; then \
+		echo "root and an original TMPDIR are required"; exit 2; \
 	fi; \
 	while :; do \
 		mode=$$(stat -c %a "$$path"); \
@@ -585,7 +573,7 @@ descriptor-store-retained-check:
 
 .PHONY: descriptor-forward-release-check
 descriptor-forward-release-check:
-	@test "$(HEADLESS_GOOS)" = linux || (echo "descriptor-forward-release-check requires explicit root/ext4 canonical artifact stand"; exit 2)
+	@test "$(HEADLESS_GOOS)" = linux || (echo "descriptor-forward-release-check requires explicit root-controlled canonical artifact stand"; exit 2)
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^TestDescriptorPreparationNativeForwardReleasePreservesRootAndRaisesFloors$$' -count=1 -v -timeout=3m
 
 .PHONY: worker-descriptor-audit-check

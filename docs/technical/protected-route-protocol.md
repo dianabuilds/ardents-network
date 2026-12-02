@@ -10,8 +10,9 @@ generation-2 records and readers have separate retirement or migration
 obligations; they do not define a fallback Route.
 
 The isolated new-domain retained-prefix operation and its command composition
-are described in [the new Route owner](successor-route-prefix.md). Its bounded
-acceptance does not supply the future Service consumers of this full protocol.
+are described in [the retained-prefix owner](successor-route-prefix.md).
+Installed Service transfer and recovery have separate
+[verification profiles](../development/testing.md#installed-stream-throughput).
 
 ## Carrier, cryptography and information flow
 
@@ -28,13 +29,22 @@ The original ADR records the historical dependency version; the
 acceptance and `go.mod` records the candidate's actual version. Historical
 exact-version evidence does not qualify a changed candidate.
 ADR-0081 selects successor Carrier profiles
-`ardents-carrier-tcp-tls-v2` and `ardents-carrier-quic-v2` with ALPN
-`ardents-route-v3`. They carry the same protected lane and inner TLS
+`ardents-carrier-tcp-tls-v2` and `ardents-carrier-quic-v2`.
+[ADR-0137](../adr/0137-reserve-forwarding-credit-before-admission.md)
+selects advance reservation for Forwarding credit and larger dedicated JOIN
+frames. With live JOIN replenishment under
+[ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md),
+the Carrier and inner role TLS use ALPN `ardents-route-v3-join-refill-1`
+under signed Network profile `ardents-route-v3`.
+Both Carriers carry the same protected lane and inner TLS
 composition. The old v1 identifiers retain their generation-2 meaning; a new
 ALPN/binding must not silently change that signed identity. Retain the QUIC
 profile's single ordered bidirectional stream, disabled datagrams, 1200-byte
 initial-packet configuration and bounded cleanup. ARDP multiplexes inside
-that stream; QUIC streams do not become a second lane authority. The authenticated receiving Node Record selects exactly one
+that stream; QUIC streams do not become a second lane authority.
+The one stream can use the connection’s fixed 64 KiB receive allowance.
+Both maxima stay fixed for the lifetime of the Carrier.
+The authenticated receiving Node Record selects exactly one
 Carrier for an attempt; no race, negotiation or failure-triggered fallback
 selects another. Replacement requires a separately authorized fresh Attachment
 under the same protection generation. Qualify both Carriers for this release
@@ -286,6 +296,14 @@ no Endpoint admission or right to bypass an inner receiver. Changes to the
 verified HELLO binding or State/duty invalidate reuse. Pool queues and children count against
 the same whole-Node limits. Last-child cancellation does not erase another
 child, but withdrawal/expiry joins all children before closing the Carrier.
+Each frame checks both original Node duties against one fresh signed State observation. An Introduction Registry check keeps the State observations on both sides of that external operation.
+The shared Carrier reserves 32 MiB for traffic without a verified paying role.
+An ordinary lane transfers its own setup debit out of this reserve only after
+local Admission at the receiver or forwarding from a verified parent at the
+sender. The responsible role continues to charge its full frames under the
+original grant and exact refill rules. Restricted bootstrap, failed opens and
+unassigned frames keep consuming the Carrier reserve. These independent
+charges let successive authorized segments reuse an established Carrier.
 This is finite reuse of useful-work setup, with no reserved Service Connection.
 The pool and its session borrowers share one physical close operation and retain
 its original result; concurrent withdrawal joins that same close.
@@ -309,6 +327,14 @@ to the exact inner TLS object, HELLO and exporter before the outer child accepts
 that lifetime.
 HELLO alone cannot extend a child. Restricted issuer-bootstrap OPEN and its
 entire child remain limited to ten seconds.
+
+For a single effect on paired Source and Responder legs, Prefix can check
+both retained legs and any exact JOIN recipient against one fresh Network
+observation. Both legs must share the original observation operation and
+State witness. Each leg retains its own caller, deadline and local retirement
+checks. A separate effect or a later I/O boundary obtains a fresh observation.
+Forwarding selects its next hop from the same observation that verifies the
+parent HELLO, then rechecks current authority at the Carrier pool boundary.
 
 A role writer that exhausts its child's outbound credit waits for the actual
 peer CREDIT within its current write deadline. It holds no shared Carrier
@@ -413,9 +439,9 @@ compression, trailing data or extension negotiation. Header length is 16.
 Reject an unsupported generation/kind/flags/length before allocation.
 
 Lane zero carries the one HELLO and initial admission handshake. Under
-[ADR-0085](../adr/0085-bound-forwarding-replenishment.md), an already admitted
-forwarding parent may subsequently receive a class-2 replenishment ADMIT only
-on lane zero; it is parent control and creates no child. Endpoint-initiated
+[ADR-0085](../adr/0085-bound-forwarding-replenishment.md), an admitted forwarding parent can receive class-2 replenishment on lane zero.
+[ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md) also permits
+the holder of an active dedicated JOIN to replenish its own channel on lane zero. Endpoint-initiated
 child lanes use monotonically increasing odd IDs; role-initiated lanes use
 even IDs only for already authorized publication delivery. IDs are local to
 one TLS channel and never reused there. Exhaustion closes the channel. No lane
@@ -424,17 +450,18 @@ ID or nonce is copied into a different hop's identifier namespace.
 | Kind | Body and valid use |
 |---|---|
 | 1 HELLO | Network[32], State-generation[32], State-digest[32], profile-digest[32], recipient-Node[32], recipient-duty-generation u64, purpose u8, fresh channel-nonce[32], absolute-deadline u64. Exactly 209 bytes; lane zero, once after TLS. |
-| 2 ADMIT | class u8, token[354]. Exactly 355 bytes; lane zero once for initial admission. A later ADMIT is permitted only on lane zero of its already admitted forwarding parent, is class 2, and performs the finite replenishment selected by ADR-0085. It is forbidden on child lanes and every other channel type. |
+| 2 ADMIT | class u8, token[354]. Exactly 355 bytes; lane zero once for initial admission. A later class-2 ADMIT on lane zero replenishes the original admitted forwarding parent or the requesting side of a paired JOIN. Other purposes and child lanes reject it. |
 | 3 BOOTSTRAP | operation u8: public evidence=1 or issuer=2. Exactly one byte; lane zero only, under the finite bootstrap contract. |
 | 4 OPEN | next-Node[32], next-duty-generation u64, next-purpose u8, deadline u64. Exactly 49 bytes on an Endpoint-role channel. On an authenticated Node Carrier append mandatory restriction u8 (0=no additional restriction, 1=issuer-bootstrap only), exactly 50 bytes. The authenticated channel state fixes the grammar; fresh child after the corresponding parent admission or bounded Node allocation below. |
 | 5 ACCEPT | status u8 (0 accepted, 1 unavailable, 2 exhausted, 3 stale/incompatible, 4 withdrawn), credit u32. Exactly 5 bytes; credit zero on refusal. No detailed path-conflict oracle. |
-| 6 BYTES | 1 through 16,384 bytes on an accepted lane, within current credit and parent budgets. A pending OPEN permits at most 4,096 total bytes of the next TLS handshake under the separately reserved handshake allowance; no Application Data is enabled. Until the terminal role these bytes are opaque to the forwarding role. |
+| 6 BYTES | 1 through 16,384 bytes on an accepted lane. An activated dedicated JOIN lane 1 permits up to 65,536 bytes. Both require current credit and parent budgets. A pending OPEN permits at most 4,096 total bytes of the next TLS handshake under the separately reserved handshake allowance. Until the terminal role these bytes are opaque to the forwarding role. |
 | 7 CREDIT | u32 additional byte credit, from 1 through 65,536, only for a live accepted lane. Reject overflow or credit above its fixed receive-window maximum. |
 | 8 EOF | Empty body; closes only the sender's lane direction after preceding BYTES. |
 | 9 CLOSE | One terminal status byte using ACCEPT's classes plus cancelled=5 and timeout=6; closes the lane and all its descendants. No child creation afterward. |
 | 10 OPERATION | terminal-operation u8, request-nonce[32], payload. Total body exactly 4,096 or 16,384 bytes as selected below. Allowed only at the exact current recipient role; private payload sizes are fixed as below. |
 | 11 RESULT | matching request-nonce[32], status u8, result-length u32, result bytes and zero padding to the operation's fixed bound. |
 | 12 KEEPALIVE | Empty body, lane zero; answered once with the same kind only on a role-designated initiator/responder direction to prevent echo loops. |
+| 13 FORWARDING_CREDIT | Exactly u32 = 1,572,864. On lane zero the holder offers and the receiver echoes it after each reserves its receiving memory, before initial paid Forwarding ADMIT. On an eligible child of that admitted parent it raises one direction's window from 64 KiB once after that child claims the original reservation. Other roles and Node Carrier lanes refuse it. |
 
 Purposes are issuer=1, Name=2, reachability=3, Introduction registration=4,
 Introduction submission=5, data join=6 and forwarding=7. Unknown purposes
@@ -460,9 +487,10 @@ Role-Domain and subrole fields; it adds no field and does not change the
 `ARDCPR03` profile grammar. The HELLO is itself protected by the recipient TLS channel.
 It binds the full channel to current verified public facts; it contains no
 Name, Target, Persona, permission ID or Isolation Context identifier.
-On Endpoint-to-role channels, before ADMIT/BOOTSTRAP permit only HELLO
-and termination. Authenticated outer Node Carriers have the separate bounded
-handshake state below; Node identity cannot satisfy an Endpoint's ADMIT.
+Before ADMIT/BOOTSTRAP, a role channel permits HELLO and termination.
+Ordinary paid Forwarding also requires its lane-zero reservation exchange.
+Authenticated outer Node Carriers have the separate bounded handshake state
+below. Node identity cannot satisfy an Endpoint's ADMIT.
 
 OPEN and the bounded initial TLS handshake may be sent in one flight; they do
 not wait for an extra OPEN acknowledgement. The forwarding role validates the
@@ -543,17 +571,48 @@ in a token challenge, or compare exporters across roles.
 
 ## Flow control and scheduling
 
-Each live lane starts with 64 KiB receive credit and at most 64 KiB queued
-ciphertext per direction. CREDIT is granted only after bytes leave that queue
-for the actual consumer. Prefix queues total at most 4 MiB; complete Node
-queues remain within the admission owner's 64 MiB ceiling.
-Consumption accumulates a CREDIT batch until at least half the fixed window
-has been consumed. This needs no timer or background reader: the peer retains
+Each ordinary lane starts with 64 KiB receive credit. Each end of a paid
+Forwarding parent reserves 1.5 MiB before advertising readiness. The
+holder waits for the matching reply before presenting Stock. Both offer
+frames charge the original admission, and both sides recheck authority
+around the exchange. The receiving reservation exchange is bounded by the
+original deadline and ten seconds from the offer. Bootstrap retains its
+original exchange and cannot reserve this paid window.
+
+A paid parent's child to a Forwarding or data JOIN role can borrow this
+reservation and advertise the larger window on its own lane. Siblings
+retain the base window while another child holds the reservation. The extra
+credit becomes usable at physical output of the child grant. The parent
+retains the allocation through joined close. A retired child with a remaining
+reader keeps the reservation until its readable bytes are consumed. A joined
+handler with no remaining consumer discards unread bytes and returns the
+window once any physical frame read into that allocation has joined.
+An eligible child that opened with the base window can claim the same
+reservation on read after the previous child returns it. The new borrower's buffered bytes move into that
+allocation in order. The existing child grant still passes the original
+output checks.
+A dedicated JOIN lane uses its authenticated
+directional offers and reserves the local receive memory before advertising it.
+CREDIT is granted only after bytes leave that queue for the actual consumer.
+Prefix queues total at most 4 MiB; complete Node queues remain within the
+admission owner's 64 MiB ceiling.
+Consumption accumulates a CREDIT batch until at least 32 KiB have been
+consumed. Each frame returns at most 64 KiB. This needs no timer or background
+reader because the peer retains
 the unspent part of its original window while the batch accumulates. Consumed
 and queued-but-unemitted credit cannot authorize additional incoming bytes;
 the grant becomes usable only when its frame enters physical output. Pending
 handshake bytes grant no extra credit, and retirement discards unused batches.
 A slow lane cannot block reading another lane's bounded control/termination.
+Funded Forwarding and JOIN lanes reuse the vacated slots in their original
+receive allocation. Refilling a partially consumed window leaves unread bytes
+in place and preserves their stream order across the end of the allocation.
+The physical reader borrows contiguous free space in this allocation after
+decoding a BYTES header. The span becomes readable only after the entire body
+arrives and passes the existing checks and debit. A body that crosses the
+allocation boundary uses bounded staging. A forwarded lane retains the
+allocation until its readable bytes and any physical read into that allocation
+have joined, including when a closed lane's late body is discarded.
 
 The inner TLS consumer uses one bounded 16 KiB ciphertext input buffer without
 background reads or timed accumulation. Retained TLS 1.3 writes split plaintext
@@ -564,6 +623,12 @@ headers rather than restarting at each layer. This projection grants no live
 credit or authority and performs no observation or I/O. Lane writes also apply
 this capacity before framing opaque relay bytes; they do not depend on an inner
 TLS writer at the forwarding peer to account for the enclosing headers.
+The forwarding relay sizes each source read to the destination lane's
+projected frame capacity and forwards a short read immediately.
+The relay reads into the outgoing frame's body area. The destination lane
+fills its header in that buffer and retains it through the physical write.
+If available credit splits the read, the next header reuses space from bytes
+whose write has returned. The scheduling and debit rules apply to every frame.
 Complete concurrent writes remain serialized. These mechanisms preserve stream
 bytes, original deadlines and physical retirement;
 they add no lane credit, authority cache or alternative authentication profile.
@@ -575,6 +640,9 @@ Schedule one at-most-16-KiB frame per ready lane in round-robin order. Reserve
 a separate 16 KiB/channel control queue. Give a newly available control frame
 first service, then one already queued data frame before another control frame,
 with control-rate admission to prevent priority flooding or data starvation.
+The same lock reserves queue capacity and selects the output turn. Only a
+frame that has to wait needs a notification. Both paths enter the same
+authority, deadline and accounting checks before physical output.
 An authenticated terminal that becomes ready while another control is already
 physically active may take the next service before queued data so the active
 frame cannot strand teardown. That terminal consumes the one priority turn:
@@ -592,7 +660,7 @@ channel; accepted Service bytes are never silently dropped.
 
 The forwarding and Source owners debit initial HELLO/ADMIT/ACCEPT and every
 complete ARDP input/output frame, including control, from the channel byte
-allowance. A later parent replenishment ADMIT is first debited from the old
+allowance. A replenishment ADMIT is first debited from the old
 remaining reserve; only a verified, durably spent class-2 token with the
 required host reservation then restores remaining reserve to exactly 32 MiB.
 A semantic refusal after receipt or failed attempted output does not refund a
@@ -759,7 +827,10 @@ no stable logical Connection label reaches Rendezvous. No candidate-provided
 IP is honored.
 
 Rendezvous JOIN carries join-secret[32], side u8 (User=1, Publisher=2),
-handshake-context[32] and deadline u64. Both independently authenticated
+handshake-context[32], deadline u64, credit version u8 (1) and receive-credit
+offer u32 (65,536, 131,072 or 262,144), followed by zero padding. The endpoint
+reserves the largest supported offer its original framing budget can hold.
+Both independently authenticated
 terminal lanes must match the secret/context/profile and opposite side.
 At most two joins exist; third or duplicate-side joins are refused and do not
 replace an accepted side. Expire unpaired state no later than 30 seconds from
@@ -787,13 +858,23 @@ seconds from reservation, as amended by
 [ADR-0121](../adr/0121-bound-installed-connection-setup.md).
 
 Only after pairing may Rendezvous emit the fixed 16,384-byte RESULT on local
-lane 1 with that channel's matching request nonce, accepted status and empty
-result payload. Refusal has the same fixed size and activates nothing. The
+lane 1. It carries that channel's matching request nonce[32], status u8,
+credit version u8 (1), send-credit u32, echoed local receive-credit u32 and zero
+padding. The send grant is the other side's receive offer. Refusal has the same
+fixed size, zero credits and activates nothing. An incompatible version or
+an echo differing from the original offer refuses before payload. The
 pairing owner maps local lanes; it never copies operation nonces or lane IDs
 between the two TLS channels.
 
-A verified accepted RESULT activates lane 1 with the existing 64-KiB receive
-credit in each direction, within the original parent reserve. Carry Service TLS
+A verified accepted RESULT activates lane 1 with the exact paired credit
+in each direction, within the original parent reserve. The holder reserves
+both the advertised receive storage and 128 KiB of frame and TLS staging
+memory before sending its offer. One retained TLS batch writer and the
+original frame reader can use that reserve until joined cleanup. The
+receiving relay reserves two maximum-size frames per side before spend.
+The writer additionally charges the encoded frame to its existing output
+queue before encoding and charges the actual frame to the live byte allowance.
+Carry Service TLS
 ciphertext exclusively in existing BYTES/CREDIT/EOF/CLOSE frames on this lane;
 return credit only after bounded queue consumption. No raw Service bytes are
 written directly on role TLS. JOIN bounds setup; paired data keeps its original
@@ -808,8 +889,14 @@ EOF alone does not establish successful JOIN or Service completion. Cancellation
 expiry, or consumption releases the retained bytes through joined cleanup.
 EOF closes one direction. CLOSE retires the lane and joins both directions and
 their readers/writers. Count JOIN, RESULT, frame headers, data, credit and terminal
-traffic against original admission and aggregate bounds. Reserve before
-allocation or effects; exhaustion refuses. Source JOIN and Introduction
+traffic against paid admission and aggregate bounds. A holder may send one
+in-flight class-2 ADMIT on lane zero while its own side is active. Charge all
+of ADMIT to the old allowance, keep the current receive credit and absolute
+deadline, and restore 32 MiB at the request's accounting position only after
+durable spend and any additional capacity required by the [configured provider quota](../adr/0138-make-relay-provider-quotas-optional.md). Charge the serialized lane-zero
+ACCEPT on that same side to the new allowance. Traffic charged concurrently
+survives the transition. An ambiguous exchange retires that channel. Reserve
+before allocation or effects; exhaustion refuses. Source JOIN and Introduction
 submission run concurrently after their independent tokens are available and
 durably marked. Source does not await JOIN acknowledgement before delivering
 the capsule. Publisher independently validates the capsule and opens its

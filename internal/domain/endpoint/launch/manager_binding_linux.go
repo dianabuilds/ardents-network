@@ -62,18 +62,7 @@ func platformCheckBinding(service managerProperties) (checkProgram, manifest, pi
 func verifyBoundActivationSocket(unit, socket managerProperties, role string) error {
 	return unitObservationError(endpointunit.VerifyListeningSocket(unit, socket, role))
 }
-func verifyStoppedActivationSocket(unit, socket managerProperties, role string) error {
-	return unitObservationError(endpointunit.VerifyStoppedSocket(unit, socket, role))
-}
-
-// Actual manager observations are checked against the fixed-unit contract.
-// These predicates grant no Release, transition or start authority.
-
 func observeStoppedActivationSockets(ctx context.Context) error {
-	return observeActivationSockets(ctx, true)
-}
-
-func observeActivationSockets(ctx context.Context, stopped bool) error {
 	if ctx == nil {
 		return ErrInput
 	}
@@ -82,17 +71,9 @@ func observeActivationSockets(ctx context.Context, stopped bool) error {
 		if err != nil {
 			return err
 		}
-		if stopped {
-			err = verifyStoppedActivationSocket(unit, socket, role)
-		} else {
-			err = verifyBoundActivationSocket(unit, socket, role)
-		}
-		if err != nil {
-			return err
+		if err := errors.Join(endpointunit.VerifyStoppedSocket(unit, socket, role), endpointunit.VerifyNoJob(unit)); err != nil {
+			return unitObservationError(err)
 		}
 	}
 	return ctx.Err()
 }
-
-// Candidate cleanup separately verifies the typed Endpoint termination state.
-// Initial/recovery admission still requires the inactive Endpoint above.

@@ -111,16 +111,16 @@ func writePlatformNativeFile(t *testing.T, path string, data []byte, mode os.Fil
 func StageNativeEndpoint(t *testing.T, requestPath, initialProgram, pin, distribution, keyPath string) (uint32, uint32) {
 	t.Helper()
 	launch := NativeLaunch(t, requestPath, filepath.Dir(initialProgram))
-	id := CreateNativeAccount(t)
+	uid, gid := CreateNativeAccount(t)
 	for _, path := range launch.WritableRoots {
 		if err := os.Mkdir(path, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chown(path, id, id); err != nil {
+		if err := os.Chown(path, uid, gid); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Chown(keyPath, id, id); err != nil {
+	if err := os.Chown(keyPath, uid, gid); err != nil {
 		t.Fatal(err)
 	}
 	initialManifest := filepath.Join(filepath.Dir(requestPath), "initialize.json")
@@ -133,8 +133,8 @@ func StageNativeEndpoint(t *testing.T, requestPath, initialProgram, pin, distrib
 			t.Fatalf("%s: %v: %s", args[1], err, out)
 		}
 	}
-	platformNativeWorkers(t, distribution, id)
-	return uint32(id), uint32(id)
+	platformNativeWorkers(t, distribution, gid)
+	return uint32(uid), uint32(gid)
 }
 
 func platformNativeWorkers(t *testing.T, distribution string, gid int) {

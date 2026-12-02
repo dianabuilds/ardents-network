@@ -11,7 +11,7 @@ import (
 // the whole body and following records; body allocation follows validation.
 // A partial read can already reveal an invalid prefix, without waiting for
 // the length bytes that a malicious peer might never send.
-func readRecordHeader(reader io.Reader) (int, error) {
+func readRecordHeader(reader io.Reader, maximumBodySize int) (int, error) {
 	input := &recordHeaderInput{reader: reader}
 	bound := len(connectionPrefix) + 2
 	header := bufio.NewReaderSize(io.LimitReader(input, int64(bound)), bound)

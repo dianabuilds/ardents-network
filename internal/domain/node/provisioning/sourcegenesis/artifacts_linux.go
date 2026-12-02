@@ -162,7 +162,7 @@ func prepareSourceInitialNetwork(ctx context.Context, args []string, observe fun
 		if _, err := decodeSourceInitialNetwork(raw, time.Now().UTC()); err != nil {
 			return err
 		}
-		return inputs.CheckProtected()
+		return inputs.CheckRootOwned()
 	}
 	if err := check(); err != nil {
 		return nil, err

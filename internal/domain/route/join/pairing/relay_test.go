@@ -1,6 +1,7 @@
 package pairing
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/binary"
@@ -244,8 +245,8 @@ func TestJoinRelaySealJoinsStartedCreditWithoutGrantOrOutput(t *testing.T) {
 				defer cancel()
 				pair := &joinPair{owner: &Pairing{}}
 				end := time.Now().Add(time.Minute)
-				side := &joinSide{ctx: ctx, conn: gate, pair: pair, hello: ardp.Hello{Deadline: end}, limit: 65536, credit: framing.Window}
-				peer := &joinSide{ctx: t.Context(), pair: pair, hello: ardp.Hello{Deadline: end}, limit: 65536, credit: framing.Window - 1}
+				side := &joinSide{ctx: ctx, conn: gate, pair: pair, hello: ardp.Hello{Deadline: end}, limit: 65536, request: ardp.JoinRequest{ReceiveCredit: framing.Window}, credit: framing.Window}
+				peer := &joinSide{ctx: t.Context(), pair: pair, hello: ardp.Hello{Deadline: end}, limit: 65536, request: ardp.JoinRequest{ReceiveCredit: framing.Window}, credit: framing.Window - 1}
 				lost := errors.New("original incoming CREDIT observation lost")
 				side.check = func() error {
 					pair.owner.mu.Lock()
@@ -366,8 +367,8 @@ func TestJoinRelaySealBeforeOppositeHeaderStillEmitsTerminals(t *testing.T) {
 				var once sync.Once
 				lost := errors.New("original opposite currentness lost")
 				sides := [2]*joinSide{
-					{ctx: t.Context(), conn: first, pair: pair, hello: ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, limit: 1 << 20, credit: framing.Window},
-					{ctx: t.Context(), conn: second, pair: pair, hello: ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, limit: 1 << 20, credit: framing.Window},
+					{ctx: t.Context(), conn: first, pair: pair, hello: ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, limit: 1 << 20, request: ardp.JoinRequest{ReceiveCredit: framing.Window}, credit: framing.Window},
+					{ctx: t.Context(), conn: second, pair: pair, hello: ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, limit: 1 << 20, request: ardp.JoinRequest{ReceiveCredit: framing.Window}, credit: framing.Window},
 				}
 				sides[1].check = func() error {
 					once.Do(func() { close(observing); <-resume })
@@ -451,8 +452,8 @@ func TestJoinRelaySealAfterCreditValidationJoinsUnstartedOutput(t *testing.T) {
 				pair := &joinPair{owner: &Pairing{}, stopped: make(chan struct{})}
 				end := time.Now().Add(time.Minute)
 				sides := [2]*joinSide{
-					{ctx: ctx, conn: first, pair: pair, hello: ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, limit: 1 << 20, credit: framing.Window - 1},
-					{ctx: context.Background(), conn: second, pair: pair, hello: ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, limit: 1 << 20, credit: framing.Window},
+					{ctx: ctx, conn: first, pair: pair, hello: ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, limit: 1 << 20, request: ardp.JoinRequest{ReceiveCredit: framing.Window}, credit: framing.Window - 1},
+					{ctx: context.Background(), conn: second, pair: pair, hello: ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, limit: 1 << 20, request: ardp.JoinRequest{ReceiveCredit: framing.Window}, credit: framing.Window},
 				}
 				initial, observing, resume := make(chan struct{}), make(chan struct{}), make(chan struct{})
 				lost := errors.New("original pre-output observation failed")
@@ -603,6 +604,37 @@ func TestJoinRelayRefusesBytesBeyondOriginalReceiveCredit(t *testing.T) {
 		if first.wait() == nil || second.wait() == nil {
 			t.Fatal("receive-credit exhaustion became successful completion")
 		}
+	})
+}
+
+func TestJoinRelayPreservesWireAcrossBufferReuse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newJoinBoundsFixture()
+		defer fixture.close(t)
+		first := fixture.start(t, joinBoundsRequest(1, 1), nil)
+		second := fixture.start(t, joinBoundsRequest(2, 2), nil)
+		readJoinBoundsResult(t, first, 1)
+		readJoinBoundsResult(t, second, 2)
+		transfer := func(from, to *joinBoundsPeer, frame ardp.Frame) {
+			t.Helper()
+			wire, err := ardp.EncodeJoinFrame(frame)
+			if err != nil {
+				t.Fatal(err)
+			}
+			written := make(chan error, 1)
+			go func() { _, err := from.conn.Write(wire); written <- err }()
+			got := make([]byte, len(wire))
+			if _, err := io.ReadFull(to.conn, got); err != nil || !bytes.Equal(got, wire) {
+				t.Fatalf("relayed wire differs for kind %d, body %d: %v", frame.Kind, len(frame.Body), err)
+			}
+			if err := <-written; err != nil {
+				t.Fatal(err)
+			}
+		}
+		transfer(first, second, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: bytes.Repeat([]byte{19, 75}, ardp.MaximumJoinBytes/2)})
+		transfer(second, first, ardp.Frame{Kind: ardp.KindCredit, Lane: 1, Body: binary.BigEndian.AppendUint32(nil, ardp.MaximumJoinBytes)})
+		transfer(first, second, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte{253, 128, 0}})
+		transfer(first, second, ardp.Frame{Kind: ardp.KindEOF, Lane: 1})
 	})
 }
 

@@ -1,51 +1,6 @@
 package systemd
 
-import (
-	"context"
-	"errors"
-	"fmt"
-	"io"
-	"testing"
-	"time"
-)
-
-func TestForwardingAbsentUnitCancellationIsNotChangedIdentity(t *testing.T) {
-	canceled, cancel := context.WithCancel(t.Context())
-	cancel()
-	expired, stop := context.WithDeadline(t.Context(), time.Unix(1, 0))
-	defer stop()
-	for _, ctx := range []context.Context{canceled, expired} {
-		// The real request refuses before bus access. No connection, absent
-		// reply, manager fact or successful native authority is supplied.
-		reference := &managerReference{}
-		for _, name := range []string{"ardents-issuer.service", "ardents-forwarding.socket"} {
-			err := nodeNameAbsent(ctx, reference, name)
-			if !errors.Is(err, ctx.Err()) || errors.Is(err, ErrObservation) {
-				t.Fatal("original canceled absence read invented changed identity", err)
-			}
-		}
-	}
-}
-
-func TestForwardingAbsentUnitCancellationKeepsIndependentFailures(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	for _, err := range []error{context.Canceled, errors.Join(context.Canceled, errors.Join(context.Canceled, context.Canceled))} {
-		if !nodeAbsenceContextOnly(ctx, err) {
-			t.Fatal("exact original context leaves were changed")
-		}
-	}
-	for _, err := range []error{nil, io.EOF, ErrObservation, context.DeadlineExceeded,
-		errors.New(context.Canceled.Error()), fmt.Errorf("original physical operation: %w", context.Canceled),
-		errors.Join(context.Canceled, io.EOF), errors.Join(context.Canceled, ErrObservation)} {
-		if nodeAbsenceContextOnly(ctx, err) {
-			t.Fatal("independent or wrapped failure became context-only", err)
-		}
-	}
-	if nodeAbsenceContextOnly(t.Context(), context.Canceled) {
-		t.Fatal("foreign cancellation became this live request's cancellation")
-	}
-}
+import "testing"
 
 // This independent D-Bus frame has the exact LoadUnit object observed on the
 // private initial-stopped stand. A Source-only reply grammar rejected it before

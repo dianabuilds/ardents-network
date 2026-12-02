@@ -19,11 +19,11 @@ func TestByteHandoffPlanningLeavesOriginalLedgersUnchanged(t *testing.T) {
 	}
 	staged := make([]byte, 8)
 	for range 2 {
-		if n, err := received.peek(staged); n != 8 || err != nil || received.readAt != 0 || string(staged) != "retained" {
+		if n, err := received.readSize(len(staged)); n != 8 || err != nil || received.readAt != 0 {
 			t.Fatal("planning consumed original Application bytes", n, err, received.readAt)
 		}
 	}
-	if n, err := received.read(staged); n != 8 || err != nil || received.readAt != 8 {
+	if n, err := received.read(staged); n != 8 || err != nil || received.readAt != 8 || string(staged) != "retained" {
 		t.Fatal("accepted delivery did not consume once", n, err, received.readAt)
 	}
 	sent, err := newSendLedger(1, 64)
@@ -35,7 +35,7 @@ func TestByteHandoffPlanningLeavesOriginalLedgersUnchanged(t *testing.T) {
 			t.Fatal("planning exposed uncommitted output bytes", err, sent.end)
 		}
 	}
-	if err := sent.accept(staged); err != nil || sent.end != 8 || !bytes.Equal(sent.data, staged) {
+	if err := sent.accept(staged); err != nil || sent.end-sent.base != 8 || !bytes.Equal(sent.data[:len(staged)], staged) {
 		t.Fatal("accepted output did not commit once", err, sent.end)
 	}
 }

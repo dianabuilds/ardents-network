@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -25,11 +26,9 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
 
-	nodefixture "github.com/dianabuilds/ardents-network/tests/e2e/node"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	sourcefixture "github.com/dianabuilds/ardents-network/tests/e2e/source"
 )
@@ -43,12 +42,10 @@ func launchNativeSource(t *testing.T, binary, plan string) *processfixture.Nativ
 }
 
 func TestNativeSourceAuthenticatedDistributionAndJoinedRetirement(t *testing.T) {
-	for _, mode := range []string{"cancel", "protection-loss", "cpu-pressure"} {
-		t.Run(mode, func(t *testing.T) { nativeSourceWorkload(t, mode) })
-	}
+	nativeSourceWorkload(t, "")
 }
 
-func TestNativeSourceOriginalInputsRetire(t *testing.T) {
+func TestNativeSourceKeepsStartupInputs(t *testing.T) {
 	for _, name := range []string{"plan", "certificate", "key", "ca"} {
 		for _, fault := range []string{"replace", "mutate", "unlink", "access", "ancestor"} {
 			t.Run(name+"/"+fault, func(t *testing.T) { nativeSourceWorkload(t, "input:"+name+":"+fault) })
@@ -80,7 +77,7 @@ func nativeSourceWorkload(t *testing.T, mode string) {
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	plan := servingdeclaration.ServingDeclaration{Network: (*servingdeclaration.ServingNetwork)(&networkPlan), ProcessProfile: processguard.SourceProfile,
+	plan := servingdeclaration.ServingDeclaration{Network: (*servingdeclaration.ServingNetwork)(&networkPlan), ProcessProfile: servingdeclaration.ProcessProfile,
 		ParticipationRoot: filepath.Join(t.TempDir(), "participation"), Address: address, Certificate: cert, PrivateKey: key, ClientRoot: rootPath, ClientPins: [][32]byte{clientPin}}
 	raw, err := json.Marshal(plan)
 	if err != nil {
@@ -100,17 +97,28 @@ func nativeSourceWorkload(t *testing.T, mode string) {
 		clear(bytes)
 	}
 	t.Logf("original Source configuration sha256=%x inputs=%d", inputPins[planPath], len(inputPins))
-	p := launchNativeSource(t, binary, planPath)
-	var ready map[string]string
-	if err := json.NewDecoder(p.Stdout).Decode(&ready); err != nil || ready["operation"] != "source.serve" || ready["phase"] != "listening" {
-		t.Fatal("original Source startup", ready, err)
-	}
-	pid, err := exec.Command("systemctl", "show", p.Unit, "-p", "MainPID", "--value").Output()
+	run, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	command := exec.CommandContext(run, binary, "source", "serve", planPath)
+	var diagnostic bytes.Buffer
+	command.Stderr = &diagnostic
+	output, err := command.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fmt.Sscanf(string(pid), "%d", &p.PID); err != nil || p.PID < 2 {
-		t.Fatal("original Source MainPID unavailable", err)
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	joined := false
+	defer func() {
+		if !joined {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+		}
+	}()
+	var ready map[string]string
+	if err := json.NewDecoder(output).Decode(&ready); err != nil || ready["operation"] != "source.serve" || ready["phase"] != "listening" {
+		t.Fatal("original Source startup", ready, err)
 	}
 	public := spec.Authority.Public().(ed25519.PublicKey)
 	authorities := map[[32]byte]ed25519.PublicKey{sha256.Sum256(public): public}
@@ -220,57 +228,12 @@ func nativeSourceWorkload(t *testing.T, mode string) {
 	if response, err := fetch(clientConfig, source.Message{Operation: "latest", NetworkDigest: source.NetworkDigest(networkPlan.NetworkID)}); err != nil || response.Status != "ok" {
 		t.Fatal("original Source lost after peer refusal", response.Status, err)
 	}
-	switch mode {
-	case "cancel":
-		if err := exec.Command("systemctl", "kill", "--kill-whom=main", "--signal=SIGTERM", p.Unit).Run(); err != nil {
-			t.Fatal(err)
-		}
-	case "protection-loss":
-		if err := exec.Command("systemctl", "set-property", "--runtime", p.Unit, "CPUQuota=50%").Run(); err != nil {
-			t.Fatal(err)
-		}
-	case "cpu-pressure":
-		// Establish contention during actual bounded Source work, not only an
-		// idle listener. The original limits and six-second pressure oracle stay.
-		loadClient, _, err := source.New(clientConfig, authorities)
-		if err != nil {
-			t.Fatal(err)
-		}
-		loadCtx, stopLoad := context.WithTimeout(t.Context(), 8*time.Second)
-		loadJoined := make(chan error, 1)
-		go func() {
-			for loadCtx.Err() == nil {
-				response, err := loadClient.Fetch(loadCtx, 0, source.Message{Operation: "latest", NetworkDigest: source.NetworkDigest(networkPlan.NetworkID)})
-				if err != nil {
-					loadJoined <- err
-					return
-				}
-				if response.Status != "ok" {
-					loadJoined <- errors.New("Source load retired")
-					return
-				}
-			}
-			loadJoined <- loadCtx.Err()
-		}()
-		t.Cleanup(func() { stopLoad(); <-loadJoined })
-		nodefixture.ExerciseNativeCPUPressure(t, p)
-	}
 	var restore func()
 	if strings.HasPrefix(mode, "input:") {
 		parts := strings.Split(mode, ":")
 		path := map[string]string{"plan": planPath, "certificate": cert, "key": key, "ca": rootPath}[parts[1]]
 		original, err := os.ReadFile(path)
 		if err != nil {
-			t.Fatal(err)
-		}
-		// This genuine original socket is held in the server's TLS read while
-		// input loss occurs. Retirement must interrupt and join that handler.
-		held, err := net.Dial("tcp", address)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer held.Close()
-		if _, err := held.Write([]byte{0x16}); err != nil {
 			t.Fatal(err)
 		}
 		switch parts[2] {
@@ -318,37 +281,25 @@ func nativeSourceWorkload(t *testing.T, mode string) {
 				}
 			}
 		}
+		if response, err := fetch(clientConfig, source.Message{Operation: "latest", NetworkDigest: source.NetworkDigest(networkPlan.NetworkID)}); err != nil || response.Status != "ok" || response.ObjectDigest != bundle.Epoch.Digest {
+			t.Fatal("changed startup input interrupted authenticated serving", response.Status, err)
+		}
 	}
-	err = p.Command.Wait()
-	p.Joined = true
-	_ = p.Stdout.Close()
+	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	err = command.Wait()
+	joined = true
 	var exited *exec.ExitError
 	var terminal struct {
 		Phase, Outcome string
-		First          string `json:"first_owner"`
-		Resource       *processguard.FailureFacts
 	}
 	expectedCode, expectedOutcome := 130, "canceled"
-	if mode != "cancel" {
-		expectedCode, expectedOutcome = 1, "failed"
+	if !errors.As(err, &exited) || exited.ExitCode() != expectedCode || json.Unmarshal(bytes.TrimSpace(diagnostic.Bytes()), &terminal) != nil || terminal.Phase != "joined" || terminal.Outcome != expectedOutcome {
+		t.Fatal("original Source joined outcome", err, diagnostic.String())
 	}
-	if !errors.As(err, &exited) || exited.ExitCode() != expectedCode || json.Unmarshal(bytes.TrimSpace([]byte(p.Diagnostic.String())), &terminal) != nil || terminal.Phase != "joined" || terminal.Outcome != expectedOutcome {
-		t.Fatal("original Source joined outcome", err, p.Diagnostic.String())
-	}
-	if mode != "cancel" && !strings.HasPrefix(mode, "input:") && terminal.First != "process" {
-		t.Fatal("retained original process cause absent", p.Diagnostic.String())
-	}
-	if strings.HasPrefix(mode, "input:") {
-		if terminal.First != "input" {
-			t.Fatal("original input refusal cause absent", p.Diagnostic.String())
-		}
+	if restore != nil {
 		restore()
-		if response, err := fetch(clientConfig, source.Message{Operation: "latest", NetworkDigest: source.NetworkDigest(networkPlan.NetworkID)}); err == nil && response.Status == "ok" {
-			t.Fatal("restored input revived retired Source")
-		}
-	}
-	if mode == "cpu-pressure" && (terminal.Resource == nil || terminal.Resource.Cause != "cpu-pressure" || terminal.Resource.Observation == nil || terminal.Resource.Observation.CPUPressure < 1 || terminal.Resource.Observation.CPUWindowStarted.IsZero()) {
-		t.Fatal("actual established overload absent", p.Diagnostic.String())
 	}
 	config, err := networkPlan.Config()
 	if err != nil {

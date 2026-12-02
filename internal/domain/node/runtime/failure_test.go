@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 func TestOriginalFirstFailureProjectionSurvivesCleanupAndCopies(t *testing.T) {
@@ -67,36 +65,8 @@ func TestOriginalFailureProjectionDistinguishesPhaseAndCaller(t *testing.T) {
 		record := failureRecord{started: time.Now()}
 		record.retain(test.cause, context.Background(), test.owner)
 		fact := record.snapshot(test.cause)
-		if fact == nil || fact.Phase != "startup" || fact.Cause != test.want || fact.DeadlineRemainingMS != nil || fact.Resource != nil {
+		if fact == nil || fact.Phase != "startup" || fact.Cause != test.want || fact.DeadlineRemainingMS != nil {
 			t.Fatal("unmeasured facts became zero or cause changed", fact)
 		}
-	}
-}
-
-func TestAuthorityDelayRetainsOriginalProcessMeasurement(t *testing.T) {
-	now := time.Now()
-	observation := processguard.Observation{Started: now.Add(-2 * time.Second), Completed: now.Add(-2 * time.Second), CPUUsec: 123, CPUPressure: 0.54}
-	cause := expiredMeasurement(observation)
-	record := failureRecord{started: now.Add(-3 * time.Second), serving: true}
-	record.retain(cause, context.Background(), "process")
-	fact := record.snapshot(cause)
-	if fact == nil || fact.Resource == nil || fact.Resource.Cause != "observation-stale" || fact.Resource.Phase != "authority-observation" || fact.Resource.Observation.Completed != observation.Completed || fact.Resource.ElapsedMS != nil {
-		t.Fatal("original stale evidence lost or fabricated", fact)
-	}
-	fact.Resource.Observation.CPUUsec = 0
-	if after := record.snapshot(cause); after == nil || after.Resource == nil || after.Resource.Observation.CPUUsec != 123 {
-		t.Fatal("copy changed original stale evidence")
-	}
-	wrapped := &startupFailure{cause: cause, fact: record.snapshot(cause)}
-	projected := StartupFailure(wrapped)
-	if projected == nil || projected.Resource == nil || projected.Resource.Observation == nil {
-		t.Fatal("public failure lost stale evidence")
-	}
-	projected.Resource.Cause = "mutated"
-	projected.Resource.Observation.CPUUsec = 0
-	again := StartupFailure(wrapped)
-	if again == nil || again.Resource == nil || again.Resource.Cause != "observation-stale" ||
-		again.Resource.Observation == nil || again.Resource.Observation.CPUUsec != 123 {
-		t.Fatal("public failure changed the original stale evidence", again)
 	}
 }

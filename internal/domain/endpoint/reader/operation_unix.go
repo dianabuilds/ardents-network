@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"sync"
-	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
@@ -30,7 +29,6 @@ func beginRead(ctx context.Context, local *executionruntime.Owner, principal [32
 	var worker *executionruntime.Invocation
 	var err error
 	worker, err = local.LaunchByteStreamReader(ctx, principal)
-	send, receive := endpointstream.ByteStreamSegmentDirectionalLimit, endpointstream.ByteStreamSegmentDirectionalLimit
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +36,7 @@ func beginRead(ctx context.Context, local *executionruntime.Owner, principal [32
 	if err != nil {
 		return nil, errors.Join(err, worker.Close())
 	}
-	contract, err := operation.BindStreamContract(send, receive)
+	contract, err := operation.BindByteTransfer()
 	if err != nil {
 		operation.Close()
 		return nil, errors.Join(err, worker.Close())
@@ -61,52 +59,41 @@ func (read *readerOperation) close() error {
 // preparedRead owns the Source and its exact operation/worker retirement. It is
 // published only after setup; concurrent result cancellation then shares Close.
 type preparedRead struct {
-	read    *readerOperation
-	service *connection.Transfer
-	once    sync.Once
-	result  error
+	read          *readerOperation
+	service       *connection.Stream
+	releaseSource func() error
+	route         *readerRoute
+	once          sync.Once
+	result        error
 }
 
-func (read *readerOperation) prepare(plan funding.Plan, authority funding.Authority, holder *stock.Owner, target string, shared *funding.Parents) (_ *preparedRead, result error) {
+func (read *readerOperation) prepare(plan funding.Plan, authority funding.Authority, holder *stock.Owner, target string, shared *funding.Parents, replay *connection.ReplayBudget) (_ *preparedRead, result error) {
 	pending := &preparedRead{read: read}
 	defer func() {
 		if result != nil {
 			result = errors.Join(result, pending.close())
 		}
 	}()
-	open := func(ctx context.Context, previous *connection.Stream) (*connection.Stream, func() error, error) {
-		var continuation *connection.ReaderContinuation
-		if previous != nil {
-			var err error
-			continuation, err = previous.ClaimReaderContinuation(read.operation)
-			if err != nil {
-				return nil, nil, err
-			}
-		}
-		segmentPlan := plan
-		end := time.Now().Add(endpointstream.ReaderTimeout).UTC().Truncate(time.Second)
-		if end.Before(segmentPlan.Deadline) {
-			segmentPlan.Deadline = end
-		}
-		source, closeSource, err := openSource(ctx, read.operation, segmentPlan, authority, holder, target, shared, continuation)
-		if err != nil {
-			return nil, nil, err
-		}
-		stop := context.AfterFunc(ctx, func() { _ = closeSource() })
-		segment, err := source.OpenSegment(read.contract)
-		stop()
-		if err != nil {
-			return nil, nil, errors.Join(err, closeSource())
-		}
-		return segment, closeSource, nil
-	}
-	first, closeSource, err := open(read.operation.Context(), nil)
+	route, err := openReaderRoute(plan, authority, shared)
 	if err != nil {
 		return nil, err
 	}
-	pending.service, err = connection.OpenTransfer(read.operation.Context(), first, closeSource, open)
+	pending.route = route
+	setup, cancel := context.WithTimeout(read.operation.Context(), endpointstream.ReaderTimeout)
+	defer cancel()
+	source, release, err := route.openSource(setup, read.operation, plan, authority, holder, target, replay)
 	if err != nil {
-		return nil, errors.Join(err, closeSource())
+		return nil, err
+	}
+	pending.releaseSource = release
+	joined := make(chan struct{})
+	stop := context.AfterFunc(setup, func() { defer close(joined); _ = release() })
+	pending.service, err = source.OpenStream(read.contract)
+	if !stop() {
+		<-joined
+	}
+	if err = errors.Join(err, setup.Err()); err != nil {
+		return nil, err
 	}
 	return pending, nil
 }
@@ -116,7 +103,12 @@ func (pending *preparedRead) close() error {
 		if pending.service != nil {
 			pending.result = pending.service.Close()
 		}
-		pending.result = errors.Join(pending.result, pending.read.close())
+		if pending.releaseSource != nil {
+			pending.result = errors.Join(pending.result, pending.releaseSource())
+		}
+		cleanup := pending.route.close()
+		pending.read.operation.RetainCleanup(cleanup)
+		pending.result = errors.Join(pending.result, cleanup, pending.read.close())
 	})
 	return pending.result
 }

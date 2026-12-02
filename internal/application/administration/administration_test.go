@@ -69,7 +69,7 @@ func TestAdministrationHalfCloseEOFProgress(t *testing.T) {
 	server, err := Listen(path, testInterface{
 		publish:  func(context.Context) error { return errors.New("unexpected publish") },
 		withdraw: func(context.Context) error { calls.Add(1); return nil },
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestLocalAdministrationDispatchesOnlyClosedOperations(t *testing.T) {
 	server, err := Listen(path, testInterface{
 		publish:  func(context.Context) error { published <- struct{}{}; return nil },
 		withdraw: func(context.Context) error { withdrawn <- struct{}{}; return nil },
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestAdministrationSurplusRequestReceivesRefusalWithUnreadBody(t *testing.T)
 	server, err := Listen(path, testInterface{
 		publish:  func(context.Context) error { reached <- struct{}{}; return errors.New("surplus reached owner") },
 		withdraw: func(context.Context) error { return nil },
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestRequestCancellationRacesNormalOutcome(t *testing.T) {
 	server, err := Listen(path, testInterface{
 		publish:  func(context.Context) error { started <- struct{}{}; <-release; return nil },
 		withdraw: func(context.Context) error { return nil },
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

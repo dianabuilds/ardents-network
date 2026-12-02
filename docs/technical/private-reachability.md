@@ -57,7 +57,7 @@ remain distinct; signed-input Store acceptance cannot stand in for them.
 
 ### Stopped installed Store inspection
 
-`OpenStoreInspection` is a separate Linux/ext4 root observation for an exact
+`OpenStoreInspection` is a separate Linux root observation for an exact
 numeric Node principal and network. Its original read-only exclusive lease,
 root/record/marker/lock/file and ancestor custody remain retained through every
 reader and physical Close. It authenticates complete stored signed floors without

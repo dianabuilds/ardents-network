@@ -20,6 +20,9 @@ import (
 // Prefix owns opening the authenticated terminal and preparing its framing.
 // A retained acquisition keeps this parent's generation alive until cleanup.
 type JoinChannel struct {
+	joined                      *framing.Session // Set before publishing the exact authenticated JOIN.
+	prefix                      *Prefix
+	hello                       ardp.Hello
 	ctx, lifetime               context.Context
 	owner                       *framing.Session
 	end                         time.Time
@@ -39,7 +42,7 @@ type JoinChannel struct {
 // Its caller retains that physical result before completing the acquisition's
 // opening, so concurrent Close cannot lose a late setup failure.
 func (p *Prefix) openJoinChannel(ctx, caller context.Context, duty network.RetainedDuty, end, setup time.Time) (*JoinChannel, error) {
-	t := &JoinChannel{ctx: ctx, lifetime: p.ctx, owner: p.interior, end: end}
+	t := &JoinChannel{prefix: p, ctx: ctx, lifetime: p.ctx, owner: p.interior, end: end}
 	var err error
 	t.release, err = p.interior.HoldControl()
 	if err != nil {
@@ -54,7 +57,7 @@ func (p *Prefix) openJoinChannel(ctx, caller context.Context, duty network.Retai
 	if err != nil {
 		return t, err
 	}
-	t.conn, err = p.presentRoleLane(ctx, caller, t.parent, authority, member, ardp.PurposeDataJoin, end, setup, false)
+	t.conn, t.hello, err = p.presentRoleLane(ctx, caller, t.parent, authority, member, ardp.PurposeDataJoin, end, setup, false)
 	return t, err
 }
 
@@ -125,20 +128,64 @@ func (t *JoinChannel) ParentCleanupResult() (error, bool) {
 	return t.parentCleanup, true
 }
 
+// ReserveJoinReceive holds the originating prefix's receive offer before JOIN.
+func (t *JoinChannel) ReserveJoinReceive() (*framing.JoinReceiveReservation, error) {
+	return t.owner.ReserveJoinReceive()
+}
+
 // PrepareJoined runs only after JOIN has verified RESULT. Stop and join setup interruption
 // before transferring framing; local seal may still emit bounded termination,
 // with the original caller and both generations checked at every frame effect.
-func (t *JoinChannel) PrepareJoined(check func() error) (*framing.Session, *framing.Lane, error) {
+func (t *JoinChannel) PrepareJoined(check func() error, receive *framing.JoinReceiveReservation, sendCredit uint32) (*framing.Session, *framing.Lane, error) {
 	if err := t.conn.SetDeadline(t.end); err != nil {
 		return nil, nil, err
 	}
 	if t.JoinSetupInterruption() {
 		return nil, nil, t.ctx.Err()
 	}
-	return t.owner.PrepareJoined(t.lifetime, t.conn, t.end,
-		admission.ForwardClass.ByteLimit()-role.AdmissionWireBytes-2*ardp.HeaderSize-4096-16384, check)
+	joined, lane, err := t.owner.PrepareNegotiatedJoined(t.lifetime, t.conn, t.end,
+		admission.ForwardClass.ByteLimit()-role.AdmissionWireBytes-2*ardp.HeaderSize-4096-16384, check, receive, sendCredit)
+	if err == nil {
+		t.joined = joined
+	}
+	return joined, lane, err
 }
 
 // Stream carries only this admitted terminal's ordered role bytes. Its lower
 // parent/control hold remain private and return only after joined retirement.
 func (t *JoinChannel) Stream() net.Conn { return t.conn }
+
+// FundTraffic replenishes only the original active JOIN or its forwarding
+// parents after actual use. The outer parent covers the local interface bytes
+// for the nested channels. The receiving roles each admit their own resource.
+func (t *JoinChannel) FundTraffic(ctx context.Context) error {
+	joined := t.joined
+	p := t.prefix
+	const low = 16 << 20
+	if p == nil || joined == nil || ctx == nil || t.hello.Purpose != ardp.PurposeDataJoin {
+		return errors.New("original JOIN funding unavailable")
+	}
+	if p.config.HoldRefill == nil {
+		return nil
+	}
+	if p.entry.HasRemaining(low) && p.interior.HasRemaining(low) && joined.HasRemaining(low) {
+		return nil
+	}
+	release, err := p.beginFunding(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if !p.entry.HasRemaining(low) || !p.interior.HasRemaining(low) {
+		if err := p.replenish(ctx, low); err != nil {
+			return err
+		}
+	}
+	if joined.HasRemaining(low) {
+		return nil
+	}
+	if err := p.originalCurrent(nil); err != nil {
+		return err
+	}
+	return exchangeRefill(joined, ctx, ctx, t.hello, p.config.Present)
+}

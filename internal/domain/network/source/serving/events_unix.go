@@ -4,8 +4,6 @@ package serving
 
 import (
 	"errors"
-
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 // Outcome is the original attempt's process-independent terminal class.
@@ -20,21 +18,21 @@ const (
 // Event is the bounded observation presented by the command. The causes
 // retain physical failures for State and diagnostic classification.
 type Event struct {
-	Phase, Outcome        string
-	Failure, ProcessClose error
+	Phase, Outcome string
+	Failure        error
 }
 
 // Terminal keeps the original failure order through physical join.
 type Terminal struct {
-	FirstOwner                                   string
-	First, Process, Wait, StateClose, InputClose error
+	FirstOwner                          string
+	First, Wait, StateClose, InputClose error
 }
 
 func (*Terminal) Error() string { return "original Source failed" }
 
 func (result *Terminal) Unwrap() []error {
 	var causes []error
-	for _, cause := range []error{result.First, result.Process, result.Wait, result.StateClose, result.InputClose} {
+	for _, cause := range []error{result.First, result.Wait, result.StateClose, result.InputClose} {
 		if cause != nil {
 			causes = append(causes, cause)
 		}
@@ -47,19 +45,14 @@ func (result *Terminal) Unwrap() []error {
 type FailureDescription struct {
 	FirstOwner    string
 	CleanupOwners string
-	Resource      *processguard.FailureFacts
 }
 
-// DescribeFailure derives the Source's failure order from the original joined
-// operation and the separate process-guard close result.
-func DescribeFailure(operation, processClose error) FailureDescription {
+// DescribeFailure derives the Source's failure order from the original operation and its joined owners.
+func DescribeFailure(operation error) FailureDescription {
 	first, cleanup := "", ""
 	var terminal *Terminal
 	if errors.As(operation, &terminal) {
 		first = terminal.FirstOwner
-		if processguard.Failure(terminal.First) != nil {
-			first = "process"
-		}
 		if terminal.Wait != nil || terminal.StateClose != nil {
 			cleanup = "state"
 		}
@@ -70,11 +63,5 @@ func DescribeFailure(operation, processClose error) FailureDescription {
 			cleanup += "input"
 		}
 	}
-	if processClose != nil {
-		if cleanup != "" {
-			cleanup += ","
-		}
-		cleanup += "process"
-	}
-	return FailureDescription{FirstOwner: first, CleanupOwners: cleanup, Resource: processguard.Failure(operation)}
+	return FailureDescription{FirstOwner: first, CleanupOwners: cleanup}
 }

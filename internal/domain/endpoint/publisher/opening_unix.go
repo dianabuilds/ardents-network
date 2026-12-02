@@ -12,20 +12,25 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
+	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication/durable"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication/instance"
 	publicationruntime "github.com/dianabuilds/ardents-network/internal/domain/publication/runtime"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
+var errPublicationInstance = errors.New("Publisher Instance is unavailable")
+
 func Open(ctx context.Context, plan Plan, routePlan funding.Plan, authority funding.Authority, holder *stock.Owner, operation *executionruntime.Operation, shared ...*funding.Parents) (Publication, error) {
-	return openPublication(ctx, plan, routePlan, authority, holder, operation, nil, shared...)
+	return openPublication(ctx, plan, routePlan, authority, holder, operation, nil, nil, shared...)
 }
 
-func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, authority funding.Authority, holder *stock.Owner, operation *executionruntime.Operation, port document.ByteStreamPort, shared ...*funding.Parents) (_ Publication, result error) {
-	if ctx == nil || operation == nil || ctx != operation.Context() || operation.CheckPublisher() != nil || !authority.Available() || holder == nil || routePlan.Domain != 4 || !pathcheck.DisjointRoots(plan.InstanceRoot, plan.Root, routePlan.EntryRoot, routePlan.InteriorRoot, routePlan.SourceInteriorRoot, routePlan.ResponderInteriorRoot, routePlan.HostingRoot) {
+// openPublication takes ownership of the snapshot's original Instance root,
+// or opens one here for other Publisher entry points.
+func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, authority funding.Authority, holder *stock.Owner, operation *executionruntime.Operation, port document.ByteStreamPort, prepared *instance.Root, shared ...*funding.Parents) (_ Publication, result error) {
+	defer func() { result = errors.Join(result, prepared.Close()) }()
+	if ctx == nil || operation == nil || ctx != operation.Context() || operation.CheckPublisher() != nil || !authority.Available() || holder == nil || routePlan.Domain != 4 || !routePlan.DisjointRoots(plan.InstanceRoot, plan.Root, routePlan.EntryRoot, routePlan.InteriorRoot, routePlan.SourceInteriorRoot, routePlan.ResponderInteriorRoot) {
 		return Publication{}, errors.New("publisher composition unavailable")
 	}
 	if operation.UsesByteStream() != (port != nil) {
@@ -38,18 +43,11 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 	var installation *selection.Installation
 	var budget *hosting.Budget
 	var err error
-	if ownedParents {
-		installation, err = selection.OpenInstallation(selection.InstallationConfig{EntryRoot: routePlan.EntryRoot, Current: authority.Current, Exclusions: routePlan.Exclusions})
-		if err != nil {
-			return Publication{}, err
-		}
-	} else {
-		installation, budget = shared[0].Entry(), shared[0].Budget()
-	}
 	var sourceSelection, introSelection, responderSelection *selection.Owner
 	var responderConfig prefix.Config
 	var source, intro *prefix.Prefix
-	var private *instance.Root
+	private := prepared
+	prepared = nil
 	var history *durable.Root
 	var owner *publicationruntime.Publisher
 	var once sync.Once
@@ -100,11 +98,43 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 			result = errors.Join(result, closeAll())
 		}
 	}()
+	if private == nil {
+		private, err = instance.Open(ctx, plan.InstanceRoot)
+		if err != nil {
+			return Publication{}, errors.Join(errPublicationInstance, err)
+		}
+	}
+	credential, err := private.Credential(ctx)
+	if err != nil {
+		return Publication{}, errors.Join(errPublicationInstance, err)
+	}
+	view, err := authority.Current()
+	if err != nil {
+		return Publication{}, err
+	}
+	value := credential.Delegation()
+	if value.Network != view.ProfileBinding().Network {
+		return Publication{}, errors.Join(errPublicationInstance, errors.New("publisher Credential Network mismatch"))
+	}
+	history, err = durable.Open(ctx, durable.Config{Root: plan.Root, Target: value.Target, Network: value.Network})
+	if err != nil {
+		return Publication{}, errors.Join(errPublicationInstance, err)
+	}
+	binding, err := private.Bind(ctx, history)
+	if err != nil {
+		return Publication{}, errors.Join(errPublicationInstance, err)
+	}
 	if ownedParents {
-		budget, err = hosting.Open(routePlan.HostingRoot)
+		installation, err = selection.OpenInstallation(selection.InstallationConfig{EntryRoot: routePlan.EntryRoot, Current: authority.Current, Exclusions: routePlan.Exclusions})
 		if err != nil {
 			return Publication{}, err
 		}
+		budget, err = routePlan.OpenBudget()
+		if err != nil {
+			return Publication{}, err
+		}
+	} else {
+		installation, budget = shared[0].Entry(), shared[0].Budget()
 	}
 	sourceSelection, err = installation.Borrow(selection.RoleConfig{InteriorRoot: routePlan.SourceInteriorRoot, Domain: 1})
 	if err != nil {
@@ -151,28 +181,11 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 	if err != nil {
 		return Publication{}, errors.Join(err, introConfig.Release())
 	}
-	view, err := authority.Current()
+	view, err = authority.Current()
 	if err != nil {
 		return Publication{}, err
 	}
 	duty, err := leg.IntroductionDuty(view, routePlan.Exclusions)
-	if err != nil {
-		return Publication{}, err
-	}
-	private, err = instance.Open(ctx, plan.InstanceRoot)
-	if err != nil {
-		return Publication{}, err
-	}
-	credential, err := private.Credential(ctx)
-	if err != nil || credential.Delegation().Network != view.ProfileBinding().Network {
-		return Publication{}, errors.Join(errors.New("publisher Credential Network mismatch"), err)
-	}
-	value := credential.Delegation()
-	history, err = durable.Open(ctx, durable.Config{Root: plan.Root, Target: value.Target, Network: value.Network})
-	if err != nil {
-		return Publication{}, err
-	}
-	binding, err := private.Bind(ctx, history)
 	if err != nil {
 		return Publication{}, err
 	}
@@ -186,7 +199,13 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 		return config, err
 	}
 	owner, err = publicationruntime.New(ctx, publicationruntime.Config{Operation: operation, Binding: binding, Source: source, Introduction: intro, Responder: responderConfig, PrepareResponder: prepareResponder,
-		PrepareJoin: flow.PrepareJoin,
+		PrepareJoin: func(caller context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty, refillingParents bool) error {
+			var refillLeg *selection.Leg
+			if refillingParents {
+				refillLeg = &responderConfig.Leg
+			}
+			return flow.PrepareJoin(caller, source, rendezvous, refillLeg)
+		},
 		PrepareSource: func(caller context.Context) (prefix.Config, error) {
 			return funding.PrepareSelectedPrefix(caller, routePlan, sourceLeg, budget, authority, holder)
 		},
@@ -203,18 +222,12 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 		if err != nil {
 			return err
 		}
-		intake, err := owner.OpenTransferIntake(caller, contract)
-		if err != nil {
-			return err
-		}
-		defer intake.Close()
 		for {
-			stream, err := intake.Next()
+			stream, err := owner.NextStream(caller, contract)
 			if err != nil {
 				if owner.StreamAcquisitionStopped(err) {
 					// This loop acquired no work. The owning Withdraw/Close
 					// still returns all retained work and physical failures.
-					intake.Drain()
 					return nil
 				}
 				return err

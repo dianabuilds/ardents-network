@@ -37,13 +37,13 @@ func (a Authority) FreshHello(end time.Time, purpose ardp.Purpose, outer bool) (
 
 // Member reobserves the original exact duty and profile; it never rebinds them.
 func (a Authority) Member() (network.Member, error) {
-	_, member, err := a.observeMember()
+	_, member, err := a.ObserveMember()
 	return member, err
 }
 
-// observeMember performs one actual fresh owner observation. The immutable
+// ObserveMember performs one actual fresh owner observation. The immutable
 // projection is usable only at this operation's current effect boundary.
-func (a Authority) observeMember() (network.RuntimeView, network.Member, error) {
+func (a Authority) ObserveMember() (network.RuntimeView, network.Member, error) {
 	if a.Current == nil {
 		return network.RuntimeView{}, network.Member{}, errors.New("route observer absent")
 	}
@@ -51,20 +51,37 @@ func (a Authority) observeMember() (network.RuntimeView, network.Member, error) 
 	if err != nil {
 		return network.RuntimeView{}, network.Member{}, err
 	}
-	if v.ProfileBinding() != a.Profile {
-		return network.RuntimeView{}, network.Member{}, errors.New("route profile changed")
-	}
-	if err = v.MatchDuty(a.Duty, time.Now()); err != nil {
-		return network.RuntimeView{}, network.Member{}, err
-	}
-	member, err := v.Member(a.Duty.NodeID, time.Now())
+	member, err := a.memberIn(v)
 	if err != nil {
 		return network.RuntimeView{}, network.Member{}, err
 	}
-	if !route.CarrierPermitted(member.CarrierProfile) {
-		return network.RuntimeView{}, network.Member{}, errors.New("route Carrier profile is unsupported")
-	}
 	return v, member, nil
+}
+
+// CheckPeerDuty reobserves both ends of an established outbound Node Carrier
+// from the same local State at this frame boundary.
+func (a Authority) CheckPeerDuty(duty network.RetainedDuty, profile network.ProfileBinding) error {
+	v, _, err := a.ObserveMember()
+	if err != nil {
+		return err
+	}
+	peer := Authority{Duty: duty, Profile: profile}
+	_, err = peer.memberIn(v)
+	return err
+}
+
+func (a Authority) memberIn(v network.RuntimeView) (network.Member, error) {
+	if v.ProfileBinding() != a.Profile {
+		return network.Member{}, errors.New("route profile changed")
+	}
+	member, err := v.MemberForDuty(a.Duty, time.Now())
+	if err != nil {
+		return network.Member{}, err
+	}
+	if !route.CarrierPermitted(member.CarrierProfile) {
+		return network.Member{}, errors.New("route Carrier profile is unsupported")
+	}
+	return member, nil
 }
 
 // Hello checks this channel against the original duty, purpose and bounds.
@@ -78,7 +95,7 @@ func (a Authority) Hello(h ardp.Hello, outer bool) (network.Member, error) {
 // callers repeat the entire observation across I/O/effect boundaries. A failure
 // returns neither partial facts nor a previous accepting projection.
 func (a Authority) ObserveHello(h ardp.Hello, outer bool) (network.RuntimeView, network.Member, error) {
-	v, m, err := a.observeMember()
+	v, m, err := a.ObserveMember()
 	if err != nil {
 		return network.RuntimeView{}, m, err
 	}

@@ -49,7 +49,7 @@ func (forwardingTokenTestSecrets) Confirm(context.Context, custody.ConfirmationP
 }
 
 func TestForwardingTokenAuthorityNativeGenuineCustodyStateAndStock(t *testing.T) {
-	parent := networkfixture.ProtectedExt4Parent(t)
+	parent := networkfixture.ProtectedParent(t)
 	command, _ := networkfixture.PinnedProvisionProgram(t, "ARDENTS_INFRASTRUCTURE_PROVISION_PROGRAM")
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {

@@ -61,6 +61,11 @@ provenance. The Product Owner accepted the contract on 2026-09-30.
    one atomic transaction. Exact staging/recovery commands remain bounded
    implementation handoff work under the current owners.
 
+On 2026-11-28 the Product Owner limited the running Endpoint’s installation
+integrity guarantee to startup. Each restart verifies the generation and service
+again. Network operations rely on their original authority and cancellation
+after the installation inspection closes.
+
 ## Consequences and verification
 
 The installation owner must compose two authenticated targets; enrollment-only

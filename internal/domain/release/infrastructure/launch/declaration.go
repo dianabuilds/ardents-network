@@ -11,9 +11,9 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // Declaration is operator configuration, not a domain identity or a
@@ -57,6 +57,14 @@ func valid(p Declaration) bool {
 	}
 }
 
+// runtimeWritePath admits the exact Hosting directory shared by installed Node
+// roles only in the hosting_root position of the authenticated runtime plan.
+// Existing role-local paths retain their meaning.
+func runtimeWritePath(role string, position int, root string) bool {
+	return below("/var/lib/ardents/roles/"+role, root) ||
+		role != "source" && position == 3 && root == "/var/lib/ardents/roles/hosting"
+}
+
 func validInfrastructure(p Declaration) bool {
 	if !below("/usr/lib/ardents", p.Program) || !below("/etc/ardents", p.Configuration) || !pathcheck.LiteralPOSIXPath(p.Distribution) || !pathcheck.LiteralPOSIXPath(p.ReleaseRoot) || !independentRoots(p.Distribution, p.ReleaseRoot) || p.Environment == "" || p.Network == "" {
 		return false
@@ -76,8 +84,8 @@ func validInfrastructure(p Declaration) bool {
 			return false
 		}
 	}
-	for _, root := range p.WritableRoots {
-		if !below("/var/lib/ardents/roles/"+p.Role, root) || !independentRoots(root, p.Distribution, p.ReleaseRoot) {
+	for i, root := range p.WritableRoots {
+		if !runtimeWritePath(p.Role, i, root) || !independentRoots(root, p.Distribution, p.ReleaseRoot) {
 			return false
 		}
 	}
@@ -117,11 +125,11 @@ func writableRoots(role string, raw []byte) ([]string, error) {
 	var fields map[string]json.RawMessage
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	if len(raw) == 0 || len(raw) > 64<<10 || artifacts.UniqueJSON(decoder) != nil || json.Unmarshal(raw, &fields) != nil || fields == nil {
+	if len(raw) == 0 || len(raw) > 64<<10 || strictjson.UniqueJSON(decoder) != nil || json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return nil, ErrInput
 	}
 	var network state.AuthorityDeclaration
-	if artifacts.DecodeObject(fields["network"], &network) != nil {
+	if strictjson.DecodeObject(fields["network"], &network) != nil {
 		return nil, ErrInput
 	}
 	roots := []string{network.Root}
@@ -150,6 +158,15 @@ func writableRoots(role string, raw []byte) ([]string, error) {
 		}
 		return append(roots, prepared.AdmissionRoot, prepared.ResultRoot, path.Join(prepared.KeyRoot, "issuer.lock")), nil
 	case "forwarding", "join":
+		if _, present := fields["hosting_root"]; !present {
+			if _, work := fields["work"]; work {
+				return nil, ErrInput
+			}
+			if _, termination := fields["termination"]; termination {
+				return nil, ErrInput
+			}
+			names = names[:2]
+		}
 	default:
 		return nil, ErrInput
 	}

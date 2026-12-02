@@ -81,6 +81,14 @@ func TestReservationsShareOneDurablePeriod(t *testing.T) {
 	if err := other.Release(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	if err := errors.Join(first.Close(), second.Close()); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openHostingFixture(t, root, reading, now)
+	got, err = reopened.Observe(t.Context())
+	if err != nil || got.UsedBytes != 200 || got.ReservedBytes != 0 || got.RemainingBytes != 800 {
+		t.Fatalf("spent bytes changed after both owners exited: %+v / %v", got, err)
+	}
 }
 
 func TestHostingReopenDoesNotRefundAbandonedWork(t *testing.T) {

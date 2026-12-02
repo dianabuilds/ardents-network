@@ -54,7 +54,7 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 		}
 		nodes = append(nodes, leg.Entry.NodeID, leg.Interior.NodeID)
 	}
-	challenges, err := flow.challenges(uint8(admission.ForwardClass), nodes)
+	challenges, err := flow.challenges(&view, uint8(admission.ForwardClass), nodes)
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			// setup. All three rights are charged to the original permission.
 			controlsNeeded = append(controlsNeeded, flow.issuer)
 		}
-		issuerChallenges, err := flow.challenges(uint8(admission.ControlClass), controlsNeeded)
+		issuerChallenges, err := flow.challenges(nil, uint8(admission.ControlClass), controlsNeeded)
 		if err != nil {
 			return err
 		}
@@ -122,9 +122,9 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 		uint8(class), receivers, preparation))
 }
 
-// PrepareJoin funds the accepted incoming Rendezvous on one exact existing
-// Source. It creates no channel or HELLO, and returns only after issuance joins.
-func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty) (result error) {
+// PrepareJoin funds the accepted Rendezvous and the exact parents that need
+// a refill through the original Source. Each later HELLO presents separately.
+func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty, refillLeg *selection.Leg) (result error) {
 	if source == nil {
 		return errors.New("JOIN preparation original Source absent")
 	}
@@ -148,7 +148,14 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 	if err := view.MatchDuty(rendezvous, time.Now()); err != nil {
 		return err
 	}
-	challenges, err := flow.challenges(uint8(admission.ForwardClass), [][32]byte{rendezvous.NodeID})
+	receivers := [][32]byte{rendezvous.NodeID}
+	if refillLeg != nil {
+		if err := refillLeg.Check(view, view.ObservedAt()); err != nil {
+			return err
+		}
+		receivers = append(receivers, refillLeg.Entry.NodeID, refillLeg.Interior.NodeID)
+	}
+	challenges, err := flow.challenges(&view, uint8(admission.ForwardClass), receivers)
 	if err != nil {
 		return err
 	}
@@ -163,6 +170,11 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 	view, err = flow.authority.current()
 	if err != nil {
 		return err
+	}
+	if refillLeg != nil {
+		if err := refillLeg.Check(view, time.Now()); err != nil {
+			return err
+		}
 	}
 	return errors.Join(view.MatchDuty(rendezvous, time.Now()), ctx.Err(), source.Check())
 }
@@ -206,7 +218,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	// issuing path. A later caller still needs fresh local authority and its own
 	// admitted channels; it cannot repeat the consumed cold bootstrap allowance.
 	forwardReceivers := [][32]byte{rendezvous.NodeID, flow.leg.Entry.NodeID, flow.leg.Interior.NodeID}
-	forward, err := flow.challenges(uint8(admission.ForwardClass), forwardReceivers)
+	forward, err := flow.challenges(&view, uint8(admission.ForwardClass), forwardReceivers)
 	if err != nil {
 		return err
 	}
@@ -228,7 +240,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 		{admission.ControlClass, controls},
 		{admission.ForwardClass, forwardReceivers},
 	} {
-		challenges, err := flow.challenges(uint8(request.class), request.nodes)
+		challenges, err := flow.challenges(nil, uint8(request.class), request.nodes)
 		if err != nil {
 			return err
 		}

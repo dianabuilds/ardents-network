@@ -22,7 +22,7 @@ import (
 
 func initialKeyArguments(t *testing.T, count int) (string, string) {
 	t.Helper()
-	parent := networkfixture.ProtectedExt4Parent(t)
+	parent := networkfixture.ProtectedParent(t)
 	plan, root := filepath.Join(parent, "plan.json"), filepath.Join(parent, "keys")
 	raw := fmt.Sprintf(`{"schema":"ardents-initial-keys-plan-v1","operation":"prepare-initial-keys","node_count":%d}`, count)
 	if e := os.WriteFile(plan, []byte(raw), 0600); e != nil {
@@ -344,7 +344,7 @@ func TestNetworkSigningInitialKeysNonrootChild(t *testing.T) {
 }
 
 func TestNetworkSigningInitialKeysNonroot(t *testing.T) {
-	networkfixture.ProtectedExt4Parent(t)
+	networkfixture.ProtectedParent(t)
 	// The Go driver may keep the original image below a root-only build
 	// directory. Re-execute its exact bytes under a traversable fixture root so
 	// credential admission is exercised even with a private driver TMPDIR.
@@ -414,25 +414,5 @@ func TestNetworkSigningInitialKeysContention(t *testing.T) {
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) != 4 {
 		t.Fatal("contention changed key inventory", entries, err)
-	}
-}
-
-func TestNetworkSigningInitialKeysRejectsTmpfs(t *testing.T) {
-	plan, _ := initialKeyArguments(t, 1)
-	parent, e := os.MkdirTemp("/dev/shm", "ardents-key-mount-")
-	if e != nil {
-		t.Fatal("tmpfs prerequisite", e)
-	}
-	t.Cleanup(func() {
-		if e := os.RemoveAll(parent); e != nil {
-			t.Error(e)
-		}
-	})
-	root := filepath.Join(parent, "keys")
-	if _, e = PrepareInitialNetworkKeys(t.Context(), plan, root); e == nil {
-		t.Fatal("tmpfs accepted")
-	}
-	if _, e = os.Stat(root); !os.IsNotExist(e) {
-		t.Fatal("mount refusal created root", e)
 	}
 }

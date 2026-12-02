@@ -108,7 +108,8 @@ func TestRoutePendingBootstrapLimitLeavesOrdinaryChildUsableOnSameCarrier(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			s := framing.New(t.Context(), conn, end, 32<<20, func() error { _, err := a.Hello(outer, true); return err }, false, framing.NewBudget(1<<20), nil)
+			s := framing.Prepare(t.Context(), conn, end, 32<<20, func() error { _, err := a.Hello(outer, true); return err }, false, framing.NewBudget(1<<20), framing.Handlers{})
+			s.Start()
 			defer s.Close()
 			var restrictedLanes []*framing.Lane
 			for range 4 {
@@ -141,21 +142,32 @@ func TestRoutePendingBootstrapLimitLeavesOrdinaryChildUsableOnSameCarrier(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			presented := false
-			err = role.Present(t.Context(), t.Context(), restrictedTLS, a, restrictedHello, func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
+			present := func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
 				p := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration, StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID, RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
 				if err := authority.Presentation(p); err != nil {
 					return nil, err
 				}
-				raw, err := holder.Take(ctx, p, 2)
-				if err != nil {
-					return nil, err
-				}
-				presented = true // Take has independently verified the signature.
-				return raw, nil
-			})
-			if err == nil || errors.Is(err, os.ErrDeadlineExceeded) || !presented || admits.Load() != 0 || !s.Live() || !time.Now().Before(end) {
-				t.Fatal("restricted valid-token admission crossed receiving boundary", err, presented, admits.Load(), s.Live())
+				return holder.Take(ctx, p, 2)
+			}
+			// The ordinary holder now requires a funded window before taking
+			// Stock. Send the out-of-contract ADMIT on this fixture's restricted
+			// lane to keep testing the receiving boundary independently.
+			if err := framing.SendHello(restrictedTLS, restrictedHello); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := present(t.Context(), restrictedHello)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(raw)
+			body := append([]byte{byte(admission.ForwardClass)}, raw...)
+			defer clear(body)
+			if err := ardp.WriteFrame(restrictedTLS, ardp.Frame{Kind: ardp.KindAdmit, Body: body}); err != nil {
+				t.Fatal(err)
+			}
+			err = framing.Accepted(restrictedTLS)
+			if err == nil || errors.Is(err, os.ErrDeadlineExceeded) || admits.Load() != 0 || !s.Live() || !time.Now().Before(end) {
+				t.Fatal("restricted valid-token admission crossed receiving boundary", err, admits.Load(), s.Live())
 			}
 			if n, err := restrictedLanes[0].Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
 				t.Fatal("restricted refusal omitted actual peer lane termination", n, err)
@@ -170,6 +182,11 @@ func TestRoutePendingBootstrapLimitLeavesOrdinaryChildUsableOnSameCarrier(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
+			receive, err := framing.NewBudget(uint64(ardp.ForwardingWindow)).ReserveForwardingReceive()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer receive.Release()
 			lane, err := s.Open(t.Context(), t.Context(), ordinary)
 			if err != nil {
 				t.Fatal(err)
@@ -184,13 +201,7 @@ func TestRoutePendingBootstrapLimitLeavesOrdinaryChildUsableOnSameCarrier(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := role.Present(t.Context(), t.Context(), secured, a, h, func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
-				p := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration, StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID, RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
-				if err := authority.Presentation(p); err != nil {
-					return nil, err
-				}
-				return holder.Take(ctx, p, 2)
-			}); err != nil {
+			if err := role.PresentForwarding(t.Context(), t.Context(), secured, a, h, present, receive); err != nil {
 				t.Fatal("ordinary genuine admission unavailable on same Carrier", err)
 			}
 			if admits.Load() != 1 {

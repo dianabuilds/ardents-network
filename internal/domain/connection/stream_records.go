@@ -1,7 +1,6 @@
 package connection
 
 import (
-	"context"
 	"errors"
 	"time"
 
@@ -39,13 +38,13 @@ func (stream *Stream) readRecords(records *attachmentRecords) {
 	var result error
 	defer func() { records.readerResult = result; close(records.readerDone) }()
 	input := recordio.NewStreamReader(records.physical)
-	if stream.segment != nil {
-		input = recordio.NewSegmentStreamReader(records.physical)
+	if stream.contract.Continuous() {
+		input = recordio.NewContinuousStreamReader(records.physical)
 	}
 	defer input.Discard()
 	for {
 		decoded, received, readErr := input.ReadRecord()
-		record := wire.Record{Data: decoded.Data, Acknowledgement: decoded.Acknowledgement, Terminal: decoded.Terminal, Continuation: decoded.Continuation}
+		record := wire.Record{Data: decoded.Data, Acknowledgement: decoded.Acknowledgement, Terminal: decoded.Terminal}
 		result = readErr
 		// The decoded clean CLOSE is an immutable fact of this exact child,
 		// not logical authority. Observe it outside the consumer state lock;
@@ -57,7 +56,6 @@ func (stream *Stream) readRecords(records *attachmentRecords) {
 		for {
 			var changed <-chan struct{}
 			finished, retireTail := false, false
-			var boundary *retiredSegmentBoundary
 			err := stream.commitHandoff(func() error {
 				if records.retiring {
 					finished = true
@@ -68,18 +66,12 @@ func (stream *Stream) readRecords(records *attachmentRecords) {
 				}
 				if readErr != nil {
 					if terminalTruncation(readErr, received) && peerCloseErr == nil {
-						if stream.terminalTailCompleteLocked() {
+						if stream.terminalTailCompleteLocked() && stream.readEOF {
 							finished, retireTail = true, true
 							return nil
 						}
-						if boundary = stream.confirmedSegmentBoundaryLocked(records.generation); boundary != nil {
-							finished = true
-							return nil
-						}
-						// The peer may close after reading the final control
-						// while the original writer is still returning.
-						if segment := stream.segment; segment != nil && segment.awaitingFinalWrite(records.generation) {
-							changed = stream.changeLocked()
+						if stream.transfer.PeerConfirmedTerminal() {
+							changed = stream.changeLocked(recordReadReady)
 							return nil
 						}
 					}
@@ -95,21 +87,16 @@ func (stream *Stream) readRecords(records *attachmentRecords) {
 				before := stream.transfer.Progress()
 				if err := stream.acceptRecordLocked(record); err != nil {
 					if errors.Is(err, transfer.ErrBackpressure) {
-						changed = stream.changeLocked()
+						changed = stream.changeLocked(recordReadReady)
 						return nil
 					}
 					return err
 				}
-				stream.noteRecordProgressLocked(before)
-				stream.signalLocked()
+				stream.noteRecordProgressLocked(before, true)
 				return nil
 			}, func() {
-				if boundary == nil && !finished && changed == nil {
-					boundary = stream.readerSegmentBoundaryLocked(records)
-				}
-				if boundary != nil {
-					finished = true
-					stream.retireSegmentLocked(boundary)
+				if retireTail {
+					stream.sealRetirementLocked(nil)
 				}
 			})
 			if err != nil {
@@ -118,10 +105,7 @@ func (stream *Stream) readRecords(records *attachmentRecords) {
 				return
 			}
 			if retireTail {
-				stream.sealRetirement()
-			}
-			if retireTail || boundary != nil {
-				result = nil // The completed boundary or Terminal authorized retirement.
+				result = nil // The authenticated Terminal authorized retirement.
 			}
 			if finished {
 				return
@@ -140,40 +124,32 @@ func (stream *Stream) failRecord(records *attachmentRecords, cause error) {
 	if stream.closing || records.retiring {
 		return
 	}
-	// Cancellation already sealed this logical lifetime. Its watcher may be
-	// waiting for this mutex while physical interruption returns a read error.
-	// Keep the earlier cause; exact actors and lower cleanup retain their errors.
-	if stream.ctx.Err() != nil {
-		if stream.failure == nil {
-			stream.failure = context.Cause(stream.ctx)
-		}
-		return
-	}
 	if stream.records != records {
 		cause = errors.Join(errIntegrity, cause)
 	}
-	stream.failLocked(cause)
+	stream.sealRetirementLocked(cause)
 }
 
 func (stream *Stream) acceptRecordLocked(record wire.Record) error {
-	if record.Continuation != nil {
-		if stream.segment == nil {
-			return errIntegrity
-		}
-		return stream.segment.receive(stream.transfer, *record.Continuation)
-	}
-	if stream.segment != nil {
-		if record.Data != nil && !stream.segment.acceptsData(*record.Data) {
-			return errIntegrity
-		}
-		if record.Terminal != nil && !stream.segment.acceptsTerminal(*record.Terminal) {
-			return errIntegrity
-		}
-	}
 	if stream.settled && record.Data != nil {
 		return errIntegrity
 	}
-	return stream.transfer.AcceptRecord(record)
+	before := stream.transfer.ReplayOffsets()
+	space := stream.transfer.SendSpace()
+	if err := stream.transfer.AcceptRecord(record); err != nil {
+		return err
+	}
+	after := stream.transfer.ReplayOffsets()
+	if after.ReceiveNext != before.ReceiveNext || record.Terminal != nil {
+		stream.notifyLocked(applicationReadReady)
+	}
+	if stream.transfer.SendSpace() > space {
+		stream.notifyLocked(applicationWriteReady)
+	}
+	if stream.transfer.RecordWritePending() {
+		stream.notifyLocked(recordWriteReady)
+	}
+	return nil
 }
 
 // One serialized writer sends accepted Data before its Terminal. ACK serials
@@ -181,10 +157,19 @@ func (stream *Stream) acceptRecordLocked(record wire.Record) error {
 func (stream *Stream) writeRecords(records *attachmentRecords) {
 	var result error
 	defer func() { records.writerResult = result; close(records.writerDone) }()
+	dataLimit := records.physical.dataWriteLimit()
+	writeRecord := wire.Write
+	if stream.contract.Continuous() {
+		dataLimit = wire.MaximumContinuousDataBytes
+		writeRecord = wire.WriteContinuousRecord
+	}
 	for {
+		if changed := stream.idleWriterChange(records); changed != nil {
+			stream.waitChange(changed)
+			continue
+		}
 		var record wire.Record
 		var ticket *transfer.RecordWrite
-		var segmentTicket *segmentControlWrite
 		var changed <-chan struct{}
 		finished := false
 		err := stream.commit(func() error {
@@ -196,9 +181,9 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 				return errIntegrity
 			}
 			var err error
-			record, ticket, segmentTicket, err = stream.beginRecordWriteLocked()
-			if ticket == nil && segmentTicket == nil && err == nil {
-				changed = stream.changeLocked()
+			record, ticket, err = stream.transfer.BeginRecordWrite(dataLimit)
+			if ticket == nil && err == nil {
+				changed = stream.changeLocked(recordWriteReady)
 			}
 			return err
 		})
@@ -214,19 +199,15 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 			stream.waitChange(changed)
 			continue
 		}
-		writeErr := wire.Write(records.physical, record)
+		writeErr := writeRecord(records.physical, record)
 		result = writeErr
-		err = stream.commitHandoff(func() error {
+		err = stream.commit(func() error {
 			if stream.records != records || stream.transfer.Generation() != records.generation {
 				return errors.Join(errIntegrity, writeErr)
 			}
 			before := stream.transfer.Progress()
-			var err error
-			if segmentTicket != nil {
-				err = stream.segment.finishWrite(segmentTicket, records.generation, writeErr)
-			} else {
-				err = stream.transfer.FinishRecordWrite(ticket, writeErr)
-			}
+			space := stream.transfer.SendSpace()
+			err := stream.transfer.FinishRecordWrite(ticket, writeErr)
 			if records.retiring {
 				finished = true
 				return nil
@@ -241,17 +222,14 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 				}
 				return err
 			}
-			stream.noteRecordProgressLocked(before)
-			stream.signalLocked()
+			if stream.transfer.SendSpace() > space {
+				stream.notifyLocked(applicationWriteReady)
+			}
+			stream.noteRecordProgressLocked(before, false)
+			if record.Terminal != nil || record.Acknowledgement != nil && record.Acknowledgement.Terminal {
+				stream.notifyLocked(recordReadReady)
+			}
 			return nil
-		}, func() {
-			if finished {
-				return
-			}
-			if boundary := stream.readerSegmentBoundaryLocked(records); boundary != nil {
-				finished = true
-				stream.retireSegmentLocked(boundary)
-			}
 		})
 		if err != nil {
 			result = errors.Join(writeErr, err)
@@ -264,32 +242,32 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 	}
 }
 
-// beginRecordWriteLocked announces the sealed send end before draining bytes.
-// The peer stops admitting new input but still receives Data through that end.
-// Boundary proofs remain unavailable until both ledgers have drained.
-func (stream *Stream) beginRecordWriteLocked() (wire.Record, *transfer.RecordWrite, *segmentControlWrite, error) {
-	if stream.segment != nil {
-		control, err := stream.segment.beginWrite(stream.transfer)
-		if err != nil {
-			return wire.Record{}, nil, nil, err
-		}
-		if control != nil {
-			return wire.Record{Continuation: &control.record}, nil, control, nil
-		}
+// Merely waiting for work has no byte or control effect. Check readiness under
+// the same lock as notification, then observe authority at the original write
+// boundary. Retirement and generation changes still enter that path.
+func (stream *Stream) idleWriterChange(records *attachmentRecords) <-chan struct{} {
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	if records.retiring || stream.records != records ||
+		stream.ctx.Err() != nil || stream.transfer.Generation() != records.generation || stream.transfer.RecordWritePending() {
+		return nil
 	}
-	record, ticket, err := stream.transfer.BeginRecordWrite()
-	return record, ticket, nil, err
+	return stream.changeLocked(recordWriteReady)
 }
 
 // Matching replay and repeated ACKs cannot renew the progress anchor. Only
 // changed authenticated byte/control facts do; an active episode stays fixed.
-func (stream *Stream) noteRecordProgressLocked(before transfer.Progress) {
+func (stream *Stream) noteRecordProgressLocked(before transfer.Progress, fromPeer bool) {
 	if before == stream.transfer.Progress() || stream.checkLocked() != nil {
 		return
 	}
 	at := time.Now()
 	stream.lastProgress = at
 	if stream.recovery != nil {
-		stream.recovery.Progress(at)
+		if fromPeer {
+			stream.recovery.PeerProgress(at)
+		} else {
+			stream.recovery.Progress(at)
+		}
 	}
 }

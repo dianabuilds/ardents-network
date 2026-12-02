@@ -33,16 +33,16 @@ type Replacement struct {
 	terminal *terminalExchange
 }
 
-// PrepareReplacement derives all three ledgers together without trimming the
-// current replay allocation. The caller must finish the same recovery ticket
-// before installing the result.
+// PrepareReplacement stages cursors for the joined Attachment. The replay and
+// receive windows stay owned by the Stream. The caller must finish the same
+// recovery ticket before installing the cursors within this mutex hold.
 func (s *State) PrepareReplacement(generation uint64, peer wire.Continuity) (*Replacement, error) {
+	if !s.CanReplace() {
+		return nil, ErrIntegrity
+	}
 	send, sendErr := s.send.prepareReplacement(generation, peer.ReceiveNext)
 	receive, terminal := *s.receive, *s.terminal
 	if err := errors.Join(sendErr, receive.replace(generation, peer.SendBase, peer.SendEnd), terminal.replace(generation)); err != nil {
-		if send != nil {
-			clear(send.data)
-		}
 		return nil, err
 	}
 	return &Replacement{s, send, &receive, &terminal}, nil
@@ -56,15 +56,12 @@ func (p *Replacement) Commit() {
 	p.owner.send.finishReplacement(p.send)
 	p.owner.send, p.owner.receive, p.owner.terminal = p.send, p.receive, p.terminal
 	p.owner.ackWritten = p.owner.ackSerial
+	p.owner.acknowledged = p.receive.next
 	p.owner.lastWasDataACK = false
-	p.owner = nil
+	*p = Replacement{}
 }
 
-// Discard erases a rejected candidate without removing current stream bytes.
+// Discard drops the staged cursors and returns the borrowed window references.
 func (p *Replacement) Discard() {
-	if p.owner == nil {
-		return
-	}
-	clear(p.send.data)
-	p.owner = nil
+	*p = Replacement{}
 }

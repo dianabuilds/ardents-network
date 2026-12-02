@@ -228,22 +228,20 @@ func TestNetworkPreparationActualPartialWrite(t *testing.T) {
 	}
 }
 
-func TestNetworkPreparationUnsupportedMountRefusesBeforeBirth(t *testing.T) {
-	parent, err := os.MkdirTemp("/dev/shm", "ardents-public-preparation-")
-	if err != nil {
-		t.Fatal("tmpfs refusal prerequisite unavailable", err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(parent); err != nil {
-			t.Error(err)
-		}
-	})
+func TestNetworkPreparationPublishesOnce(t *testing.T) {
+	parent := t.TempDir()
 	root := filepath.Join(parent, "prepared")
-	if err := publish(t.Context(), root, "epoch.unsigned", []byte("public"), nil); err == nil {
-		t.Fatal("unsupported tmpfs durability admitted")
+	const name = "epoch.unsigned"
+	message := []byte("original unsigned bytes")
+	if err := publish(t.Context(), root, name, message, nil); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("unsupported mount caused effects", err)
+	if err := publish(t.Context(), root, name, []byte("replacement"), nil); err == nil {
+		t.Fatal("adopted existing output")
+	}
+	original, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil || !bytes.Equal(original, message) {
+		t.Fatal("original unsigned bytes changed", err)
 	}
 }
 

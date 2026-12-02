@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,11 +26,15 @@ func (*snapshotPublicationPeer) Publish(context.Context) error {
 	return errors.New("bodyless publication forbidden")
 }
 func (*snapshotPublicationPeer) Withdraw(context.Context) error { return errors.New("not selected") }
-func (peer *snapshotPublicationPeer) PublishSnapshot(_ context.Context, body []byte) error {
+func (peer *snapshotPublicationPeer) stage(ctx context.Context, _ int64, receive func(context.Context, io.Writer) error) error {
+	var buf bytes.Buffer
+	if err := receive(ctx, &buf); err != nil {
+		return err
+	}
 	peer.mu.Lock()
 	defer peer.mu.Unlock()
 	peer.calls++
-	peer.body = bytes.Clone(body)
+	peer.body = buf.Bytes()
 	return nil
 }
 func (peer *snapshotPublicationPeer) observed() (int, []byte) {
@@ -47,7 +52,7 @@ func TestPublishCommandImportsThenTransfersSnapshotWithoutPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	peer := &snapshotPublicationPeer{}
-	server, err := administration.Listen(socket, peer)
+	server, err := administration.Listen(socket, peer, peer.stage)
 	if err != nil {
 		t.Fatal(err)
 	}

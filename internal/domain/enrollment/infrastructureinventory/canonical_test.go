@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -24,10 +23,7 @@ func TestForwardingInventoryIndependentCanonicalOracle(t *testing.T) {
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("independent forwarding bytes %q: %v", got, err)
 	}
-	if _, _, err := Parse(want); err != nil {
-		t.Fatal(err)
-	}
-	observed, hashes, err := Validate(want, files)
+	observed, hashes, err := Parse(want)
 	if err != nil || observed != facts || len(hashes) != 7 {
 		t.Fatal("bounded public byte inventory", observed, hashes, err)
 	}
@@ -38,16 +34,10 @@ func TestForwardingInventoryIndependentCanonicalOracle(t *testing.T) {
 		}
 	}
 	hashes["ardents-node-linux-amd64"] = strings.Repeat("0", 64)
-	_, fresh, err := Validate(want, files)
+	_, fresh, err := Parse(want)
 	if err != nil || fresh["ardents-node-linux-amd64"] == hashes["ardents-node-linux-amd64"] {
 		t.Fatal("caller digest mutation changed a later validation", err)
 	}
-	originalProgram := files["ardents-node-linux-amd64"]
-	files["ardents-node-linux-amd64"] = []byte("substituted original image")
-	if got, sums, err := Validate(want, files); !errors.Is(err, ErrBinding) || got != (Facts{}) || sums != nil {
-		t.Fatal("changed actual bytes supplied declarations", got, sums, err)
-	}
-	files["ardents-node-linux-amd64"] = originalProgram
 	for _, mutation := range []struct{ before, after string }{
 		{"\"forwarding\"", "\"source\""}, {"\"forwarding\"", "\"issuer\""},
 		{"ardents-forwarding.service", "ardents-source.service"},
@@ -56,9 +46,6 @@ func TestForwardingInventoryIndependentCanonicalOracle(t *testing.T) {
 	} {
 		if _, _, err := Parse([]byte(strings.Replace(string(want), mutation.before, mutation.after, 1))); err == nil {
 			t.Fatal("foreign inventory accepted", mutation)
-		}
-		if got, sums, err := Validate([]byte(strings.Replace(string(want), mutation.before, mutation.after, 1)), files); err == nil || got != (Facts{}) || sums != nil {
-			t.Fatal("foreign inventory supplied declarations", mutation, err)
 		}
 	}
 	delete(files, "ardents-forwarding.service")
@@ -74,9 +61,6 @@ func TestForwardingInventoryIndependentCanonicalOracle(t *testing.T) {
 	files["infrastructure-forwarding.json"] = bytes.Repeat([]byte("x"), (16<<10)+1)
 	if _, err := Prepare(facts, files); err == nil {
 		t.Fatal("descriptor bound widened")
-	}
-	if got, sums, err := Validate(want, files); !errors.Is(err, ErrInventory) || got != (Facts{}) || sums != nil {
-		t.Fatal("oversized descriptor supplied declarations", got, sums, err)
 	}
 }
 
@@ -126,18 +110,14 @@ func TestJoinInventoryIndependentCanonicalOracle(t *testing.T) {
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("independent JOIN inventory %q: %v", got, err)
 	}
-	observed, hashes, err := Validate(want, files)
+	observed, hashes, err := Parse(want)
 	if err != nil || observed != facts || len(hashes) != 7 {
 		t.Fatal("JOIN public inventory", observed, hashes, err)
 	}
 	for _, role := range []string{"source", "forwarding", "issuer", "descriptor", "introduction"} {
-		if _, _, err := Validate([]byte(strings.Replace(string(want), "\"join\"", fmt.Sprintf("%q", role), 1)), files); err == nil {
+		if _, _, err := Parse([]byte(strings.Replace(string(want), "\"join\"", fmt.Sprintf("%q", role), 1))); err == nil {
 			t.Fatal("foreign role inventory accepted", role)
 		}
-	}
-	files["ardents-node-linux-amd64"] = []byte("substituted program")
-	if _, _, err := Validate(want, files); err == nil {
-		t.Fatal("substituted JOIN program accepted")
 	}
 	files["infrastructure-join.json"] = bytes.Repeat([]byte("x"), (16<<10)+1)
 	if _, err := Prepare(facts, files); err == nil {
@@ -170,18 +150,14 @@ func TestDescriptorInventoryIndependentCanonicalOracle(t *testing.T) {
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("independent Descriptor inventory %q: %v", got, err)
 	}
-	observed, hashes, err := Validate(want, files)
+	observed, hashes, err := Parse(want)
 	if err != nil || observed != facts || len(hashes) != 7 {
 		t.Fatal("Descriptor public inventory", observed, hashes, err)
 	}
 	for _, role := range []string{"source", "forwarding", "issuer", "join", "introduction"} {
-		if _, _, err := Validate([]byte(strings.Replace(string(want), "\"descriptor\"", fmt.Sprintf("%q", role), 1)), files); err == nil {
+		if _, _, err := Parse([]byte(strings.Replace(string(want), "\"descriptor\"", fmt.Sprintf("%q", role), 1))); err == nil {
 			t.Fatal("foreign role inventory accepted", role)
 		}
-	}
-	files["ardents-node-linux-amd64"] = []byte("substituted program")
-	if _, _, err := Validate(want, files); err == nil {
-		t.Fatal("substituted Descriptor program accepted")
 	}
 	files["infrastructure-descriptor.json"] = bytes.Repeat([]byte("x"), (16<<10)+1)
 	if _, err := Prepare(facts, files); err == nil {

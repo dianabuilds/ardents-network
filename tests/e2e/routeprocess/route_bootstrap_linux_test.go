@@ -72,6 +72,37 @@ func TestRouteIssuerRefusesBusyQuotaBeforeIssuance(t *testing.T) {
 	testRouteBootstrapAndIssuer(t, false, false, false, "busy-quota")
 }
 
+func assertIssuerStartupRefusesBusyQuota(t *testing.T, binary, config, quotaRoot string, binding quota.LedgerBinding, resultRoot string) {
+	t.Helper()
+	quotaPath := filepath.Join(quotaRoot, "admission.journal")
+	resultPath := filepath.Join(resultRoot, "results.journal")
+	beforeQuota, quotaErr := os.ReadFile(quotaPath)
+	beforeResult, resultErr := os.ReadFile(resultPath)
+	if err := errors.Join(quotaErr, resultErr); err != nil {
+		t.Fatal("issuer histories before startup", err)
+	}
+	lease, err := quota.Open(quotaRoot, binding)
+	if err != nil {
+		t.Fatal("hold actual issuer quota owner", err)
+	}
+	defer lease.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, binary, "route", "receive", "--config", config).CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || bytes.Contains(output, []byte(`"phase":"listening"`)) {
+		t.Fatal("competing issuer became ready or did not refuse startup", err)
+	}
+	afterQuota, quotaErr := os.ReadFile(quotaPath)
+	afterResult, resultErr := os.ReadFile(resultPath)
+	if quotaErr != nil || resultErr != nil || !bytes.Equal(beforeQuota, afterQuota) || !bytes.Equal(beforeResult, afterResult) {
+		t.Fatal("refused startup changed issuer histories", quotaErr, resultErr)
+	}
+	if err := lease.Close(); err != nil {
+		t.Fatal("release issuer quota owner", err)
+	}
+}
+
 func TestRouteIssuerRejectsSuccessorBeforeReceivingSpend(t *testing.T) {
 	testRouteBootstrapAndIssuer(t, false, false, false, "state-before-spend")
 }
@@ -165,6 +196,9 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 				peerConfig := processfixture.WriteConfig(t, plan)
 				if id == issuerID {
 					issuerConfig = peerConfig
+					if busyQuota {
+						assertIssuerStartupRefusesBusyQuota(t, binary, peerConfig, issuerPlan.AdmissionRoot, issuerPlan.AdmissionBinding, issuerPlan.ResultRoot)
+					}
 				}
 				peers = append(peers, startRouteBootstrapPeer(t, binary, peerConfig))
 				spend, err := os.ReadFile(filepath.Join(spendRoot, "closed-token-spends"))
@@ -405,47 +439,28 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 				before := holder.Status()
 				if busyQuota {
 					lease, err := quota.Open(issuerPlan.AdmissionRoot, issuerPlan.AdmissionBinding)
-					if err != nil {
-						t.Fatal("hold actual issuer quota owner", err)
+					if !errors.Is(err, quota.ErrBusy) {
+						if lease != nil {
+							_ = lease.Close()
+						}
+						t.Fatal("running issuer did not retain its original quota owner", err)
 					}
-					defer lease.Close()
 					issuerSpendPath := filepath.Join(spendRoots[len(spendRoots)-1], "closed-token-spends")
 					spendBefore, err := os.ReadFile(issuerSpendPath)
 					if err != nil {
 						t.Fatal("original issuer receiving history", err)
 					}
-					firstErr := prefix.Issue(t.Context(), 2, nil)
-					if firstErr == nil {
-						t.Fatal("issuer accepted a busy quota owner")
-					}
-					pending := holder.Status()
-					if pending.Busy || pending.Pending || pending.Remaining[1] != before.Remaining[1]-2 || firstErr.Error() != "closed token batch is unavailable" {
-						t.Fatal("busy refusal changed finite allocation or outcome", before, pending, firstErr)
-					}
-					quotaBusy, quotaErr := os.ReadFile(quotaPath)
-					resultBusy, resultErr := os.ReadFile(resultPath)
-					spendBusy, spendErr := os.ReadFile(issuerSpendPath)
-					if quotaErr != nil || resultErr != nil || spendErr != nil || !bytes.Equal(quotaBefore, quotaBusy) || !bytes.Equal(resultBefore, resultBusy) || bytes.Equal(spendBefore, spendBusy) {
-						t.Fatal("busy refusal changed issuance or bypassed real receiving", quotaErr, resultErr, spendErr)
-					}
-					// The Issuer returns work before its terminal CLOSE. That frame
-					// can reach the caller while the remote termination share is
-					// still held. Observe its return with the quota lease still held.
-					waitIssuerTerminationReturn(t, budgets[len(spendRoots)-1], receiverTermination.Tx+receiverTermination.Rx)
-					if err := lease.Close(); err != nil {
-						t.Fatal("release issuer quota owner", err)
-					}
 					if err := prefix.Issue(t.Context(), 2, nil); err != nil {
 						t.Fatal("fresh request after quota owner release", err)
 					}
 					after := holder.Status()
-					if after.Busy || after.Pending || after.Remaining[1] != pending.Remaining[1]-2 || after.Remaining[0] != pending.Remaining[0] || after.Remaining[2] != pending.Remaining[2] {
-						t.Fatal("fresh request changed finite allocation or did not finish", pending, after)
+					if after.Busy || after.Pending || after.Remaining[1] != before.Remaining[1]-2 || after.Remaining[0] != before.Remaining[0] || after.Remaining[2] != before.Remaining[2] {
+						t.Fatal("fresh request changed finite allocation or did not finish", before, after)
 					}
 					quotaAfter, quotaErr := os.ReadFile(quotaPath)
 					resultAfter, resultErr := os.ReadFile(resultPath)
 					spendAfter, spendErr := os.ReadFile(issuerSpendPath)
-					if quotaErr != nil || resultErr != nil || spendErr != nil || bytes.Equal(quotaBusy, quotaAfter) || bytes.Equal(resultBusy, resultAfter) || bytes.Equal(spendBusy, spendAfter) {
+					if quotaErr != nil || resultErr != nil || spendErr != nil || bytes.Equal(quotaBefore, quotaAfter) || bytes.Equal(resultBefore, resultAfter) || bytes.Equal(spendBefore, spendAfter) {
 						t.Fatal("fresh request lacked its actual effects", quotaErr, resultErr, spendErr)
 					}
 					if err := errors.Join(prefix.Close(), holder.Close(), clientAuthority.Close()); err != nil {
@@ -514,14 +529,6 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 					if pending.Busy || !pending.Pending || pending.Remaining[1] != before.Remaining[1]-2 {
 						t.Fatal("issuer interruption changed pending issuance", before, pending)
 					}
-					reopened := startRouteBootstrapPeer(t, binary, issuerConfig)
-					peers = append(peers, reopened)
-					debitsAfter, debitErr := os.ReadFile(quotaPath)
-					resultsAfter, resultErr := os.ReadFile(resultPath)
-					spendAfter, spendErr := os.ReadFile(spendPath)
-					if debitErr != nil || resultErr != nil || spendErr != nil || !bytes.Equal(debits, debitsAfter) || !bytes.Equal(results, resultsAfter) || !bytes.Equal(issuerSpend, spendAfter) {
-						t.Fatal("issuer restart changed retained histories", debitErr, resultErr, spendErr)
-					}
 					if stopIssuerAfterSigning {
 						batch, response, ok := committedIssuerPair(resultBefore, results)
 						if !ok {
@@ -538,6 +545,14 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 						if debitErr != nil || resultErr != nil || !bytes.Equal(debits, finalDebits) || !bytes.Equal(results, finalResults) {
 							t.Fatal("replayed result changed issuer histories", debitErr, resultErr)
 						}
+					}
+					reopened := startRouteBootstrapPeer(t, binary, issuerConfig)
+					peers = append(peers, reopened)
+					debitsAfter, debitErr := os.ReadFile(quotaPath)
+					resultsAfter, resultErr := os.ReadFile(resultPath)
+					spendAfter, spendErr := os.ReadFile(spendPath)
+					if debitErr != nil || resultErr != nil || spendErr != nil || !bytes.Equal(debits, debitsAfter) || !bytes.Equal(results, resultsAfter) || !bytes.Equal(issuerSpend, spendAfter) {
+						t.Fatal("issuer restart changed retained histories", debitErr, resultErr, spendErr)
 					}
 					terminal := prefix.Close()
 					if prefix.Close() != terminal {

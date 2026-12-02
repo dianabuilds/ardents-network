@@ -87,7 +87,7 @@ func (r *Receiver) serveBootstrap(ctx context.Context, conn net.Conn, outer *fra
 		return err
 	}
 	if outer != nil {
-		if err := outer.Admit(h.Deadline); err != nil {
+		if err := outer.ActivateBootstrap(h.Deadline); err != nil {
 			return err
 		}
 	} else if err := claim.ChargeOutput(ardp.HeaderSize + 5); err != nil {

@@ -20,8 +20,11 @@ borrowers. Closing a physical prefix returns its own reservation; closing the
 Route context joins every original physical generation and then returns the role
 borrowers. Installation composition closes Entry selection afterward. Hosting
 uses one existing provider-period root and the same budget handle for both roles;
-each prefix receives its own work/termination reservation. Hosting still owns
-its durable accounting and transaction leases.
+each prefix receives its own work and termination reservation. An explicit
+JOIN opening retains that reservation's refill handler for its live data
+stream. The prefix joins its borrowers and returns any additional holds
+before returning the original reservation. Hosting owns durable accounting
+and transaction leases.
 
 `selection.Rendezvous` chooses uniformly among eligible current data-join duties
 after known Node/key/family exclusions. The initial choice and at most one
@@ -192,17 +195,32 @@ capacity precede irreversible spend. Route does not issue or refund rights.
 JOIN is one canonical 4096-byte operation 5 on local odd lane 1, without OPEN,
 after lane-zero HELLO/ADMIT/ACCEPT. The receiving pair retains at most two
 opposite sides with the same fresh secret, context and profile. Conflicting,
-duplicate or third arrivals cannot replace a side. Each side has its own local
-nonce and fixed 16384-byte empty RESULT. Both actual successful RESULT writes
-must finish before either data reader starts.
+duplicate or third arrivals cannot replace a side. Each endpoint reserves
+its receive offer from the exact original prefix budget before sending its
+versioned request. The 16384-byte RESULT echoes the local offer and grants
+the opposite offer for sending. Each endpoint checks its own nonce, version
+and offer before starting its data reader. Rendezvous starts the relay after
+both successful RESULT writes have returned.
 
 Unpaired setup ends at the earlier original request bound or thirty seconds from
 reservation ([ADR-0121](../adr/0121-bound-installed-connection-setup.md)). Paired data uses the original admitted parent/State/duty bounds,
-64 KiB receive credit, BYTES at most 16 KiB and bounded queues. Setup, control,
-headers, data and terminal traffic count toward the original allowance. CREDIT
-returns only after consumption. Later ADMIT on dedicated JOIN is refused; it
-has no refill reservation/spend path. Forwarding-parent refill remains a
-separate full-Route obligation.
+64, 128 or 256 KiB of receive credit per direction, dedicated JOIN BYTES at most 64 KiB and
+the original shared queue budget. The endpoint holds its receive reservation
+through joined cleanup. Incompatible versions refuse before data. Setup, control,
+headers, data and terminal traffic count toward paid allowance. CREDIT returns
+only after consumption. [ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md)
+permits one in-flight class-2 ADMIT per active side on lane zero. The receiving
+owner holds additional Hosting capacity before durable spend and acknowledges
+only on the requesting side after restoring its allowance at the request's
+accounting position. The paired credit, original deadline and charged
+traffic survive the exchange. Forwarding parents keep their own paid accounts.
+
+Each relay direction reads the header and body into its reserved frame buffer.
+It validates the header before reading the body, then validates the complete
+frame and debits the paired credit before forwarding the same encoded bytes.
+The buffer stays with its pump through physical output and is cleared when the
+pump joins. Locally generated acknowledgements and terminal frames use the
+ordinary encoder.
 
 Forwarding parents preserve an already selected directional EOF through
 bounded physical join when the dedicated child closes. Its exact original
@@ -216,6 +234,10 @@ Close cannot delay the opposite Close; the pair retains both reservations and
 every physical failure until all closes actually join. Canonical diagnostics
 may distinguish original pre-output deadline refusal from a started physical
 write failure; this copied diagnostic changes neither retained errors nor outcome.
+Once a side's final output is selected, the relay owns its result through
+joined close. A holder retiring on receipt cannot truncate the other side's
+pending terminal. Each terminal write still checks its own side's original
+currentness and deadline, and a failed write prevents further terminal output.
 A receiving CLOSE interrupts payload and input immediately; a
 first peer CLOSE received during local lane retirement also cancels any local
 CLOSE that has not entered physical output. Its original status is retained;
@@ -260,7 +282,7 @@ The original native receiving consumer is `ardents-next node join`, through
 `node.ListenJoin`. Node retains original caller/process/producer/TLS and genuine
 Receiving/Hosting; Receiver still owns Pairing, capacity, listener and all
 physical users. Original Node retirement joins Receiver before returning roots,
-reservations or key custody. This adds no Route matching policy, JOIN refill,
+reservations or key custody. This adds no Route matching policy,
 Service authority or supported installed Node claim. The exact native envelope
 and lifetime contract belong to the [Node owner](network-route-node.md#original-join-composition).
 

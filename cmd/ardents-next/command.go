@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	platformlaunch "github.com/dianabuilds/ardents-network/internal/command/launch"
+	launchcommand "github.com/dianabuilds/ardents-network/internal/command/launch"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/operator"
 	endpointcommand "github.com/dianabuilds/ardents-network/internal/domain/endpoint/command"
@@ -49,7 +49,7 @@ func run(ctx context.Context, arguments []string, out, diagnostic io.Writer) (co
 	case "endpoint":
 		return runEndpointCommand(ctx, args, out, diagnostic)
 	case "platform":
-		return platformlaunch.Run(ctx, args, out)
+		return launchcommand.Run(ctx, args, out)
 	case "infrastructure":
 		return runInfrastructureCommand(ctx, args, out, diagnostic)
 	case "source":

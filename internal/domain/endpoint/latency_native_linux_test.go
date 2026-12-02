@@ -24,7 +24,6 @@ import (
 	endpointreader "github.com/dianabuilds/ardents-network/internal/domain/endpoint/reader"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
-	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 )
@@ -198,6 +197,7 @@ type latencyParticipant struct {
 	network         latencyNetworkOwner
 	routes          *funding.Parents
 	publisher       *endpointpublisher.Publisher
+	storage         *endpointpublisher.SnapshotStorage
 	reader          *endpointreader.Reader
 	readerHolder    *stock.Owner
 	pubHolder       *stock.Owner
@@ -317,7 +317,6 @@ func openLatencyParticipant(ctx context.Context, root string) (*latencyParticipa
 	}
 	p.pubPrep = nil
 	current := func() error { return ctx.Err() }
-	boundary := func() error { return ctx.Err() }
 	originalCurrent := authority.Current
 	serviceCurrent := func() (network.RuntimeView, error) {
 		if err := ctx.Err(); err != nil {
@@ -328,10 +327,7 @@ func openLatencyParticipant(ctx context.Context, root string) (*latencyParticipa
 	}
 	serviceAuthority := funding.Observe(serviceCurrent, networkOwner.CurrentRuntimeWitness, funding.PresentationGuard(serviceCurrent))
 	p.authority = serviceAuthority
-	readerPlan := funding.Plan{EntryRoot: filepath.Join(plan.EntryStateRoot, "entry"), InteriorRoot: filepath.Join(plan.EntryStateRoot, "reader-interior"),
-		HostingRoot: filepath.Join(plan.EntryStateRoot, "hosting"), Domain: 1,
-		Work:        hosting.Traffic{Tx: admission.ForwardClass.ByteLimit(), Rx: admission.ForwardClass.ByteLimit()},
-		Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()}}
+	readerPlan := funding.Plan{EntryRoot: filepath.Join(plan.EntryStateRoot, "entry"), InteriorRoot: filepath.Join(plan.EntryStateRoot, "reader-interior"), Domain: 1}
 	p.readerPlan = readerPlan
 	routes, err := funding.OpenParents(readerPlan, serviceAuthority)
 	if err != nil {
@@ -343,13 +339,17 @@ func openLatencyParticipant(ctx context.Context, root string) (*latencyParticipa
 	publisherPlan.InteriorRoot = filepath.Join(plan.EntryStateRoot, "introduction-interior")
 	publisherPlan.SourceInteriorRoot = filepath.Join(plan.EntryStateRoot, "publisher-source-interior")
 	publisherPlan.ResponderInteriorRoot = filepath.Join(plan.EntryStateRoot, "responder-interior")
+	p.storage, err = endpointpublisher.OpenSnapshotStorage(ctx, plan.PublicationRoot, math.MaxInt64)
+	if err != nil {
+		return fail(err)
+	}
 	p.publisher = endpointpublisher.New(endpointpublisher.Config{Context: ctx,
 		Local: owner, Principal: local.Grants[1].Principal,
 		Plan:  endpointpublisher.Plan{InstanceRoot: plan.ServiceInstanceRoot, Root: plan.PublicationRoot},
 		Route: publisherPlan, Parents: routes, Authority: serviceAuthority,
-		Holder: pubHolder, Check: current, Boundary: boundary, Failed: cancel})
+		Holder: pubHolder, Check: current, Failed: cancel})
 	p.reader = endpointreader.New(endpointreader.Config{Local: owner, Principal: local.Grants[0].Principal,
-		Authority: serviceAuthority, Holder: readerHolder, Check: current, Boundary: boundary, Plan: readerPlan, Parents: routes})
+		Authority: serviceAuthority, Holder: readerHolder, Check: current, Plan: readerPlan, Parents: routes})
 	if err := current(); err != nil {
 		return fail(err)
 	}
@@ -357,7 +357,10 @@ func openLatencyParticipant(ctx context.Context, root string) (*latencyParticipa
 }
 
 func (p *latencyParticipant) publish(ctx context.Context, body []byte) (string, error) {
-	if err := p.publisher.PublishSnapshot(ctx, body); err != nil {
+	if err := p.publisher.StageSnapshot(ctx, p.storage, int64(len(body)), func(_ context.Context, dst io.Writer) error {
+		_, err := dst.Write(body)
+		return err
+	}); err != nil {
 		return "", err
 	}
 	return p.publisher.PublishedLink(ctx)
@@ -367,6 +370,9 @@ func (p *latencyParticipant) close() error {
 	var result error
 	if p.publisher != nil {
 		result = errors.Join(result, p.publisher.Close())
+	}
+	if p.storage != nil {
+		result = errors.Join(result, p.storage.Close())
 	}
 	if p.routes != nil {
 		result = errors.Join(result, p.routes.Close())
@@ -397,7 +403,7 @@ func (p *latencyParticipant) close() error {
 
 // latencyDeclarations reads the bound headless/source declarations from the
 // sealed generation the provision command selected. It supplies the same plan
-// bytes Startup.Plans yields, without the Installation startup process binding
+// bytes launch.ReadStartupPlans returns, without the Installation startup process binding
 // (which requires the enrolled product executable as MainPID).
 func latencyDeclarations(root string) ([]byte, []byte, error) {
 	selectionRaw, err := os.ReadFile(filepath.Join(root, "selection.json"))
@@ -491,7 +497,7 @@ func (p *latencyParticipant) warmLoop(ctx context.Context, t *testing.T, link st
 	return outcomes
 }
 
-// coldLoop measures each attempt from a fresh permission/holder/selection/hosting
+// coldLoop measures each attempt from a fresh permission/holder/selection
 // context. Only the permitted volatile cold-test state is fresh; the durable
 // Network authority and the warm context's floors are untouched.
 func (p *latencyParticipant) coldLoop(ctx context.Context, t *testing.T, link string, count int, control string) []latencyOutcome {
@@ -516,28 +522,20 @@ func (p *latencyParticipant) coldLoop(ctx context.Context, t *testing.T, link st
 
 // coldAttempt measures one read from a wholly fresh cold context: a FRESH
 // hour-scoped permission (external approval), a FRESH Stock holder with no
-// retained token stock, and FRESH Entry/Interior selection and Hosting roots, so
+// retained token stock, and FRESH Entry/Interior selection roots, so
 // the read has no private destination cache, token stock or prepared prefix and
 // must consume the cold Source bootstrap allowance. This is the code-derived
 // cold boundary: funding/source.go requires BootstrapRemaining==2, which
 // only a never-bootstrapped permission satisfies. The durable Network authority
 // and the warm context's floors are untouched; each cold attempt is an
-// independent fresh context (its own journal and provider period), not a reset
+// independent fresh context (its own journal), not a reset
 // of a shared ledger.
 func (p *latencyParticipant) coldAttempt(ctx context.Context, link string, index int, control string) (time.Duration, error) {
 	base := filepath.Join(control, fmt.Sprintf("cold-%d", index))
-	// hosting.Initialize creates its own period directory and refuses a
-	// pre-existing one, so only the other fresh roots are prepared here.
 	for _, dir := range []string{"stock", "entry", "interior", "permission"} {
 		if err := os.MkdirAll(filepath.Join(base, dir), 0700); err != nil {
 			return 0, err
 		}
-	}
-	period := time.Now().UTC().Truncate(time.Second)
-	if err := hosting.Initialize(filepath.Join(base, "hosting"), hosting.Policy{Provider: "cold-warm-latency-fixture",
-		Start: period.Add(-time.Minute), End: period.Add(time.Hour), Unit: "GiB", Quantity: 16,
-		Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1 << 20}); err != nil {
-		return 0, fmt.Errorf("cold hosting initialize: %w", err)
 	}
 	observe := func() (admission.AuthorityFacts, time.Time, error) {
 		view, err := p.network.CurrentRuntime()
@@ -560,7 +558,6 @@ func (p *latencyParticipant) coldAttempt(ctx context.Context, link string, index
 	plan := p.readerPlan
 	plan.EntryRoot = filepath.Join(base, "entry")
 	plan.InteriorRoot = filepath.Join(base, "interior")
-	plan.HostingRoot = filepath.Join(base, "hosting")
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	reader := endpointreader.New(endpointreader.Config{
@@ -600,7 +597,7 @@ func (p *latencyParticipant) diagnosticOpenTiming(ctx context.Context, t *testin
 	authority := funding.Observe(loggingCurrent, p.authority.Witness, p.authority.Presentation)
 	reader := endpointreader.New(endpointreader.Config{Local: p.owner, Principal: p.readerPrincipal,
 		Authority: authority, Holder: p.readerHolder, Check: func() error { return ctx.Err() },
-		Boundary: func() error { return ctx.Err() }, Plan: p.readerPlan, Parents: p.routes})
+		Plan: p.readerPlan, Parents: p.routes})
 	bounded, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	began := time.Now()

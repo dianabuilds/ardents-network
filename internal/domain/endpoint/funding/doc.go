@@ -5,7 +5,7 @@
 // unpresented until the genuine Stock.Take at each HELLO. Bootstrap and spent
 // rights are never recreated or refunded by failure or cleanup.
 //
-// Parents owns one installation-wide Entry history and provider budget; its
+// Parents owns one installation-wide Entry history and any explicitly configured provider budget; its
 // original participant closes them only after all Reader/Publisher borrowers
 // join. Source/Prefix callers retain physical cleanup and their original
 // Execution operation. This package has no CLI, output, worker or legacy owner.

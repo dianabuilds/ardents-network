@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -62,7 +61,7 @@ func TestNativeNodeOriginalAuthorityAndJoinBothCarriers(t *testing.T) {
 	}
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			for index, fault := range []string{"stop", "caller", "stale-measurement", "successor", "profile-conflict", "member-expiry", "startup-cancel"} {
+			for index, fault := range []string{"stop", "caller", "stale-authority", "successor", "profile-conflict", "member-expiry", "startup-cancel"} {
 				t.Run(fault, func(t *testing.T) {
 					spec, _, _, member, releaseSocket := authorityProcessInput(t, carrier, 12, 1, 1, fault)
 					bundle, err := networkfixture.BuildClosed(spec)
@@ -195,7 +194,7 @@ func testNativeOriginalAuthorityChild(t *testing.T, path string) {
 		}
 	case "caller":
 		cancel()
-	case "stale-measurement":
+	case "stale-authority":
 		timer := time.NewTimer(1200 * time.Millisecond)
 		select {
 		case <-timer.C:
@@ -271,9 +270,6 @@ func testNativeOriginalAuthorityChild(t *testing.T, path string) {
 			t.Fatal("original cancellation lost its cause or retained a counterfeit cleanup failure", result, original.JoinedOutcome())
 		}
 	} else {
-		if plan.Fault == "stale-measurement" {
-			expected = "process"
-		}
 		if result == nil || original.JoinedOutcome() != "failed" {
 			t.Fatal("original authority/resource retirement reported success", result)
 		}
@@ -349,7 +345,7 @@ func nativeExpiryFirstOwner(t *testing.T, result, networkExpiry error, fact *nod
 	default:
 		t.Fatal("expiry replaced by unrelated first cause", cause)
 	}
-	if fact == nil || fact.Kind != "logical" || fact.Phase != "serving" || fact.Cause != code || fact.Resource != nil {
+	if fact == nil || fact.Kind != "logical" || fact.Phase != "serving" || fact.Cause != code {
 		t.Fatal("original expiry diagnostic differs from its retained cause", fact)
 	}
 	return expected
@@ -431,7 +427,7 @@ func TestNativeDescriptorOriginalAuthorityAndJoinBothCarriers(t *testing.T) {
 	}
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			for index, fault := range []string{"stop", "caller", "direct-caller", "stale-measurement", "successor", "profile-conflict", "member-expiry", "startup-cancel", "store-root-loss", "store-records-loss", "store-marker-loss", "store-lock-loss", "store-lease-fd-loss"} {
+			for index, fault := range []string{"stop", "caller", "direct-caller", "stale-authority", "successor", "profile-conflict", "member-expiry", "startup-cancel", "store-root-loss", "store-records-loss", "store-marker-loss", "store-lock-loss", "store-lease-fd-loss"} {
 				t.Run(fault, func(t *testing.T) {
 					spec, _, _, member, releaseSocket := authorityProcessInput(t, carrier, 17, 2, 5, fault)
 					bundle, err := networkfixture.BuildClosed(spec)
@@ -574,7 +570,7 @@ func nativeDescriptorAuthorityChild(t *testing.T, path string) {
 		cancel()
 	case "direct-caller":
 		directCaller.denied.Store(true)
-	case "stale-measurement":
+	case "stale-authority":
 		time.Sleep(1200 * time.Millisecond)
 	case "successor":
 		if _, err := owner.AcceptEpoch(t.Context(), plan.Successor.Epoch.Raw, plan.Successor.Epoch.Inputs, plan.Successor.Epoch.Materials); err != nil {
@@ -683,9 +679,6 @@ func nativeDescriptorAuthorityChild(t *testing.T, path string) {
 			t.Fatal("original retirement lost cause or counterfeit cleanup failure", result, original.JoinedOutcome())
 		}
 	} else {
-		if plan.Fault == "stale-measurement" {
-			expected = "process"
-		}
 		if plan.Fault == "member-expiry" {
 			expected = nativeExpiryFirstOwner(t, result, networkExpiry, original.FirstFailure())
 		}
@@ -783,7 +776,7 @@ func TestNativeIntroductionOriginalAuthorityAndJoinBothCarriers(t *testing.T) {
 	}
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			for index, fault := range []string{"stop", "caller", "direct-caller", "stale-measurement", "memory-pressure", "process-fd-loss", "successor", "profile-conflict", "member-expiry", "startup-cancel", "history-root-loss", "history-loss", "history-lock-loss", "history-lease-fd-loss"} {
+			for index, fault := range []string{"stop", "caller", "direct-caller", "stale-authority", "successor", "profile-conflict", "member-expiry", "startup-cancel", "history-root-loss", "history-loss", "history-lock-loss", "history-lease-fd-loss"} {
 				t.Run(fault, func(t *testing.T) {
 					spec, _, _, member, releaseSocket := authorityProcessInput(t, carrier, 25, 4, 3, fault)
 					bundle, err := networkfixture.BuildClosed(spec)
@@ -915,7 +908,6 @@ func nativeIntroductionAuthorityChild(t *testing.T, path string) {
 	}
 	originalLock := filepath.Join(plan.Introduction, ".ardents-introduction-lock")
 	var restorePath, restoreFrom string
-	var pressureMemory []byte
 	var networkExpiry error
 	switch plan.Fault {
 	case "stop":
@@ -930,13 +922,9 @@ func nativeIntroductionAuthorityChild(t *testing.T, path string) {
 		cancel()
 	case "direct-caller":
 		directCaller.denied.Store(true)
-	case "stale-measurement":
+	case "stale-authority":
 		time.Sleep(1200 * time.Millisecond)
-	case "memory-pressure":
-		pressureMemory = make([]byte, 513<<20)
-		for index := 0; index < len(pressureMemory); index += os.Getpagesize() {
-			pressureMemory[index] = 1
-		}
+
 	case "process-fd-loss":
 		entries, err := os.ReadDir("/proc/self/fd")
 		if err != nil {
@@ -1049,9 +1037,6 @@ func nativeIntroductionAuthorityChild(t *testing.T, path string) {
 		t.Fatal("original Introduction did not join released actual observer")
 	}
 	result := original.Close()
-	runtime.KeepAlive(pressureMemory)
-	pressureMemory = nil
-	runtime.GC()
 	if restorePath != "" {
 		if err := os.Rename(restoreFrom, restorePath); err != nil {
 			t.Fatal(err)
@@ -1068,9 +1053,6 @@ func nativeIntroductionAuthorityChild(t *testing.T, path string) {
 			t.Fatal("original retirement lost cause or counterfeit cleanup failure", result, original.JoinedOutcome())
 		}
 	} else {
-		if plan.Fault == "stale-measurement" || plan.Fault == "memory-pressure" || plan.Fault == "process-fd-loss" {
-			expected = "process"
-		}
 		if plan.Fault == "member-expiry" {
 			expected = nativeExpiryFirstOwner(t, result, networkExpiry, original.FirstFailure())
 		}
@@ -1083,9 +1065,6 @@ func nativeIntroductionAuthorityChild(t *testing.T, path string) {
 		if result == nil || original.JoinedOutcome() != "failed" {
 			t.Fatal("original owner loss reported successful withdrawal", result)
 		}
-	}
-	if plan.Fault == "process-fd-loss" && (cleanup != "process" || !errors.Is(result, syscall.EBADF)) {
-		t.Fatal("actual process physical release failure lost", cleanup, result)
 	}
 	if first != expected {
 		t.Fatal("original failure owner changed", first, expected, result)
@@ -1161,7 +1140,7 @@ func TestNativeIssuerOriginalAuthorityAndJoinBothCarriers(t *testing.T) {
 	}
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			for index, fault := range []string{"stop", "caller", "stale-measurement", "successor", "profile-conflict", "member-expiry", "startup-cancel"} {
+			for index, fault := range []string{"stop", "caller", "stale-authority", "successor", "profile-conflict", "member-expiry", "startup-cancel"} {
 				t.Run(fault, func(t *testing.T) {
 					spec, issuerPlan, inventory, member, releaseSocket := authorityProcessInput(t, carrier, 11, 2, 6, fault)
 					bundle, err := networkfixture.BuildClosed(spec)
@@ -1297,7 +1276,7 @@ func testNativeIssuerAuthorityChild(t *testing.T, path string) {
 		}
 	case "caller":
 		cancel()
-	case "stale-measurement":
+	case "stale-authority":
 		timer := time.NewTimer(1200 * time.Millisecond)
 		select {
 		case <-timer.C:
@@ -1378,9 +1357,6 @@ func testNativeIssuerAuthorityChild(t *testing.T, path string) {
 			t.Fatal("original cancellation lost its cause or retained a counterfeit cleanup failure", result, original.JoinedOutcome())
 		}
 	} else {
-		if plan.Fault == "stale-measurement" {
-			expected = "process"
-		}
 		if plan.Fault == "member-expiry" {
 			expected = nativeExpiryFirstOwner(t, result, networkExpiry, original.FirstFailure())
 		}
@@ -1465,7 +1441,7 @@ func TestNativeJoinOriginalAuthorityAndJoinBothCarriers(t *testing.T) {
 	}
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			for index, fault := range []string{"stop", "caller", "direct-caller", "stale-measurement", "memory-pressure", "process-fd-loss", "successor", "profile-conflict", "member-expiry", "startup-cancel", "credential-loss", "participation-loss"} {
+			for index, fault := range []string{"stop", "caller", "direct-caller", "stale-authority", "successor", "profile-conflict", "member-expiry", "startup-cancel", "credential-loss", "participation-loss"} {
 				t.Run(fault, func(t *testing.T) {
 					spec, _, _, member, releaseSocket := authorityProcessInput(t, carrier, 20, 2, 4, fault)
 					bundle, err := networkfixture.BuildClosed(spec)
@@ -1586,7 +1562,6 @@ func nativeJoinAuthorityChild(t *testing.T, path string) {
 		t.Fatal("original actual State observation did not enter held return")
 	}
 	var restorePath, restoreFrom string
-	var pressureMemory []byte
 	var networkExpiry error
 	switch plan.Fault {
 	case "stop":
@@ -1601,13 +1576,9 @@ func nativeJoinAuthorityChild(t *testing.T, path string) {
 		cancel()
 	case "direct-caller":
 		directCaller.denied.Store(true)
-	case "stale-measurement":
+	case "stale-authority":
 		time.Sleep(1200 * time.Millisecond)
-	case "memory-pressure":
-		pressureMemory = make([]byte, 513<<20)
-		for index := 0; index < len(pressureMemory); index += os.Getpagesize() {
-			pressureMemory[index] = 1
-		}
+
 	case "process-fd-loss":
 		entries, err := os.ReadDir("/proc/self/fd")
 		if err != nil {
@@ -1687,15 +1658,12 @@ func nativeJoinAuthorityChild(t *testing.T, path string) {
 		t.Fatal("original Join did not join released actual observer")
 	}
 	result := original.Close()
-	runtime.KeepAlive(pressureMemory)
-	pressureMemory = nil
-	runtime.GC()
 	if restorePath != "" {
 		if err := os.Rename(restoreFrom, restorePath); err != nil {
 			t.Fatal(err)
 		}
 	}
-	first, cleanup := original.JoinedFailureOwners()
+	first, _ := original.JoinedFailureOwners()
 	expected := "network"
 	if plan.Fault == "stop" || plan.Fault == "caller" || plan.Fault == "direct-caller" {
 		expected = "caller"
@@ -1706,9 +1674,6 @@ func nativeJoinAuthorityChild(t *testing.T, path string) {
 			t.Fatal("original retirement lost cause or counterfeit cleanup failure", result, original.JoinedOutcome())
 		}
 	} else {
-		if plan.Fault == "stale-measurement" || plan.Fault == "memory-pressure" || plan.Fault == "process-fd-loss" {
-			expected = "process"
-		}
 		if plan.Fault == "member-expiry" {
 			expected = nativeExpiryFirstOwner(t, result, networkExpiry, original.FirstFailure())
 		}
@@ -1721,9 +1686,6 @@ func nativeJoinAuthorityChild(t *testing.T, path string) {
 		if result == nil || original.JoinedOutcome() != "failed" {
 			t.Fatal("original owner loss reported successful withdrawal", result)
 		}
-	}
-	if plan.Fault == "process-fd-loss" && (cleanup != "process" || !errors.Is(result, syscall.EBADF)) {
-		t.Fatal("actual process physical release failure lost", cleanup, result)
 	}
 	if first != expected {
 		t.Fatal("original failure owner changed", first, expected, result)

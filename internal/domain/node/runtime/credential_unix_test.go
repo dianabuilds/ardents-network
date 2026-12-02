@@ -25,10 +25,10 @@ func (m credentialMetadata) Sys() any           { return &m.native }
 
 func TestProtectedNodeCredentialAccessRequiresExactRootGroupFile(t *testing.T) {
 	good := credentialMetadata{mode: 0640, native: syscall.Stat_t{Uid: 0, Gid: 988, Nlink: 1}}
-	if !protectedCredentialAccess(good, 988, 988) {
+	if !protectedCredentialAccess(good, 987, 988) || !protectedCredentialAccess(good, 988, 988) {
 		t.Fatal("exact root-controlled system-group layout refused")
 	}
-	for _, ids := range [][2]uint32{{0, 0}, {99, 99}, {1000, 1000}, {988, 989}, {989, 989}} {
+	for _, ids := range [][2]uint32{{0, 988}, {99, 99}, {1000, 1000}, {988, 989}, {989, 989}} {
 		if protectedCredentialAccess(good, ids[0], ids[1]) {
 			t.Fatal("foreign principal admitted root-controlled key", ids)
 		}

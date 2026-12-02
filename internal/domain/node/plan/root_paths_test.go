@@ -3,8 +3,6 @@ package plan
 import (
 	"path/filepath"
 	"testing"
-
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 func TestDescriptorInvocationRequiresIndependentPurposeRoots(t *testing.T) {
@@ -12,7 +10,7 @@ func TestDescriptorInvocationRequiresIndependentPurposeRoots(t *testing.T) {
 	original := DescriptorPlan{
 		nodePlanCore: nodePlanCore{
 			Network:           &Network{Root: filepath.Join(parent, "network")},
-			ProcessProfile:    processguard.DescriptorProfile,
+			ProcessProfile:    DescriptorProfile,
 			ParticipationRoot: filepath.Join(parent, "participation"),
 			SpendRoot:         filepath.Join(parent, "spend"),
 			HostingRoot:       filepath.Join(parent, "budget"),

@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package localsnapshot
+package snapshot
 
 import (
 	"bytes"
@@ -13,24 +13,21 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/dianabuilds/ardents-network/internal/application/document"
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
 const snapshotChunkBytes = 16 << 10
-
-var errSnapshotFile = errors.New("document snapshot input is unavailable or unstable")
 
 // Read imports one explicitly selected local file in the trusted
 // owner's process. Every path component is opened without following symlinks.
 // Only a bounded regular file is read, and its identity, size and change
 // timestamps must remain stable. The returned copy is caller-owned and must be
 // cleared after transfer. No path or filesystem handle goes to the worker.
-func Read(ctx context.Context, path string) ([]byte, error) {
+func Read(ctx context.Context, path string, maximum int64) ([]byte, error) {
 	var output *bytes.Buffer
-	err := CopyVerified(ctx, path, document.MaximumBytes, func(size int64) (io.Writer, error) {
+	err := SendVerified(ctx, path, maximum, func(size int64, copyFile func(io.Writer) error) error {
 		output = bytes.NewBuffer(make([]byte, 0, int(size)))
-		return output, nil
+		return copyFile(output)
 	})
 	if err != nil {
 		if output != nil {
@@ -41,37 +38,49 @@ func Read(ctx context.Context, path string) ([]byte, error) {
 	return output.Bytes(), nil
 }
 
-// CopyVerified transfers a selected regular file to the supplied writer after
-// the caller admits its observed size. Output remains provisional until this
-// call succeeds, including comparison against a second read and file close.
-func CopyVerified(ctx context.Context, path string, maximum int64, destination func(int64) (io.Writer, error)) (resultErr error) {
-	if ctx == nil || destination == nil || !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
-		return errSnapshotFile
+// SendVerified hashes the original before opening the exchange. send must
+// synchronously call copyFile once before committing its provisional output.
+// copyFile verifies the second pass and closes the original before success.
+func SendVerified(ctx context.Context, path string, maximum int64, send func(int64, func(io.Writer) error) error) (resultErr error) {
+	if ctx == nil || send == nil || !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return ErrInvalidInput
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	file, err := openSnapshotFile(path)
 	if err != nil {
-		return errSnapshotFile
+		return ErrInvalidInput
 	}
-	defer func() { resultErr = errors.Join(resultErr, file.Close(), ctx.Err()) }()
+	defer func() {
+		if file != nil {
+			resultErr = errors.Join(resultErr, file.Close())
+		}
+		resultErr = errors.Join(resultErr, ctx.Err())
+	}()
 	before, err := file.Stat()
 	if err != nil || !before.Mode().IsRegular() || before.Size() < 0 || before.Size() > maximum {
-		return errSnapshotFile
+		return ErrInvalidInput
 	}
-	output, err := destination(before.Size())
+	digest := sha256.New()
+	if err := copySnapshotPass(ctx, file, digest, before.Size()); err != nil {
+		return err
+	}
+	copyErr := ErrInvalidInput
+	err = send(before.Size(), func(out io.Writer) error {
+		if out == nil || file == nil {
+			copyErr = ErrInvalidInput
+			return copyErr
+		}
+		copyErr = verifySnapshotFile(ctx, file, before, digest.Sum(nil), out)
+		copyErr = errors.Join(copyErr, file.Close(), ctx.Err())
+		file = nil
+		return copyErr
+	})
 	if err != nil {
 		return err
 	}
-	if output == nil {
-		return errSnapshotFile
-	}
-	digest := sha256.New()
-	if err := copySnapshotPass(ctx, file, io.MultiWriter(output, digest), before.Size()); err != nil {
-		return err
-	}
-	return verifySnapshotFile(ctx, file, before, digest.Sum(nil))
+	return copyErr
 }
 
 func openSnapshotFile(path string) (*os.File, error) {
@@ -116,7 +125,7 @@ func copySnapshotPass(ctx context.Context, input io.Reader, output io.Writer, si
 		}
 		chunk := scratch[:min(int64(len(scratch)), remaining)]
 		if _, err := io.ReadFull(input, chunk); err != nil {
-			return errSnapshotFile
+			return ErrInvalidInput
 		}
 		n, err := output.Write(chunk)
 		if err != nil {
@@ -131,23 +140,23 @@ func copySnapshotPass(ctx context.Context, input io.Reader, output io.Writer, si
 		return err
 	}
 	if n, err := input.Read(scratch[:1]); n != 0 || err != io.EOF {
-		return errSnapshotFile
+		return ErrInvalidInput
 	}
 	return ctx.Err()
 }
 
 // A second read detects content changes even when the metadata is unchanged.
-func verifySnapshotFile(ctx context.Context, file *os.File, before os.FileInfo, firstDigest []byte) error {
+func verifySnapshotFile(ctx context.Context, file *os.File, before os.FileInfo, firstDigest []byte, output io.Writer) error {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return errSnapshotFile
+		return ErrInvalidInput
 	}
 	digest := sha256.New()
-	if err := copySnapshotPass(ctx, file, digest, before.Size()); err != nil {
+	if err := copySnapshotPass(ctx, file, io.MultiWriter(output, digest), before.Size()); err != nil {
 		return err
 	}
 	after, err := file.Stat()
 	if err != nil || !durablefile.SameFileIdentity(before, after) || !bytes.Equal(firstDigest, digest.Sum(nil)) {
-		return errSnapshotFile
+		return ErrInvalidInput
 	}
 	return ctx.Err()
 }

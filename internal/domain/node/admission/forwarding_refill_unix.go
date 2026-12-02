@@ -13,22 +13,25 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 )
 
-// RefillForwarding retains the additional Hosting reservation on the original
+// RefillChannel retains the additional Hosting reservation on the original
 // Route channel before Admission can spend the refill.
-func RefillForwarding(ctx context.Context, c receiver.Channel, original receiving.Grant, remaining uint64, raw []byte, owner *receiving.Owner, budget *hosting.Budget, held *hosting.Reservation) (receiving.Grant, error) {
+func RefillChannel(ctx context.Context, c receiver.Channel, original receiving.Grant, remaining uint64, raw []byte, owner *receiving.Owner, budget *hosting.Budget, held *hosting.Reservation) (receiving.Grant, error) {
 	limit := admission.ForwardClass.ByteLimit()
-	if c.Hello.Purpose != ardp.PurposeForwarding || remaining == 0 || remaining >= limit {
-		return receiving.Grant{}, errors.New("original Forwarding refill unavailable")
+	if (c.Hello.Purpose != ardp.PurposeForwarding && c.Hello.Purpose != ardp.PurposeDataJoin) || remaining == 0 || remaining >= limit {
+		return receiving.Grant{}, errors.New("original Route refill unavailable")
 	}
 	return owner.Refill(ctx, original, remaining, raw, func() (func() error, error) {
-		if err := budget.CoversJoint(ctx, held, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit}); err != nil {
-			return nil, err
+		if budget == nil && held == nil {
+			return nil, c.CheckRefillCapacity()
 		}
 		delta := limit - remaining
-		additional, err := budget.ReserveAdditionalJoint(ctx, held, hosting.JointTraffic{Tx: delta, Rx: delta, Total: delta})
+		additional, err := budget.ReserveAdditionalJoint(ctx, held, hosting.AdditionalReservationRequest{
+			Work:                 hosting.JointTraffic{Tx: delta, Rx: delta, Total: delta},
+			RequiredOriginalWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
+		})
 		if err != nil {
 			return nil, err
 		}
-		return c.HoldReservation(additional.ReleaseJoined)
+		return c.HoldRefillReservation(additional.ReleaseJoined)
 	})
 }

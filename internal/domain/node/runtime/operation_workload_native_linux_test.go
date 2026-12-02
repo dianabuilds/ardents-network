@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"net"
 	"os"
 	"os/exec"
@@ -32,7 +33,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/reachability"
 	descriptorstore "github.com/dianabuilds/ardents-network/internal/domain/reachability/store"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/introduction"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
@@ -42,7 +42,7 @@ import (
 // Files only coordinate the independent test driver; they authorize no effect.
 func TestNativeDescriptorOperationBoundariesBothCarriers(t *testing.T) {
 	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
-		for _, phase := range []string{"pre-spend", "pre-spend-stop", "pre-spend-successor", "pre-spend-process-loss", "post-spend", "post-commit", "post-commit-late-store-loss", "post-commit-concurrent"} {
+		for _, phase := range []string{"pre-spend", "pre-spend-stop", "pre-spend-successor", "post-spend", "post-commit", "post-commit-late-store-loss", "post-commit-concurrent"} {
 			t.Run(string(carrier)+"/"+phase, func(t *testing.T) { nativeDescriptorOperationParent(t, carrier, phase) })
 		}
 	}
@@ -130,15 +130,9 @@ func nativeDescriptorOperationParent(t *testing.T, carrier string, phase string)
 		}
 		assertHeld()
 	}
-	changedAuthority := phase == "pre-spend-successor" || phase == "pre-spend-process-loss"
-	if phase == "pre-spend-process-loss" {
-		if err := exec.Command("systemctl", "set-property", "--runtime", unit, "CPUQuota=50%").Run(); err != nil {
-			t.Fatal(err)
-		}
-	}
 	processfixture.WriteOperationMarker(t, plan.Signals, "stop")
 	marker := "denied"
-	if changedAuthority {
+	if phase == "pre-spend-successor" {
 		marker = "changed"
 	}
 	processfixture.WaitOperationMarker(t, plan.Signals, marker, time.Second)
@@ -218,7 +212,7 @@ func nativeDescriptorOperationParent(t *testing.T, carrier string, phase string)
 // Files only coordinate the independent test driver; they authorize no effect.
 func TestNativeIntroductionOperationBoundariesBothCarriers(t *testing.T) {
 	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
-		for _, phase := range []string{"pre-spend", "pre-spend-stop", "pre-spend-successor", "pre-spend-process-loss", "post-spend", "post-commit", "post-commit-concurrent", "post-commit-late-history-loss"} {
+		for _, phase := range []string{"pre-spend", "pre-spend-stop", "pre-spend-successor", "post-spend", "post-commit", "post-commit-concurrent", "post-commit-late-history-loss"} {
 			t.Run(string(carrier)+"/"+phase, func(t *testing.T) { nativeIntroductionOperationParent(t, carrier, phase) })
 		}
 	}
@@ -298,15 +292,9 @@ func nativeIntroductionOperationParent(t *testing.T, carrier string, phase strin
 		}
 	}
 	assertHeld()
-	changedAuthority := phase == "pre-spend-successor" || phase == "pre-spend-process-loss"
-	if phase == "pre-spend-process-loss" {
-		if err := exec.Command("systemctl", "set-property", "--runtime", unit, "CPUQuota=50%").Run(); err != nil {
-			t.Fatal(err)
-		}
-	}
 	processfixture.WriteOperationMarker(t, plan.Signals, "stop")
 	marker := "denied"
-	if changedAuthority {
+	if phase == "pre-spend-successor" {
 		marker = "changed"
 	}
 	processfixture.WaitOperationMarker(t, plan.Signals, marker, time.Second)
@@ -679,7 +667,7 @@ func nativeIssuerCommittedPair(t *testing.T, before, after []byte) ([]byte, []by
 // Files only coordinate the independent test driver; they authorize no effect.
 func TestNativeJoinOperationBoundariesBothCarriers(t *testing.T) {
 	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
-		for _, phase := range []string{"pre-spend", "pre-spend-stop", "pre-spend-successor", "pre-spend-process-loss", "post-spend", "post-spend-concurrent"} {
+		for _, phase := range []string{"pre-spend", "pre-spend-stop", "pre-spend-successor", "post-spend", "post-spend-concurrent"} {
 			t.Run(string(carrier)+"/"+phase, func(t *testing.T) { nativeJoinOperationParent(t, carrier, phase) })
 		}
 	}
@@ -779,15 +767,9 @@ func nativeJoinOperationParent(t *testing.T, carrier string, phase string) {
 		}
 	}
 	assertHeld()
-	changedAuthority := phase == "pre-spend-successor" || phase == "pre-spend-process-loss"
-	if phase == "pre-spend-process-loss" {
-		if e := exec.Command("systemctl", "set-property", "--runtime", unit, "CPUQuota=50%").Run(); e != nil {
-			t.Fatal(e)
-		}
-	}
 	processfixture.WriteOperationMarker(t, plan.Signals, "stop")
 	marker := "denied"
-	if changedAuthority {
+	if phase == "pre-spend-successor" {
 		marker = "changed"
 	}
 	processfixture.WaitOperationMarker(t, plan.Signals, marker, time.Second)
@@ -932,7 +914,7 @@ func (f *operationNetwork) startForwarding(t *testing.T, capacity uint64, ids ..
 		nodeID := [32]byte{id}
 		cert, key := processfixture.WriteNativeCredential(t, f.certificates[nodeID])
 		plan := map[string]any{
-			"network": f.seed(t), "node_id": nodeID, "process_profile": processguard.ForwardingProfile, "retirement_wait_ms": 5000,
+			"network": f.seed(t), "node_id": nodeID, "process_profile": nodeplanschema.ForwardingProfile, "retirement_wait_ms": 5000,
 			"participation_root": filepath.Join(t.TempDir(), "participation"), "spend_root": t.TempDir(),
 			"hosting_root": processfixture.ProcessBudgetWithCapacity(t, capacity), "certificate": cert, "private_key": key,
 			"work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10},

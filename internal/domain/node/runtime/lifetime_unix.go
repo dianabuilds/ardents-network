@@ -14,9 +14,11 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/duty"
+	nodeadmission "github.com/dianabuilds/ardents-network/internal/domain/node/admission"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
+	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
 // nodeLifetime is the one original role-lifetime mechanism shared by Forwarding,
@@ -27,6 +29,7 @@ import (
 // observation, the failed-observation notice policy and the role-owner cleanup
 // remain with each role and must not be homogenized.
 type nodeLifetime struct {
+	refillReservations       map[receiver.Channel]*hosting.Reservation // mu; original paired or forwarding channels only.
 	failure                  failureRecord
 	mu                       sync.Mutex
 	caller, ctx              context.Context
@@ -41,7 +44,6 @@ type nodeLifetime struct {
 	retired                  error
 	firstOwner, cleanupOwner string
 	done                     chan struct{}
-	process                  *processguard.Guard
 	producer                 *duty.NodeProducer
 	budget                   *hosting.Budget
 	receiving                *receiving.Owner
@@ -103,35 +105,33 @@ func (l *nodeLifetime) admission() error {
 	return nil
 }
 
-// currentBase observes the original native process, participation producer and
-// signed State without borrowing any role owner. Each observation is followed by
-// direct caller checks. Roles that additionally check a role owner compose this
-// base observation; Forwarding and JOIN keep their own full observations.
+// observeState checks freshness independently of the participation check.
+func observeState(authority role.Authority) (network.RuntimeView, error) {
+	started := time.Now()
+	view, err := authority.Current()
+	if err == nil && time.Since(started) > time.Second {
+		return network.RuntimeView{}, errors.New("original Node authority observation expired")
+	}
+	return view, err
+}
+
+// currentBase checks original admission, participation and signed State.
 func (l *nodeLifetime) currentBase() (network.RuntimeView, error) {
 	if err := l.admission(); err != nil {
 		return network.RuntimeView{}, err
 	}
-	measurement, err := l.process.Check()
-	if err != nil {
-		return network.RuntimeView{}, l.hooks.failedObservation(err, "process")
-	}
 	if err := l.producer.Check(); err != nil {
 		return network.RuntimeView{}, l.hooks.failedObservation(err, "participation")
 	}
-	view, err := l.authority.Current()
-	owner := "network"
+	view, err := observeState(l.authority)
 	if err == nil && view.ProfileBinding() != l.authority.Profile {
 		err = errors.New("original " + l.roleName + " profile changed")
 	}
 	if err == nil {
 		err = view.MatchDuty(l.authority.Duty, time.Now())
 	}
-	if err == nil && time.Since(measurement.Completed) > time.Second {
-		err = expiredMeasurement(measurement)
-		owner = "process"
-	}
 	if err != nil {
-		return network.RuntimeView{}, l.hooks.failedObservation(err, owner)
+		return network.RuntimeView{}, l.hooks.failedObservation(err, "network")
 	}
 	if err := l.admission(); err != nil {
 		return network.RuntimeView{}, err
@@ -192,11 +192,8 @@ func (l *nodeLifetime) observeReceiving(binding receiving.Receiver) (receiving.O
 	return receiving.Observation{Profile: admission.FactsFromNetworkProfile(p), Receiver: binding, Now: view.ObservedAt(), NotAfter: end}, nil
 }
 
-// supervise is the independent Node watchdog shared by Issuer, Descriptor,
-// Introduction and JOIN. Route's own watcher already calls current every 100 ms;
-// this supervisor rechecks the full role observation on the same cadence and
-// joins physical cleanup on denial, route completion or a failed observation.
-// Forwarding keeps its own supervisor over the local-only check.
+// supervise checks participation while the Route watcher
+// observes signed State.
 func (l *nodeLifetime) supervise() {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
@@ -207,7 +204,9 @@ func (l *nodeLifetime) supervise() {
 		case <-l.role.Done():
 			l.deny(nil, "route")
 		case <-ticker.C:
-			if _, err := l.hooks.current(); err == nil {
+			if err := l.producer.Check(); err != nil {
+				l.hooks.failedObservation(err, "participation")
+			} else {
 				continue
 			}
 		}
@@ -228,7 +227,7 @@ func (l *nodeLifetime) finish() {
 }
 
 // cleanup joins every acquired physical user in the original order: Route, the
-// role owner, receiving, Hosting, participation producer, process and credential.
+// role owner, receiving, Hosting, participation producer and credential.
 // Receiver.Close returns only after physical join, even when its retained
 // physical result fails. No bounded waiting context releases these owners. The
 // role owner is released through cleanupRole, which preserves each role's exact
@@ -261,7 +260,6 @@ func (l *nodeLifetime) cleanup() error {
 		retain("participation", l.producer.Close(ctx))
 		cancel()
 	}
-	retain("process", l.process.Close())
 	retain("credential", l.hooks.credentialClose())
 	return result
 }
@@ -315,8 +313,20 @@ func (l *nodeLifetime) openProducer(retained bool, m network.Member) error {
 	return err
 }
 
-// openHosting opens the original Hosting budget root.
+// A relay may omit its entire provider quota. Receiving and participation
+// histories are required in both configurations.
+func relayRootsValid(participation, spend, provider string, work, termination hosting.Traffic) bool {
+	if provider == "" {
+		return work == (hosting.Traffic{}) && termination == (hosting.Traffic{}) && pathcheck.DisjointRoots(participation, spend)
+	}
+	return pathcheck.DisjointRoots(participation, spend, provider)
+}
+
+// openHosting reopens the provider journal selected by this installation.
 func (l *nodeLifetime) openHosting() error {
+	if l.hostingRoot == "" {
+		return nil
+	}
 	var err error
 	l.budget, err = hosting.Open(l.hostingRoot)
 	return err
@@ -350,19 +360,58 @@ func (l *nodeLifetime) acceptWithReservation(ctx context.Context, class admissio
 		if _, err := l.hooks.current(); err != nil {
 			return nil, err
 		}
-		held, err := l.budget.Reserve(ctx, hosting.ReservationRequest{Work: work, Termination: termination, WorkUntil: c.Hello.Deadline, HoldUntil: c.Hello.Deadline.Add(5 * time.Second)})
+		held, err := l.reserveChannel(ctx, c, class, work, termination)
 		if err != nil {
 			return nil, err
-		}
-		limit := class.ByteLimit()
-		if err := l.budget.CoversJoint(ctx, held, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit}); err != nil {
-			return nil, errors.Join(err, held.ReleaseJoined())
 		}
 		if _, err := l.hooks.current(); err != nil {
 			return nil, errors.Join(err, held.ReleaseJoined())
 		}
+		if c.Hello.Purpose == ardp.PurposeDataJoin {
+			return l.holdChannelReservation(c, held)
+		}
 		return c.HoldReservation(held.ReleaseJoined)
 	})
+}
+
+func (l *nodeLifetime) reserveChannel(ctx context.Context, c receiver.Channel, class admission.Class, work, termination hosting.Traffic) (*hosting.Reservation, error) {
+	if l.hostingRoot == "" {
+		return nil, ctx.Err()
+	}
+	limit := class.ByteLimit()
+	return l.budget.Reserve(ctx, hosting.ReservationRequest{
+		Work: work, Termination: termination, WorkUntil: c.Hello.Deadline, HoldUntil: c.Hello.Deadline.Add(5 * time.Second),
+		RequiredWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
+	})
+}
+
+func (l *nodeLifetime) holdChannelReservation(c receiver.Channel, held *hosting.Reservation) (func() error, error) {
+	l.mu.Lock()
+	if l.refillReservations == nil {
+		l.refillReservations = make(map[receiver.Channel]*hosting.Reservation)
+	}
+	if _, exists := l.refillReservations[c]; exists {
+		l.mu.Unlock()
+		return nil, errors.Join(errors.New("original Route reservation already held"), held.ReleaseJoined())
+	}
+	l.refillReservations[c] = held
+	l.mu.Unlock()
+	return c.HoldReservation(func() error {
+		l.mu.Lock()
+		delete(l.refillReservations, c)
+		l.mu.Unlock()
+		return held.ReleaseJoined()
+	})
+}
+
+func (l *nodeLifetime) refill(ctx context.Context, c receiver.Channel, original receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
+	l.mu.Lock()
+	held, exists := l.refillReservations[c]
+	l.mu.Unlock()
+	if !exists || l.hostingRoot != "" && (held == nil || l.budget == nil) {
+		return receiving.Grant{}, errors.New("original channel is no longer held")
+	}
+	return nodeadmission.RefillChannel(ctx, c, original, remaining, raw, l.receiving, l.budget, held)
 }
 
 // joinedOutcome is a bounded diagnostic after actual completion. It never grants

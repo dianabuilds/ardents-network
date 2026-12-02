@@ -78,7 +78,7 @@ func (stream *Stream) joinFailedAttachment(records *attachmentRecords, deadline 
 	case <-timer.C:
 		stream.mu.Lock()
 		if stream.records == records && !stream.closing {
-			stream.failLocked(recoveryFailure(records.recoveryCause, errRecoveryExhausted))
+			stream.sealRetirementLocked(recoveryFailure(records.recoveryCause, errRecoveryExhausted))
 		}
 		stream.mu.Unlock()
 	}
@@ -128,9 +128,6 @@ func (proposal *initiatorReplacement) commit() (result error) {
 		proposal.attachment.mu.Unlock()
 		if attachmentErr != nil {
 			return attachmentErr
-		}
-		if _, _, err := stream.contract.Limits(stream.owner.operation); err != nil {
-			return err
 		}
 		nextTransfer, err := stream.transfer.PrepareReplacement(proposal.ticket.Generation(), proposal.peer)
 		if err != nil {
@@ -266,9 +263,6 @@ func (proposal *PublisherReplacement) checkCommitStateLocked() error {
 		return errors.Join(errIntegrity, stream.failure, stream.ctx.Err())
 	}
 	if err := stream.owner.checkLogicalCommit(); err != nil {
-		return err
-	}
-	if _, _, err := stream.contract.Limits(stream.owner.operation); err != nil {
 		return err
 	}
 	return errors.Join(proposal.ctx.Err(), stream.owner.context().Err(),

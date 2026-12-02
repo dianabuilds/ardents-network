@@ -120,6 +120,7 @@ func ObserveInstanceStream(ctx context.Context, name, role string) (Instance, er
 }
 
 func observeInstance(ctx context.Context, inv inventory, name, role string) (Instance, error) {
+	// The fresh version below selects the policy for this complete instance observation.
 	if err := verifyActivationSocket(ctx, inv, role); err != nil {
 		return Instance{}, err
 	}

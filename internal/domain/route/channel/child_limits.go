@@ -29,7 +29,7 @@ func (l *Lane) ConstrainQueues(q *Budget) error {
 	}
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
-	if l.closed || l.finished || !l.handshake || !time.Now().Before(l.end) || l.queueBound != nil || len(l.buffer) != 0 || l.queuedOutput != 0 || l.openEmitted || l.handshakeBytes != 0 || l.handshakeOutput != 0 || l.physicalAttempts != 0 {
+	if l.closed || l.finished || !l.handshake || !time.Now().Before(l.end) || l.queueBound != nil || l.input.size() != 0 || l.queuedOutput != 0 || l.openEmitted || l.handshakeBytes != 0 || l.handshakeOutput != 0 || l.physicalAttempts != 0 {
 		return errors.New("route child queue binding unavailable")
 	}
 	if !q.reserve(ardp.HeaderSize + 1) {
@@ -48,7 +48,7 @@ func (l *Lane) ConstrainQueues(q *Budget) error {
 func (l *Lane) ConstrainTraffic(maximum uint64, output func(uint64, bool) error) error {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
-	if output == nil || l.closed || l.finished || !l.handshake || !time.Now().Before(l.end) || l.trafficLimit != 0 || l.chargeOutput != nil || len(l.buffer) != 0 || l.queuedOutput != 0 || l.openEmitted || l.handshakeBytes != 0 || l.handshakeOutput != 0 || l.physicalAttempts != 0 || maximum < l.trafficUsed || maximum-l.trafficUsed < 2*(ardp.HeaderSize+1) {
+	if output == nil || l.closed || l.finished || !l.handshake || !time.Now().Before(l.end) || l.trafficLimit != 0 || l.chargeOutput != nil || l.input.size() != 0 || l.queuedOutput != 0 || l.openEmitted || l.handshakeBytes != 0 || l.handshakeOutput != 0 || l.physicalAttempts != 0 || maximum < l.trafficUsed || maximum-l.trafficUsed < 2*(ardp.HeaderSize+1) {
 		return errors.New("route child traffic binding unavailable")
 	}
 	l.trafficLimit = maximum

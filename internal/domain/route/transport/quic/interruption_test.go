@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+func TestSingleStreamUsesFixedConnectionWindow(t *testing.T) {
+	for name, config := range map[string]*quic.Config{"node": nodeConfig(), "role": roleConfig(), "listener": serverConfig()} {
+		if config.InitialStreamReceiveWindow != 64<<10 || config.MaxStreamReceiveWindow != 64<<10 ||
+			config.InitialConnectionReceiveWindow != 64<<10 || config.MaxConnectionReceiveWindow != 64<<10 ||
+			config.AllowConnectionWindowIncrease == nil || config.AllowConnectionWindowIncrease(nil, 1) {
+			t.Errorf("%s has inconsistent stream and connection receive limits", name)
+		}
+	}
+}
+
 // The real QUIC window, unlike TCP buffering, bounds how much this writer can
 // finish before the peer consumes bytes. This is an adapter-specific control,
 // portable across operating systems, not a substitute for Route joined cleanup.
@@ -74,7 +84,7 @@ func TestQUICPhysicalRetirementInterruptsStartedWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			// One byte has physically arrived. The remaining MiB cannot fit in
-			// the fixed 32-KiB stream window without further peer consumption.
+			// the fixed 64-KiB stream window without further peer consumption.
 			select {
 			case result := <-output:
 				t.Fatalf("write not retained at physical interruption boundary: %+v", result)

@@ -131,7 +131,7 @@ func TestRoleTLSAuthenticatesExactPeerAndCarriesBytes(t *testing.T) {
 	}
 	clientState, serverState := client.ConnectionState(), server.connection.ConnectionState()
 	if clientState.Version != stdtls.VersionTLS13 || serverState.Version != stdtls.VersionTLS13 ||
-		clientState.NegotiatedProtocol != "ardents-route-v3" || serverState.NegotiatedProtocol != "ardents-route-v3" ||
+		clientState.NegotiatedProtocol != "ardents-route-v3-join-refill-1" || serverState.NegotiatedProtocol != "ardents-route-v3-join-refill-1" ||
 		len(clientState.PeerCertificates) != 1 || len(serverState.PeerCertificates) != 0 {
 		t.Fatal("role identity, version or exact profile differs")
 	}
@@ -392,9 +392,10 @@ func TestRoleTLSInvalidBoundsRefuseBeforeOutput(t *testing.T) {
 
 func TestRoleTLSSharedAuthenticationRejectsWrongProfileAndClientIdentity(t *testing.T) {
 	for _, state := range []stdtls.ConnectionState{
-		{Version: stdtls.VersionTLS12, NegotiatedProtocol: "ardents-route-v3"},
+		{Version: stdtls.VersionTLS12, NegotiatedProtocol: "ardents-route-v3-join-refill-1"},
 		{Version: stdtls.VersionTLS13, NegotiatedProtocol: "other"},
-		{Version: stdtls.VersionTLS13, NegotiatedProtocol: "ardents-route-v3", PeerCertificates: []*x509.Certificate{{}}},
+		{Version: stdtls.VersionTLS13, NegotiatedProtocol: "ardents-route-v3-forwarding-credit-1"},
+		{Version: stdtls.VersionTLS13, NegotiatedProtocol: "ardents-route-v3-join-refill-1", PeerCertificates: []*x509.Certificate{{}}},
 	} {
 		if transport.ValidateRoleTLS(state, [32]byte{}, true) == nil {
 			t.Fatal("invalid negotiated role state accepted")

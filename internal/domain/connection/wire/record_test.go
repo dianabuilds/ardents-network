@@ -145,6 +145,7 @@ func TestRecordRefusesMalformedAndTruncatedInputs(t *testing.T) {
 		}
 	}
 	for _, wire := range [][]byte{
+		independentEnvelope(7, independentOffsets(1, 0)),
 		independentEnvelope(6, append(independentOffsets(1, 0), 0)),
 		independentEnvelope(5, append(independentOffsets(1, 0), 0)),
 		independentEnvelope(5, append(independentOffsets(1, 0), 3)),
@@ -164,6 +165,33 @@ func TestRecordRefusesMalformedAndTruncatedInputs(t *testing.T) {
 	old[len("ardents-service-connection-v")] = '2'
 	if _, err := Read(bytes.NewReader(old)); !errors.Is(err, ErrInvalidRecord) {
 		t.Fatal("old record was not an integrity violation", err)
+	}
+}
+
+func TestContinuousDataRetainsExactOffsetAndPayloadAtLimit(t *testing.T) {
+	payload := bytes.Repeat([]byte{7}, MaximumContinuousDataBytes+1)
+	data := Data{AttachmentGeneration: 1, Offset: 256 << 20, Payload: payload[:MaximumContinuousDataBytes]}
+	record := Record{Data: &data}
+	var encoded bytes.Buffer
+	if err := Write(&encoded, record); err == nil || encoded.Len() != 0 {
+		t.Fatal("bounded writer accepted a continuous-size Data record")
+	}
+	if err := WriteContinuousRecord(&encoded, record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadStream(bytes.NewReader(encoded.Bytes())); !errors.Is(err, ErrInvalidRecord) {
+		t.Fatal("bounded reader accepted a continuous-size Data record", err)
+	}
+	got, err := ReadContinuousStream(&encoded)
+	if err != nil || got.Data == nil || got.Data.Offset != data.Offset || !bytes.Equal(got.Data.Payload, data.Payload) {
+		t.Fatal("continuous Data lost its exact offset or payload", err)
+	}
+	data.Payload = payload
+	if err := WriteContinuousRecord(&encoded, record); err == nil || encoded.Len() != 0 {
+		t.Fatal("continuous writer accepted Data above its record limit")
+	}
+	if _, err := ReadContinuousStream(bytes.NewReader(independentEnvelope(7, independentOffsets(1, 0)))); !errors.Is(err, ErrInvalidRecord) {
+		t.Fatal("continuous reader accepted a retired kind", err)
 	}
 }
 

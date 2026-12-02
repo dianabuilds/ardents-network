@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"time"
 
@@ -49,23 +50,23 @@ func joinReadDeadlineOnly(err error) bool {
 	return err == os.ErrDeadlineExceeded
 }
 
-func (s *joinSide) account(n uint64, terminal bool) error {
+func (s *joinSide) account(n uint64, terminal bool) (uint64, error) {
 	if err := s.current(); err != nil {
-		return err
+		return 0, err
 	}
 	p := s.pair
 	if p != nil {
 		p.owner.mu.Lock()
 		defer p.owner.mu.Unlock()
 		if p.sealed && !terminal {
-			return &joinPairSealed{}
+			return 0, &joinPairSealed{}
 		}
 	}
 	if s.used > s.limit || n > s.limit-s.used {
-		return errors.New("route JOIN allowance exhausted")
+		return 0, errors.New("route JOIN allowance exhausted")
 	}
 	s.used += n
-	return nil
+	return s.used, nil
 }
 
 // Failed physical deadline operations survive the receiving owner's terminal
@@ -99,7 +100,7 @@ func (s *joinSide) deadline(end time.Time, writeOnly bool) error {
 // A canonical unmatched request receives the same fixed-size local outcome;
 // it never joins, mutates or cancels an already retained side.
 func (s *joinSide) refuse() error {
-	body, err := ardp.EncodeJoinResult(s.request.Nonce, 1)
+	body, err := ardp.EncodeJoinResult(s.request.Nonce, ardp.JoinResult{Status: 1})
 	if err != nil {
 		return err
 	}
@@ -107,44 +108,60 @@ func (s *joinSide) refuse() error {
 	return s.writeFrame(ardp.Frame{Kind: ardp.KindResult, Lane: 1, Body: body})
 }
 
-func (s *joinSide) readFrame() (ardp.Frame, error) {
-	var header [ardp.HeaderSize]byte
-	if err := s.account(ardp.HeaderSize, false); err != nil {
+type relayFrame struct {
+	ardp.Frame
+	wire    []byte
+	witness uint64
+}
+
+func (s *joinSide) readFrame(buffer []byte) (relayFrame, error) {
+	header := buffer[:ardp.HeaderSize]
+	if _, err := s.account(ardp.HeaderSize, false); err != nil {
 		if _, sealed := err.(*joinPairSealed); sealed {
-			return ardp.Frame{}, &joinHeaderRetirement{}
+			return relayFrame{}, &joinHeaderRetirement{}
 		}
-		return ardp.Frame{}, err
+		return relayFrame{}, err
 	}
-	if _, err := io.ReadFull(s.conn, header[:]); err != nil {
+	if _, err := io.ReadFull(s.conn, header); err != nil {
 		if err == io.EOF {
 			err = io.ErrUnexpectedEOF
 		}
-		return ardp.Frame{}, &joinReadFailure{cause: err}
+		return relayFrame{}, &joinReadFailure{cause: err}
 	}
-	if !ardp.ValidHeader(header[:]) || binary.BigEndian.Uint32(header[8:12]) != 1 {
-		return ardp.Frame{}, errors.New("route JOIN frame header invalid")
+	lane := binary.BigEndian.Uint32(header[8:12])
+	refill := s.refill != nil && lane == 0 && header[6] == ardp.KindAdmit
+	if !ardp.ValidJoinHeader(header) || (lane != 1 && !refill) {
+		return relayFrame{}, errors.New("route JOIN frame header invalid")
 	}
 	length := binary.BigEndian.Uint32(header[12:16])
 	// The original header reservation preceded sealing. CLOSE and CREDIT may
 	// join their bounded control bodies; pump still validates the whole frame
 	// and refuses new credit effects after seal. Payload cannot continue.
-	if err := s.account(uint64(length), header[6] == ardp.KindClose || header[6] == ardp.KindCredit); err != nil {
-		return ardp.Frame{}, err
+	witness, err := s.account(uint64(length), header[6] == ardp.KindClose || header[6] == ardp.KindCredit)
+	if err != nil {
+		return relayFrame{}, err
 	}
-	f := ardp.Frame{Kind: header[6], Lane: 1, Body: make([]byte, length)}
+	wire := buffer[:ardp.HeaderSize+int(length)]
+	f := ardp.Frame{Kind: header[6], Lane: lane, Body: wire[ardp.HeaderSize:]}
 	if _, err := io.ReadFull(s.conn, f.Body); err != nil {
-		return ardp.Frame{}, &joinReadFailure{cause: err}
+		return relayFrame{}, &joinReadFailure{cause: err}
 	}
-	if !ardp.ValidFrame(f) {
-		return ardp.Frame{}, errors.New("route JOIN frame invalid")
+	if !ardp.ValidJoinFrame(f) {
+		return relayFrame{}, errors.New("route JOIN frame invalid")
 	}
-	return f, nil
+	return relayFrame{Frame: f, wire: wire, witness: witness}, nil
 }
 
-// Each side has one writer: its own RESULT before the barrier, then its
-// opposite pump, then joined terminal cleanup. The reservation includes both
-// body and encoded frame. Track the whole TLS write, never one error branch.
+// Each side serializes its own refill response with relayed frames from the
+// opposite pump. The original result precedes both pumps and the terminal
+// follows their join. Never hold the pair state lock across a physical write.
 func (s *joinSide) writeFrame(f ardp.Frame) error {
+	return s.write(f, nil)
+}
+
+func (s *joinSide) write(f ardp.Frame, wire []byte) error {
+	s.output.Lock()
+	defer s.output.Unlock()
 	if s.pair != nil {
 		s.pair.owner.mu.Lock()
 		s.activeKind = f.Kind
@@ -155,12 +172,52 @@ func (s *joinSide) writeFrame(f ardp.Frame) error {
 			s.pair.owner.mu.Unlock()
 		}()
 	}
-	if err := s.account(uint64(ardp.HeaderSize+len(f.Body)), f.Kind == ardp.KindClose); err != nil {
+	if _, err := s.account(uint64(ardp.HeaderSize+len(f.Body)), f.Kind == ardp.KindClose); err != nil {
 		return err
 	}
-	output := framing.WriteFrame(s.conn, f)
+	var output framing.FrameOutput
+	if wire == nil {
+		output = framing.WriteFrame(s.conn, f)
+	} else {
+		output = framing.WriteRelayedJoinFrame(s.conn, wire)
+	}
 	s.physicalErr = errors.Join(s.physicalErr, output.PhysicalFailure())
 	return output.Err()
+}
+
+// The request pays from the original allowance. Keep charging relay traffic
+// during durable admission. Only this side's pump can commit the new limit.
+func (s *joinSide) acceptRefill(witness uint64, body []byte) error {
+	if len(body) != 355 || body[0] != 2 || s.refill == nil {
+		return errors.New("invalid JOIN replenishment")
+	}
+	if err := s.current(); err != nil {
+		return err
+	}
+	p := s.pair
+	p.owner.mu.Lock()
+	if p.sealed || s.limit <= witness {
+		p.owner.mu.Unlock()
+		return errors.New("JOIN has no remaining refill allowance")
+	}
+	remaining := s.limit - witness
+	p.owner.mu.Unlock()
+	allowance, err := s.refill(s.ctx, remaining, body[1:])
+	if err := errors.Join(err, s.current()); err != nil {
+		return err
+	}
+	p.owner.mu.Lock()
+	if p.sealed || allowance == 0 || witness > math.MaxUint64-allowance || s.used > witness+allowance {
+		p.owner.mu.Unlock()
+		return errors.New("JOIN replenishment no longer current")
+	}
+	s.limit = witness + allowance
+	p.owner.mu.Unlock()
+	accepted, err := ardp.AcceptFrame(0, framing.Window)
+	if err != nil {
+		return err
+	}
+	return s.writeFrame(accepted)
 }
 
 type joinPumpResult struct {
@@ -171,13 +228,25 @@ type joinPumpResult struct {
 }
 
 func (s *joinSide) pump(peer *joinSide) joinPumpResult {
+	// Capacity retains this original buffer until both pumps have joined.
+	// The next read cannot overwrite bytes still inside a physical write.
+	buffer := make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes)
+	defer clear(buffer)
 	for {
-		f, err := s.readFrame()
+		f, err := s.readFrame(buffer)
 		if err != nil {
 			if _, sealed := err.(*joinHeaderRetirement); sealed {
 				return joinPumpResult{}
 			}
 			return joinPumpResult{err: err}
+		}
+		if f.Lane == 0 {
+			err := s.acceptRefill(f.witness, f.Body)
+			clear(f.Body)
+			if err != nil {
+				return joinPumpResult{err: err}
+			}
+			continue
 		}
 		p := s.pair
 		if f.Kind == ardp.KindCredit {
@@ -201,7 +270,7 @@ func (s *joinSide) pump(peer *joinSide) joinPumpResult {
 			}
 		case ardp.KindCredit:
 			n := binary.BigEndian.Uint32(f.Body)
-			if n == 0 || n > framing.Window-peer.credit {
+			if n == 0 || peer.credit > s.request.ReceiveCredit || n > s.request.ReceiveCredit-peer.credit {
 				err = errors.New("route JOIN credit exceeds consumption")
 			} else {
 				if p.sealed {
@@ -228,7 +297,7 @@ func (s *joinSide) pump(peer *joinSide) joinPumpResult {
 		if err != nil {
 			return joinPumpResult{err: err}
 		}
-		if err := peer.writeFrame(f); err != nil {
+		if err := peer.write(f.Frame, f.wire); err != nil {
 			// The original input was validated while live, but opposite CLOSE
 			// can seal its recipient before output accounting. Only this exact
 			// lock-minted refusal proves that CREDIT never entered TLS/Carrier
@@ -339,6 +408,9 @@ func (p *joinPair) relay(sides [2]*joinSide) {
 		end := framing.MinDeadline(s.hello.Deadline, time.Now().Add(time.Second))
 		err := s.deadline(end, true)
 		if err == nil {
+			p.owner.mu.Lock()
+			s.terminalOut = true
+			p.owner.mu.Unlock()
 			err = s.writeFrame(ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{first.status}})
 		}
 		if err != nil {

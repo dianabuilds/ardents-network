@@ -61,7 +61,7 @@ github.com/dianabuilds/ardents-network/internal/domain/network/source/preparatio
 github.com/dianabuilds/ardents-network/internal/domain/network/source/serving
 github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration
 github.com/dianabuilds/ardents-network/internal/domain/network/state
-github.com/dianabuilds/ardents-network/internal/domain/network/state/stoppedunit
+github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure/launch/stoppedunit
 github.com/dianabuilds/ardents-network/internal/domain/network/state/command
 github.com/dianabuilds/ardents-network/internal/domain/network/state/durable
 github.com/dianabuilds/ardents-network/internal/domain/network/state/journal
@@ -91,6 +91,7 @@ github.com/dianabuilds/ardents-network/internal/domain/endpoint/plan
 github.com/dianabuilds/ardents-network/internal/domain/execution
 github.com/dianabuilds/ardents-network/internal/domain/execution/runtime
 github.com/dianabuilds/ardents-network/internal/host/cgroup
+github.com/dianabuilds/ardents-network/internal/host/cgroup/events
 github.com/dianabuilds/ardents-network/internal/host/systemd
 github.com/dianabuilds/ardents-network/internal/host/systemd/observation
 github.com/dianabuilds/ardents-network/internal/host/process
@@ -99,7 +100,6 @@ github.com/dianabuilds/ardents-network/internal/host/systemd/unit
 github.com/dianabuilds/ardents-network/internal/host/worker
 github.com/dianabuilds/ardents-network/internal/domain/connection
 github.com/dianabuilds/ardents-network/internal/domain/custody
-github.com/dianabuilds/ardents-network/internal/platform/processguard
 github.com/dianabuilds/ardents-network/internal/host/durablefile
 github.com/dianabuilds/ardents-network/internal/canonicaldigest
 github.com/dianabuilds/ardents-network/internal/pathcheck
@@ -125,5 +125,5 @@ github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/network
 github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/runtimeplan
 github.com/dianabuilds/ardents-network/internal/host/artifacts
 github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure/signing
+github.com/dianabuilds/ardents-network/internal/strictjson
 github.com/dianabuilds/ardents-network/internal/command/launch
-github.com/dianabuilds/ardents-network/internal/platform/ext4

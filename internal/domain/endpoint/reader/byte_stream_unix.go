@@ -51,6 +51,9 @@ func newByteStreamResult(original context.Context, check func() error, pending *
 			case outcome, open := <-pending.service.Done():
 				if !open || outcome.Class != endpointstream.CleanClose {
 					err = errors.New("authenticated byte stream did not complete")
+					if open && outcome.Reason != "" {
+						reason = outcome.Reason
+					}
 				}
 			case <-ctx.Done():
 				err = ctx.Err()

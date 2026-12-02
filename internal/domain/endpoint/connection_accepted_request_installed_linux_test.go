@@ -44,9 +44,22 @@ func TestInstalledConnectionAcceptedRequestRecoveryTCP(t *testing.T) {
 }
 
 type installedRecoverySpends struct {
-	presentations processfixture.AdmissionPresentations
-	joinAccepted  atomic.Int64
-	joinBudget    *hosting.Budget
+	presentations   processfixture.AdmissionPresentations
+	joinAccepted    atomic.Int64
+	joinRefilled    atomic.Int64
+	joinRefillSides sync.Map // Local authenticated channel bindings.
+	joinBudget      *hosting.Budget
+}
+
+func (proof *installedRecoverySpends) observeRefill(refill receiver.Refill, id [32]byte) receiver.Refill {
+	return func(ctx context.Context, channel receiver.Channel, original receiving.Grant, remaining uint64, token []byte) (receiving.Grant, error) {
+		grant, err := refill(ctx, channel, original, remaining, token)
+		if err == nil && id == installedRecoveryRendezvous && channel.Hello.Purpose == ardp.PurposeDataJoin {
+			proof.joinRefillSides.Store(channel.Binding, struct{}{})
+			proof.joinRefilled.Add(1)
+		}
+		return grant, err
+	}
 }
 
 // Stop at the first actual Publisher response write. The Text worker can

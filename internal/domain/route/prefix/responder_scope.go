@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route"
 )
@@ -59,6 +60,9 @@ type ResponderHandle struct {
 // prepare obtains a fresh genuine reservation/preparation for the SAME leg;
 // its returned facts cannot change the original observer, presenter or bounds.
 func NewResponderScope(ctx context.Context, source *SourceScope, config Config, prepare func(context.Context) (Config, error)) (*ResponderScope, error) {
+	if config.Observer != nil {
+		config.Current = config.Observer.current
+	}
 	if ctx == nil || source == nil || source.self != source || config.Current == nil || config.Present == nil || config.Release == nil || prepare == nil ||
 		config.Leg.EntryMember.RoleDomain != 3 || config.Leg.InteriorMember.RoleDomain != 3 || config.Deadline.IsZero() || !time.Now().Before(config.Deadline) {
 		return nil, errors.New("retained Responder scope unavailable")
@@ -101,21 +105,32 @@ func (r *ResponderScope) Check() error {
 	if err != nil {
 		return err
 	}
-	view, err := r.config.Current()
+	var view network.RuntimeView
+	if r.config.Observer != nil && r.config.Observer == r.source.config.Observer &&
+		r.config.NetworkWitness.SameOriginal(r.source.config.NetworkWitness) {
+		view, err = r.source.observeOriginal()
+	} else {
+		view, err = r.config.Current()
+		if err == nil {
+			err = r.source.Check()
+		}
+	}
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(r.source.Check(), r.config.Leg.Check(view, view.ObservedAt())); err != nil {
+	if err := r.config.Leg.Check(view, time.Now()); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.localLocked()
+	return r.Commit(func(func() error) error { return nil })
 }
 
-func (r *ResponderScope) CheckSource(source *SourceScope, end time.Time) error {
+// CheckSourceCaller verifies the caller and both retained legs.
+func (r *ResponderScope) CheckSourceCaller(source *SourceScope, caller context.Context, network, profile [32]byte, end time.Time) error {
 	if r == nil || r.self != r || r.source != source || end.IsZero() || end.After(r.config.Deadline) || end.After(r.config.Leg.NotAfter) {
 		return errors.New("responder scope original Source or bound differs")
+	}
+	if err := source.matchSourceCaller(caller, network, profile, end); err != nil {
+		return err
 	}
 	return r.Check()
 }
@@ -139,7 +154,9 @@ func (r *ResponderScope) Commit(action func(func() error) error) error {
 
 // Acquire joins a failed generation before obtaining any fresh preparation.
 // Its caller supplies the existing setup/proposal bound; no retry is performed.
-func (r *ResponderScope) Acquire(ctx context.Context) (_ *ResponderHandle, result error) {
+// Optional Stock preparation runs after the scope checks and before a parent
+// refill. The original presentation, spend and handoff checks still run.
+func (r *ResponderScope) Acquire(ctx context.Context, prepareStock func(refillingParents bool) error) (*ResponderHandle, error) {
 	if r == nil || r.self != r || ctx == nil {
 		return nil, errors.New("responder acquisition absent")
 	}
@@ -164,6 +181,20 @@ func (r *ResponderScope) Acquire(ctx context.Context) (_ *ResponderHandle, resul
 				return nil, errors.Join(err, r.RetiredWork())
 			}
 			g = nil
+		}
+	}
+	// Both directions debit the original reserve. Leave headroom for
+	// framing and control beyond the 16 MiB duplex payload budget.
+	minimum := admission.ForwardClass.ByteLimit()/2 + (1 << 20)
+	refillingParents := g != nil && (!g.physical.entry.HasRemaining(minimum) || !g.physical.interior.HasRemaining(minimum))
+	if prepareStock != nil {
+		if err := prepareStock(refillingParents); err != nil {
+			return nil, err
+		}
+	}
+	if refillingParents {
+		if err := g.physical.Replenish(ctx); err != nil {
+			return nil, err
 		}
 	}
 	if g == nil {
@@ -204,6 +235,7 @@ func (r *ResponderScope) Acquire(ctx context.Context) (_ *ResponderHandle, resul
 			// New physical reservation/refill, original authentic observer and
 			// finite Stock presenter. A factory never grants accepting authority.
 			config.Current, config.Present = r.config.Current, r.config.Present
+			config.Observer = r.config.Observer
 			config.NetworkWitness = r.config.NetworkWitness
 		} else {
 			r.initialUsed = true

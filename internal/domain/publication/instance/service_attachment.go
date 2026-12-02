@@ -154,8 +154,9 @@ func (service *ServiceAttachment) configureTLSLocked() error {
 		return err
 	}
 	service.transport = &serviceTLSBorrow{service: service}
-	service.connection = tls.Server(service.transport, &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
-		CurvePreferences: transport.ClosedProfileKeyExchangeGroups(), Certificates: []tls.Certificate{certificate}, SessionTicketsDisabled: true})
+	service.connection = tls.Server(transport.BatchTLSRecords(service.transport, service.physical.RecordWriteLimit(), service.physical.RetainTLSBatch), &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
+		CurvePreferences: transport.ClosedProfileKeyExchangeGroups(), Certificates: []tls.Certificate{certificate},
+		SessionTicketsDisabled: true, DynamicRecordSizingDisabled: true})
 	return nil
 }
 
@@ -315,21 +316,21 @@ func (service *ServiceAttachment) CheckIdentity(identity wire.LogicalIdentity, l
 	if err := service.recheck(); err != nil {
 		return err
 	}
-	return service.MatchIdentity(identity, logical, attachment)
+	return service.MatchIdentity(service.lease, identity, logical, attachment)
 }
 
-// MatchIdentity compares the original sealed tuple and local lifetime only.
+// MatchIdentity compares the exact original lease, sealed tuple and local lifetime.
 // It supplies no accepting observation. Read/Write independently perform full
 // original-owner observations before and after I/O; other consumers must use
 // CheckIdentity before an accepting effect.
-func (service *ServiceAttachment) MatchIdentity(identity wire.LogicalIdentity, logical, attachment [32]byte) error {
+func (service *ServiceAttachment) MatchIdentity(lease *ServiceLease, identity wire.LogicalIdentity, logical, attachment [32]byte) error {
 	if service == nil || service.self != service || service.lifetime == nil || service.lifetime.binding == nil || service.lifetime.binding.root == nil {
 		return ErrUnavailable
 	}
 	root := service.lifetime.binding.root
 	root.mu.Lock()
 	defer root.mu.Unlock()
-	if service.identity != identity || service.logical != logical || service.attachment != attachment {
+	if lease == nil || service.lease != lease || service.identity != identity || service.logical != logical || service.attachment != attachment {
 		return ErrUnavailable
 	}
 	return service.checkLocked()
@@ -373,6 +374,15 @@ func (service *ServiceAttachment) Context() context.Context {
 	return service.ctx
 }
 
+// RecordWriteLimit describes the immutable framing capacity beneath Service
+// TLS. Write still checks live authority and the original lane's credit.
+func (service *ServiceAttachment) RecordWriteLimit() int {
+	if service == nil || service.self != service {
+		return 0
+	}
+	return service.physical.RecordWriteLimit()
+}
+
 func (service *ServiceAttachment) Read(body []byte) (int, error) {
 	if err := service.enter(); err != nil {
 		return 0, err
@@ -401,7 +411,7 @@ func (service *ServiceAttachment) Write(body []byte) (int, error) {
 	if !ready {
 		return 0, ErrUnavailable
 	}
-	n, err := service.connection.Write(body)
+	n, err := transport.WriteTLSBatch(service.connection, body)
 	return n, errors.Join(err, service.recheck())
 }
 

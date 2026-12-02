@@ -61,8 +61,36 @@ func TestPlatformConfigurationAdmitsSolePrivilegedPreStartCheck(t *testing.T) {
 
 }
 
+func TestPlatformConfigurationAdmitsLaterManagersWithEffectiveConfinement(t *testing.T) {
+	u, svc, request, digest := platformEndpointFixture(t)
+	verify := func() error {
+		return VerifyPlatformConfiguration("259.5", u, svc, request, digest, platformTestCheckProgram, platformTestManifest, platformTestPin())
+	}
+	if err := verify(); err != nil {
+		t.Fatal(err)
+	}
+	delete(svc, "NoNewPrivileges")
+	if err := verify(); !errors.Is(err, ErrBinding) {
+		t.Fatal("missing privilege check accepted", err)
+	}
+}
+
+func TestPlatformConfigurationDoesNotRequireHostAccounting(t *testing.T) {
+	unit, service, request, digest := platformEndpointFixture(t)
+	delete(service, "CPUAccounting")
+	service["MemoryAccounting"] = managerValue{Type: "b", Data: json.RawMessage("false")}
+	service["TasksAccounting"] = managerValue{Type: "b", Data: json.RawMessage("false")}
+	if err := verifyPlatform(unit, service, request, digest); err != nil {
+		t.Fatal("host accounting prevented admission of the same confined unit", err)
+	}
+	service["NoNewPrivileges"] = managerValue{Type: "b", Data: json.RawMessage("false")}
+	if err := verifyPlatform(unit, service, request, digest); !errors.Is(err, ErrBinding) {
+		t.Fatal("missing confinement accepted with host accounting disabled", err)
+	}
+}
+
 func TestPlatformConfigurationRefusesUnadmittedManagerOrGeneration(t *testing.T) {
-	for _, version := range []string{"259.5", "", "0", "248.9"} {
+	for _, version := range []string{"", "0", "248.9", "+249", "0249.11", "249.x"} {
 		t.Run("version/"+version, func(t *testing.T) {
 			unit, service, request, digest := platformEndpointFixture(t)
 			if err := VerifyPlatformConfiguration(version, unit, service, request, digest, platformTestCheckProgram, platformTestManifest, platformTestPin()); !errors.Is(err, ErrNativeUnavailable) {
@@ -426,5 +454,48 @@ func TestPlatformRunningAdmitsSolePrivilegedPreStartCheck(t *testing.T) {
 				t.Fatal("changed platform running invocation/configuration accepted", change, err)
 			}
 		})
+	}
+}
+
+func TestEndpointMainExitPropertyAvailability(t *testing.T) {
+	service := managerProperties{"RemainAfterExit": {Type: "b", Data: json.RawMessage("false")}}
+	if StopsWithMain(service, 248) || !StopsWithMain(service, 249) || StopsWithMain(service, 250) {
+		t.Fatal("ExitType availability differs")
+	}
+	service["ExitType"] = managerValue{Type: "s", Data: json.RawMessage(`"main"`)}
+	if !StopsWithMain(service, 253) || StopsWithMain(service, 254) {
+		t.Fatal("RestartMode availability differs")
+	}
+	service["RestartMode"] = managerValue{Type: "s", Data: json.RawMessage(`"direct"`)}
+	if StopsWithMain(service, 249) || StopsWithMain(service, 259) {
+		t.Fatal("unsafe reported restart mode accepted")
+	}
+}
+
+func TestEndpointMainExitCannotLeaveItsUnitLogicallyActive(t *testing.T) {
+	valid := managerProperties{
+		"RemainAfterExit": {Type: "b", Data: json.RawMessage("false")},
+		"ExitType":        {Type: "s", Data: json.RawMessage(`"main"`)},
+		"RestartMode":     {Type: "s", Data: json.RawMessage(`"normal"`)},
+	}
+	if !StopsWithMain(valid, 255) {
+		t.Fatal("selected Endpoint lifetime refused")
+	}
+	for _, test := range []struct {
+		name  string
+		value managerValue
+	}{
+		{"RemainAfterExit", managerValue{Type: "b", Data: json.RawMessage("true")}},
+		{"RemainAfterExit", managerValue{Type: "b", Data: json.RawMessage("null")}},
+		{"ExitType", managerValue{Type: "s", Data: json.RawMessage(`"cgroup"`)}},
+		{"RestartMode", managerValue{Type: "s", Data: json.RawMessage(`"direct"`)}},
+		{"RestartMode", managerValue{}},
+	} {
+		previous := valid[test.name]
+		valid[test.name] = test.value
+		if StopsWithMain(valid, 255) {
+			t.Errorf("accepted parent lifetime %s=%s", test.name, test.value.Data)
+		}
+		valid[test.name] = previous
 	}
 }

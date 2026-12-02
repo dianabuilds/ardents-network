@@ -114,6 +114,7 @@ func TestJoinedPhysicalCloseWaitsForInnerPeerBeforeLowerRetirement(t *testing.T)
 				defer inner.Close()
 				var returns atomic.Int32
 				joined := &Joined{session: inner, lane: child, parent: &joinedParentRetirement{lane: parent, returned: &returns}, acquisition: &Acquisition{ctx: context.Background()}, retiring: make(chan struct{}), watcherDone: make(chan struct{})}
+				joined.acquisition.stream = joined
 				go joined.watch(context.Background())
 				completed := make(chan error, 1)
 				go func() { completed <- joined.closePhysical() }()
@@ -142,10 +143,14 @@ func TestJoinedPhysicalCloseWaitsForInnerPeerBeforeLowerRetirement(t *testing.T)
 					}
 				}
 				result := <-completed
+				proof, witness := joined.DecodedPeerClose()
+				if (witness == nil) != (terminal == "accepted") {
+					t.Fatal("joined retirement produced the wrong peer CLOSE evidence", witness)
+				}
 				switch terminal {
 				case "accepted":
-					if result != nil {
-						t.Fatal("authentic inner terminal did not permit clean retirement", result)
+					if err := errors.Join(result, proof.CheckOriginal(joined)); err != nil {
+						t.Fatal("authentic inner terminal did not permit clean retirement", err)
 					}
 				case "raw-EOF":
 					if !errors.Is(result, io.ErrUnexpectedEOF) {

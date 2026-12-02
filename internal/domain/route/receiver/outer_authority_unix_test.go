@@ -119,7 +119,7 @@ func TestDescriptorOuterPeerUsesOneCoherentFreshViewPerFrame(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	fixture := newDescriptorOuterPeerFixture(t, now, "")
 	for frame := range 2 {
-		if err := fixture.receiver.checkOuterPeer(fixture.hello, fixture.local, fixture.peer, fixture.peer.PublicKey); err != nil || fixture.calls != frame+1 {
+		if err := fixture.receiver.checkOuterPeer(fixture.hello, fixture.peer, fixture.peer.PublicKey); err != nil || fixture.calls != frame+1 {
 			t.Fatal("one coherent observation required at each fresh frame boundary", fixture.calls, err)
 		}
 	}
@@ -134,7 +134,7 @@ func TestDescriptorOuterPeerUsesOneCoherentFreshViewPerFrame(t *testing.T) {
 			request.RecipientDutyGeneration++
 		}
 		before := fixture.calls
-		err := fixture.receiver.checkOuterPeer(request, fixture.local, fixture.peer, fixture.peer.PublicKey)
+		err := fixture.receiver.checkOuterPeer(request, fixture.peer, fixture.peer.PublicKey)
 		if err == nil || fixture.calls != before+1 || fixture.observationError != nil && !errors.Is(err, lost) {
 			t.Fatal("a preceding accepting frame must not authorize changed original facts", damage, fixture.calls-before, err)
 		}
@@ -150,9 +150,26 @@ func TestDescriptorOuterPeerObservesEachSelectedCarrier(t *testing.T) {
 			t.Fatal("fixture Carrier differs", variant, fixture.local.CarrierProfile, fixture.peer.CarrierProfile)
 		}
 		for frame := range 2 {
-			if err := fixture.receiver.checkOuterPeer(fixture.hello, fixture.local, fixture.peer, fixture.peer.PublicKey); err != nil || fixture.calls != frame+1 {
+			if err := fixture.receiver.checkOuterPeer(fixture.hello, fixture.peer, fixture.peer.PublicKey); err != nil || fixture.calls != frame+1 {
 				t.Fatal("one coherent observation required at each fresh frame boundary", carrier, fixture.calls, err)
 			}
+		}
+	}
+}
+
+func TestOutgoingCarrierChecksBothOriginalDutiesAtEachFrame(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	f := newDescriptorOuterPeerFixture(t, now, "")
+	peer, err := f.view.RetainDuty(f.peer.NodeID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := f.receiver.config.Authority
+	for i, condition := range []string{"", "peer-generation", "local-generation", "profile", ""} {
+		f.view = descriptorOuterView(t, now, condition)
+		err := a.CheckPeerDuty(peer, a.Profile)
+		if (err == nil) != (condition == "") || f.calls != i+1 {
+			t.Fatalf("%q: observation %d, err %v", condition, f.calls, err)
 		}
 	}
 }

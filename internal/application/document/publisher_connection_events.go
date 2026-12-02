@@ -25,8 +25,7 @@ func (owner *publisherConnections) fromService(event publisherEvent) error {
 		if !stream.writePending {
 			return errors.New("document Publisher write completion is unsolicited")
 		}
-		released := stream.writeSize
-		stream.writePending, stream.writeSize = false, 0
+		released := owner.finishWrite(stream)
 		if err := owner.releaseCredit(stream, released); err != nil {
 			return err
 		}
@@ -43,14 +42,25 @@ func (owner *publisherConnections) fromService(event publisherEvent) error {
 			return errors.New("document Publisher Service cleanup failed")
 		}
 		if stream.writePending {
-			released := stream.writeSize
-			stream.writePending, stream.writeSize = false, 0
-			return owner.releaseCredit(stream, released)
+			return owner.releaseCredit(stream, owner.finishWrite(stream))
 		}
 	default:
 		return errors.New("document Publisher Service event is invalid")
 	}
 	return nil
+}
+
+func (owner *publisherConnections) finishWrite(stream *publisherStream) uint32 {
+	released := stream.writeSize
+	if owner.source != nil && released != 0 {
+		// The writer has returned. Move verified bytes received during its
+		// borrow to the start of the queue before replenishing credit.
+		end := int(released) + stream.queued
+		copy(stream.queue, stream.queue[int(released):end])
+		clear(stream.queue[stream.queued:end])
+	}
+	stream.writePending, stream.writeSize = false, 0
+	return released
 }
 
 func (owner *publisherConnections) failStream(stream *publisherStream) error {
@@ -59,7 +69,13 @@ func (owner *publisherConnections) failStream(stream *publisherStream) error {
 	stream.io.close()
 	released := uint32(stream.queued)
 	stream.queued = 0
-	clear(stream.queue)
+	if owner.source != nil {
+		// Cancellation interrupts the asynchronous writer. Its prefix must
+		// remain untouched until its own completion or joined close.
+		clear(stream.queue[stream.writeSize:])
+	} else {
+		clear(stream.queue)
+	}
 	return owner.releaseCredit(stream, released)
 }
 
@@ -92,10 +108,14 @@ func (owner *publisherConnections) fromWorker(frame workerFrame) error {
 			// already-authorized bounded response to its worker terminal barrier.
 			return owner.releaseCredit(stream, size)
 		}
-		if len(frame.body) > len(stream.queue)-stream.queued {
+		held := stream.queued
+		if owner.source != nil {
+			held += int(stream.writeSize)
+		}
+		if len(frame.body) > len(stream.queue)-held {
 			return errors.New("document Publisher response queue exceeds its bound")
 		}
-		tail := (stream.head + stream.queued) % len(stream.queue)
+		tail := (stream.head + held) % len(stream.queue)
 		first := copy(stream.queue[tail:], frame.body)
 		copy(stream.queue, frame.body[first:])
 		stream.queued += len(frame.body)

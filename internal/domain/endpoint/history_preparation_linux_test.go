@@ -353,7 +353,7 @@ func TestParticipantFundingRefusesErasedEntryWithoutReinitializing(t *testing.T)
 		}
 	}
 	authority := funding.Observe(network.CurrentRuntime, network.CurrentRuntimeWitness, funding.PresentationGuard(network.CurrentRuntime))
-	parents, err := funding.OpenParents(funding.Plan{EntryRoot: entryRoot, HostingRoot: filepath.Join(plan.EntryStateRoot, "hosting")}, authority)
+	parents, err := funding.OpenParents(funding.Plan{EntryRoot: entryRoot}, authority)
 	if err == nil {
 		_ = parents.Close()
 		t.Fatal("lost Entry history accepted by participant funding")

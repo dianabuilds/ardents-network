@@ -7,28 +7,38 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"time"
 
 	endpointlaunch "github.com/dianabuilds/ardents-network/internal/domain/endpoint/launch"
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
 	infrastructurelaunch "github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure/launch"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
-func RunNative(ctx context.Context, args []string, out io.Writer) int {
-	if !systemd.PrivilegedCommandAvailable(ctx) || len(args) < 2 {
+func Run(ctx context.Context, args []string, out io.Writer) int {
+	if ctx == nil || ctx.Err() != nil || os.Geteuid() != 0 || len(args) < 2 {
 		return 2
 	}
-	if args[0] == "stage-endpoint" && len(args) == 2 {
+	if args[0] == "stage-endpoint" {
+		if len(args) != 2 && len(args) != 3 {
+			return 2
+		}
 		bounded, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		return runPlatformStageEndpoint(bounded, args[1], out)
-	}
-	if args[0] == "stage-endpoint" && len(args) == 3 {
-		bounded, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		defer cancel()
-		return runPlatformStageEndpointSuccessor(bounded, args[1], args[2], out)
+		var err error
+		if len(args) == 3 {
+			err = endpointlaunch.StagePlatformReplacement(bounded, args[1], args[2])
+		} else {
+			err = endpointlaunch.StagePlatformInitial(bounded, args[1])
+			if errors.Is(err, endpointlaunch.ErrPlatformIncompatible) {
+				return writeDeliveryReport(out, "installation-incompatible", 1)
+			}
+		}
+		if err != nil {
+			return reportSoftwareDeliveryFailure(bounded, out, err)
+		}
+		return writeDeliveryReport(out, "generation-staged", 0)
 	}
 	initial := args[0] == "initialize-trust"
 	if (args[0] != "unit" && args[0] != "check" && !initial) || (args[0] == "unit" && len(args) != 2) || (args[0] != "unit" && len(args) != 3) {
@@ -82,24 +92,6 @@ func executeEndpointPlatformCheck(ctx context.Context, args []string, out io.Wri
 	}
 	_, err = out.Write(unit)
 	return err
-}
-
-func runPlatformStageEndpoint(ctx context.Context, filename string, out io.Writer) int {
-	err := endpointlaunch.StagePlatformInitial(ctx, filename)
-	if errors.Is(err, endpointlaunch.ErrPlatformIncompatible) {
-		return writeDeliveryReport(out, "installation-incompatible", 1)
-	}
-	if err != nil {
-		return reportSoftwareDeliveryFailure(ctx, out, err)
-	}
-	return writeDeliveryReport(out, "generation-staged", 0)
-}
-
-func runPlatformStageEndpointSuccessor(ctx context.Context, filename, previousManifest string, out io.Writer) int {
-	if err := endpointlaunch.StagePlatformReplacement(ctx, filename, previousManifest); err != nil {
-		return reportSoftwareDeliveryFailure(ctx, out, err)
-	}
-	return writeDeliveryReport(out, "generation-staged", 0)
 }
 
 func reportSoftwareDeliveryFailure(ctx context.Context, out io.Writer, err error) int {

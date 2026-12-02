@@ -17,7 +17,7 @@ func TestJoinDescriptorIndependentBytesAndRoleSeparation(t *testing.T) {
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("independent JOIN bytes %q: %v", got, err)
 	}
-	if _, err := ValidateJoinResources(want, program, template); err != nil {
+	if _, err := ValidateRuntimeResources("join", want, program, template); err != nil {
 		t.Fatal(err)
 	}
 	for _, role := range []string{"source", "forwarding"} {
@@ -49,7 +49,7 @@ func TestJoinDescriptorIndependentBytesAndRoleSeparation(t *testing.T) {
 		}
 	}
 	for _, substituted := range []struct{ program, template []byte }{{[]byte("other"), template}, {program, []byte("other")}, {nil, template}, {program, nil}} {
-		if _, err := ValidateJoinResources(want, substituted.program, substituted.template); err == nil {
+		if _, err := ValidateRuntimeResources("join", want, substituted.program, substituted.template); err == nil {
 			t.Fatal("changed JOIN resource accepted")
 		}
 	}

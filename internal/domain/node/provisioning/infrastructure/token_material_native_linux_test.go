@@ -34,7 +34,7 @@ func TestRoleTokenMaterialNativeCanonicalInventoryAndRetainedRoot(t *testing.T) 
 
 func testRoleTokenMaterialNativeCanonicalInventoryAndRetainedRoot(t *testing.T, role nodeProvisioningRole) {
 	t.Helper()
-	parent := networkfixture.ProtectedExt4Parent(t)
+	parent := networkfixture.ProtectedParent(t)
 	command, _ := networkfixture.PinnedProvisionProgram(t, "ARDENTS_INFRASTRUCTURE_PROVISION_PROGRAM")
 	keyRoot := filepath.Join(parent, "node-key")
 	keyReceipt, err := networkfixture.ProvisionCommand(t, command, string(role), "prepare-node-key", keyRoot).CombinedOutput()
@@ -112,7 +112,7 @@ func testRoleTokenMaterialNativeCanonicalInventoryAndRetainedRoot(t *testing.T, 
 }
 
 func TestForwardingTokenMaterialNativeCancellationRetainsLeaseAndCloseFailure(t *testing.T) {
-	parent := networkfixture.ProtectedExt4Parent(t)
+	parent := networkfixture.ProtectedParent(t)
 	output := filepath.Join(parent, "held-material")
 	args := forwardingTokenNativeArgs(output, strings.Repeat("03", 32))
 	_, binding, _, err := nodeTokenMaterialArguments(forwardingProvisioningRole, args)

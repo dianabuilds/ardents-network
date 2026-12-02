@@ -259,19 +259,22 @@ func ownsPrivatePermissionPath(info os.FileInfo, directory bool) bool {
 }
 
 // awaitPermissionResponse reads the original response and asks Stock to admit it for
-// the exact request digest. The original Startup check brackets that handoff.
+// the exact request digest. The participant checks preparation and Network authority around that handoff.
 func awaitPermissionResponse(ctx context.Context, path string, digest [32]byte, deadline time.Time, holder *stock.Owner, check func() error) error {
 	bounded, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
+		if err := bounded.Err(); err != nil {
+			return err
+		}
 		if err := check(); err != nil {
 			return err
 		}
 		raw, err := readPermissionResponse(path)
 		if err == nil {
-			if err := check(); err != nil {
+			if err := errors.Join(bounded.Err(), check()); err != nil {
 				clear(raw)
 				return err
 			}

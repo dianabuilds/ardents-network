@@ -8,7 +8,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication/durable"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication/instance"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 func runPublication(ctx context.Context, args []string, out io.Writer) int {
@@ -26,11 +26,11 @@ func runPublication(ctx context.Context, args []string, out io.Writer) int {
 		if !ok {
 			return enrollmentReport(out, "instance-invalid", 2)
 		}
-		before, ok := artifacts.ParseUTCSecond(args[3])
+		before, ok := strictjson.ParseUTCSecond(args[3])
 		if !ok {
 			return enrollmentReport(out, "instance-invalid", 2)
 		}
-		after, ok := artifacts.ParseUTCSecond(args[4])
+		after, ok := strictjson.ParseUTCSecond(args[4])
 		if !ok {
 			return enrollmentReport(out, "instance-invalid", 2)
 		}

@@ -106,9 +106,6 @@ func (p *runtimePreparation) read(path string, maximum int64) ([]byte, error) {
 		return nil, err
 	}
 	p.files = append(p.files, input)
-	if err := artifacts.RequireExt4(input.Descriptor()); err != nil {
-		return nil, err
-	}
 	return input.Bytes(), nil
 }
 

@@ -59,19 +59,35 @@ func TestAttachmentRecordReaderRetainsSeparateRecordsAndPartialTail(t *testing.T
 			t.Fatal("buffered successor lost its own boundary", err, received, transport.reads)
 		}
 		input.Discard()
-		if input.buffer != [512]byte{} || input.reader != nil || input.start != 0 || input.end != 0 {
+		if !bytes.Equal(input.buffer[:], make([]byte, len(input.buffer))) || input.reader != nil || input.start != 0 || input.end != 0 {
 			t.Fatal("retired reader retained prefetched bytes or transport")
 		}
 	}
 }
 
+func TestAttachmentRecordReaderConsumesOneFullTLSRecordInOneRead(t *testing.T) {
+	const maxTLSPlaintext = 16 << 10
+	data, _ := recordInputFixture(t, maxTLSPlaintext-wire.DataEnvelopeOverhead)
+	if len(data) != maxTLSPlaintext {
+		t.Fatalf("fixture size = %d, want %d", len(data), maxTLSPlaintext)
+	}
+	transport := &recordInputTransport{Reader: bytes.NewReader(data)}
+	input := NewContinuousStreamReader(transport)
+	defer input.Discard()
+	got, received, err := input.ReadRecord()
+	if err != nil || got.Data == nil || received != len(data) ||
+		!bytes.Equal(got.Data.Payload, data[wire.DataEnvelopeOverhead:]) || transport.reads != 1 {
+		t.Fatalf("full record changed or required another verified read: %d bytes, %d reads, %v", received, transport.reads, err)
+	}
+}
+
 func TestAttachmentRecordReaderRejectsBytesAccompaniedByOriginalFailure(t *testing.T) {
-	for _, size := range []int{3, 2048} {
+	for _, size := range []int{3, wire.MaximumDataBytes} {
 		data, _ := recordInputFixture(t, size)
 		cause := errors.New("original transport refused while returning record bytes")
 		failAt := 1
-		if size > 512 {
-			failAt = 2 // Direct body read after the fixed framing scratch.
+		if size == wire.MaximumDataBytes {
+			failAt = 2 // The body continues beyond the fixed framing scratch.
 		}
 		transport := &recordInputTransport{Reader: bytes.NewReader(data), failAt: failAt, failure: cause}
 		input := NewStreamReader(transport)

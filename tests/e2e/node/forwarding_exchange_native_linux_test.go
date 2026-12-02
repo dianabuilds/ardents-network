@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,19 +27,18 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/duty"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
 )
 
 func TestNativeNodeForwardingBothCarriers(t *testing.T) {
-	for _, retirement := range []string{"cancel", "protection-loss", "clock-loss", "undercoverage"} {
-		t.Run(retirement, func(t *testing.T) { testNativeNodeForwarding(t, retirement) })
+	for _, retirement := range []string{"cancel", "clock-loss", "undercoverage"} {
+		t.Run(retirement, func(t *testing.T) { testNativeNodeForwarding(t, retirement, processfixture.StartFreshRole) })
 	}
 }
 
-func testNativeNodeForwarding(t *testing.T, retirement string) {
+func testNativeNodeForwarding(t *testing.T, retirement string, start func(testing.TB, string, string, string, byte) *processfixture.NativeProcess) {
 	binary := processfixture.PinnedCommand(t)
 	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
@@ -98,9 +98,9 @@ func testNativeNodeForwarding(t *testing.T, retirement string) {
 				if retirement == "undercoverage" {
 					work = hosting.Traffic{Tx: 1 << 20, Rx: 1 << 20}
 				}
-				plan := map[string]any{"network": seed(), "node_id": id, "process_profile": processguard.ForwardingProfile, "participation_root": root, "spend_root": spend, "hosting_root": budget, "certificate": certPath, "private_key": keyPath, "work": work, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
+				plan := map[string]any{"network": seed(), "node_id": id, "process_profile": nodeplanschema.ForwardingProfile, "participation_root": root, "spend_root": spend, "hosting_root": budget, "certificate": certPath, "private_key": keyPath, "work": work, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
 				listeners[id]()
-				processes = append(processes, processfixture.StartFreshRole(t, "forwarding", binary, writeNodePlan(t, plan), index))
+				processes = append(processes, start(t, "forwarding", binary, writeNodePlan(t, plan), index))
 				before, err := os.ReadFile(filepath.Join(spend, "closed-token-spends"))
 				if err != nil || len(before) != 8+32+32+32+8 {
 					t.Fatal("fresh real receiving ledger is not an empty canonical header", err)
@@ -130,11 +130,6 @@ func testNativeNodeForwarding(t *testing.T, retirement string) {
 			}
 			closeHolder()
 			switch retirement {
-			case "protection-loss":
-				if err := exec.Command("systemctl", "set-property", "--runtime", processes[0].Unit, "CPUQuota=50%").Run(); err != nil {
-					t.Fatal(err)
-				}
-				processes[0].FailedJoin(t, "process")
 			case "clock-loss":
 				stopClock()
 				if err := os.Remove(clock); err != nil {
@@ -149,9 +144,17 @@ func testNativeNodeForwarding(t *testing.T, retirement string) {
 			// invocations and mix that failure with the cancellation control.
 			signals := []string{"kill", "--kill-whom=main", "--signal=SIGINT"}
 			for _, process := range processes {
-				if !process.Joined {
-					signals = append(signals, process.Unit)
+				if process.Joined {
+					continue
 				}
+				if process.Unit == "" {
+					if err := process.Command.Process.Signal(os.Interrupt); err != nil {
+						t.Fatal("interrupt direct Forwarding process", err)
+					}
+					process.Signaled = true
+					continue
+				}
+				signals = append(signals, process.Unit)
 			}
 			if len(signals) > 3 {
 				if raw, err := exec.Command("systemctl", signals...).CombinedOutput(); err != nil {
@@ -167,7 +170,7 @@ func testNativeNodeForwarding(t *testing.T, retirement string) {
 			for index, process := range processes {
 				// A forced protection loss also closes its real peer channels;
 				// adjacent invocations retain any resulting Route cleanup failure.
-				process.Stop(t, retirement == "undercoverage" || retirement == "protection-loss")
+				process.Stop(t, retirement == "undercoverage")
 				if retirement == "undercoverage" {
 					after, err := os.ReadFile(filepath.Join(spendRoots[index], "closed-token-spends"))
 					if err != nil || !bytes.Equal(initialSpends[index], after) {
@@ -200,7 +203,7 @@ func testNativeNodeForwarding(t *testing.T, retirement string) {
 }
 
 func TestNativeNodeProvisionedCertificateBothCarriers(t *testing.T) {
-	testNativeNodeForwarding(t, "certificate")
+	testNativeNodeForwarding(t, "certificate", processfixture.StartFreshRole)
 }
 
 func fundForwardingConsole(t *testing.T, send func(any) processfixture.AdmissionReply, spec networkfixture.ClosedSpec, bundle networkfixture.Closed, plan issuer.Plan, read func() (network.RuntimeView, error)) {

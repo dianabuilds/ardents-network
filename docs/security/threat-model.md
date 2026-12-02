@@ -28,24 +28,31 @@ The protected installation contract in
 addresses downloaded artifact/resource substitution and local service-account
 configuration edits: under independent first-artifact verification and intact
 Release/root filesystem trust, the installation owner must bind all program,
-worker, unit and plan bytes before effects and recheck actual manager identity.
+worker, unit and plan bytes and verify the actual manager at startup.
 Required measurements include causal pre-effect refusals and actual installed
 containment/cleanup; these are not yet qualification claims. A compromised root
 or trust-delivery channel is outside that local integrity guarantee. The initial
 pin grants no successor authority; retaining predecessor bytes never lowers
 Release floors or creates rollback authority.
 
-The endpoint installed-startup observation uses two granularities (S8 D1c option
-b): inner effect brackets re-verify file IDENTITY
-(dev/ino/mode/size/ModTime/uid/gid/nlink/Ctim) without re-reading content, while
-operation/admission boundaries re-read FULL content. Substitution and metadata
-tamper by a non-root writer are refused at every bracket; an in-place content
-rewrite by a root writer who forges Ctim/Mtim back to the retained values is
-detected at the next full-content operation boundary, so the root-tamper detection
-latency is bounded by the operation cadence rather than every inner bracket. This
-is consistent with the preceding limitation: a compromised root is already outside
-the local integrity guarantee, and the full-content boundary re-read still binds
-the accepted program bytes before each operation's effects.
+Direct-Origin Source loads its plan, TLS certificate, private key and client CA
+at startup. New connections to that process use the loaded credentials. To
+withdraw a credential locally, stop the process. A new start verifies the files.
+
+On each installed Endpoint start, checks cover the selected files and their
+contents, service account, process, manager and activation sockets. After
+startup, network and execution protection assume that the OS and local
+installation remain trustworthy. Detecting installation or manager changes
+during an existing transfer is outside this guarantee. Restart verifies the
+installation again. A compromised Endpoint can disclose its keys and plaintext.
+
+Worker confinement protects host access, application principals and local
+IPC against a malicious worker under the selected Ubuntu profile. The
+installed checks verify the process, session and isolation mechanisms.
+Operators manage CPU, memory and task accounting on the host. Network protection
+continues to depend on authenticated State, the selected Route, cryptographic
+peer and Service bindings, and admission limits. An enabled host accounting
+flag supplies no evidence for those claims.
 
 This threat model covers the current [C0 product scope](../product/scope.md) and
 the stronger public-product claims retained for later decisions. It is not a

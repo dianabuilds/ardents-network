@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -101,6 +102,56 @@ func TestByteStreamWorkerBridgesIndependentPorts(t *testing.T) {
 	}
 }
 
+func TestByteStreamWorkerPipelinesOneCreditWindowBeforeDestinationWrites(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		host, isolated := net.Pipe()
+		defer host.Close()
+		worker, bridge := make(chan error, 1), make(chan error, 1)
+		go func() { worker <- RunWorker(ctx, isolated, PublisherWorker) }()
+		if err := InitializeWorker(ctx, host, ByteStreamWorker, [32]byte{1}, nil); err != nil {
+			t.Fatal(err)
+		}
+		payload := bytes.Repeat([]byte{255, 0, 1, 7}, (workerCredit+workerFrameLimit+8)/4)
+		first := &observedRelaySource{relayPort: &relayPort{Reader: bytes.NewReader(payload)}, reads: make(chan int, len(payload)/workerFrameLimit+1)}
+		second := &heldRelayDestination{relayPort: &relayPort{Reader: bytes.NewReader(nil)}, ctx: ctx, gate: make(chan struct{})}
+		go func() { bridge <- BridgeByteStreamWorker(ctx, host, first, second) }()
+		synctest.Wait()
+		select {
+		case bytesRead := <-first.reads:
+			if bytesRead != workerCredit || len(first.reads) != 0 {
+				t.Fatal("source did not use exactly one credit window in one read", bytesRead)
+			}
+		default:
+			t.Fatal("source did not read the available credit")
+		}
+		close(second.gate)
+		if err := errors.Join(<-bridge, <-worker); err != nil {
+			t.Fatal(err)
+		}
+		if !second.eof || !bytes.Equal(second.received.Bytes(), payload) {
+			t.Fatal("only the exact payload may precede directional EOF")
+		}
+	})
+}
+
+func TestByteStreamCreditRequiresOriginalOrderedDestinationConsumption(t *testing.T) {
+	credit := workerRelayCredit{changed: make(chan struct{}, 1)}
+	if credit.observeForwarded(9) || credit.acknowledge(9) || !credit.expose(9) || !credit.expose(17) {
+		t.Fatal("relay accepted unsolicited output or refused original input")
+	}
+	if credit.observeForwarded(17) || !credit.observeForwarded(9) || !credit.observeForwarded(17) || credit.acknowledge(9) {
+		t.Fatal("relay accepted out-of-order output or returned unconsumed credit")
+	}
+	if credit.consume(17) || !credit.consume(9) || credit.acknowledge(17) || !credit.acknowledge(9) || credit.acknowledge(17) {
+		t.Fatal("relay credit was not bound to the consumed original block")
+	}
+	if !credit.consume(17) || !credit.acknowledge(17) || credit.acknowledge(17) || credit.count != 0 {
+		t.Fatal("relay did not return the exact credit once")
+	}
+}
+
 type relayPort struct {
 	*bytes.Reader
 	received bytes.Buffer
@@ -113,6 +164,34 @@ func (port *relayPort) CloseInput() error {
 	return nil
 }
 func (*relayPort) Close() error { return nil }
+
+type observedRelaySource struct {
+	*relayPort
+	reads chan int
+}
+
+func (port *observedRelaySource) Read(body []byte) (int, error) {
+	n, err := port.relayPort.Read(body)
+	if n > 0 {
+		port.reads <- n
+	}
+	return n, err
+}
+
+type heldRelayDestination struct {
+	*relayPort
+	ctx  context.Context
+	gate chan struct{}
+}
+
+func (port *heldRelayDestination) Write(body []byte) (int, error) {
+	select {
+	case <-port.gate:
+		return port.relayPort.Write(body)
+	case <-port.ctx.Done():
+		return 0, port.ctx.Err()
+	}
+}
 
 func TestByteStreamFailureDoesNotExposeUnderlyingDiagnostic(t *testing.T) {
 	for _, category := range []error{errWorkerRelayProtocol, errWorkerRelayRead, errWorkerRelayWrite} {

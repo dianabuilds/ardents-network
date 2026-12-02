@@ -170,8 +170,6 @@ def prepare_root():
         raise RuntimeError('unowned native development work root')
     if not {p.name for p in WORK_ROOT.iterdir()} <= {'owner', 'active', 'cases', 'case-history', 'case-active.json', 'history-observations', 'history-dispositions'}:
         raise RuntimeError('unknown native development work entry')
-    if subprocess.check_output(['findmnt', '-T', str(WORK_ROOT), '-n', '-o', 'FSTYPE'], text=True).strip() != 'ext4':
-        raise RuntimeError('native ext4 native development work root required')
     return created
 
 

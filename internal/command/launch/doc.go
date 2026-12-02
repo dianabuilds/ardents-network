@@ -1,4 +1,3 @@
-// Package launch owns native platform delivery and pre-start composition for
-// infrastructure and Endpoint releases. Its caller supplies CLI arguments and
-// receives only the bounded command outcome or rendered unit.
+// Package launch adapts installed-service staging, preflight and unit
+// rendering to the command. Endpoint and Release own the acceptance rules.
 package launch

@@ -7,7 +7,36 @@ import (
 	"testing/synctest"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/transfer"
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 )
+
+func TestIdleWriterDistinguishesReadinessFromRetirement(t *testing.T) {
+	state, err := transfer.NewContinuous(1, 1<<20, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := &attachmentRecords{generation: 1}
+	stream := &Stream{ctx: t.Context(), transfer: state, records: original}
+	waiting := stream.idleWriterChange(original)
+	if waiting == nil {
+		t.Fatal("idle writer requested a full observation")
+	}
+	if err := state.Write([]byte("output")); err != nil {
+		t.Fatal(err)
+	}
+	stream.notifyLocked(recordWriteReady)
+	select {
+	case <-waiting:
+	default:
+		t.Fatal("new output did not notify the idle writer")
+	}
+	if stream.idleWriterChange(original) != nil {
+		t.Fatal("eligible output waited instead of reaching the original fence")
+	}
+	if stream.idleWriterChange(&attachmentRecords{generation: 1}) != nil {
+		t.Fatal("a foreign actor waited instead of reaching stale-owner refusal")
+	}
+}
 
 // Local cancellation precedes the interrupted actor's return, even if the
 // lifetime watcher has not yet acquired Stream state. Raw actor results and
@@ -159,9 +188,9 @@ func TestStreamChangeWaitRetainsWakeupAndCancellation(t *testing.T) {
 		defer cancel()
 		stream := &Stream{ctx: ctx, cancel: cancel}
 		stream.mu.Lock()
-		before := stream.changeLocked()
+		before := stream.changeLocked(applicationReadReady)
 		stream.signalLocked()
-		after := stream.changeLocked()
+		after := stream.changeLocked(applicationReadReady)
 		stream.mu.Unlock()
 		stream.waitChange(before)
 		returned := make(chan struct{})
@@ -180,4 +209,59 @@ func TestStreamChangeWaitRetainsWakeupAndCancellation(t *testing.T) {
 			t.Fatal("cancellation left the original change waiter blocked")
 		}
 	})
+}
+
+func TestAcceptedRecordsWakeOnlyRelevantWaiters(t *testing.T) {
+	flow, err := transfer.New(1, 64, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := flow.Write([]byte("send")); err != nil {
+		t.Fatal(err)
+	}
+	_, written, err := flow.BeginRecordWrite(wire.MaximumDataBytes)
+	if err != nil || written == nil {
+		t.Fatal("original writer did not select its data", err)
+	}
+	if err := flow.FinishRecordWrite(written, nil); err != nil {
+		t.Fatal(err)
+	}
+	stream := &Stream{transfer: flow}
+	read := stream.changeLocked(applicationReadReady)
+	write := stream.changeLocked(applicationWriteReady)
+	recordRead := stream.changeLocked(recordReadReady)
+	recordWrite := stream.changeLocked(recordWriteReady)
+	woke := func(event <-chan struct{}) bool {
+		select {
+		case <-event:
+			return true
+		default:
+			return false
+		}
+	}
+	if err := stream.acceptRecordLocked(wire.Record{Data: &wire.Data{AttachmentGeneration: 1, Payload: []byte("received")}}); err != nil {
+		t.Fatal(err)
+	}
+	if !woke(read) || !woke(recordWrite) || woke(write) || woke(recordRead) {
+		t.Fatal("inbound Data woke a waiter unrelated to delivery or acknowledgement")
+	}
+	read = stream.changeLocked(applicationReadReady)
+	ack := wire.Record{Acknowledgement: &wire.Acknowledgement{AttachmentGeneration: 1, Offset: 4}}
+	if err := stream.acceptRecordLocked(ack); err != nil {
+		t.Fatal(err)
+	}
+	if !woke(write) || woke(read) || woke(recordRead) {
+		t.Fatal("an acknowledgement woke a waiter unrelated to replay capacity")
+	}
+	write = stream.changeLocked(applicationWriteReady)
+	if err := stream.acceptRecordLocked(ack); err != nil {
+		t.Fatal(err)
+	}
+	if woke(write) {
+		t.Fatal("a repeated acknowledgement invented replay capacity")
+	}
+	stream.signalLocked()
+	if !woke(read) || !woke(write) || !woke(recordRead) {
+		t.Fatal("retirement failed to wake an original waiter")
+	}
 }

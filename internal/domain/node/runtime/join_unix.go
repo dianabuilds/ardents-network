@@ -16,8 +16,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 // JoinConfig declares one original authenticated Join duty. State
@@ -94,7 +92,7 @@ func ListenJoinRetained(ctx context.Context, config JoinConfig) (*Join, error) {
 }
 
 func listenJoin(ctx context.Context, config JoinConfig, retained bool) (_ *Join, result error) {
-	if ctx == nil || config.Authority.Current == nil || !pathcheck.DisjointRoots(config.ParticipationRoot, config.SpendRoot, config.HostingRoot) {
+	if ctx == nil || config.Authority.Current == nil || !relayRootsValid(config.ParticipationRoot, config.SpendRoot, config.HostingRoot, config.Work, config.Termination) {
 		return nil, errors.New("original Join configuration invalid")
 	}
 	if err := ctx.Err(); err != nil {
@@ -108,11 +106,6 @@ func listenJoin(ctx context.Context, config JoinConfig, retained bool) (_ *Join,
 			result = f.joinedStartupFailure(result)
 		}
 	}()
-	var err error
-	f.process, err = processguard.Open(f.ctx, processguard.JoinProfile)
-	if err != nil {
-		return nil, err
-	}
 	if err := f.admission(); err != nil {
 		return nil, err
 	}
@@ -159,41 +152,21 @@ func listenJoin(ctx context.Context, config JoinConfig, retained bool) (_ *Join,
 	return &Join{original: f}, nil
 }
 
-// Each original process/producer/State observation is made outside the local
-// lifetime lock and followed by direct original-caller and admission checks.
+// Observe signed State, then check the original credential and producer before
+// returning authority to the Receiver. Neither check is reused across effects.
 func (f *joinInvocation) current() (network.RuntimeView, error) {
 	if err := f.admission(); err != nil {
 		return network.RuntimeView{}, err
 	}
-	measurement, err := f.process.Check()
-	if err != nil {
-		return network.RuntimeView{}, f.failedObservation(err, "process")
-	}
-	if err := f.credential.Check(); err != nil {
-		return network.RuntimeView{}, f.failedObservation(err, "credential")
-	}
-	if err := f.producer.Check(); err != nil {
-		return network.RuntimeView{}, f.failedObservation(err, "participation")
-	}
-	view, err := f.config.Authority.Current()
-	owner := "network"
+	view, err := observeState(f.config.Authority)
 	if err == nil && view.ProfileBinding() != f.config.Authority.Profile {
 		err = errors.New("original Join profile changed")
 	}
 	if err == nil {
 		err = view.MatchDuty(f.config.Authority.Duty, time.Now())
 	}
-	if err == nil && time.Since(measurement.Completed) > time.Second {
-		err = expiredMeasurement(measurement)
-		owner = "process"
-	}
 	if err != nil {
-		return network.RuntimeView{}, f.failedObservation(err, owner)
-	}
-	// Fence the foreign State I/O with genuine original custody and native
-	// checks. A live result cannot cover a process/producer/key lost in flight.
-	if _, err := f.process.Check(); err != nil {
-		return network.RuntimeView{}, f.failedObservation(err, "process")
+		return network.RuntimeView{}, f.failedObservation(err, "network")
 	}
 	if err := f.credential.Check(); err != nil {
 		return network.RuntimeView{}, f.failedObservation(err, "credential")
@@ -221,7 +194,7 @@ func (f *joinInvocation) cleanupRole(roleResult error) (func(func(string, error)
 func (f *joinInvocation) credentialClose() error       { return f.credential.Close() }
 func (f *joinInvocation) certificate() tls.Certificate { return f.credential.TLSCertificate() }
 func (f *joinInvocation) listenerConfig() receiver.ReceiverConfig {
-	return receiver.ReceiverConfig{}
+	return receiver.ReceiverConfig{Refill: f.refill}
 }
 
 func (f *joinInvocation) admit(ctx context.Context, c receiver.Channel, raw []byte) (receiving.Grant, error) {

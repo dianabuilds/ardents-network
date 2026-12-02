@@ -6,6 +6,7 @@ import (
 	"path"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
@@ -15,69 +16,83 @@ import (
 type managerValue = observation.Value
 type managerProperties = observation.Properties
 
+// ManagerMajor returns zero when the manager cannot select a supported property grammar.
+func ManagerMajor(version string) uint16 {
+	major, patch, dotted := strings.Cut(version, ".")
+	n, err := strconv.ParseUint(major, 10, 16)
+	if err != nil || n < 249 || strconv.FormatUint(n, 10) != major || (dotted && (patch == "" || patch[0] < '0' || patch[0] > '9')) {
+		return 0
+	}
+	return uint16(n)
+}
+
+// StopsWithMain checks the parent service lifetime required by the Endpoint and its workers.
+func StopsWithMain(service managerProperties, major uint16) bool {
+	if major < 249 || !observation.Matches(service, "RemainAfterExit", "b", false) {
+		return false
+	}
+	_, exitType := service["ExitType"]
+	_, restartMode := service["RestartMode"]
+	return ((!exitType && major < 250) || observation.Matches(service, "ExitType", "s", "main")) &&
+		((!restartMode && major < 254) || observation.Matches(service, "RestartMode", "s", "normal"))
+}
+
 // VerifyPlatformConfiguration admits the platform-managed Endpoint unit whose sole
 // ExecStartPre is the original privileged platform check (F-25 pre-start trust
 // transfer). It grants no installation, start, replacement or recovery authority;
 // the runtime remains the sole domain admission owner.
 func VerifyPlatformConfiguration(version string, unit, service managerProperties, request Configuration, generationDigest, checkProgram, manifest, pin string) error {
-	return verifyEndpointConfiguration(version, unit, service, request, generationDigest, platformCheckArgs(checkProgram, manifest, pin))
+	_, err := verifyEndpointConfiguration(version, unit, service, request, generationDigest, checkProgram, manifest, pin)
+	return err
 }
 
-func verifyEndpointConfiguration(version string, unit, service managerProperties, request Configuration, generationDigest string, preExec []string) error {
-	major, _, _ := strings.Cut(version, ".")
-	if major != "249" && major != "255" || !canonicaldigest.Valid(generationDigest) {
-		return ErrNativeUnavailable
+func verifyEndpointConfiguration(version string, unit, service managerProperties, request Configuration, generationDigest, checkProgram, manifest, pin string) ([]json.RawMessage, error) {
+	major := ManagerMajor(version)
+	if major == 0 || !canonicaldigest.Valid(generationDigest) {
+		return nil, ErrNativeUnavailable
 	}
 	for name, wanted := range map[string]string{"Id": "ardents-endpoint.service", "LoadState": "loaded", "FragmentPath": "/etc/systemd/system/ardents-endpoint.service"} {
 		if !observation.Matches(unit, name, "s", wanted) {
-			return ErrBinding
+			return nil, ErrBinding
 		}
 	}
 	if !observation.Matches(unit, "DropInPaths", "as", []string{}) ||
 		!observation.Contains(unit, "Requires", []string{"ardents-text-reader.socket", "ardents-text-publisher.socket"}) {
-		return ErrBinding
+		return nil, ErrBinding
 	}
 	for name, wanted := range map[string]string{"User": "ardents-endpoint", "Group": "ardents-endpoint", "Type": "exec", "WorkingDirectory": "/", "ProtectHome": "yes", "ProtectSystem": "strict", "KillMode": "control-group", "Restart": "no", "RootDirectory": "", "RootImage": ""} {
 		if !observation.Matches(service, name, "s", wanted) {
-			return ErrBinding
-		}
-	}
-	for name, wanted := range map[string]string{"ExitType": "main", "RestartMode": "normal"} {
-		if _, present := service[name]; !present && major == "249" {
-			continue
-		}
-		if !observation.Matches(service, name, "s", wanted) {
-			return ErrBinding
+			return nil, ErrBinding
 		}
 	}
 	paths := request.WritePaths
 	if !observation.Matches(service, "UMask", "u", uint32(0077)) ||
 		!observation.Matches(service, "SupplementaryGroups", "as", []string{}) || !observation.Matches(service, "ReadWritePaths", "as", paths) {
-		return ErrBinding
+		return nil, ErrBinding
 	}
 	for _, name := range []string{"CapabilityBoundingSet", "AmbientCapabilities", "LimitCORE"} {
 		if !observation.Matches(service, name, "t", uint64(0)) {
-			return ErrBinding
+			return nil, ErrBinding
 		}
 	}
 	if !observation.Matches(service, "TimeoutStopUSec", "t", uint64(30_000_000)) {
-		return ErrBinding
+		return nil, ErrBinding
 	}
-	for _, name := range []string{"NoNewPrivileges", "PrivateTmp", "ProtectControlGroups", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs", "RestrictSUIDSGID", "LockPersonality", "MemoryAccounting", "CPUAccounting", "TasksAccounting"} {
+	for _, name := range []string{"NoNewPrivileges", "PrivateTmp", "ProtectControlGroups", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs", "RestrictSUIDSGID", "LockPersonality"} {
 		if !observation.Matches(service, name, "b", true) {
-			return ErrBinding
+			return nil, ErrBinding
 		}
 	}
-	if !observation.Matches(service, "RemainAfterExit", "b", false) {
-		return ErrBinding
+	if !StopsWithMain(service, major) {
+		return nil, ErrBinding
 	}
 	for _, name := range []string{"ExecCondition", "ExecStartPost", "ExecReload", "ExecStop", "ExecStopPost"} {
 		if !observation.Matches(service, name, "a(sasbttttuii)", []any{}) {
-			return ErrBinding
+			return nil, ErrBinding
 		}
 	}
-	if !platformPreExecMatches(service, preExec) {
-		return ErrBinding
+	if !platformPreExecMatches(service, platformCheckArgs(checkProgram, manifest, pin)) {
+		return nil, ErrBinding
 	}
 	families, found := service["RestrictAddressFamilies"]
 	var parts []json.RawMessage
@@ -85,14 +100,13 @@ func verifyEndpointConfiguration(version string, unit, service managerProperties
 	var names []string
 	if !found || families.Type != "(bas)" || observation.Decode(families.Data, &parts) != nil || len(parts) != 2 ||
 		observation.Decode(parts[0], &allow) != nil || !allow || observation.Decode(parts[1], &names) != nil {
-		return ErrBinding
+		return nil, ErrBinding
 	}
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"AF_INET", "AF_INET6", "AF_UNIX"}) {
-		return ErrBinding
+		return nil, ErrBinding
 	}
-	_, err := endpointExecObservation(service, request.InstallationRoot, generationDigest)
-	return err
+	return endpointExecObservation(service, request.InstallationRoot, generationDigest)
 }
 
 // platformPreExecMatches requires exactly one privileged ExecStartPre whose argv is
@@ -139,16 +153,17 @@ func endpointExecObservation(properties managerProperties, root, generationDiges
 // verifies the complete confinement and exact running process. It grants no
 // installation, start, replacement or recovery authority.
 func VerifyPlatformRunning(version string, unit, service managerProperties, request Configuration, generationDigest string, pid uint32, invocation [16]byte, checkProgram, manifest, pin string) error {
-	if err := VerifyPlatformConfiguration(version, unit, service, request, generationDigest, checkProgram, manifest, pin); err != nil {
+	parts, err := verifyEndpointConfiguration(version, unit, service, request, generationDigest, checkProgram, manifest, pin)
+	if err != nil {
 		return err
 	}
-	return verifyRunningInvocation(unit, service, request, generationDigest, pid, invocation)
+	return verifyRunningInvocation(unit, service, parts, pid, invocation)
 }
 
 // verifyRunningInvocation binds the exact started execution: active/running
 // state, this InvocationID/MainPID/control group, and nonzero start clocks with
 // zero stop clocks, exit result and status for this running invocation.
-func verifyRunningInvocation(unit, service managerProperties, request Configuration, generationDigest string, pid uint32, invocation [16]byte) error {
+func verifyRunningInvocation(unit, service managerProperties, parts []json.RawMessage, pid uint32, invocation [16]byte) error {
 	if pid == 0 || invocation == [16]byte{} {
 		return ErrBinding
 	}
@@ -156,10 +171,6 @@ func verifyRunningInvocation(unit, service managerProperties, request Configurat
 		!observation.Matches(unit, "InvocationID", "ay", invocation) || !observation.Matches(service, "MainPID", "u", pid) ||
 		!observation.Matches(service, "ControlGroup", "s", "/system.slice/ardents-endpoint.service") {
 		return ErrBinding
-	}
-	parts, err := endpointExecObservation(service, request.InstallationRoot, generationDigest)
-	if err != nil {
-		return err
 	}
 	// Both start clocks identify an actually started execution. Stop clocks,
 	// exit result and status remain zero for this exact running invocation.

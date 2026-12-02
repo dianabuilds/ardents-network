@@ -27,14 +27,14 @@ func TestDualInstallationRequestBindsBothRoles(t *testing.T) {
 	}
 	for _, profile := range []struct {
 		name              string
-		segmented         bool
+		largeTransfer     bool
 		reader, publisher [3]int
 	}{
 		{"ordinary", false, [3]int{32, 32, 0}, [3]int{32, 32, 8}},
-		{"segmented", true, [3]int{128, 96, 0}, [3]int{96, 96, 8}},
+		{"large transfer", true, [3]int{128, 96, 0}, [3]int{96, 96, 8}},
 	} {
 		t.Run(profile.name, func(t *testing.T) {
-			if err := json.Unmarshal([]byte(DualInstallationRequest(t, string(input), base, profile.segmented)), &report); err != nil {
+			if err := json.Unmarshal([]byte(DualInstallationRequest(t, string(input), base, profile.largeTransfer)), &report); err != nil {
 				t.Fatal(err)
 			}
 			got := report.Headless

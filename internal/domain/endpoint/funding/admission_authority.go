@@ -12,6 +12,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // AdmissionAuthority retains one authority source and its joined cleanup.
@@ -52,7 +53,7 @@ func OpenAdmissionAuthority(profile string, plan *state.AuthorityDeclaration) (A
 			var facts admission.AuthorityFacts
 			raw, err := artifacts.ReadBoundedFile(profile, 64<<10)
 			if err == nil {
-				err = artifacts.DecodeObject(raw, &facts)
+				err = strictjson.DecodeObject(raw, &facts)
 			}
 			now := time.Now().UTC()
 			if err == nil {

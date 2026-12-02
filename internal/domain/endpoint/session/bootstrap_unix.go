@@ -10,25 +10,23 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
-	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/bootstrap"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
 // This composition retains actual selection and Hosting roots until the finite
 // bootstrap transport joins. The subsequent admitted Prefix reopens those same
 // retained roots; issuance cannot relabel the bootstrap generation.
 func OpenBootstrap(ctx context.Context, plan funding.Plan, authority funding.Authority, holder *stock.Owner) (_ Prefix, result error) {
-	if ctx == nil || !authority.Available() || holder == nil || plan.Domain != 1 || !pathcheck.DisjointRoots(plan.EntryRoot, plan.InteriorRoot, plan.HostingRoot) {
+	if ctx == nil || !authority.Available() || holder == nil || plan.Domain != 1 || !plan.DisjointRoots(plan.EntryRoot, plan.InteriorRoot) {
 		return Prefix{}, errors.New("route bootstrap composition invalid")
 	}
 	selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: authority.Current, Exclusions: plan.Exclusions})
 	if err != nil {
 		return Prefix{}, err
 	}
-	budget, err := hosting.Open(plan.HostingRoot)
+	budget, err := plan.OpenBudget()
 	if err != nil {
 		return Prefix{}, errors.Join(err, selected.Close())
 	}
@@ -45,7 +43,7 @@ func OpenBootstrap(ctx context.Context, plan funding.Plan, authority funding.Aut
 	if bound, ok := ctx.Deadline(); ok {
 		end = minRouteDeadline(end, bound.UTC().Truncate(time.Second))
 	}
-	reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: end, HoldUntil: end.Add(5 * time.Second)})
+	reservation, err := plan.ReserveTraffic(ctx, budget, end)
 	if err != nil {
 		return Prefix{}, err
 	}

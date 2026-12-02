@@ -27,7 +27,7 @@
 //     forwarding_release_native_linux_test.go,
 //     forwarding_forward_release_native_linux_test.go,
 //     join_release_native_linux_test.go,
-//     join_forward_release_native_linux_test.go; native, shared root/ext4
+//     join_forward_release_native_linux_test.go; native, shared root-controlled
 //     parent fixture native_fixture_linux_test.go)
 //   - Source Release signing, timestamp refresh and cross-generation
 //     coherence: source_release_linux.go, source_release_predecessor_linux.go

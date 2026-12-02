@@ -6,9 +6,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"hash"
 	"io"
 	"math/rand/v2"
+	"net"
 	"time"
 )
 
@@ -81,4 +83,104 @@ func (output *JourneyStreamOutput) Proof() JourneyStreamProof {
 	proof := JourneyStreamProof{Bytes: output.bytes}
 	_ = output.digest.Sum(proof.SHA256[:0])
 	return proof
+}
+
+// JourneyTiming measures delivered payload between the first and last nonempty
+// write. The slowest window includes pauses between consecutive writes.
+type JourneyTiming struct {
+	FirstByte, Elapsed, LongestGap, AfterLast time.Duration
+	BytesAfterFirst, LongestGapOffset         int64
+	Windows                                   int
+	SlowestMiBPerSecond                       float64
+}
+
+func (m JourneyTiming) MiBPerSecond() float64 {
+	if m.Elapsed <= 0 {
+		return 0
+	}
+	return float64(m.BytesAfterFirst) / (1 << 20) / m.Elapsed.Seconds()
+}
+
+type MeasuredJourneyOutput struct {
+	*JourneyStreamOutput
+	started, first, last, windowStart time.Time
+	windowBytes                       int64
+	Timing                            JourneyTiming
+}
+
+func NewMeasuredJourneyOutput() *MeasuredJourneyOutput {
+	return &MeasuredJourneyOutput{JourneyStreamOutput: NewJourneyStreamOutput(), started: time.Now()}
+}
+
+func (output *MeasuredJourneyOutput) Write(data []byte) (int, error) {
+	n, err := output.JourneyStreamOutput.Write(data)
+	if n == 0 {
+		return n, err
+	}
+	now := time.Now()
+	if output.first.IsZero() {
+		output.Timing.FirstByte = now.Sub(output.started)
+		output.first, output.last, output.windowStart = now, now, now
+		return n, err
+	}
+	output.Timing.Elapsed = now.Sub(output.first)
+	gap := now.Sub(output.last)
+	priorBytes := output.bytes - int64(n)
+	if gap > output.Timing.LongestGap {
+		output.Timing.LongestGap, output.Timing.LongestGapOffset = gap, priorBytes
+	}
+	output.last = now
+	output.Timing.BytesAfterFirst += int64(n)
+	output.windowBytes += int64(n)
+	if output.windowBytes >= 1<<20 {
+		d := now.Sub(output.windowStart)
+		if d > 0 {
+			rate := float64(output.windowBytes) / (1 << 20) / d.Seconds()
+			if output.Timing.Windows == 0 || rate < output.Timing.SlowestMiBPerSecond {
+				output.Timing.SlowestMiBPerSecond = rate
+			}
+			output.Timing.Windows++
+			output.windowBytes, output.windowStart = 0, now
+		}
+	}
+	return n, err
+}
+
+// Finish records when the actual CLI exits, after stdout has been joined.
+func (output *MeasuredJourneyOutput) Finish() {
+	if !output.last.IsZero() {
+		output.Timing.AfterLast = time.Since(output.last)
+	}
+}
+
+// ExchangeJourneyBaseline measures both directions of the same established
+// direct socket concurrently. The sender reproduces the Application offer.
+func ExchangeJourneyBaseline(ctx context.Context, conn net.Conn, send, receive JourneyStream) (*MeasuredJourneyOutput, error) {
+	interrupted := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(interrupted)
+		_ = conn.Close()
+	})
+	defer func() {
+		if !stop() {
+			<-interrupted
+		}
+	}()
+	sent := make(chan error, 1)
+	go func() {
+		n, err := io.Copy(conn, send.PacedReader(ctx))
+		if err == nil && n != send.Bytes {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			_ = conn.Close()
+		}
+		sent <- err
+	}()
+	output := NewMeasuredJourneyOutput()
+	_, err := io.CopyN(output, conn, receive.Bytes)
+	if err != nil {
+		_ = conn.Close()
+	}
+	return output, errors.Join(err, <-sent, ctx.Err())
 }

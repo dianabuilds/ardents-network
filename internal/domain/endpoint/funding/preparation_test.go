@@ -7,6 +7,9 @@ import (
 	"testing/synctest"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
+	"github.com/dianabuilds/ardents-network/internal/domain/network"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
 )
 
 // Real Stock preparation supplies only exclusion, never successful permission,
@@ -67,4 +70,31 @@ func TestRouteTokenConcurrentPreparationWaitsAndRetainsCancellation(t *testing.T
 			t.Fatal("next presentation failed after original preparation joined", err)
 		}
 	})
+}
+
+func TestOpeningPresentationChecksRetainedInteriorOnLaterEntryRefill(t *testing.T) {
+	interiorRefused := errors.New("original Interior observation refused")
+	presentationRefused := errors.New("original presentation refused")
+	flow := &Flow{authority: Authority{
+		current: func() (network.RuntimeView, error) {
+			return network.RuntimeView{}, interiorRefused
+		},
+		presentation: func(stock.Presentation) error {
+			return presentationRefused
+		},
+	}}
+	leg := selection.Leg{Entry: network.RetainedDuty{NodeID: [32]byte{1}},
+		Interior: network.RetainedDuty{NodeID: [32]byte{2}}}
+	present := flow.OpeningPresentation(leg)
+	entry := ardp.Hello{Purpose: ardp.PurposeForwarding, RecipientNodeID: leg.Entry.NodeID}
+	for _, phase := range []string{"initial", "refill"} {
+		if raw, err := present(t.Context(), entry); raw != nil || !errors.Is(err, interiorRefused) {
+			t.Fatalf("%s Entry did not preserve the retained Interior refusal: %v", phase, err)
+		}
+	}
+	unrelated := entry
+	unrelated.RecipientNodeID = [32]byte{3}
+	if raw, err := present(t.Context(), unrelated); raw != nil || !errors.Is(err, presentationRefused) {
+		t.Fatalf("unrelated presentation did not use its original gate: %v", err)
+	}
 }

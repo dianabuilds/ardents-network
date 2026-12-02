@@ -237,8 +237,8 @@ func TestTerminalRefusesForeignRangeGenerationAndGap(t *testing.T) {
 	if err := x.replace(1); !errors.Is(err, ErrIntegrity) {
 		t.Fatal("generation reused")
 	}
-	if err := x.replace(3); !errors.Is(err, ErrIntegrity) {
-		t.Fatal("generation skipped")
+	if err := x.replace(5); !errors.Is(err, ErrIntegrity) {
+		t.Fatal("generation exceeded the episode's proposal allowance")
 	}
 	x.generation = math.MaxUint64
 	if err := x.replace(0); !errors.Is(err, ErrIntegrity) {

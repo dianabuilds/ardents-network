@@ -36,7 +36,7 @@ func TestPublishedLinkPresentationAndCancellation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			peer := &documentLinkPeer{requested: make(chan struct{})}
 			socket := filepath.Join(t.TempDir(), "admin.sock")
-			server, err := administration.Listen(socket, peer)
+			server, err := administration.Listen(socket, peer, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

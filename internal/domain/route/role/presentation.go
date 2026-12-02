@@ -19,6 +19,9 @@ type Presentation func(context.Context, ardp.Hello) ([]byte, error)
 // AdmissionWireBytes charges HELLO, ADMIT and ACCEPT before admitted work.
 const AdmissionWireBytes = 3*ardp.HeaderSize + 209 + 355 + 5
 
+// ForwardingAdmissionWireBytes also accounts for both pre-admission offers.
+const ForwardingAdmissionWireBytes = AdmissionWireBytes + 2*(ardp.HeaderSize+4)
+
 // Binding derives the local channel binding from the exact HELLO and the actual
 // negotiated role exporter. It conveys no Admission right or path-wide identity.
 func Binding(conn net.Conn, h ardp.Hello) ([32]byte, error) {
@@ -48,8 +51,24 @@ func Binding(conn net.Conn, h ardp.Hello) ([32]byte, error) {
 // caller and duty checks surround I/O; the caller owns physical interruption and
 // joined cleanup. Receiving Grant transfer belongs to the receiving owner.
 func Present(ctx, caller context.Context, conn net.Conn, a Authority, h ardp.Hello, presentation Presentation) error {
+	return present(ctx, caller, conn, a, h, presentation, nil)
+}
+
+// PresentForwarding proves the already funded window to the authenticated role
+// and requires its matching offer before invoking the Stock owner.
+func PresentForwarding(ctx, caller context.Context, conn net.Conn, a Authority, h ardp.Hello, presentation Presentation, receive *channel.ForwardingReceive) error {
+	if h.Purpose != ardp.PurposeForwarding || !receive.Available() {
+		return errors.New("funded forwarding presentation unavailable")
+	}
+	return present(ctx, caller, conn, a, h, presentation, receive)
+}
+
+func present(ctx, caller context.Context, conn net.Conn, a Authority, h ardp.Hello, presentation Presentation, receive *channel.ForwardingReceive) error {
 	if ctx == nil || caller == nil || conn == nil || presentation == nil {
 		return errors.New("route presentation composition unavailable")
+	}
+	if h.Purpose == ardp.PurposeForwarding && !receive.Available() {
+		return errors.New("route forwarding receive capacity absent")
 	}
 	check := func() error {
 		if err := errors.Join(ctx.Err(), caller.Err()); err != nil {
@@ -70,6 +89,21 @@ func Present(ctx, caller context.Context, conn net.Conn, a Authority, h ardp.Hel
 	}
 	if err := check(); err != nil {
 		return err
+	}
+	if receive != nil {
+		if err := ardp.WriteFrame(conn, ardp.ForwardingCredit(0)); err != nil {
+			return err
+		}
+		answer, err := ardp.ReadFrame(conn)
+		if err != nil || answer.Kind != ardp.KindForwardingCredit || answer.Lane != 0 {
+			return errors.Join(errors.New("route forwarding window refused"), err)
+		}
+		if err := check(); err != nil {
+			return err
+		}
+		if !receive.Available() {
+			return errors.New("route forwarding receive capacity retired")
+		}
 	}
 	raw, err := presentation(ctx, h)
 	if err != nil {

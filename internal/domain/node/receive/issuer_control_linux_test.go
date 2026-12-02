@@ -347,14 +347,36 @@ func TestRouteIssuerExclusiveWorkJoinsBeforeReturnBothCarriers(t *testing.T) {
 				case err := <-completed:
 					t.Fatal("issuer did not reach actual signed result", err)
 				}
-				if err := prefixes[1].Issue(t.Context(), 2, nil); err == nil {
-					t.Fatal("concurrent issuer operation accepted")
+				waiting, cancelWaiting := context.WithCancel(t.Context())
+				defer cancelWaiting()
+				waited := make(chan error, 1)
+				go func() { waited <- prefixes[1].Issue(waiting, 2, nil) }()
+				ticker := time.NewTicker(time.Millisecond)
+				defer ticker.Stop()
+				for {
+					if s := holders[1].Status(); s.Pending && s.Busy && s.Remaining[1] == 4 {
+						break
+					}
+					select {
+					case err := <-waited:
+						t.Fatal("ordinary issuer waiter returned before the original owner joined", err)
+					case <-ticker.C:
+					case <-t.Context().Done():
+						t.Fatal(t.Context().Err())
+					}
 				}
+				ticker.Stop()
 				if x.issuerAdmissionCalls.Load() != 1 || x.issuerAdmissions.Load() != 1 || x.ordinaryIssues.Load() != 1 || x.issuerReturns.Load() != 0 {
 					t.Fatal("busy operation spent or released held issuer work", x.issuerAdmissionCalls.Load(), x.issuerAdmissions.Load(), x.ordinaryIssues.Load(), x.issuerReturns.Load())
 				}
-				if s := holders[1].Status(); !s.Pending || s.Busy || s.Remaining[1] != 4 {
-					t.Fatal("busy exchange lost pending batch or refunded quota", s)
+				if mode != "joined-result" {
+					cancelWaiting()
+					if err := <-waited; !errors.Is(err, context.Canceled) {
+						t.Fatal("waiting issuer caller lost its cancellation", err)
+					}
+					if s := holders[1].Status(); !s.Pending || s.Busy || s.Remaining[1] != 4 {
+						t.Fatal("cancelled waiter lost pending batch or refunded quota", s)
+					}
 				}
 				var firstErr error
 				cancelled := mode == "original-cancellation"
@@ -380,11 +402,11 @@ func TestRouteIssuerExclusiveWorkJoinsBeforeReturnBothCarriers(t *testing.T) {
 					if firstErr != nil {
 						t.Fatal("first issuer completion", firstErr)
 					}
-					if err := prefixes[1].Issue(t.Context(), 2, nil); err != nil {
-						t.Fatal("explicit same-prefix retry after owner join", err)
+					if err := <-waited; err != nil {
+						t.Fatal("waiting issue after original owner joined", err)
 					}
 					if x.issuerAdmissions.Load() != 2 || x.ordinaryIssues.Load() != 2 || holders[1].Status().Pending || holders[1].Status().Remaining[1] != 4 {
-						t.Fatal("healthy sibling did not complete genuine retry")
+						t.Fatal("waiting sibling did not complete genuine issuance")
 					}
 				} else if cancelled && firstErr == nil {
 					t.Error("failed original became successful completion")
@@ -621,7 +643,7 @@ func issueRouteBatch(ctx context.Context, authority funding.AdmissionAuthority, 
 	if bootstrap {
 		kind = quota.Bootstrap
 	}
-	return issuer.IssueCurrentBatch(ctx, plan, batch, kind, func() (admission.AuthorityFacts, time.Time, error) {
+	return issuer.IssueCurrent(ctx, plan, batch, kind, func() (admission.AuthorityFacts, time.Time, error) {
 		return authority.Issuer(plan.KeyBinding.Signer)
-	})
+	}).BatchResponse(ctx)
 }

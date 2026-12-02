@@ -56,7 +56,7 @@ func TestRootFileInspectionRejectsHardLinksAndSubstitution(t *testing.T) {
 	group := first.Sys().(*syscall.Stat_t).Gid
 	wantRoot := os.Geteuid() == 0 && group == 0
 	expected := fileObservation{identity: first, body: body, gid: group, mode: first.Mode()}
-	if rootOwnedFile(first) != wantRoot || sameOwnedFile(first, same) != wantRoot ||
+	if rootOwnedFile(first) != wantRoot ||
 		observedFileMatches(expected, same) != (os.Geteuid() == 0) {
 		t.Fatal("original file was misclassified for its actual owner")
 	}
@@ -68,7 +68,7 @@ func TestRootFileInspectionRejectsHardLinksAndSubstitution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rootOwnedFile(linked) || sameOwnedFile(first, linked) || sameObservedFile(first, linked) || observedFileMatches(expected, linked) {
+	if rootOwnedFile(linked) || sameObservedFile(first, linked) || observedFileMatches(expected, linked) {
 		t.Fatal("hard-linked file retained custody")
 	}
 	if err := os.Remove(path); err != nil {

@@ -236,15 +236,15 @@ func TestInstalledConnectionControlDeliveryTCP(t *testing.T) {
 
 // These source sites are checked by the architecture profile: a moved call
 // cannot silently retarget a qualification fault to a prefix or pre-read check.
-const connectionControlFramingReadLine = 49
-const connectionProgressReadLine = 47
-const connectionProgressCommitLine = 61
-const connectionControlReadRecheckLine = 389
+const connectionControlFramingReadLine = 48
+const connectionProgressReadLine = 46
+const connectionProgressCommitLine = 59
+const connectionControlReadRecheckLine = 399
 
-const connectionPublisherControlWriteBeforeLine = 393
-const connectionPublisherControlWriteAfterLine = 405
-const connectionInitiatorControlWriteBeforeLine = 127
-const connectionInitiatorControlWriteAfterLine = 132
+const connectionPublisherControlWriteBeforeLine = 403
+const connectionPublisherControlWriteAfterLine = 415
+const connectionInitiatorControlWriteBeforeLine = 130
+const connectionInitiatorControlWriteAfterLine = 135
 
 // This observer runs on the actual serialized record writer, inside its
 // existing authority callback. The writer owns its immutable active ticket

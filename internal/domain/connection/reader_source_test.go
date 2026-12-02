@@ -40,7 +40,7 @@ func TestAttachmentSetupKeepsEarlierOriginalBounds(t *testing.T) {
 		bounds []time.Duration
 		want   time.Duration
 	}{
-		{name: "ceiling", caller: time.Minute, want: 30 * time.Second},
+		{name: "sender ceiling", caller: time.Minute, want: 29 * time.Second},
 		{name: "caller", caller: 7 * time.Second, want: 7 * time.Second},
 		{name: "work-safety", caller: time.Minute, bounds: []time.Duration{12 * time.Second, 50 * time.Second}, want: 12 * time.Second},
 		{name: "registration", caller: time.Minute, bounds: []time.Duration{50 * time.Second, 9 * time.Second}, want: 9 * time.Second},
@@ -63,6 +63,15 @@ func TestAttachmentSetupKeepsEarlierOriginalBounds(t *testing.T) {
 				t.Fatal("rounding extended original caller")
 			}
 		})
+	}
+}
+
+func TestAttachmentSetupDeadlineKeepsReceiverCeilingAcrossClockSkew(t *testing.T) {
+	sent := time.Date(2026, 10, 14, 0, 0, 0, 5_000_000, time.UTC)
+	received := sent.Add(-200 * time.Millisecond).Add(50 * time.Millisecond)
+	deadline := attachmentSetupDeadline(t.Context(), sent)
+	if !received.Before(deadline) || deadline.After(received.Add(30*time.Second)) {
+		t.Fatalf("deadline is %v from receipt, want a live deadline within 30s", deadline.Sub(received))
 	}
 }
 

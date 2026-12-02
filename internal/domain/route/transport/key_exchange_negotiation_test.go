@@ -132,14 +132,15 @@ func TestClosedProfileKeyExchangeNegotiationMatrix(t *testing.T) {
 		version        uint16
 		want           tls.CurveID // Zero refuses before any Route frame.
 	}{
-		{"both groups", ClosedRouteProfile, negotiationGroups, tls.VersionTLS13, tls.X25519MLKEM768},
-		{"hybrid group only", ClosedRouteProfile, []tls.CurveID{tls.X25519MLKEM768}, tls.VersionTLS13, tls.X25519MLKEM768},
-		{"classical group only", ClosedRouteProfile, []tls.CurveID{tls.X25519}, tls.VersionTLS13, tls.X25519},
-		{"peer order reversed", ClosedRouteProfile, []tls.CurveID{tls.X25519, tls.X25519MLKEM768}, tls.VersionTLS13, tls.X25519MLKEM768},
-		{"P-256 only", ClosedRouteProfile, []tls.CurveID{tls.CurveP256}, tls.VersionTLS13, 0},
-		{"P-384 only", ClosedRouteProfile, []tls.CurveID{tls.CurveP384}, tls.VersionTLS13, 0},
-		{"TLS 1.2 only", ClosedRouteProfile, negotiationGroups, tls.VersionTLS12, 0},
+		{"both groups", ClosedRouteALPN, negotiationGroups, tls.VersionTLS13, tls.X25519MLKEM768},
+		{"hybrid group only", ClosedRouteALPN, []tls.CurveID{tls.X25519MLKEM768}, tls.VersionTLS13, tls.X25519MLKEM768},
+		{"classical group only", ClosedRouteALPN, []tls.CurveID{tls.X25519}, tls.VersionTLS13, tls.X25519},
+		{"peer order reversed", ClosedRouteALPN, []tls.CurveID{tls.X25519, tls.X25519MLKEM768}, tls.VersionTLS13, tls.X25519MLKEM768},
+		{"P-256 only", ClosedRouteALPN, []tls.CurveID{tls.CurveP256}, tls.VersionTLS13, 0},
+		{"P-384 only", ClosedRouteALPN, []tls.CurveID{tls.CurveP384}, tls.VersionTLS13, 0},
+		{"TLS 1.2 only", ClosedRouteALPN, negotiationGroups, tls.VersionTLS12, 0},
 		{"foreign ALPN", "ardents-route-v2", negotiationGroups, tls.VersionTLS13, 0},
+		{"pre-credit ALPN", ClosedRouteProfile, negotiationGroups, tls.VersionTLS13, 0},
 	}
 	for _, side := range keyExchangeSides(serverCertificate, serverKey, nodeCertificate) {
 		for _, peer := range peers {
@@ -158,7 +159,7 @@ func TestClosedProfileKeyExchangeNegotiationMatrix(t *testing.T) {
 					t.Fatalf("allowed negotiation refused: production=%v peer=%v", result.productionErr, result.err)
 				}
 				for name, state := range map[string]tls.ConnectionState{"production": result.production, "peer": result.peer} {
-					if state.CurveID != peer.want || state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != ClosedRouteProfile || state.DidResume {
+					if state.CurveID != peer.want || state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != ClosedRouteALPN || state.DidResume {
 						t.Fatalf("%s negotiated curve=%d version=%#x ALPN=%q resumed=%t", name, state.CurveID, state.Version, state.NegotiatedProtocol, state.DidResume)
 					}
 				}
@@ -203,7 +204,7 @@ func TestClosedProfileKeyExchangeClientOfferIsExactPair(t *testing.T) {
 				protocols []string
 			}
 			calls := 0
-			peer := keyExchangeOpposite(side, serverCertificate, nodeCertificate, negotiationGroups, tls.VersionTLS13, ClosedRouteProfile)
+			peer := keyExchangeOpposite(side, serverCertificate, nodeCertificate, negotiationGroups, tls.VersionTLS13, ClosedRouteALPN)
 			peer.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 				calls++
 				offered.groups, offered.versions, offered.protocols = slices.Clone(hello.SupportedCurves), slices.Clone(hello.SupportedVersions), slices.Clone(hello.SupportedProtos)
@@ -213,7 +214,7 @@ func TestClosedProfileKeyExchangeClientOfferIsExactPair(t *testing.T) {
 			if result.productionErr != nil || result.err != nil || calls != 1 {
 				t.Fatalf("client hello was not observed once: production=%v peer=%v calls=%d", result.productionErr, result.err, calls)
 			}
-			if !slices.Equal(offered.groups, negotiationGroups) || !slices.Equal(offered.versions, []uint16{tls.VersionTLS13}) || !slices.Equal(offered.protocols, []string{ClosedRouteProfile}) {
+			if !slices.Equal(offered.groups, negotiationGroups) || !slices.Equal(offered.versions, []uint16{tls.VersionTLS13}) || !slices.Equal(offered.protocols, []string{ClosedRouteALPN}) {
 				t.Fatalf("client offered groups=%v versions=%v protocols=%v", offered.groups, offered.versions, offered.protocols)
 			}
 		})
@@ -229,10 +230,10 @@ func TestClosedProfileKeyExchangeNeverResumes(t *testing.T) {
 			var peer *tls.Config
 			if side.client {
 				// The peer keeps offering resumption; production never stores a session.
-				peer = keyExchangePeerServer(serverCertificate, side.node, negotiationGroups, tls.VersionTLS13, ClosedRouteProfile)
+				peer = keyExchangePeerServer(serverCertificate, side.node, negotiationGroups, tls.VersionTLS13, ClosedRouteALPN)
 			} else {
 				// The peer would resume; production issues no ticket.
-				peer = keyExchangePeerClient(nil, negotiationGroups, tls.VersionTLS13, ClosedRouteProfile, true)
+				peer = keyExchangePeerClient(nil, negotiationGroups, tls.VersionTLS13, ClosedRouteALPN, true)
 				if side.node {
 					peer.Certificates = []tls.Certificate{nodeCertificate}
 				}

@@ -22,16 +22,6 @@ func rootOwnedFile(info os.FileInfo) bool {
 	return ok && native.Uid == 0 && native.Gid == 0 && native.Nlink == 1
 }
 
-func sameOwnedFile(before, after os.FileInfo) bool {
-	if !rootOwnedFile(before) || !rootOwnedFile(after) || !os.SameFile(before, after) ||
-		before.Size() != after.Size() || before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) {
-		return false
-	}
-	left, leftOK := durablefile.InodeChangeTime(before)
-	right, rightOK := durablefile.InodeChangeTime(after)
-	return leftOK && rightOK && left == right
-}
-
 func rootDirectory(info os.FileInfo) bool {
 	if info == nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 {
 		return false

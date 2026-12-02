@@ -95,7 +95,7 @@ func validateNodeReleaseResources(role nodeReleaseRole, plan fixedNodeReleasePla
 	d, err := infrastructure.ValidateRuntimeResources(string(role), descriptor, program, template)
 	initial := plan.Schema == role.schema(nodeReleaseInitial)
 	forward := plan.Schema == role.schema(nodeReleaseForward)
-	if err != nil || !initial && !forward || initial && d.ReleaseVersion != 1 || forward && d.ReleaseVersion <= 1 || !bytes.Equal(template, []byte(systemd.PlatformUnitTemplate)) {
+	if err != nil || !initial && !forward || initial && d.ReleaseVersion != 1 || forward && d.ReleaseVersion <= 1 || !bytes.Equal(template, []byte(systemd.InfrastructureTemplate())) {
 		return 0, errors.Join(artifactio.ErrInput, err)
 	}
 	info, err := buildinfo.Read(bytes.NewReader(program))

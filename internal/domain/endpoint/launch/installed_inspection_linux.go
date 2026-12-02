@@ -7,7 +7,48 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/generation"
 )
+
+// Each startup or replacement retains its own original snapshot until it
+// finishes. Selection and externally installed resources stay in the file reader.
+func openSelectedGeneration(ctx context.Context, reader *installedFiles) (inspectedGeneration, *generation.Snapshot, error) {
+	if err := refusePlatformTransitionRecords(reader.directory); err != nil {
+		return inspectedGeneration{}, nil, err
+	}
+	raw, err := reader.read(ctx, filepath.Join(reader.directory, "selection.json"), 4<<10, 0640, reader.gid)
+	if err != nil {
+		return inspectedGeneration{}, nil, err
+	}
+	var selected generationSelection
+	if decodeCanonical(raw, 4<<10, &selected) != nil || !canonicaldigest.Valid(selected.GenerationDigest) {
+		return inspectedGeneration{}, nil, ErrBinding
+	}
+	parent := filepath.Join(reader.directory, "generations")
+	sealed := filepath.Join(parent, selected.GenerationDigest)
+	for _, path := range []string{parent, sealed} {
+		if err := reader.pinGenerationDirectory(path); err != nil {
+			return inspectedGeneration{}, nil, err
+		}
+	}
+	snapshot, err := generation.OpenSnapshot(ctx, parent, reader.directories[parent], reader.directories[sealed], selected.GenerationDigest, reader.gid)
+	if err != nil {
+		return inspectedGeneration{}, nil, errors.Join(ErrBinding, err)
+	}
+	files := make(map[string][]byte)
+	for _, name := range generation.Names() {
+		if name != "binding.json" {
+			files[name] = snapshot.Bytes(name)
+		}
+	}
+	checked, err := inspectGeneration(reader.directory, raw, snapshot.Bytes("binding.json"), files)
+	if err = errors.Join(err, ctx.Err()); err != nil {
+		return inspectedGeneration{}, nil, errors.Join(err, snapshot.Close())
+	}
+	return checked, snapshot, nil
+}
 
 // Shared installed-integrity policy consumes each caller's independent read
 // observations. Account and bound resource checks grant no lease or authority.

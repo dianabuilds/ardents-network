@@ -26,7 +26,9 @@ select a local Connection grammar or an authenticated Service profile.
 
 ## Consequences
 
-File snapshots accept arbitrary bytes within the existing 4 MiB bound.
+File snapshots accept arbitrary bytes. [ADR-0135](0135-continue-byte-transfers-across-admitted-connections.md)
+supersedes the original 4 MiB snapshot bound and owns the current storage and
+connection lifetime rules.
 Terminal text presentation retains its local UTF-8 and control-character checks.
 Authority, confinement, cancellation, resource bounds and joined cleanup remain
 required. Changed artifacts require new qualification evidence. Historical

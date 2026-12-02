@@ -27,7 +27,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
 	releasefixture "github.com/dianabuilds/ardents-network/tests/releasefixture"
@@ -148,7 +147,7 @@ func TestNativeSourceRetainedLifecycle(t *testing.T) {
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	plan := servingdeclaration.ServingDeclaration{Network: (*servingdeclaration.ServingNetwork)(&networkPlan), ProcessProfile: processguard.SourceProfile,
+	plan := servingdeclaration.ServingDeclaration{Network: (*servingdeclaration.ServingNetwork)(&networkPlan), ProcessProfile: servingdeclaration.ProcessProfile,
 		ParticipationRoot: participationRoot, Address: address, Certificate: certPath, PrivateKey: keyPath, ClientRoot: rootPath, ClientPins: [][32]byte{clientPin}}
 	raw, err := json.Marshal(plan)
 	if err != nil {
@@ -263,7 +262,7 @@ func TestNativeSourceRetainedLifecycle(t *testing.T) {
 	// is installed evidence (stage 1.5); the runtime role pair binds below
 	// through the retained candidate handoff.
 	authority := releasefixture.NewReleaseAuthority(t, releasefixture.InfrastructureReference().Add(365*24*time.Hour))
-	dirV1, pinV1, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), binaryBytes, authority, 1, nil, "source", []byte(systemd.PlatformUnitTemplate))
+	dirV1, pinV1, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), binaryBytes, authority, 1, nil, "source", []byte(systemd.InfrastructureTemplate()))
 	releaseRoot := filepath.Join(parent, "release-trust")
 	pinCommand := exec.CommandContext(t.Context(), filepath.Join(dirV1, infrastructure.ProgramName),
 		"infrastructure", "authenticate-initial", dirV1, pinV1, releaseRoot, "h3-test", "new-release-test", releasefixture.InfrastructureReference().Format(time.RFC3339))
@@ -296,7 +295,7 @@ func TestNativeSourceRetainedLifecycle(t *testing.T) {
 	// against retained floors; rollback and mixed metadata refuse without
 	// touching State or participation bytes.
 	forwardBytes := append(bytes.Clone(binaryBytes), '\n')
-	dirV2, _, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), forwardBytes, authority, 2, nil, "source", []byte(systemd.PlatformUnitTemplate))
+	dirV2, _, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), forwardBytes, authority, 2, nil, "source", []byte(systemd.InfrastructureTemplate()))
 	dirMixed, _, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), forwardBytes, authority, 3, func(targets map[string]*metadata.TargetFiles) {
 		generation := targets["ardents/linux-amd64/infrastructure/source"]
 		var fields map[string]any
@@ -310,7 +309,7 @@ func TestNativeSourceRetainedLifecycle(t *testing.T) {
 		}
 		custom := json.RawMessage(raw)
 		generation.Custom = &custom
-	}, "source", []byte(systemd.PlatformUnitTemplate))
+	}, "source", []byte(systemd.InfrastructureTemplate()))
 	loadCandidate := func(dir string) (enrollment.InfrastructureCandidate, release.Inputs) {
 		t.Helper()
 		c, err := enrollment.ReadInfrastructureCandidate(t.Context(), dir)

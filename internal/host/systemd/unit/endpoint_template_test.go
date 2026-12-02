@@ -65,6 +65,19 @@ func TestEndpointTemplateFixedBytesAndOriginalInput(t *testing.T) {
 	}
 }
 
+func TestEndpointTemplateAllowsOperatorAccountingSettings(t *testing.T) {
+	directory := "/installation/generations/" + strings.Repeat("01", 32)
+	raw := strings.NewReplacer("CPUAccounting=yes\n", "", "TasksAccounting=yes", "TasksAccounting=no").Replace(endpointTemplateFixture)
+	prepared, err := PrepareEndpointTemplate([]byte(raw), "/installation", directory)
+	if err != nil {
+		t.Fatal("valid template refused due to accounting settings", err)
+	}
+	unit, err := prepared.Render(nil)
+	if err != nil || bytes.Contains(unit, []byte("CPUAccounting=")) || !bytes.Contains(unit, []byte("TasksAccounting=no")) {
+		t.Fatal("rendering changed the supplied accounting settings", err)
+	}
+}
+
 func TestEndpointTemplateRefusesChangedProtection(t *testing.T) {
 	directory := "/installation/generations/" + strings.Repeat("01", 32)
 	for name, raw := range map[string]string{

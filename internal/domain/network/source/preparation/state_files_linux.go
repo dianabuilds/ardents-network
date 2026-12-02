@@ -18,17 +18,16 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/host/process"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 // ErrPrincipal identifies refusal before opening any input.
-var ErrPrincipal = errors.New("source State preparation requires the fixed service principal")
+var ErrPrincipal = errors.New("source State preparation requires an unprivileged principal with no additional groups")
 
 // PrepareState initializes signed State and empty participation as
-// the fixed service principal. Original files and both directories are held
+// the unprivileged owner of both empty roots. Original files and directories are held
 // through the State and participation operations and checked before closure.
 func PrepareState(ctx context.Context, planPath, bundlePath string) error {
-	if err := process.RequireFixedServicePrincipal(); err != nil {
+	if err := process.RequireUnprivilegedPrincipal(); err != nil {
 		return errors.Join(ErrPrincipal, err)
 	}
 	return prepareSourceStateFiles(ctx, planPath, bundlePath)
@@ -74,7 +73,7 @@ func readSourceStateInputs(originals *artifacts.Inputs, planPath, bundlePath str
 		return result, err
 	}
 	plan, err := servingdeclaration.DecodeServingDeclaration(planBytes)
-	if err != nil || plan.ProcessProfile != processguard.SourceProfile {
+	if err != nil || plan.ProcessProfile != servingdeclaration.ProcessProfile {
 		return result, errors.Join(errSourcePreparation, err)
 	}
 	result.config, err = StateConfig(plan)
@@ -82,7 +81,7 @@ func readSourceStateInputs(originals *artifacts.Inputs, planPath, bundlePath str
 		return result, err
 	}
 	result.participation = plan.ParticipationRoot
-	uid := uint32(os.Geteuid())
+	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
 	for _, path := range []string{result.config.Root, result.participation} {
 		for _, input := range []string{planPath, bundlePath} {
 			if input == path || strings.HasPrefix(input, path+string(filepath.Separator)) {
@@ -95,7 +94,7 @@ func readSourceStateInputs(originals *artifacts.Inputs, planPath, bundlePath str
 		}
 		info := root.Info()
 		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || info.Mode().Perm() != 0700 || stat.Uid != uid || stat.Gid != uid {
+		if !ok || info.Mode().Perm() != 0700 || stat.Uid != uid || stat.Gid != gid {
 			return result, errSourcePreparation
 		}
 		entries, err := root.Descriptor().ReadDir(1)

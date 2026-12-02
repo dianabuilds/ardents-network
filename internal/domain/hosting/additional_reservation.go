@@ -30,33 +30,24 @@ func (traffic JointTraffic) cost(policy Policy) (uint64, error) {
 	}
 }
 
-// CoversJoint checks the original work's provider-counted capacity. It does not
-// attribute interface counters or certify component bounds or Carrier overhead.
-func (owner *Budget) CoversJoint(ctx context.Context, original *Reservation, work JointTraffic) error {
-	if owner == nil || original == nil || original.reservationState == nil || ctx == nil {
-		return ErrInvalid
-	}
-	p := original.reservationState
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.owner != owner || p.parent != nil || p.released || p.sealed {
-		return ErrUnavailable
-	}
-	_, _, err := owner.transact(ctx, 0, func(state *hostingState, now time.Time) error {
-		if !now.Before(p.request.WorkUntil) {
-			return ErrCapacity
-		}
-		needed, err := work.cost(state.Policy)
-		if err != nil {
-			return err
-		}
-		held, err := state.Policy.cost(p.request.Work)
-		if err != nil || needed > held {
-			return ErrCapacity
-		}
+func (traffic JointTraffic) checkCoverage(policy Policy, held uint64) error {
+	if traffic == (JointTraffic{}) {
 		return nil
-	})
-	return err
+	}
+	needed, err := traffic.cost(policy)
+	if err != nil {
+		return err
+	}
+	if needed > held {
+		return ErrCapacity
+	}
+	return nil
+}
+
+// AdditionalReservationRequest describes new work and the minimum coverage
+// required from the original Work reservation, excluding Termination.
+type AdditionalReservationRequest struct {
+	Work, RequiredOriginalWork JointTraffic
 }
 
 // ReserveAdditionalJoint reserves an additional shared directional envelope,
@@ -64,7 +55,7 @@ func (owner *Budget) CoversJoint(ctx context.Context, original *Reservation, wor
 // Release additions after physical join before releasing the original; early
 // original Release seals additions and returns ErrReservationInUse without
 // returning any capacity.
-func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reservation, work JointTraffic) (*Reservation, error) {
+func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reservation, additional AdditionalReservationRequest) (*Reservation, error) {
 	if owner == nil || owner.budgetState == nil || ctx == nil || original == nil || original.reservationState == nil {
 		return nil, ErrInvalid
 	}
@@ -82,7 +73,10 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 		if view.Protect || view.Drain || !now.Before(request.WorkUntil) || request.HoldUntil.After(state.Policy.End) {
 			return ErrCapacity
 		}
-		bytes, err := work.cost(state.Policy)
+		if err := additional.RequiredOriginalWork.checkCoverage(state.Policy, p.workBytes); err != nil {
+			return err
+		}
+		bytes, err := additional.Work.cost(state.Policy)
 		if err != nil || bytes == 0 {
 			return ErrInvalid
 		}
@@ -107,7 +101,7 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 	}
 	p.borrowers++
 	addition := &Reservation{reservationState: &reservationState{owner: owner, bytes: reserved, parent: p,
-		request: ReservationRequest{Work: Traffic{Tx: work.Tx, Rx: work.Rx}, WorkUntil: request.WorkUntil, HoldUntil: request.HoldUntil}}}
+		request: ReservationRequest{Work: Traffic{Tx: additional.Work.Tx, Rx: additional.Work.Rx}, WorkUntil: request.WorkUntil, HoldUntil: request.HoldUntil}}}
 	p.mu.Unlock()
 	transferredAt := owner.now()
 	p.mu.Lock()

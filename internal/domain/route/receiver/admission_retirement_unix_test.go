@@ -33,7 +33,8 @@ func TestSubmissionReservationCannotConsumeRegistrationPosition(t *testing.T) {
 func TestAdmissionRollbackRetainsCapacityUntilPhysicalJoin(t *testing.T) {
 	physical := newLifecycleConn(false)
 	physical.readGate = make(chan struct{})
-	s := framing.New(context.Background(), physical, time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), nil)
+	s := framing.Prepare(context.Background(), physical, time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), framing.Handlers{})
+	s.Start()
 	lifetime := &admissionRetirement{}
 	releaseFailure := errors.New("retained capacity release failed")
 	var releases atomic.Int32
@@ -103,5 +104,33 @@ func TestAdmissionRetirementReturnsAdditionsBeforeOriginal(t *testing.T) {
 	}
 	if err := lifetime.finish(); err != nil || len(order) != 3 {
 		t.Fatal("repeat join returned capacity twice", order, err)
+	}
+}
+
+func TestUnmeteredRefillRequiresLiveChannelWithoutAccumulatingReleases(t *testing.T) {
+	c := Channel{Hello: ardp.Hello{Purpose: ardp.PurposeForwarding}, capacity: &admissionRetirement{}}
+	if err := c.CheckRefillCapacity(); err == nil {
+		t.Fatal("refill before admission")
+	}
+	release, err := c.HoldReservation(func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := c.CheckRefillCapacity(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(c.capacity.returns) != 1 {
+		t.Fatal("unmetered refill retained a release")
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.capacity.finish(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckRefillCapacity(); err == nil {
+		t.Fatal("refill after physical join")
 	}
 }

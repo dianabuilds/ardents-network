@@ -15,6 +15,12 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
 
+func New(ctx context.Context, conn net.Conn, end time.Time, limit uint64, check func() error, pending bool, queues *Budget, open func(context.Context, *Lane, []byte) error) *Session {
+	session := Prepare(ctx, conn, end, limit, check, pending, queues, Handlers{Open: open})
+	session.Start()
+	return session
+}
+
 // Nested Close uses actual lower scheduling. The held turn and observation
 // gate establish only I/O ordering, never successful domain authority.
 func TestNestedCloseParentRetirementBeforeOutput(t *testing.T) {
@@ -112,7 +118,7 @@ func TestJoinRequestCancellationBeforePhysicalAdmissionEmitsNothing(t *testing.T
 	caller, cancel := context.WithCancel(t.Context())
 	lane.caller = caller
 	cancel()
-	request := ardp.JoinRequest{Nonce: [32]byte{1}, Secret: [32]byte{2}, Context: [32]byte{3}, Side: 1, Deadline: end.UTC().Truncate(time.Second)}
+	request := ardp.JoinRequest{ReceiveCredit: 64 << 10, Nonce: [32]byte{1}, Secret: [32]byte{2}, Context: [32]byte{3}, Side: 1, Deadline: end.UTC().Truncate(time.Second)}
 	if err := WriteJoinRequest(lane, request); err == nil || !session.Live() || len(physical.writes) != 0 {
 		t.Fatal("canceled setup emitted or retired the parent", err)
 	}
@@ -141,7 +147,7 @@ func TestJoinRequestCancellationJoinsSelectedFrameWithoutRetiringSibling(t *test
 			defer cancel()
 			lane.caller = caller
 			sibling := lifecycleLane(t, session, 3)
-			request := ardp.JoinRequest{Nonce: [32]byte{1}, Secret: [32]byte{2}, Context: [32]byte{3}, Side: 1, Deadline: end.UTC().Truncate(time.Second)}
+			request := ardp.JoinRequest{ReceiveCredit: 64 << 10, Nonce: [32]byte{1}, Secret: [32]byte{2}, Context: [32]byte{3}, Side: 1, Deadline: end.UTC().Truncate(time.Second)}
 			written := make(chan error, 1)
 			go func() { written <- WriteJoinRequest(lane, request) }()
 			var raw []byte

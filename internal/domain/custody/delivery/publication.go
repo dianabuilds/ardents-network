@@ -20,7 +20,24 @@ var ErrPrivatePermissionUnavailable = errors.New("private admission permission d
 // can support private delivery. Publication rechecks the original objects; this
 // preflight is not a reservation and does not grant authority.
 func CheckAdmissionPermissionDestination(path string) error {
-	return checkPrivatePermissionDestination(path)
+	return checkPrivatePermissionDestination(path, true)
+}
+
+// Probe an empty file before the Vault commits. Publication checks its real
+// staging file before writing any Permission bytes.
+func probePrivatePermission(parent string) error {
+	probe, err := createCredentialStaging(parent, ".ardents-permission-check-", true)
+	if err != nil {
+		return errors.Join(ErrPrivatePermissionUnavailable, err)
+	}
+	info, statErr := probe.Stat()
+	var accessErr error
+	if statErr != nil || !sameCredentialFile(probe, probe.Name()) {
+		accessErr = errors.Join(ErrPrivatePermissionUnavailable, statErr)
+	} else {
+		accessErr = checkPrivatePermissionAccess(probe, info)
+	}
+	return errors.Join(accessErr, closeCredentialStaging(probe, probe.Name(), true, true))
 }
 
 // PublishServiceResponse publishes the public response in a Service Credential
@@ -42,7 +59,7 @@ func PublishAdmissionPermission(path string, receipt custody.Receipt) error {
 	if receipt.Operation != custody.OperationIssueAdmissionPermission || len(receipt.AdmissionPermission) != admission.PermissionSize {
 		return errors.New("admission permission is invalid")
 	}
-	if err := CheckAdmissionPermissionDestination(path); err != nil {
+	if err := checkPrivatePermissionDestination(path, false); err != nil {
 		return err
 	}
 	return publishCredential(path, "admission permission", ".ardents-admission-permission-", receipt.AdmissionPermission, true)
@@ -59,6 +76,9 @@ func publishCredential(path, name, stagingPrefix string, body []byte, private bo
 	parent := filepath.Dir(destination)
 	staging, err := createCredentialStaging(parent, stagingPrefix, private)
 	if err != nil {
+		if private {
+			err = errors.Join(ErrPrivatePermissionUnavailable, err)
+		}
 		return fmt.Errorf("create %s staging file: %w", name, err)
 	}
 	stagingPath, stagingOpen := staging.Name(), true
@@ -75,10 +95,10 @@ func publishCredential(path, name, stagingPrefix string, body []byte, private bo
 	}
 	if private {
 		opened, statErr := staging.Stat()
-		if statErr != nil || !privatePermissionMetadata(opened) || !sameCredentialFile(staging, stagingPath) {
+		if statErr != nil || !sameCredentialFile(staging, stagingPath) {
 			return errors.Join(ErrPrivatePermissionUnavailable, statErr)
 		}
-		if err := checkPrivatePermissionProtection(staging); err != nil {
+		if err := checkPrivatePermissionAccess(staging, opened); err != nil {
 			return err
 		}
 	}
@@ -117,20 +137,16 @@ func publishCredential(path, name, stagingPrefix string, body []byte, private bo
 }
 
 func credentialMatches(path string, expected []byte, private bool) bool {
-	accepts := func(info os.FileInfo) bool {
-		return info.Mode().IsRegular() && info.Size() == int64(len(expected)) &&
-			(!private || privatePermissionMetadata(info))
-	}
 	file, err := openCredentialFile(path, private)
 	if err != nil {
 		return false
 	}
+	accepts := func(info os.FileInfo) bool {
+		return info.Mode().IsRegular() && info.Size() == int64(len(expected)) &&
+			(!private || checkPrivatePermissionAccess(file, info) == nil)
+	}
 	opened, err := file.Stat()
 	if err != nil || !accepts(opened) || !sameCredentialFile(file, path) {
-		_ = file.Close()
-		return false
-	}
-	if private && checkPrivatePermissionProtection(file) != nil {
 		_ = file.Close()
 		return false
 	}
@@ -138,9 +154,6 @@ func credentialMatches(path string, expected []byte, private bool) bool {
 	defer clear(body)
 	final, statErr := file.Stat()
 	unchanged := statErr == nil && accepts(final) && os.SameFile(opened, final) && sameCredentialFile(file, path)
-	if private && checkPrivatePermissionProtection(file) != nil {
-		unchanged = false
-	}
 	closeErr := file.Close()
 	return readErr == nil && closeErr == nil && unchanged && bytes.Equal(body, expected)
 }

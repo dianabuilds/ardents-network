@@ -13,10 +13,10 @@ import (
 // No background read, timer, generation transfer or accepting result is stored.
 type StreamReader struct {
 	reader     io.Reader
-	buffer     [512]byte
+	buffer     [16 << 10]byte // One full TLS plaintext record.
 	start, end int
 	failure    error
-	segment    bool
+	continuous bool
 }
 
 // NewStreamReader binds one record reader to the actor's physical input.
@@ -24,10 +24,9 @@ func NewStreamReader(reader io.Reader) *StreamReader {
 	return &StreamReader{reader: reader}
 }
 
-// NewSegmentStreamReader selects continuation decoding for an original
-// segment actor only. Its caller enforces every control transition.
-func NewSegmentStreamReader(reader io.Reader) *StreamReader {
-	return &StreamReader{reader: reader, segment: true}
+// NewContinuousStreamReader selects ordinary byte-stream framing.
+func NewContinuousStreamReader(reader io.Reader) *StreamReader {
+	return &StreamReader{reader: reader, continuous: true}
 }
 
 // Read supplies plaintext to the wire decoder.
@@ -62,8 +61,8 @@ func (input *StreamReader) consume(body []byte) int {
 func (input *StreamReader) ReadRecord() (wire.StreamRecord, int, error) {
 	observed := observedRecordRead{reader: input}
 	decode := wire.ReadStream
-	if input.segment {
-		decode = wire.ReadSegmentStream
+	if input.continuous {
+		decode = wire.ReadContinuousStream
 	}
 	record, err := decode(&observed)
 	if input.failure != nil {

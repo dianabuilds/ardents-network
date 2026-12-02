@@ -11,7 +11,7 @@ and signed infrastructure artifact preparation.
 | Participant exchanging arbitrary data | Protected Ubuntu Endpoint with the confined byte-stream profile and local Connection permission | Run `ardents stream connect APPLICATION_SOCKET --link-file PRIVATE_LINK_FILE`. Send and receive bytes through standard input and output. |
 | Service operator accepting an arbitrary-data exchange | The same protected Endpoint with local Administration permission | Run `ardents stream publish ADMINISTRATION_SOCKET`, then obtain the Link with `ardents link ADMINISTRATION_SOCKET`. The first command attaches standard input and output to the exchange. |
 | Endpoint host operator | Independently pinned v6 Endpoint bundle or platform package | Run `ardents enrollment verify BUNDLE MANIFEST_SHA256`, then follow [protected Endpoint platform delivery](#protected-endpoint-platform-delivery). The installed service manager invokes `endpoint start-installed` and the fixed Application worker. |
-| Network infrastructure operator | Separate signed distribution and configuration for the assigned Source or Node duty | Run `ardents platform template` for the fixed unit template. Provision trust and bind the launch declaration to the assigned role. The service manager invokes `source serve-retained` or the selected `node` duty. |
+| Network infrastructure operator | Separate signed distribution and configuration for the assigned Source or Node duty | Use [the fixed infrastructure unit template](../../internal/host/systemd/infrastructure.service.in). Provision trust and bind the launch declaration to the assigned role. The service manager invokes `source serve-retained` or the selected `node` duty. |
 | Offline Service or Admission Authority operator | Independently authenticated [standalone Custody executable](#ardents-custody) and a separate encrypted Vault | Run `ardents-custody create-service-authority` or `ardents-custody create-admission-authority` with the listed flags. The same utility issues, verifies and handles locked recovery. |
 | Release or qualification operator | Reviewed source, the pinned toolchain and an admitted stand for installed checks | Run `ardents enrollment check-candidate BUNDLE` for the packaging check. The installed worker is a signed resource, and qualification workers are built only by their test recipes. |
 
@@ -37,8 +37,8 @@ canonical token-key producer's public inventory supplies the fixed aligned
 interval and keys; its issuer/public Node signer must match the actual Epoch.
 The State pin and separate permission authority pin must be independently
 reviewed. The exact signed Epoch, canonical key cohorts, Record references,
-domain assignments and profile interval are verified before output. On protected
-root-owned ext4, fresh output contains `profile-plan.json` and `profile.unsigned`.
+domain assignments and profile interval are verified before output. In a protected
+root-owned directory, fresh output contains `profile-plan.json` and `profile.unsigned`.
 
 `ardents infrastructure provision forwarding sign-profile PLAN PREPARED REVIEWED_SHA256 STATE_KEY
 FRESH_OUTPUT` rebuilds that exact original public preparation before reading
@@ -56,7 +56,7 @@ State must independently authenticate and persist this profile before use.
 --output FRESH_ABSOLUTE_DIRECTORY` prepares one to six aligned UTC hours of
 offline Admission material. Each scalar option is required exactly once. The
 public issuer Node key is explicit; this command opens no Node private key and
-appoints no issuer. Run as root on protected ext4 with an existing root-owned
+appoints no issuer. Run as root with an existing root-owned
 0700 output parent. The new output contains `token-key-plan.json`, Admission's
 private `material` root and the separate public `public/token-inventory.json`.
 Only the public inventory SHA-256 and false authority/qualification flags reach
@@ -133,9 +133,7 @@ Both operations retain root-controlled originals through durable readback.
 `forwarding prepare-template`, `forwarding prepare-request` and
 `forwarding prepare-plan` were removed with the
 transitional preparation (ADR-0125). Unknown operations exit with code 2
-before reading any input. `ardents-next platform template`
-emits the exact canonical platform unit template
-(`infrastructure.PlatformUnitTemplate`); the platform-led Forwarding lifecycle
+before reading any input. Use [the fixed infrastructure unit template](../../internal/host/systemd/infrastructure.service.in) for Forwarding. The platform-led Forwarding lifecycle
 owns Hosting/State preparation and installed delivery. The generic network
 authority preparation above (profile/token-keys/epoch/node-*) and the
 descriptor/inventory preparation remain available.
@@ -161,13 +159,13 @@ signatures do not grant independent builders, a participant first pin or the
 separate bootstrap acceptance.
 
 Key preparation creates five distinct Ed25519 PKCS8 files, `release-key-1.pem`
-through `release-key-5.pem`, under exclusive root-owned 0700 native ext4 custody;
+through `release-key-5.pem`, under an exclusive root-owned 0700 directory;
 the files are 0600. Its receipt contains only public keys and commitments. Plan
 preparation retains the exact public artifact and reviewed claim files and writes
 `forwarding-release-plan.json` with schema
 `ardents-forwarding-initial-release-plan-v1`. It requires all nine flags exactly
 once, version one, the exact canonical platform unit template
-(`infrastructure.PlatformUnitTemplate`) and an actual static Linux-amd64
+(`internal/host/systemd/infrastructure.service.in`) and an actual static Linux-amd64
 `ardents-next` executable (the #604 FJD stage D signing cutover). It invents no
 build or qualification claim. The
 public claims must describe the actual artifacts and evidence; component fixture
@@ -220,7 +218,7 @@ owns Source pre-start and installation. Former `infrastructure preflight-initial
 invocations return the standard unknown-operation exit code 2 before reading inputs.
 
 All paths are canonical absolute. Preparation retains root-controlled original
-files and private native-ext4 fresh output custody. Authentication refuses
+files and a fresh private output directory. Authentication refuses
 overlapping distribution/history paths and symlink history ancestors before
 effects, and uses the exact separate
 seven-file inventory plus its inventory document; metadata retain their 1 MiB
@@ -264,13 +262,13 @@ Outputs are existing `source serve` plans, `ardents-source-plan-v1` acquisition
 declarations and the supplied `ardents-headless-runtime-v2` declaration, with
 directly usable public paths. A public receipt lists only artifact basenames,
 hashes and `offline-public-observation`. Local configuration files contain paths
-and remain local. Linux root/native ext4 is required; other platforms refuse
-before effects. This supplies no CA issuance, State acceptance, Installation
+and remain local. On Linux the command requires root-controlled public inputs
+and a fresh protected destination. This supplies no CA issuance, State acceptance, Installation
 startup, operational trust or independent-family evidence.
 
 `ardents-next network prepare-initial-keys <public-plan> <fresh-private-directory>`
 creates one State and 1..64 distinct Node Ed25519 keys in a fresh protected
-Linux-root/native-ext4 directory. The closed public plan has schema
+root-owned Linux directory. The closed public plan has schema
 `ardents-initial-keys-plan-v1`, operation `prepare-initial-keys` and integral
 `node_count`. Files use canonical PKCS8 and compatible `state-key.pem` /
 `node-NN-key.pem` basenames; the finite public receipt contains only purposes,
@@ -296,7 +294,7 @@ additionally supplies the independent `state_authority_key` pin, distinct from
 the Admission authority inside the profile. It signs the public owner's fixed
 ARDCPR03 transcript within the original maximum six-hour validity and finite
 reference bounds. No private bytes enter arguments or receipts. These
-operations require Linux root/native ext4 and refuse other platforms.
+operations require root on Linux and refuse other platforms.
 
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC
 to the Carrier set of the nearest closed release on 2026-11-28, superseding
@@ -347,7 +345,7 @@ equals the verified Record. Exact native custody, finite reference, failure and
 completion requirements are in the [operation owner](../operations/qualification-release.md#local-node-certificate).
 It starts no runtime and grants no membership, duty or ready state.
 
-On Linux with native ext4 output, use:
+On Linux with a private output directory, use:
 
 ```text
 ardents-next network prepare-initial-node-record <absolute-plan> <fresh-output-directory>
@@ -380,8 +378,7 @@ Node object has exactly `node_id`, `record_digest`, `role_domain`, `subrole`,
 Existing Network owners enforce profile ordering, finite intervals and public
 SPKI grammar. Profile preparation does not join those declarations to live State.
 
-The output parent must already exist, be owned by the caller with mode 0700,
-and reside on actual native ext4. Every path component must be direct, without
+The output parent must already exist, be owned by the caller with mode 0700. Every path component must be direct, without
 symlinks. The command exclusively creates a fresh directory and one 0600 file,
 syncs/closes and verifies exact bytes and original custody before a receipt.
 An interrupted/uncertain prefix remains incomplete and retained; choose a new
@@ -423,8 +420,7 @@ consumer establishes neither Service readiness nor installed startup acceptance.
 The transitional `ardents-next installation` command family is retired.
 Platform commands drive trust initialization, signed generation staging and
 pre-start verification through the Endpoint launch owner.
-`ardents platform template` emits the fixed infrastructure template on
-Windows, macOS and Ubuntu for offline preparation. Endpoint activation and
+Use [the fixed infrastructure unit template](../../internal/host/systemd/infrastructure.service.in) for offline infrastructure preparation. Endpoint activation and
 pre-start verification use the admitted Ubuntu system manager. Existing installation data remains on disk.
 
 Before first Endpoint runtime, the actual runtime principal runs
@@ -463,8 +459,8 @@ and publishes selection. It refuses existing or partial roots, leaves
 Release floors intact and installs no Worker resources or systemd units.
 
 For a fresh platform delivery, prepare the dedicated `ardents-endpoint`
-system account with its private group and matching UID/GID between 100
-and 999. Its home is `/nonexistent`, its shell is `/usr/sbin/nologin`,
+system account with a private primary group. The host assigns the non-root UID and GID
+independently. Its home is `/nonexistent`, its shell is `/usr/sbin/nologin`,
 and it has no supplementary groups. The host prepares the declared
 writable directories with mode `0700` and the account's UID/GID before staging.
 
@@ -652,9 +648,6 @@ physical completion. Unsupported platforms refuse before reading configuration.
 Joined failures may include fixed `first_owner` and `cleanup_owner` categories;
 they expose neither raw errors nor paths. Refused exchanges can retain an actual
 Route cleanup failure, which remains failed despite known physical join.
-`ardents-next node inspect-process` projects actual process observations or
-unavailable, with queue/timer counts explicitly unmeasured. It grants no duty,
-capacity, readiness, supported-host or privacy qualification.
 
 The generic Node, issuer and Hosting commands are retired; with the
 `ardents-node` binary removed these selectors are refusal-by-absence. The former
@@ -687,8 +680,9 @@ ardents-source` with the mandatory `platform check` ExecStartPre gate and
 [operator procedure](../operations/source-platform-lifecycle.md).
 
 `ardents-next source prepare-state SERVE_PLAN BUNDLE` is a separate finite
-offline producer under the actual Source system UID/GID, without supplementary
-groups. It consumes the public serving declaration and bounded signed Epoch /
+offline producer run by the non-root owner of the two empty roots, with
+its actual primary GID and no additional groups. For installed Source, run it
+as the host-provisioned service account. It consumes the public serving declaration and bounded signed Epoch /
 materialization bundle with original file/ancestor custody, and requires the
 already created runtime-owned 0700 State and participation directories to be
 empty. State's fresh-only opening exclusively creates the first lease and
@@ -729,7 +723,7 @@ ardents infrastructure prepare-runtime-descriptor source RELEASE_ID VERSION PROG
 ardents infrastructure prepare-runtime-inventory source SEVEN_FILE_DISTRIBUTION FRESH_OUTPUT
 ```
 
-These Linux root operations retain original protected native ext4 inputs and
+These Linux root operations retain the original root-controlled public inputs and
 write one public descriptor or inventory into a fresh 0700 directory under a
 protected root-owned 0700 parent. Output files are exclusive 0600 originals,
 synced and re-read through retained descriptors before bounded receipt output.
@@ -739,8 +733,7 @@ it authenticates no Release signature or initial pin. The ordinary Source signin
 producer, exact compiled program and installed bootstrap remain separate gates.
 
 The former `source prepare-template` route was removed (ADR-0125).
-`ardents-next platform template` emits the canonical platform unit template
-(`infrastructure.PlatformUnitTemplate`); `ardents-next platform unit` renders
+Use [the fixed infrastructure unit template](../../internal/host/systemd/infrastructure.service.in) for Source. `ardents-next platform unit` renders
 and the operator publishes the fixed `ardents-source.service` unit. See the
 [operator procedure](../operations/source-platform-lifecycle.md).
 
@@ -754,7 +747,7 @@ ardents infrastructure sign-release source refresh-release-timestamp PUBLIC_PLAN
 ```
 
 Key birth writes exactly five fresh distinct `release-key-1.pem` through
-`release-key-5.pem`, under original protected root/native-ext4 custody. Its
+`release-key-5.pem`, under original root-owned protected directories. Its
 public-only standard-output receipt lists file/public-key/digest facts and the
 ordinary threshold three, with `independent_custody: false`. Retain this receipt
 outside the private key directory so the signer's exact five-file inventory
@@ -766,7 +759,7 @@ Its exact public plan fields are `schema`, `network`, `reference_time`, `expires
 Schema is `ardents-source-initial-release-plan-v1`; this is not the Endpoint
 signer's schema. The program must be a static Linux-amd64 Go `ardents-next`,
 descriptor version one and template the exact canonical platform unit template
-(`infrastructure.PlatformUnitTemplate`). The signing target cut over from
+(`internal/host/systemd/infrastructure.service.in`). The signing target cut over from
 `ardents-node` and the old Source unit template with the transitional Source
 orchestration retirement (#604 stage 1.6, ADR-0125). Both
 custom values use the existing Release grammar and common build/policy facts;
@@ -790,8 +783,7 @@ diagnostic history or public signing receipt supplies successor permission.
 
 The private directory contains exactly five distinct canonical PKCS#8 Ed25519
 `release-key-1.pem` through `release-key-5.pem`, root-owned 0600 under protected
-ancestors. Both fresh destinations have private root-owned 0700 parents on
-native ext4. The command keeps original files/keys and namespaces through
+ancestors. Both fresh destinations have private root-owned 0700 parents. The command keeps original files/keys and namespaces through
 three-signature metadata creation, actual new-Release verification of the coherent
 pair under one fresh diagnostic history, and durable public output readback.
 Diagnostic floors stay separate from participant history and distribution files.
@@ -919,7 +911,7 @@ Application data stream.
 | `create-service-authority` | `--vault-root PATH` plus exact environment, Network, and Authority-root public commitments | Reads a new password and confirmation only from the terminal, generates the Service Authority inside custody, and emits its opaque record ID, public Authority, derived Target, and identity commitment. |
 | `issue-service-credential` | `--vault-root PATH --record ID --request PATH --response PATH` plus the exact public Service Authority binding | Before opening the Vault or asking for its password, requires the Custodian to type the lowercase `request_sha256` transferred independently from the requesting host. A mismatch fails without password entry, response, record, or floor mutation. The supported issuer additionally limits one Credential to 24 hours and its terminal horizon to 48 hours. It then writes the monotonic public response to the explicit new file and emits its deterministic encrypted successor record ID. An exact retry returns the same response; a different request cannot advance the stale record. |
 | `create-admission-authority` | `--vault-root PATH --environment-commitment HEX --network-commitment HEX --root-commitment HEX` | Creates a separate interactive admission Authority in Custody and emits its record ID, identity commitment, and public key as `ardents-admission-authority-v1`. |
-| `issue-admission-permission` | `--vault-root PATH --record ID --request PATH --permission-output PATH --environment-commitment HEX --network-commitment HEX --root-commitment HEX --kind admission --id-commitment HEX` | Requires the Custodian to enter the independently transferred request SHA-256 before opening the Vault or asking for its password. On Linux ext4 or tmpfs, after verifying the exact admission Authority binding, writes the private permission to the explicit owner-only destination without replacing different bytes and emits a public receipt with only the permission digest. Other filesystems, macOS and Windows refuse private delivery before opening the Vault. |
+| `issue-admission-permission` | `--vault-root PATH --record ID --request PATH --permission-output PATH --environment-commitment HEX --network-commitment HEX --root-commitment HEX --kind admission --id-commitment HEX` | Requires the Custodian to enter the independently transferred request SHA-256 before opening the Vault or asking for its password. After verifying the admission Authority binding, writes the private Permission to an owner-only destination and emits its digest. Linux checks ownership and private mode. Windows checks the original handle and its protected owner-only DACL. macOS refuses private delivery before opening the Vault. An existing different Permission refuses retry. |
 | `verify-record` | `--vault-root PATH --record ID --environment-commitment HEX --network-commitment HEX --root-commitment HEX --kind service|name|admission --id-commitment HEX` | Reads one password from an interactive no-echo terminal, verifies one active encrypted record against exact public commitments, and prints bounded non-secret facts as `ardents-custody-verification-v1`. |
 | `export-recovery-bundle` | Exact vault record, public Authority commitments, and output Bundle path | Reads the record secret only from the terminal, writes a separately passworded Bundle, and test-restores it before success. |
 | `restore-recovery-bundle` | Empty destination Vault, public commitments, Bundle path | Reads the Bundle password from the terminal and writes only an `authority-locked` quarantine record. |
@@ -972,8 +964,9 @@ participant stores it in a private regular file and runs
 Supply absolute paths and keep the Link file readable only by its owner.
 
 Use pipes for byte input and output on the selected installed Linux profile.
-Each direction carries up to 4 MiB. The exchange has independently bounded
-lifetime and may end earlier when authority or capacity expires. EOF on input
+Each direction carries up to 4 MiB per admitted Connection. Larger transfers
+continue at the confirmed byte offsets on freshly admitted Connections. A
+transfer ends if its authority or capacity expires. EOF on input
 ends sending while receiving remains available. The commands report errors on
 standard error and return success only after the authenticated terminal result.
 An interrupted exchange can leave partial output. A completed publication
@@ -998,8 +991,7 @@ Use Linux terminal or pipe input/output; non-interruptible descriptors are refus
 Enter one explicit Target Link on standard input and finish the line. The
 destination is not a command argument or diagnostic. The client sends one AAI4
 Target-Link request, then closes its unused sending direction and receives raw
-file bytes, with a 60-second setup/exchange
-deadline after input. It prints the complete document only after successful
+file bytes, with a 60-second setup deadline after input. Established transfers retain the caller lifetime. It prints the complete document only after successful
 terminal completion and joined local stream cleanup. C0/C1 controls other than
 LF/tab, ESC and Unicode bidi controls appear as local `\uXXXX` escapes. Links
 remain text; the command does not launch or fetch them. There is no output-file
@@ -1015,10 +1007,14 @@ participant composition or installed Ubuntu workload is ready.
 The trusted publication client is
 `ardents publish /absolute/path/to/administration.sock /absolute/path/to/document`.
 On Linux it imports the selected regular file without following symlinks,
-rejects changing or oversized input, and sends only its bounded snapshot to the
-Administration owner. It returns success only after the owner confirms committed
-publication, including the actual Descriptor acknowledgement. It emits no
-document or path and does not retry. The Endpoint Administration owner launches
+checks the original bytes twice in bounded chunks, and commits only after the
+Administration owner reserves storage and receives the complete verified file. It returns success only after the owner confirms committed
+publication, including the actual Descriptor acknowledgement. An invalid
+invocation exits with status 2. A failed publication, including inaccessible
+or changed input, exits with status 1. Diagnostics distinguish file input,
+Administration connection, snapshot staging and final confirmation failures.
+They also report cancellation and timeout. Output omits file contents, paths
+and the Endpoint's private refusal reason. The Endpoint Administration owner launches
 the fixed Publisher worker with that snapshot and retains the publication after
 the command returns. Obtain its Target Link with `ardents link
 /absolute/path/to/administration.sock`; withdraw through `ardents endpoint
@@ -1083,25 +1079,20 @@ The Network root must already hold independently authenticated new State.
 Transport credentials and CA are supplied inputs; the command creates no keys.
 Only signed Epoch bundles are distributed. No Node role, acquisition, refresh,
 signing, certificate provisioning, installed startup or operator cutover is selected.
-The original native process envelope is mandatory. Output reports fixed safe
-`source.serve` phase/outcome fields. Cancellation joins State users before process
-release; readiness/output grants no authority.
+Output reports fixed `source.serve` phase and outcome fields. Cancellation
+closes State and waits for its work and reporting to finish.
 
-The original plan, certificate, private key and client CA retain direct original
-file/ancestor custody until joined retirement. Symlinks and non-single-link or
-nonregular inputs refuse; the private key belongs to the invoking user with no
-group/other access. Replacement, byte/access/ancestor loss permanently denies
-the lifetime and interrupts State; restoring a pathname cannot revive it. A
-separate invocation readmits the original inputs. There is no live PEM reload.
-State Close and original Wait join before command key/input/process release;
-input observers join before retained bytes/descriptors are released, with
-process pins last. The plan fixes the clock path, while State independently
-verifies its live mtime evidence under unchanged time/floor policy.
+At startup the command checks the plan, certificate, private key, client CA
+and their original ancestors. A symlink, changed original or non-single-link
+input refuses startup. The key must belong to the invoking user and exclude
+group and other access. The command closes those descriptors after the final
+check, before giving State the decoded TLS configuration. Later file changes
+take effect on the next invocation. State independently checks the live clock
+observation and the retained time floor.
 
 Source reports require an interruptible native stream with a one-second write
-bound. Safe failure output additionally names fixed `first_owner` and
-`cleanup_owner` categories and available original numeric `resource` facts;
-raw errors, paths, keys and request content are absent. A five-second
+bound. Failure output uses the fixed `first_owner` and `cleanup_owner`
+categories. A five-second
 completion-unavailable notice retains failure and all original custody while
 waiting for actual join, rather than returning completion from a timer.
 
@@ -1126,7 +1117,7 @@ unit policy. The second requires exactly `ardents-node-linux-amd64`,
 `snapshot.json` and `targets.json`, checks descriptor/resource agreement and
 exclusively creates `OUTPUT/infrastructure-enrollment.json`. OUTPUT is a fresh
 protected directory outside the distribution; existing or partial output is
-refused. Original root-controlled ext4 inputs and ancestors remain checked through
+refused. Original root-controlled public inputs and ancestors remain checked through
 durable output and physical Close. The receipt reports the preparation outcome
 and public output digest.
 
@@ -1139,8 +1130,7 @@ input/output effects.
 `join prepare-request` and `join prepare-plan` were removed with the transitional
 preparation (ADR-0125). Unknown operations exit with code 2 before reading
 any input.
-`ardents-next platform template` emits the exact canonical platform unit
-template (`infrastructure.PlatformUnitTemplate`); the platform-led JOIN
+Use [the fixed infrastructure unit template](../../internal/host/systemd/infrastructure.service.in) for JOIN. The platform-led JOIN
 lifecycle owns Hosting/State preparation and installed delivery. The generic
 network authority preparation below (profile/token-keys/epoch/node-*) and the
 descriptor/inventory preparation remain available.
@@ -1157,7 +1147,7 @@ The separate JOIN Release commands are:
   `--descriptor`, `--template`, `--program-custom`, `--generation-custom`,
   `--output`. After the #604 FJD stage D signing cutover they bind the
   canonical static Linux-amd64 `ardents-next` executable, exact JOIN descriptor
-  and the canonical platform unit template (`infrastructure.PlatformUnitTemplate`)
+  and the canonical platform unit template (`internal/host/systemd/infrastructure.service.in`)
   to reviewed common public claims. Initial version is 1; forward version is
   strictly above 1. Output is the fresh `join-release-plan.json`, without
   opening private keys or runtime roots.
@@ -1247,8 +1237,7 @@ ardents infrastructure sign-release descriptor sign-forward-release PUBLIC_PLAN 
 `descriptor prepare-template`, `prepare-request`, `prepare-plan`,
 `prepare-hosting` and `prepare-state` were removed. Unknown operations exit
 with code 2 before reading any input.
-`ardents-next platform template` emits the canonical platform unit template
-(`infrastructure.PlatformUnitTemplate`). After the #604 FJD stage D signing
+Use [the fixed infrastructure unit template](../../internal/host/systemd/infrastructure.service.in) for Descriptor. After the #604 FJD stage D signing
 cutover the bound program is the static Linux-amd64 `ardents-next` binary and the
 bound template is that canonical platform unit template; the signer refuses a
 substituted program or template. The exact immutable resources are

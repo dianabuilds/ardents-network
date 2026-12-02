@@ -99,10 +99,10 @@ func (b *SourceJoinBorrow) MatchSourceCaller(scope *SourceScope, caller context.
 func (b *SourceJoinBorrow) WaitRetirement(ctx context.Context) { b.pair.WaitRetirement(ctx) }
 
 func (b *SourceJoinBorrow) CheckRecipient(duty network.RetainedDuty, end time.Time) error {
-	if err := b.CheckOriginal(); err != nil {
+	if err := b.CheckLocal(); err != nil {
 		return err
 	}
-	return b.pair.CheckRecipient(duty, end)
+	return errors.Join(b.pair.CheckRecipient(duty, end), b.CheckLocal())
 }
 
 func (b *SourceJoinBorrow) OpenChannel(ctx, caller context.Context, duty network.RetainedDuty, end, setup time.Time) (*JoinChannel, uint8, error) {

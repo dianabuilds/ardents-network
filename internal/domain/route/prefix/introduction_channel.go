@@ -143,7 +143,7 @@ func (p *Prefix) openIntroductionChannel(ctx context.Context, duty network.Retai
 	if err != nil {
 		return nil, err
 	}
-	t.conn, err = p.presentRoleLane(child, ctx, t.lane, a, member, purpose, end, framing.MinDeadline(end, time.Now().Add(10*time.Second)), false)
+	t.conn, _, err = p.presentRoleLane(child, ctx, t.lane, a, member, purpose, end, framing.MinDeadline(end, time.Now().Add(10*time.Second)), false)
 	if err != nil {
 		return nil, err
 	}

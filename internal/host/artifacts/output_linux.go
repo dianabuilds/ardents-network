@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
-
-	"github.com/dianabuilds/ardents-network/internal/platform/ext4"
 )
 
 type outputAccess uint8
@@ -98,9 +96,6 @@ func publish(ctx context.Context, path string, files []Content, maximum int, sec
 			}
 		}
 		return errors.Join(parents.Check(), check(), ctx.Err())
-	}
-	if err := ext4.Require(parent.file); err != nil {
-		return errors.Join(ErrInput, err)
 	}
 	if err := errors.Join(parent.file.Sync(), barrier("before-directory", parent.file)); err != nil {
 		return err

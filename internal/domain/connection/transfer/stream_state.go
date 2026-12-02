@@ -21,11 +21,27 @@ type State struct {
 	terminal       *terminalExchange
 	ackSerial      uint64
 	ackWritten     uint64
+	acknowledged   uint64
+	ackBatchBytes  uint64
 	lastWasDataACK bool
-	draining       bool
 }
 
 func New(generation, sendLimit, receiveLimit uint64) (*State, error) {
+	return newState(generation, sendLimit, receiveLimit, 0)
+}
+
+// NewContinuous coalesces cumulative acknowledgements for the ordinary byte stream.
+func NewContinuous(generation, sendLimit, receiveLimit uint64) (*State, error) {
+	state, err := newState(generation, sendLimit, receiveLimit, 64<<10)
+	if err != nil {
+		return nil, err
+	}
+	state.send.dataLimit = wire.MaximumContinuousDataBytes
+	state.receive.dataLimit = wire.MaximumContinuousDataBytes
+	return state, nil
+}
+
+func newState(generation, sendLimit, receiveLimit, ackBatchBytes uint64) (*State, error) {
 	send, err := newSendLedger(generation, sendLimit)
 	if err != nil {
 		return nil, err
@@ -38,7 +54,7 @@ func New(generation, sendLimit, receiveLimit uint64) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &State{send: send, receive: receive, terminal: terminal}, nil
+	return &State{send: send, receive: receive, terminal: terminal, ackBatchBytes: ackBatchBytes}, nil
 }
 
 func (s *State) Generation() uint64 { return s.send.generation }
@@ -65,26 +81,29 @@ func (s *State) Progress() Progress {
 		s.terminal.receiptReceived, s.terminal.receiptConfirmed, s.terminal.terminalWritten, s.terminal.receiptWritten, s.terminal.confirmationWritten}
 }
 
-func (s *State) Peek(body []byte) (int, error) { return s.receive.peek(body) }
 func (s *State) Read(body []byte) (int, error) { return s.receive.read(body) }
-func (s *State) CheckWrite(body []byte) error {
-	if s.draining {
-		return ErrSegmentDraining
-	}
-	return s.send.checkAccept(body)
-}
+
 func (s *State) Write(body []byte) error {
-	if s.draining {
-		return ErrSegmentDraining
-	}
 	return s.send.accept(body)
 }
+
+// SendSpace reports how many new bytes may enter both send bounds.
+func (s *State) SendSpace() uint64 { return s.send.space() }
+
+// ExpandSendReplay transfers a reserved window to an active continuous sender.
+// The caller holds the Stream lock and retains that reservation until join.
+func (s *State) ExpandSendReplay() bool {
+	if s.send.dataLimit != wire.MaximumContinuousDataBytes || s.send.closed ||
+		s.send.capacity != logicalQueueLimit || len(s.send.data) == 0 {
+		return false
+	}
+	s.send.growReplay()
+	return true
+}
+
 func (s *State) InputClosed() bool { return s.send.closed }
 
 func (s *State) CloseInput() error {
-	if s.draining && !s.send.closed {
-		return ErrSegmentDraining
-	}
 	return s.terminal.closeLocal(s.send.closeInput())
 }
 
@@ -129,12 +148,19 @@ func (s *State) AcceptRecord(record wire.Record) error {
 // Stream separately retains delivery, logical outcome and the physical tail.
 func (s *State) TerminalComplete() bool { return s.terminal.complete(s.send.base) }
 
+// PeerConfirmedTerminal permits waiting for local delivery or the original
+// writer after the exact peer CLOSE. It cannot supply a successful outcome.
+func (s *State) PeerConfirmedTerminal() bool { return s.terminal.peerConfirmed(s.send.base) }
+
 func (s *State) DeliveryComplete() bool {
 	return s.receive.readAt == s.receive.next && s.TerminalComplete()
 }
 
-// RetireObservation finishes the counter contribution once on original retirement.
-func (s *State) RetireObservation() {
+// Retire releases storage and measurements after all actors have joined and
+// the caller has sealed further effects. Terminal evidence remains available.
+func (s *State) Retire() {
 	s.send.retireObservation()
 	s.receive.retireObservation()
+	s.send.data = nil
+	s.receive.data = nil
 }

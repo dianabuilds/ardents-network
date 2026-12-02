@@ -66,8 +66,16 @@ func TestFrameScheduleControlAlternatesWithRoundRobinData(t *testing.T) {
 	}
 	s.mu.Lock()
 	outbound, control := s.outbound, s.controlQueued
+	writing := s.writing
+	retained := false
+	for _, turn := range s.output[:cap(s.output)] {
+		retained = retained || turn != nil
+	}
 	s.mu.Unlock()
 	if outbound != 0 || control != 0 {
 		t.Fatalf("output accounting leaked: %d %d", outbound, control)
+	}
+	if writing || retained {
+		t.Fatalf("output still owns a frame: writing=%v retained=%v", writing, retained)
 	}
 }

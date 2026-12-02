@@ -13,12 +13,6 @@ func runNode(ctx context.Context, args []string, out, diagnostic io.Writer) int 
 	if ctx == nil || len(args) == 0 {
 		return 2
 	}
-	if args[0] == "inspect-process" {
-		if len(args) != 1 {
-			return 2
-		}
-		return nodecommand.InspectProcess(ctx, out)
-	}
 	if args[0] == "prepare-plan" {
 		return runtimeplan.Run(ctx, args[1:], out)
 	}

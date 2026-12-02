@@ -87,11 +87,8 @@
 //     inspection_closure_linux_test.go)
 //   - repair policy: source_repair.go and node_duty_repair.go
 //     (source_repair_test.go, node_duty_repair_test.go)
-//   - repair adapters (linux): source_repair_linux.go, node_duty_entrypoints_linux.go,
-//     stoppedunit/ (pure stopped-unit and declaration checks),
-//     node_duty_repair_linux.go (source_repair_linux_test.go,
-//     introduction_repair_native_linux_test.go,
-//     node_duty_repair_linux_test.go)
+//   - retained_repair.go holds both leases across reobservation by the installed
+//     infrastructure launch owner before the one participation commit.
 //
 // Initial Source preparation is composed by network/source/preparation;
 // State retains signed history acceptance and durable ownership.

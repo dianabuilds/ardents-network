@@ -5,8 +5,8 @@ import (
 	"errors"
 	"io"
 	"math"
+	"net"
 	"path/filepath"
-	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	"github.com/dianabuilds/ardents-network/internal/host/snapshot"
@@ -19,21 +19,42 @@ func PublishLocal(ctx context.Context, socket, path string) error {
 	if ctx == nil || !filepath.IsAbs(socket) || !filepath.IsAbs(path) {
 		return endpointstream.ErrInvalidLocalInput
 	}
-	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	outcome, err := requestSnapshot(bounded, socket, func(output io.ReadWriter) error {
-		return localsnapshot.CopyVerified(bounded, path, math.MaxInt64, func(size int64) (io.Writer, error) {
+	err := snapshot.SendVerified(ctx, path, math.MaxInt64, func(size int64, copyFile func(io.Writer) error) error {
+		_, err := requestSnapshot(ctx, socket, func(output io.ReadWriter) error {
 			if err := beginSnapshot(output, size); err != nil {
-				return nil, err
+				return err
 			}
-			return output, nil
+			return copyFile(output)
 		})
+		return err
 	})
-	if err != nil {
-		return errors.Join(err, bounded.Err())
+	if errors.Is(err, snapshot.ErrInvalidInput) {
+		return errors.Join(endpointstream.ErrInvalidLocalInput, err)
 	}
-	if outcome != Published {
-		return errors.New("document publication did not commit")
+	return err
+}
+
+// PublishFailure reports a local publication failure without naming the file,
+// socket, or the Endpoint's private reason for refusing work.
+func PublishFailure(err error) string {
+	const inspectPublication = " Check the ardents-endpoint service log for the publication stage."
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "publication cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "publication timed out"
+	case errors.Is(err, endpointstream.ErrInvalidLocalInput):
+		return "publication requires an accessible, unchanged regular file"
+	case errors.Is(err, errSnapshotRefused):
+		return "Endpoint did not accept the snapshot for staging." + inspectPublication
+	case errors.Is(err, errAdministrationResponse):
+		return "Endpoint did not confirm publication." + inspectPublication
 	}
-	return nil
+	if timeout, ok := errors.AsType[net.Error](err); ok && timeout.Timeout() {
+		return "publication timed out"
+	}
+	if failure, ok := errors.AsType[*net.OpError](err); ok && failure.Op == "dial" {
+		return "could not connect to Endpoint Administration"
+	}
+	return "publication outcome unknown"
 }

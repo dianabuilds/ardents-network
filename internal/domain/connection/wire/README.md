@@ -1,6 +1,8 @@
 # Service Connection wire
 
-Interface: `Read`, `Write`, `ReadStream` implement the closed v3 record grammar.
+`Read`, `Write` and the stream-only readers implement the closed v3 record
+grammar. The ordinary stream uses `ReadContinuousStream` and
+`WriteContinuousRecord` with up to 48 KiB of Data per record.
 `InitialRequestBytes` and `InitialResponseBytes` bound exactly the two fixed
 records in each initial coalesced flight. They permit bounded read-ahead without
 consuming any following Application record and change no accepted encoding.

@@ -66,6 +66,8 @@ func readFrames(reader io.Reader, application interface {
 	CloseInput() error
 }) error {
 	var header [4]byte
+	var payload []byte
+	defer func() { clear(payload) }()
 	for {
 		if _, err := io.ReadFull(reader, header[:]); err != nil {
 			return err
@@ -77,12 +79,19 @@ func readFrames(reader io.Reader, application interface {
 		if length > endpointstream.MaximumFrame {
 			return errors.New("local Application frame exceeds its bound")
 		}
-		data := make([]byte, int(length))
+		if payload == nil {
+			payload = make([]byte, endpointstream.MaximumFrame)
+		}
+		data := payload[:length]
 		if _, err := io.ReadFull(reader, data); err != nil {
 			return err
 		}
-		if _, err := application.Write(data); err != nil {
+		n, err := application.Write(data)
+		if err != nil {
 			return err
+		}
+		if n != len(data) {
+			return io.ErrShortWrite
 		}
 	}
 }

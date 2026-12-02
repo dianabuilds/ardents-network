@@ -65,7 +65,7 @@ func TestDetachedTerminationRetainsOriginalCapacityUntilItsOwnReturn(t *testing.
 	if _, err := held.DetachTermination(); !errors.Is(err, ErrUnavailable) {
 		t.Fatal("original share detached twice", err)
 	}
-	if _, err := b.ReserveAdditionalJoint(ctx, held, JointTraffic{Tx: 1, Total: 1}); !errors.Is(err, ErrUnavailable) {
+	if _, err := b.ReserveAdditionalJoint(ctx, held, AdditionalReservationRequest{Work: JointTraffic{Tx: 1, Total: 1}}); !errors.Is(err, ErrUnavailable) {
 		t.Fatal("detached work lent termination coverage", err)
 	}
 	copyOfWork := *held

@@ -24,4 +24,5 @@ const (
 	ClosedCarrierTCP   CarrierProfile = "ardents-carrier-tcp-tls-v2"
 	ClosedCarrierQUIC  CarrierProfile = "ardents-carrier-quic-v2"
 	ClosedRouteProfile                = "ardents-route-v3"
+	ClosedRouteALPN                   = ClosedRouteProfile + "-join-refill-1"
 )

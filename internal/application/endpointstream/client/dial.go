@@ -49,7 +49,7 @@ func Dial(ctx context.Context, path string, destination endpointstream.Request) 
 	if err != nil {
 		return nil, errors.New("local Application dial input is invalid")
 	}
-	return dialLocalStream(ctx, path, request, true)
+	return dialLocalStream(ctx, path, request, time.Time{})
 }
 
 // DialPublishedStream requests the fixed byte-stream profile through local
@@ -58,11 +58,14 @@ func DialPublishedStream(ctx context.Context, path string) (endpointstream.Strea
 	if ctx == nil || path == "" {
 		return nil, errors.New("local Application dial input is invalid")
 	}
-	return dialLocalStream(ctx, path, []byte(endpointstream.PublishByteStreamRequest), true)
+	return dialLocalStream(ctx, path, []byte(endpointstream.PublishByteStreamRequest), time.Now().Add(endpointstream.PublisherSetupTimeout))
 }
 
-func dialLocalStream(ctx context.Context, path string, request []byte, directionalEOF bool) (endpointstream.Stream, error) {
-	raw, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+func dialLocalStream(ctx context.Context, path string, request []byte, setupDeadline time.Time) (endpointstream.Stream, error) {
+	if deadline, ok := ctx.Deadline(); ok && (setupDeadline.IsZero() || deadline.Before(setupDeadline)) {
+		setupDeadline = deadline
+	}
+	raw, err := (&net.Dialer{Deadline: setupDeadline}).DialContext(ctx, "unix", path)
 	if err != nil {
 		return nil, err
 	}
@@ -79,8 +82,8 @@ func dialLocalStream(ctx context.Context, path string, request []byte, direction
 	if !ok {
 		return nil, errors.New("local Application attachment is not a Unix connection")
 	}
-	if deadline, available := ctx.Deadline(); available {
-		_ = connection.SetDeadline(deadline)
+	if err := connection.SetDeadline(setupDeadline); err != nil {
+		return nil, setupError(ctx, err)
 	}
 	if _, err := connection.Write(request); err != nil {
 		return nil, setupError(ctx, err)
@@ -96,9 +99,11 @@ func dialLocalStream(ctx context.Context, path string, request []byte, direction
 		}
 		return nil, setupError(ctx, endpointstream.Refuse(outcome))
 	}
-	_ = connection.SetDeadline(time.Time{})
+	if err := connection.SetDeadline(time.Time{}); err != nil {
+		return nil, setupError(ctx, err)
+	}
 	opened := newClientWithStop(connection, stopCancellation)
-	opened.directionalEOF = directionalEOF
+	opened.directionalEOF = true
 	go opened.receive()
 	if !guard.handoff(func() { _ = opened.Close() }) {
 		_ = opened.Close()

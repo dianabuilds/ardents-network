@@ -40,6 +40,7 @@ func TestNativeEndpointPlatformLedIdle(t *testing.T) {
 			t.Logf("participant journal:\n%s", journal)
 		}
 	})
+	endpointfixture.PrepareLaunchQuota(t, stand.Base, stand.Program, "idle-measurement", stand.UID, stand.GID)
 	original := endpointfixture.StartOriginalEndpoint(t)
 	grant(t, original)
 	endpointfixture.WaitOriginalReader(t, stand.ApplicationSock, original, stand.UID, stand.GID, 30*time.Second)

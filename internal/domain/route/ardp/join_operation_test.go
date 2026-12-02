@@ -12,17 +12,17 @@ import (
 
 func TestJoinRequestMatchesIndependentWire(t *testing.T) {
 	// Protocol oracle: operation, local nonce, secret, side, context, u64
-	// deadline, then exactly 3990 zero bytes. No encoder supplies this input.
-	prefix, err := hex.DecodeString("05" + strings.Repeat("11", 32) + strings.Repeat("22", 32) + "02" + strings.Repeat("33", 32) + "0000000071234567")
+	// deadline, version 1, 128 KiB receive credit and zero padding.
+	prefix, err := hex.DecodeString("05" + strings.Repeat("11", 32) + strings.Repeat("22", 32) + "02" + strings.Repeat("33", 32) + "00000000712345670100020000")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wire := append(prefix, make([]byte, 3990)...)
+	wire := append(prefix, make([]byte, 3985)...)
 	var nonce, secret, context [32]byte
 	copy(nonce[:], bytes.Repeat([]byte{0x11}, 32))
 	copy(secret[:], bytes.Repeat([]byte{0x22}, 32))
 	copy(context[:], bytes.Repeat([]byte{0x33}, 32))
-	want := ardp.JoinRequest{Nonce: nonce, Secret: secret, Side: 2, Context: context, Deadline: time.Unix(0x71234567, 0).UTC()}
+	want := ardp.JoinRequest{Nonce: nonce, Secret: secret, Side: 2, Context: context, Deadline: time.Unix(0x71234567, 0).UTC(), ReceiveCredit: 128 << 10}
 	got, err := ardp.DecodeJoinRequest(wire)
 	if err != nil || got != want {
 		t.Fatal("independent JOIN request refused or changed", err)
@@ -33,21 +33,26 @@ func TestJoinRequestMatchesIndependentWire(t *testing.T) {
 	}
 }
 
-func TestJoinResultIsFixedEmptyAndBoundToLocalNonce(t *testing.T) {
+func TestJoinResultBindsVersionAndBothWindowsToLocalNonce(t *testing.T) {
 	var nonce [32]byte
 	nonce[0], nonce[31] = 0x41, 0x99
 	for status := uint8(0); status <= 4; status++ {
 		wire := make([]byte, 16384)
-		wire[0], wire[31], wire[32] = 0x41, 0x99, status
-		encoded, err := ardp.EncodeJoinResult(nonce, status)
+		wire[0], wire[31], wire[32], wire[33] = 0x41, 0x99, status, 1
+		want := ardp.JoinResult{Status: status}
+		if status == 0 {
+			wire[35], wire[39] = 4, 2
+			want.SendCredit, want.ReceiveCredit = 256<<10, 128<<10
+		}
+		encoded, err := ardp.EncodeJoinResult(nonce, want)
 		if err != nil || !bytes.Equal(encoded, wire) {
-			t.Fatal("JOIN RESULT changed size, nonce, status or empty payload", err)
+			t.Fatal("JOIN RESULT differs from the independent wire", err)
 		}
 		actual, err := ardp.DecodeJoinResult(wire, nonce)
-		if err != nil || actual != status {
+		if err != nil || actual != want {
 			t.Fatal("independent RESULT refused", err)
 		}
-		for _, offset := range []int{0, 31, 33, 34, 35, 16383} {
+		for _, offset := range []int{0, 31, 33, 34, 35, 39, 42, 16383} {
 			altered := bytes.Clone(wire)
 			altered[offset] ^= 1
 			if _, err := ardp.DecodeJoinResult(altered, nonce); err == nil {
@@ -55,7 +60,7 @@ func TestJoinResultIsFixedEmptyAndBoundToLocalNonce(t *testing.T) {
 			}
 		}
 	}
-	if _, err := ardp.EncodeJoinResult(nonce, 5); err == nil {
+	if _, err := ardp.EncodeJoinResult(nonce, ardp.JoinResult{Status: 5}); err == nil {
 		t.Fatal("unknown result status accepted")
 	}
 }
@@ -64,6 +69,7 @@ func TestJoinRequestRejectsMalformedAndConcatenatedOperations(t *testing.T) {
 	// Sparse literal fields keep the decoder checks independent of its encoder.
 	wire := make([]byte, 4096)
 	wire[0], wire[1], wire[33], wire[65], wire[66], wire[105] = 5, 1, 2, 1, 3, 1
+	wire[106], wire[108] = 1, 1
 	if _, err := ardp.DecodeJoinRequest(wire); err != nil {
 		t.Fatal("valid independent control", err)
 	}
@@ -78,7 +84,10 @@ func TestJoinRequestRejectsMalformedAndConcatenatedOperations(t *testing.T) {
 		"unknown-side":    func(b []byte) []byte { b[65] = 3; return b },
 		"zero-deadline":   func(b []byte) []byte { b[105] = 0; return b },
 		"overflow":        func(b []byte) []byte { b[98] = 0x80; return b },
-		"padding-first":   func(b []byte) []byte { b[106] = 1; return b },
+		"legacy-version":  func(b []byte) []byte { clear(b[106:111]); return b },
+		"future-version":  func(b []byte) []byte { b[106] = 2; return b },
+		"invalid-credit":  func(b []byte) []byte { b[108] = 3; return b },
+		"padding-first":   func(b []byte) []byte { b[111] = 1; return b },
 		"padding-last":    func(b []byte) []byte { b[4095] = 1; return b },
 	} {
 		t.Run(name, func(t *testing.T) {

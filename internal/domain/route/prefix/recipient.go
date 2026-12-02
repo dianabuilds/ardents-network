@@ -111,20 +111,24 @@ func resolveRendezvous(leg selection.Leg, deadline time.Time, view network.Runti
 // joinRecipient keeps every original parent, recipient, Epoch and profile
 // horizon at the frame-effect boundary. The acquisition checks its caller and
 // each original lifetime on both sides of these potentially durable reads.
-func (p *Prefix) joinRecipient(incoming network.RetainedDuty, end time.Time) error {
-	view, err := p.observeOriginal()
-	if err != nil {
-		return err
+func (p *Prefix) joinRecipient(view *network.RuntimeView, incoming network.RetainedDuty, end time.Time) error {
+	if view == nil {
+		current, err := p.observeOriginal()
+		if err != nil {
+			return err
+		}
+		view = &current
 	}
-	duty, err := p.config.Leg.RendezvousDuty(view, incoming.NodeID, incoming.RecordGeneration, nil)
-	if err != nil || duty != incoming || end.After(p.config.Deadline) || end.After(incoming.RecordValidUntil) || end.After(incoming.Epoch.ValidUntil) || end.After(p.config.Leg.Profile.NotAfter) || !time.Now().Before(end) {
+	duty, err := p.config.Leg.RendezvousDuty(*view, incoming.NodeID, incoming.RecordGeneration, nil)
+	now := time.Now()
+	if err != nil || duty != incoming || end.After(p.config.Deadline) || end.After(incoming.RecordValidUntil) || end.After(incoming.Epoch.ValidUntil) || end.After(p.config.Leg.Profile.NotAfter) || !now.Before(end) {
 		return errors.Join(errors.New("route JOIN recipient or horizon differs"), err)
+	}
+	if err := view.MatchDuty(incoming, now); err != nil {
+		return err
 	}
 	// The recipient check fully observed this same physical leg. Report only
 	// its still-current completion to periodic supervision; the next effect
 	// independently performs this entire observation again.
-	if p.config.Leg.Check(view, time.Now()) == nil && p.caller.Err() == nil && p.ctx.Err() == nil {
-		p.observation.completed()
-	}
-	return nil
+	return p.originalCurrent(view)
 }

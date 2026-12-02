@@ -20,7 +20,7 @@ func TestAdditionalReservationKeepsOriginalTermination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addition, err := b.ReserveAdditionalJoint(t.Context(), original, JointTraffic{Tx: 200, Total: 200})
+	addition, err := b.ReserveAdditionalJoint(t.Context(), original, AdditionalReservationRequest{Work: JointTraffic{Tx: 200, Total: 200}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestAdditionalReservationKeepsOriginalTermination(t *testing.T) {
 	if err != nil || view.ReservedBytes != 530 {
 		t.Fatalf("early release returned retained capacity: %+v / %v", view, err)
 	}
-	if extra, err := b.ReserveAdditionalJoint(t.Context(), original, JointTraffic{Tx: 1, Total: 1}); err == nil {
+	if extra, err := b.ReserveAdditionalJoint(t.Context(), original, AdditionalReservationRequest{Work: JointTraffic{Tx: 1, Total: 1}}); err == nil {
 		_ = extra.Release(t.Context())
 		t.Fatal("sealed original admitted another addition")
 	}
@@ -67,7 +67,7 @@ func TestAdditionalJointReservationCountsSharedWorkOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addition, err := b.ReserveAdditionalJoint(t.Context(), original, JointTraffic{Tx: 50, Rx: 50, Total: 50})
+	addition, err := b.ReserveAdditionalJoint(t.Context(), original, AdditionalReservationRequest{Work: JointTraffic{Tx: 50, Rx: 50, Total: 50}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,24 +90,52 @@ func TestAdditionalJointReservationCountsSharedWorkOnce(t *testing.T) {
 func TestJointCoverageCannotBorrowTerminationOrForeignOwner(t *testing.T) {
 	root, reading, now := hostingFixture(t)
 	b := openHostingFixture(t, root, reading, now)
-	original, err := b.Reserve(t.Context(), ReservationRequest{Work: Traffic{Tx: 100}, Termination: Traffic{Tx: 200}, WorkUntil: now.Add(time.Minute), HoldUntil: now.Add(2 * time.Minute)})
+	measure := b.measure
+	observations := 0
+	b.measure = func(interfaces []string) (counters.Reading, error) {
+		observations++
+		return measure(interfaces)
+	}
+	deadline := now.Add(time.Minute)
+	required := JointTraffic{Tx: 150, Rx: 150, Total: 150}
+	request := ReservationRequest{Work: Traffic{Tx: 100}, Termination: Traffic{Tx: 200}, WorkUntil: deadline,
+		HoldUntil: deadline.Add(time.Minute), RequiredWork: required}
+	if original, err := b.Reserve(t.Context(), request); original != nil || !errors.Is(err, ErrCapacity) {
+		t.Fatal("initial work borrowed termination coverage", err)
+	}
+	request.RequiredWork = JointTraffic{Tx: 100, Rx: 100, Total: 100}
+	observations = 0
+	original, err := b.Reserve(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer original.Release(t.Context())
-	if err = b.CoversJoint(t.Context(), original, JointTraffic{Tx: 150, Rx: 150, Total: 150}); !errors.Is(err, ErrCapacity) {
-		t.Fatal("termination funded new work", err)
+	if observations != 1 {
+		t.Fatal("initial work coverage and reservation used separate observations", observations)
 	}
-	if err = b.CoversJoint(t.Context(), original, JointTraffic{Tx: 100, Rx: 100, Total: 100}); err != nil {
-		t.Fatal(err)
+	extra := AdditionalReservationRequest{Work: JointTraffic{Tx: 50, Rx: 50, Total: 50}, RequiredOriginalWork: required}
+	if addition, err := b.ReserveAdditionalJoint(t.Context(), original, extra); addition != nil || !errors.Is(err, ErrCapacity) {
+		t.Fatal("refill borrowed termination coverage", err)
 	}
+	extra.RequiredOriginalWork = request.RequiredWork
 	other := openHostingFixture(t, root, reading, now)
-	if err = other.CoversJoint(t.Context(), original, JointTraffic{Tx: 100, Rx: 100, Total: 100}); !errors.Is(err, ErrUnavailable) {
+	if addition, err := other.ReserveAdditionalJoint(t.Context(), original, extra); addition != nil || !errors.Is(err, ErrUnavailable) {
 		t.Fatal("foreign budget used original", err)
 	}
 	view, err := b.Observe(t.Context())
 	if err != nil || view.ReservedBytes != 300 {
 		t.Fatalf("coverage check changed reservation: %+v / %v", view, err)
+	}
+	observations = 0
+	addition, err := b.ReserveAdditionalJoint(t.Context(), original, extra)
+	if err != nil {
+		t.Fatal("valid original work did not admit refill", err)
+	}
+	if err := addition.Release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if observations != 2 {
+		t.Fatal("expected one observation for refill and one for its return", observations)
 	}
 }
 
@@ -127,7 +155,7 @@ func TestConcurrentAdditionalReservationsReturnOnlyOwnCapacity(t *testing.T) {
 	for range 2 {
 		go func() {
 			<-start
-			h, e := b.ReserveAdditionalJoint(t.Context(), original, JointTraffic{Tx: 50, Total: 50})
+			h, e := b.ReserveAdditionalJoint(t.Context(), original, AdditionalReservationRequest{Work: JointTraffic{Tx: 50, Total: 50}})
 			results <- result{h, e}
 		}()
 	}
@@ -174,7 +202,7 @@ func TestAdditionalPostCommitCancellationReturnsOnlyAddition(t *testing.T) {
 		}
 		return *now
 	}
-	addition, err := b.ReserveAdditionalJoint(ctx, original, JointTraffic{Tx: 50, Total: 50})
+	addition, err := b.ReserveAdditionalJoint(ctx, original, AdditionalReservationRequest{Work: JointTraffic{Tx: 50, Total: 50}})
 	if addition != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("late cancellation transferred: %v / %v", addition, err)
 	}
@@ -210,7 +238,7 @@ func TestAdditionalPostCommitOriginalReleasePreventsHandoff(t *testing.T) {
 		}
 		return *now
 	}
-	addition, err := b.ReserveAdditionalJoint(t.Context(), original, JointTraffic{Tx: 50, Total: 50})
+	addition, err := b.ReserveAdditionalJoint(t.Context(), original, AdditionalReservationRequest{Work: JointTraffic{Tx: 50, Total: 50}})
 	if addition != nil || !errors.Is(err, ErrCapacity) || !sealed {
 		t.Fatalf("sealed original transferred addition: %v / %v / %v", addition, err, sealed)
 	}
@@ -234,7 +262,7 @@ func TestAdditionalUncertainReturnRetainsOriginalCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addition, err := b.ReserveAdditionalJoint(t.Context(), original, JointTraffic{Tx: 50, Total: 50})
+	addition, err := b.ReserveAdditionalJoint(t.Context(), original, AdditionalReservationRequest{Work: JointTraffic{Tx: 50, Total: 50}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,12 +315,12 @@ func TestAdditionalReservationRejectsForeignAndExpiredOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer original.Release(t.Context())
-	if addition, err := other.ReserveAdditionalJoint(t.Context(), original, JointTraffic{Tx: 10, Total: 10}); err == nil {
+	if addition, err := other.ReserveAdditionalJoint(t.Context(), original, AdditionalReservationRequest{Work: JointTraffic{Tx: 10, Total: 10}}); err == nil {
 		_ = addition.Release(t.Context())
 		t.Fatal("another owner acquired original coverage")
 	}
 	*now = now.Add(time.Minute)
-	if addition, err := b.ReserveAdditionalJoint(t.Context(), original, JointTraffic{Tx: 10, Total: 10}); err == nil {
+	if addition, err := b.ReserveAdditionalJoint(t.Context(), original, AdditionalReservationRequest{Work: JointTraffic{Tx: 10, Total: 10}}); err == nil {
 		_ = addition.Release(t.Context())
 		t.Fatal("addition renewed original work deadline")
 	}

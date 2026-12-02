@@ -176,9 +176,6 @@ func signNodeReleasePurpose(role nodeReleaseRole, ctx context.Context, args []st
 		if parent.Info().Mode() != os.ModeDir|0700 {
 			return nil, artifactio.ErrInput
 		}
-		if err := artifactio.RequireExt4(parent.Descriptor()); err != nil {
-			return nil, errors.Join(artifactio.ErrInput, err)
-		}
 		probe, err := artifactio.OpenChild(parent, filepath.Base(path), false)
 		if probe != nil {
 			return nil, errors.Join(artifactio.ErrInput, probe.Close())
@@ -213,7 +210,7 @@ func signNodeReleasePurpose(role nodeReleaseRole, ctx context.Context, args []st
 				return artifactio.ErrInput
 			}
 		}
-		return inputs.CheckProtected()
+		return inputs.CheckRootOwned()
 	}
 	if err := check(); err != nil {
 		return nil, err

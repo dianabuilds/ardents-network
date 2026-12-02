@@ -8,7 +8,7 @@ import (
 // The retired predecessor directories cannot import current code or be
 // imported by it. The separate Route migration check still applies.
 func retiredPackageImport(source, local string, localImport bool) bool {
-	for _, directory := range []string{"internal/successor", "internal/nodeidentity", "internal/platform/installation"} {
+	for _, directory := range []string{"internal/successor", "internal/nodeidentity", "internal/platform", "internal/processguard"} {
 		if strings.HasPrefix(source, directory+"/") || localImport && (local == directory || strings.HasPrefix(local, directory+"/")) {
 			return true
 		}

@@ -11,7 +11,7 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 				dependency == "go.opentelemetry.io/proto/otlp/collector/metrics/v1" ||
 				dependency == "go.opentelemetry.io/proto/otlp/collector/trace/v1" || dependency == "google.golang.org/protobuf/proto")
 		case "tests/e2e/node/source_lifecycle_native_linux_test.go":
-			return explicitImportResult(dependency == "github.com/dianabuilds/ardents-network/internal/domain/enrollment" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/network/duty" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/network/epoch" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/network/source" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/network/state" || dependency == "github.com/dianabuilds/ardents-network/internal/host/systemd" || dependency == "github.com/dianabuilds/ardents-network/internal/platform/processguard" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/release" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure" || dependency == "github.com/dianabuilds/ardents-network/tests/epochfixture/network" || dependency == "github.com/theupdateframework/go-tuf/v2/metadata" || dependency == "github.com/dianabuilds/ardents-network/tests/e2e/node" || dependency == "github.com/dianabuilds/ardents-network/tests/e2e/source")
+			return explicitImportResult(dependency == "github.com/dianabuilds/ardents-network/internal/domain/enrollment" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/network/duty" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/network/epoch" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/network/source" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/network/state" || dependency == "github.com/dianabuilds/ardents-network/internal/host/systemd" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/release" || dependency == "github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure" || dependency == "github.com/dianabuilds/ardents-network/tests/epochfixture/network" || dependency == "github.com/theupdateframework/go-tuf/v2/metadata" || dependency == "github.com/dianabuilds/ardents-network/tests/e2e/node" || dependency == "github.com/dianabuilds/ardents-network/tests/e2e/source")
 		case "tests/e2e/node/network_commands_unix_test.go":
 			return explicitImportResult(dependency == modulePath+"/internal/domain/admission" || dependency == modulePath+"/internal/domain/admission/quota" ||
 				dependency == modulePath+"/internal/domain/admission/receiving" || dependency == modulePath+"/internal/domain/admission/stock" ||
@@ -99,7 +99,7 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 				return importDenied
 			}
 		case "tests/e2e/node/source_native_linux_test.go":
-			return explicitImportResult(local == "internal/domain/network/epoch" || local == "internal/domain/network/source" || local == "internal/domain/network/source/servingdeclaration" || local == "internal/domain/network/state" || local == "internal/platform/processguard" || local == "tests/epochfixture/network" || local == "tests/e2e/node" || local == "tests/e2e/source")
+			return explicitImportResult(local == "internal/domain/network/epoch" || local == "internal/domain/network/source" || local == "internal/domain/network/source/servingdeclaration" || local == "internal/domain/network/state" || local == "internal/domain/node/plan" || local == "tests/epochfixture/network" || local == "tests/e2e/node" || local == "tests/e2e/source")
 		case "tests/e2e/node/source_preparation_process_linux_test.go":
 			return explicitImportResult(local == "internal/domain/endpoint" || local == "internal/domain/network/source" || local == "internal/domain/network/source/servingdeclaration" || local == "internal/domain/network/state" || local == "internal/host/artifacts" || local == "tests/epochfixture/network" || local == "internal/domain/network/source/serving" || local == "tests/e2e/node" || local == "tests/e2e/source")
 		}
@@ -112,7 +112,7 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 		case "internal/domain/admission", "internal/domain/admission/issuer", "internal/domain/admission/quota",
 			"internal/domain/admission/stock", "internal/domain/admission/token", "internal/domain/endpoint/funding", "internal/domain/endpoint/session",
 			"internal/domain/hosting", "internal/domain/network", "internal/domain/network/epoch", "internal/domain/network/state",
-			"internal/platform/processguard", "tests/epochfixture/network":
+			"internal/domain/node/plan", "tests/epochfixture/network":
 			return importAllowed
 		default:
 			return importDenied
@@ -122,7 +122,7 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 		switch local {
 		case "internal/domain/admission", "internal/domain/admission/issuer", "internal/domain/admission/quota", "internal/domain/admission/stock",
 			"internal/domain/admission/token", "internal/domain/endpoint/funding", "internal/domain/hosting", "internal/domain/network/duty",
-			"internal/domain/network/epoch", "internal/domain/network/state", "internal/platform/processguard", "internal/domain/reachability", "tests/epochfixture/network":
+			"internal/domain/network/epoch", "internal/domain/network/state", "internal/domain/node/plan", "internal/domain/reachability", "tests/epochfixture/network":
 			return importAllowed
 		default:
 			return importDenied
@@ -133,7 +133,7 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 		case "internal/domain/admission", "internal/domain/admission/issuer", "internal/domain/admission/quota",
 			"internal/domain/admission/stock", "internal/domain/admission/token", "internal/domain/endpoint/funding", "internal/domain/hosting",
 			"internal/domain/network", "internal/domain/network/duty", "internal/domain/network/epoch", "internal/domain/network/state",
-			"internal/platform/processguard", "tests/epochfixture/network":
+			"internal/domain/node/plan", "tests/epochfixture/network":
 			return importAllowed
 		default:
 			return importDenied
@@ -162,27 +162,27 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 	}
 	if localImport && source == "tests/e2e/node/receiving_startup_native_linux_test.go" {
 		return explicitImportResult(local == "internal/domain/hosting" || local == "internal/domain/network/duty" || local == "internal/domain/network/epoch" ||
-			local == "internal/platform/processguard" || local == "tests/epochfixture/network")
+			local == "internal/domain/node/plan" || local == "tests/epochfixture/network")
 	}
 	if localImport && (source == "tests/e2e/node/forwarding_startup_native_linux_test.go" || source == "tests/e2e/node/completion_native_linux_test.go") {
 		return explicitImportResult(local == "internal/domain/hosting" || local == "internal/domain/network/duty" || local == "internal/domain/network/epoch" ||
-			local == "internal/domain/network/state" || local == "internal/platform/processguard" || local == "tests/epochfixture/network")
+			local == "internal/domain/network/state" || local == "internal/domain/node/plan" || local == "tests/epochfixture/network")
 	}
 	if localImport && source == "tests/e2e/node/issuer_exchange_native_linux_test.go" {
 		return explicitImportResult(local == "internal/domain/admission" || local == "internal/domain/endpoint/funding" || local == "internal/domain/hosting" ||
-			local == "internal/domain/network/epoch" || local == "internal/domain/network/state" || local == "internal/platform/processguard" ||
+			local == "internal/domain/network/epoch" || local == "internal/domain/network/state" || local == "internal/domain/node/plan" ||
 			local == "tests/epochfixture/network")
 	}
 	if localImport && source == "tests/e2e/node/issuer_startup_native_linux_test.go" {
 		return explicitImportResult(local == "internal/domain/admission/issuance" || local == "internal/domain/admission/issuer" || local == "internal/domain/admission/quota" || local == "internal/domain/hosting" ||
-			local == "internal/domain/network/duty" || local == "internal/domain/network/epoch" || local == "internal/platform/processguard" || local == "tests/epochfixture/network")
+			local == "internal/domain/network/duty" || local == "internal/domain/network/epoch" || local == "internal/domain/node/plan" || local == "tests/epochfixture/network")
 	}
 	if localImport && source == "tests/e2e/node/issuer_inputs_linux.go" {
 		return explicitImportResult(local == "internal/domain/admission/issuance" || local == "internal/domain/admission/issuer" || local == "internal/domain/admission/quota")
 	}
 	if localImport && source == "tests/e2e/node/retained_lifecycle_native_linux_test.go" {
 		return explicitImportResult(local == "internal/domain/hosting" || local == "internal/domain/network/duty" ||
-			local == "internal/platform/processguard" || local == "internal/domain/reachability" || local == "tests/epochfixture/network")
+			local == "internal/domain/node/plan" || local == "internal/domain/reachability" || local == "tests/epochfixture/network")
 	}
 	if localImport && (source == "tests/e2e/node/processfixture/hosting_fixture_linux.go" || source == "tests/e2e/node/processfixture/hosting_return_linux.go") {
 		return explicitImportResult(local == "internal/domain/hosting")
@@ -266,7 +266,7 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 	if localImport && source == "internal/domain/node/runtime/introduction_exchange_native_linux_test.go" {
 		switch local {
 		case "internal/domain/endpoint/funding", "internal/domain/endpoint/session", "internal/domain/hosting",
-			"internal/domain/network/epoch", "internal/domain/network/state", "internal/platform/processguard", "internal/domain/route/capsule",
+			"internal/domain/network/epoch", "internal/domain/network/state", "internal/domain/node/plan", "internal/domain/route/capsule",
 			"internal/domain/route/introduction", "tests/epochfixture/network":
 			return importAllowed
 		}
@@ -276,7 +276,7 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 		case "internal/domain/admission", "internal/domain/admission/issuer", "internal/domain/admission/quota",
 			"internal/domain/admission/stock", "internal/domain/admission/token", "internal/domain/endpoint/funding",
 			"internal/domain/endpoint/session", "internal/domain/hosting", "internal/domain/network/epoch",
-			"internal/domain/network/state", "internal/platform/processguard", "internal/domain/reachability",
+			"internal/domain/network/state", "internal/domain/node/plan", "internal/domain/reachability",
 			"internal/domain/route/introduction", "tests/epochfixture/network":
 			return importAllowed
 		}
@@ -405,7 +405,7 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 		switch local {
 		case "internal/domain/admission", "internal/domain/admission/issuer", "internal/domain/admission/quota", "internal/domain/admission/receiving",
 			"internal/domain/admission/stock", "internal/domain/admission/token", "internal/domain/endpoint/funding", "internal/domain/hosting",
-			"internal/domain/network/state", "internal/platform/processguard", "internal/domain/route/ardp", "internal/domain/route/transport",
+			"internal/domain/network/state", "internal/domain/node/plan", "internal/domain/route/ardp", "internal/domain/route/transport",
 			"internal/domain/route/transport/tls", "tests/e2e/node/processfixture", "tests/epochfixture/network":
 			return importAllowed
 		default:

@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -15,10 +14,10 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
 )
 
-// PreparePrefix retains a genuine independent role selection and finite shared
+// PreparePrefix retains a genuine independent role selection and any configured
 // Hosting reservation. It performs no dial and grants no ready physical prefix.
 func PreparePrefix(ctx context.Context, plan Plan, selected *selection.Owner, budget *hosting.Budget, authority Authority, holder *stock.Owner) (prefix.Config, error) {
-	if ctx == nil || selected == nil || budget == nil || authority.current == nil || authority.presentation == nil || holder == nil {
+	if ctx == nil || selected == nil || authority.current == nil || authority.presentation == nil || holder == nil {
 		return prefix.Config{}, errors.New("publisher prefix preparation unavailable")
 	}
 	if err := ctx.Err(); err != nil {
@@ -35,7 +34,7 @@ func PreparePrefix(ctx context.Context, plan Plan, selected *selection.Owner, bu
 // or accepting observation. Prefix reobserves the original genuine authority
 // before every opening/effect and at its final handoff.
 func PrepareSelectedPrefix(ctx context.Context, plan Plan, leg selection.Leg, budget *hosting.Budget, authority Authority, holder *stock.Owner) (prefix.Config, error) {
-	if ctx == nil || budget == nil || authority.current == nil || authority.witness == nil || authority.presentation == nil || holder == nil {
+	if ctx == nil || authority.current == nil || authority.witness == nil || authority.presentation == nil || holder == nil {
 		return prefix.Config{}, errors.New("retained Publisher leg preparation unavailable")
 	}
 	if err := ctx.Err(); err != nil {
@@ -48,7 +47,7 @@ func PrepareSelectedPrefix(ctx context.Context, plan Plan, leg selection.Leg, bu
 	if err := witness.CheckCommit(leg.Profile); err != nil {
 		return prefix.Config{}, err
 	}
-	reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: plan.Deadline, HoldUntil: plan.Deadline.Add(5 * time.Second)})
+	reservation, err := plan.ReserveTraffic(ctx, budget, plan.Deadline)
 	if err != nil {
 		return prefix.Config{}, err
 	}
@@ -58,18 +57,8 @@ func PrepareSelectedPrefix(ctx context.Context, plan Plan, leg selection.Leg, bu
 	if err := ctx.Err(); err != nil {
 		return prefix.Config{}, errors.Join(err, release())
 	}
-	return prefix.Config{Leg: leg, Current: authority.current, NetworkWitness: witness, Deadline: plan.Deadline, Release: release,
-		HoldRefill: func(caller context.Context, additional uint64) (func() error, error) {
-			limit := admission.ForwardClass.ByteLimit()
-			if err := budget.CoversJoint(caller, reservation, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit}); err != nil {
-				return nil, err
-			}
-			held, err := budget.ReserveAdditionalJoint(caller, reservation, hosting.JointTraffic{Tx: additional, Rx: additional, Total: additional})
-			if err != nil {
-				return nil, err
-			}
-			return held.ReleaseJoined, nil
-		}, Present: func(caller context.Context, hello ardp.Hello) ([]byte, error) {
+	return prefix.Config{Leg: leg, Current: authority.current, Observer: authority.observer, NetworkWitness: witness, Deadline: plan.Deadline, Release: release,
+		HoldRefill: reservation.HoldRefill, Present: func(caller context.Context, hello ardp.Hello) ([]byte, error) {
 			presentation := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration, StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID, RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
 			if err := authority.presentation(presentation); err != nil {
 				return nil, err

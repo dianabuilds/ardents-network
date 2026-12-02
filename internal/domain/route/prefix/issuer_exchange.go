@@ -149,7 +149,7 @@ func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerB
 	if err != nil {
 		return err
 	}
-	conn, err := p.presentRoleLane(ctx, caller, lane, authority, member, ardp.PurposeIssuer, end, end, p.bootstrap)
+	conn, _, err := p.presentRoleLane(ctx, caller, lane, authority, member, ardp.PurposeIssuer, end, end, p.bootstrap)
 	if conn != nil {
 		defer func() { result = errors.Join(result, conn.Close()) }()
 	}

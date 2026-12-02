@@ -28,16 +28,20 @@ type requestInput struct {
 // connection's original deadline. Windows AF_UNIX can otherwise leave a read
 // waiting for EOF after a concurrent peer CloseWrite.
 func (input requestInput) Read(body []byte) (int, error) {
+	deadline := input.deadline
+	if deadline.IsZero() {
+		deadline = time.Now().Add(SnapshotTimeout)
+	}
 	for {
 		readDeadline := time.Now().Add(requestReadRearmWait)
-		if readDeadline.After(input.deadline) {
-			readDeadline = input.deadline
+		if readDeadline.After(deadline) {
+			readDeadline = deadline
 		}
 		if err := input.connection.SetReadDeadline(readDeadline); err != nil {
 			return 0, err
 		}
 		n, err := input.connection.Read(body)
-		if n == 0 && errors.Is(err, os.ErrDeadlineExceeded) && time.Now().Before(input.deadline) {
+		if n == 0 && errors.Is(err, os.ErrDeadlineExceeded) && time.Now().Before(deadline) {
 			continue
 		}
 		return n, err
@@ -50,7 +54,7 @@ func (server *server) handle(connection *net.UnixConn, started time.Time) {
 	input := requestInput{connection: connection, deadline: deadline}
 	raw, err := io.ReadAll(io.LimitReader(input, int64(maximumRequest)))
 	if err == nil && string(raw) == snapshotRequest {
-		server.handleSnapshot(connection, input, started.Add(SnapshotTimeout))
+		server.handleSnapshot(connection, input)
 		return
 	}
 	if err == nil && server.handleByteStream(connection, raw, started) {

@@ -12,20 +12,12 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/join"
 )
 
+const maximumPublicationTransfers = 256
+
 // NextStream consumes one initial authentication and retains its original
 // Source/Responder replacement scope before handing the stream to Execution.
 // Publication retains physical retirement even after the Application completes.
-func (p *Publisher) NextStream(ctx context.Context, contract executionruntime.StreamContract) (*connection.Stream, error) {
-	return p.nextStream(ctx, contract, false, nil)
-}
-
-// NextSegment authenticates a new independent opening for the original
-// publication, then admits exactly the specified confirmed transfer boundary.
-func (p *Publisher) NextSegment(ctx context.Context, contract executionruntime.StreamContract, previous *connection.Stream) (*connection.Stream, error) {
-	return p.nextStream(ctx, contract, true, previous)
-}
-
-func (p *Publisher) nextStream(ctx context.Context, contract executionruntime.StreamContract, segmented bool, previous *connection.Stream) (_ *connection.Stream, result error) {
+func (p *Publisher) NextStream(ctx context.Context, contract executionruntime.StreamContract) (_ *connection.Stream, result error) {
 	if p == nil || p.self != p || ctx == nil {
 		return nil, errors.New("publisher stream caller is absent")
 	}
@@ -37,25 +29,18 @@ func (p *Publisher) nextStream(ctx context.Context, contract executionruntime.St
 	p.flights.Add(1)
 	p.mu.Unlock()
 	defer p.flights.Done()
-	var stream *connection.Stream
-	for {
-		owner, err := p.NextAuthentication(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if segmented {
-			stream, err = owner.OpenPublisherSegment(ctx, contract, p.sourceScope, p.responderScope, previous)
-		} else {
-			stream, err = owner.OpenPublisherStream(contract, p.sourceScope, p.responderScope)
-		}
-		if err == nil {
-			break
-		}
+	owner, err := p.NextAuthentication(ctx)
+	for errors.Is(err, errInitialDeliveryRejected) {
+		owner, err = p.NextAuthentication(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	stream, err := owner.OpenPublisherStream(contract, p.sourceScope, p.responderScope, &p.replay)
+	if err != nil {
 		cleanup := owner.Close()
 		p.config.Operation.RetainCleanup(cleanup)
-		if !segmented || !connection.IsTransferOpeningRefused(err) || cleanup != nil || ctx.Err() != nil {
-			return nil, errors.Join(err, cleanup)
-		}
+		return nil, errors.Join(err, cleanup)
 	}
 	defer func() {
 		if result != nil {
@@ -80,7 +65,7 @@ func (p *Publisher) retainStream(ctx context.Context, stream *connection.Stream)
 	if err := p.responderScope.Commit(func(checkOriginal func() error) error {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if p.closed || p.connections[logical] != nil {
+		if p.closed || p.connections[logical] != nil || len(p.connections) >= maximumPublicationTransfers {
 			return errors.New("publisher logical stream is retired or already retained")
 		}
 		if err := errors.Join(ctx.Err(), p.ctx.Err(), stream.Context().Err(), p.lifetime.Context().Err(), p.config.Operation.CheckPublisher(), checkOriginal()); err != nil {

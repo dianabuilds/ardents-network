@@ -59,23 +59,26 @@ authority for automatic migration.
 
 
 The fixed unit's privileged pre-start check binds the verified Release to
-the exact executable and platform unit. Runtime independently retains the
-selected generation and original process, account, manager and activation
-sockets. Full content observation runs at operation and admission boundaries.
-Inner effect brackets verify original file identity, account, process and
-manager, and a refusal remains terminal for the original invocation.
+the exact executable and platform unit. On each start the participant verifies
+the selected generation, original process, account, manager and activation
+sockets before using the plans. Startup reads the version and each of the six service and socket property sets
+once. It verifies the same manager owns the bus name through those reads.
+It checks the sealed inventory and process executable against one original
+snapshot, reobserves that snapshot around the manager checks, and closes it
+before returning the verified declarations. Replacement holds its own
+predecessor snapshot through the successor's staging checks.
 
-Private Startup manager observation reads Version and both complete rounds of
-fixed Endpoint/activation properties on one fresh bounded system-bus connection.
-Each round submits its six fixed read-only queries together under the original
-three-second query bound and joins every reply before the next round. A failed
-round cancels and joins its outstanding calls and retains their errors.
-It retains original unique manager identity across Startup checks and compares
-that owner before/after each fresh read. Nested message lengths and duplicate
-dictionary keys are checked before library decoding, and original wire variant
-signatures survive typed projection. Cancellation and return join the physical
-connection. File/inode/access/inventory, process and manager-property checks
-remain at their original boundaries; detached facts grant no accepting cache.
+Once running, the participant trusts the local installation until restart.
+Source intake follows the participant context. Reader and Publisher operations
+continue to check their own Network authority, Execution rights and lifetimes.
+A change to an installed file or manager property alone does not revoke a
+running transfer.
+
+Endpoint startup gates the exact signed resources, account, original invocation,
+activation sockets and confinement. The signed unit template may specify CPU,
+memory and task accounting. These settings do not supply startup authority and
+the loaded manager policy may omit them. The operator owns host resource policy.
+
 Before first runtime, `ardents-next endpoint construct-plan NETWORK_OWNER
 SOURCE_PLAN DECLARATION OUTPUT_DIR` renders the canonical `headless.json` and
 `source.json` preparation plans without manual plan editing. The network owner
@@ -180,9 +183,10 @@ publication does not hold the shared Publisher mutex: a checked context
 reservation retains exclusive Instance ownership against legacy publication
 operations. Only the first successful switch bounds predecessor overlap to
 60 seconds or its earlier signed expiry; exact retries retain that cutoff.
-An established Connection does not extend that overlap: each recovery resolves
-the Target again and may advance only to a monotonic Descriptor revision under
-the same immutable Publication and profile before sealing its fresh capsule.
+An established Connection keeps its original Target. Recovery obtains a
+current Descriptor for that Target and may advance to a newer revision under
+the same immutable Publication, Instance and profile before sealing a fresh
+capsule. Recovery does not extend the predecessor overlap.
 Scheduler timing is tested with accelerated events, not a wall-clock lifetime
 qualification. These module paths do not establish complete command exposure
 or installed-worker qualification.
@@ -204,6 +208,15 @@ acquisition; success transfers the acquisition to the joined transport, whose
 close joins Route cleanup and then releases it. A replacement Source therefore
 cannot be used by a late old JOIN, and a replacement Responder cannot be exposed
 through an older opening or JOIN acquisition.
+
+When a Publisher opens its forwarding parents, presentation at the exact Entry
+may request missing Stock for both original parents in one Forward issuance
+batch. During an accepted incoming capsule, the retained Responder first checks
+whether its original parents need a refill. If so, one issuance batch funds the
+missing Rendezvous and parent Stock through the original Source, using current
+observations for all three roles. Each role still presents its own token at its
+original HELLO. Each refill retains its original deadline, byte accounting,
+durable spend and any explicitly configured provider reservation.
 
 The Reader's Connection composition requests missing Stock for its already
 selected recipients through that same acquired Source before constructing the
@@ -285,32 +298,39 @@ the closed token and durable attempt journal, worker qualification, and Broker
 admission input. After Target-Link parsing and Network binding, Endpoint
 activates and consumes the Connection capability before it reads current State, touches Entry
 or private reachability, acquires a closed token, opens Route, or
-sends Introduction. The authenticated Service Instance authenticates the Connection before admitting payload. The stream allows
-up to 4 MiB per direction in each Service Connection. A transfer can
-continue over successively admitted Connections, preserves directional EOF
-and reports success after authenticated terminal completion and joined cleanup.
+sends Introduction. The authenticated Service Instance authenticates the Connection before admitting payload. The Service Connection carries both directions for the whole transfer.
+Connection preserves directional EOF through attachment recovery and reports
+success after authenticated terminal completion and joined cleanup.
 Administration separately authorizes the Publisher's local attachment. A
 byte-stream publication serves one exchange through the original confined job.
 Endpoint verifies an explicit worker completion receipt on its local
 attachment. The authenticated Service terminal outcome covers network
 completion.
 
-Administration and the local Endpoint publisher read the selected file through
-`internal/host/snapshot`. Each clears its copy after transferring
-the bytes.
+The publication client hashes the selected file through `internal/host/snapshot`
+before dialing Administration. It verifies the same open file while streaming it
+and sends the commit marker only after digest, identity and close checks succeed.
 
 The Endpoint declaration may bind a distinct Publisher storage root with
 `snapshot_root` and a positive `snapshot_quota_bytes`. The root participates in
 the unit's checked write inventory. It must be disjoint from other local
 state, socket and trust inputs. A reader-only declaration cannot select it.
-When configured, the installed Endpoint reserves this storage and opens an
-anonymous file before acknowledging receipt readiness. The file remains private
+With no separate storage declaration, the installed Publisher uses its private
+publication directory. After local Administration admission, the Publisher
+checks that the retained Instance has a current accepted Credential before
+accepting file bytes. It passes that same open Instance to Publication, which
+reconciles the durable generation before acquiring Route resources. The
+Publisher reserves physical space for the declared length in an anonymous file
+before acknowledging receipt readiness. The file remains private
 through validation. The Publication retains the read-only source and its
 reservation until its worker and stream borrowers join. Initialization of a
 file-backed Publisher sends no snapshot payload. The original attachment
-supplies credit-bounded blocks for each admitted stream. A configured private
-staging directory and quota admit file size before publication. The in-memory
-compatibility adapter retains its existing bounded input.
+supplies verified blocks of up to 16 KiB for each admitted stream. The
+Publisher groups them into Service writes of up to 48 KiB and flushes the
+remaining bytes after worker EOF. The Service writer borrows its bytes from
+the existing 64 KiB queue until write completion or joined cancellation.
+An explicit quota further bounds the reservation. Available storage and
+continuing authority bound the file. The installed Publisher always stages to disk.
 The document Publisher accepts `PublishSnapshot`; its bodyless
 `Publish` refuses because the generic `StartPublisher` transaction was
 retired by
@@ -318,15 +338,16 @@ retired by
 The `ardents endpoint publish` command refuses at dispatch before dialing its
 Administration socket and directs the operator to `ardents publish` with
 an explicit document file. The local bodyless protocol refusal remains intact.
-Snapshot Administration has one absolute 45-second publication deadline from
-request acceptance, including input and response. Header, body and EOF input
-remain bounded to the original 15 seconds. The Publisher receives the remaining
-absolute deadline; no phase renews it. `RequestSnapshot` bounds its caller from
-before dialing to 45 seconds, preserving any earlier caller deadline or
-cancellation. Server shutdown cancels and joins its operation; the half-close
-protocol does not transmit the caller's context. Other Administration operations,
-bootstrap and role bounds remain unchanged.
+Snapshot Administration bounds the request header to 15 seconds. After storage
+admission the installed path allows up to 45 seconds without progress, including
+the wait for the final result. Each chunk renews that idle bound. Caller
+cancellation closes the local socket. Server shutdown cancels and joins staging;
+the owner checks authority before committing. Every installed file publication uses the reserved sink.
 `Withdraw` cancels and joins the retained publication. The Connection Interface cannot invoke either operation.
+The Endpoint service log records bounded publication failure stages for a
+pending Instance response, required successor, unavailable Instance or storage,
+setup, and registration/Descriptor acknowledgement. The local Administration
+response retains its existing grammar.
 
 Before attachment handoff, the AAI4 server closes any Stream returned after
 setup cancellation or failure, including a deadline-reset failure. It joins
@@ -338,9 +359,10 @@ worker work before returning its retained result.
 
 AAI4 Reader setup has an absolute 60-second bound from socket acceptance.
 Request input remains limited to 15 seconds from that same acceptance.
-The accepted transfer retains the original local caller lifetime. Each Service
-Connection receives at most a fresh 60-second window, limited by current
-authority and its own Route and original Recovery boundaries. Bootstrap remains
+The publishing CLI and Administration bound initial byte-stream publication setup to
+ten minutes. Once admitted, both directions retain the original local caller
+lifetime and the independent limits of each authenticated Connection. Endpoint separates the setup deadline from the authenticated lifetime. The latter
+is bounded by local authority, the Route and the signed peer bounds. Bootstrap remains
 bounded to 10 seconds, and new recovery remains forbidden in the final five
 seconds of the original
 Work Safety interval. No additional batch, retry or authority cache is granted.
@@ -348,6 +370,8 @@ Work Safety interval. No additional batch, retry or authority cache is granted.
 Under [ADR-0121](../adr/0121-bound-installed-connection-setup.md), each
 Attachment selects one capsule setup deadline at most thirty seconds ahead,
 clamped to the original caller, registration, Work Safety and recovery bounds.
+The Reader starts with twenty-nine seconds before clamping and rounding down
+to leave room for differences between sender and receiver clocks.
 Introduction and the private recipient enforce that same absolute deadline.
 Unpaired JOIN also ends no later than thirty seconds from its original
 reservation. Pairing cannot renew setup or extend the Reader operation.
@@ -464,8 +488,12 @@ The Service Connection v3 record grammar uses its own fixed
 `ardents-service-connection-profile-v3`; the selected protected Route keeps
 its separate `ardents-route-v3` identity. There is no H3 reader,
 record-profile negotiation, direct fallback, Publication private key, or
-Application IPC authorization. The parser bound of 16 KiB per Data record is
-an allocation limit, not a product throughput promise.
+Application IPC authorization. The ordinary byte stream permits up to 48 KiB
+of Data per record. Its encrypted Service records use the reserved JOIN TLS
+batch. The fixed qualification stream uses the 16 KiB Data parser and limits
+each write to the available single-frame space after Service framing and TLS
+overhead. Receive limits, replay offsets and accounting apply to the actual
+bytes in each record.
 
 In the maintained product path, the Reader passes its retained Source and
 qualified contract to `InitiatorSource.OpenStream`. Publication runtime enters
@@ -608,6 +636,10 @@ The Connection owner consumes a fresh local Reader lease, launches the
 installed byte-stream worker and completes Service authentication before
 returning its AAI4 stream. All content uses the same relay and authenticated
 terminal completion. A snapshot receiver closes its unused sending direction.
+The local relay allows up to four ordered 16 KiB frames in flight per
+direction within the existing 64 KiB credit. Each acknowledgement matches
+the oldest forwarded block after destination consumption. Directional EOF
+waits for the final acknowledgement of that direction.
 Caller or original-context loss interrupts setup and I/O; shutdown joins
 the original operation.
 
@@ -622,8 +654,10 @@ Reader-only component checks do not establish the two-Endpoint installed journey
 The new canonical `ardents-next endpoint start-installed` continuation exposes
 the separate AAI4 and Administration Interfaces after original startup, signed
 State and finite Stock handover. Reader-only continuation opens no Publisher
-owner or Administration listener. Dual-role continuation constructs the real
-snapshot Publisher only on an authorized local request; bodyless Publish refuses.
+owner or Administration listener. Dual-role startup waits for both role
+permissions before opening the Reader listener. Once Administration is
+listening, an authorized snapshot request starts the Publication. Bodyless
+Publish refuses.
 After the joined Store ACK, Publication joins the registration pair's setup-only
 caller cancellation before its final fresh checks and accepting commit. A caller
 cancellation that already won still refuses; completion of a successful local
@@ -635,11 +669,10 @@ interrupts and joins pending setup before retiring a committed owner; it does
 not extend or replace that setup. Unexpected accepted-stream consumer termination
 stops participant supervision and retains the original failure.
 
-One participant retains actual Entry history at `entry_state_root/entry` and
-the already initialized Hosting budget at `entry_state_root/hosting`. Its Reader,
+One participant retains actual Entry history at `entry_state_root/entry` . Under [ADR-0138](../adr/0138-make-relay-provider-quotas-optional.md), installed Readers and Publishers open without a provider budget or host interface counters. The Reader,
 Introduction, Publisher Source and Responder selections use separate
 `reader-interior`, `introduction-interior`, `publisher-source-interior` and
-`responder-interior` siblings. Runtime never initializes or resets the budget.
+`responder-interior` siblings. Existing client Hosting files are left intact.
 Per-operation composition returns its own physical borrows and role selections;
 listeners and pending/active consumers join before the participant closes shared
 roots. These production consumers still require source-matched native acceptance
@@ -654,7 +687,7 @@ The genuine Reader and Publisher Source composition obtains missing cold
 Entry/Interior Forward stock through the original finite issuer-only Bootstrap.
 The second batch funds that profile's issuer Control token. It joins Bootstrap
 before opening fresh admitted Source channels with the same selected leg and
-shared provider history; it does not upgrade a bootstrap child. One original
+retained Entry history; it does not upgrade a bootstrap child. One original
 Stock preparation excludes unrelated issuance during those batches/opening.
 Already funded Source stock consumes no additional bootstrap batch. Exhausted
 cold bootstrap refuses rather than renewing permission or rebinding another Job.
@@ -706,21 +739,63 @@ and Route retain the unchanged sealed request/JOIN deadline. A later peer
 deadline grants no extension of the earlier local cutoff; it is not itself an
 integrity failure while both original bounds remain live.
 
+The Reader assigns a fresh increasing Attachment generation to each proposal.
+The Publisher retains that exact number. Missing a proposal or its response
+can leave only one peer on the proposed generation. A later proposal can skip
+unused numbers within the same three-proposal allowance. Both peers reconcile
+the authenticated byte offsets before changing their ledgers. A local commit
+or write does not renew a replacement episode. Progress received from the peer
+on the installed Attachment confirms that generation for the next episode.
+
 Trusted worker composition also supplies one checked directional byte contract
-before the job can receive a Service stream. Every ordinary Application composition admits 4 MiB in each direction per Service Connection. The separate fixed qualification composition retains 64 MiB in each
+before the job can receive a Service stream. The ordinary byte contract binds
+directional offsets for the whole operation and limits memory through bounded
+queues. Connection verifies the immutable contract at handoff and checks the
+same live Execution operation at subsequent effects. The separate fixed
+qualification composition retains 64 MiB in each
 direction. Reader and Publisher derive their opposite directions from that one
 contract. The native Service stream therefore neither imports document
 policy nor inspects qualification job input, and recovery continues the same
 logical byte counters instead of resetting either bound.
 
-The new Connection stages received bytes in a bounded private buffer until its
-final original-owner fences succeed. Caller-buffer delivery then occurs under
+After the Introduction delivery joins and Publication rechecks its authority,
+an initial delivery enters the Publisher's authentication queue. A replacement
+delivery goes directly to its original logical Stream for the finite recovery
+proposal. The initial queue preserves completed delivery order when obsolete
+entries are removed.
+
+The Connection retains unread bytes and recent replay history in one bounded
+circular buffer. The send direction has its own bounded circular buffer for
+unconfirmed bytes. A separate first-send cursor limits unsent Application
+data to 256 KiB. Physical completion or an authenticated acknowledgement
+advances that cursor. Only an authenticated acknowledgement releases replay
+bytes. The current Attachment's writer uses its own cursor, which can rewind
+to the peer's confirmed offset when an original Attachment fails.
+An ordinary sender starts with a 256 KiB replay buffer. At backpressure
+it can obtain one 4 MiB replay window from its original Reader or
+Publication's budget of four expanded windows. When every window is
+reserved, that stream uses its base window. A new Attachment stages cursor
+updates after the former record actors join and reuses both original
+buffers and the same reservation. Final retirement joins the original
+actors, drops the payload buffers and then returns the reservation.
+Diagnostics report unsent Application bytes and retained unconfirmed bytes
+independently.
+Read planning observes the available count. The sole copy into caller memory follows the final original-owner fences under
 the same local handoff locks, before publishing a clean outcome. A failed final
 fence returns zero bytes, leaves caller memory unchanged and retains its cause;
 authenticated EOF remains the exact `io.EOF` sentinel on a successful handoff.
 Read planning does not consume the Application cursor. Write planning does not
 append bytes to the replay ledger or increase the returned acceptance count;
 both transitions occur only after those final fences under the same locks.
+Waits for readable bytes, replay space, record output and receive capacity
+use their own readiness signals. A writer waiting for space wakes when a
+completed write or authenticated acknowledgement increases its available
+capacity.
+Retirement and Attachment replacement wake all affected waiters. Resumed
+delivery and output still cross the original authority fences.
+The local byte-stream bridge reads up to the worker credit available in one
+call and splits the result into the existing bounded frames. Every frame
+retains its individual credit until the original destination consumes it.
 
 This is maintained component integration, not installed-host P7 or NET-14
 qualification. A path that supplies no Attachment opener retains its existing
@@ -924,8 +999,7 @@ Responder scope before record actors start. The scope keeps the original caller,
 selected role-3 leg, authentic observer and absolute bound; a retired physical
 Prefix does not itself revoke that logical scope. Each JOIN acquires one exact
 physical generation, which cannot follow a later replacement. Connection reserves
-its finite proposal before that acquisition obtains fresh genuine Hosting and
-Stock resources. The old generation joins before another opens; actual cleanup
+its finite proposal before that acquisition obtains fresh Stock and any configured provider reservation. The old generation joins before another opens; actual cleanup
 failure remains retained and denies a new opening. A generation's quiet claim
 seals that generation without stopping every logical Connection in Publication.
 No failed TLS transport is reused. Physical loss seals those actors and
@@ -955,8 +1029,10 @@ read effect; contradictory overlap, a forward gap or an unverifiable discarded
 prefix refuses before fresh-byte admission. Full unread capacity applies
 backpressure without evicting bytes. Authenticated replacement retains both
 the received and consumed cursors and the original directional byte limit.
-Each Attachment reader additionally owns 512 bytes of private framing scratch,
-with no background reads. Buffered records remain unaccepted until each one's
+Each Attachment reader additionally owns 16 KiB of private framing scratch.
+An established TLS read can fill one whole plaintext record, so decoding the
+Stream envelope and its body can share that verified read. There are no
+background reads. Buffered records remain unaccepted until each one's
 original-owner commit check; the receive/replay ledger bound is unchanged.
 Partial successor bytes still forbid the empty-TLS-tail exception, and an
 original read failure cannot be hidden by enough buffered bytes. The reader
@@ -1000,6 +1076,12 @@ Reader Attachment checks match its exact JOIN's Source scope, original caller,
 Network/profile and absolute bounds before and after one full physical
 observation. That generation retains the scope's same leg and authentic
 observer; no detached match or local seal supplies accepting authority.
+At established TLS's transport boundary, the Reader checks that same original
+Source and the logical binding locally. JOIN Read and Write supply the fresh
+authority observations before and after their physical effects. The outer
+Attachment still obtains both observations around TLS, including when a read
+consumes buffered plaintext. Connection binds each Attachment to its original
+Reader Source or exact Publisher Instance lease before using these observations.
 Instance's
 `ServiceLease.CheckCommitIdentity` compares the same live logical lease and
 Publication reservation without native I/O, including a physical Attachment
@@ -1089,8 +1171,14 @@ current. Partial records and joined authority/integrity errors still fail.
 After Attachment replacement, the original Application settlement alone cannot
 permit this retirement: all Terminal receipts and confirmations must be complete
 on the current generation before its decoded clean CLOSE can end the tail.
-Retirement emits no additional Application EOF or bytes and still joins the
-Attachment/writer, retaining every actual cleanup failure. This bounded
+The Reader initiates orderly Route closure after its Application has received
+directional EOF and all current Terminal receipts and physical confirmation
+writes have completed. The Publisher retains the exact decoded peer CLOSE
+while its own Application or writer finishes. Both peers publish the terminal
+result after the current JOIN and its record actors have joined. Clean completion
+requires the exact JOIN's decoded peer CLOSE and successful joined retirement.
+Retirement emits no additional Application EOF or bytes and retains every
+actual cleanup failure. This bounded
 retirement rule supplies neither an authenticated replacement nor a complete
 ordinary recovered Service path.
 
@@ -1146,7 +1234,7 @@ qualified snapshot holder console. Its optional `holder.publication` names
 independent Instance and Publication roots; Domain4 `holder.route` additionally
 names separate Source and Responder Interior roots (`source_interior_root` and
 `responder_interior_root`). All declared roots must remain independent. The consumer opens one installation
-Entry selection and shared Hosting budget, borrows independent Source and
+Entry selection and any explicitly configured shared Hosting budget, borrows independent Source and
 Introduction selections, and opens both actual prefixes under the original
 operation. It prepares a distinct role-3 selection and finite reservation
 without dialing. The actual Responder opens only through that original Source
@@ -1451,81 +1539,31 @@ remain distinct from request-file provenance.
 
 
 The new installed participant lifetime is owned by `internal/domain/endpoint`.
-Its `Run` opens and retains the original Installation Startup, decodes only its
-bound declarations, prepares the local Execution provenance, refreshes genuine
+Its `Run` reads the verified installation declarations at startup, prepares the local Execution provenance, refreshes genuine
 State and performs exact permission-file handover before opening shared funding
-parents and IPC. `endpoint/launch` retains the original installed observations.
+parents and IPC.
 Endpoint’s `permission_handover_linux.go` owns the local request and response files. The
-participant surrounds the exchange with its original Startup check, and Stock
+participant surrounds the exchange with its preparation, Network and cancellation checks, and Stock
 authenticates the exact response during import. `endpoint/command` handles the
 arguments, before-effect platform refusal, public progress and process exit for
 `endpoint start-installed`, `construct-plan` and `prepare-history`. Progress
 supplies no readiness or authority. IPC and Publication borrowers join before
-shared parents, Stock, State, local Execution and Startup close. Partial
+shared parents, Stock, State and local Execution close. Partial
 construction follows the same reverse ownership order and retains original
 failures. Permission and history bytes, role declarations and qualified-worker
 requirements are unchanged.
 
-## ADR-0135 continuation records
+## Continuous file transfer
 
-Continuation controls use the existing endpoint-only Service TLS envelope.
-The table specifies the closed encoding for the continuation flight. Every control begins with a nonzero u64 Attachment generation.
-All integers are big endian. A boundary is 25 bytes: next segment u64,
-absolute bytes toward Publisher u64, absolute bytes toward Reader u64, and
-one EOF mask byte. Bits 0 and 1 describe the input EOF at Publisher and
-Reader respectively. All other mask bits are zero. Next segment starts at 2.
-The positions count delivered bytes and must agree with the opposite side's
-confirmed sent positions before a boundary can retire.
+A file and an interactive stream each open one authenticated Service
+Connection. Its record actors carry Data (up to 48 KiB), cumulative
+Acknowledgements and Terminal records. Each direction has an independent
+offset and EOF. A slow consumer applies backpressure through bounded queues.
+The local admission and JOIN retain their original lifetime. Route purchases
+additional traffic on the live channel as specified in
+[ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md).
 
-| Kind | Direction and original ownership | Body after generation |
-| --- | --- | --- |
-| 7 DrainSegment | Either endpoint asks both sides to stop admitting new bytes to the active segment and commits its final send offset for that segment | Local send offset u64 |
-| 8 ProposeBoundary | Reader proposes positions and EOF state after draining the original segment | Boundary |
-| 9 OfferContinuation | Publisher confirms the same boundary and assigns an endpoint-only 32-byte ticket on the original segment | Boundary, ticket |
-| 10 ConfirmBoundary | Reader confirms the original offer | Boundary, ticket |
-| 11 ResumeTransfer | Reader presents the exact pending transition on the freshly admitted logical Connection | Boundary, ticket, new 32-byte logical context |
-| 12 AcceptResume | Publisher confirms that transition on the same new logical Connection | Boundary, ticket, new 32-byte logical context |
-| 13 AcceptBoundary | Publisher acknowledges the Reader’s exact confirmation on the original segment | Boundary, ticket |
-| 14 StartTransfer | Reader starts a new Application transfer on the first authenticated Connection | 32-byte logical context |
-| 15 AcceptTransfer | Publisher confirms the same new transfer before record actors start | 32-byte logical context |
-
-The fixed field shapes have no trailing data. Empty ticket and context values
-are refused. The verified attachment supplies the current generation and
-logical context. On resume the Publisher rechecks the original Network,
-Target, Instance and generation, Publication and profile against the new
-authenticated facts. Different logical contexts cannot consume one ticket.
-A repeated confirmation in the same logical Connection may repeat the exact
-answer during its existing recovery window. The original boundary controls
-must be confirmed and the original physical work must join before resumed
-payload is admitted. The Reader starts physical retirement after its final
-write succeeds and it receives the Publisher’s confirmation. The Publisher
-waits for the decoded clean peer CLOSE. Both handoffs check the exact
-retiring Attachment, the current generation’s written and received controls,
-and live original authority. It retains the boundary separately from the
-Application Terminal outcome. The new Attachment checks the resume request
-and writes the exact confirmation before starting its stream record actors.
-The Reader must receive the matching confirmation before its actors start.
-A refusal retires that Attachment and cannot fall back to the ordinary
-stream handoff. A failed incoming authentication may leave intake open for a
-separate admission once the claimed delivery and its physical work have
-joined and the original Publisher authority remains current. A cleanup or
-authority failure stops intake and retains the original failure. An inherited EOF closes the corresponding new zero-byte
-direction and prevents the peer from sending data in that direction. A joined ordinary connection has no boundary
-and cannot establish a continuation. At most one pending transition exists per original
-transfer. Revoke, expiry and failed cleanup refuse further transitions.
-
-The wire decoder only recognizes the fixed representation. The ordinary
-Data/Acknowledgement/Terminal parser refuses these controls. The installed
-transfer owner requires the explicit opening phase on the initial and every
-fresh independent Connection. A peer using the previous stream grammar cannot
-confirm a Start or Resume exchange. Neither new endpoint hands its Application
-a stream on an ambiguous or incompatible response. Compatibility, the authority check and the cutover
-are qualified with the actual endpoints. The bidirectional Application transfer retains the same worker reservation
-across confirmed segments. Its finite worker credit bounds queued bytes and
-its Connection contract bounds each segment. The initial Reader setup has
-one absolute 60-second deadline. The accepted local attachment retains
-explicit caller cancellation and the original parent lifetime; each new
-Connection still requires finite network authority and physical admission.
-Ticket and boundary fields remain
-inside Service TLS and outside Route-visible fields and diagnostics. Timing
-and byte-volume correlation remain possible across successive admissions.
+After a physical interruption, the Reader attempts to attach again to the
+original Target, Instance and publication. The endpoints authenticate the
+replacement and reconcile byte positions under the original Connection
+identity. File length and queue boundaries cannot initiate this recovery.

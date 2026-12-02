@@ -8,42 +8,18 @@ import (
 	"syscall"
 )
 
-// CheckSourceRecoveryQuiescent is the independent read-only kernel observation
-// for explicit Source producer abandonment. It grants no original completion,
-// manager, State or participation authority. Only the fixed service principal
-// range may observe it; State separately binds the exact named account, loaded
-// stopped service, original manager and both exclusive semantic leases.
-func CheckSourceRecoveryQuiescent(ctx context.Context) error {
-	return observeFixedQuiescent(ctx, "ardents-source.service")
-}
-
-// Node roles share the ardents-node account. Each repair observes only its
-// original unit scope so a sibling invocation does not block the repair.
-// The caller separately checks the named account and the stopped unit.
-
-// CheckForwardingRecoveryQuiescent observes the fixed Forwarding scope.
-func CheckForwardingRecoveryQuiescent(ctx context.Context) error {
-	return observeFixedQuiescent(ctx, "ardents-forwarding.service")
-}
-
-// CheckJoinRecoveryQuiescent observes the fixed JOIN scope.
-func CheckJoinRecoveryQuiescent(ctx context.Context) error {
-	return observeFixedQuiescent(ctx, "ardents-join.service")
-}
-
-// CheckDescriptorRecoveryQuiescent observes the fixed Descriptor scope.
-func CheckDescriptorRecoveryQuiescent(ctx context.Context) error {
-	return observeFixedQuiescent(ctx, "ardents-descriptor.service")
-}
-
-// CheckIntroductionRecoveryQuiescent observes the fixed Introduction scope.
-func CheckIntroductionRecoveryQuiescent(ctx context.Context) error {
-	return observeFixedQuiescent(ctx, "ardents-introduction.service")
+// CheckServiceQuiescent observes only the fixed role's empty kernel scope.
+func CheckServiceQuiescent(ctx context.Context, role string) error {
+	switch role {
+	case "source", "forwarding", "join", "descriptor", "introduction":
+		return observeFixedQuiescent(ctx, "ardents-"+role+".service")
+	default:
+		return errInput
+	}
 }
 
 func observeFixedQuiescent(ctx context.Context, unit string) (err error) {
-	uid := os.Geteuid()
-	if ctx == nil || uid < 100 || uid > 999 || os.Getegid() != uid {
+	if ctx == nil {
 		return errInput
 	}
 	if err = ctx.Err(); err != nil {

@@ -20,21 +20,29 @@ type snapshotTestOwner struct {
 	snapshot func(context.Context, []byte) error
 }
 
-func (owner snapshotTestOwner) PublishSnapshot(ctx context.Context, body []byte) error {
-	return owner.snapshot(ctx, body)
+func (owner snapshotTestOwner) stage(ctx context.Context, _ int64, receive func(context.Context, io.Writer) error) error {
+	var body bytes.Buffer
+	if err := receive(ctx, &body); err != nil {
+		return err
+	}
+	return owner.snapshot(ctx, body.Bytes())
 }
 func snapshotTestServer(t *testing.T, owner Interface) (string, Server) {
 	t.Helper()
 	path := filepath.Join(os.TempDir(), fmt.Sprintf("as-%d.sock", time.Now().UnixNano()))
-	server, err := Listen(path, owner)
+	var stage func(context.Context, int64, func(context.Context, io.Writer) error) error
+	if fixture, ok := owner.(snapshotTestOwner); ok {
+		stage = fixture.stage
+	}
+	server, err := Listen(path, owner, stage)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = server.Close() })
 	return path, server
 }
-func TestSnapshotAdministrationTransfersOnlyBoundedContent(t *testing.T) {
-	for _, size := range []int{0, 65536, MaximumSnapshotBytes} {
+func TestSnapshotAdministrationTransfersExactContent(t *testing.T) {
+	for _, size := range []int{0, 65536, 4<<20 + 1} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			body := bytes.Repeat([]byte{0xff}, size)
 			var calls atomic.Int32
@@ -72,8 +80,8 @@ func TestSnapshotAdministrationRefusesMalformedWireBeforeOwner(t *testing.T) {
 		raw      []byte
 		response string
 	}{
-		{frame(MaximumSnapshotBytes+1, nil), "unavailable\n"},
-		{frame(1<<32, nil), "unavailable\n"},
+		{frame(1<<63, nil), "unavailable\n"},
+		{frame(1<<32, nil), "ready\nunavailable\n"},
 		{[]byte("snapshot\n\x00\x00\x00\x00"), "unavailable\n"},
 		{[]byte(snapshotRequest + "short"), "unavailable\n"},
 		{frame(1, nil), "ready\nunavailable\n"},
@@ -102,7 +110,7 @@ func TestSnapshotRefusalWaitsForStagingCleanup(t *testing.T) {
 	path := filepath.Join(os.TempDir(), fmt.Sprintf("as-%d.sock", time.Now().UnixNano()))
 	rejected := make(chan error, 1)
 	release := make(chan struct{})
-	server, err := ListenWithSnapshotStaging(path, testInterface{}, func(ctx context.Context, _ int64, receive func(context.Context, io.Writer) error) error {
+	server, err := Listen(path, testInterface{}, func(ctx context.Context, _ int64, receive func(context.Context, io.Writer) error) error {
 		err := receive(ctx, io.Discard)
 		rejected <- err
 		select {
@@ -235,7 +243,6 @@ func TestSnapshotClientRejectsInvalidInputAndWrongSuccess(t *testing.T) {
 		body []byte
 	}{
 		{"nil-context", nil, nil},
-		{"oversized", t.Context(), make([]byte, MaximumSnapshotBytes+1)},
 	} {
 		t.Run(invalid.name, func(t *testing.T) {
 			if _, err := requestSnapshotBytes(invalid.ctx, "", invalid.body); err == nil {
@@ -244,77 +251,13 @@ func TestSnapshotClientRejectsInvalidInputAndWrongSuccess(t *testing.T) {
 		})
 	}
 	path, _ := snapshotTestServer(t, snapshotTestOwner{snapshot: func(context.Context, []byte) error { return errors.New("not committed") }})
-	if _, err := requestSnapshotBytes(t.Context(), path, nil); err == nil {
-		t.Fatal("owner failure reported success")
+	if _, err := requestSnapshotBytes(t.Context(), path, nil); !errors.Is(err, errAdministrationResponse) || PublishFailure(err) != "Endpoint did not confirm publication. Check the ardents-endpoint service log for the publication stage." {
+		t.Fatalf("owner failure reported incorrectly: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := requestSnapshotBytes(ctx, path, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled request: %v", err)
-	}
-}
-
-func TestSnapshotAdministrationRetainsOriginalDeadline(t *testing.T) {
-	for _, condition := range []string{"original", "earlier-parent", "expired", "late-success"} {
-		t.Run(condition, func(t *testing.T) {
-			path := filepath.Join(os.TempDir(), fmt.Sprintf("as-bound-%d.sock", time.Now().UnixNano()))
-			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer listener.Close()
-			client, err := net.DialUnix("unix", nil, listener.Addr().(*net.UnixAddr))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer client.Close()
-			connection, err := listener.AcceptUnix()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer connection.Close()
-			_ = client.SetDeadline(time.Now().Add(time.Second))
-			// Model time already spent on input: the handler must not restart 45s.
-			deadline := time.Now().Add(23 * time.Second)
-			parent, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			wantDeadline := deadline
-			if condition == "earlier-parent" {
-				wantDeadline = deadline.Add(-time.Second)
-				var stop context.CancelFunc
-				parent, stop = context.WithDeadline(parent, wantDeadline)
-				defer stop()
-			}
-			if condition == "expired" {
-				deadline = time.Now().Add(-time.Second)
-			}
-			calls := 0
-			owner := &server{ctx: parent, snapshots: make(chan struct{}, 1), owner: snapshotTestOwner{
-				snapshot: func(ctx context.Context, _ []byte) error {
-					calls++
-					if got, ok := ctx.Deadline(); !ok || !got.Equal(wantDeadline) {
-						t.Errorf("owner deadline = %s, %v; want original %s", got, ok, wantDeadline)
-					}
-					if condition == "late-success" {
-						cancel()
-					}
-					return nil
-				},
-			}}
-			owner.handleSnapshot(connection, bytes.NewReader([]byte{0, 0, 0, 0, 0, 0, 0, 0, 1}), deadline)
-			response, err := io.ReadAll(client)
-			want, wantCalls := "ready\npublished\n", 1
-			if condition == "late-success" {
-				want = "ready\nunavailable\n"
-			}
-			if condition == "expired" {
-				want = "unavailable\n"
-				wantCalls = 0
-			}
-			if err != nil || string(response) != want || calls != wantCalls {
-				t.Fatalf("response = %q, %v; calls %d; want %q, calls %d", response, err, calls, want, wantCalls)
-			}
-		})
 	}
 }
 
@@ -338,7 +281,7 @@ func TestSnapshotClientPreservesEarlierDeadline(t *testing.T) {
 }
 
 func TestSnapshotReceiveCopiesLargeBodyWithoutConsumingConfirmation(t *testing.T) {
-	body := bytes.Repeat([]byte{0x00, 0x80, 0xff}, MaximumSnapshotBytes/3+1)
+	body := bytes.Repeat([]byte{0x00, 0x80, 0xff}, (4<<20)/3+1)
 	input := io.MultiReader(bytes.NewReader(body), bytes.NewReader([]byte{snapshotCommit}))
 	staged, err := os.CreateTemp(t.TempDir(), "staged")
 	if err != nil {
@@ -363,7 +306,7 @@ func TestSnapshotReceiveCopiesLargeBodyWithoutConsumingConfirmation(t *testing.T
 func TestSnapshotClientSendsNoBodyWhenStagingRefuses(t *testing.T) {
 	path := filepath.Join(os.TempDir(), fmt.Sprintf("as-stage-%d.sock", time.Now().UnixNano()))
 	var calls atomic.Int32
-	server, err := ListenWithSnapshotStaging(path, testInterface{},
+	server, err := Listen(path, testInterface{},
 		func(context.Context, int64, func(context.Context, io.Writer) error) error {
 			calls.Add(1)
 			return errors.New("storage reservation refused")
@@ -385,13 +328,16 @@ func TestSnapshotClientSendsNoBodyWhenStagingRefuses(t *testing.T) {
 	if err == nil || outcome != "" || bodySent || calls.Load() != 1 {
 		t.Fatalf("outcome %q, error %v, sent body %v, staging calls %d", outcome, err, bodySent, calls.Load())
 	}
+	if !errors.Is(err, errSnapshotRefused) || PublishFailure(err) != "Endpoint did not accept the snapshot for staging. Check the ardents-endpoint service log for the publication stage." {
+		t.Fatalf("staging failure reported incorrectly: %v", err)
+	}
 }
 
 // requestSnapshotBytes publishes one already imported, stable binary snapshot. The
 // caller must keep its bytes unchanged until return. There is no retry or
 // fallback to the bodyless Publish operation.
 func requestSnapshotBytes(ctx context.Context, path string, snapshot []byte) (Outcome, error) {
-	if ctx == nil || len(snapshot) > MaximumSnapshotBytes {
+	if ctx == nil {
 		return "", errors.New("local Service snapshot is invalid")
 	}
 	return requestSnapshot(ctx, path, func(output io.ReadWriter) error {

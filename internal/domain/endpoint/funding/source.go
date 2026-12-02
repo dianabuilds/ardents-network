@@ -10,6 +10,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/token"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
+	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/bootstrap"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
@@ -33,10 +34,14 @@ type Flow struct {
 	retain        func(error)
 }
 
-func (flow *Flow) challenges(class uint8, receivers [][32]byte) ([]token.ClosedTokenContext, error) {
-	view, err := flow.authority.current()
-	if err != nil {
-		return nil, err
+// A supplied observation is local to the current preparation effect.
+func (flow *Flow) challenges(view *network.RuntimeView, class uint8, receivers [][32]byte) ([]token.ClosedTokenContext, error) {
+	if view == nil {
+		current, err := flow.authority.current()
+		if err != nil {
+			return nil, err
+		}
+		view = &current
 	}
 	if view.ProfileBinding().Digest != flow.leg.Profile.Digest {
 		return nil, errors.New("original Source issuing profile changed")
@@ -59,7 +64,7 @@ func (flow *Flow) bootstrap(ctx context.Context, budget *hosting.Budget, prepara
 	if len(controlReceivers) < 1 || len(controlReceivers) > admission.MaximumBatchTokens {
 		return errors.New("initial issuer Control stock count invalid")
 	}
-	requested, err := flow.challenges(uint8(admission.ForwardClass), [][32]byte{flow.leg.Entry.NodeID, flow.leg.Interior.NodeID})
+	requested, err := flow.challenges(nil, uint8(admission.ForwardClass), [][32]byte{flow.leg.Entry.NodeID, flow.leg.Interior.NodeID})
 	if err != nil {
 		return err
 	}
@@ -74,8 +79,7 @@ func (flow *Flow) bootstrap(ctx context.Context, budget *hosting.Budget, prepara
 	if bound, ok := ctx.Deadline(); ok {
 		end = minRouteDeadline(end, bound.UTC().Truncate(time.Second))
 	}
-	reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: flow.plan.Work, Termination: flow.plan.Termination,
-		WorkUntil: end, HoldUntil: end.Add(5 * time.Second)})
+	reservation, err := flow.plan.ReserveTraffic(ctx, budget, end)
 	if err != nil {
 		return err
 	}
@@ -110,21 +114,15 @@ func (flow *Flow) Present(ctx context.Context, hello ardp.Hello) (_ []byte, resu
 	return flow.presentRequested(ctx, hello, [][32]byte{hello.RecipientNodeID})
 }
 
-// OpeningPresentation funds the two already selected forwarding recipients in
-// one class-specific batch at the first actual presentation. Later refills and
-// terminal roles retain their ordinary on-demand presentation. Only the missing
-// stock is issued; each token is still durably presented at its own HELLO.
+// OpeningPresentation funds the exact two retained forwarding recipients when
+// their parent operation first presents for Entry. Initial and refill paths
+// each present independently at both HELLO bindings. Terminal roles retain
+// on-demand issuance, and only missing Stock is issued.
 func (flow *Flow) OpeningPresentation(leg selection.Leg) role.Presentation {
-	var first sync.Once
 	return func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
-		opening := false
-		first.Do(func() { opening = true })
-		if !opening || hello.Purpose != ardp.PurposeForwarding || hello.RecipientNodeID != leg.Entry.NodeID {
+		if hello.Purpose != ardp.PurposeForwarding || hello.RecipientNodeID != leg.Entry.NodeID {
 			return flow.Present(ctx, hello)
 		}
-		// The second recipient has not sent its HELLO yet. Reobserve its exact
-		// retained duty before requesting stock; a changed member cannot renew
-		// this opening's selection or its token challenge.
 		interior := role.Authority{Current: flow.authority.current, Duty: leg.Interior, Profile: leg.Profile}
 		if _, err := interior.Member(); err != nil {
 			return nil, err
@@ -173,7 +171,7 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 		}
 		defer func() { result = errors.Join(result, preparation.Close()) }()
 	}
-	requested, err := flow.challenges(uint8(class), requestedReceivers)
+	requested, err := flow.challenges(nil, uint8(class), requestedReceivers)
 	if err != nil {
 		return nil, err
 	}
@@ -229,6 +227,13 @@ func (flow *Flow) beginPresentation(ctx context.Context) (func(), error) {
 }
 
 func OpenSource(ctx context.Context, plan Plan, selected *selection.Owner, budget *hosting.Budget,
+	authority Authority, holder *stock.Owner, controls int, resolution bool, retain func(error)) (*prefix.Prefix, selection.Leg, *Flow, error) {
+	return OpenSourceDuringSetup(ctx, ctx, plan, selected, budget, authority, holder, controls, resolution, retain)
+}
+
+// OpenSourceDuringSetup keeps funding and physical opening cancellable without
+// shortening the successfully opened Source's original operation lifetime.
+func OpenSourceDuringSetup(caller, ctx context.Context, plan Plan, selected *selection.Owner, budget *hosting.Budget,
 	authority Authority, holder *stock.Owner, controls int, resolution bool, retain func(error)) (_ *prefix.Prefix, _ selection.Leg, _ *Flow, result error) {
 	if retain == nil {
 		return nil, selection.Leg{}, nil, errors.New("original Source cleanup owner absent")
@@ -272,7 +277,7 @@ func OpenSource(ctx context.Context, plan Plan, selected *selection.Owner, budge
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 	}
 	config.Present = flow.Present
-	physical, err := prefix.Open(ctx, config)
+	physical, err := prefix.OpenDuringSetup(caller, ctx, config)
 	if err != nil {
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 	}

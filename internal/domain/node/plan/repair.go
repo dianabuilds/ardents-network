@@ -4,7 +4,6 @@ import (
 	"errors"
 
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 var errRepairDeclaration = errors.New("invalid node repair declaration")
@@ -22,35 +21,38 @@ func RepairDeclaration(role string, raw []byte) (Network, []string, error) {
 		if err != nil {
 			return Network{}, nil, errRepairDeclaration
 		}
-		core, profile = plan.nodePlanCore, processguard.ForwardingProfile
+		core, profile = plan.nodePlanCore, ForwardingProfile
 	case "join":
 		var plan JoinPlan
 		plan, err = DecodeJoinPlan(raw)
 		if err != nil {
 			return Network{}, nil, errRepairDeclaration
 		}
-		core, profile = plan.nodePlanCore, processguard.JoinProfile
+		core, profile = plan.nodePlanCore, JoinProfile
 	case "descriptor":
 		var plan DescriptorPlan
 		plan, err = DecodeDescriptorPlan(raw)
 		if err != nil {
 			return Network{}, nil, errRepairDeclaration
 		}
-		core, profile, extraRoot = plan.nodePlanCore, processguard.DescriptorProfile, plan.DescriptorRoot
+		core, profile, extraRoot = plan.nodePlanCore, DescriptorProfile, plan.DescriptorRoot
 	case "introduction":
 		var plan IntroductionPlan
 		plan, err = DecodeIntroductionPlan(raw)
 		if err != nil {
 			return Network{}, nil, errRepairDeclaration
 		}
-		core, profile, extraRoot = plan.nodePlanCore, processguard.IntroductionProfile, plan.IntroductionRoot
+		core, profile, extraRoot = plan.nodePlanCore, IntroductionProfile, plan.IntroductionRoot
 	default:
 		return Network{}, nil, errRepairDeclaration
 	}
 	if core.Network == nil || core.ProcessProfile != profile {
 		return Network{}, nil, errRepairDeclaration
 	}
-	roots := []string{core.Network.Root, core.ParticipationRoot, core.SpendRoot, core.HostingRoot}
+	roots := []string{core.Network.Root, core.ParticipationRoot, core.SpendRoot}
+	if core.HostingRoot != "" || role != "forwarding" && role != "join" {
+		roots = append(roots, core.HostingRoot)
+	}
 	if role == "descriptor" || role == "introduction" {
 		roots = append(roots, extraRoot)
 	}

@@ -45,9 +45,15 @@ one-human maintenance capacity.
 Amend ADR-0081's platform-selection clause only. All other ADR-0081 protection
 and acceptance obligations remain in force.
 
-1. **Admission floor.** Admit Ubuntu `ID=ubuntu` with `VERSION_ID >= 22.04` and
-   a systemd system manager major `>= 249`, on the amd64 architecture. Older
-   versions remain excluded.
+1. **Deployment and runtime floor (amended 2026-11-29).** The packaged target
+   is Ubuntu 22.04 or newer on amd64. The operator and the qualification driver
+   identify the distribution. A local release label cannot establish worker
+   isolation or prove a process has stopped. Installed Endpoint and Execution
+   therefore inspect the actual manager and kernel without opening `os-release`.
+   A running Endpoint or worker requires a system manager major of at least 249
+   and all effective properties required by its grammar. Read-only Source and
+   Node recovery has a single stopped-unit grammar. It verifies the original
+   manager, loaded unit, process scope and retained histories directly.
 2. **Capability grammar, not version equality.** Replace exact-version
    equality with fail-closed capability/grammar checks. A platform is admitted
    only where it demonstrably supplies the required confinement mechanisms
@@ -61,9 +67,8 @@ and acceptance obligations remain in force.
    the redundant v1 `name=systemd` tracking line carries no controllers and the
    unified `0::` placement remains exactly verified (the #641 guarantee). A
    missing, repeated, or altered unified line refuses.
-4. **One floor across roles.** The join/forwarding/descriptor/infrastructure
-   role runtimes move to the same floor as the Endpoint platform check; no role
-   keeps a narrower exact-version pin.
+4. **Role checks.** Source and Node check the loaded unit properties consumed by
+   launch and recovery. Neither operation has a version-dependent field rule.
 5. **Qualification lanes.** Qualification evidence lanes remain the LTS pairs
    (22.04/249 and 24.04/255). The admission floor accepts 22+, but intermediate
    non-LTS releases (9-month EOL) are not separately qualified unless the PO
@@ -78,9 +83,6 @@ and acceptance obligations remain in force.
   per-version capability grammar instead of a single-version narrative; its
   systemd 255 source references remain the 255 reference behavior with explicit
   249 tolerances.
-- The infrastructure (Source/Forwarding) code that still pins 24.04 moves to the
-  floor as a separately gated implementation slice; this ADR does not itself
-  change runtime code.
 - Broader Linux/macOS/Windows universality remains the product direction via the
   portable-core workstream (#602/#606/#609); this ADR qualifies no native runtime
   on those platforms and makes no public platform-support claim.

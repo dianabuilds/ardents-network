@@ -17,8 +17,7 @@ import (
 const historyPlatformSupported = true
 
 const (
-	historyFilesystem = "NTFS"
-	fileAllAccess     = 0x001f01ff
+	fileAllAccess = 0x001f01ff
 	// Windows uses FILE_APPEND_DATA as FILE_ADD_SUBDIRECTORY on directories.
 	addSubdirectory = windows.FILE_APPEND_DATA
 )
@@ -174,12 +173,11 @@ func (root *historyRoot) release() error {
 
 func checkHistoryVolume(handle windows.Handle) error {
 	var flags uint32
-	var filesystem [32]uint16
-	if err := windows.GetVolumeInformationByHandle(handle, nil, 0, nil, nil, &flags, &filesystem[0], uint32(len(filesystem))); err != nil {
+	if err := windows.GetVolumeInformationByHandle(handle, nil, 0, nil, nil, &flags, nil, 0); err != nil {
 		return errors.Join(ErrTrustUnavailable, err)
 	}
-	if flags&windows.FILE_PERSISTENT_ACLS == 0 || windows.UTF16ToString(filesystem[:]) != historyFilesystem {
-		return fmt.Errorf("release: unsupported history filesystem %q: %w", windows.UTF16ToString(filesystem[:]), ErrTrustUnavailable)
+	if flags&windows.FILE_PERSISTENT_ACLS == 0 {
+		return fmt.Errorf("release: history requires persistent ACLs: %w", ErrTrustUnavailable)
 	}
 	return nil
 }

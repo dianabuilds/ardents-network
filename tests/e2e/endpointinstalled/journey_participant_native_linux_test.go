@@ -76,7 +76,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 		var publisherProcess *exec.Cmd
 		var publisherOutput, publisherDiagnostic bytes.Buffer
 		var publisherDone chan error
-		var publisherStream *endpointfixture.JourneyStreamOutput
+		var publisherStream *endpointfixture.MeasuredJourneyOutput
 		defer func() {
 			if publisherProcess != nil {
 				_ = publisherProcess.Process.Kill()
@@ -161,7 +161,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				process.Stdin = bytes.NewReader(command.Body)
 				process.Stdout, process.Stderr = &publisherOutput, &publisherDiagnostic
 				if command.Stream != nil {
-					publisherStream = endpointfixture.NewJourneyStreamOutput()
+					publisherStream = endpointfixture.NewMeasuredJourneyOutput()
 					process.Stdin = command.Stream.PacedReader(t.Context())
 					process.Stdout = publisherStream
 				}
@@ -170,7 +170,13 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				}
 				publisherProcess = process
 				publisherDone = make(chan error, 1)
-				go func(done chan<- error) { done <- process.Wait() }(publisherDone)
+				go func(done chan<- error, meter *endpointfixture.MeasuredJourneyOutput) {
+					err := process.Wait()
+					if meter != nil {
+						meter.Finish()
+					}
+					done <- err
+				}(publisherDone, publisherStream)
 				journeyWait(t, 55*time.Second, func() bool {
 					select {
 					case err := <-publisherDone:
@@ -203,11 +209,12 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				if command.Stream == nil {
 					output, err = process.Output()
 				} else {
-					stream := endpointfixture.NewJourneyStreamOutput()
+					stream := endpointfixture.NewMeasuredJourneyOutput()
 					process.Stdin, process.Stdout = command.Stream.PacedReader(t.Context()), stream
 					err = process.Run()
+					stream.Finish()
 					proof := stream.Proof()
-					response.Proof = &proof
+					response.Proof, response.Timing = &proof, &stream.Timing
 				}
 				if err != nil {
 					endpointfixture.DumpJourneyJournal(t)
@@ -233,8 +240,19 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 					response.Body = publisherOutput.Bytes()
 				} else {
 					proof := publisherStream.Proof()
-					response.Proof = &proof
+					response.Proof, response.Timing = &proof, &publisherStream.Timing
 				}
+			case "measure-tcp":
+				ref := command.Reference
+				if role != "publisher" || ref == nil || ref[0].Bytes != 33<<20 || ref[1].Bytes != 0 && ref[1].Bytes != 33<<20 {
+					t.Fatal("invalid direct transfer fixture")
+				}
+				output, err := endpointfixture.ExchangeJourneyBaseline(t.Context(), conn, ref[0], ref[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				proof := output.Proof()
+				response.Proof, response.Timing = &proof, &output.Timing
 			case "resources":
 				response.PeakRSSKiB = journeyPeakRSS(t, original[0])
 			case "withdraw":
@@ -271,7 +289,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 	if binary == "" {
 		binary = buildArdentsNext(t)
 	}
-	endpointfixture.RunJourneyParticipant(t, binary, base, etcDir, *input.Network, input.Segmented, approve, exercise)
+	endpointfixture.RunJourneyParticipant(t, binary, base, etcDir, *input.Network, input.LargeTransfer, approve, exercise)
 }
 
 func journeyPeakRSS(t *testing.T, pid string) uint64 {

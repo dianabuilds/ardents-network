@@ -178,7 +178,7 @@ func TestPrefixOriginalObservationRechecksCallerAfterRead(t *testing.T) {
 		revoke()
 		return network.RuntimeView{}, failure
 	}
-	err := p.originalCurrent()
+	err := p.originalCurrent(nil)
 	if !errors.Is(err, failure) || !errors.Is(err, context.Canceled) || observations != 1 || p.ctx.Err() != nil || returns.Load() != 0 {
 		t.Fatalf("original observation lost revocation: error=%v observations=%d derived=%v returns=%d", err, observations, p.ctx.Err(), returns.Load())
 	}

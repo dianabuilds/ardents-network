@@ -35,7 +35,7 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		return errors.New("route replenishment composition unavailable")
 	}
 	s.mu.Lock()
-	if s.stopped || s.dedicated || s.exchange != nil || s.parentControl != nil || s.used >= s.limit || end != s.end {
+	if s.stopped || (s.dedicated && s.joinReceiveLane == nil) || s.exchange != nil || s.parentControl != nil || s.used >= s.limit || end != s.end {
 		s.mu.Unlock()
 		return errors.New("route replenishment parent unavailable")
 	}
@@ -133,14 +133,10 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		return s.ctx.Err()
 	}
 	status, credit, err := ardp.DecodeAcceptFrame(accepted)
+	// The sole reader committed and debited ACCEPT before handoff. Observe
+	// current authority once for the caller's completion of that transition.
 	if err = errors.Join(err, check()); err != nil || status != 0 || credit != Window || !time.Now().Before(s.end) {
 		err = errors.Join(errors.New("route refill acknowledgement refused"), err)
-		s.Retire(err)
-		return err
-	}
-	// The sole reader committed the replacement before debiting ACCEPT.
-	// Completion observes that transition; it never replaces allowance again.
-	if err := check(); err != nil {
 		s.Retire(err)
 		return err
 	}

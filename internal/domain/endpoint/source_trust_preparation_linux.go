@@ -19,7 +19,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 var errSourceTrustPreparation = errors.New("source public trust preparation unavailable")
@@ -125,7 +125,7 @@ func validSourcePublicFile(raw []byte) bool {
 }
 
 func sourcePreparationTime(text string) (time.Time, error) {
-	value, ok := artifactio.ParseUTCSecond(text)
+	value, ok := strictjson.ParseUTCSecond(text)
 	if !ok {
 		return time.Time{}, errSourceTrustPreparation
 	}
@@ -152,9 +152,6 @@ func PrepareSourceTrust(ctx context.Context, path, destination string, observe f
 			receipt = nil
 		}
 	}()
-	if err = artifactio.RequireExt4(plan.Descriptor()); err != nil {
-		return nil, err
-	}
 	p, reference, err := decodeSourcePreparation(plan.Bytes())
 	if err != nil {
 		return nil, err
@@ -226,14 +223,13 @@ func PrepareSourceTrust(ctx context.Context, path, destination string, observe f
 			return nil, e
 		}
 		inputs = append(inputs, input)
-		if e = artifactio.RequireExt4(input.Descriptor()); e != nil {
-			return nil, e
-		}
+		// The protected plan commits to these public bytes. Their original
+		// descriptor is rechecked through publication; no state is written here.
 		if sha256.Sum256(input.Bytes()) != [32]byte(declared.Commitment) {
 			return nil, errSourceTrustPreparation
 		}
 		output = append(output, artifactio.Content{Name: name, Data: input.Bytes()})
-		return input.Bytes(), check()
+		return input.Bytes(), nil
 	}
 	if err = check(); err != nil {
 		return nil, err
@@ -284,7 +280,7 @@ func PrepareSourceTrust(ctx context.Context, path, destination string, observe f
 		entry.LeafKeyDigest = hex.EncodeToString(member.Pin[:])
 		network := authority
 		network.Root = member.StateRoot
-		serving := servingdeclaration.ServingDeclaration{Network: &network, ProcessProfile: processguard.SourceProfile, ParticipationRoot: member.ParticipationRoot, Address: member.Address, Certificate: filepath.Join(destination, name+"-certificate.pem"), PrivateKey: member.PrivateKey, ClientRoot: filepath.Join(destination, "client-root.pem"), ClientPins: [][32]byte{p.ClientPin}}
+		serving := servingdeclaration.ServingDeclaration{Network: &network, ProcessProfile: servingdeclaration.ProcessProfile, ParticipationRoot: member.ParticipationRoot, Address: member.Address, Certificate: filepath.Join(destination, name+"-certificate.pem"), PrivateKey: member.PrivateKey, ClientRoot: filepath.Join(destination, "client-root.pem"), ClientPins: [][32]byte{p.ClientPin}}
 		if member.Address == "" {
 			return nil, errSourceTrustPreparation
 		}

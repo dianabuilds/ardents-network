@@ -142,6 +142,7 @@ func (scope *SourceScope) Acquire(ctx context.Context) (*SourceHandle, error) {
 			return nil, errors.Join(err, cleanup)
 		}
 		config.Current = scope.config.Current
+		config.Observer = scope.config.Observer
 		config.NetworkWitness = scope.config.NetworkWitness
 		physical, err := Open(caller, config)
 		if !stop() {
@@ -205,9 +206,14 @@ func (h *SourceHandle) Check() error {
 	if h == nil || h.self != h || h.owner == nil {
 		return errors.New("source handle absent")
 	}
-	if err := h.owner.Check(); err != nil {
+	h.owner.mu.Lock()
+	err := h.owner.handleLocalLocked(h)
+	h.owner.mu.Unlock()
+	if err != nil {
 		return err
 	}
+	// Both original and replacement Prefixes retain this scope's exact
+	// observer and leg. Keep the scope's local fences around the same read.
 	if err := h.generation.physical.Current(); err != nil {
 		return err
 	}

@@ -15,13 +15,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
-	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
@@ -62,10 +60,7 @@ func TestNativeSourcePreparedCohort(t *testing.T) {
 	if err = errors.Join(ancestors.CheckRootAccess(), ancestors.Close()); err != nil {
 		t.Fatal("invalid environment: root-controlled direct ancestors required", err)
 	}
-	mountType, err := exec.Command("findmnt", "--kernel", "--noheadings", "--output", "FSTYPE", "--target", parent).Output()
-	if err != nil || strings.TrimSpace(string(mountType)) != "ext4" {
-		t.Fatal("invalid environment: original workspace is not native ext4", err)
-	}
+
 	spec, _, _ := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 	bundle, err := networkfixture.BuildClosed(spec)
 	if err != nil {
@@ -241,40 +236,27 @@ func TestNativeSourcePreparedCohort(t *testing.T) {
 			}
 		})
 	}
-	// Changing the original PEM retires its lifetime; it never reloads or
-	// replaces the original authority. A separate new invocation is readmitted.
+	// The running Source keeps its startup credential. An interrupted process
+	// retains the durable producer and forces the next start to refuse.
 	certificatePath := filepath.Join(output, "source-1-certificate.pem")
 	original := read("source-1-certificate.pem")
 	if err := os.WriteFile(certificatePath, []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	err = processes[0].Command.Wait()
-	processes[0].Joined = true
-	var retired *exec.ExitError
-	if !errors.As(err, &retired) || retired.ExitCode() != 1 {
-		t.Fatal("original changed-input retirement", err, processes[0].Diagnostic.String())
+	if response, e := planOwner.Fetch(t.Context(), 0, source.Message{Operation: "latest", NetworkDigest: source.NetworkDigest(config.NetworkID)}); e != nil || response.Status != "ok" || response.ObjectDigest != bundle.Epoch.Digest {
+		t.Fatal("running Source lost its startup credential", response.Status, e)
 	}
-	if response, e := planOwner.Fetch(t.Context(), 0, source.Message{Operation: "latest", NetworkDigest: source.NetworkDigest(config.NetworkID)}); e == nil && response.Status == "ok" {
-		t.Fatal("changed original input retained an accepting path")
-	}
-	servingRaw := read("source-1-serve.json")
-	serving, err := servingdeclaration.DecodeServingDeclaration(servingRaw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fresh, err := (*state.AuthorityDeclaration)(serving.Network).Config()
-	if err != nil {
-		t.Fatal(err)
-	}
-	inputs, _, err := sourceowner.AcquireInputs(t.Context(), filepath.Join(output, "source-1-serve.json"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sourceowner.ConfigureInputs(&fresh, serving, inputs, inputs.Check) == nil {
+	if _, err := sourceowner.ReadConfig(t.Context(), filepath.Join(output, "source-1-serve.json")); err == nil {
 		t.Fatal("new configuration accepted altered credential")
 	}
-	if err := inputs.Close(); err != nil {
+	if err := exec.Command("systemctl", "kill", "--kill-whom=main", "--signal=SIGKILL", processes[0].Unit).Run(); err != nil {
 		t.Fatal(err)
+	}
+	err = processes[0].Command.Wait()
+	processes[0].Joined = true
+	var interrupted *exec.ExitError
+	if !errors.As(err, &interrupted) {
+		t.Fatal("original Source process was not interrupted", err, processes[0].Diagnostic.String())
 	}
 	if err := os.WriteFile(certificatePath, original, 0600); err != nil {
 		t.Fatal(err)

@@ -29,10 +29,10 @@ type Config struct {
 	Responder        prefix.Config
 	PrepareResponder func(context.Context) (prefix.Config, error)
 	PrepareSource    func(context.Context) (prefix.Config, error)
-	// PrepareJoin may fund only the accepted Rendezvous through this exact
-	// existing Source. It joins its own work before returning, grants no
-	// physical opening and cannot replace the Source or extend the caller.
-	PrepareJoin func(context.Context, *prefix.SourceHandle, network.RetainedDuty) error
+	// PrepareJoin funds the accepted Rendezvous and any requested refill of
+	// the two original parents through this exact Source. It joins issuance
+	// before returning and grants no physical opening or extended lifetime.
+	PrepareJoin func(ctx context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty, refillingParents bool) error
 	Duty        network.RetainedDuty
 	Deadline    time.Time
 	Exclusions  []route.Member
@@ -75,6 +75,7 @@ type Publisher struct {
 	initialWake                   chan struct{}
 	connections                   map[[32]byte]*connection.Stream
 	connectionUsers               sync.WaitGroup
+	replay                        connection.ReplayBudget
 }
 
 func New(ctx context.Context, config Config) (*Publisher, error) {

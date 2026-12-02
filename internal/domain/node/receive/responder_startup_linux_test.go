@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
+	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
@@ -21,8 +23,8 @@ import (
 
 // Physical Source fixtures use the genuine selected leg and reservation. The
 // maintained Publisher instead retains its logical SourceScope across gaps.
-func openPublicationPrefix(ctx context.Context, plan funding.Plan, selected *selection.Owner, budget *hosting.Budget, authority funding.AdmissionAuthority, holder *stock.Owner) (*prefix.Prefix, selection.Leg, error) {
-	config, err := funding.PreparePrefix(ctx, plan, selected, budget, funding.Observe(authority.Current, authority.Witness, authority.Presentation), holder)
+func openPublicationPrefix(ctx context.Context, plan funding.Plan, selected *selection.Owner, budget *hosting.Budget, authority funding.Authority, holder *stock.Owner) (*prefix.Prefix, selection.Leg, error) {
+	config, err := funding.PreparePrefix(ctx, plan, selected, budget, authority, holder)
 	if err != nil {
 		return nil, selection.Leg{}, err
 	}
@@ -43,7 +45,7 @@ func TestPublicationPreparedResponderOpensWithOriginalSourceBothCarriers(t *test
 			holder := joinRouteStock(t, f, admission.AllocationPublisher)
 			startJoinRouteReceivers(t, f, sockets, certificates)
 			root := t.TempDir()
-			plan := funding.Plan{Deadline: time.Now().Add(40 * time.Second).UTC().Truncate(time.Second), Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
+			plan := funding.Plan{HostingRoot: processfixture.ProcessBudget(t), Deadline: time.Now().Add(40 * time.Second).UTC().Truncate(time.Second), Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 			installation, err := selection.OpenInstallation(selection.InstallationConfig{EntryRoot: filepath.Join(root, "entry"), Current: f.authority.Current})
 			if err != nil {
 				t.Fatal(err)
@@ -71,7 +73,7 @@ func TestPublicationPreparedResponderOpensWithOriginalSourceBothCarriers(t *test
 					t.Error(err)
 				}
 			}()
-			budget, err := hosting.Open(processfixture.ProcessBudget(t))
+			budget, err := plan.OpenBudget()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -80,7 +82,15 @@ func TestPublicationPreparedResponderOpensWithOriginalSourceBothCarriers(t *test
 					t.Error(err)
 				}
 			}()
-			source, sourceLeg, err := openPublicationPrefix(t.Context(), plan, sourceSelection, budget, f.authority, holder)
+			var unavailable atomic.Bool
+			observationFailure := errors.New("original signed Network observation unavailable")
+			authority := funding.Observe(func() (network.RuntimeView, error) {
+				if unavailable.Load() {
+					return network.RuntimeView{}, observationFailure
+				}
+				return f.authority.Current()
+			}, f.authority.Witness, f.authority.Presentation)
+			source, sourceLeg, err := openPublicationPrefix(t.Context(), plan, sourceSelection, budget, authority, holder)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -123,7 +133,7 @@ func TestPublicationPreparedResponderOpensWithOriginalSourceBothCarriers(t *test
 					t.Fatal("foreign or extended Source scope accepted")
 				}
 			}
-			prepared, err := funding.PreparePrefix(t.Context(), plan, responderSelection, budget, funding.Observe(f.authority.Current, f.authority.Witness, f.authority.Presentation), holder)
+			prepared, err := funding.PreparePrefix(t.Context(), plan, responderSelection, budget, authority, holder)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -141,6 +151,33 @@ func TestPublicationPreparedResponderOpensWithOriginalSourceBothCarriers(t *test
 			}
 			if err := responder.Close(); err != nil {
 				t.Fatal(err)
+			}
+			sourceScope, err := prefix.NewSourceScope(t.Context(), source, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sourceScope.Close()
+			ctx, cancel := context.WithDeadline(t.Context(), plan.Deadline)
+			defer cancel()
+			prepared, err = funding.PrepareSelectedPrefix(ctx, plan, prepared.Leg, budget, authority, holder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			responderScope, err := prefix.NewResponderScope(ctx, sourceScope, prepared, func(caller context.Context) (prefix.Config, error) {
+				return funding.PrepareSelectedPrefix(caller, plan, prepared.Leg, budget, authority, holder)
+			})
+			if err != nil {
+				t.Fatal(errors.Join(err, prepared.Release()))
+			}
+			defer responderScope.Close()
+			if err := responderScope.Check(); err != nil {
+				t.Fatal("shared current observation refused both genuine legs", err)
+			}
+			unavailable.Store(true)
+			err = responderScope.Check()
+			unavailable.Store(false)
+			if !errors.Is(err, observationFailure) {
+				t.Fatal("earlier successful observation allowed a later effect after authority loss", err)
 			}
 		})
 	}

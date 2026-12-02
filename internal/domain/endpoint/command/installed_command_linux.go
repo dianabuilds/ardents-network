@@ -89,6 +89,9 @@ func installedEndpointCanceledOnly(err error) bool {
 }
 
 func reportInstalledProgress(out io.Writer, progress endpoint.Progress) error {
+	if progress.Phase != "permission-pending" && progress.Phase != "permission-accepted" {
+		return runtimeevent.WriteCommand(out, "endpoint.start-installed", progress.Phase, "unavailable")
+	}
 	outcome := "pending"
 	if progress.Phase == "permission-accepted" {
 		outcome = "accepted"

@@ -30,7 +30,7 @@ type BootstrapConfig struct {
 type BootstrapPrefix struct{ lifetime *Prefix }
 
 func OpenBootstrap(ctx context.Context, config BootstrapConfig) (*BootstrapPrefix, error) {
-	p, err := openPrefix(ctx, Config{Leg: config.Leg, Current: config.Current, Deadline: config.Deadline, Release: config.Release}, nil, true)
+	p, err := openPrefix(ctx, ctx, Config{Leg: config.Leg, Current: config.Current, Deadline: config.Deadline, Release: config.Release}, nil, true)
 	if err != nil {
 		return nil, err
 	}
@@ -63,6 +63,13 @@ func (p *BootstrapPrefix) CleanupResult() (error, bool) {
 
 // The two typed lifetimes share transport setup, without manufacturing a token
 // presentation or inferring a mode from peer bytes.
+func presentForwardingParent(ctx, caller context.Context, conn net.Conn, authority role.Authority, hello ardp.Hello, present role.Presentation, receive *framing.ForwardingReceive) error {
+	if receive == nil {
+		return presentPrefixRole(ctx, caller, conn, authority, hello, present, true)
+	}
+	return role.PresentForwarding(ctx, caller, conn, authority, hello, present, receive)
+}
+
 func presentPrefixRole(ctx, caller context.Context, conn net.Conn, authority role.Authority, hello ardp.Hello, present role.Presentation, bootstrap bool) error {
 	if !bootstrap {
 		return role.Present(ctx, caller, conn, authority, hello, present)

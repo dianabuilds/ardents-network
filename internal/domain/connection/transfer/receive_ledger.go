@@ -18,6 +18,7 @@ type receiveLedger struct {
 	generation, limit  uint64
 	base, next, readAt uint64
 	data               []byte
+	dataLimit          int
 	terminal           bool
 }
 
@@ -25,7 +26,16 @@ func newReceiveLedger(generation, limit uint64) (*receiveLedger, error) {
 	if generation == 0 || limit == 0 {
 		return nil, ErrIntegrity
 	}
-	return &receiveLedger{queueMetric: measurement.Track(runtimeevent.ConnectionReceiveBytes), generation: generation, limit: limit, data: make([]byte, 0, logicalQueueLimit)}, nil
+	return &receiveLedger{queueMetric: measurement.Track(runtimeevent.ConnectionReceiveBytes), generation: generation, limit: limit,
+		data: make([]byte, logicalQueueLimit), dataLimit: wire.MaximumDataBytes}, nil
+}
+
+// The same absolute offset addresses the same slot across Attachments. A wire
+// record or Application read spans at most two contiguous slices.
+func windowSpans(window []byte, offset uint64, size int) ([]byte, []byte) {
+	start := int(offset % uint64(len(window)))
+	first := min(size, len(window)-start)
+	return window[start : start+first], window[:size-first]
 }
 
 // accept checks the complete duplicate prefix before admitting any fresh suffix.
@@ -33,7 +43,7 @@ func newReceiveLedger(generation, limit uint64) (*receiveLedger, error) {
 // A capacity refusal changes neither the byte counters nor comparison history;
 // the stream must wait for Application consumption before retrying this record.
 func (ledger *receiveLedger) accept(value wire.Data) error {
-	if value.AttachmentGeneration != ledger.generation || len(value.Payload) == 0 || len(value.Payload) > wire.MaximumDataBytes ||
+	if value.AttachmentGeneration != ledger.generation || len(value.Payload) == 0 || len(value.Payload) > ledger.dataLimit ||
 		uint64(len(value.Payload)) > ^uint64(0)-value.Offset {
 		return ErrIntegrity
 	}
@@ -43,8 +53,8 @@ func (ledger *receiveLedger) accept(value wire.Data) error {
 	}
 	duplicateEnd := min(end, ledger.next)
 	duplicateSize := duplicateEnd - value.Offset
-	start := value.Offset - ledger.base
-	if !bytes.Equal(ledger.data[start:start+duplicateSize], value.Payload[:duplicateSize]) {
+	prior, wrapped := windowSpans(ledger.data, value.Offset, int(duplicateSize))
+	if !bytes.Equal(prior, value.Payload[:len(prior)]) || !bytes.Equal(wrapped, value.Payload[len(prior):duplicateSize]) {
 		return ErrIntegrity
 	}
 	if end <= ledger.next {
@@ -57,16 +67,13 @@ func (ledger *receiveLedger) accept(value wire.Data) error {
 	if uint64(len(fresh)) > logicalQueueLimit-(ledger.next-ledger.readAt) {
 		return ErrBackpressure
 	}
-	// Drop only already consumed history, keeping unread bytes and the newest
-	// replay window in the same allocation. No Application effect is evicted.
-	trim := max(0, len(ledger.data)+len(fresh)-logicalQueueLimit)
-	if trim != 0 {
-		copy(ledger.data, ledger.data[trim:])
-		clear(ledger.data[len(ledger.data)-trim:])
-		ledger.data = ledger.data[:len(ledger.data)-trim]
-		ledger.base += uint64(trim)
+	// The unread-capacity check permits overwriting only consumed history.
+	first, second := windowSpans(ledger.data, ledger.next, len(fresh))
+	copy(first, fresh)
+	copy(second, fresh[len(first):])
+	if end > logicalQueueLimit {
+		ledger.base = end - logicalQueueLimit
 	}
-	ledger.data = append(ledger.data, fresh...)
 	ledger.queueMetric.Add(int64(len(fresh)))
 	ledger.next = end
 	return nil
@@ -75,16 +82,18 @@ func (ledger *receiveLedger) accept(value wire.Data) error {
 // read presents each accepted byte once. EOF requires authenticated Terminal;
 // an empty active queue supplies no synthetic Application EOF.
 func (ledger *receiveLedger) read(destination []byte) (int, error) {
-	n, err := ledger.peek(destination)
+	n, err := ledger.readSize(len(destination))
+	first, second := windowSpans(ledger.data, ledger.readAt, n)
+	copy(destination, first)
+	copy(destination[len(first):], second)
 	ledger.readAt += uint64(n)
 	ledger.queueMetric.Add(-int64(n))
 	return n, err
 }
 
-// peek stages bytes without consuming the Application cursor. Failed original
-// handoff fences must leave those bytes available to their original ledger.
-func (ledger *receiveLedger) peek(destination []byte) (int, error) {
-	if len(destination) == 0 {
+// A reader plans its handoff without exposing or copying private bytes.
+func (ledger *receiveLedger) readSize(capacity int) (int, error) {
+	if capacity <= 0 {
 		return 0, nil
 	}
 	if ledger.readAt == ledger.next {
@@ -93,9 +102,7 @@ func (ledger *receiveLedger) peek(destination []byte) (int, error) {
 		}
 		return 0, nil
 	}
-	start := ledger.readAt - ledger.base
-	n := copy(destination, ledger.data[start:])
-	return n, nil
+	return int(min(uint64(capacity), ledger.next-ledger.readAt)), nil
 }
 
 func (ledger *receiveLedger) closeInput(value wire.Terminal) error {
@@ -118,7 +125,7 @@ func (ledger *receiveLedger) replace(generation, peerSendBase, peerSendEnd uint6
 }
 
 func (ledger *receiveLedger) checkReplacement(generation, peerSendBase, peerSendEnd uint64) error {
-	if ledger.generation == ^uint64(0) || generation != ledger.generation+1 || peerSendBase > ledger.next || peerSendEnd < ledger.next || peerSendEnd > ledger.limit ||
+	if !ReplacementGenerationAllowed(ledger.generation, generation) || peerSendBase > ledger.next || peerSendEnd < ledger.next || peerSendEnd > ledger.limit ||
 		ledger.terminal && peerSendEnd != ledger.next {
 		return ErrIntegrity
 	}

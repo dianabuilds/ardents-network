@@ -160,8 +160,8 @@ func referenceByteOrder(marker byte) (binary.ByteOrder, bool) {
 	return nil, false
 }
 
-// Closed scalar reply vocabulary covers Hello/GetNameOwner/RefUnit/UnrefUnit/
-// Ping and broker notifications. Property observations additionally admit the
+// Closed scalar reply vocabulary covers Hello/GetNameOwner/RefUnit/UnrefUnit
+// and broker notifications. Property observations additionally admit the
 // bounded GetAll dictionary grammar. Header variants retain exact scalar types.
 func verifyManagerFrame(frame []byte, owner string, properties bool, reply managerUnitReply) error {
 	if len(frame) < 16 || len(frame) > 65536 || !reply.valid() {
@@ -238,11 +238,7 @@ func verifyManagerFrame(frame []byte, owner string, properties bool, reply manag
 		return verifyManagerValues(frame, int(bodyStart), sig, order)
 	}
 	// A read-only role connection admits only its fixed unit's object.
-	// Absence-only connections refuse all object replies before decode.
 	if properties && frame[1] == 2 && owner != "" && sender == owner && sig == "o" {
-		if reply == nodeSlotsReply {
-			return ErrObservation
-		}
 		object, pos, err := referenceScalar(frame, int(bodyStart), len(frame), 'o', order)
 		if err != nil || pos != len(frame) || object != reply.object() {
 			return ErrObservation

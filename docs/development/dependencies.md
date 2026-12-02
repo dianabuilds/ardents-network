@@ -622,7 +622,7 @@ This library implements the already selected system-bus mechanism; it selects
 no new manager profile, authority, runtime, or public protocol.
 The same pinned client serves fresh read-only Startup observations of the fixed
 Endpoint and activation objects. Each call owns a new bounded connection and
-pins the unique manager before/after both property rounds; it neither retains
+pins the unique manager before and after the six fixed interface reads; it neither retains
 accepting facts nor reconnects. A separate closed property-reply admission
 checks every nested length and duplicate key before decoding. The unit-reference
 client keeps its preceding scalar-only vocabulary. Property projection consumes
@@ -664,7 +664,7 @@ with Go 1.27.1 found no known vulnerability in their scanned package closure.
 These probes are dependency-review evidence, not product binary or integration
 acceptance; the complete owning artifact and repository gates remain required.
 
-Owner: `platform/systemd`, through one private fixed-address connection
+Owner: `internal/host/systemd`, through one private fixed-address connection
 and the original manager's unique bus identity. No shared singleton, environment
 address discovery, cookie authentication, reconnect, exported object, or Unix
 FD negotiation is selected. Root privileges permit the fixed RefUnit/UnrefUnit
@@ -1468,7 +1468,7 @@ passing vulnerability scan or independent security validation.
 
 Reviewed 2026-10-29. The separate `scripts/node` input-pack, archive, duplicate
 disposition and case-finalization tools use root CPython3.12 `-I -S` on the
-declared Ubuntu24.04/ext4 development stand. They are private QA tools, not
+declared Ubuntu24.04 development stand. They are private QA tools, not
 product runtime or installation authority. The runner-only exclusions below
 do not grant these additional archive APIs. No pip or Go dependency is added.
 The Product Owner and Codex own renewal through the explicit tools workflow.

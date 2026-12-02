@@ -14,7 +14,7 @@ import (
 )
 
 func TestControlProvisioningKeysNativeRoleAndPurpose(t *testing.T) {
-	parent := networkfixture.ProtectedExt4Parent(t)
+	parent := networkfixture.ProtectedParent(t)
 	program, _ := networkfixture.PinnedProvisionProgram(t, "ARDENTS_INFRASTRUCTURE_PROVISION_PROGRAM")
 	seen := make(map[string]bool)
 	for _, role := range []string{"forwarding", "join", "descriptor"} {

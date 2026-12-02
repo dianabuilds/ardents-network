@@ -53,6 +53,9 @@ var endpointUnavailable = []commandTransition{
 	{"service-route", "unavailable"}, {"administration-listener", "unavailable"},
 	{"reader-listener", "unavailable"}, {"running", "unavailable"},
 	{"permission-pending", "pending"}, {"permission-accepted", "accepted"},
+	{"publication-instance-successor-required", "unavailable"}, {"publication-instance-response-pending", "unavailable"},
+	{"publication-instance", "unavailable"}, {"publication-snapshot-storage", "unavailable"},
+	{"publication-acknowledgement", "unavailable"}, {"publication-setup", "unavailable"},
 	{"joined", "completed"}, {"joined", "canceled"},
 	{"refused", "unsupported-platform"},
 }

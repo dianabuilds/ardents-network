@@ -30,7 +30,7 @@ def external_directory(value):
     return path.resolve()
 
 
-def native_facts(storage):
+def native_facts():
     if platform.system() != "Linux" or os.geteuid() != 0:
         raise RuntimeError("Linux root driver required")
     release = platform.freedesktop_os_release()
@@ -44,11 +44,10 @@ def native_facts(storage):
         "manager": subprocess.check_output(["systemctl", "show", "-p", "Version", "--value"], text=True, timeout=5).strip(),
         "manager_owner": subprocess.check_output(["busctl", "--system", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner", "s", "org.freedesktop.systemd1"], text=True, timeout=5).strip(),
         "manager_clock": Path("/proc/1/stat").read_text().rsplit(")", 1)[1].split()[19],
-        "storage": subprocess.check_output(["findmnt", "-T", str(storage), "-n", "-o", "FSTYPE,SOURCE,OPTIONS"], text=True, timeout=5).strip(),
         "controllers": Path("/sys/fs/cgroup/cgroup.controllers").read_text().strip(),
     }
-    if not facts["manager"].startswith("255.") or not facts["storage"].startswith("ext4 "):
-        raise RuntimeError("declared systemd255/native ext4 development stand unavailable")
+    if not facts["manager"].startswith("255."):
+        raise RuntimeError("declared systemd255 development stand unavailable")
     if not {"cpu", "memory", "pids"} <= set(facts["controllers"].split()):
         raise RuntimeError("mandatory cgroup-v2 controllers unavailable")
     return facts
@@ -56,8 +55,8 @@ def native_facts(storage):
 
 def artifacts():
     result = {}
-    for key in ["COMMAND", "TEST", "RESOURCE_TEST", "E2E_TEST", "OWNER_TEST"]:
-        prefix = "ARDENTS_NODE_" + key if key in {"RESOURCE_TEST", "E2E_TEST", "OWNER_TEST"} else "ARDENTS_NODE_NATIVE_" + key
+    for key in ["COMMAND", "TEST", "E2E_TEST", "OWNER_TEST"]:
+        prefix = "ARDENTS_NODE_" + key if key in {"E2E_TEST", "OWNER_TEST"} else "ARDENTS_NODE_NATIVE_" + key
         path = Path(os.environ[prefix])
         expected = os.environ[prefix + "_SHA256"]
         if not path.is_absolute() or path.is_symlink() or not os.access(path, os.X_OK) or len(expected) != 64 or digest(path) != expected:
@@ -97,27 +96,9 @@ def baseline(output):
     root = Path(__file__).resolve().parents[2]
     pins = artifacts()
     source = source_identity(root)
-    storage = Path(os.environ.get("TMPDIR", "/tmp"))
-    original = native_facts(storage)
+    original = native_facts()
     if active_units():
         raise RuntimeError("native stand already has active Ardents work; do not touch foreign work")
-    # Genuine non-test command consumer checks actual sole-process placement,
-    # hard limits, original proc/cgroup/PSI, elapsed CPU and freshness.
-    probe = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--unit=ardents-development-preflight-" + str(os.getpid()),
-             "--property=CPUQuota=100%", "--property=CPUQuotaPeriodSec=100ms", "--property=MemoryHigh=768M", "--property=MemoryMax=1G",
-             "--property=TasksMax=256", "--property=LimitNOFILE=1024", "--property=RuntimeMaxSec=10s", "--setenv=GOMAXPROCS=1", "--setenv=GOMEMLIMIT=512MiB",
-             "--", os.environ["ARDENTS_NODE_NATIVE_COMMAND"], "node", "inspect-process"]
-    with (output / "preflight.log").open("x") as log:
-        try:
-            subprocess.run(probe, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=15)
-        except BaseException as error:
-            try:
-                remaining = active_units()
-            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as unavailable:
-                raise UnjoinedWork("preflight completion unavailable; retain owned lock") from unavailable
-            if remaining:
-                raise UnjoinedWork("preflight physical work remains; retain owned lock") from error
-            raise
     profiles = ["node-process-check", "node-issuer-check", "node-descriptor-check", "node-introduction-check", "node-join-check"]
     schedule = [{"iteration": iteration, "profile": profile, "state": "pending"} for iteration in range(1, 4) for profile in profiles]
     receipt = {"source": source, "artifacts": pins, "environment": original, "schedule": schedule}
@@ -131,7 +112,7 @@ def baseline(output):
     observations = 0
     for number, case in enumerate(schedule):
         try:
-            if source_identity(root) != source or artifacts() != pins or native_facts(storage) != original:
+            if source_identity(root) != source or artifacts() != pins or native_facts() != original:
                 raise RuntimeError("continued original prerequisite validity lost")
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
             case.update(state="invalid", invalid_environment="original prerequisite unavailable before profile")
@@ -147,7 +128,7 @@ def baseline(output):
                 # child still finishes its physical joins before the lock returns.
                 while process.poll() is None:
                     try:
-                        observed = native_facts(storage)
+                        observed = native_facts()
                         if observed != original and invalid is None:
                             invalid = "original native environment changed"
                             case["first_invalid_environment"] = {"elapsed_seconds": time.monotonic() - began, "observed": observed}

@@ -12,6 +12,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
 	generationauthorization "github.com/dianabuilds/ardents-network/internal/domain/release/endpoint"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // ErrPlatformIncompatible indicates that the initial distribution targets a
@@ -74,7 +75,7 @@ func StagePlatformReplacement(ctx context.Context, filename, previousManifest st
 		return err
 	}
 	var previous requestinput.PlatformLaunch
-	if artifacts.DecodeObject(raw, &previous) != nil || !previous.Valid() || previous.ReleaseRoot != request.ReleaseHistoryRoot() {
+	if strictjson.DecodeObject(raw, &previous) != nil || !previous.Valid() || previous.ReleaseRoot != request.ReleaseHistoryRoot() {
 		return errPlatformInput
 	}
 	body, err := files.Read(previous.Configuration, 64<<10, false)

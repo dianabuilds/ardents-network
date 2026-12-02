@@ -40,12 +40,18 @@ func TestMeasuredReplayAndUnreadQueuesPreserveBytesAcrossReplacement(t *testing.
 	if err := sender.accept([]byte("secret")); err != nil {
 		t.Fatal(err)
 	}
-	ticket, err := sender.beginWrite()
+	if current(runtimeevent.ConnectionUnsentBytes) != 6 {
+		t.Fatal("accepted bytes did not enter the Application queue")
+	}
+	ticket, err := sender.beginWrite(wire.MaximumDataBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sender.finishWrite(ticket, nil); err != nil {
 		t.Fatal(err)
+	}
+	if current(runtimeevent.ConnectionUnsentBytes) != 0 || current(runtimeevent.ConnectionSendBytes) != 6 {
+		t.Fatal("sent bytes left Application queue and belong to replay until peer receipt")
 	}
 	if err := sender.replace(2, 2); err != nil {
 		t.Fatal(err)
@@ -85,7 +91,7 @@ func TestRejectedReplacementDoesNotTrimMeasuredReplay(t *testing.T) {
 	if err := state.Write([]byte("request")); err != nil {
 		t.Fatal(err)
 	}
-	_, ticket, err := state.BeginRecordWrite()
+	_, ticket, err := state.BeginRecordWrite(wire.MaximumDataBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,13 @@ refused launches exceed the 64-session capacity without leaking slots or
 poisoning the local generation. This verifies refusal and portable ordering,
 not a Windows confinement or Application execution profile.
 
+On the installed Ubuntu path, the parent-service observation and the worker
+instance observation each obtain one typed manager version for their own
+property checks. The activation socket is inspected before dial and again
+after activation. Cleanup binds the original invocation and observes the pinned
+cgroup until its descendants retire. Direct Source and Node networking has its
+own [OS call inventory](network-route-node.md#os-calls-on-the-working-path).
+
 ## Proposed migration of signed worker names
 
 This proposal records the cutover design. Acceptance requires a decision updating [ADR-0119](../adr/0119-bind-protected-endpoint-generation-to-release.md) and the qualification below.
@@ -79,17 +86,20 @@ meaning in the network exchange.
 
 ## Selected boundary
 
-Use the distribution-maintained systemd system manager on Ubuntu 22.04 LTS
-(systemd 249) or Ubuntu 24.04 LTS (systemd 255), with cgroup v2 and kernel
-namespace/seccomp support. Admission is the fail-closed capability floor
-(Ubuntu >= 22.04, systemd >= 249) accepted under
-[ADR-0126](../adr/0126-admit-platform-by-capability-floor.md), not an exact-version
-whitelist. Ubuntu 22.04's systemd always creates a redundant
-v1 `name=systemd` tracking hierarchy even on a unified boot; that line carries
-no controllers and is tolerated while the cgroup2 placement stays exactly
-verified (#641). systemd 249 omits the encrypted/imported credential properties
-and `ExitType`/`RestartMode`; their absence is tolerated as the secure default
-on 249 only (#642). The Endpoint
+The packaged target is Ubuntu 22.04 or newer on amd64. Qualification identifies
+the installed distribution and records its actual manager. The runtime checks a
+distribution-maintained system manager (major 249 or newer), cgroup v2 placement,
+namespaces, seccomp and loaded unit properties. A redundant v1 `name=systemd`
+tracking line on Ubuntu 22.04 carries no controllers. The unified placement
+must still match. [ADR-0126](../adr/0126-admit-platform-by-capability-floor.md)
+
+The parent lifetime check requires `ExitType=main` from systemd 250 and
+`RestartMode=normal` from 254. Encrypted credential properties must be empty
+from 250 and `ImportCredential` from 254. On an older manager, a property that
+is present is still checked. A missing required property or an unexpected
+value refuses activation. [Service lifetime](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) · [v250 credential properties](https://github.com/systemd/systemd/blob/v250/src/core/dbus-execute.c) · [v254 credential properties](https://github.com/systemd/systemd/blob/v254/src/core/dbus-execute.c)
+
+The Endpoint
 runs as its own unprivileged service account. Every reader or Publisher worker
 runs under a separate DynamicUser in a separate systemd service/cgroup and
 private filesystem/network/IPC namespaces. No untrusted Application shares
@@ -121,12 +131,10 @@ is null. No logging, session bus, credentials, environment strings containing
 destinations, or arbitrary file-descriptor passing is available to the worker.
 
 Each worker unit has `BindsTo=ardents-endpoint.service` and an `After`
-dependency on it. The launch boundary verifies the root-owned Ubuntu 22.04 or
-24.04 identity, amd64 architecture and actual system-manager version 249 or 255,
-then verifies that the caller is that active service's MainPID under the
-dedicated Endpoint user/group, with `RemainAfterExit=no`, `ExitType=main` and
-`RestartMode=normal` (the latter two absent and tolerated as the secure default
-on 249 only, #642). Unknown values
+dependency on it. The worker verifies the amd64 execution profile and the
+caller's actual MainPID, dedicated Endpoint account, active service and
+main-process exit policy before activation. Endpoint startup and worker
+activation share the same parent lifetime check. Unexpected values
 or semantics that keep the parent active after its main process exits refuse
 before worker activation. This manager-owned lifetime dependency covers an
 Endpoint exit that cannot run its Go cleanup; socket EOF is insufficient.

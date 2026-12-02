@@ -28,33 +28,18 @@ func TestInstallationNativeStartupRefusesRootBeforeInstallationEffects(t *testin
 		}
 	})
 	directory := filepath.Join(temporary, "absent-installation")
-	if owner, err := OpenStartup(t.Context(), directory); owner != nil || !errors.Is(err, ErrNativeUnavailable) {
-		if owner != nil {
-			owner.Close()
-		}
+	if headless, source, err := ReadStartupPlans(t.Context(), directory); headless != nil || source != nil || !errors.Is(err, ErrNativeUnavailable) {
 		t.Fatal("public startup admitted root", err)
-	}
-	if owner, err := openStartupInspection(t.Context(), directory); owner != nil || !errors.Is(err, ErrNativeUnavailable) {
-		if owner != nil {
-			owner.close()
-		}
-		t.Fatal("root acquired service startup observations", err)
 	}
 	if _, err := os.Lstat(directory); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("startup refusal introduced filesystem effects", err)
 	}
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if owner, err := openStartupInspection(cancelled, directory); owner != nil || !errors.Is(err, context.Canceled) {
-		if owner != nil {
-			owner.close()
-		}
+	if headless, source, err := ReadStartupPlans(cancelled, directory); headless != nil || source != nil || !errors.Is(err, context.Canceled) {
 		t.Fatal("startup renewed cancelled opening", err)
 	}
-	if owner, err := openStartupInspection(nil, directory); owner != nil || !errors.Is(err, ErrInput) {
-		if owner != nil {
-			owner.close()
-		}
+	if headless, source, err := ReadStartupPlans(nil, directory); headless != nil || source != nil || !errors.Is(err, ErrInput) {
 		t.Fatal("startup accepted missing caller", err)
 	}
 }

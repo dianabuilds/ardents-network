@@ -29,7 +29,7 @@ func runSource(ctx context.Context, args []string, out, diagnostic io.Writer) in
 func Events(out, diagnostic io.Writer) func(context.Context, serving.Event) error {
 	return func(ctx context.Context, event serving.Event) error {
 		if event.Failure != nil {
-			return serving.WriteFailureReport(diagnostic, event.Phase, event.Failure, event.ProcessClose)
+			return serving.WriteFailureReport(diagnostic, event.Phase, event.Failure)
 		}
 		if event.Phase == "listening" {
 			return sourceReportContext(ctx, out, event.Phase, event.Outcome)
@@ -54,8 +54,8 @@ func sourceReportContext(ctx context.Context, out io.Writer, phase, outcome stri
 	return artifacts.WriteReport(ctx, out, append(raw, '\n'))
 }
 
-func sourceStartupFailure(out io.Writer, owner string, cause, cleanup error) int {
-	if serving.WriteFailureReport(out, "refused", &serving.Terminal{FirstOwner: owner, First: cause}, cleanup) != nil {
+func sourceStartupFailure(out io.Writer, owner string, cause error) int {
+	if serving.WriteFailureReport(out, "refused", &serving.Terminal{FirstOwner: owner, First: cause}) != nil {
 		return 2
 	}
 	return 1

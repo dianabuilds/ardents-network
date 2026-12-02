@@ -50,7 +50,7 @@ func (owner *AuthenticatedAttachment) checkLogical() error {
 		if owner.service == nil || owner.lease == nil || owner.initiator != nil {
 			return errIntegrity
 		}
-		return errors.Join(owner.operation.CheckPublisher(), owner.lease.CheckIdentity(owner.identity, owner.logical))
+		return owner.lease.CheckIdentity(owner.identity, owner.logical)
 	case wire.RoleInitiator:
 		if owner.initiator == nil || owner.lease != nil || owner.service != nil {
 			return errIntegrity
@@ -84,7 +84,7 @@ func (owner *AuthenticatedAttachment) checkLogicalCommit() error {
 		if owner.lease == nil || owner.service == nil || owner.initiator != nil {
 			return errIntegrity
 		}
-		return errors.Join(owner.operation.CheckPublisher(), owner.lease.CheckCommitIdentity(owner.identity, owner.logical))
+		return owner.lease.CheckCommitIdentity(owner.identity, owner.logical)
 	}
 	if owner.role != wire.RoleInitiator || owner.initiator == nil || owner.lease != nil || owner.service != nil {
 		return errIntegrity
@@ -107,7 +107,7 @@ func (owner *AuthenticatedAttachment) checkLogicalCommit() error {
 		now.Before(value.NotBefore) || !now.Before(value.NotAfter) || !now.Before(time.Unix(owner.identity.WorkSafetyNotAfter, 0)) {
 		return errIntegrity
 	}
-	return errors.Join(owner.operation.CheckReader(), binding.source.ctx.Err())
+	return binding.source.ctx.Err()
 }
 
 func (owner *AuthenticatedAttachment) context() context.Context {
@@ -146,24 +146,52 @@ type attachmentIO struct {
 	context   [32]byte
 }
 
-// Concrete transport entry performs its own full physical observation before
-// borrowing TLS and repeats it after I/O. Keep the separate original logical
-// owner observation here without observing that same physical attachment twice
-// consecutively. Replacement attachments still retain the original logical owner.
+func (attachment attachmentIO) dataWriteLimit() int {
+	var joinLimit int
+	if attachment.initiator != nil {
+		joinLimit = attachment.initiator.physical.RecordWriteLimit()
+	} else {
+		joinLimit = attachment.service.RecordWriteLimit()
+	}
+	// One unpadded TLS 1.3 record adds a five-byte header, a content-type byte
+	// and a 16-byte tag. Each original Route lane has already subtracted its
+	// own nested framing cost. Live credit may still shorten a Route turn.
+	return min(wire.MaximumDataBytes, min(joinLimit, 16<<10)-(5+1+16)-wire.DataEnvelopeOverhead)
+}
+
+// The concrete transport observes its exact original Source or Instance lease
+// and physical JOIN before and after I/O. Bind those observations to this
+// original logical owner, including when it holds a replacement Attachment.
 func (attachment attachmentIO) checkIOOwner() error {
-	if err := attachment.owner.checkLogical(); err != nil {
-		return err
-	}
-	if attachment.owner.role == wire.RoleInitiator {
-		if attachment.initiator == nil || attachment.service != nil {
-			return errIntegrity
-		}
-		return nil
-	}
-	if attachment.service == nil || attachment.initiator != nil {
+	owner := attachment.owner
+	if owner == nil || owner.self != owner || owner.operation == nil || owner.logicalContext == nil || owner.cancelLogical == nil {
 		return errIntegrity
 	}
-	return attachment.service.MatchIdentity(attachment.owner.identity, attachment.owner.logical, attachment.context)
+	if err := owner.logicalContext.Err(); err != nil {
+		return err
+	}
+	switch owner.role {
+	case wire.RoleInitiator:
+		if owner.initiator == nil || owner.initiator.binding == nil || attachment.initiator == nil || attachment.initiator.binding == nil || attachment.service != nil {
+			return errIntegrity
+		}
+		binding := attachment.initiator.binding
+		if binding.source != owner.initiator.binding.source || binding.operation != owner.operation ||
+			binding.identity != owner.identity || binding.logical != owner.logical || binding.attachment != attachment.context {
+			return errIntegrity
+		}
+		return owner.checkLogicalCommit()
+	case wire.RolePublisher:
+		if owner.lease == nil || owner.service == nil || owner.initiator != nil || attachment.service == nil || attachment.initiator != nil {
+			return errIntegrity
+		}
+		if err := owner.operation.CheckPublisher(); err != nil {
+			return err
+		}
+		return attachment.service.MatchIdentity(owner.lease, owner.identity, owner.logical, attachment.context)
+	default:
+		return errIntegrity
+	}
 }
 
 func (attachment attachmentIO) Read(body []byte) (int, error) {

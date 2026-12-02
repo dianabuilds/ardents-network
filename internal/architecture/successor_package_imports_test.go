@@ -5,8 +5,8 @@ import "strings"
 func isMigratedDomain(name string) bool {
 	for _, root := range []string{
 		"internal/domain/admission", "internal/canonicaldigest", "internal/domain/connection", "internal/domain/custody", "internal/host/durablefile", "internal/domain/endpoint",
-		"internal/domain/enrollment", "internal/domain/execution", "internal/host/worker", "internal/domain/hosting", "internal/domain/network", "internal/domain/node",
-		"internal/pathcheck", "internal/host/artifacts", "internal/host/cgroup", "internal/host/process", "internal/host/systemd", "internal/platform/processguard", "internal/domain/publication",
+		"internal/domain/enrollment", "internal/domain/execution", "internal/domain/hosting", "internal/domain/network", "internal/domain/node",
+		"internal/pathcheck", "internal/host/artifacts", "internal/host/worker", "internal/host/cgroup", "internal/host/process", "internal/host/systemd", "internal/domain/publication",
 		"internal/domain/reachability", "internal/domain/release", "internal/domain/route",
 	} {
 		if name == root || strings.HasPrefix(name, root+"/") {
@@ -18,68 +18,69 @@ func isMigratedDomain(name string) bool {
 
 // Match exact Go packages. A parent folder grants no child or sibling imports.
 var successorPackageImports = map[string][]string{
-	"internal/platform/processguard":                     {},
-	"internal/canonicaldigest":                           {},
-	"internal/host/durablefile":                          {},
-	"internal/pathcheck":                                 {},
-	"internal/domain/node/admission":                     {"domain/admission", "domain/admission/receiving", "domain/hosting", "domain/route/ardp", "domain/route/receiver"},
-	"internal/domain/node/plan":                          {"domain/hosting", "pathcheck", "platform/processguard"},
-	"internal/domain/node/receive":                       {"domain/admission", "domain/admission/issuer", "domain/admission/quota", "domain/admission/receiving", "domain/hosting", "domain/network", "domain/network/state", "domain/node/admission", "domain/reachability/store", "domain/route/ardp", "domain/route/channel", "domain/route/introduction", "domain/route/receiver", "domain/route/role", "pathcheck", "host/artifacts"},
-	"internal/domain/node/runtime":                       {"domain/admission", "domain/admission/issuer", "domain/admission/quota", "domain/admission/receiving", "domain/hosting", "domain/network", "domain/network/duty", "domain/network/state", "domain/node/admission", "domain/node/plan", "domain/reachability/store", "domain/route/ardp", "domain/route/bootstrap", "domain/route/introduction", "domain/route/receiver", "domain/route/role", "host/durablefile", "pathcheck", "platform/processguard"},
-	"internal/domain/network":                            {},
-	"internal/domain/network/canonicalcursor":            {},
-	"internal/domain/network/closedprofile":              {"domain/network/canonicalcursor"},
-	"internal/domain/network/duty":                       {"host/durablefile", "pathcheck"},
-	"internal/domain/network/epoch":                      {"domain/network/canonicalcursor"},
-	"internal/domain/network/source":                     {"domain/network/canonicalcursor", "domain/network/epoch"},
-	"internal/domain/network/source/preparation":         {"domain/network/duty", "domain/network/epoch", "domain/network/source", "domain/network/source/servingdeclaration", "domain/network/state", "pathcheck", "host/artifacts", "platform/processguard"},
-	"internal/domain/network/source/serving":             {"domain/network/source/servingdeclaration", "domain/network/state", "pathcheck", "host/artifacts", "platform/processguard"},
-	"internal/domain/network/source/servingdeclaration":  {},
-	"internal/domain/network/state":                      {"canonicaldigest", "domain/network/closedprofile", "domain/network/duty", "domain/network/epoch", "domain/network/source", "domain/network/source/servingdeclaration", "domain/network/state/durable", "pathcheck"},
-	"internal/domain/network/state/journal":              {"domain/network/canonicalcursor"},
-	"internal/domain/network/state/stoppedunit":          {},
-	"internal/domain/network/state/durable":              {"host/durablefile", "pathcheck"},
-	"internal/domain/admission":                          {"domain/admission/issuerprofile"},
-	"internal/domain/admission/issuerprofile":            {},
-	"internal/domain/admission/allocation":               {"domain/admission"},
-	"internal/domain/custody":                            {"domain/admission", "domain/admission/allocation", "domain/publication"},
-	"internal/domain/custody/delivery":                   {"domain/admission", "domain/custody"},
-	"internal/domain/admission/attempts":                 {"pathcheck"},
-	"internal/domain/admission/spending":                 {"pathcheck"},
-	"internal/domain/admission/token":                    {"domain/admission", "domain/admission/issuerprofile"},
-	"internal/domain/admission/receiving":                {"domain/admission", "domain/admission/token", "domain/admission/spending", "host/artifacts"},
-	"internal/domain/admission/stock":                    {"domain/admission", "domain/admission/allocation", "domain/admission/attempts", "domain/admission/token"},
-	"internal/domain/admission/quota":                    {"domain/admission", "domain/admission/issuerprofile", "pathcheck"},
-	"internal/domain/admission/issuance":                 {"canonicaldigest", "domain/admission", "domain/admission/quota", "domain/admission/issuerprofile", "domain/admission/issuerprofile/signing", "pathcheck"},
-	"internal/domain/admission/operator":                 {"domain/admission", "domain/admission/issuance", "domain/admission/issuer", "domain/admission/quota", "host/artifacts"},
-	"internal/domain/admission/issuer":                   {"domain/admission", "domain/admission/quota", "domain/admission/issuance", "domain/admission/issuerprofile/signing", "pathcheck"},
-	"internal/domain/admission/issuerprofile/signing":    {"domain/admission/issuerprofile", "pathcheck"},
-	"internal/domain/hosting":                            {"canonicaldigest", "domain/hosting/counters", "pathcheck"},
-	"internal/domain/hosting/counters":                   {},
-	"internal/domain/publication":                        {},
-	"internal/domain/publication/durable":                {"domain/publication"},
-	"internal/domain/publication/instance":               {"canonicaldigest", "domain/publication", "domain/publication/durable", "domain/reachability", "domain/route/introduction", "domain/route/capsule", "domain/route/join", "domain/connection/wire", "domain/execution/runtime"},
-	"internal/domain/publication/runtime":                {"domain/connection", "domain/execution/runtime", "domain/network", "domain/publication", "domain/publication/instance", "domain/reachability", "domain/route", "domain/route/introduction", "domain/route/prefix", "domain/route/capsule", "domain/route/join"},
-	"internal/domain/connection":                         {"domain/execution/runtime", "domain/publication", "domain/publication/instance", "domain/route/capsule", "domain/route/join", "domain/connection/wire"},
-	"internal/domain/connection/recordio":                {"domain/connection/wire"},
-	"internal/domain/connection/recipient":               {"domain/connection/wire", "domain/publication"},
-	"internal/domain/connection/transfer":                {"domain/connection/wire"},
-	"internal/domain/connection/wire":                    {},
-	"internal/domain/reachability":                       {"domain/publication"},
-	"internal/domain/reachability/store":                 {"domain/reachability", "pathcheck"},
-	"internal/domain/enrollment":                         {"canonicaldigest", "domain/enrollment/infrastructureinventory", "pathcheck"},
-	"internal/domain/enrollment/infrastructureinventory": {"canonicaldigest"},
-	"internal/domain/release":                            {"canonicaldigest", "host/durablefile", "pathcheck"},
-	"internal/domain/execution":                          {},
-	"internal/domain/execution/runtime":                  {"domain/execution", "host/worker"},
-	"internal/host/worker":                               {"host/systemd/unit", "canonicaldigest", "pathcheck"},
-	"internal/domain/release/endpoint":                   {"domain/enrollment", "domain/release"},
-	"internal/domain/release/infrastructure":             {"canonicaldigest", "domain/enrollment", "domain/enrollment/infrastructureinventory", "domain/release", "pathcheck"},
-	"internal/domain/release/infrastructure/launch":      {"domain/admission/issuance", "canonicaldigest", "domain/node/plan", "domain/enrollment", "domain/network/source/serving", "domain/network/source/servingdeclaration", "domain/network/state", "pathcheck", "host/artifacts", "host/process", "host/systemd", "domain/release", "domain/release/infrastructure"},
-	"internal/domain/endpoint/launch":                    {"domain/release/endpoint", "canonicaldigest", "host/durablefile", "domain/enrollment", "domain/release", "host/cgroup", "host/systemd", "host/process", "domain/endpoint/generation", "host/systemd/unit", "domain/endpoint/plan"},
-	"internal/host/cgroup":                               {"pathcheck"},
-	"internal/host/artifacts":                            {"host/durablefile", "pathcheck"},
-	"internal/domain/endpoint/plan":                      {"canonicaldigest", "host/durablefile"},
+
+	"internal/canonicaldigest":                                  {},
+	"internal/host/durablefile":                                 {},
+	"internal/pathcheck":                                        {},
+	"internal/domain/node/admission":                            {"domain/admission", "domain/admission/receiving", "domain/hosting", "domain/route/ardp", "domain/route/receiver"},
+	"internal/domain/node/plan":                                 {"domain/hosting", "pathcheck"},
+	"internal/domain/node/receive":                              {"domain/admission", "domain/admission/issuer", "domain/admission/quota", "domain/admission/receiving", "domain/hosting", "domain/network", "domain/network/state", "domain/node/admission", "domain/reachability/store", "domain/route/ardp", "domain/route/channel", "domain/route/introduction", "domain/route/receiver", "domain/route/role", "pathcheck", "host/artifacts"},
+	"internal/domain/node/runtime":                              {"domain/admission", "domain/admission/issuer", "domain/admission/quota", "domain/admission/receiving", "domain/hosting", "domain/network", "domain/network/duty", "domain/network/state", "domain/node/admission", "domain/node/plan", "domain/reachability/store", "domain/route/ardp", "domain/route/bootstrap", "domain/route/introduction", "domain/route/receiver", "domain/route/role", "host/durablefile", "pathcheck"},
+	"internal/domain/network":                                   {},
+	"internal/domain/network/canonicalcursor":                   {},
+	"internal/domain/network/closedprofile":                     {"domain/network/canonicalcursor"},
+	"internal/domain/network/duty":                              {"host/durablefile", "pathcheck"},
+	"internal/domain/network/epoch":                             {"domain/network/canonicalcursor"},
+	"internal/domain/network/source":                            {"domain/network/canonicalcursor", "domain/network/epoch"},
+	"internal/domain/network/source/preparation":                {"domain/network/duty", "domain/network/epoch", "domain/network/source", "domain/network/source/servingdeclaration", "domain/network/state", "pathcheck", "host/artifacts"},
+	"internal/domain/network/source/serving":                    {"domain/network/source/servingdeclaration", "domain/network/state", "pathcheck", "host/artifacts"},
+	"internal/domain/network/source/servingdeclaration":         {},
+	"internal/domain/network/state":                             {"canonicaldigest", "domain/network/closedprofile", "domain/network/duty", "domain/network/epoch", "domain/network/source", "domain/network/source/servingdeclaration", "domain/network/state/durable", "pathcheck"},
+	"internal/domain/network/state/journal":                     {"domain/network/canonicalcursor"},
+	"internal/domain/release/infrastructure/launch/stoppedunit": {},
+	"internal/domain/network/state/durable":                     {"host/durablefile", "pathcheck"},
+	"internal/domain/admission":                                 {"domain/admission/issuerprofile"},
+	"internal/domain/admission/issuerprofile":                   {},
+	"internal/domain/admission/allocation":                      {"domain/admission"},
+	"internal/domain/custody":                                   {"domain/admission", "domain/admission/allocation", "domain/publication"},
+	"internal/domain/custody/delivery":                          {"domain/admission", "domain/custody"},
+	"internal/domain/admission/attempts":                        {"pathcheck"},
+	"internal/domain/admission/spending":                        {"pathcheck"},
+	"internal/domain/admission/token":                           {"domain/admission", "domain/admission/issuerprofile"},
+	"internal/domain/admission/receiving":                       {"domain/admission", "domain/admission/token", "domain/admission/spending"},
+	"internal/domain/admission/stock":                           {"domain/admission", "domain/admission/allocation", "domain/admission/attempts", "domain/admission/token"},
+	"internal/domain/admission/quota":                           {"domain/admission", "domain/admission/issuerprofile", "pathcheck"},
+	"internal/domain/admission/issuance":                        {"canonicaldigest", "domain/admission", "domain/admission/quota", "domain/admission/issuerprofile", "domain/admission/issuerprofile/signing", "pathcheck"},
+	"internal/domain/admission/operator":                        {"domain/admission", "domain/admission/issuance", "domain/admission/issuer", "domain/admission/quota", "host/artifacts"},
+	"internal/domain/admission/issuer":                          {"domain/admission", "domain/admission/quota", "domain/admission/issuance", "domain/admission/issuerprofile/signing", "pathcheck"},
+	"internal/domain/admission/issuerprofile/signing":           {"domain/admission/issuerprofile", "pathcheck"},
+	"internal/domain/hosting":                                   {"canonicaldigest", "domain/hosting/counters", "pathcheck"},
+	"internal/domain/hosting/counters":                          {},
+	"internal/domain/publication":                               {},
+	"internal/domain/publication/durable":                       {"domain/publication"},
+	"internal/domain/publication/instance":                      {"canonicaldigest", "domain/publication", "domain/publication/durable", "domain/reachability", "domain/route/introduction", "domain/route/capsule", "domain/route/join", "domain/connection/wire", "domain/execution/runtime"},
+	"internal/domain/publication/runtime":                       {"domain/connection", "domain/execution/runtime", "domain/network", "domain/publication", "domain/publication/instance", "domain/reachability", "domain/route", "domain/route/introduction", "domain/route/prefix", "domain/route/capsule", "domain/route/join"},
+	"internal/domain/connection":                                {"domain/execution/runtime", "domain/publication", "domain/publication/instance", "domain/route/capsule", "domain/route/join", "domain/connection/wire"},
+	"internal/domain/connection/recordio":                       {"domain/connection/wire"},
+	"internal/domain/connection/recipient":                      {"domain/connection/wire", "domain/publication"},
+	"internal/domain/connection/transfer":                       {"domain/connection/wire"},
+	"internal/domain/connection/wire":                           {},
+	"internal/domain/reachability":                              {"domain/publication"},
+	"internal/domain/reachability/store":                        {"domain/reachability", "pathcheck"},
+	"internal/domain/enrollment":                                {"canonicaldigest", "domain/enrollment/infrastructureinventory", "pathcheck"},
+	"internal/domain/enrollment/infrastructureinventory":        {"canonicaldigest"},
+	"internal/domain/release":                                   {"canonicaldigest", "host/durablefile", "pathcheck"},
+	"internal/domain/execution":                                 {},
+	"internal/domain/execution/runtime":                         {"domain/execution", "host/worker"},
+	"internal/host/worker":                                      {"host/systemd/unit", "canonicaldigest", "pathcheck"},
+	"internal/domain/release/endpoint":                          {"domain/enrollment", "domain/release"},
+	"internal/domain/release/infrastructure":                    {"canonicaldigest", "domain/enrollment", "domain/enrollment/infrastructureinventory", "domain/release", "pathcheck"},
+	"internal/domain/release/infrastructure/launch":             {"domain/admission/issuance", "canonicaldigest", "domain/node/plan", "domain/enrollment", "domain/network/source/serving", "domain/network/source/servingdeclaration", "domain/network/state", "pathcheck", "host/artifacts", "host/process", "host/systemd", "domain/release", "domain/release/infrastructure"},
+	"internal/domain/endpoint/launch":                           {"domain/release/endpoint", "canonicaldigest", "host/durablefile", "domain/enrollment", "domain/release", "host/cgroup", "host/systemd", "host/process", "domain/endpoint/generation", "host/systemd/unit", "domain/endpoint/plan"},
+	"internal/host/cgroup":                                      {"pathcheck", "host/cgroup/events"},
+	"internal/host/cgroup/events":                               {},
+	"internal/host/artifacts":                                   {"host/durablefile", "pathcheck"},
+	"internal/domain/endpoint/plan":                             {"canonicaldigest", "host/durablefile"},
 
 	"internal/host/systemd":                {},
 	"internal/host/process":                {"canonicaldigest", "pathcheck"},
@@ -102,7 +103,7 @@ var successorPackageImports = map[string][]string{
 	"internal/domain/route/join/pairing": {"domain/route/ardp", "domain/route/channel", "domain/route/role"},
 	"internal/domain/route/prefix":       {"domain/route/issuer", "domain/route", "domain/route/selection", "domain/route/ardp", "domain/route/bootstrap", "domain/route/channel", "domain/route/role", "domain/route/transport", "domain/route/transport/tls", "domain/route/transport/quic", "domain/network", "domain/admission"},
 	"internal/domain/route/receiver":     {"domain/route/issuer", "domain/route/join/pairing", "domain/route", "domain/route/role", "domain/route/transport", "domain/route/transport/tls", "domain/route/transport/quic", "domain/route/channel", "domain/route/bootstrap", "domain/route/ardp", "domain/route/introduction", "domain/network", "domain/admission", "domain/admission/receiving"},
-	"internal/domain/endpoint/session":   {"domain/admission", "domain/admission/stock", "domain/endpoint/funding", "domain/endpoint/publisher", "domain/execution", "domain/execution/runtime", "domain/hosting", "domain/reachability", "domain/route/ardp", "domain/route/bootstrap", "domain/route/capsule", "domain/route/channel", "domain/route/introduction", "domain/route/join", "domain/route/prefix", "domain/route/role", "domain/route/selection", "pathcheck", "host/artifacts"},
+	"internal/domain/endpoint/session":   {"domain/admission", "domain/admission/stock", "domain/endpoint/funding", "domain/endpoint/publisher", "domain/execution", "domain/execution/runtime", "domain/hosting", "domain/reachability", "domain/route/ardp", "domain/route/bootstrap", "domain/route/capsule", "domain/route/channel", "domain/route/introduction", "domain/route/join", "domain/route/prefix", "domain/route/role", "domain/route/selection", "pathcheck"},
 	"internal/domain/endpoint":           {"domain/endpoint/funding", "domain/endpoint/reader", "domain/endpoint/publisher", "domain/admission", "domain/admission/stock", "canonicaldigest", "domain/execution", "domain/execution/runtime", "domain/hosting", "domain/endpoint/launch", "domain/network", "domain/network/source", "domain/network/state", "pathcheck"},
 	"internal/domain/endpoint/publisher": {"domain/endpoint/funding", "domain/admission", "domain/admission/stock", "domain/execution/runtime", "domain/hosting", "domain/network", "domain/publication/durable", "domain/publication/instance", "domain/publication/runtime", "domain/route/prefix", "domain/route/selection", "pathcheck"},
 	"internal/domain/endpoint/reader":    {"domain/endpoint/funding", "domain/admission", "domain/admission/stock", "domain/connection", "domain/execution/runtime", "domain/hosting", "domain/network", "domain/reachability", "domain/route/prefix", "domain/route/selection"},
@@ -112,10 +113,8 @@ var successorPackageImports = map[string][]string{
 
 // Apply the exact package edges after the special file-scoped rules.
 func successorDomainPackageImport(source, dependency, owner string) bool {
-	if source == "internal/domain/endpoint/publisher/snapshot_storage_linux_test.go" && dependency == modulePath+"/internal/domain/execution" {
-		return true
-	}
-	if source == "internal/domain/endpoint/publisher/byte_stream_unix.go" && dependency == modulePath+"/internal/domain/connection" {
+	if source == "internal/domain/endpoint/publisher/snapshot_storage_linux_test.go" &&
+		(dependency == modulePath+"/internal/domain/execution" || dependency == modulePath+"/internal/domain/publication") {
 		return true
 	}
 	// Only the public facts projection may consume Network's value vocabulary;
@@ -139,9 +138,6 @@ func successorDomainPackageImport(source, dependency, owner string) bool {
 	if source == "internal/domain/network/source/preparation/state_files_linux.go" && dependency == modulePath+"/internal/host/process" {
 		return true
 	}
-	if source == "internal/domain/network/source/command/serve_linux.go" && dependency == modulePath+"/internal/platform/processguard" {
-		return true
-	}
 	if dependency == modulePath+"/internal/host/artifacts" {
 		switch source {
 		case "cmd/ardents-next/inputs.go", "cmd/ardents-next/hosting_config.go", "cmd/ardents-next/publication.go", "cmd/ardents-next/route_linux.go",
@@ -151,9 +147,6 @@ func successorDomainPackageImport(source, dependency, owner string) bool {
 		}
 	}
 
-	if source == "cmd/ardents-next/node_roles.go" && (dependency == modulePath+"/internal/platform/processguard") {
-		return true
-	}
 	if (source == "internal/domain/node/runtime/start.go" || source == "internal/domain/node/runtime/start_other.go") && dependency == modulePath+"/internal/domain/admission/issuer" {
 		return true
 	}

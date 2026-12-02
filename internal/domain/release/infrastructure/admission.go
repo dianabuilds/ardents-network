@@ -51,7 +51,7 @@ func (a Authorization) InitialFacts() (enrollment.InfrastructureFacts, bool) {
 
 func AuthenticateInitial(ctx context.Context, v *release.Verifier, b enrollment.InfrastructureBundle, input release.Inputs) (Authorization, error) {
 	f, ok := b.Facts()
-	if !ok || f.Invocation != "source" || ctx == nil || v == nil || f.Platform != "linux-amd64" || input.TargetPath != ProgramTarget || input.Local.Platform != f.Platform || input.Local.Architecture != "amd64" || input.Local.RefTime.IsZero() {
+	if !ok || f.Invocation != "source" || ctx == nil || v == nil || !validProgramInput(f, input) {
 		return Authorization{}, ErrInput
 	}
 	if err := ctx.Err(); err != nil {
@@ -78,8 +78,31 @@ func AuthenticateInitial(ctx context.Context, v *release.Verifier, b enrollment.
 }
 
 func AuthenticateCandidate(ctx context.Context, v *release.Verifier, c enrollment.InfrastructureCandidate, input release.Inputs) (Authorization, error) {
+	return authenticateCandidate(ctx, v, c, input, "source")
+}
+
+// CheckNodePredecessor verifies the exact previous release for the role whose
+// successor is being signed. No initial trust or launch authority is returned.
+func CheckNodePredecessor(ctx context.Context, v *release.Verifier, c enrollment.InfrastructureCandidate, input release.Inputs, role string) error {
+	switch role {
+	case "forwarding", "join", "descriptor":
+	default:
+		return ErrInput
+	}
+	pair, err := authenticateCandidate(ctx, v, c, input, role)
+	if err != nil {
+		return err
+	}
+	return pair.Check(ctx, v)
+}
+
+func validProgramInput(f enrollment.InfrastructureFacts, in release.Inputs) bool {
+	return f.Platform == "linux-amd64" && in.TargetPath == ProgramTarget && in.Local.Platform == f.Platform && in.Local.Architecture == "amd64" && !in.Local.RefTime.IsZero()
+}
+
+func authenticateCandidate(ctx context.Context, v *release.Verifier, c enrollment.InfrastructureCandidate, input release.Inputs, role string) (Authorization, error) {
 	f, ok := c.Facts()
-	if !ok || f.Invocation != "source" || ctx == nil || v == nil || f.Platform != "linux-amd64" || input.TargetPath != ProgramTarget || input.Local.Platform != f.Platform || input.Local.Architecture != "amd64" || input.Local.RefTime.IsZero() {
+	if !ok || f.Invocation != role || ctx == nil || v == nil || !validProgramInput(f, input) {
 		return Authorization{}, ErrInput
 	}
 	if err := ctx.Err(); err != nil {
@@ -101,7 +124,8 @@ type inventory interface {
 }
 
 func authenticate(ctx context.Context, v *release.Verifier, files inventory, f enrollment.InfrastructureFacts, in release.Inputs) (Authorization, error) {
-	if ctx == nil || v == nil || f.Platform != "linux-amd64" || f.Invocation != "source" || in.TargetPath != ProgramTarget || in.Local.Platform != f.Platform || in.Local.Architecture != "amd64" || in.Local.RefTime.IsZero() {
+	descriptorName, templateName, target, ok := runtimeNames(f.Invocation)
+	if !ok {
 		return Authorization{}, ErrInput
 	}
 	if err := ctx.Err(); err != nil {
@@ -111,14 +135,14 @@ func authenticate(ctx context.Context, v *release.Verifier, files inventory, f e
 		return Authorization{}, err
 	}
 	program, _ := files.File(ProgramName)
-	template, _ := files.File(TemplateName)
-	descriptor, _ := files.File(DescriptorName)
+	template, _ := files.File(templateName)
+	descriptor, _ := files.File(descriptorName)
 	root, _ := files.File("root.json")
-	d, err := ValidateResources(descriptor, program, template)
+	d, err := validateResources(descriptor, program, template, f.Invocation, templateName)
 	if err != nil {
 		return Authorization{}, err
 	}
-	return authenticateBoundPair(ctx, v, files, f, in, d, program, template, descriptor, root, GenerationTarget)
+	return authenticateBoundPair(ctx, v, files, f, in, d, program, template, descriptor, root, target)
 }
 
 // This common immutable-byte/Release operation admits no native role policy.

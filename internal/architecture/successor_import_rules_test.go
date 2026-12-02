@@ -23,26 +23,13 @@ func explicitImportResult(allowed bool) importPermission {
 }
 
 func successorImportAllowed(source, dependency string) bool {
+	if dependency == modulePath+"/internal/strictjson" {
+		return strictJSONConsumer(source)
+	}
 	if dependency == modulePath+"/internal/domain/network/state/journal" {
 		return path.Dir(source) == "internal/domain/network/state"
 	}
-	const ext4Package = "internal/platform/ext4"
-	if dependency == modulePath+"/"+ext4Package {
-		switch source {
-		case "internal/domain/custody/delivery/private_permission_linux.go",
-			"internal/domain/network/duty/inspection_linux.go",
-			"internal/domain/network/state/durable/inspection_linux.go",
-			"internal/host/artifacts/protected_input_linux.go",
-			"internal/host/artifacts/protected_storage_linux.go",
-			"internal/host/artifacts/output_linux.go":
-			return true
-		default:
-			return false
-		}
-	}
-	if path.Dir(source) == ext4Package {
-		return allowedStandardImport(dependency) || source == "internal/platform/ext4/identity_linux.go" && dependency == "golang.org/x/sys/unix"
-	}
+
 	if permission := reachabilityImport(source, dependency); permission != importUnspecified {
 		return permission == importAllowed
 	}
@@ -57,20 +44,27 @@ func successorImportAllowed(source, dependency string) bool {
 		return offlineOperatorImportAllowed(source, dependency)
 	}
 	local, localImport := strings.CutPrefix(dependency, modulePath+"/")
-	if source == "internal/domain/endpoint/publisher/snapshot_storage_linux.go" && (local == "internal/host/artifacts" || local == "internal/application/document") {
+	if source == "internal/domain/endpoint/publisher/snapshot_storage_linux.go" && local == "internal/host/artifacts" ||
+		source == "internal/domain/endpoint/publisher/snapshot_unix.go" && local == "internal/application/document" {
 		return true
 	}
 	if source == "internal/application/document/localread/presentation_stage_linux.go" && dependency == "golang.org/x/sys/unix" {
 		return true
 	}
+	if source == "internal/host/durablefile/lease_windows.go" && dependency == "golang.org/x/sys/windows" {
+		return true
+	}
 	const localSnapshot = "internal/host/snapshot"
 	if local == localSnapshot {
-		return source == "internal/application/administration/local_document_publication.go" ||
+		return source == "internal/domain/endpoint/publisher/snapshot_storage_linux.go" || source == "internal/application/administration/local_document_publication.go" ||
 			source == "internal/domain/endpoint/publisher/snapshot_unix.go"
 	}
 	if path.Dir(source) == localSnapshot {
+		if source == localSnapshot+"/stage_linux.go" && dependency == "golang.org/x/sys/unix" {
+			return true
+		}
 		if source == localSnapshot+"/read_unix.go" || source == localSnapshot+"/read_unix_test.go" {
-			return allowedStandardImport(dependency) || local == "internal/host/durablefile" || local == "internal/application/document"
+			return allowedStandardImport(dependency) || local == "internal/host/durablefile"
 		}
 		return allowedStandardImport(dependency)
 	}
@@ -136,6 +130,7 @@ func successorImportAllowed(source, dependency string) bool {
 			"internal/application/endpointstream/client/setup_cancellation_test.go",
 			"internal/application/endpointstream/client/stream.go",
 			"internal/application/endpointstream/client/peer_test.go",
+			"internal/application/endpointstream/client/receive_benchmark_test.go",
 			"internal/application/endpointstream/client/dial.go",
 			"internal/application/endpointstream/client/console_exchange.go",
 			"internal/application/endpointstream/client/response_eof_linux_test.go",
@@ -246,9 +241,7 @@ func successorImportAllowed(source, dependency string) bool {
 			"internal/domain/connection/stream_io.go", "internal/domain/connection/stream_records.go",
 			"internal/domain/connection/attachment_records_test.go", "internal/domain/connection/stream_retirement_test.go",
 			"internal/domain/connection/reader_replacement.go", "internal/domain/connection/publisher_replacement.go",
-			"internal/domain/connection/stream_replacement.go", "internal/domain/connection/publisher_replacement_test.go",
-			"internal/domain/connection/segment_boundary_exchange.go", "internal/domain/connection/segment_boundary_exchange_test.go",
-			"internal/domain/connection/transfer/segment_drain_test.go", "internal/domain/connection/transfer_stream.go":
+			"internal/domain/connection/stream_replacement.go", "internal/domain/connection/publisher_replacement_test.go":
 			return true
 		default:
 			return false
@@ -321,9 +314,6 @@ func successorImportAllowed(source, dependency string) bool {
 	if descriptorRetainedImportAllowed(source, dependency) {
 		return true
 	}
-	if joinRetainedImportAllowed(source, dependency) {
-		return true
-	}
 	inZone := isMigratedDomain(source) || strings.HasPrefix(source, "cmd/ardents-next/")
 	zoneDependency := localImport && isMigratedDomain(local)
 	if source == "internal/domain/route/prefix/prefix.go" && dependency == modulePath+"/internal/domain/network/state" {
@@ -381,14 +371,17 @@ func successorImportAllowed(source, dependency string) bool {
 	if source == "internal/domain/endpoint/endpoint_latency_native_linux_test.go" && dependency == modulePath+"/internal/domain/route/transport" {
 		return true
 	}
-	if source == "internal/domain/network/state/source_repair_linux.go" && (dependency == modulePath+"/internal/host/systemd" || dependency == modulePath+"/internal/host/cgroup" || dependency == modulePath+"/internal/host/process") {
+	if (source == "internal/host/worker/cgroup_linux.go" || source == "internal/host/worker/cleanup_linux.go") && dependency == modulePath+"/internal/host/cgroup/events" {
 		return true
 	}
-	if source == "internal/domain/network/state/node_duty_entrypoints_linux.go" && (dependency == modulePath+"/internal/host/systemd" || dependency == modulePath+"/internal/host/cgroup") {
+	if source == "internal/domain/release/infrastructure/launch/source_repair_linux.go" && (dependency == modulePath+"/internal/host/systemd" || dependency == modulePath+"/internal/host/cgroup" || dependency == modulePath+"/internal/host/process") {
+		return true
+	}
+	if source == "internal/domain/release/infrastructure/launch/node_repair_linux.go" && (dependency == modulePath+"/internal/host/systemd" || dependency == modulePath+"/internal/host/cgroup" || dependency == modulePath+"/internal/domain/reachability/store") {
 		return true
 	}
 	// The refusal controls pass only missing or unbound original handles.
-	if (source == "internal/domain/network/state/source_repair_linux_test.go" || source == "internal/domain/network/state/node_duty_repair_linux_test.go") && dependency == modulePath+"/internal/host/systemd" {
+	if (source == "internal/domain/release/infrastructure/launch/source_repair_linux_test.go" || source == "internal/domain/release/infrastructure/launch/node_repair_linux_test.go") && dependency == modulePath+"/internal/host/systemd" {
 		return true
 	}
 
@@ -450,12 +443,8 @@ func successorImportAllowed(source, dependency string) bool {
 			if local == "internal/host/artifacts" {
 				return true
 			}
-		case "internal/command/launch/template.go":
-			if local == "internal/host/systemd" {
-				return true
-			}
 		case "internal/command/launch/native_linux.go":
-			if local == "internal/domain/endpoint/launch" || local == "internal/host/artifacts" || local == "internal/host/systemd" || local == "internal/domain/release" || local == "internal/domain/release/infrastructure/launch" {
+			if local == "internal/domain/endpoint/launch" || local == "internal/host/artifacts" || local == "internal/domain/release" || local == "internal/domain/release/infrastructure/launch" {
 				return true
 			}
 		case "internal/domain/endpoint/launch/platform_pin_linux_test.go":
@@ -542,12 +531,9 @@ func successorImportAllowed(source, dependency string) bool {
 	if (source == "internal/domain/admission/issuance/result_declaration.go" || source == "internal/domain/admission/issuer/profile_declaration.go") && dependency == modulePath+"/internal/host/artifacts" {
 		return true
 	}
-	if source == "internal/domain/release/infrastructure/launch/verify_linux_test.go" && dependency == modulePath+"/internal/platform/processguard" {
-		return true
-	}
-	if dependency == modulePath+"/internal/domain/network/state/stoppedunit" {
-		return source == "internal/domain/network/state/source_repair_linux.go" ||
-			source == "internal/domain/network/state/node_duty_repair_linux.go"
+	if dependency == modulePath+"/internal/domain/release/infrastructure/launch/stoppedunit" {
+		return source == "internal/domain/release/infrastructure/launch/source_repair_linux.go" ||
+			source == "internal/domain/release/infrastructure/launch/node_repair_linux.go"
 	}
 	if source == "internal/domain/endpoint/command/preparation_files_linux.go" {
 		switch local {
@@ -649,10 +635,10 @@ func successorImportAllowed(source, dependency string) bool {
 	if source == "internal/host/worker/stream_activation_installed_linux_test.go" && dependency == modulePath+"/internal/application/streamqualification" {
 		return true
 	}
-	if (source == "internal/domain/execution/runtime/stream_qualification_linux.go" || source == "internal/domain/execution/runtime/stream_qualification_other.go" || source == "internal/domain/execution/runtime/stream_qualification_installed_linux_test.go") && dependency == modulePath+"/internal/application/streamqualification" {
+	if (source == "internal/domain/execution/runtime/stream_qualification_input.go" || source == "internal/domain/execution/runtime/stream_qualification_linux.go" || source == "internal/domain/execution/runtime/stream_qualification_other.go" || source == "internal/domain/execution/runtime/stream_qualification_installed_linux_test.go") && dependency == modulePath+"/internal/application/streamqualification" {
 		return true
 	}
-	if (source == "internal/domain/connection/stream.go" || source == "internal/domain/connection/stream_retirement.go" || source == "internal/domain/connection/stream_handoff_test.go" || source == "internal/domain/connection/transfer_stream.go") && dependency == modulePath+"/internal/application/endpointstream" {
+	if (source == "internal/domain/connection/stream.go" || source == "internal/domain/connection/stream_retirement.go" || source == "internal/domain/connection/stream_handoff_test.go" || source == "internal/domain/connection/stream_retirement_test.go") && dependency == modulePath+"/internal/application/endpointstream" {
 		return true
 	}
 	if (source == "internal/domain/endpoint/connection_response_loss_linux_test.go" || source == "internal/domain/endpoint/connection_authority_linux_test.go") && dependency == modulePath+"/internal/application/endpointstream" {
@@ -667,7 +653,7 @@ func successorImportAllowed(source, dependency string) bool {
 	if owner == "internal/domain/route/transport/quic" && (dependency == quicGoModule || strings.HasPrefix(dependency, quicGoModule+"/qlog")) {
 		return true
 	}
-	if (source == "internal/host/systemd/manager_reference_linux.go" || source == "internal/host/systemd/node_slots_linux.go" || source == "internal/host/systemd/forwarding_manager_linux.go" || source == "internal/host/systemd/introduction_manager_linux.go" || source == "internal/host/systemd/endpoint_reference_linux.go" || source == "internal/host/systemd/startup_observation_linux.go" || source == "internal/host/systemd/manager_properties_linux.go" || source == "internal/host/systemd/source_manager_linux.go" || source == "internal/host/systemd/source_reference_native_linux_test.go") && dependency == "github.com/godbus/dbus/v5" {
+	if (source == "internal/host/systemd/manager_reference_linux.go" || source == "internal/host/systemd/node_manager_linux.go" || source == "internal/host/systemd/endpoint_reference_linux.go" || source == "internal/host/systemd/startup_observation_linux.go" || source == "internal/host/systemd/manager_properties_linux.go" || source == "internal/host/systemd/source_reference_native_linux_test.go") && dependency == "github.com/godbus/dbus/v5" {
 		return true
 	}
 	if (owner == "internal/domain/admission/spending" || owner == "internal/domain/network/duty" || owner == "internal/domain/network/state/durable") && dependency == "golang.org/x/sys/windows" {
@@ -687,9 +673,6 @@ func successorImportAllowed(source, dependency string) bool {
 	// mechanism boundary (#872). The routing-socket if_data64 byte counters wrap
 	// at 2^32 and are deliberately not used; the IFMIB totals preserve per-boot
 	// per-interface continuity.
-	if source == "internal/domain/endpoint/publisher/snapshot_stage_linux.go" && dependency == "golang.org/x/sys/unix" {
-		return true
-	}
 	if source == "internal/domain/hosting/counters/read_darwin.go" && dependency == "golang.org/x/sys/unix" {
 		return true
 	}

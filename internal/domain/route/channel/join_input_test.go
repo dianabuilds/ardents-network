@@ -75,6 +75,55 @@ func TestJoinedInputRetainsBytesButRawEOFIsNotCompletion(t *testing.T) {
 	})
 }
 
+func TestFundedJoinReadsIntoTheOriginalRingBeforeCheckingAuthority(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer peer.Close()
+		budget := NewBudget(4 << 20)
+		end := time.Now().Add(time.Minute)
+		owner := Prepare(t.Context(), local, end, 1<<20, nil, false, budget, Handlers{})
+		receive, err := owner.ReserveJoinReceive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer receive.Release()
+		refused := errors.New("Network changed during physical input")
+		checking, checked := make(chan struct{}), make(chan error, 1)
+		session, lane, err := owner.PrepareNegotiatedJoined(t.Context(), local, end, 1<<20, func() error {
+			close(checking)
+			return <-checked
+		}, receive, Window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session.Start()
+		payload := bytes.Repeat([]byte{57, 83}, ardp.MaximumJoinBytes/2)
+		encoded, err := ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := peer.Write(encoded); err != nil {
+			t.Fatal(err)
+		}
+		<-checking
+		session.mu.Lock()
+		direct := lane.input.reading && bytes.Equal(lane.input.storage[:len(payload)], payload)
+		unpublished := lane.input.size() == 0 && session.queued == 0 && lane.receive == receive.Credit() && session.used == 0
+		session.mu.Unlock()
+		checked <- refused
+		<-session.Done()
+		var late [1]byte
+		n, readErr := lane.Read(late[:])
+		closeErr := session.Close()
+		if !direct || !unpublished {
+			t.Fatal("physical input used staging or became visible before authority", direct, unpublished)
+		}
+		if n != 0 || !errors.Is(readErr, refused) || !errors.Is(closeErr, refused) || budget.used != 0 {
+			t.Fatal("failed authority released bytes, lost the cause, or retained the reservation", n, readErr, closeErr, budget.used)
+		}
+	})
+}
+
 func TestJoinedInputRequiresInnerCloseAndRetainsRefusal(t *testing.T) {
 	for _, status := range []byte{0, 1} {
 		t.Run(string(rune('0'+status)), func(t *testing.T) {

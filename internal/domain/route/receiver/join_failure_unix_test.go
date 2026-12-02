@@ -64,7 +64,7 @@ func (f *joinBoundsFixture) startWithBounds(t *testing.T, request ardp.JoinReque
 		local = wrap(local)
 	}
 	hello := ardp.Hello{ProfileDigest: profile, Purpose: ardp.PurposeDataJoin, Deadline: time.Now().Add(time.Minute).UTC().Truncate(time.Second)}
-	go func() { peer.done <- f.pairs.Serve(f.ctx, local, hello, limit, nil, capacity, nil) }()
+	go func() { peer.done <- f.pairs.Serve(f.ctx, local, hello, limit, nil, capacity, nil, nil) }()
 	body, err := ardp.EncodeJoinRequest(request)
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func (f *joinBoundsFixture) close(t *testing.T) {
 }
 
 func joinBoundsRequest(side, nonce uint8) ardp.JoinRequest {
-	return ardp.JoinRequest{Nonce: [32]byte{nonce}, Secret: [32]byte{4}, Context: [32]byte{5}, Side: side, Deadline: time.Now().Add(10 * time.Second).UTC().Truncate(time.Second)}
+	return ardp.JoinRequest{ReceiveCredit: 64 << 10, Nonce: [32]byte{nonce}, Secret: [32]byte{4}, Context: [32]byte{5}, Side: side, Deadline: time.Now().Add(10 * time.Second).UTC().Truncate(time.Second)}
 }
 
 func readJoinBoundsResult(t *testing.T, peer *joinBoundsPeer, nonce uint8) {
@@ -109,7 +109,7 @@ func readJoinBoundsResult(t *testing.T, peer *joinBoundsPeer, nonce uint8) {
 	if frame.Kind != ardp.KindResult || frame.Lane != 1 {
 		t.Fatal("paired side did not receive its local RESULT")
 	}
-	if status, err := ardp.DecodeJoinResult(frame.Body, [32]byte{nonce}); err != nil || status != 0 {
+	if outcome, err := ardp.DecodeJoinResult(frame.Body, [32]byte{nonce}); err != nil || outcome.Status != 0 {
 		t.Fatal("original side or accepted result changed", err)
 	}
 }
@@ -180,7 +180,7 @@ func TestJoinInitialDeadlineFailureReachesReceiverTerminal(t *testing.T) {
 		fault := &joinDeadlineFault{Conn: local, cause: errors.New("initial JOIN deadline failed")}
 		fault.armed.Store(true)
 		hello := ardp.Hello{ProfileDigest: [32]byte{3}, Purpose: ardp.PurposeDataJoin, Deadline: time.Now().Add(time.Minute).UTC().Truncate(time.Second)}
-		go func() { peer.done <- fixture.pairs.Serve(fixture.ctx, fault, hello, 32<<20, nil, capacity, nil) }()
+		go func() { peer.done <- fixture.pairs.Serve(fixture.ctx, fault, hello, 32<<20, nil, capacity, nil, nil) }()
 		assertJoinDeadlineRetained(t, receiver, fault, peer)
 	})
 }

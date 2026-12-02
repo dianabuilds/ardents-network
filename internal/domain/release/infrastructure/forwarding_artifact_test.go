@@ -17,7 +17,7 @@ func TestForwardingDescriptorIndependentBytesAndRoleSeparation(t *testing.T) {
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("independent bytes %q: %v", got, err)
 	}
-	if _, err := ValidateForwardingResources(want, program, template); err != nil {
+	if _, err := ValidateRuntimeResources("forwarding", want, program, template); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := DecodeDescriptor(want); err == nil {
@@ -45,7 +45,7 @@ func TestForwardingDescriptorIndependentBytesAndRoleSeparation(t *testing.T) {
 		}
 	}
 	for _, replacement := range []struct{ program, template []byte }{{[]byte("other"), template}, {program, []byte("other")}, {nil, template}} {
-		if _, err := ValidateForwardingResources(want, replacement.program, replacement.template); err == nil {
+		if _, err := ValidateRuntimeResources("forwarding", want, replacement.program, replacement.template); err == nil {
 			t.Fatal("substituted resource accepted")
 		}
 	}

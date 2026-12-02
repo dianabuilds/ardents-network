@@ -130,11 +130,12 @@ same domain relation from authenticated persisted evidence.
 
 ## Boundaries
 
-The application accepts only `ardents-route-v3` with an explicitly pinned
+The application accepts only the signed Network profile `ardents-route-v3` with an explicitly pinned
 profile authority. Empty configuration selects that same profile; earlier
 profiles cannot select live execution. Named historical grammar readers remain
 for authenticated predecessor/recovery evidence. Retired current or pending
-schemas refuse without replacing retained floors.
+schemas refuse without replacing retained floors. The [Route protocol](protected-route-protocol.md)
+owns the separate transport ALPN.
 
 `CurrentRuntime` is the sole member-authority observation. The separate
 `Current` Snapshot reports intake and finite-Source diagnostics and the local
@@ -186,8 +187,8 @@ serving State before supervision. This opaque lifetime does not grant a new
 producer or borrow the State lease. State.Close joins its own physical work and
 storage, retaining the existing live producer; a free State lease cannot admit
 another serving claim or read-only SourceInspection. After supervisor Wait,
-observations and input joins, private-key erasure, process Guard Close and final
-diagnostic output, command composition calls `SourceCompletion.Finish` with the
+physical State join, private-key erasure and final diagnostic output, the
+command calls `SourceCompletion.Finish` with the
 actual additional terminal result. Only successful original State join and
 successful command completion permit producer removal. Early Finish, State or
 command failure preserves the producer; copies retain the same one-shot result
@@ -209,14 +210,10 @@ its temporary Plan. Endpoint clears the parsed client input after State or the
 offline Plan has copied it. This is an observable clearing of those specific Go
 buffers, not proof that TLS internals, compiler copies, snapshots, swap or a
 compromised process contain no key material.
-For the development serving Source, command composition also retains original
-plan/certificate/private-key/CA file and ancestor custody through this same
-PermitWork seam. State reobserves after recovery and exposure I/O, before the
-Source listener, without delegating signed authority, time or floor policy.
-Command input loss cancels original admission; State.Close still owns actual
-transport/handler/guard/root join before command input/process release. The
-clock declaration is fixed in the plan, while State continues to read current
-clock-file mtime; immutable input custody never freezes that evidence.
+Source verifies its plan, certificate, private key and CA at startup and closes
+the input descriptors before State opens. State checks invocation cancellation after recovery and exposure
+I/O and before opening the listener. State.Close joins transport, handlers
+and exposure cleanup before the command clears its loaded key. State continues to read the declared clock file for live time evidence.
 Closing an already active automatic Source wave retains the same orderly
 retirement classification as refusing a new wave after Close. It still denies
 authority and joins original contacts; independent terminal, durable-write and
@@ -242,7 +239,9 @@ Profile preparation rejects fractional or negative wire times before encoding;
 it verifies public grammar, not live membership or State readiness.
 
 Node provisioning owns a fresh output directory under an explicitly selected
-caller-owned 0700 parent on native Linux ext4. It retains original directory
+caller-owned 0700 Linux directory. The operator chooses storage for the
+reproducible unsigned output.
+Provisioning retains original directory
 descriptors, refuses symlinks/replacements and exclusively creates one 0600
 artifact. Exact write, file sync/close, readback, finite inventory, directory
 and parent sync, final readback and original cancellation precede success.
@@ -408,6 +407,8 @@ time. It asks the domain to bind and observe the accepted state; consumers
 cannot combine independently read profile and diagnostic snapshots into a view.
 State releases its lock before network I/O, token debit or Hosting operations.
 Consumers obtain another observation at their existing recheck points.
+Route obtains the current member and validates its retained duty in one
+lookup against the same observation and time sample.
 
 Source and offline intake authenticate candidate content, signatures and
 committed View before history reconciliation. Successor checks must not discard
@@ -529,10 +530,9 @@ that same projection explicitly without claiming qualified installed startup.
 The canonical `ardents-next source prepare-state` finite producer adapts the
 same public serving declaration to State with no acquisition or serving half.
 State owns the finite `PrepareInitialSource` operation and its public pin
-projection. Under the actual runtime system UID/GID and no supplementary groups,
-the CLI retains
-original public input/ancestor descriptors and an initially empty runtime-owned
-0700 State and participation directories through genuine `State.Accept` and
+projection. The invoking non-root UID and primary GID must own both vacant
+roots. The IDs may differ. With no additional groups, the CLI retains the
+original public input and ancestor descriptors and both runtime-owned 0700 directories through genuine `State.Accept` and
 joined Close. `State.OpenFresh` and its durable owner exclusively create the
 first State lease and refuse every previous or partial claim before recovery.
 After signed acceptance and fresh original-input checks, `duty.Initialize`
@@ -582,10 +582,10 @@ ordinary acquisition rule still requires two fully declared distinct families;
 inspection creates no second Source or accepting fallback.
 
 `ardents-next source serve <plan>` consumes State's existing serving configuration,
-Current/Wait/Close and PermitWork with one original `processguard` Source guard.
+Current/Wait/Close and PermitWork with the original caller lifetime.
 It opens independently prepared State, borrows no old runtime root, and supplies
 no new acquisition or refresh policy. State joins listener/handlers/background
-work and releases its own guards before composition releases process pins.
+work and releases its own guards before composition clears the loaded key.
 Cancellation interrupts original Source sockets and joins their callbacks before
 active-handler release. Output success is diagnostic and grants no authority.
 Each socket retains one physical TCP Close result across cancellation and normal
@@ -612,9 +612,9 @@ retains its failure/collision semantics; no producer identity or format changes.
 
 ## Explicit Source producer recovery
 
-Linux `RepairRetainedSourceProducer` receives read-only Network configuration
-and an actual original `systemd.SourceRuntime`, never a completion boolean or
-proof callback. It holds a no-write retained State reader and participation
+Linux infrastructure launch retains an actual original `systemd.SourceRuntime`
+and supplies its repeatable quiescence check to State repair. State holds a
+no-write retained State reader and participation
 operation simultaneously, authenticates the signed chain/time/exact floors,
 and refuses pending/wave/conflict/exposure/partial history or any other duty.
 The sole serving duty must exactly match the authenticated current generation.

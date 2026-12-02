@@ -23,6 +23,9 @@ const Window = uint32(64 << 10)
 // owner cancels admission before interrupting I/O; Close waits for the reader
 // and every child handler, retaining physical and protocol cleanup failures.
 type Session struct {
+	forwardingReceive       *ForwardingReceive
+	forwardingLane          *Lane
+	forwardingBuffer        []byte
 	conn                    net.Conn
 	ctx                     context.Context
 	cancel                  context.CancelFunc
@@ -36,17 +39,21 @@ type Session struct {
 	reservedControls        uint32
 	queued, used, limit     uint64
 	stopped                 bool
+	started                 bool
 	finishingRole           bool
 	failure                 error
-	writer                  chan struct{}
+	writing                 bool // protected by mu; one frame owns the output turn
 	opening                 chan struct{}
 	active                  *Lane
 	activeKind              uint8
 	activeControl           bool
 	activeEnd               time.Time
 	activeDeadline          *outputDeadline
+	nodeCarrier             bool
 	pending                 bool
 	dedicated               bool
+	joinReceiveLane         *Lane
+	joinBatchActive         bool
 	queues                  *Budget
 	readerDone              chan struct{}
 	readerOnce              sync.Once
@@ -69,18 +76,13 @@ type Session struct {
 	exchange                *parentExchange
 }
 
-func New(ctx context.Context, conn net.Conn, end time.Time, limit uint64, check func() error, pending bool, queues *Budget, open func(context.Context, *Lane, []byte) error) *Session {
-	s := Prepare(ctx, conn, end, limit, check, pending, queues, Handlers{Open: open})
-	s.Start()
-	return s
-}
-
 // Start transfers the sole reader only after its owning handshake has
 // committed. A refused preparation joins without starting physical input.
 func (s *Session) Start() {
 	s.readerOnce.Do(func() {
 		s.mu.Lock()
 		stopped := s.stopped
+		s.started = true
 		s.mu.Unlock()
 		if stopped {
 			close(s.readerDone)
@@ -110,7 +112,6 @@ func Prepare(ctx context.Context, conn net.Conn, end time.Time, limit uint64, ch
 	child, cancel := context.WithDeadline(ctx, end)
 	s := &Session{conn: conn, ctx: child, cancel: cancel, end: end, lanes: make(map[uint32]*Lane), next: 1,
 		limit:         limit,
-		writer:        make(chan struct{}, 1),
 		opening:       make(chan struct{}, 1),
 		readerDone:    make(chan struct{}),
 		check:         check,
@@ -124,7 +125,41 @@ func Prepare(ctx context.Context, conn net.Conn, end time.Time, limit uint64, ch
 	return s
 }
 
+// PrepareNodeCarrier prepares the authenticated shared transport. Its reserve
+// covers traffic without an admitted role. Actual role sessions retain their
+// own irrevocable admission, byte allowance and refill accounting.
+func PrepareNodeCarrier(ctx context.Context, conn net.Conn, end time.Time, check func() error, pending bool, queues *Budget, handlers Handlers) *Session {
+	s := Prepare(ctx, conn, end, 32<<20, check, pending, queues, handlers)
+	s.nodeCarrier = true
+	return s
+}
+
+// sessionChargeLocked leaves retired, restricted and unadmitted traffic on
+// the transport reserve. Credit, queue and role checks use the full frame size.
+func (s *Session) sessionChargeLocked(l *Lane, kind uint8, cost uint64) uint64 {
+	if s.nodeCarrier && l != nil && l.roleAccounted && (!l.closed || kind == ardp.KindClose && !l.peerClosed) && time.Now().Before(l.end) {
+		return 0
+	}
+	return cost
+}
+
+func (s *Session) debitLocked(l *Lane, charge uint64) {
+	s.used += charge
+	if s.nodeCarrier && l != nil && !l.roleAccounted {
+		l.carrierSetup += charge
+	}
+}
+
 func (s *Session) HoldControl() (func(), error) { return s.queues.HoldControl() }
+
+// finishInputBorrowLocked returns a physical reader's original ring loan.
+// A retired forwarding child can now relinquish its window to a sibling.
+func (s *Session) finishInputBorrowLocked(l *Lane) {
+	if l != nil {
+		l.input.reading = false
+		s.detachFinishedLaneLocked(l)
+	}
+}
 
 func (s *Session) read() {
 	defer close(s.readerDone)
@@ -135,8 +170,26 @@ func (s *Session) read() {
 			<-interruptDone
 		}
 	}()
+	var header [ardp.HeaderSize]byte
+	var borrowed *Lane
+	var payload func(uint32, int) []byte
+	if s.forwardingReceive != nil || s.joinReceiveLane != nil {
+		payload = func(id uint32, size int) []byte {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			lane := s.lanes[id]
+			if s.stopped || lane == nil || lane.closed || lane.eof {
+				return nil
+			}
+			body := lane.input.borrowTail(size)
+			if body != nil {
+				borrowed = lane
+			}
+			return body
+		}
+	}
 	for {
-		f, err := ardp.ReadFrame(s.conn)
+		f, err := ardp.ReadFrameInto(s.conn, &header, s.joinReceiveLane != nil, payload)
 		if err != nil {
 			if s.dedicated && err == io.EOF {
 				// A raw TLS/Carrier EOF is not the inner JOIN terminal. Keep
@@ -144,6 +197,7 @@ func (s *Session) read() {
 				err = io.ErrUnexpectedEOF
 			}
 			s.mu.Lock()
+			s.finishInputBorrowLocked(borrowed)
 			stopped := s.stopped
 			if !stopped && s.finishingRole && err == io.EOF {
 				// Orderly local role completion still needs the exact lower
@@ -161,21 +215,28 @@ func (s *Session) read() {
 		}
 		if s.check != nil {
 			if err := s.check(); err != nil {
+				s.mu.Lock()
+				s.finishInputBorrowLocked(borrowed)
+				s.mu.Unlock()
 				s.Retire(err)
 				return
 			}
 		}
 		s.mu.Lock()
+		direct := borrowed
+		borrowed = nil
+		s.finishInputBorrowLocked(direct)
 		if s.stopped {
 			s.mu.Unlock()
 			return
 		}
 		cost := uint64(ardp.HeaderSize + len(f.Body))
-		if f.Lane == 0 && f.Kind == ardp.KindAccept && s.exchange != nil && s.exchange.reply != nil && s.exchange.charged {
+		refillAccepted := f.Lane == 0 && f.Kind == ardp.KindAccept && s.exchange != nil && s.exchange.reply != nil && s.exchange.charged
+		if refillAccepted {
 			status, credit, acceptErr := ardp.DecodeAcceptFrame(f)
 			refillBytes := s.exchange.remaining
 			if acceptErr != nil || status != 0 || credit != Window || s.exchange.caller == nil || s.exchange.caller.Err() != nil ||
-				s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes {
+				s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes || s.used-s.exchange.witness > refillBytes {
 				s.mu.Unlock()
 				s.Retire(errors.Join(errors.New("route refill acknowledgement refused"), acceptErr))
 				return
@@ -183,19 +244,21 @@ func (s *Session) read() {
 			// Replacement precedes the ACK debit; concurrent debits remain used.
 			s.limit = s.exchange.witness + refillBytes
 		}
-		if cost > s.limit-s.used {
+		l := s.lanes[f.Lane]
+		charge := s.sessionChargeLocked(l, f.Kind, cost)
+		if charge > s.limit-s.used {
 			s.mu.Unlock()
 			s.Retire(errors.New("route byte allowance exhausted"))
 			return
 		}
-		s.used += cost
-		if s.dedicated && f.Lane != 1 {
+		s.debitLocked(l, charge)
+		if s.dedicated && f.Lane != 1 && !refillAccepted {
 			s.mu.Unlock()
 			s.Retire(errors.New("unexpected dedicated JOIN lane"))
 			return
 		}
 		if f.Lane == 0 {
-			if s.exchange != nil && s.exchange.reply != nil && s.exchange.charged && f.Kind == ardp.KindAccept {
+			if refillAccepted {
 				reply := s.exchange.reply
 				s.exchange.reply = nil
 				reply <- f
@@ -225,7 +288,6 @@ func (s *Session) read() {
 			s.Retire(errors.New("unexpected Route parent control"))
 			return
 		}
-		l := s.lanes[f.Lane]
 		if f.Kind == ardp.KindOpen {
 			if s.open == nil || l != nil || f.Lane%2 != 1 || f.Lane <= s.last {
 				s.mu.Unlock()
@@ -239,6 +301,9 @@ func (s *Session) read() {
 				return
 			}
 			s.last = f.Lane
+			if s.nodeCarrier {
+				l.carrierSetup = cost // The OPEN was debited before this lane existed.
+			}
 			l.trafficUsed = cost
 			body := append([]byte(nil), f.Body...)
 			s.children.Add(1)
@@ -252,8 +317,11 @@ func (s *Session) read() {
 			}
 			go func() {
 				defer s.children.Done()
-				defer l.Finish()
+				defer l.FinishDiscardInput()
 				err := prepared
+				if err == nil {
+					err = s.announceForwardingCredit(l)
+				}
 				if err == nil {
 					err = s.open(l.ctx, l, body)
 				}
@@ -300,13 +368,13 @@ func (s *Session) read() {
 		case ardp.KindBytes:
 			if l.handshake && l.handshakeBytes+l.handshakeOutput+uint32(len(f.Body)) > 4096 {
 				err = errors.New("route pending TLS allowance exhausted")
-			} else if l.eof || l.pendingCredit+l.queuedCredit > l.receive || uint32(len(f.Body)) > l.receive-l.pendingCredit-l.queuedCredit || len(l.buffer)+len(f.Body) > int(Window) || s.queued+s.outbound+uint64(len(f.Body)) > 4<<20 {
+			} else if l.eof || l.pendingCredit+l.queuedCredit > l.receive || uint32(len(f.Body)) > l.receive-l.pendingCredit-l.queuedCredit || l.input.size()+len(f.Body) > int(l.receiveWindow) || s.queued+s.outbound+uint64(len(f.Body)) > 4<<20 {
 				err = errors.New("route receive credit exhausted")
 			} else if l.queueBound != nil && !l.queueBound.reserve(uint64(len(f.Body))) {
 				// Exhausting this child group's smaller queue denies only this
 				// child. Its reserved terminal capacity still permits CLOSE.
 				l.stopLocked(errors.New("route child queue exhausted"))
-			} else if !s.queues.reserve(uint64(len(f.Body))) {
+			} else if l.input.storage == nil && !s.queues.reserve(uint64(len(f.Body))) {
 				if l.queueBound != nil {
 					l.queueBound.release(uint64(len(f.Body)))
 				}
@@ -317,17 +385,31 @@ func (s *Session) read() {
 				if l.handshake {
 					l.handshakeBytes += uint32(len(f.Body))
 				}
-				l.buffer = append(l.buffer, f.Body...)
+				if direct == l {
+					l.input.count += len(f.Body)
+				} else {
+					l.input.append(f.Body)
+				}
 				s.queued += uint64(len(f.Body))
 				l.signalLocked()
 			}
 		case ardp.KindCredit:
 			n := binary.BigEndian.Uint32(f.Body)
-			if n > Window-l.credit {
+			if n > l.sendWindow-l.credit {
 				err = errors.New("route credit overflow")
 			} else {
 				l.credit += n
 				l.sendCreditMetric.Increase(uint64(n))
+				l.signalLocked()
+			}
+		case ardp.KindForwardingCredit:
+			if !l.forwardingChild || l.sendWindow != Window || !l.openEmitted && s.open == nil {
+				err = errors.New("unexpected forwarding credit")
+			} else {
+				l.sendWindow = ardp.ForwardingWindow
+				extra := ardp.ForwardingWindow - Window
+				l.credit += extra
+				l.sendCreditMetric.Increase(uint64(extra))
 				l.signalLocked()
 			}
 		case ardp.KindEOF:
@@ -372,7 +454,7 @@ func (s *Session) read() {
 }
 
 func (s *Session) newLaneLocked(id uint32) *Lane {
-	l := &Lane{sendCreditMetric: measurement.Track(runtimeevent.RouteSendCredit), receiveCreditMetric: measurement.Track(runtimeevent.RouteReceiveCredit), s: s, id: id, end: s.end, readEnd: s.end, writeEnd: s.end, credit: Window, receive: Window}
+	l := &Lane{sendCreditMetric: measurement.Track(runtimeevent.RouteSendCredit), receiveCreditMetric: measurement.Track(runtimeevent.RouteReceiveCredit), s: s, id: id, end: s.end, readEnd: s.end, writeEnd: s.end, sendWindow: Window, receiveWindow: Window, credit: Window, receive: Window}
 	l.sendCreditMetric.Increase(uint64(Window))
 	l.receiveCreditMetric.Increase(uint64(Window))
 	l.ctx, l.cancel = context.WithCancelCause(s.ctx)

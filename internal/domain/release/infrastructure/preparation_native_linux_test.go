@@ -6,9 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +18,7 @@ func TestNetworkSigningInfrastructureLateInventoryMutation(t *testing.T) {
 	parent := infrastructureNativeWorkspace(t)
 	dir := infrastructureInventoryFixture(t, parent)
 	extra := filepath.Join(dir, "extra")
-	raw, err := executeInfrastructurePreparation(t.Context(), []string{"prepare-runtime-inventory", "source", dir, filepath.Join(parent, "late-inventory")}, func(stage string, _ *os.File) {
+	raw, err := PrepareRuntimeInventoryFile(t.Context(), "source", dir, filepath.Join(parent, "late-inventory"), func(stage string, _ *os.File) {
 		if stage == "before-directory-sync" {
 			if err := os.WriteFile(extra, []byte("added after readback"), 0600); err != nil {
 				t.Fatal(err)
@@ -35,27 +33,34 @@ func TestNetworkSigningInfrastructureLateInventoryMutation(t *testing.T) {
 	}
 }
 
-func TestNetworkSigningInfrastructureRefusesNonExt4Input(t *testing.T) {
+func TestNetworkSigningInfrastructureBindsOriginalPublicInput(t *testing.T) {
 	destination := filepath.Join(infrastructureNativeWorkspace(t), "output")
-	parent, err := os.MkdirTemp("/run", "ardents-public-input-")
-	if err != nil {
-		t.Fatalf("invalid environment: protected /run fixture: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(parent); err != nil {
-			t.Error(err)
-		}
-	})
+	parent := t.TempDir()
 	path := filepath.Join(parent, "public")
 	if err := os.WriteFile(path, []byte("public bytes"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := executeInfrastructurePreparation(t.Context(), []string{"prepare-runtime-descriptor", "source", "one", "1", path, path, destination}, nil)
-	if !errors.Is(err, artifacts.ErrNotExt4) || raw != nil {
-		t.Fatalf("expected native filesystem refusal, got %q %v", raw, err)
+
+	raw, err := PrepareRuntimeCommand(t.Context(), []string{"prepare-runtime-descriptor", "source", "one", "1", path, path, destination})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Lstat(destination); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("filesystem refusal created output: %v", err)
+	if _, err := ValidateResources(raw, []byte("public bytes"), []byte("public bytes")); err != nil {
+		t.Fatal("published descriptor does not bind the original program and template", err)
+	}
+	refused := destination + "-substitution"
+	raw, err = PrepareRuntimeDescriptorFile(t.Context(), "source", "one", 1, path, path, refused, func(stage string, _ *os.File) {
+		if stage == "before-directory" {
+			if err := os.WriteFile(path, []byte("substitution"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if raw != nil || err == nil {
+		t.Fatal("substituted input produced a descriptor", err)
+	}
+	if _, err := os.Lstat(refused); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("substitution reached output creation", err)
 	}
 }
 
@@ -70,7 +75,7 @@ func TestNetworkSigningInfrastructureReobservesOutputMetadata(t *testing.T) {
 			destination := filepath.Join(parent, "descriptor")
 			path := filepath.Join(destination, "infrastructure-source.json")
 			changed := false
-			raw, err := executeInfrastructurePreparation(t.Context(), []string{"prepare-runtime-descriptor", "source", "one", "1", input, input, destination}, func(stage string, _ *os.File) {
+			raw, err := PrepareRuntimeDescriptorFile(t.Context(), "source", "one", 1, input, input, destination, func(stage string, _ *os.File) {
 				if stage != "closed" {
 					return
 				}
@@ -104,12 +109,11 @@ func TestNetworkSigningInfrastructureOriginalCustodyRefusesMutationAndLateClose(
 			if err := os.WriteFile(template, []byte("public template"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			descriptorArgs := []string{"prepare-runtime-descriptor", "source", "one", "1", program, template}
-			args := append(descriptorArgs, filepath.Join(parent, "output"))
+			destination := filepath.Join(parent, "output")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			observed := false
-			raw, err := executeInfrastructurePreparation(ctx, args, func(label string, f *os.File) {
+			raw, err := PrepareRuntimeDescriptorFile(ctx, "source", "one", 1, program, template, destination, func(label string, f *os.File) {
 				if label != stage || observed {
 					return
 				}
@@ -136,39 +140,13 @@ func TestNetworkSigningInfrastructureOriginalCustodyRefusesMutationAndLateClose(
 			if err := os.WriteFile(template, []byte("public template"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if raw, err := executeInfrastructurePreparation(t.Context(), args, nil); err == nil || raw != nil {
+			if raw, err := PrepareRuntimeDescriptorFile(t.Context(), "source", "one", 1, program, template, destination, nil); err == nil || raw != nil {
 				t.Fatal("partial output adopted")
 			}
-			freshArgs := append(descriptorArgs, filepath.Join(parent, "fresh"))
-			if raw, err := executeInfrastructurePreparation(t.Context(), freshArgs, nil); err != nil || len(raw) == 0 {
+			if raw, err := PrepareRuntimeDescriptorFile(t.Context(), "source", "one", 1, program, template, filepath.Join(parent, "fresh"), nil); err != nil || len(raw) == 0 {
 				t.Fatal("fresh healthy counterpart", err)
 			}
 		})
-	}
-}
-
-func executeInfrastructurePreparation(ctx context.Context, args []string, observe func(string, *os.File)) ([]byte, error) {
-	if len(args) < 2 {
-		return nil, ErrInput
-	}
-	operation, role, values := args[0], args[1], args[2:]
-	switch operation {
-	case "prepare-runtime-descriptor":
-		if len(values) != 5 {
-			return nil, ErrInput
-		}
-		version, err := strconv.ParseInt(values[1], 10, 64)
-		if err != nil || strconv.FormatInt(version, 10) != values[1] {
-			return nil, ErrInput
-		}
-		return PrepareRuntimeDescriptorFile(ctx, role, values[0], version, values[2], values[3], values[4], observe)
-	case "prepare-runtime-inventory":
-		if len(values) != 2 {
-			return nil, ErrInput
-		}
-		return PrepareRuntimeInventoryFile(ctx, role, values[0], values[1], observe)
-	default:
-		return nil, ErrInput
 	}
 }
 
@@ -188,10 +166,7 @@ func infrastructureNativeWorkspace(t *testing.T) string {
 	if err := errors.Join(chain.CheckRootAccess(), chain.Close()); err != nil {
 		t.Fatal("invalid environment: root-controlled ancestors required", err)
 	}
-	mountType, err := exec.Command("findmnt", "--kernel", "--noheadings", "--output", "FSTYPE", "--target", parent).Output()
-	if err != nil || strings.TrimSpace(string(mountType)) != "ext4" {
-		t.Fatal("invalid environment: native ext4 required", err)
-	}
+
 	return parent
 }
 

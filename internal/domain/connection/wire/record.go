@@ -24,13 +24,24 @@ const (
 	kindTerminal        = byte(6)
 
 	commonHeaderSize = 2 + 1 + 1 + len(Profile)
-	maximumBodySize  = commonHeaderSize + 8 + 8 + 2 + MaximumDataBytes
+	dataHeaderSize   = commonHeaderSize + 8 + 8 + 2
+	// DataEnvelopeOverhead is the encoded size of a Data record excluding its payload.
+	DataEnvelopeOverhead = len(connectionPrefix) + 2 + dataHeaderSize
 )
 
 // Write emits exactly one closed native record. It accepts no generic type,
 // unknown kind, profile, optional field, or caller-selected version.
 func Write(writer io.Writer, record Record) error {
-	envelope, err := encodeEnvelope(record)
+	return writeRecord(writer, record, MaximumDataBytes)
+}
+
+// WriteContinuousRecord emits one record on the ordinary byte stream.
+func WriteContinuousRecord(writer io.Writer, record Record) error {
+	return writeRecord(writer, record, MaximumContinuousDataBytes)
+}
+
+func writeRecord(writer io.Writer, record Record, dataLimit int) error {
+	envelope, err := encodeEnvelope(record, dataLimit)
 	if err != nil {
 		return err
 	}
@@ -50,10 +61,14 @@ func Write(writer io.Writer, record Record) error {
 // Read consumes one complete closed native record and rejects every malformed,
 // oversized, unknown-kind, version, profile, or trailing-body encoding.
 func Read(reader io.Reader) (Record, error) {
+	return readRecord(reader, MaximumDataBytes)
+}
+
+func readRecord(reader io.Reader, dataLimit int) (Record, error) {
 	if reader == nil {
 		return Record{}, errors.New("native connection record reader is absent")
 	}
-	size, err := readRecordHeader(reader)
+	size, err := readRecordHeader(reader, dataHeaderSize+dataLimit)
 	if err != nil {
 		return Record{}, err
 	}
@@ -61,29 +76,25 @@ func Read(reader io.Reader) (Record, error) {
 	if _, err := io.ReadFull(reader, body); err != nil {
 		return Record{}, err
 	}
-	record, err := decodeRecord(body)
+	record, err := decodeRecord(body, dataLimit)
 	if err != nil {
 		return Record{}, errors.Join(ErrInvalidRecord, err)
 	}
 	return record, nil
 }
 
-// ReadStream consumes one native application-stream record. It rejects the
-// Challenge, Proof, and Continuity record kinds, which belong only to the
-// fixed authentication and attachment phases. Segment controls also require
-// a separate phase-aware consumer.
+// ReadStream consumes one bounded stream record.
 func ReadStream(reader io.Reader) (StreamRecord, error) {
-	return readStream(reader, false)
+	return readStream(reader, MaximumDataBytes)
 }
 
-// ReadSegmentStream reads the same stream grammar with the selected
-// continuation controls. The original Stream must check their phase.
-func ReadSegmentStream(reader io.Reader) (StreamRecord, error) {
-	return readStream(reader, true)
+// ReadContinuousStream consumes one record on the ordinary byte stream.
+func ReadContinuousStream(reader io.Reader) (StreamRecord, error) {
+	return readStream(reader, MaximumContinuousDataBytes)
 }
 
-func readStream(reader io.Reader, continuation bool) (StreamRecord, error) {
-	record, err := Read(reader)
+func readStream(reader io.Reader, dataLimit int) (StreamRecord, error) {
+	record, err := readRecord(reader, dataLimit)
 	if err != nil {
 		return StreamRecord{}, err
 	}
@@ -94,8 +105,6 @@ func readStream(reader io.Reader, continuation bool) (StreamRecord, error) {
 		return StreamRecord{Acknowledgement: record.Acknowledgement}, nil
 	case record.Terminal != nil:
 		return StreamRecord{Terminal: record.Terminal}, nil
-	case continuation && record.Continuation != nil:
-		return StreamRecord{Continuation: record.Continuation}, nil
 	default:
 		return StreamRecord{}, errors.Join(ErrInvalidRecord, errors.New("native connection stream received a non-stream record"))
 	}
@@ -104,7 +113,7 @@ func readStream(reader io.Reader, continuation bool) (StreamRecord, error) {
 // ChallengeDigest hashes the exact canonical Challenge envelope used by the
 // matching InstanceProof. It has no predecessor interpretation.
 func ChallengeDigest(challenge Challenge) ([32]byte, error) {
-	envelope, err := encodeEnvelope(Record{Challenge: &challenge})
+	envelope, err := encodeEnvelope(Record{Challenge: &challenge}, MaximumDataBytes)
 	if err != nil {
 		return [32]byte{}, err
 	}
@@ -115,13 +124,13 @@ func ChallengeDigest(challenge Challenge) ([32]byte, error) {
 // prefix, length, common header and payload are written directly into the final
 // buffer, so the payload is copied once rather than through a separate body and
 // envelope (audit SW-1). The refused grammar and canonical bytes are unchanged.
-func encodeEnvelope(record Record) ([]byte, error) {
-	kind, size, err := recordKindSize(record)
+func encodeEnvelope(record Record, dataLimit int) ([]byte, error) {
+	kind, size, err := recordKindSize(record, dataLimit)
 	if err != nil {
 		return nil, err
 	}
 	bodySize := commonHeaderSize + size
-	if bodySize > maximumBodySize {
+	if bodySize > dataHeaderSize+dataLimit {
 		return nil, errors.New("native connection record body is oversized")
 	}
 	envelope := make([]byte, len(connectionPrefix)+2+bodySize)
@@ -140,7 +149,7 @@ func encodeEnvelope(record Record) ([]byte, error) {
 // recordKindSize validates the closed one-kind grammar and returns the exact
 // payload size without allocating. It owns the same refusal order and messages
 // as the former re-encoding validator.
-func recordKindSize(record Record) (byte, int, error) {
+func recordKindSize(record Record, dataLimit int) (byte, int, error) {
 	count := 0
 	if record.Challenge != nil {
 		count++
@@ -160,16 +169,10 @@ func recordKindSize(record Record) (byte, int, error) {
 	if record.Terminal != nil {
 		count++
 	}
-	if record.Continuation != nil {
-		count++
-	}
 	if count != 1 {
 		return 0, 0, errors.New("native connection record is not one closed kind")
 	}
 	switch {
-	case record.Continuation != nil:
-		size, err := record.Continuation.payloadSize()
-		return byte(record.Continuation.Kind), size, err
 	case record.Challenge != nil:
 		value := record.Challenge
 		if value.Network == [32]byte{} || value.Target == [32]byte{} || value.Context == [32]byte{} ||
@@ -192,7 +195,7 @@ func recordKindSize(record Record) (byte, int, error) {
 		return kindContinuity, 1 + 8*4 + 32*4, nil
 	case record.Data != nil:
 		value := record.Data
-		if value.AttachmentGeneration == 0 || len(value.Payload) == 0 || len(value.Payload) > MaximumDataBytes || uint64(len(value.Payload)) > ^uint64(0)-value.Offset {
+		if value.AttachmentGeneration == 0 || len(value.Payload) == 0 || len(value.Payload) > dataLimit || uint64(len(value.Payload)) > ^uint64(0)-value.Offset {
 			return 0, 0, errors.New("native Data is invalid")
 		}
 		return kindData, 18 + len(value.Payload), nil
@@ -222,8 +225,6 @@ func recordKindSize(record Record) (byte, int, error) {
 // which encodeEnvelope sized exactly. It performs no validation or allocation.
 func appendRecordPayload(record Record, kind byte, dst []byte) {
 	switch kind {
-	case byte(DrainSegment), byte(ProposeBoundary), byte(OfferContinuation), byte(ConfirmBoundary), byte(ResumeTransfer), byte(AcceptResume), byte(AcceptBoundary), byte(StartTransfer), byte(AcceptTransfer):
-		record.Continuation.encodePayload(dst)
 	case kindChallenge:
 		value := record.Challenge
 		copy(dst[0:32], value.Network[:])
@@ -270,15 +271,13 @@ func appendRecordPayload(record Record, kind byte, dst []byte) {
 	}
 }
 
-func decodeRecord(body []byte) (Record, error) {
+func decodeRecord(body []byte, dataLimit int) (Record, error) {
 	if len(body) < commonHeaderSize || binary.BigEndian.Uint16(body[:2]) != version || body[3] != byte(len(Profile)) ||
 		string(body[4:4+len(Profile)]) != Profile {
 		return Record{}, errors.New("native connection record version or profile is invalid")
 	}
 	kind, payload := body[2], body[commonHeaderSize:]
 	switch kind {
-	case byte(DrainSegment), byte(ProposeBoundary), byte(OfferContinuation), byte(ConfirmBoundary), byte(ResumeTransfer), byte(AcceptResume), byte(AcceptBoundary), byte(StartTransfer), byte(AcceptTransfer):
-		return decodeContinuation(ContinuationKind(kind), payload)
 	case kindChallenge:
 		if len(payload) != 136 {
 			return Record{}, errors.New("native InstanceChallenge length is invalid")
@@ -327,7 +326,7 @@ func decodeRecord(body []byte) (Record, error) {
 			return Record{}, errors.New("native Data length is invalid")
 		}
 		length := int(binary.BigEndian.Uint16(payload[16:18]))
-		if length == 0 || length > MaximumDataBytes || len(payload) != 18+length {
+		if length == 0 || length > dataLimit || len(payload) != 18+length {
 			return Record{}, errors.New("native Data length is invalid")
 		}
 		// The body is a fresh per-Read allocation owned only by this record, so the

@@ -24,6 +24,7 @@ type admissionRetirement struct {
 	registration   *introduction.Capacity
 	joinQueues     *framing.Budget
 	join           *pairing.Capacity
+	forwarding     *framing.ForwardingReceive
 	issuerTerminal func() error
 }
 
@@ -102,6 +103,40 @@ func (c Channel) HoldReservation(release func() error) (func() error, error) {
 	return r.request, nil
 }
 
+// HoldRefillReservation keeps additional paid traffic capacity until the
+// original channel joins. Its existing frame and termination memory is shared.
+func (c Channel) HoldRefillReservation(release func() error) (func() error, error) {
+	if release == nil {
+		return nil, errors.New("route refill capacity lifetime absent")
+	}
+	return c.holdRefill(release)
+}
+
+// CheckRefillCapacity checks the same live admission when a relay has no
+// provider quota to retain. Each refill still consumes a fresh token.
+func (c Channel) CheckRefillCapacity() error {
+	_, err := c.holdRefill(nil)
+	return err
+}
+
+func (c Channel) holdRefill(release func() error) (func() error, error) {
+	if c.capacity == nil {
+		return release, errors.New("route refill capacity lifetime absent")
+	}
+	c.capacity.mu.Lock()
+	defer c.capacity.mu.Unlock()
+	if c.capacity.joined || len(c.capacity.returns) == 0 ||
+		!(c.Hello.Purpose == ardp.PurposeForwarding || c.Hello.Purpose == ardp.PurposeDataJoin && c.capacity.join != nil) {
+		return release, errors.New("route refill requires original admission")
+	}
+	if release == nil {
+		return nil, nil
+	}
+	r := &reservationReturn{owner: c.capacity, release: release}
+	c.capacity.returns = append(c.capacity.returns, r)
+	return r.request, nil
+}
+
 func (r *reservationReturn) request() error {
 	r.owner.mu.Lock()
 	r.requested = true
@@ -115,6 +150,7 @@ func (r *reservationReturn) request() error {
 }
 
 func (o *admissionRetirement) finish() error {
+	defer o.forwarding.Release()
 	o.mu.Lock()
 	o.joined = true
 	var pending []*reservationReturn

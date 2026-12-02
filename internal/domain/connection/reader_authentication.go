@@ -93,14 +93,14 @@ func prepareInitiator(ctx context.Context, source *InitiatorSource, proof public
 }
 
 func (binding *InitiatorBinding) check(setup bool) error {
-	return binding.checkWithJoin(setup, nil)
+	return binding.checkWithJoin(setup, nil, true)
 }
 
-func (binding *InitiatorBinding) checkWithJoin(setup bool, physical *join.Joined) error {
+func (binding *InitiatorBinding) checkWithJoin(setup bool, physical *join.Joined, observe bool) error {
 	if binding == nil || binding.self != binding || binding.operation == nil || binding.setup == nil || binding.source == nil {
 		return errIntegrity
 	}
-	if err := binding.source.checkWithJoin(physical); err != nil {
+	if err := binding.source.checkWithJoin(physical, observe); err != nil {
 		return err
 	}
 	localContext, err := binding.operation.ConnectionContext()
@@ -136,7 +136,7 @@ func AuthenticateInitiator(ctx context.Context, binding *InitiatorBinding, physi
 	logicalContext, cancelLogical, child, cancel := initiatorLifetimes(binding.operation.Context(), time.Unix(binding.identity.WorkSafetyNotAfter, 0))
 	attachment := &initiatorAttachment{binding: binding, physical: physical, ctx: child, cancel: cancel, watcherDone: make(chan struct{})}
 	attachment.self = attachment
-	attachment.connection = newInstanceTLSClient(initiatorTLSBorrow{attachment: attachment}, binding.identity.Instance)
+	attachment.connection = newInstanceTLSBatchClient(initiatorTLSBorrow{attachment: attachment}, binding.identity.Instance, physical.RecordWriteLimit(), physical.RetainTLSBatch)
 	owner := &AuthenticatedAttachment{role: wire.RoleInitiator, operation: binding.operation, initiator: attachment,
 		identity: binding.identity, logical: binding.logical, attachment: binding.attachment,
 		logicalContext: logicalContext, cancelLogical: cancelLogical, recipientRevision: binding.revision}
@@ -252,12 +252,21 @@ func AuthenticateInitiator(ctx context.Context, binding *InitiatorBinding, physi
 func newInstanceTLSClient(conn net.Conn, expected [32]byte) *tls.Conn {
 	return tls.Client(conn, &tls.Config{
 		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
-		CurvePreferences:   transport.ClosedProfileKeyExchangeGroups(),
-		InsecureSkipVerify: true, // The independently bound Instance is the verifier.
+		CurvePreferences:            transport.ClosedProfileKeyExchangeGroups(),
+		DynamicRecordSizingDisabled: true,
+		InsecureSkipVerify:          true, // The independently bound Instance is the verifier.
 		VerifyConnection: func(state tls.ConnectionState) error {
 			return verifyInstancePeer(state, expected)
 		},
 	})
+}
+
+func newInstanceTLSBatchClient(conn net.Conn, expected [32]byte, limit int, retain func() (func(), error)) *tls.Conn {
+	return newInstanceTLSClient(transport.BatchTLSRecords(conn, limit, retain), expected)
+}
+
+func writeInstanceTLS(conn *tls.Conn, body []byte) (int, error) {
+	return transport.WriteTLSBatch(conn, body)
 }
 
 // The setup caller can expire before its cancellation callback interrupts the

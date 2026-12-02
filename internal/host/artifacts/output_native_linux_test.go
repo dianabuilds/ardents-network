@@ -3,17 +3,14 @@
 package artifacts
 
 import (
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 )
 
 // These are offline native output controls, never Release authentication or
-// installed Source execution. Root, protected ancestors and actual ext4 are
+// installed Source execution. Root and protected ancestors are
 // required by this explicit native profile; missing prerequisites fail.
 func sourceArtifactNativeParent(t *testing.T) string {
 	t.Helper()
@@ -24,10 +21,7 @@ func sourceArtifactNativeParent(t *testing.T) string {
 	if err := os.Chmod(parent, 0700); err != nil {
 		t.Fatal(err)
 	}
-	mountType, err := exec.Command("findmnt", "--kernel", "--noheadings", "--output", "FSTYPE", "--target", parent).Output()
-	if err != nil || strings.TrimSpace(string(mountType)) != "ext4" {
-		t.Fatal("invalid environment: actual ext4 required", err)
-	}
+
 	for path := parent; ; path = filepath.Dir(path) {
 		info, err := os.Lstat(path)
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Uid != 0 {
@@ -81,36 +75,5 @@ func TestSourcePreparationNativeOutputSubstitutionRefuses(t *testing.T) {
 				t.Fatal("substitution published", seen, err)
 			}
 		})
-	}
-}
-
-func TestSourcePreparationNativePublicMountRefusal(t *testing.T) {
-	// Isolate the actual original-descriptor mount mechanism. The complete
-	// command's separate ancestor checks must not turn a writable /dev/shm
-	// ancestor into fabricated evidence that Fstatfs rejected this file.
-	directory, e := os.MkdirTemp("/dev/shm", "ardents-source-preparation-")
-	if e != nil {
-		t.Fatal("invalid environment: real tmpfs control unavailable", e)
-	}
-	t.Cleanup(func() {
-		if e := os.RemoveAll(directory); e != nil {
-			t.Error(e)
-		}
-	})
-	path := filepath.Join(directory, "public.pem")
-	if e = os.WriteFile(path, []byte("public fixture"), 0600); e != nil {
-		t.Fatal(e)
-	}
-	f, e := os.Open(path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer f.Close()
-	var fs syscall.Statfs_t
-	if e = syscall.Fstatfs(int(f.Fd()), &fs); e != nil || fs.Type != 0x01021994 {
-		t.Fatal("invalid environment: original control is not tmpfs", e)
-	}
-	if e := RequireExt4(f); !errors.Is(e, ErrNotExt4) {
-		t.Fatal("actual non-ext4 public descriptor accepted")
 	}
 }

@@ -12,6 +12,8 @@ import (
 const publisherOpenLimit = 256
 const publisherActiveLimit = 64
 
+const publisherSnapshotWriteLimit = 3 * workerFrameLimit
+
 // ServeWorkerConnections transfers already-admitted Service Connections to one
 // initialized Publisher worker. It never opens a Route or selects a destination.
 // Ownership of a stream transfers only when it is received from incoming; the
@@ -114,6 +116,10 @@ func (owner *publisherConnections) advance() error {
 	if owner.ctx.Err() != nil {
 		return owner.ctx.Err()
 	}
+	minimumWrite := 1
+	if owner.source != nil {
+		minimumWrite = publisherSnapshotWriteLimit
+	}
 	for index := 0; index < len(owner.streams); {
 		stream := owner.streams[index]
 		if stream.ioClosed && (stream.id == 0 || stream.workerClosed) {
@@ -154,16 +160,24 @@ func (owner *publisherConnections) advance() error {
 			}
 		}
 		if stream.id != 0 && !stream.failed && !stream.writePending && !stream.responseEOF {
-			if stream.queued > 0 {
-				size := min(stream.queued, workerFrameLimit)
-				body := make([]byte, size)
-				first := copy(body, stream.queue[stream.head:min(stream.head+size, len(stream.queue))])
-				copy(body[first:], stream.queue[:size-first])
-				stream.head = (stream.head + size) % len(stream.queue)
-				stream.queued -= size
-				stream.writePending, stream.writeSize = true, uint32(size)
+			if stream.queued >= minimumWrite || (stream.queued > 0 && stream.workerEOF) {
+				var body []byte
+				if owner.source != nil {
+					// The joined Service writer borrows the queue prefix. The
+					// remaining worker credit covers only its unborrowed tail.
+					size := min(stream.queued, publisherSnapshotWriteLimit)
+					body = stream.queue[:size:size]
+				} else {
+					size := min(stream.queued, workerFrameLimit)
+					body = make([]byte, size)
+					first := copy(body, stream.queue[stream.head:min(stream.head+size, len(stream.queue))])
+					copy(body[first:], stream.queue[:size-first])
+					stream.head = (stream.head + size) % len(stream.queue)
+				}
+				stream.queued -= len(body)
+				stream.writePending, stream.writeSize = true, uint32(len(body))
 				stream.io.writes <- publisherWrite{body: body}
-			} else if stream.workerEOF {
+			} else if stream.queued == 0 && stream.workerEOF {
 				stream.writePending = true
 				stream.io.writes <- publisherWrite{eof: true}
 			}

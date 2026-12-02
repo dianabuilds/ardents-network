@@ -7,8 +7,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
+	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,7 +28,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/domain/reachability"
 	descriptorstore "github.com/dianabuilds/ardents-network/internal/domain/reachability/store"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
@@ -43,7 +42,7 @@ func TestNativeDescriptorUndercoverageBeforeSpendBothCarriers(t *testing.T) {
 }
 
 func TestNativeDescriptorOriginalCommandFailureBothCarriers(t *testing.T) {
-	for _, fault := range []string{"protection-loss", "clock-loss", "store-marker-loss", "cpu-pressure"} {
+	for _, fault := range []string{"clock-loss", "store-marker-loss"} {
 		t.Run(fault, func(t *testing.T) { nativeDescriptorCommandWorkload(t, fault) })
 	}
 }
@@ -124,10 +123,10 @@ func nativeDescriptorCommandWorkload(t *testing.T, fault string) {
 				budget := processfixture.ProcessBudget(t)
 				participation := filepath.Join(t.TempDir(), "participation")
 				spend := t.TempDir()
-				profile := processguard.ForwardingProfile
+				profile := nodeplanschema.ForwardingProfile
 				work := hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}
 				if id == [32]byte{17} {
-					profile = processguard.DescriptorProfile
+					profile = nodeplanschema.DescriptorProfile
 					work = hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}
 					if fault == "undercoverage" {
 						// The fixture provider counts tx+rx: the shared total,
@@ -235,22 +234,6 @@ func nativeDescriptorCommandWorkload(t *testing.T, fault string) {
 				t.Fatal("refused Descriptor requests refunded admission", err)
 			}
 			switch fault {
-			case "cpu-pressure":
-				ExerciseNativeCPUPressure(t, resolution)
-				resolution.FailedJoin(t, "process")
-				var event map[string]string
-				var first struct{ Resource *processguard.FailureFacts }
-				if err := json.Unmarshal([]byte(resolution.Diagnostic.String()), &event); err != nil {
-					t.Fatal("original CPU outcome framing unavailable", err)
-				}
-				if err := json.Unmarshal([]byte(event["first_failure"]), &first); err != nil || first.Resource == nil || first.Resource.Cause != "cpu-pressure" || first.Resource.Observation == nil || first.Resource.Observation.CPUPressure < 1 || first.Resource.Observation.CPUWindowStarted.IsZero() {
-					t.Fatal("CPU negative lacked actual retained original overload", err, resolution.Diagnostic.String())
-				}
-			case "protection-loss":
-				if err := exec.Command("systemctl", "set-property", "--runtime", resolution.Unit, "CPUQuota=50%").Run(); err != nil {
-					t.Fatal(err)
-				}
-				resolution.FailedJoin(t, "process")
 			case "clock-loss":
 				stopDescriptorClock()
 				if err := os.Remove(descriptorClock); err != nil {

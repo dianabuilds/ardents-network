@@ -27,7 +27,7 @@ before accepting its effect. After the token is verified and durably spent,
 set the remaining parent byte reserve to exactly 32 MiB. Do not add another
 32 MiB, refund past debits, alter child allocation, or extend the deadline.
 
-Before spending that token, the installed host owner must reserve the refill's
+For an installed host using a provider quota under [ADR-0138](0138-make-relay-provider-quotas-optional.md), before spending that token the owner must reserve the refill's
 additional byte allowance and any termination capacity not already held. The
 host owner supplies its actual provider period, unit, counted directions,
 interfaces and allowance; absent that reservation, the refill is refused.

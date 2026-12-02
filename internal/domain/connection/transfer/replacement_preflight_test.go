@@ -14,7 +14,7 @@ func TestReplacementPreflightPreservesPendingByteState(t *testing.T) {
 	if err := send.accept([]byte("request")); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := send.beginWrite()
+	pending, err := send.beginWrite(wire.MaximumDataBytes)
 	if err != nil || pending == nil {
 		t.Fatal("pending writer unavailable", err)
 	}
@@ -24,9 +24,9 @@ func TestReplacementPreflightPreservesPendingByteState(t *testing.T) {
 	send.closeInput()
 	before := *send
 	before.data = bytes.Clone(send.data)
-	for _, attempt := range []struct{ generation, next uint64 }{{2, 4}, {1, 4}, {3, 4}, {2, 1}, {2, 8}} {
+	for _, attempt := range []struct{ generation, next uint64 }{{2, 4}, {1, 4}, {3, 4}, {5, 4}, {2, 1}, {2, 8}} {
 		err := send.checkReplacement(attempt.generation, attempt.next)
-		valid := attempt.generation == 2 && attempt.next == 4
+		valid := (attempt.generation == 2 || attempt.generation == 3) && attempt.next == 4
 		if (err == nil) != valid {
 			t.Fatal("send preflight accepted wrong authenticated range", attempt, err)
 		}
@@ -51,9 +51,9 @@ func TestReplacementPreflightPreservesPendingByteState(t *testing.T) {
 	}
 	prior := *receive
 	prior.data = bytes.Clone(receive.data)
-	for _, attempt := range []struct{ generation, base, end uint64 }{{2, 3, 8}, {1, 3, 8}, {3, 3, 8}, {2, 9, 9}, {2, 3, 7}, {2, 3, 9}} {
+	for _, attempt := range []struct{ generation, base, end uint64 }{{2, 3, 8}, {1, 3, 8}, {3, 3, 8}, {5, 3, 8}, {2, 9, 9}, {2, 3, 7}, {2, 3, 9}} {
 		err := receive.checkReplacement(attempt.generation, attempt.base, attempt.end)
-		valid := attempt.generation == 2 && attempt.base == 3 && attempt.end == 8
+		valid := (attempt.generation == 2 || attempt.generation == 3) && attempt.base == 3 && attempt.end == 8
 		if (err == nil) != valid {
 			t.Fatal("receive preflight accepted wrong retained range", attempt, err)
 		}

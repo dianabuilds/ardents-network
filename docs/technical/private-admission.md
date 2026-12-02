@@ -107,7 +107,9 @@ owns framing, TLS binding and the transferred physical channel lifetime. The
 [issuer owner](../../internal/domain/admission/issuer/doc.go) owns live private keys,
 serialized durable reservations, exact retries and bounded issuance serving.
 Node supplies authenticated State and Hosting admission and joins children
-before closing the issuer root. An initialized root with a missing lease refuses
+before closing the issuer root. Direct and installed Node listeners hold the issuing
+owner for their invocation. Opening it verifies the full saved history once;
+each new request checks live custody and authority before issuing. An initialized root with a missing lease refuses
 reopening. A live issuer that observes loss or replacement of its lease/root
 identity latches failure; restoring the path cannot revive that owner. Its final
 close retains the observed failure. Reopening a retained issuer journal flushes
@@ -332,11 +334,12 @@ records the workload limitation and proposed policy investigation; it does not
 authorize increasing the new allowance or promise 256 deliveries per slot.
 
 These are work maxima, not bytes the implementation should generate.
-Under [ADR-0085](../adr/0085-bound-forwarding-replenishment.md), a fresh
-class-2 token can replenish only the already admitted forwarding parent on
-lane zero before exhaustion, within its original deadline and every aggregate
-parent/host limit. It restores that parent's *remaining* reserve to exactly
-32 MiB; it does not accumulate a second allowance, refund earlier debits,
+Under [ADR-0085](../adr/0085-bound-forwarding-replenishment.md) and
+[ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md), a
+fresh class-2 token replenishes its forwarding parent or its side of an active
+dedicated JOIN on lane zero before exhaustion. The original expiry and all
+aggregate parent limits and any [configured provider quota](../adr/0138-make-relay-provider-quotas-optional.md) apply. It restores that channel’s remaining
+reserve to 32 MiB at the charged request position; it does not accumulate a second allowance, refund earlier debits,
 resurrect a closed lane, extend time or change its peer. Only actual work can
 request replenishment.
 

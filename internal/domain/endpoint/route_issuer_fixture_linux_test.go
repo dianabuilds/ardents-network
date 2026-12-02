@@ -159,7 +159,7 @@ func issueRouteBatch(ctx context.Context, authority admissionAuthority, plan iss
 	if bootstrap {
 		kind = quota.Bootstrap
 	}
-	return issuer.IssueCurrentBatch(ctx, plan, batch, kind, func() (admission.AuthorityFacts, time.Time, error) {
+	return issuer.IssueCurrent(ctx, plan, batch, kind, func() (admission.AuthorityFacts, time.Time, error) {
 		return authority.Issuer(plan.KeyBinding.Signer)
-	})
+	}).BatchResponse(ctx)
 }

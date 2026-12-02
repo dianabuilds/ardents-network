@@ -97,7 +97,7 @@ func readNodeReleasePredecessor(ctx context.Context, role nodeReleaseRole, input
 		}
 		*destination = version.Signed.Version
 	}
-	return p, errors.Join(check(), inputs.CheckProtected(), p.candidate.Check())
+	return p, errors.Join(check(), inputs.CheckRootOwned(), p.candidate.Check())
 }
 
 func (p *nodeReleasePredecessor) matchKeys(ids []string) error {
@@ -124,56 +124,13 @@ func (p *nodeReleasePredecessor) matchKeys(ids []string) error {
 }
 
 func (p *nodeReleasePredecessor) authenticate(ctx context.Context, v *release.Verifier, plan fixedNodeReleasePlan) error {
-	namesForRole, ok := p.role.artifacts()
-	if !ok || plan.Schema != p.role.schema(nodeReleaseForward) {
+	if _, ok := p.role.artifacts(); !ok || plan.Schema != p.role.schema(nodeReleaseForward) {
 		return artifactio.ErrInput
 	}
-	files, err := release.StaticMetadataFiles(p.files["root.json"], p.files["timestamp.json"], p.files["snapshot.json"], p.files["targets.json"])
+	input, err := predecessorProgram(ctx, v, p.files, plan.Network, plan.Reference)
 	if err != nil {
 		return err
 	}
-	var proofs []release.Authorization
-	for n, target := range []string{infrastructure.ProgramTarget, namesForRole.target} {
-		artifact := p.files[infrastructure.ProgramName]
-		if n == 1 {
-			artifact = p.files[namesForRole.descriptor]
-		}
-		decision := v.Evaluate(ctx, release.Inputs{RootBytes: p.files["root.json"], Files: files, TargetPath: target, Artifact: artifact,
-			Local: release.LocalEnvironment{Platform: "linux-amd64", Architecture: "amd64", Environment: "alpha", Network: plan.Network, RefTime: plan.Reference}})
-		proof, ok := decision.Authorization()
-		if !ok {
-			return errors.Join(artifactio.ErrInput, decision.Err())
-		}
-		proofs = append(proofs, proof)
-	}
-	if err := v.CheckAuthorizations(ctx, proofs...); err != nil {
-		return err
-	}
-	input := release.Inputs{RootBytes: p.files["root.json"], Files: files,
-		TargetPath: infrastructure.ProgramTarget, Artifact: p.files[infrastructure.ProgramName],
-		Local: release.LocalEnvironment{Platform: "linux-amd64", Architecture: "amd64", Environment: "alpha", Network: plan.Network, RefTime: plan.Reference}}
-	var checkAuthorization func(context.Context, *release.Verifier) error
-	switch p.role {
-	case forwardingReleaseRole:
-		authorization, err := infrastructure.AuthenticateForwardingCandidate(ctx, v, p.candidate, input)
-		if err != nil {
-			return err
-		}
-		checkAuthorization = authorization.Check
-	case joinReleaseRole:
-		authorization, err := infrastructure.AuthenticateJoinCandidate(ctx, v, p.candidate, input)
-		if err != nil {
-			return err
-		}
-		checkAuthorization = authorization.Check
-	case descriptorReleaseRole:
-		authorization, err := infrastructure.AuthenticateDescriptorCandidate(ctx, v, p.candidate, input)
-		if err != nil {
-			return err
-		}
-		checkAuthorization = authorization.Check
-	default:
-		return artifactio.ErrInput
-	}
-	return errors.Join(checkAuthorization(ctx, v), p.check(), p.candidate.Check())
+	proofErr := infrastructure.CheckNodePredecessor(ctx, v, p.candidate, input, string(p.role))
+	return errors.Join(proofErr, p.check(), p.candidate.Check())
 }

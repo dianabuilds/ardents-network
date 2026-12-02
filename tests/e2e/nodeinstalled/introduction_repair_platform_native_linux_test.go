@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"net"
 	"os"
 	"os/exec"
@@ -25,7 +26,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure/launch"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
@@ -221,7 +221,7 @@ func prepareInstalledIntroductionRepair(t *testing.T, unitPath string) installed
 		t.Fatal(err)
 	}
 	plan, err := json.Marshal(map[string]any{
-		"network": network, "node_id": stand.nodeID, "process_profile": processguard.IntroductionProfile,
+		"network": network, "node_id": stand.nodeID, "process_profile": nodeplanschema.IntroductionProfile,
 		"participation_root": stand.participation, "spend_root": stand.spend, "hosting_root": stand.hosting, "introduction_root": stand.history,
 		"certificate": certPath, "private_key": keyPath,
 		"work": hosting.Traffic{Tx: 1 << 20, Rx: 1 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000,
@@ -245,7 +245,7 @@ func prepareInstalledIntroductionRepair(t *testing.T, unitPath string) installed
 		t.Fatal(err)
 	}
 	authority := releasefixture.NewReleaseAuthority(t, releasefixture.InfrastructureReference().Add(365*24*time.Hour))
-	_, inventoryPin, _ := releasefixture.InfrastructureDistribution(t, base, binary, authority, 1, nil, "introduction", []byte(systemd.PlatformUnitTemplate))
+	_, inventoryPin, _ := releasefixture.InfrastructureDistribution(t, base, binary, authority, 1, nil, "introduction", []byte(systemd.InfrastructureTemplate()))
 	distribution := filepath.Join(base, "distribution")
 	declaration, err := json.Marshal(launch.Declaration{
 		Role: "introduction", Distribution: distribution, ReleaseRoot: stand.release, Environment: "h3-test",

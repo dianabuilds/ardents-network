@@ -153,8 +153,12 @@ func ProvisionLaunchStand(t *testing.T, binary string, refreshMS int, spec netwo
 		// The pinned V5 predecessor reported phase and outcome before operation identity was added.
 		historyOperation = ""
 	}
-	PrepareLaunchRoots(t, stand.Base, stand.Program, request, "platform-led-launch-fixture", historyOperation, stand.UID, stand.GID,
+	PrepareLaunchRoots(t, stand.Base, stand.Program, request, historyOperation, stand.UID, stand.GID,
 		epoch.Epoch.Raw, epoch.Profile, epoch.Epoch.Inputs, epoch.Epoch.Materials)
+
+	if predecessor != nil {
+		PrepareLaunchQuota(t, stand.Base, stand.Program, "platform-led-predecessor", stand.UID, stand.GID)
+	}
 
 	stand.Manifest, stand.Pin = InstallNativeUnit(t, requestPath, releases.Candidate, stand.Program)
 	return stand

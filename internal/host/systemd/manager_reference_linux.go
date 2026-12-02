@@ -21,8 +21,6 @@ import (
 type managerReference struct {
 	client    startupBus
 	original  context.Context
-	version   string
-	paths     []string
 	mu        sync.Mutex // short admission/result state only
 	ioMu      sync.Mutex // physical observation serialization
 	uses      sync.WaitGroup
@@ -30,27 +28,21 @@ type managerReference struct {
 	closeErr  error
 	closed    atomic.Bool
 	terminal  error
-	// Test-only barrier after actual original manager I/O, before handoff.
-	// No observation or authority can be injected through it.
-	observe func()
 }
 
-// managerUnitReply binds the physical unit/job object reply grammar of this
-// connection; the absence-only vocabulary admits no such object. Fixed-purpose
-// owners retain their own methods and complete policy. A reply grants no Start.
+// managerUnitReply identifies the single service object a repair connection may observe.
 type managerUnitReply uint8
 
 const (
 	sourceUnitReply managerUnitReply = iota
 	forwardingUnitReply
-	nodeSlotsReply        // Absence-only connection: no unit or job object replies.
 	descriptorUnitReply   // Fixed Descriptor unit only; the read-only repair runtime admits no jobs.
 	joinUnitReply         // Fixed JOIN unit only; the read-only repair runtime admits no jobs.
 	introductionUnitReply // Fixed Introduction unit only; no jobs.
 )
 
 func (reply managerUnitReply) valid() bool {
-	return reply == sourceUnitReply || reply == forwardingUnitReply || reply == nodeSlotsReply || reply == joinUnitReply || reply == descriptorUnitReply || reply == introductionUnitReply
+	return reply == sourceUnitReply || reply == forwardingUnitReply || reply == joinUnitReply || reply == descriptorUnitReply || reply == introductionUnitReply
 }
 
 func (reply managerUnitReply) object() string {
@@ -137,7 +129,7 @@ func openManagerReference(ctx context.Context, reply managerUnitReply) (result *
 		return result, ErrObservation
 	}
 	t.owner.Store(r.client.manager)
-	return result, nil
+	return result, u.SetDeadline(time.Time{})
 }
 
 func (r *managerReference) begin() error {
@@ -208,71 +200,6 @@ func (r *managerReference) close() error {
 	return r.closeErr
 }
 
-func (r *managerReference) managerDeclaration(ctx context.Context) (string, []string, error) {
-	get := func(name string) (dbus.Variant, error) {
-		call, err := r.client.call(ctx, "/org/freedesktop/systemd1", "org.freedesktop.DBus.Properties.Get", "org.freedesktop.systemd1.Manager", name)
-		var value dbus.Variant
-		if err != nil {
-			return value, err
-		}
-		err = call.Store(&value)
-		if err != nil {
-			return value, errors.Join(ErrObservation, err)
-		}
-		return value, nil
-	}
-	v, err := get("Version")
-	if err != nil {
-		return "", nil, err
-	}
-	if v.Signature().String() != "s" {
-		return "", nil, ErrObservation
-	}
-	version, ok := v.Value().(string)
-	if !ok || !(version == "255" || strings.HasPrefix(version, "255.")) {
-		return "", nil, ErrObservation
-	}
-	v, err = get("UnitPath")
-	if err != nil {
-		return "", nil, err
-	}
-	if v.Signature().String() != "as" {
-		return "", nil, ErrObservation
-	}
-	paths, ok := v.Value().([]string)
-	if !ok || len(paths) == 0 || len(paths) > 32 {
-		return "", nil, ErrObservation
-	}
-	return version, append([]string(nil), paths...), nil
-}
-
-func (r *managerReference) initializeManagerDeclaration() (err error) {
-	if err = r.begin(); err != nil {
-		return err
-	}
-	defer r.uses.Done()
-	r.ioMu.Lock()
-	defer r.ioMu.Unlock()
-	ctx, cancel := context.WithTimeout(r.original, 3*time.Second)
-	defer cancel()
-	defer func() { err = r.managerResult(err, ctx) }()
-	if err = r.client.sameOwner(ctx, r.client.manager); err != nil {
-		return err
-	}
-	version, paths, err := r.managerDeclaration(ctx)
-	if err != nil {
-		return err
-	}
-	if err = r.client.sameOwner(ctx, r.client.manager); err != nil {
-		return err
-	}
-	if err = r.local(); err != nil {
-		return err
-	}
-	r.version, r.paths = version, paths
-	return r.client.transport.socket.SetDeadline(time.Time{})
-}
-
 func (r *managerReference) managerResult(err error, ctx context.Context) error {
 	err = r.client.callFailure(ctx, err)
 	err = errors.Join(err, ctx.Err(), r.original.Err())
@@ -282,54 +209,4 @@ func (r *managerReference) managerResult(err error, ctx context.Context) error {
 		r.mu.Unlock()
 	}
 	return err
-}
-
-func (r *managerReference) matchManagerDeclaration(ctx context.Context) error {
-	version, paths, err := r.managerDeclaration(ctx)
-	if err != nil {
-		return err
-	}
-	if r.version == "" || version != r.version || strings.Join(paths, "\x00") != strings.Join(r.paths, "\x00") {
-		return ErrObservation
-	}
-	return nil
-}
-
-// Private fixed-purpose callers share original physical I/O, never another
-// owner's policy, connection or accepting lifetime.
-func (r *managerReference) performOriginal(effect func(context.Context, *managerReference) error) (err error) {
-	if err = r.begin(); err != nil {
-		return err
-	}
-	defer r.uses.Done()
-	r.ioMu.Lock()
-	defer r.ioMu.Unlock()
-	ctx, cancel := context.WithTimeout(r.original, 3*time.Second)
-	defer cancel()
-	defer func() { err = r.managerResult(err, ctx) }()
-	if err = r.local(); err != nil {
-		return err
-	}
-	if err = r.client.sameOwner(ctx, r.client.manager); err != nil {
-		return err
-	}
-	if err = r.matchManagerDeclaration(ctx); err != nil {
-		return err
-	}
-	if err = effect(ctx, r); err != nil {
-		return err
-	}
-	if err = r.matchManagerDeclaration(ctx); err != nil {
-		return err
-	}
-	if err = r.client.sameOwner(ctx, r.client.manager); err != nil {
-		return err
-	}
-	if r.observe != nil {
-		r.observe()
-	}
-	if err = r.local(); err != nil {
-		return err
-	}
-	return r.client.transport.socket.SetDeadline(time.Time{})
 }

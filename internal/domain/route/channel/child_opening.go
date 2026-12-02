@@ -86,20 +86,23 @@ func (s *Session) Open(ctx, caller context.Context, body []byte) (*Lane, error) 
 	}()
 	if err := l.Bound(opened.Deadline); err != nil {
 		_ = l.Close()
-		l.Finish()
+		l.FinishDiscardInput()
 		return nil, err
 	}
 	l.writeMu.Lock()
 	err = s.write(l, ardp.Frame{Kind: ardp.KindOpen, Lane: id, Body: body}, false)
 	l.writeMu.Unlock()
+	if err == nil {
+		err = s.announceForwardingCredit(l)
+	}
 	if err != nil {
 		_ = l.Close()
-		l.Finish()
+		l.FinishDiscardInput()
 		return nil, errors.Join(ctx.Err(), caller.Err(), err)
 	}
 	if err := errors.Join(ctx.Err(), caller.Err()); err != nil {
 		closeErr := l.Close()
-		l.Finish()
+		l.FinishDiscardInput()
 		return nil, errors.Join(err, closeErr)
 	}
 	return l, nil

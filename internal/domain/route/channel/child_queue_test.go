@@ -252,7 +252,7 @@ func waitChildQueue(t *testing.T, l *Lane, size int, closed bool) {
 	}()
 	for {
 		l.s.mu.Lock()
-		ready := len(l.buffer) == size && l.closed == closed
+		ready := l.input.size() == size && l.closed == closed
 		l.s.mu.Unlock()
 		if ready {
 			return

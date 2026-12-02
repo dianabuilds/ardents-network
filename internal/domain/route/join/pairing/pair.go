@@ -14,7 +14,7 @@ import (
 
 // Each side has one synchronous frame pump. Its actual incoming frame and
 // encoded outgoing frame, including the fixed RESULT, fit this reservation.
-const joinFrameMemory = 2 * (ardp.HeaderSize + ardp.MaximumBodySize)
+const joinFrameMemory = 2 * (ardp.HeaderSize + ardp.MaximumJoinBytes)
 
 // Capacity holds one side's bounded frame memory and child position.
 // Reserve it before irreversible admission spend; release only after Serve
@@ -72,6 +72,8 @@ type joinSide struct {
 	hello       ardp.Hello
 	request     ardp.JoinRequest
 	check       func() error
+	refill      Refill
+	output      sync.Mutex
 	interruptIO func() error
 	pair        *joinPair
 	limit, used uint64
@@ -81,7 +83,12 @@ type joinSide struct {
 	closeErr    error
 	physicalErr error
 	activeKind  uint8 // guarded by pair.owner.mu while paired
+	terminalOut bool  // the relay owns this side's selected final write
 }
+
+// Refill admits fresh work on this side's original authenticated channel.
+// The receiver owns the spend and keeps its reservation through physical join.
+type Refill func(ctx context.Context, remaining uint64, token []byte) (uint64, error)
 
 // NewPairing binds retained physical failures to the receiving owner.
 // record may be nil; otherwise it must tolerate concurrent calls and must not
@@ -97,17 +104,24 @@ func NewPairing(record func(error)) *Pairing {
 // without physical-failure recording; it must not be copied after use.
 // interruptIO, when supplied, belongs to the exact admitted lower lane; it
 // interrupts that owner without resetting an already stopped frame deadline.
-func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *Capacity, interruptIO func() error) (result error) {
+func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *Capacity, interruptIO func() error, refill Refill) (result error) {
 	if o == nil || ctx == nil || conn == nil || capacity == nil || capacity.returnMemory == nil || hello.Purpose != ardp.PurposeDataJoin || limit < role.AdmissionWireBytes+3*ardp.HeaderSize+4096+16384+1 {
 		return errors.New("route JOIN preparation absent")
 	}
-	s := &joinSide{ctx: ctx, conn: conn, hello: hello, check: check, interruptIO: interruptIO, limit: limit, used: role.AdmissionWireBytes, credit: framing.Window}
+	s := &joinSide{ctx: ctx, conn: conn, hello: hello, check: check, refill: refill, interruptIO: interruptIO, limit: limit, used: role.AdmissionWireBytes}
 	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(interrupted)
 		o.mu.Lock()
 		pair := s.pair
+		terminalOut := s.terminalOut
 		o.mu.Unlock()
+		if terminalOut {
+			// The side's original context still fences its own effects. The
+			// final writer retains its result and the relay joins both owners.
+			// This holder may retire as soon as it receives its terminal.
+			return
+		}
 		if pair != nil {
 			pair.stop(ctx.Err())
 		} else {
@@ -294,6 +308,8 @@ func (p *joinPair) run() {
 	}
 	p.owner.mu.Lock()
 	sides, setup := p.sides, p.setup
+	sides[0].credit = sides[1].request.ReceiveCredit
+	sides[1].credit = sides[0].request.ReceiveCredit
 	p.owner.mu.Unlock()
 	completed := make(chan error, 2)
 	for _, s := range sides {
@@ -303,7 +319,9 @@ func (p *joinPair) run() {
 				err = s.current()
 			}
 			if err == nil {
-				body, encodeErr := ardp.EncodeJoinResult(s.request.Nonce, 0)
+				body, encodeErr := ardp.EncodeJoinResult(s.request.Nonce, ardp.JoinResult{
+					SendCredit: s.credit, ReceiveCredit: s.request.ReceiveCredit,
+				})
 				err = encodeErr
 				if err == nil {
 					err = s.writeFrame(ardp.Frame{Kind: ardp.KindResult, Lane: 1, Body: body})

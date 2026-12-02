@@ -21,6 +21,36 @@ func platformTestLaunch(role string) Declaration {
 	return Declaration{Role: role, Distribution: "/var/lib/ardents/artifacts/release-one", ReleaseRoot: "/var/lib/ardents/release-trust", Environment: "closed", Network: "private", Program: "/usr/lib/ardents/release-one/ardents-next", Configuration: "/etc/ardents/" + role + ".json", ConfigSHA256: strings.Repeat("a", 64), WritableRoots: roots, Inputs: inputs}
 }
 
+func TestPlatformLaunchSharesOnlyTheNodeHostingRoot(t *testing.T) {
+	const shared = "/var/lib/ardents/roles/hosting"
+	for _, role := range []string{"forwarding", "join", "introduction", "descriptor", "issuer"} {
+		decl := platformTestLaunch(role)
+		if !valid(decl) {
+			t.Fatal(role, "existing role-local roots refused")
+		}
+		decl.WritableRoots[3] = shared
+		if !valid(decl) {
+			t.Fatal(role, "shared Hosting history refused")
+		}
+		decl.WritableRoots[3] = "/var/lib/ardents/roles/source/state"
+		if valid(decl) {
+			t.Fatal(role, "foreign State root admitted")
+		}
+		for i := 0; i < 3; i++ {
+			decl = platformTestLaunch(role)
+			decl.WritableRoots[i] = shared
+			if valid(decl) {
+				t.Fatal(role, "shared path accepted outside hosting_root", i)
+			}
+		}
+	}
+	source := platformTestLaunch("source")
+	source.WritableRoots[3] = shared
+	if valid(source) {
+		t.Fatal("Source acquired a Hosting write grant")
+	}
+}
+
 func TestPlatformLaunchRejectsExpansionAndWritableTrust(t *testing.T) {
 	for name, change := range map[string]func(*Declaration){
 		"root-escape":   func(p *Declaration) { p.WritableRoots[0] = "/var/lib/ardents" },
@@ -147,5 +177,32 @@ func TestIssuerProjectionRetainsKeyLeaseOnly(t *testing.T) {
 	ledgerBinding["keys"] = nil
 	if _, err := check(); err == nil {
 		t.Fatal("issuer configuration without the complete binding was admitted")
+	}
+}
+
+func TestRelayUnitWithoutProviderQuota(t *testing.T) {
+	for _, role := range []string{"forwarding", "join"} {
+		p := platformTestLaunch(role)
+		fields := map[string]any{"network": state.AuthorityDeclaration{Root: p.WritableRoots[0], Authorities: [][32]byte{{1}}}, "participation_root": p.WritableRoots[1], "spend_root": p.WritableRoots[2]}
+		raw, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roots, err := writableRoots(role, raw)
+		if err != nil || !equalRoots(roots, p.WritableRoots[:3]) {
+			t.Fatal(role, roots, err)
+		}
+		p.WritableRoots = roots
+		if !valid(p) {
+			t.Fatal("unmetered unit refused", role)
+		}
+		fields["termination"] = map[string]uint64{"tx": 1}
+		raw, err = json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writableRoots(role, raw); err == nil {
+			t.Fatal("partial quota produced writable roots", role)
+		}
 	}
 }

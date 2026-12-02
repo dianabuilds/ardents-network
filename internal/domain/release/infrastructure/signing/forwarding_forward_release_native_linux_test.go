@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -48,10 +47,7 @@ func TestForwardingPreparationNativeForwardReleasePreservesRootAndRaisesFloors(t
 	}
 	keys := filepath.Join(parent, "keys")
 	call("prepare-release-keys", keys)
-	preparedTemplate, err := exec.CommandContext(t.Context(), program, "platform", "template").Output()
-	if err != nil || !bytes.Equal(preparedTemplate, []byte(systemd.PlatformUnitTemplate)) {
-		t.Fatal("canonical platform template producer", err)
-	}
+	preparedTemplate := []byte(systemd.InfrastructureTemplate())
 	template := filepath.Join(parent, "template")
 	write(template, preparedTemplate)
 	now := time.Now().UTC().Truncate(time.Second)

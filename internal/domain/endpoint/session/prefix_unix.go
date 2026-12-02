@@ -11,7 +11,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
-	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/reachability"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/capsule"
@@ -19,21 +18,20 @@ import (
 	routeprefix "github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
 func OpenPrefix(ctx context.Context, plan funding.Plan, authority funding.Authority, holder *stock.Owner) (_ Prefix, result error) {
 	if !authority.Available() {
 		return Prefix{}, errors.New("route requires opened Network")
 	}
-	if !pathcheck.DisjointRoots(plan.EntryRoot, plan.InteriorRoot, plan.HostingRoot) {
+	if !plan.DisjointRoots(plan.EntryRoot, plan.InteriorRoot) {
 		return Prefix{}, errors.New("route roots invalid")
 	}
 	selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: plan.Domain, Current: authority.Current, Exclusions: plan.Exclusions})
 	if err != nil {
 		return Prefix{}, err
 	}
-	budget, err := hosting.Open(plan.HostingRoot)
+	budget, err := plan.OpenBudget()
 	if err != nil {
 		return Prefix{}, errors.Join(err, selected.Close())
 	}
@@ -46,7 +44,7 @@ func OpenPrefix(ctx context.Context, plan funding.Plan, authority funding.Author
 	if err != nil {
 		return Prefix{}, err
 	}
-	reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: plan.Deadline, HoldUntil: plan.Deadline.Add(5 * time.Second)})
+	reservation, err := plan.ReserveTraffic(ctx, budget, plan.Deadline)
 	if err != nil {
 		return Prefix{}, err
 	}
@@ -59,17 +57,7 @@ func OpenPrefix(ctx context.Context, plan funding.Plan, authority funding.Author
 		return releaseErr
 	}
 	prefix, err := routeprefix.Open(ctx, routeprefix.Config{Leg: leg, Current: authority.Current, Deadline: plan.Deadline, Release: release,
-		HoldRefill: func(ctx context.Context, additional uint64) (func() error, error) {
-			limit := admission.ForwardClass.ByteLimit()
-			if err := budget.CoversJoint(ctx, reservation, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit}); err != nil {
-				return nil, err
-			}
-			held, err := budget.ReserveAdditionalJoint(ctx, reservation, hosting.JointTraffic{Tx: additional, Rx: additional, Total: additional})
-			if err != nil {
-				return nil, err
-			}
-			return held.ReleaseJoined, nil
-		},
+		HoldRefill: reservation.HoldRefill,
 		Present: func(ctx context.Context, h ardp.Hello) ([]byte, error) {
 			presentation := stock.Presentation{NetworkID: h.NetworkID, StateGeneration: h.StateGeneration, StateDigest: h.StateDigest, ProfileDigest: h.ProfileDigest, RecipientNodeID: h.RecipientNodeID, RecipientDutyGeneration: h.RecipientDutyGeneration, ChannelNonce: h.ChannelNonce, Deadline: h.Deadline}
 			if err := authority.Presentation(presentation); err != nil {

@@ -71,7 +71,7 @@ func signNodeEpoch(ctx context.Context, role nodeProvisioningRole, args []string
 	if !bytes.Equal(prepared, message) || hex.EncodeToString(sum[:]) != args[2] {
 		return nil, artifacts.ErrInput
 	}
-	check := func() error { return errors.Join(p.current(role, time.Now().UTC()), inputs.CheckProtected()) }
+	check := func() error { return errors.Join(p.current(role, time.Now().UTC()), inputs.CheckRootOwned()) }
 	if err := check(); err != nil {
 		return nil, err
 	}

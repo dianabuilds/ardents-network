@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 type hostingConfig struct {
@@ -22,7 +22,7 @@ func decodeHostingConfig(raw []byte, operation string) (hostingConfig, error) {
 	bad := errors.New("invalid-input")
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
-	if artifacts.UniqueJSON(d) != nil {
+	if strictjson.UniqueJSON(d) != nil {
 		return p, bad
 	}
 	if _, err := d.Token(); err != io.EOF {

@@ -106,7 +106,7 @@ func (b *JoinBorrow) CheckOriginal() error {
 		return errors.New("route JOIN original Source unavailable")
 	}
 	if b.responder == nil {
-		return b.source.originalCurrent()
+		return b.source.originalCurrent(nil)
 	}
 	if b.responder.source != b.source {
 		return errors.New("route JOIN Responder belongs to another Source")
@@ -117,7 +117,7 @@ func (b *JoinBorrow) CheckOriginal() error {
 	// The original Responder observer fully checks this exact Source after
 	// its own observation. Repeating that Source read first adds no effect
 	// boundary. Keep original-caller fences even when the observation fails.
-	return errors.Join(b.responder.originalCurrent(), b.source.caller.Err(), b.source.ctx.Err())
+	return errors.Join(b.responder.originalCurrent(nil), b.source.caller.Err(), b.source.ctx.Err())
 }
 
 func (b *JoinBorrow) WaitRetirement(ctx context.Context) {
@@ -133,9 +133,20 @@ func (b *JoinBorrow) WaitRetirement(ctx context.Context) {
 }
 
 func (b *JoinBorrow) CheckRecipient(duty network.RetainedDuty, end time.Time) error {
+	if b == nil || b.source == nil || b.responder != nil && b.responder.source != b.source {
+		return errors.New("route JOIN original pair unavailable")
+	}
+	if b.responder != nil && b.responder.config.Observer != nil && b.responder.config.Observer == b.source.config.Observer &&
+		b.responder.config.NetworkWitness.SameOriginal(b.source.config.NetworkWitness) {
+		view, err := b.responder.observeOriginal()
+		if err != nil {
+			return err
+		}
+		return errors.Join(b.source.joinRecipient(&view, duty, end), b.responder.joinRecipient(&view, duty, end))
+	}
 	for _, original := range []*Prefix{b.source, b.responder} {
 		if original != nil {
-			if err := original.joinRecipient(duty, end); err != nil {
+			if err := original.joinRecipient(nil, duty, end); err != nil {
 				return err
 			}
 		}
@@ -217,27 +228,31 @@ func (p *Prefix) Current() error {
 	if err := p.localCurrent(); err != nil {
 		return err
 	}
-	return errors.Join(p.originalCurrent(), p.localCurrent())
+	return errors.Join(p.originalCurrent(nil), p.localCurrent())
 }
 
 // A local seal denies new work; terminal traffic still checks this original
 // physical generation, caller and fresh authority rather than a replacement.
-func (p *Prefix) originalCurrent() error {
+// A paired caller can pass the fresh observation for this same effect.
+func (p *Prefix) originalCurrent(view *network.RuntimeView) error {
 	if p.ctx == nil || p.caller == nil {
 		return errors.New("route opening not published")
 	}
 	if err := errors.Join(p.caller.Err(), p.ctx.Err()); err != nil {
 		return err
 	}
-	view, err := p.observeOriginal()
-	if err != nil {
-		return err
+	if view == nil {
+		current, err := p.observeOriginal()
+		if err != nil {
+			return err
+		}
+		view = &current
 	}
-	err = errors.Join(p.config.Leg.Check(view, view.ObservedAt()), p.caller.Err(), p.ctx.Err())
+	err := errors.Join(p.config.Leg.Check(*view, time.Now()), p.caller.Err(), p.ctx.Err())
 	// Terminal borrowers also complete a full observation of this exact leg.
 	// Record only a still-current successful check for background scheduling;
 	// every borrower continues to perform its own complete observation.
-	if err == nil && p.config.Leg.Check(view, time.Now()) == nil {
+	if err == nil {
 		p.observation.completed()
 	}
 	return err

@@ -6,11 +6,10 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
-// Parents retains one installation-wide Entry history and one
-// actual provider budget. Request/Publication composition borrows them; only
+// Parents retains one installation-wide Entry history and an optional
+// operator-configured provider budget. Request/Publication composition borrows them; only
 // the installed participant closes them after all such consumers have joined.
 type Parents struct {
 	entry                  *selection.Installation
@@ -21,14 +20,14 @@ type Parents struct {
 }
 
 func OpenParents(plan Plan, authority Authority) (*Parents, error) {
-	if authority.current == nil || !pathcheck.DisjointRoots(plan.EntryRoot, plan.HostingRoot) {
+	if authority.current == nil || !plan.DisjointRoots(plan.EntryRoot) {
 		return nil, errors.New("installed Route owners are unavailable")
 	}
 	entry, err := selection.OpenRetainedInstallation(selection.InstallationConfig{EntryRoot: plan.EntryRoot, Current: authority.current, Exclusions: plan.Exclusions})
 	if err != nil {
 		return nil, err
 	}
-	budget, err := hosting.Open(plan.HostingRoot)
+	budget, err := plan.OpenBudget()
 	if err != nil {
 		return nil, errors.Join(err, entry.Close())
 	}
@@ -36,7 +35,7 @@ func OpenParents(plan Plan, authority Authority) (*Parents, error) {
 }
 
 func (owners *Parents) Matches(plan Plan) bool {
-	return owners != nil && owners.entry != nil && owners.budget != nil && owners.entryRoot == plan.EntryRoot && owners.hostingRoot == plan.HostingRoot
+	return owners != nil && owners.entry != nil && owners.entryRoot == plan.EntryRoot && owners.hostingRoot == plan.HostingRoot
 }
 
 func (owners *Parents) Close() error {

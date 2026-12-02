@@ -16,9 +16,6 @@ var errInfrastructurePrestart = errors.New("platform launch refused")
 // ObservePrestart verifies the loaded unit and the manager's exact current
 // ControlPID against this invocation. It performs read-only manager I/O.
 func (p InfrastructureUnit) ObservePrestart(ctx context.Context) error {
-	if err := InfrastructureSiblingsAbsent(ctx, p.Role); err != nil {
-		return err
-	}
 	unit, service, err := Infrastructure(ctx, p.Role)
 	if err != nil {
 		return err
@@ -41,29 +38,17 @@ func (p InfrastructureUnit) verifyPrestart(unit, service observation.Properties,
 	if !observation.Matches(unit, "DropInPaths", "as", []string{}) || !observation.Matches(unit, "TriggeredBy", "as", []string{}) {
 		return errInfrastructurePrestart
 	}
-	var invocation []uint8
-	value := unit["InvocationID"]
-	if value.Type != "ay" || observation.Decode(value.Data, &invocation) != nil || len(invocation) != 16 {
-		return errInfrastructurePrestart
-	}
-	var nonzero byte
-	for _, v := range invocation {
-		nonzero |= v
-	}
-	if nonzero == 0 {
-		return errInfrastructurePrestart
-	}
 	for name, wanted := range map[string]string{"User": InfrastructureAccount(p.Role), "Group": InfrastructureAccount(p.Role), "Type": "exec", "WorkingDirectory": "/", "ProtectHome": "yes", "ProtectSystem": "strict", "KillMode": "control-group", "Restart": "no", "RootDirectory": "", "RootImage": "", "ExitType": "main", "StandardInput": "null", "StandardOutput": "journal", "StandardError": "journal", "ControlGroup": "/system.slice/ardents-" + p.Role + ".service"} {
 		if !observation.Matches(service, name, "s", wanted) {
 			return errInfrastructurePrestart
 		}
 	}
-	for name, wanted := range map[string]uint64{"CapabilityBoundingSet": 0, "AmbientCapabilities": 0, "LimitCORE": 0, "LimitCORESoft": 0, "LimitNOFILE": 1024, "LimitNOFILESoft": 1024, "CPUQuotaPerSecUSec": 1_000_000, "CPUQuotaPeriodUSec": 100_000, "MemoryHigh": 805306368, "MemoryMax": 1073741824, "TasksMax": 256, "TimeoutStopUSec": math.MaxUint64} {
+	for name, wanted := range map[string]uint64{"CapabilityBoundingSet": 0, "AmbientCapabilities": 0, "LimitCORE": 0, "LimitCORESoft": 0, "TimeoutStopUSec": math.MaxUint64} {
 		if !observation.Matches(service, name, "t", wanted) {
 			return errInfrastructurePrestart
 		}
 	}
-	for _, name := range []string{"NoNewPrivileges", "PrivateTmp", "ProtectControlGroups", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs", "RestrictSUIDSGID", "LockPersonality", "MemoryAccounting", "CPUAccounting", "TasksAccounting"} {
+	for _, name := range []string{"NoNewPrivileges", "PrivateTmp", "ProtectControlGroups", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs", "RestrictSUIDSGID", "LockPersonality"} {
 		if !observation.Matches(service, name, "b", true) {
 			return errInfrastructurePrestart
 		}
@@ -73,12 +58,12 @@ func (p InfrastructureUnit) verifyPrestart(unit, service observation.Properties,
 			return errInfrastructurePrestart
 		}
 	}
-	if !observation.Matches(service, "UMask", "u", uint32(0077)) || !observation.Matches(service, "MainPID", "u", uint32(0)) || !observation.Matches(service, "ControlPID", "u", pid) || !observation.Matches(service, "NRestarts", "u", uint32(0)) || !observation.Matches(service, "SupplementaryGroups", "as", []string{}) || !observation.Matches(service, "ReadWritePaths", "as", p.WritableRoots) || !observation.Matches(service, "Environment", "as", []string{"GOMAXPROCS=1", "GOMEMLIMIT=536870912"}) {
+	if !observation.Matches(service, "UMask", "u", uint32(0077)) || !observation.Matches(service, "MainPID", "u", uint32(0)) || !observation.Matches(service, "ControlPID", "u", pid) || !observation.Matches(service, "SupplementaryGroups", "as", []string{}) || !observation.Matches(service, "ReadWritePaths", "as", p.WritableRoots) {
 		return errInfrastructurePrestart
 	}
 	// These paths could replace or hide the verified immutable inputs or open
 	// additional write access. No environment file may alter runtime placement.
-	for name, signature := range map[string]string{"EnvironmentFiles": "a(sb)", "BindPaths": "a(ssbt)", "BindReadOnlyPaths": "a(ssbt)", "TemporaryFileSystem": "a(ss)", "ReadOnlyPaths": "as", "InaccessiblePaths": "as", "ExecSearchPath": "as"} {
+	for name, signature := range map[string]string{"Environment": "as", "EnvironmentFiles": "a(sb)", "BindPaths": "a(ssbt)", "BindReadOnlyPaths": "a(ssbt)", "TemporaryFileSystem": "a(ss)", "ReadOnlyPaths": "as", "InaccessiblePaths": "as", "ExecSearchPath": "as"} {
 		if !observation.Matches(service, name, signature, []any{}) {
 			return errInfrastructurePrestart
 		}

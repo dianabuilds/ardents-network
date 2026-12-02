@@ -40,7 +40,7 @@ Requires a vacant State root and a vacant participation root.
 ## Stop and clean-stop verification
 
 `systemctl stop ardents-source` cancels the runtime, which joins State, its
-observations, inputs and process protection before exit (`KillMode=control-group`,
+observations and report before exit (`KillMode=control-group`,
 `SendSIGKILL=no`, infinite stop wait). The operator confirms a clean stop: exit 0
 (joined) or 130 (clean requested cancellation). A failure exit, a retained producer
 or a completion-unavailable notice means completion is not established — use

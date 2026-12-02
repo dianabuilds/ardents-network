@@ -56,10 +56,17 @@ func (stream *Stream) PreparePublisherReplacement(ctx context.Context, opening *
 	if stream == nil || stream.self != stream || stream.ctx == nil || stream.owner == nil || ctx == nil || opening == nil {
 		return nil, errIntegrity
 	}
+	if stream.owner.role != wire.RolePublisher || stream.publisherRoute == nil || stream.owner.operation == nil {
+		return nil, errIntegrity
+	}
+	request, digest, err := opening.Request(stream.owner.operation.Context())
+	if err != nil {
+		return nil, err
+	}
 	var proposal *PublisherReplacement
 	var key [32]byte
-	err := stream.commit(func() error {
-		if stream.owner.role != wire.RolePublisher || stream.publisherRoute == nil || stream.key == [32]byte{} || stream.publisherProposal != nil || !stream.transfer.SameGeneration() {
+	err = stream.commit(func() error {
+		if stream.key == [32]byte{} || stream.publisherProposal != nil || !stream.transfer.SameGeneration() || request.Revision < stream.recipientRevision {
 			return errIntegrity
 		}
 		if err := ctx.Err(); err != nil {
@@ -72,7 +79,7 @@ func (stream *Stream) PreparePublisherReplacement(ctx context.Context, opening *
 				return err
 			}
 		}
-		ticket, err := stream.recovery.Begin(stream.transfer.Generation(), time.Now())
+		ticket, err := stream.recovery.BeginOffered(stream.transfer.Generation(), request.AttachmentGeneration, time.Now())
 		if err != nil {
 			return err
 		}
@@ -115,22 +122,12 @@ func (stream *Stream) PreparePublisherReplacement(ctx context.Context, opening *
 	violation := func(cause error) error {
 		err := errors.Join(errIntegrity, cause)
 		stream.mu.Lock()
-		stream.failLocked(err)
+		stream.sealRetirementLocked(err)
 		stream.mu.Unlock()
 		return err
 	}
 	if err := check(); err != nil {
 		return nil, err
-	}
-	request, digest, err := opening.Request(stream.owner.operation.Context())
-	if err != nil {
-		return nil, err
-	}
-	stream.mu.Lock()
-	revision := stream.recipientRevision
-	stream.mu.Unlock()
-	if request.AttachmentGeneration != ticket.Generation() || request.Revision < revision {
-		return nil, errIntegrity
 	}
 	// Each peer anchors recovery to its own authenticated progress. Their
 	// deadlines need not be ordered. Keep the sealed request/JOIN deadline
@@ -351,14 +348,15 @@ func (stream *Stream) BindPublisherRecipient(ctx context.Context, operation *exe
 	}
 	var binding *RecipientBinding
 	err := stream.commit(func() error {
-		if stream.owner.operation != operation || stream.owner.role != wire.RolePublisher || stream.publisherRoute == nil || stream.transfer.Generation() == ^uint64(0) ||
+		if stream.owner.operation != operation || stream.owner.role != wire.RolePublisher || stream.publisherRoute == nil ||
+			!transfer.ReplacementGenerationAllowed(stream.transfer.Generation(), request.AttachmentGeneration) ||
 			request.Revision < stream.recipientRevision || !time.Now().Before(time.Unix(stream.owner.identity.NoNewRecoveryAfter, 0)) {
 			return errIntegrity
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		facts, err := deriveRecipientGeneration(proof, profile, request, digest, end, time.Now(), stream.transfer.Generation()+1)
+		facts, err := deriveRecipientGeneration(proof, profile, request, digest, end, time.Now(), request.AttachmentGeneration)
 		if err != nil {
 			return err
 		}

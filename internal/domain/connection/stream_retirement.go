@@ -29,95 +29,59 @@ func (stream *Stream) Context() context.Context {
 	return stream.ctx
 }
 
-func (stream *Stream) failLocked(err error) {
-	if err != nil && stream.failure == nil {
-		stream.failure = err
-	}
-	stream.cancel()
-	stream.signalLocked()
-}
-
 func (stream *Stream) settleLocked() {
-	if stream.settled || stream.segment != nil && stream.segment.draining || !stream.transfer.DeliveryComplete() {
+	if stream.closing || !stream.transfer.DeliveryComplete() {
 		return
 	}
 	if err := stream.checkLocked(); err != nil {
-		stream.failLocked(err)
+		stream.sealRetirementLocked(err)
 		return
 	}
-	stream.settled = true
-	stream.outcome <- endpointstream.Outcome{Class: endpointstream.CleanClose}
-	close(stream.outcome)
-	close(stream.settledDone)
-	// Original authority/Instance remain retained during the control tail.
-	// Explicit Close or the original lifetime interrupts and joins it.
-	stream.signalLocked()
+	if !stream.settled {
+		stream.settled = true
+		close(stream.settledDone)
+		stream.signalLocked()
+	}
+	// One peer initiates ordered Route closure. Waiting on both sides for the
+	// other's CLOSE keeps an otherwise completed transfer until its deadline.
+	if stream.owner.role == wire.RoleInitiator && stream.readEOF && !stream.records.retiring {
+		stream.sealRetirementLocked(nil)
+	}
 }
 
 func (stream *Stream) watchLifetime() {
 	defer close(stream.watcherDone)
-	var boundaryDeadline <-chan time.Time
-	if !stream.plannedDrainAt.IsZero() {
-		timer := time.NewTimer(time.Until(stream.plannedDrainAt))
-		defer timer.Stop()
-		boundaryDeadline = timer.C
-	}
-	for {
+	select {
+	case <-stream.ctx.Done():
+	case <-stream.settledDone:
+		timer := time.NewTimer(time.Until(time.Unix(stream.owner.identity.NoNewRecoveryAfter, 0)))
 		select {
 		case <-stream.ctx.Done():
-			stream.retire()
-			return
-		case <-boundaryDeadline:
-			boundaryDeadline = nil
-			_ = stream.commit(func() error { return nil })
-		case <-stream.settledDone:
-			remaining := time.Until(time.Unix(stream.owner.identity.NoNewRecoveryAfter, 0))
-			if remaining > 0 {
-				timer := time.NewTimer(remaining)
-				select {
-				case <-stream.ctx.Done():
-				case <-timer.C:
-				}
-				timer.Stop()
-			}
-			stream.sealRetirement()
-			stream.retire()
-			return
+		case <-timer.C:
+			stream.mu.Lock()
+			stream.sealRetirementLocked(errors.Join(errTerminalCloseMissing, context.DeadlineExceeded))
+			stream.mu.Unlock()
 		}
+		timer.Stop()
 	}
+	stream.retire()
 }
 
-// requestTimedDrainLocked also covers the first bytes admitted after an idle
-// timer. A completed terminal exchange retains its ordinary clean outcome.
-func (stream *Stream) requestTimedDrainLocked(now time.Time) {
-	if stream.plannedDrainAt.IsZero() || now.Before(stream.plannedDrainAt) ||
-		stream.closing || stream.settled || stream.segment.draining {
+// A nil cause selects orderly retirement after the current Terminal exchange.
+// The first seal denies late effects and fixes the direction of retirement.
+func (stream *Stream) sealRetirementLocked(cause error) {
+	if stream.closing {
 		return
 	}
-	progress := stream.transfer.ReplayOffsets()
-	if progress.SendEnd != 0 || progress.ReceiveNext != 0 {
-		stream.segment.freeze(stream.transfer)
-		stream.signalLocked()
-	}
-}
-
-// sealRetirement denies late record effects before deliberate interruption.
-// Cancellation alone leaves a window in which an interrupted record actor can
-// replace an already settled outcome with context.Canceled. Physical failures
-// remain with the exact joined Attachment/Route cleanup owners.
-func (stream *Stream) sealRetirement() {
-	stream.mu.Lock()
-	defer stream.mu.Unlock()
-	stream.sealRetirementLocked()
-}
-
-func (stream *Stream) sealRetirementLocked() {
 	stream.closing = true
-	if stream.failure == nil && !stream.settled && stream.segmentBoundary == nil {
-		stream.failure = context.Cause(stream.ctx)
-		if stream.failure == nil {
-			stream.failure = context.Canceled
+	if stream.failure == nil {
+		stream.failure = cause
+		if original := context.Cause(stream.ctx); original != nil {
+			stream.failure = original
 		}
+	}
+	if stream.recovery != nil {
+		stream.recovery.Stop()
 	}
 	stream.cancel()
 	stream.signalLocked()
@@ -126,17 +90,11 @@ func (stream *Stream) sealRetirementLocked() {
 func (stream *Stream) retire() {
 	stream.stop.Do(func() {
 		stream.mu.Lock()
-		if stream.failure == nil && !stream.settled && stream.segmentBoundary == nil {
-			stream.failure = context.Cause(stream.ctx)
-		}
-		stream.closing = true
-		if stream.recovery != nil {
-			stream.recovery.Stop()
-		}
+		stream.sealRetirementLocked(context.Canceled)
+		orderly := stream.failure == nil
+		records := stream.records
 		proposal := stream.publisherProposal
 		initiatorProposal := stream.initiatorProposal
-		stream.cancel()
-		stream.signalLocked()
 		stream.mu.Unlock()
 		if proposal != nil {
 			_ = proposal.Close()
@@ -144,32 +102,60 @@ func (stream *Stream) retire() {
 		if initiatorProposal != nil {
 			_ = initiatorProposal.close()
 		}
-		_ = stream.owner.Close()
-		physical := stream.owner.cleanupErr
-		if stream.records.physical.initiator != nil && stream.records.physical.initiator != stream.owner.initiator {
-			_ = stream.records.physical.initiator.Close()
-			physical = errors.Join(physical, stream.records.physical.initiator.cleanupErr)
+		// Finish this JOIN while its caller remains live. Closing the logical
+		// owner first would also cancel the framing reader that observes CLOSE.
+		var terminalWork, replacementCleanup error
+		if attachment := records.physical.initiator; attachment != nil {
+			terminalWork = attachment.close(!orderly)
+			if attachment != stream.owner.initiator {
+				replacementCleanup = attachment.cleanupErr
+			}
+		} else if attachment := records.physical.service; attachment != nil {
+			if orderly {
+				terminalWork = attachment.Close()
+			} else {
+				_ = attachment.CloseFailed()
+			}
 		}
+		if orderly {
+			if err := records.physical.decodedPeerClose(); err != nil {
+				terminalWork = errors.Join(errTerminalCloseMissing, err, terminalWork)
+			}
+		}
+		_ = stream.owner.Close()
 		stream.prepareUsers.Wait()
 		stream.recoveryUsers.Wait()
 		// The original records retain their raw work results after this join.
 		// Intentional interruption may return a socket error as well as caller
 		// cancellation; it is not a second logical or physical cleanup failure.
 		// Physical failures are retained by the exact lower cleanup owners.
-		_ = stream.records.join()
+		_ = records.join()
 		stream.mu.Lock()
-		stream.transfer.RetireObservation()
-		stream.cleanupErr = errors.Join(physical, stream.recoveryCleanup)
+		stream.transfer.Retire()
+		if stream.replayReserved {
+			stream.replayBudget.release()
+		}
+		if orderly {
+			stream.failure = terminalWork
+		}
+		stream.cleanupErr = errors.Join(stream.owner.cleanupErr, replacementCleanup, stream.recoveryCleanup)
 		stream.closeErr = errors.Join(stream.failure, stream.cleanupErr)
 		clear(stream.key[:])
-		if !stream.settled {
-			if stream.segmentBoundary == nil || stream.closeErr != nil {
-				stream.outcome <- endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: "Service Connection did not complete authenticated Terminal exchange"}
+		outcome := endpointstream.Outcome{Class: endpointstream.CleanClose}
+		if stream.closeErr != nil {
+			reason := StreamFailureReason(stream.failure)
+			if reason == "" {
+				reason = "Service Connection did not complete authenticated Terminal exchange"
+				if stream.failure == nil {
+					reason = "Service Connection joined cleanup failed"
+				}
 			}
-			close(stream.outcome)
+			outcome = endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: reason}
 		}
 		stream.mu.Unlock()
 		close(stream.joined)
+		stream.outcome <- outcome
+		close(stream.outcome)
 	})
 }
 
@@ -180,14 +166,15 @@ func (stream *Stream) Close() error {
 	if stream.self != stream {
 		return errIntegrity
 	}
-	stream.sealRetirement()
+	stream.Stop()
 	stream.retire()
 	<-stream.joined
 	<-stream.watcherDone
 	return stream.closeErr
 }
 
-// Joined observes original physical completion, distinct from Application Done.
+// Joined observes original physical completion. Done publishes the terminal
+// result after that completion.
 func (stream *Stream) Joined() <-chan struct{} {
 	if stream == nil || stream.self != stream {
 		return nil
@@ -216,42 +203,8 @@ func (stream *Stream) Stop() {
 		return
 	}
 	stream.mu.Lock()
-	stream.closing = true
-	if stream.recovery != nil {
-		stream.recovery.Stop()
-	}
-	stream.cancel()
-	stream.signalLocked()
+	stream.sealRetirementLocked(context.Canceled)
 	stream.mu.Unlock()
-}
-
-// retiredSegmentBoundary retains the exact result of retiring one segment.
-// It is separate from Application settlement and is unusable before joined cleanup.
-type retiredSegmentBoundary struct {
-	boundary wire.SegmentBoundary
-	ticket   [32]byte
-}
-
-func (stream *Stream) confirmedSegmentBoundaryLocked(generation uint64) *retiredSegmentBoundary {
-	segment := stream.segment
-	if stream.settled || segment == nil || !segment.complete(generation) {
-		return nil
-	}
-	return &retiredSegmentBoundary{boundary: segment.proposal, ticket: segment.ticket}
-}
-
-// Reader starts retirement only after its received AcceptBoundary and final
-// physical write have both committed. Publisher waits for the exact peer CLOSE.
-func (stream *Stream) readerSegmentBoundaryLocked(records *attachmentRecords) *retiredSegmentBoundary {
-	if stream.segment == nil || stream.segment.role != wire.RoleInitiator || records.retiring {
-		return nil
-	}
-	return stream.confirmedSegmentBoundaryLocked(records.generation)
-}
-
-func (stream *Stream) retireSegmentLocked(boundary *retiredSegmentBoundary) {
-	stream.segmentBoundary = boundary
-	stream.sealRetirementLocked()
 }
 
 // Application settlement survives replacement, but the new Attachment must
@@ -287,8 +240,9 @@ func terminalTruncation(err error, received int) bool {
 }
 
 var (
-	errIntegrity         = transfer.ErrIntegrity
-	errRecoveryExhausted = transfer.ErrRecoveryExhausted
+	errIntegrity            = transfer.ErrIntegrity
+	errRecoveryExhausted    = transfer.ErrRecoveryExhausted
+	errTerminalCloseMissing = errors.New("Service Connection did not verify the original JOIN terminal")
 )
 
 // StreamFailureReason projects fixed Connection failure categories. It omits
@@ -301,6 +255,8 @@ func StreamFailureReason(err error) string {
 			return exhausted + " after " + attachmentFailureReason(lost.cause)
 		}
 		return exhausted
+	case errors.Is(err, errTerminalCloseMissing):
+		return errTerminalCloseMissing.Error()
 	case errors.Is(err, errIntegrity):
 		return "Service Connection rejected an integrity contradiction"
 	case errors.Is(err, os.ErrDeadlineExceeded):

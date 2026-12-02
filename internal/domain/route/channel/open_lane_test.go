@@ -15,14 +15,27 @@ import (
 // fixtures. Concurrent forwarding callers share this same session operation.
 func TestParentJoinsAlreadyStartedLaneReservationReturn(t *testing.T) {
 	physical := newLifecycleConn(false)
-	s := New(t.Context(), physical, time.Now().Add(time.Minute), 32<<20, nil, false, NewBudget(64<<20), nil)
+	budget := NewBudget(4 << 20)
+	receive, err := budget.ReserveForwardingReceive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receive.Release()
+	s := Prepare(t.Context(), physical, time.Now().Add(time.Minute), 32<<20, nil, false, budget, Handlers{})
+	if err := s.UseForwardingReceive(receive); err != nil {
+		t.Fatal(err)
+	}
+	s.Start()
 	defer s.Close()
 	returning := make(chan struct{})
 	finishReturn := make(chan struct{})
 	var once sync.Once
 	completeReturn := func() { once.Do(func() { close(finishReturn) }) }
 	defer completeReturn()
-	l, err := s.Open(t.Context(), t.Context(), ardp.EncodeOpen(ardp.Open{RecipientNodeID: [32]byte{1}, RecipientDutyGeneration: 1, Purpose: 7, Deadline: time.Now().Add(20 * time.Second).UTC().Truncate(time.Second)}, true))
+	l, err := s.Open(t.Context(), t.Context(), ardp.EncodeOpen(ardp.Open{
+		RecipientNodeID: [32]byte{1}, RecipientDutyGeneration: 1, Purpose: uint8(ardp.PurposeDataJoin),
+		Deadline: time.Now().Add(20 * time.Second).UTC().Truncate(time.Second),
+	}, false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,10 +53,19 @@ func TestParentJoinsAlreadyStartedLaneReservationReturn(t *testing.T) {
 		t.Fatal("parent published completion before physical return joined", err)
 	case <-time.After(25 * time.Millisecond):
 	}
+	budget.mu.Lock()
+	retained := budget.used
+	budget.mu.Unlock()
+	if retained != uint64(ardp.ForwardingWindow) {
+		t.Fatal("parent released its receive reservation before the lane return joined", retained)
+	}
 	completeReturn()
 	<-finished
 	if err := <-closed; err != nil {
 		t.Fatal(err)
+	}
+	if budget.used != 0 {
+		t.Fatal("joined parent retained the receive reservation", budget.used)
 	}
 }
 

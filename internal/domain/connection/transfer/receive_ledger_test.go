@@ -67,7 +67,7 @@ func TestReceiveContradictionHasNoQueueOrCounterEffect(t *testing.T) {
 			if err := ledger.accept(test.value); !errors.Is(err, ErrIntegrity) {
 				t.Fatal("contradiction accepted", err)
 			}
-			if ledger.next != 3 || ledger.readAt != 0 || string(ledger.data) != "abc" {
+			if ledger.next != 3 || ledger.readAt != 0 || string(ledger.data[:3]) != "abc" {
 				t.Fatal("refusal changed accepted bytes")
 			}
 		})
@@ -112,7 +112,7 @@ func TestReceiveReplacementCannotResetWorkOrHideMissingRange(t *testing.T) {
 	if err := ledger.accept(wire.Data{AttachmentGeneration: 1, Payload: []byte("abc")}); err != nil {
 		t.Fatal(err)
 	}
-	for _, replacement := range [][3]uint64{{2, 4, 4}, {2, 0, 2}, {3, 0, 3}, {2, 0, 4}} {
+	for _, replacement := range [][3]uint64{{2, 4, 4}, {2, 0, 2}, {5, 0, 3}, {2, 0, 4}} {
 		if err := ledger.replace(replacement[0], replacement[1], replacement[2]); !errors.Is(err, ErrIntegrity) || ledger.generation != 1 {
 			t.Fatal("replacement lost original range or work bound", replacement, err)
 		}
@@ -125,6 +125,46 @@ func TestReceiveReplacementCannotResetWorkOrHideMissingRange(t *testing.T) {
 	}
 	if err := ledger.accept(wire.Data{AttachmentGeneration: 2, Offset: 3, Payload: []byte("d")}); !errors.Is(err, ErrIntegrity) {
 		t.Fatal("replacement reset workload counter", err)
+	}
+}
+
+func TestReplaySpanningBufferEndChecksBothSidesBeforeAppending(t *testing.T) {
+	const size = logicalQueueLimit + 7
+	data := make([]byte, size+3)
+	for i := range data {
+		data[i] = byte(i % 251)
+	}
+	ledger, _ := newReceiveLedger(1, uint64(len(data)))
+	buf := make([]byte, wire.MaximumDataBytes)
+	for i := 0; i < logicalQueueLimit-3; {
+		n := min(len(buf), logicalQueueLimit-3-i)
+		if err := ledger.accept(wire.Data{AttachmentGeneration: 1, Offset: uint64(i), Payload: data[i : i+n]}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ledger.read(buf[:n]); got != n || err != nil || !bytes.Equal(buf[:n], data[i:i+n]) {
+			t.Fatal("initial delivery differs", got, err)
+		}
+		i += n
+	}
+	const offset = logicalQueueLimit - 3
+	if err := ledger.accept(wire.Data{AttachmentGeneration: 1, Offset: offset, Payload: data[offset:size]}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.replace(2, offset, size+3); err != nil {
+		t.Fatal(err)
+	}
+	for _, pos := range []int{1, 5} {
+		bad := bytes.Clone(data[offset:])
+		bad[pos] ^= 0xff
+		if err := ledger.accept(wire.Data{AttachmentGeneration: 2, Offset: offset, Payload: bad}); !errors.Is(err, ErrIntegrity) || ledger.next != size {
+			t.Fatal("conflicting replay appended a suffix", pos, err)
+		}
+	}
+	if err := ledger.accept(wire.Data{AttachmentGeneration: 2, Offset: offset, Payload: data[offset:]}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ledger.read(buf); err != nil || !bytes.Equal(buf[:n], data[offset:]) {
+		t.Fatal("wrapped Application delivery differs", n, err)
 	}
 }
 

@@ -7,9 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -24,10 +22,6 @@ func nativeParticipationInspection(t *testing.T) Config {
 		t.Fatal("invalid environment: root participation inspection driver required")
 	}
 	parent := t.TempDir()
-	mountType, err := exec.Command("findmnt", "--kernel", "--noheadings", "--output", "FSTYPE", "--target", parent).Output()
-	if err != nil || strings.TrimSpace(string(mountType)) != "ext4" {
-		t.Fatal("invalid environment: private native ext4 TMPDIR required", err)
-	}
 	for path := parent; ; path = filepath.Dir(path) {
 		info, err := os.Lstat(path)
 		if err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Uid != 0 {

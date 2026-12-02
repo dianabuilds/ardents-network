@@ -17,7 +17,7 @@ func TestDescriptorArtifactIndependentBytesAndRoleSeparation(t *testing.T) {
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("independent Descriptor bytes %q: %v", got, err)
 	}
-	if _, err := ValidateDescriptorResources(want, program, template); err != nil {
+	if _, err := ValidateRuntimeResources("descriptor", want, program, template); err != nil {
 		t.Fatal(err)
 	}
 	for _, role := range []string{"source", "forwarding", "join"} {
@@ -49,7 +49,7 @@ func TestDescriptorArtifactIndependentBytesAndRoleSeparation(t *testing.T) {
 		}
 	}
 	for _, substituted := range []struct{ program, template []byte }{{[]byte("other"), template}, {program, []byte("other")}, {nil, template}, {program, nil}} {
-		if _, err := ValidateDescriptorResources(want, substituted.program, substituted.template); err == nil {
+		if _, err := ValidateRuntimeResources("descriptor", want, substituted.program, substituted.template); err == nil {
 			t.Fatal("changed Descriptor resource accepted")
 		}
 	}

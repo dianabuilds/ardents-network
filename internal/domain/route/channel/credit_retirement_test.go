@@ -110,7 +110,7 @@ func consumedCreditLane(t *testing.T, s *Session, id uint32) *Lane {
 	if !s.queues.reserve(1) {
 		t.Fatal("input capacity absent")
 	}
-	l.buffer, l.receive = []byte{42}, Window-1
+	l.input.buffer, l.receive = []byte{42}, Window-1
 	// Model the previous consumption retained below the batch threshold.
 	l.pendingCredit = Window/2 - 1
 	s.queued++

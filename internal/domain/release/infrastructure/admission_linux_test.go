@@ -70,16 +70,13 @@ func TestCandidateOuterGuardRefusesBeforeTrustObservation(t *testing.T) {
 			return err
 		}},
 		{"forwarding", ForwardingTemplateName, ForwardingDescriptorName, func(ctx context.Context, v *release.Verifier, c enrollment.InfrastructureCandidate, in release.Inputs) error {
-			_, err := AuthenticateForwardingCandidate(ctx, v, c, in)
-			return err
+			return CheckNodePredecessor(ctx, v, c, in, "forwarding")
 		}},
 		{"join", JoinTemplateName, JoinDescriptorName, func(ctx context.Context, v *release.Verifier, c enrollment.InfrastructureCandidate, in release.Inputs) error {
-			_, err := AuthenticateJoinCandidate(ctx, v, c, in)
-			return err
+			return CheckNodePredecessor(ctx, v, c, in, "join")
 		}},
 		{"descriptor", DescriptorTemplateName, DescriptorArtifactName, func(ctx context.Context, v *release.Verifier, c enrollment.InfrastructureCandidate, in release.Inputs) error {
-			_, err := AuthenticateDescriptorCandidate(ctx, v, c, in)
-			return err
+			return CheckNodePredecessor(ctx, v, c, in, "descriptor")
 		}},
 	}
 	for _, role := range roles {

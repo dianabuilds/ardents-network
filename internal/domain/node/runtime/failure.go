@@ -4,46 +4,21 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 // FailureDiagnostic retains only original owner-local categories and numeric
 // context. It grants no authority and includes no identity, path or error text.
 type FailureDiagnostic struct {
-	Kind                string                     `json:"kind"`
-	Phase               string                     `json:"phase"`
-	Cause               string                     `json:"cause"`
-	ElapsedMS           int64                      `json:"elapsed_ms"`
-	DeadlineRemainingMS *int64                     `json:"deadline_remaining_ms,omitempty"`
-	Resource            *processguard.FailureFacts `json:"resource,omitempty"`
+	Kind                string `json:"kind"`
+	Phase               string `json:"phase"`
+	Cause               string `json:"cause"`
+	ElapsedMS           int64  `json:"elapsed_ms"`
+	DeadlineRemainingMS *int64 `json:"deadline_remaining_ms,omitempty"`
 }
 
 type startupFailure struct {
 	cause error
 	fact  *FailureDiagnostic
-}
-
-type expiredProcessObservation struct{ observation processguard.Observation }
-
-func (failure *expiredProcessObservation) Error() string {
-	return "original process measurement expired during authority observation"
-}
-
-func expiredMeasurement(observation processguard.Observation) error {
-	return &expiredProcessObservation{observation: observation}
-}
-
-func resourceDiagnostic(cause error) *processguard.FailureFacts {
-	if fact := processguard.Failure(cause); fact != nil {
-		return fact
-	}
-	var expired *expiredProcessObservation
-	if !errors.As(cause, &expired) {
-		return nil
-	}
-	observation := expired.observation
-	return &processguard.FailureFacts{Phase: "authority-observation", Cause: "observation-stale", Observation: &observation}
 }
 
 func (failure *startupFailure) Error() string { return "original Node startup failed" }
@@ -56,7 +31,6 @@ func StartupFailure(err error) *FailureDiagnostic {
 		return nil
 	}
 	copy := *failure.fact
-	copy.Resource = resourceDiagnostic(failure.cause)
 	if copy.DeadlineRemainingMS != nil {
 		remaining := *copy.DeadlineRemainingMS
 		copy.DeadlineRemainingMS = &remaining
@@ -90,14 +64,10 @@ func (record *failureRecord) retain(cause error, caller context.Context, owner s
 	} else if cause == context.DeadlineExceeded {
 		code = "deadline"
 	}
-	resource := resourceDiagnostic(cause)
-	if resource != nil {
-		code = "resource-refusal"
-	}
 	if owner == "route" {
 		code = "physical-role"
 	}
-	fact := &FailureDiagnostic{Kind: "logical", Phase: phase, Cause: code, ElapsedMS: now.Sub(record.started).Milliseconds(), Resource: resource}
+	fact := &FailureDiagnostic{Kind: "logical", Phase: phase, Cause: code, ElapsedMS: now.Sub(record.started).Milliseconds()}
 	if caller != nil {
 		if deadline, ok := caller.Deadline(); ok {
 			remaining := deadline.Sub(now).Milliseconds()
@@ -115,12 +85,11 @@ func (record *failureRecord) retainCleanup(cause error, caller context.Context, 
 	record.first.Kind, record.first.Phase, record.first.Cause = "physical", "cleanup", "cleanup-failure"
 }
 
-func (record *failureRecord) snapshot(cause error) *FailureDiagnostic {
+func (record *failureRecord) snapshot(_ error) *FailureDiagnostic {
 	if record.first == nil {
 		return nil
 	}
 	copy := *record.first
-	copy.Resource = resourceDiagnostic(cause)
 	if copy.DeadlineRemainingMS != nil {
 		remaining := *copy.DeadlineRemainingMS
 		copy.DeadlineRemainingMS = &remaining

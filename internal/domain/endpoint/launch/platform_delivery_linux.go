@@ -19,6 +19,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/host/process"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 	endpointunit "github.com/dianabuilds/ardents-network/internal/host/systemd/unit"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 var errPlatformInput = errors.New("invalid Endpoint platform input")
@@ -44,7 +45,7 @@ func VerifyPlatform(ctx context.Context, files *artifacts.PlatformInputs, operat
 		return nil, errPlatformInput
 	}
 	var launch requestinput.PlatformLaunch
-	if artifacts.DecodeObject(raw, &launch) != nil || !launch.Valid() {
+	if strictjson.DecodeObject(raw, &launch) != nil || !launch.Valid() {
 		return nil, errPlatformInput
 	}
 	pin := digestHex(raw)
@@ -68,7 +69,7 @@ func VerifyPlatform(ctx context.Context, files *artifacts.PlatformInputs, operat
 		return nil, errPlatformInput
 	}
 	for index, name := range names {
-		credential, err := files.ReadRuntime(name, 64<<10, index == 1)
+		credential, err := files.ReadRuntime(name, 64<<10, index == 1, "ardents-endpoint")
 		if err != nil || digestHex(credential) != launch.Inputs[name] {
 			return nil, errPlatformInput
 		}
@@ -179,7 +180,7 @@ func verifyEndpointPlatformPrestart(ctx context.Context, files *artifacts.Platfo
 	if err != nil {
 		return err
 	}
-	if _, ok := process.DedicatedAccountID(passwd, group, "ardents-endpoint"); !ok {
+	if _, _, ok := process.DedicatedAccountIDs(passwd, group, "ardents-endpoint"); !ok {
 		return errPlatformInput
 	}
 	installed, err := files.Read("/etc/systemd/system/ardents-endpoint.service", 64<<10, false)

@@ -3,11 +3,11 @@
 For the nearest closed release, [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md)
 returned QUIC to the Carrier set on 2026-11-28, superseding
 [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the Carrier set.
-The return is delivered in stages (#1080, #1081, #1082). Until the Carrier
-selection admits QUIC and the both-Carrier qualification is accepted, current
-work requires positive TCP/TLS integration and explicit QUIC pre-effect refusal
-without fallback. All other ownership, review and delivery obligations remain.
-Historical both-Carrier receipts retain their original scope.
+The Carrier selection admits QUIC (#1081). Route and Node scenarios exercise
+both selected Carriers independently, with no fallback. Installed roles
+keep using TCP/TLS until the both-Carrier qualification
+is accepted (#1082). All other ownership, review and delivery obligations
+remain. Historical receipts apply to their original artifacts.
 
 This engineering workflow applies to the authorized closed Alpha Service work.
 It changes neither the product contract nor the repository authority order.

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
@@ -32,50 +34,81 @@ func loadCredential(certPath, keyPath string) (_ *credentialMaterial, result err
 	return decodeCredential(cert, key)
 }
 
-func readCredentialFile(path string, private bool) (raw []byte, result error) {
+type credentialFile struct {
+	file      *os.File
+	info      os.FileInfo
+	raw       []byte
+	protected bool
+}
+
+func (c *credentialFile) close() error {
+	if c == nil {
+		return nil
+	}
+	clear(c.raw)
+	return c.file.Close()
+}
+
+func readCredentialFile(path string, private bool) ([]byte, error) {
+	c, err := openCredentialFile(path, private)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.file.Close(); err != nil {
+		clear(c.raw)
+		return nil, err
+	}
+	return c.raw, nil
+}
+
+// The caller owns the descriptor that supplied the validated bytes.
+func openCredentialFile(path string, private bool) (_ *credentialFile, result error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
+	c := &credentialFile{file: f}
 	defer func() {
-		result = errors.Join(result, f.Close())
 		if result != nil {
-			clear(raw)
-			raw = nil
+			result = errors.Join(result, c.close())
 		}
 	}()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	c.info, err = f.Stat()
+	if err != nil || !c.info.Mode().IsRegular() {
 		return nil, errors.Join(errors.New("invalid Node credential file"), err)
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	protected := private && protectedCredentialAccess(info, uint32(os.Geteuid()), uint32(os.Getegid()))
-	if private && (!ok || !protected && (stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0077 != 0)) {
-		return nil, errors.New("invalid Node TLS key ownership")
-	}
-	if protected {
-		if err := protectedCredentialAncestors(path); err != nil {
-			return nil, err
+	if private {
+		uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+		stat, ok := c.info.Sys().(*syscall.Stat_t)
+		c.protected = protectedCredentialAccess(c.info, uid, gid)
+		if c.protected {
+			account, err := user.Lookup("ardents-node")
+			group, groupErr := user.LookupGroup("ardents-node")
+			if err != nil || groupErr != nil || account.Uid != strconv.FormatUint(uint64(uid), 10) || account.Gid != strconv.FormatUint(uint64(gid), 10) || group.Gid != account.Gid {
+				return nil, errors.New("invalid Node TLS key group")
+			}
+			if err := protectedCredentialAncestors(path); err != nil {
+				return nil, err
+			}
+		} else if !ok || stat.Uid != uid || c.info.Mode().Perm()&0077 != 0 {
+			return nil, errors.New("invalid Node TLS key ownership")
 		}
 	}
-	raw, err = io.ReadAll(io.LimitReader(f, 8193))
-	if err != nil || len(raw) > 8192 {
-		clear(raw)
+	c.raw, err = io.ReadAll(io.LimitReader(f, 8193))
+	if err != nil || len(c.raw) > 8192 {
 		return nil, errors.Join(errors.New("runtime Node credential unavailable"), err)
 	}
-	if protected {
+	if c.protected {
 		after, statErr := f.Stat()
 		named, nameErr := os.Lstat(path)
-		if statErr != nil || nameErr != nil || !durablefile.SameFileIdentity(info, after) || !durablefile.SameFileIdentity(info, named) {
-			clear(raw)
+		if statErr != nil || nameErr != nil || !durablefile.SameFileIdentity(c.info, after) || !durablefile.SameFileIdentity(c.info, named) {
 			return nil, errors.Join(errors.New("original protected Node key changed"), statErr, nameErr)
 		}
 		if err := protectedCredentialAncestors(path); err != nil {
-			clear(raw)
 			return nil, err
 		}
 	}
-	return raw, nil
+	return c, nil
 }
 
 // This finite native file layout grants no installed Startup or Node duty. The
@@ -84,7 +117,7 @@ func readCredentialFile(path string, private bool) (raw []byte, result error) {
 // this physical reader grants neither that proof nor any installed permission.
 // The ordinary runtime-owned private-file policy remains independently checked.
 func protectedCredentialAccess(info os.FileInfo, uid, gid uint32) bool {
-	if info == nil || uid < 100 || uid > 999 || gid != uid || !info.Mode().IsRegular() || info.Mode()&os.ModeType != 0 || info.Mode().Perm() != 0640 || info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+	if info == nil || uid == 0 || gid == 0 || info.Mode() != 0640 {
 		return false
 	}
 	native, ok := info.Sys().(*syscall.Stat_t)

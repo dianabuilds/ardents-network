@@ -122,7 +122,7 @@ func prepareNodeTokenMaterial(ctx context.Context, role nodeProvisioningRole, ar
 	if err != nil || string(retainedPlan) != string(append(raw, '\n')) {
 		return nil, errors.Join(artifacts.ErrInput, err)
 	}
-	check := func() error { return errors.Join(inputs.CheckProtected(), ctx.Err()) }
+	check := func() error { return errors.Join(inputs.CheckRootOwned(), ctx.Err()) }
 	if err := check(); err != nil {
 		return nil, err
 	}

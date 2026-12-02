@@ -13,7 +13,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	nodeplan "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 func writePreparePlanNetwork(t *testing.T, base string) {
@@ -129,11 +128,11 @@ func decodedPreparePlanFacts(t *testing.T, role string, raw []byte) (*nodeplan.N
 
 func TestPreparePlanPreservesInvocationFacts(t *testing.T) {
 	roles := []struct{ name, profile string }{
-		{"forwarding", processguard.ForwardingProfile},
-		{"join", processguard.JoinProfile},
-		{"descriptor", processguard.DescriptorProfile},
-		{"introduction", processguard.IntroductionProfile},
-		{"issuer", processguard.IssuerProfile},
+		{"forwarding", nodeplan.ForwardingProfile},
+		{"join", nodeplan.JoinProfile},
+		{"descriptor", nodeplan.DescriptorProfile},
+		{"introduction", nodeplan.IntroductionProfile},
+		{"issuer", nodeplan.IssuerProfile},
 	}
 	for _, role := range roles {
 		t.Run(role.name, func(t *testing.T) {
@@ -278,5 +277,39 @@ func TestNodePreparePlanCanceledRefusesBeforeEffect(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(base, "plan.json")); !os.IsNotExist(err) {
 		t.Fatal("canceled prepare-plan created an output file")
+	}
+}
+
+func TestRelayPlanWithoutProviderQuota(t *testing.T) {
+	for _, role := range []string{"forwarding", "join"} {
+		t.Run(role, func(t *testing.T) {
+			base := t.TempDir()
+			writePreparePlanNetwork(t, base)
+			metered := preparePlanTestArgs(role, base, nil)
+			args := []string{role}
+			for i := 1; i < len(metered); i += 2 {
+				switch metered[i] {
+				case "--hosting-root", "--work", "--termination":
+				default:
+					args = append(args, metered[i:i+2]...)
+				}
+			}
+			var out bytes.Buffer
+			if code := Run(t.Context(), append(append([]string{}, args...), "--work", "1:1"), &out); code != 2 {
+				t.Fatal("accepted partial provider quota", code)
+			}
+			if code := Run(t.Context(), args, &out); code != 0 {
+				t.Fatal(code, out.String())
+			}
+			raw, err := os.ReadFile(filepath.Join(base, "plan.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, roots, _ := decodedPreparePlanFacts(t, role, raw)
+			_, repair, err := nodeplan.RepairDeclaration(role, raw)
+			if err != nil || roots[2] != "" || len(repair) != 3 {
+				t.Fatal("unmetered relay roots", roots, repair, err)
+			}
+		})
 	}
 }

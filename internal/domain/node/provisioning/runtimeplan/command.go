@@ -46,7 +46,7 @@ func Run(ctx context.Context, args []string, out io.Writer) int {
 }
 
 // preparePlanFlags parses the exact closed flag set for one role. Every allowed
-// flag is required; unknown, duplicate, foreign-role and valueless flags refuse.
+// flag outside the optional relay quota group is required; unknown, duplicate, foreign-role and valueless flags refuse.
 func preparePlanFlags(role string, args []string) (map[string]string, error) {
 	bad := errors.New("invalid prepare-plan arguments")
 	allowed := map[string]bool{
@@ -71,7 +71,7 @@ func preparePlanFlags(role string, args []string) (map[string]string, error) {
 			return nil, bad
 		}
 		key := strings.TrimPrefix(args[i], "--")
-		if !allowed[key] {
+		if !allowed[key] || args[i+1] == "" {
 			return nil, bad
 		}
 		if _, duplicate := flags[key]; duplicate {
@@ -80,6 +80,12 @@ func preparePlanFlags(role string, args []string) (map[string]string, error) {
 		flags[key] = args[i+1]
 	}
 	for key := range allowed {
+		if (role == "forwarding" || role == "join") && (key == "hosting-root" || key == "work" || key == "termination") {
+			if (flags[key] == "") != (flags["hosting-root"] == "") {
+				return nil, bad
+			}
+			continue
+		}
 		if _, ok := flags[key]; !ok {
 			return nil, bad
 		}

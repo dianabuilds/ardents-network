@@ -51,14 +51,14 @@ func TestRetirementWaitsForOriginalPhysicalCloseAndRetainsFailure(t *testing.T) 
 	})
 }
 
-func TestPublisherWithoutQualifiedOwnersRefusesBeforeSnapshotEffects(t *testing.T) {
+func TestBodylessPublishRefusesBeforePublicationEffects(t *testing.T) {
 	owner := New(Config{Context: t.Context()})
-	body := []byte("original snapshot")
-	if err := owner.PublishSnapshot(t.Context(), body); err == nil {
+
+	if err := owner.Publish(t.Context()); err == nil {
 		t.Fatal("unqualified snapshot accepted")
 	}
-	if string(body) != "original snapshot" || owner.active != nil || owner.busy {
-		t.Fatal("refusal changed caller bytes or publication state")
+	if owner.active != nil || owner.busy {
+		t.Fatal("refusal changed publication state")
 	}
 	if err := owner.Close(); err != nil {
 		t.Fatal(err)

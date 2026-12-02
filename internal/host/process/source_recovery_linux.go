@@ -16,7 +16,7 @@ import (
 // process which could still own a volatile completion and later remove a new
 // producer. It grants no joined-completion, signal or process-adoption right.
 func CheckSourceRecoveryQuiescent(ctx context.Context) (result error) {
-	if ctx == nil || os.Geteuid() < 100 || os.Geteuid() > 999 || os.Getuid() != os.Geteuid() || os.Getegid() != os.Geteuid() {
+	if ctx == nil {
 		return errInput
 	}
 	if err := ctx.Err(); err != nil {

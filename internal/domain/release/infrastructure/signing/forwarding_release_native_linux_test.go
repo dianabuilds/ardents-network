@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -27,18 +26,15 @@ import (
 func TestForwardingPreparationNativeInitialReleasePurposeAndKeyCustody(t *testing.T) {
 	parent := sourceArtifactNativeParent(t)
 	command, _ := sourceNativePinnedProgram(t, "ARDENTS_INFRASTRUCTURE_RELEASE_PROGRAM")
-	nextPath, nextBytes := sourceNativePinnedProgram(t, "ARDENTS_FORWARDING_NEXT_PROGRAM")
-	preparedTemplate, err := exec.CommandContext(t.Context(), nextPath, "platform", "template").Output()
-	if err != nil || !bytes.Equal(preparedTemplate, []byte(systemd.PlatformUnitTemplate)) {
-		t.Fatal("canonical platform template producer", err)
-	}
+	_, nextBytes := sourceNativePinnedProgram(t, "ARDENTS_FORWARDING_NEXT_PROGRAM")
+	preparedTemplate := []byte(systemd.InfrastructureTemplate())
 	program, template, descriptor := filepath.Join(parent, "node"), filepath.Join(parent, "template"), filepath.Join(parent, "descriptor")
 	for path, raw := range map[string][]byte{program: nextBytes, template: preparedTemplate} {
 		if err := os.WriteFile(path, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	descriptorBytes, err := infrastructure.PrepareRuntimeDescriptor("forwarding", "one", 1, nextBytes, []byte(systemd.PlatformUnitTemplate))
+	descriptorBytes, err := infrastructure.PrepareRuntimeDescriptor("forwarding", "one", 1, nextBytes, []byte(systemd.InfrastructureTemplate()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +217,7 @@ func TestForwardingPreparationNativeInitialReleasePurposeAndKeyCustody(t *testin
 	if err := os.WriteFile(program, foreignProgram, 0600); err != nil {
 		t.Fatal(err)
 	}
-	badDescriptor, err := infrastructure.PrepareRuntimeDescriptor("forwarding", "one", 1, foreignProgram, []byte(systemd.PlatformUnitTemplate))
+	badDescriptor, err := infrastructure.PrepareRuntimeDescriptor("forwarding", "one", 1, foreignProgram, []byte(systemd.InfrastructureTemplate()))
 	if err != nil {
 		t.Fatal(err)
 	}

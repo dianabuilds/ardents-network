@@ -10,8 +10,6 @@ import (
 	"sort"
 	"sync"
 	"syscall"
-
-	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/generation"
 )
 
 // installedFiles retains native file/directory provenance for one serialized
@@ -240,85 +238,6 @@ func (reader *installedFiles) observe(ctx context.Context) (returnedErr error) {
 	return ctx.Err()
 }
 
-// observeIdentity re-verifies every retained file's identity at an inner
-// observation bracket without re-reading content: dev/ino/mode/size/ModTime/
-// uid/gid/nlink/Ctim must still match the retained admission observation, with
-// the original parent/ancestor custody reobserved before and after the leaf
-// checks. Substitution and metadata tamper are refused; an in-place content
-// rewrite with forged timestamps is detected by the full-content observe at the
-// next operation/admission boundary (the identity-only inner granularity).
-func (reader *installedFiles) observeIdentity(ctx context.Context) (returnedErr error) {
-	if err := reader.observeDirectories(ctx); err != nil {
-		return err
-	}
-	roots := make(map[string]*os.Root)
-	defer func() {
-		for _, root := range roots {
-			returnedErr = errors.Join(returnedErr, root.Close())
-		}
-		returnedErr = errors.Join(returnedErr, reader.observeDirectories(ctx))
-	}()
-	names := make([]string, 0, len(reader.files))
-	for filename := range reader.files {
-		if !canonicalPath(filename) {
-			return ErrInput
-		}
-		parent := filepath.Dir(filename)
-		if roots[parent] == nil {
-			root, err := os.OpenRoot(parent)
-			if err != nil {
-				return err
-			}
-			roots[parent] = root
-		}
-		names = append(names, filename)
-	}
-	sort.Strings(names)
-	for _, filename := range names {
-		if err := reader.observeFileIdentity(ctx, roots[filepath.Dir(filename)], filename, reader.files[filename]); err != nil {
-			return err
-		}
-	}
-	return ctx.Err()
-}
-
-// observeFileIdentity keeps the original parent/leaf bracket order (parent
-// descriptor+path, leaf Lstat, fresh O_NOFOLLOW open, descriptor Stat, final
-// path/descriptor re- Stat) but compares identity only against the retained
-// observation, never content.
-func (reader *installedFiles) observeFileIdentity(ctx context.Context, root *os.Root, filename string, expected fileObservation) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	parent := filepath.Dir(filename)
-	original, known := reader.directories[parent]
-	openedParent, fdErr := root.Stat(".")
-	pathParent, pathErr := os.Lstat(parent)
-	if !known || fdErr != nil || pathErr != nil || !sameObservedDirectory(original, openedParent) || !sameObservedDirectory(original, pathParent) {
-		return errors.Join(ErrBinding, fdErr, pathErr)
-	}
-	name := filepath.Base(filename)
-	before, err := root.Lstat(name)
-	if err != nil || !sameObservedFile(expected.identity, before) {
-		return errors.Join(ErrBinding, err)
-	}
-	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return errors.Join(ErrBinding, err)
-	}
-	defer func() { _ = file.Close() }()
-	opened, err := file.Stat()
-	if err != nil || !sameObservedFile(expected.identity, opened) {
-		return errors.Join(ErrBinding, err)
-	}
-	final, pathErr := root.Lstat(name)
-	finalHandle, handleErr := file.Stat()
-	if pathErr != nil || handleErr != nil || !sameObservedFile(expected.identity, final) || !sameObservedFile(expected.identity, finalHandle) {
-		return errors.Join(ErrBinding, pathErr, handleErr)
-	}
-	return ctx.Err()
-}
-
 func (reader *installedFiles) retainMutableDirectory(name string, info os.FileInfo) error {
 	if original, known := reader.mutableDirectories[name]; known {
 		if !os.SameFile(original, info) || original.Mode() != info.Mode() {
@@ -334,49 +253,3 @@ func (reader *installedFiles) retainMutableDirectory(name string, info os.FileIn
 	}
 	return nil
 }
-
-// A sealed generation has independent read custody. The root inspection keeps
-// its own lease and detached original file observations for subsequent checks.
-func (reader *installedFiles) readSealedGeneration(ctx context.Context, digest string) (binding []byte, files map[string][]byte, returnedErr error) {
-	parent := filepath.Join(reader.directory, "generations")
-	directory := filepath.Join(parent, digest)
-	snapshot, err := generation.OpenSnapshot(ctx, parent, reader.directories[parent], reader.directories[directory], digest, reader.gid)
-	if err != nil {
-		return nil, nil, errors.Join(ErrBinding, err)
-	}
-	defer func() {
-		returnedErr = errors.Join(returnedErr, snapshot.Close(), ctx.Err())
-		if returnedErr != nil {
-			binding = nil
-			files = nil
-		}
-	}()
-	files = make(map[string][]byte)
-	for _, name := range generation.Names() {
-		filename := filepath.Join(directory, name)
-		info, err := os.Lstat(filename)
-		body := snapshot.Bytes(name)
-		if err != nil || !snapshot.Matches(name, info) || len(body) == 0 {
-			return nil, nil, errors.Join(ErrBinding, err)
-		}
-		if original, known := reader.files[filename]; known {
-			if !sameObservedFile(original.identity, info) || !bytes.Equal(original.body, body) {
-				return nil, nil, ErrBinding
-			}
-		} else {
-			reader.files[filename] = fileObservation{identity: info, body: bytes.Clone(body), gid: reader.gid, mode: info.Mode()}
-		}
-		if name == "binding.json" {
-			binding = body
-		} else {
-			files[name] = body
-		}
-	}
-	if err := snapshot.Observe(); err != nil {
-		return nil, nil, errors.Join(ErrBinding, err)
-	}
-	return binding, files, ctx.Err()
-}
-
-// Recovery callers supply the exact required/optional roster. This bounded
-// native read grants no continuation, mutation or journal authority.

@@ -18,22 +18,21 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/host/systemd/observation"
 )
 
-// StartupObservation contains detached fresh facts, not startup or Release
-// authority. Both rounds come from one original manager and bus connection.
+// StartupObservation holds the properties of the Endpoint and its two activation
+// sockets from one authenticated manager connection.
 type StartupObservation struct {
 	Version, Manager string
-	Rounds           [2]StartupRound
+	startupPropertiesByUnit
 }
 
-type StartupRound struct {
+type startupPropertiesByUnit struct {
 	EndpointUnit, EndpointService  observation.Properties
 	ReaderUnit, ReaderSocket       observation.Properties
 	PublisherUnit, PublisherSocket observation.Properties
 }
 
-// ObserveStartup performs the same fixed Version and two rounds of six GetAll
-// queries as the subprocess composition. Every invocation opens fresh physical
-// custody, pins the unique manager, checks it again, then joins the connection.
+// ObserveStartup reads each fixed interface once, checks that the same manager
+// owns the bus name through the reads and joins the connection.
 // No public input selects a bus, object, method, auth identity or reusable cache.
 func ObserveStartup(ctx context.Context) (result StartupObservation, returnedErr error) {
 	if ctx == nil {
@@ -102,36 +101,40 @@ func ObserveStartup(ctx context.Context) (result StartupObservation, returnedErr
 		return result, startupCallFailure(acquire, err, interruptedIO.Load())
 	}
 	client := startupBus{bus: bus, transport: transport, interruptedIO: &interruptedIO}
-	if err := client.owner(ctx, &result.Manager); err != nil {
-		return result, err
-	}
-	if !strings.HasPrefix(result.Manager, ":") || len(result.Manager) > 255 {
-		return result, ErrObservation
-	}
-	client.manager = result.Manager
-	transport.owner.Store(result.Manager)
-	answer, err := client.call(ctx, "/org/freedesktop/systemd1", "org.freedesktop.DBus.Properties.Get", "org.freedesktop.systemd1.Manager", "Version")
+	err = client.observeRequests(ctx, func(ctx context.Context) error {
+		if err := client.owner(ctx, &result.Manager); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(result.Manager, ":") || len(result.Manager) > 255 {
+			return ErrObservation
+		}
+		client.manager = result.Manager
+		transport.owner.Store(result.Manager)
+		answer, err := client.call(ctx, "/org/freedesktop/systemd1", "org.freedesktop.DBus.Properties.Get", "org.freedesktop.systemd1.Manager", "Version")
+		if err != nil {
+			return err
+		}
+		var version dbus.Variant
+		if err := answer.Store(&version); err != nil || version.Signature().String() != "s" {
+			return errors.Join(ErrObservation, err)
+		}
+		result.Version, ok = version.Value().(string)
+		if !ok || result.Version == "" {
+			return ErrObservation
+		}
+		return nil
+	})
 	if err != nil {
 		return result, err
 	}
-	var version dbus.Variant
-	if err := answer.Store(&version); err != nil || version.Signature().String() != "s" {
-		return result, errors.Join(ErrObservation, err)
-	}
-	result.Version, ok = version.Value().(string)
-	if !ok || result.Version == "" {
-		return result, ErrObservation
-	}
-	for index := range result.Rounds {
-		result.Rounds[index], err = client.round(ctx)
-		if err != nil {
-			return result, err
-		}
-	}
-	if err := client.sameOwner(ctx, result.Manager); err != nil {
+	result.startupPropertiesByUnit, err = client.startupUnits(ctx)
+	if err != nil {
 		return result, err
 	}
-	return result, ctx.Err()
+	err = client.observeRequests(ctx, func(ctx context.Context) error {
+		return client.sameOwner(ctx, result.Manager)
+	})
+	return result, errors.Join(err, ctx.Err())
 }
 
 // A failed original Unix dial acquired no socket. Normalize only its exclusive
@@ -212,38 +215,16 @@ func (client *startupBus) request(ctx context.Context, destination, object, meth
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if frame, ok := ctx.Value(requestObservationKey{}).(*requestObservation); ok && frame.client == client && frame.active.Load() {
-		answer := client.bus.Object(destination, dbus.ObjectPath(object)).CallWithContext(ctx, method, 0, arguments...)
-		if err := errors.Join(client.callFailure(ctx, answer.Err), ctx.Err(), ctx.Err()); err != nil {
-			return nil, err
-		}
-		return answer, nil
-	}
-
-	bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	end, _ := bounded.Deadline()
-	if err := client.transport.socket.SetDeadline(end); err != nil {
-		return nil, client.callFailure(bounded, err)
-	}
-	interrupted := make(chan struct{})
-	stop := context.AfterFunc(bounded, func() { _ = client.interrupt(); close(interrupted) })
-	defer func() {
-		if !stop() {
-			<-interrupted
-		}
-	}()
-	answer := client.bus.Object(destination, dbus.ObjectPath(object)).CallWithContext(bounded, method, 0, arguments...)
-	if err := errors.Join(client.callFailure(bounded, answer.Err), bounded.Err(), ctx.Err()); err != nil {
+	answer := client.bus.Object(destination, dbus.ObjectPath(object)).CallWithContext(ctx, method, 0, arguments...)
+	if err := errors.Join(client.callFailure(ctx, answer.Err), ctx.Err()); err != nil {
 		return nil, err
 	}
 	return answer, nil
 }
 
-// Each complete round has six fixed read-only calls on the original bus. They
-// share the original three-second bound; the next round starts only after every
-// reply in this one has joined. No call changes units or retains accepting facts.
-func (client *startupBus) round(ctx context.Context) (result StartupRound, returnedErr error) {
+// The fixed unit and socket reads share one deadline. Outstanding replies
+// are joined before releasing the connection.
+func (client *startupBus) startupUnits(ctx context.Context) (result startupPropertiesByUnit, returnedErr error) {
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
@@ -273,7 +254,7 @@ func (client *startupBus) round(ctx context.Context) (result StartupRound, retur
 		}
 		returnedErr = errors.Join(returnedErr, bounded.Err(), ctx.Err())
 		if returnedErr != nil {
-			result = StartupRound{}
+			result = startupPropertiesByUnit{}
 		}
 	}()
 	requests := [...]struct{ object, iface string }{
@@ -300,8 +281,7 @@ func (client *startupBus) round(ctx context.Context) (result StartupRound, retur
 			return result, fmt.Errorf("fresh fixed %s properties: %w", requests[index].iface, err)
 		}
 		// Replies retain independent immutable decoded maps. Convert the same
-		// six complete dictionaries concurrently, while receiving the remaining
-		// replies; no next round or result may escape before all six join.
+		// six dictionaries while receiving the remaining replies.
 		conversions.Go(func() {
 			converted[index], failures[index] = startupProperties(answer)
 		})

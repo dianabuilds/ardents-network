@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
+	nodeadmission "github.com/dianabuilds/ardents-network/internal/domain/node/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication/instance"
 	"github.com/dianabuilds/ardents-network/internal/domain/reachability"
@@ -574,9 +576,10 @@ func installedPublisherNetwork(t *testing.T, carrier transport.CarrierProfile, i
 
 // Receiver evidence belongs to the installed scenario that requests it.
 type installedReceiverEvidence struct {
-	verifyReopen bool
-	recovery     *installedRecoverySpends
-	afterJoin    []func() int
+	verifyReopen      bool
+	recovery          *installedRecoverySpends
+	afterJoin         []func() int
+	sharedLoopbackMiB uint64
 }
 
 func installedPublisherReceivers(t *testing.T, f *networkAdmissionFixture, reservations map[[32]byte]func(), certificates map[[32]byte]tls.Certificate, store *descriptorstore.Store, descriptorCurrent ...func() (network.RuntimeView, error)) []*receiver.Receiver {
@@ -621,9 +624,23 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 				t.Error(err)
 			}
 		})
-		budgetRoot := processfixture.ProcessBudget(t)
+		var budgetRoot string
+		if evidence != nil && evidence.sharedLoopbackMiB > 0 {
+			budgetRoot = processfixture.ProcessBudgetWithCapacity(t, evidence.sharedLoopbackMiB)
+		} else {
+			budgetRoot = processfixture.ProcessBudget(t)
+		}
 		budget := networkTestOpenBudget(t, budgetRoot)
 		config := receiver.ReceiverConfig{Authority: role.Authority{Current: f.current, Duty: duty, Profile: view.Profile().ProfileBinding}, Certificate: certificates[id]}
+		refill := evidence != nil && evidence.sharedLoopbackMiB > 0 && (member.RoleDomain == 3 || member.RoleDomain == 1 || member.RoleDomain == 2 && member.Subrole == 4)
+		var parents sync.Map
+		if refill {
+			config.Refill = func(ctx context.Context, c receiver.Channel, original receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
+				value, _ := parents.Load(c)
+				held, _ := value.(*hosting.Reservation)
+				return nodeadmission.RefillChannel(ctx, c, original, remaining, raw, owner, budget, held)
+			}
+		}
 		if reservations[f.profile.IssuerNodeID] != nil {
 			config.ReserveBootstrap = func(ctx context.Context, end time.Time) (func() error, error) {
 				return networkTestReservation(t, budget, end)
@@ -632,6 +649,31 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 		if id == f.profile.IssuerNodeID {
 			config.Issue = func(ctx context.Context, batch []byte, bootstrap bool) ([]byte, error) {
 				return issueRouteBatch(ctx, f.authority, f.plan, batch, bootstrap)
+			}
+			if evidence != nil && evidence.recovery != nil {
+				// The installed Issuer retains these original roots until Route joins.
+				// Reopening all past results per request measures offline startup.
+				issuing, opened := issuer.OpenCurrent(t.Context(), f.plan, func() (admission.AuthorityFacts, time.Time, error) {
+					return f.authority.Issuer(f.plan.KeyBinding.Signer)
+				})
+				if opened.Outcome != "opened" {
+					t.Fatal("open installed issuing roots", opened.Outcome)
+				}
+				t.Cleanup(func() {
+					closed := issuing.Close(context.Background())
+					for _, c := range closed.Cleanup {
+						if c.Phase != "" && c.Outcome != "closed" {
+							t.Error("close installed issuing roots", c)
+						}
+					}
+				})
+				config.Issue = func(ctx context.Context, batch []byte, bootstrap bool) ([]byte, error) {
+					kind := quota.Admitted
+					if bootstrap {
+						kind = quota.Bootstrap
+					}
+					return issuing.IssueCurrent(ctx, batch, kind).BatchResponse(ctx)
+				}
 			}
 		}
 		if id == [32]byte{17} {
@@ -653,6 +695,22 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 				return receiving.Grant{}, err
 			}
 			return owner.Accept(ctx, class, raw, channel.Hello.Deadline, func() (func() error, error) {
+				if refill && (channel.Hello.Purpose == ardp.PurposeForwarding || channel.Hello.Purpose == ardp.PurposeDataJoin) {
+					limit, end := class.ByteLimit(), channel.Hello.Deadline
+					held, err := budget.Reserve(ctx, hosting.ReservationRequest{
+						Work:        hosting.Traffic{Tx: limit, Rx: limit},
+						Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10},
+						WorkUntil:   end, HoldUntil: end.Add(5 * time.Second),
+					})
+					if err != nil {
+						return nil, err
+					}
+					parents.Store(channel, held)
+					return channel.HoldReservation(func() error {
+						parents.Delete(channel)
+						return held.ReleaseJoined()
+					})
+				}
 				if channel.Hello.Purpose == ardp.PurposeIssuer {
 					held, err := networkTestHold(t, budget, channel.Hello.Deadline)
 					if err != nil {
@@ -689,6 +747,9 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 		}
 		if evidence != nil && evidence.recovery != nil {
 			config.Admit = evidence.recovery.observeAdmission(config.Admit, id, budget)
+			if config.Refill != nil {
+				config.Refill = evidence.recovery.observeRefill(config.Refill, id)
+			}
 		}
 		reservations[id]()
 		server, err := receiver.Listen(t.Context(), config)

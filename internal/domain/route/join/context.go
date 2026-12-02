@@ -18,14 +18,14 @@ import (
 
 // ContextConfig transfers existing role selection borrowers to a context.
 // Reserve obtains a distinct genuine Hosting reservation for each physical
-// prefix. Its returned function returns only that reservation, after join;
-// installation selection and the shared Hosting budget remain composition-owned.
+// prefix. Its callbacks apply only to that reservation. Prefix joins its
+// live traffic and any refill holds before returning the original.
 type ContextConfig struct {
 	Source, Responder *selection.Owner
 	Current           func() (network.RuntimeView, error)
 	Present           role.Presentation
 	Deadline          time.Time
-	Reserve           func(context.Context) (func() error, error)
+	Reserve           func(context.Context) (release func() error, refill func(context.Context, uint64) (func() error, error), err error)
 	Exclusions        []route.Member
 }
 
@@ -308,7 +308,7 @@ func (c *Context) openPrefix(g *joinContextOpening, owner *selection.Owner, sour
 	if err := c.openingAllowed(g); err != nil {
 		return nil, err
 	}
-	returned, err := c.config.Reserve(g.ctx)
+	returned, holdRefill, err := c.config.Reserve(g.ctx)
 	if err != nil {
 		if returned != nil {
 			cleanup := returned()
@@ -333,7 +333,7 @@ func (c *Context) openPrefix(g *joinContextOpening, owner *selection.Owner, sour
 	if end, ok := g.caller.Deadline(); ok && end.Before(deadline) {
 		deadline = end.UTC().Truncate(time.Second)
 	}
-	config := prefix.Config{Leg: leg, Current: func() (network.RuntimeView, error) { return c.openingCurrent(g) }, Present: c.config.Present, Deadline: deadline, Release: release}
+	config := prefix.Config{Leg: leg, Current: func() (network.RuntimeView, error) { return c.openingCurrent(g) }, Present: c.config.Present, Deadline: deadline, Release: release, HoldRefill: holdRefill}
 	var p *prefix.Prefix
 	if source == nil {
 		p, err = prefix.Open(g.ctx, config)

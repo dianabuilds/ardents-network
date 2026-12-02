@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"net"
 	"os"
 	"path/filepath"
@@ -28,7 +29,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
@@ -36,12 +36,12 @@ import (
 
 // The driver owns only signed inputs and a real client. Both initial admission
 // and parent refill execute inside the genuine original Node command, with its
-// native process guard, producer, receiving journal and Hosting reservations.
+// producer, receiving journal and Hosting reservations.
 func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 	binary := processfixture.PinnedCommand(t)
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			for _, mode := range []string{"refill", "capacity-before-spend"} {
+			for _, mode := range []string{"refill", "capacity-before-spend", "unmetered"} {
 				t.Run(mode, func(t *testing.T) {
 					if remaining := time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)); remaining < time.Minute {
 						timer := time.NewTimer(remaining)
@@ -106,11 +106,16 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 					holder := refillStock(t, spec.Authority, issuerPlan, receiver, facts, now, observe)
 					key := bundle.Nodes[1].PrivateKey
 					certPath, keyPath := processfixture.WriteNativeCredential(t, processfixture.RoleCertificate(t, key))
-					root, spend, budgetRoot := filepath.Join(t.TempDir(), "participation"), t.TempDir(), processfixture.ProcessBudget(t)
+					root, spend := filepath.Join(t.TempDir(), "participation"), t.TempDir()
+					var budgetRoot string
 					work, termination := hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}
-					plan := map[string]any{"network": seed(), "node_id": id, "process_profile": processguard.ForwardingProfile,
-						"participation_root": root, "spend_root": spend, "hosting_root": budgetRoot, "certificate": certPath,
-						"private_key": keyPath, "work": work, "termination": termination, "retirement_wait_ms": 5000}
+					plan := map[string]any{"network": seed(), "node_id": id, "process_profile": nodeplanschema.ForwardingProfile,
+						"participation_root": root, "spend_root": spend, "certificate": certPath,
+						"private_key": keyPath, "retirement_wait_ms": 5000}
+					if mode != "unmetered" {
+						budgetRoot = processfixture.ProcessBudget(t)
+						plan["hosting_root"], plan["work"], plan["termination"] = budgetRoot, work, termination
+					}
 					planBytes, err := json.Marshal(plan)
 					if err != nil {
 						t.Fatal(err)
@@ -140,6 +145,13 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 					}
 					if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindHello, Body: body}); err != nil {
 						t.Fatal(err)
+					}
+					if err := ardp.WriteFrame(conn, ardp.ForwardingCredit(0)); err != nil {
+						t.Fatal(err)
+					}
+					window, err := ardp.ReadFrame(conn)
+					if err != nil || window.Kind != ardp.KindForwardingCredit || window.Lane != 0 {
+						t.Fatal("original receive reservation was not confirmed", err)
 					}
 					presentation := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration, StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID, RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
 					take := func() []byte {
@@ -173,14 +185,18 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 					if err != nil || len(firstSpend) <= 112 {
 						t.Fatal("actual initial Node spend absent", err)
 					}
-					budget, err := hosting.Open(budgetRoot)
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer budget.Close()
-					before, err := budget.Observe(t.Context())
-					if err != nil || before.ReservedBytes != (64<<20)+(128<<10) {
-						t.Fatal("original Node reservation", before, err)
+					var budget *hosting.Budget
+					var before hosting.Observation
+					if mode != "unmetered" {
+						budget, err = hosting.Open(budgetRoot)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer budget.Close()
+						before, err = budget.Observe(t.Context())
+						if err != nil || before.ReservedBytes != (64<<20)+(128<<10) {
+							t.Fatal("original Node reservation", before, err)
+						}
 					}
 					var blocker *hosting.Reservation
 					if mode == "capacity-before-spend" {
@@ -203,7 +219,7 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 						t.Fatal(err)
 					}
 					ack, err = ardp.ReadFrame(conn)
-					if mode == "refill" {
+					if mode != "capacity-before-spend" {
 						if err != nil {
 							t.Fatal("original Node refill failed", err)
 						}
@@ -211,13 +227,16 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 						if err != nil || status != 0 || credit != 65536 {
 							t.Fatal("original Node refill refused", status, credit, err)
 						}
-						held, err := budget.Observe(t.Context())
-						// The independently fixed wire debit is HELLO/ADMIT/ACCEPT
-						// 617 bytes plus the later ADMIT's 371 bytes. No second
-						// termination allowance or replacement deadline exists.
-						if err != nil || held.ReservedBytes != before.ReservedBytes+988 {
-							t.Fatal("original Node refill changed physical coverage", held, err)
+						if budget != nil {
+							held, err := budget.Observe(t.Context())
+							// The independently fixed wire debit is HELLO/ADMIT/ACCEPT
+							// 657 bytes including both offers plus the later ADMIT's 371 bytes. No second
+							// termination allowance or replacement deadline exists.
+							if err != nil || held.ReservedBytes != before.ReservedBytes+1028 {
+								t.Fatal("original Node refill changed physical coverage", held, err)
+							}
 						}
+
 					} else if err == nil {
 						status, _, decodeErr := ardp.DecodeAcceptFrame(ack)
 						if decodeErr != nil || status == 0 {
@@ -228,7 +247,7 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if mode == "refill" {
+					if mode != "capacity-before-spend" {
 						if len(secondSpend) <= len(firstSpend) || !bytes.HasPrefix(secondSpend, firstSpend) {
 							t.Fatal("accepted refill did not retain both real spends")
 						}
@@ -238,7 +257,7 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 					// Keep the real peer open until original Node cancellation.
 					// A peer reset before stopping would manufacture collateral
 					// physical failure in the positive cancellation control.
-					process.Stop(t, mode != "refill")
+					process.Stop(t, mode == "capacity-before-spend")
 					if blocker != nil {
 						if err := blocker.ReleaseJoined(); err != nil {
 							t.Fatal(err)
@@ -271,6 +290,9 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 					}
 					defer owner.Close()
 					reserve := func() (func() error, error) {
+						if budget == nil {
+							return nil, nil
+						}
 						held, err := budget.Reserve(context.Background(), hosting.ReservationRequest{Work: work, Termination: termination, WorkUntil: end, HoldUntil: end.Add(time.Second)})
 						if err != nil {
 							return nil, err
@@ -281,7 +303,7 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 						t.Fatal("original spend refunded on reopened Node root", err)
 					}
 					grant, err := owner.Accept(t.Context(), admission.ForwardClass, second, end, reserve)
-					if mode == "refill" {
+					if mode != "capacity-before-spend" {
 						if err == nil || !strings.Contains(err.Error(), "closed token is already spent") {
 							t.Fatal("refill spend refunded after join/reopen", err)
 						}
@@ -293,9 +315,11 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					final, err := budget.Observe(t.Context())
-					if err != nil || final.ReservedBytes != 0 || final.UsedBytes < before.UsedBytes {
-						t.Fatal("joined/reopened Node resource accounting", final, err)
+					if budget != nil {
+						final, err := budget.Observe(t.Context())
+						if err != nil || final.ReservedBytes != 0 || final.UsedBytes < before.UsedBytes {
+							t.Fatal("joined/reopened Node resource accounting", final, err)
+						}
 					}
 					if err := errors.Join(owner.Close(), budget.Close()); err != nil {
 						t.Fatal(err)

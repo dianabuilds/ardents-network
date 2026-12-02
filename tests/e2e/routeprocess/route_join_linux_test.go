@@ -1365,6 +1365,17 @@ func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
+	// The dedicated JOIN must deliver a maximum-size opaque write before the
+	// original TLS actors start, across the real selected Carrier in either direction.
+	for sender := range streams {
+		body := bytes.Repeat([]byte{byte(sender + 1)}, 64<<10)
+		go func() { _, err := streams[sender].Write(body); done <- err }()
+		got := make([]byte, len(body))
+		_, err := io.ReadFull(streams[1-sender], got)
+		if err := errors.Join(err, <-done); err != nil || !bytes.Equal(got, body) {
+			t.Fatal("wide JOIN changed opaque payload", sender, err)
+		}
+	}
 	go func() { done <- server.HandshakeContext(ctx) }()
 	if err := errors.Join(client.HandshakeContext(ctx), <-done); err != nil {
 		t.Fatal("opaque TLS through joined Route", err)

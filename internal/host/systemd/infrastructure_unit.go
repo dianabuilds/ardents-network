@@ -49,5 +49,5 @@ func (p InfrastructureUnit) Render() []byte {
 		"@CHECK_PROGRAM@", prestart[0], "@MANIFEST@", prestart[3], "@SHA256@", prestart[4],
 		"@PROGRAM@", p.Program, "@RUNTIME@", strings.Join(runtime[1:], " "), "@WRITABLE@", strings.Join(p.WritableRoots, " "),
 	)
-	return []byte(r.Replace(PlatformUnitTemplate))
+	return []byte(r.Replace(InfrastructureTemplate()))
 }

@@ -54,24 +54,27 @@ func (s *Session) Close() error {
 		s.deadlines.Wait()
 		s.mu.Lock()
 		s.closeErr = errors.Join(s.failure, s.closeOutcome, s.physicalErr, s.writeErr)
-		s.queues.release(s.queued)
-		s.queued = 0
+		if l := s.joinReceiveLane; l != nil {
+			s.queues.release(uint64(l.receiveWindow) + joinBatchMemory)
+		}
 		var returns []func()
 		for _, l := range s.lanes {
+			l.releaseQueuedLocked(uint64(l.input.size()))
 			if l.queueBound != nil {
-				l.queueBound.release(uint64(len(l.buffer)))
 				if l.queueTermination {
 					l.queueBound.release(ardp.HeaderSize + 1)
 					l.queueTermination = false
 				}
 			}
-			l.buffer = nil
+			l.input = laneInput{}
 			s.finishChildLocked(l)
 			if l.afterFinish != nil {
 				returns = append(returns, l.afterFinish)
 				l.afterFinish = nil
 			}
 		}
+		forwarding := s.forwardingReceive
+		s.forwardingReceive, s.forwardingLane, s.forwardingBuffer = nil, nil, nil
 		s.mu.Unlock()
 		for _, release := range returns {
 			release()
@@ -80,6 +83,9 @@ func (s *Session) Close() error {
 		// retirement. Its already started physical return must still join.
 		// Every retained lane is now finished, so no later Finish can add work.
 		s.finishes.Wait()
+		if forwarding != nil {
+			forwarding.returnWindow()
+		}
 	})
 	return s.closeErr
 }
@@ -97,6 +103,14 @@ func (s *Session) Live() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return !s.stopped && !s.finishingRole
+}
+
+// HasRemaining reports whether this live parent can cover the requested bytes
+// from its current allowance. It reserves nothing.
+func (s *Session) HasRemaining(bytes uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.stopped && !s.finishingRole && s.used <= s.limit && s.limit-s.used >= bytes
 }
 
 // WaitTerminal joins the sole dedicated reader within the original channel

@@ -13,7 +13,7 @@ import (
 // The caller must separately establish the pinned artifact, accepted socket's
 // kernel credentials, live process/cgroup identity and joined cleanup owner.
 func verifyPropertiesVersion(inv inventory, unit, service properties, name, role, cgroup string, pid uint32, version uint16) error {
-	if version != 249 && version != 255 {
+	if version < 249 {
 		return errors.New("worker manager version unavailable")
 	}
 	if !cgroupPath(inv, cgroup, name, role) || pid == 0 {
@@ -50,24 +50,16 @@ func verifyPropertiesVersion(inv inventory, unit, service properties, name, role
 		}
 	}
 	for key, signature := range map[string]string{"SupplementaryGroups": "as", "ReadWritePaths": "as", "BindPaths": "a(ssbt)",
-		"BindReadOnlyPaths": "a(ssbt)", "LoadCredential": "a(ss)", "LoadCredentialEncrypted": "a(ss)",
-		"SetCredential": "a(say)", "SetCredentialEncrypted": "a(say)", "ImportCredential": "as", "EnvironmentFiles": "a(sb)",
-		"PassEnvironment": "as", "ExecStartPre": "a(sasbttttuii)", "ExecStartPost": "a(sasbttttuii)",
+		"BindReadOnlyPaths": "a(ssbt)",
+		"EnvironmentFiles":  "a(sb)",
+		"PassEnvironment":   "as", "ExecStartPre": "a(sasbttttuii)", "ExecStartPost": "a(sasbttttuii)",
 		"ExecStop": "a(sasbttttuii)", "ExecStopPost": "a(sasbttttuii)", "ExecCondition": "a(sasbttttuii)", "ExecReload": "a(sasbttttuii)"} {
-		// systemd 249 has no encrypted/imported credential properties; their
-		// absence means no such credential can be loaded (the secure default), so
-		// tolerate it exactly as the unit contract tolerates absent 249 properties.
-		// Every other inherited resource must still be present and empty, and on
-		// 255 these three are required present and empty too.
-		if _, present := service[key]; !present && version == 249 {
-			switch key {
-			case "LoadCredentialEncrypted", "SetCredentialEncrypted", "ImportCredential":
-				continue
-			}
-		}
 		if !service.exact(key, signature, []any{}) {
 			return errors.New("document worker inherited resources are unavailable")
 		}
+	}
+	if !noCredentialInputs(service, version) {
+		return errors.New("document worker inherited resources are unavailable")
 	}
 	if !sliceVerified(inv, service) {
 		return errors.New("document worker owner slice is unavailable")
@@ -147,4 +139,23 @@ func verifySyscalls(service properties) error {
 		}
 	}
 	return nil
+}
+
+func noCredentialInputs(service properties, version uint16) bool {
+	for _, property := range []struct {
+		name, signature string
+		since           uint16
+	}{
+		{"LoadCredential", "a(ss)", 249}, {"SetCredential", "a(say)", 249},
+		{"LoadCredentialEncrypted", "a(ss)", 250}, {"SetCredentialEncrypted", "a(say)", 250},
+		{"ImportCredential", "as", 254},
+	} {
+		if _, present := service[property.name]; !present && version < property.since {
+			continue
+		}
+		if !service.exact(property.name, property.signature, []any{}) {
+			return false
+		}
+	}
+	return true
 }

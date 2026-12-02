@@ -5,27 +5,6 @@ import (
 	"strings"
 )
 
-// This kernel observation is not invocation or stop authority. Missing,
-// duplicate and unknown observations cannot report physical completion.
-func parseEvents(body []byte) (bool, error) {
-	if len(body) == 0 || len(body) > 1024 {
-		return false, errBinding
-	}
-	fields := strings.Fields(string(body))
-	if len(fields) != 4 {
-		return false, errBinding
-	}
-	values := make(map[string]string, 2)
-	for index := 0; index < len(fields); index += 2 {
-		key, value := fields[index], fields[index+1]
-		if (key != "populated" && key != "frozen") || (value != "0" && value != "1") || values[key] != "" {
-			return false, errBinding
-		}
-		values[key] = value
-	}
-	return values["populated"] == "1", nil
-}
-
 // A name restricts an inventory; it never proves a process or invocation.
 func workerScope(unit string) (pid, uid uint32, valid bool) {
 	for _, role := range []string{"reader", "publisher"} {

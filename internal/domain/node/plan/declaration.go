@@ -7,14 +7,22 @@ import (
 	"io"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
+)
+
+// Profile identifiers are retained declaration values. The network does not
+// consult host resource counters when it opens a Node.
+const (
+	ForwardingProfile   = "ardents-forwarding-process-v1"
+	IssuerProfile       = "ardents-issuer-process-v1"
+	DescriptorProfile   = "ardents-descriptor-process-v1"
+	IntroductionProfile = "ardents-introduction-process-v1"
+	JoinProfile         = "ardents-join-process-v1"
 )
 
 // This file owns the original node-role runtime invocation declaration grammar:
 // a pure closed byte codec mirroring network/source/servingdeclaration.ServingDeclaration. It is
 // configuration validation kept with the runtime owner (ADR-0125 decision 6).
-// It performs no State acceptance, no root creation, no hosting initialization
-// and no processguard policy; those stay with their separate owners. The
+// It performs no State acceptance, no root creation, no Hosting initialization. The
 // command composition converts these declarations into state.Config. Runtime invocation
 // validation checks the fixed role profile and separated roots. The codec returns
 // facts only and opens no resource.
@@ -51,11 +59,11 @@ type nodePlanCore struct {
 	ProcessProfile    string          `json:"process_profile"`
 	ParticipationRoot string          `json:"participation_root"`
 	SpendRoot         string          `json:"spend_root"`
-	HostingRoot       string          `json:"hosting_root"`
+	HostingRoot       string          `json:"hosting_root,omitempty"`
 	Certificate       string          `json:"certificate"`
 	PrivateKey        string          `json:"private_key"`
-	Work              hosting.Traffic `json:"work"`
-	Termination       hosting.Traffic `json:"termination"`
+	Work              hosting.Traffic `json:"work,omitzero"`
+	Termination       hosting.Traffic `json:"termination,omitzero"`
 	RetirementWaitMS  uint32          `json:"retirement_wait_ms"`
 }
 
@@ -118,36 +126,51 @@ func DecodeNodeNetwork(raw []byte) (Network, error) {
 
 // ValidInvocation checks the fixed role profile, retirement bound and distinct roots.
 func (plan ForwardingPlan) ValidInvocation() bool {
-	return plan.nodePlanCore.validInvocation(processguard.ForwardingProfile)
+	return plan.nodePlanCore.validInvocation(ForwardingProfile)
 }
 
 func (plan JoinPlan) ValidInvocation() bool {
-	return plan.nodePlanCore.validInvocation(processguard.JoinProfile)
+	return plan.nodePlanCore.validInvocation(JoinProfile)
 }
 
 func (plan DescriptorPlan) ValidInvocation() bool {
-	return plan.nodePlanCore.validInvocation(processguard.DescriptorProfile, plan.DescriptorRoot)
+	return plan.nodePlanCore.validInvocation(DescriptorProfile, plan.DescriptorRoot)
 }
 
 func (plan IntroductionPlan) ValidInvocation() bool {
-	return plan.nodePlanCore.validInvocation(processguard.IntroductionProfile, plan.IntroductionRoot)
+	return plan.nodePlanCore.validInvocation(IntroductionProfile, plan.IntroductionRoot)
 }
 
 func (plan IssuerPlan) ValidInvocation(admissionRoot, keyRoot, resultRoot string) bool {
-	return plan.nodePlanCore.validInvocation(processguard.IssuerProfile, admissionRoot, keyRoot, resultRoot)
+	return plan.nodePlanCore.validInvocation(IssuerProfile, admissionRoot, keyRoot, resultRoot)
 }
 
 func (plan nodePlanCore) validInvocation(profile string, roleRoots ...string) bool {
+	roots := []string{plan.ParticipationRoot, plan.SpendRoot}
+	if plan.HostingRoot != "" || profile != ForwardingProfile && profile != JoinProfile {
+		roots = append(roots, plan.HostingRoot)
+	} else if plan.Work != (hosting.Traffic{}) || plan.Termination != (hosting.Traffic{}) {
+		return false
+	}
 	return plan.Network != nil && plan.ProcessProfile == profile &&
 		plan.RetirementWaitMS > 0 && plan.RetirementWaitMS <= 5000 &&
-		plan.Network.IndependentRoots(append([]string{plan.ParticipationRoot, plan.SpendRoot, plan.HostingRoot}, roleRoots...)...)
+		plan.Network.IndependentRoots(append(roots, roleRoots...)...)
+}
+
+// Relay quota fields are wholly absent or describe the original provider budget.
+func relayQuotaFields(fields map[string]json.RawMessage) bool {
+	root, hasRoot := fields["hosting_root"]
+	_, hasWork := fields["work"]
+	_, hasTermination := fields["termination"]
+	return hasRoot && string(root) != `""` || !hasRoot && !hasWork && !hasTermination
 }
 
 // DecodeForwardingPlan decodes the exact Forwarding declaration field set.
 func DecodeForwardingPlan(raw []byte) (ForwardingPlan, error) {
 	bad := errors.New("invalid Forwarding node plan")
 	var plan ForwardingPlan
-	if _, err := nodePlanFields(raw); err != nil {
+	fields, err := nodePlanFields(raw)
+	if err != nil || !relayQuotaFields(fields) {
 		return plan, bad
 	}
 	if json.Unmarshal(raw, &plan) != nil {
@@ -160,7 +183,8 @@ func DecodeForwardingPlan(raw []byte) (ForwardingPlan, error) {
 func DecodeJoinPlan(raw []byte) (JoinPlan, error) {
 	bad := errors.New("invalid JOIN node plan")
 	var plan JoinPlan
-	if _, err := nodePlanFields(raw); err != nil {
+	fields, err := nodePlanFields(raw)
+	if err != nil || !relayQuotaFields(fields) {
 		return plan, bad
 	}
 	if json.Unmarshal(raw, &plan) != nil {

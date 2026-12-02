@@ -33,8 +33,6 @@ func nodeAndSourceCommandImport(source, dependency, local string, localImport bo
 				return importAllowed
 			}
 			return importDenied
-		case "internal/domain/node/command/process.go":
-			return explicitImportResult(local == "internal/platform/processguard")
 		case "internal/domain/node/command/input.go", "internal/domain/node/command/role_input.go":
 			return explicitImportResult(local == "internal/host/artifacts")
 		case "internal/domain/node/command/report.go", "internal/domain/node/command/report_test.go",

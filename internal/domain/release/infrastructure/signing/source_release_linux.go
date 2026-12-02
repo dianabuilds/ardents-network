@@ -172,9 +172,6 @@ func signSourceRelease(ctx context.Context, args []string, purpose sourceRelease
 		if parent.Info().Mode() != os.ModeDir|0700 {
 			return nil, artifactio.ErrInput
 		}
-		if err := artifactio.RequireExt4(parent.Descriptor()); err != nil {
-			return nil, errors.Join(artifactio.ErrInput, err)
-		}
 		probe, err := artifactio.OpenChild(parent, filepath.Base(path), false)
 		if probe != nil {
 			return nil, errors.Join(artifactio.ErrInput, probe.Close())
@@ -206,7 +203,7 @@ func signSourceRelease(ctx context.Context, args []string, purpose sourceRelease
 				return err
 			}
 		}
-		return inputs.CheckProtected()
+		return inputs.CheckRootOwned()
 	}
 	if err := check(); err != nil {
 		return nil, err

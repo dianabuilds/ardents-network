@@ -70,7 +70,7 @@ func (stream *Stream) recoverInitiator(records *attachmentRecords) {
 		if err != nil {
 			stream.mu.Lock()
 			if !stream.closing && stream.ctx.Err() == nil && stream.records == records {
-				stream.failLocked(recoveryFailure(records.recoveryCause, errors.Join(last, err)))
+				stream.sealRetirementLocked(recoveryFailure(records.recoveryCause, errors.Join(last, err)))
 			}
 			stream.mu.Unlock()
 			return
@@ -125,7 +125,7 @@ func (stream *Stream) prepareInitiatorReplacement(records *attachmentRecords) (_
 	child, cancelPhysical := context.WithCancel(stream.owner.context())
 	attachment := &initiatorAttachment{binding: binding, physical: physical, ctx: child, cancel: cancelPhysical, watcherDone: make(chan struct{})}
 	attachment.self = attachment
-	attachment.connection = newInstanceTLSClient(initiatorTLSBorrow{attachment: attachment}, binding.identity.Instance)
+	attachment.connection = newInstanceTLSBatchClient(initiatorTLSBorrow{attachment: attachment}, binding.identity.Instance, physical.RecordWriteLimit(), physical.RetainTLSBatch)
 	proposal.attachment = attachment
 	go attachment.watch()
 	if err := physical.SetDeadline(binding.expires); err != nil {
@@ -209,7 +209,7 @@ func (proposal *initiatorReplacement) check() error {
 func (proposal *initiatorReplacement) failIntegrity(cause error) error {
 	err := errors.Join(errIntegrity, cause)
 	proposal.stream.mu.Lock()
-	proposal.stream.failLocked(err)
+	proposal.stream.sealRetirementLocked(err)
 	proposal.stream.mu.Unlock()
 	return err
 }
@@ -311,7 +311,7 @@ func (source *InitiatorSource) openReplacement(proposal *initiatorReplacement) (
 	// At most the existing alternate is used; failed attempts cannot redraw or
 	// expand the original context's retained Rendezvous set.
 	rendezvous, until, err := handle.Rendezvous(source.config.Rendezvous, proposal.slot, excluded)
-	if err != nil || source.config.WorkSafetyMaximum.After(until) {
+	if err != nil || identity.WorkSafetyMaximum > until.Unix() {
 		return nil, nil, errors.Join(errIntegrity, err)
 	}
 	if err := handle.CheckRendezvous(rendezvous, excluded); err != nil {
@@ -373,7 +373,7 @@ func (source *InitiatorSource) openReplacement(proposal *initiatorReplacement) (
 	}, func() error {
 		var err error
 		physical, err = acquisition.Join(stream.owner.context(), join.Config{Duty: rendezvous,
-			Secret: request.JoinSecret, Context: request.HandshakeContext, Deadline: source.config.WorkSafetyNotAfter, SetupDeadline: setupEnd})
+			Secret: request.JoinSecret, Context: request.HandshakeContext, Deadline: time.Unix(identity.WorkSafetyNotAfter, 0).UTC(), SetupDeadline: setupEnd})
 		if err != nil {
 			return fmt.Errorf("connection replacement JOIN: %w", err)
 		}

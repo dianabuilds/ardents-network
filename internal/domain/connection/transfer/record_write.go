@@ -9,22 +9,38 @@ type RecordWrite struct {
 	data       *dataWrite
 	control    *terminalWrite
 	ackSerial  uint64
+	ackOffset  uint64
 	generation uint64
 	consumed   bool
+}
+
+// RecordWritePending reports work for the original writer without acquiring a
+// ticket or exposing bytes. Terminal readiness may conservatively wake it.
+func (s *State) RecordWritePending() bool {
+	terminal := s.terminal
+	return s.send.next != s.send.end || s.dataAcknowledgementDue() || terminal.active != nil ||
+		terminal.localClosed && !terminal.terminalWritten ||
+		terminal.remoteTerminalCurrent && !terminal.receiptWritten ||
+		terminal.receiptReceived && !terminal.confirmationWritten
+}
+
+func (s *State) dataAcknowledgementDue() bool {
+	return s.ackWritten != s.ackSerial &&
+		(s.receive.terminal || s.receive.next-s.acknowledged >= s.ackBatchBytes)
 }
 
 // BeginRecordWrite chooses the next ACK, Data or Terminal control record.
 // An ACK cannot take two consecutive turns ahead of queued Data or Terminal.
 // A continuously receiving direction must still let the other direction send.
-func (s *State) BeginRecordWrite() (wire.Record, *RecordWrite, error) {
+func (s *State) BeginRecordWrite(dataLimit int) (wire.Record, *RecordWrite, error) {
 	ticket := &RecordWrite{owner: s, generation: s.Generation()}
 	ticket.self = ticket
-	ackPending := s.ackWritten != s.ackSerial
+	ackPending := s.dataAcknowledgementDue()
 	if ackPending && !s.lastWasDataACK {
 		return s.beginAcknowledgement(ticket), ticket, nil
 	}
 	if s.send.next != s.send.end {
-		data, err := s.send.beginWrite()
+		data, err := s.send.beginWrite(dataLimit)
 		if data == nil || err != nil {
 			return wire.Record{}, nil, err
 		}
@@ -47,8 +63,9 @@ func (s *State) BeginRecordWrite() (wire.Record, *RecordWrite, error) {
 
 func (s *State) beginAcknowledgement(ticket *RecordWrite) wire.Record {
 	ticket.ackSerial = s.ackSerial
+	ticket.ackOffset = s.receive.next
 	return wire.Record{Acknowledgement: &wire.Acknowledgement{
-		AttachmentGeneration: s.receive.generation, Offset: s.receive.next,
+		AttachmentGeneration: s.receive.generation, Offset: ticket.ackOffset,
 	}}
 }
 
@@ -74,6 +91,7 @@ func (s *State) FinishRecordWrite(ticket *RecordWrite, physicalErr error) error 
 	}
 	if physicalErr == nil {
 		s.ackWritten = ticket.ackSerial
+		s.acknowledged = ticket.ackOffset
 		s.lastWasDataACK = true
 	}
 	return physicalErr

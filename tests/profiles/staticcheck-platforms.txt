@@ -1,0 +1,3 @@
+linux: GOOS=linux GOARCH=amd64 CGO_ENABLED=0
+darwin: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0
+windows: GOOS=windows GOARCH=amd64 CGO_ENABLED=0

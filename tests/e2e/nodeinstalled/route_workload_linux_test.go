@@ -5,6 +5,7 @@ package nodeinstalled_test
 import (
 	"bytes"
 	"crypto/tls"
+	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,7 +18,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/domain/reachability"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
@@ -130,7 +130,7 @@ func (f installedRouteFixture) startForwardingPeers(t *testing.T, binary string,
 		cert, key := processfixture.WriteNativeCredential(t, f.certificates[id])
 		spend := t.TempDir()
 		plan := map[string]any{
-			"network": network, "node_id": id, "process_profile": processguard.ForwardingProfile,
+			"network": network, "node_id": id, "process_profile": nodeplanschema.ForwardingProfile,
 			"participation_root": filepath.Join(t.TempDir(), "participation"), "spend_root": spend,
 			"hosting_root": processfixture.ProcessBudgetWithCapacity(t, 256), "certificate": cert, "private_key": key,
 			"work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000,

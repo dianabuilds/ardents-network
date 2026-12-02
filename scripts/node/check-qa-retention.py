@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Native lifecycle fixtures, without product installation or bootstrap rights.
 
-All native objects are born in one disposable ext4 fixture root. Its successful
+All native objects are born in one disposable private fixture root. Its successful
 teardown preserves complete private archives outside Git; a failed check retains
 the native fixture and all observations. Never uses a different production lock.
 """

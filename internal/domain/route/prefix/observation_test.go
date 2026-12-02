@@ -23,8 +23,10 @@ func TestPrefixSupervisionFollowsFreshEffectsWithoutCachingThem(t *testing.T) {
 		queues := framing.NewBudget(4 << 20)
 		observed := &prefixObservation{}
 		p := &Prefix{ctx: ctx, cancel: cancel, done: make(chan struct{}), closing: make(chan struct{}), observation: observed}
-		p.entry = framing.New(ctx, a, end, 1<<20, nil, false, queues, nil)
-		p.interior = framing.New(ctx, b, end, 1<<20, nil, false, queues, nil)
+		p.entry = framing.Prepare(ctx, a, end, 1<<20, nil, false, queues, framing.Handlers{})
+		p.interior = framing.Prepare(ctx, b, end, 1<<20, nil, false, queues, framing.Handlers{})
+		p.entry.Start()
+		p.interior.Start()
 		t.Cleanup(func() {
 			cancel()
 			_ = aPeer.Close()

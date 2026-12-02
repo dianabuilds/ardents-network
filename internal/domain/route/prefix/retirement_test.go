@@ -42,7 +42,12 @@ func idlePhysicalPrefix(t *testing.T, gate chan struct{}, failure error, retired
 	entry := &prefixIdleConn{Conn: entryConn, readStarted: make(chan struct{}), readReturned: make(chan struct{}), readGate: gate, closeFailure: failure}
 	interior := &prefixIdleConn{Conn: interiorConn, readStarted: make(chan struct{}), readReturned: make(chan struct{})}
 	queues := framing.NewBudget(4 << 20)
-	p := &Prefix{ctx: ctx, caller: ctx, cancel: cancel, done: make(chan struct{}), closing: make(chan struct{}), entry: framing.New(ctx, entry, end, 32<<20, nil, false, queues, nil), interior: framing.New(ctx, interior, end, 32<<20, nil, false, queues, nil)}
+	p := &Prefix{ctx: ctx, caller: ctx, cancel: cancel, done: make(chan struct{}), closing: make(chan struct{}),
+		entry:    framing.Prepare(ctx, entry, end, 32<<20, nil, false, queues, framing.Handlers{}),
+		interior: framing.Prepare(ctx, interior, end, 32<<20, nil, false, queues, framing.Handlers{}),
+	}
+	p.entry.Start()
+	p.interior.Start()
 	p.self = p
 	p.config.Deadline = end
 	released := new(atomic.Int32)

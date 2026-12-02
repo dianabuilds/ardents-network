@@ -29,6 +29,7 @@ import (
 type Config struct {
 	Leg            selection.Leg
 	Current        func() (network.RuntimeView, error)
+	Observer       *NetworkObserver
 	NetworkWitness state.RuntimeWitness
 	Present        role.Presentation
 	Deadline       time.Time
@@ -36,10 +37,21 @@ type Config struct {
 	HoldRefill     func(context.Context, uint64) (func() error, error)
 }
 
+// NetworkObserver binds the same observation operation, including its
+// original caller checks, to sibling legs prepared by one owner.
+type NetworkObserver struct {
+	current func() (network.RuntimeView, error)
+}
+
+func NewNetworkObserver(current func() (network.RuntimeView, error)) *NetworkObserver {
+	return &NetworkObserver{current: current}
+}
+
 // Prefix is a bounded Entry/Interior transport. It carries no Service data or
 // fake terminal workload. Its accepted result means both exact roles admitted
 // fresh authenticated channels; Close retains one joined terminal result.
 type Prefix struct {
+	fundingTurn               chan struct{} // lifetimeMu initializes the shared original-parent funding turn.
 	self                      *Prefix
 	bootstrap                 bool
 	queues                    *framing.Budget
@@ -118,7 +130,13 @@ func (e *prefixOpeningFailure) Error() string   { return errors.Join(e.operation
 func (e *prefixOpeningFailure) Unwrap() []error { return []error{e.operation, e.retirement} }
 
 func Open(ctx context.Context, config Config) (_ *Prefix, result error) {
-	return openPrefix(ctx, config, nil, false)
+	return openPrefix(ctx, ctx, config, nil, false)
+}
+
+// OpenDuringSetup fences a cancellable opening before transferring the new
+// physical Prefix into the exact original caller's lifetime.
+func OpenDuringSetup(caller, setup context.Context, config Config) (*Prefix, error) {
+	return openPrefix(caller, setup, config, nil, false)
 }
 
 // OpenResponder retains the actual Source generation before any physical
@@ -127,19 +145,36 @@ func OpenResponder(ctx context.Context, source *Prefix, config Config) (*Prefix,
 	if source == nil || source.bootstrap || source.config.Leg.EntryMember.RoleDomain != 1 || config.Leg.EntryMember.RoleDomain != 3 {
 		return nil, errors.New("route Responder original Source unavailable")
 	}
-	return openPrefix(ctx, config, source, false)
+	return openPrefix(ctx, ctx, config, source, false)
 }
 
-func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMode bool) (_ *Prefix, result error) {
+func openPrefix(ctx, setup context.Context, config Config, source *Prefix, bootstrapMode bool) (_ *Prefix, result error) {
+	if config.Observer != nil {
+		config.Current = config.Observer.current
+	}
 	lifetime := admission.ForwardClass.Lifetime()
 	if bootstrapMode {
 		lifetime = bootstrap.Lifetime
 	}
-	if ctx == nil || config.Current == nil || !bootstrapMode && config.Present == nil || config.Release == nil || config.Deadline.IsZero() || config.Deadline != config.Deadline.UTC().Truncate(time.Second) ||
+	if ctx == nil || setup == nil || config.Current == nil || !bootstrapMode && config.Present == nil || config.Release == nil || config.Deadline.IsZero() || config.Deadline != config.Deadline.UTC().Truncate(time.Second) ||
 		!time.Now().Before(config.Deadline) || config.Deadline.After(config.Leg.NotAfter) || config.Deadline.After(time.Now().Add(lifetime)) || bootstrapMode && (source != nil || config.Leg.EntryMember.RoleDomain != 1 || config.Present != nil) {
 		return nil, errors.New("route prefix composition or deadline invalid")
 	}
+	if err := errors.Join(ctx.Err(), setup.Err()); err != nil {
+		return nil, err
+	}
 	childContext, cancel := context.WithDeadline(ctx, config.Deadline)
+	setupDone := make(chan struct{})
+	stopSetupContext := context.AfterFunc(setup, func() { defer close(setupDone); cancel() })
+	var stopOpeningOnce sync.Once
+	stopOpening := func() {
+		stopOpeningOnce.Do(func() {
+			if !stopSetupContext() {
+				<-setupDone
+			}
+		})
+	}
+	defer stopOpening()
 	if source != nil {
 		opening, err := source.beginOpening(cancel)
 		if err != nil {
@@ -148,10 +183,9 @@ func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMod
 		}
 		defer opening.finish()
 		observe := config.Current
+		shared := config.Observer != nil && config.Observer == source.config.Observer &&
+			config.NetworkWitness.SameOriginal(source.config.NetworkWitness)
 		config.Current = func() (network.RuntimeView, error) {
-			// No transport effect occurs during the Responder observation.
-			// Fence the original Source caller here, then fully reobserve that
-			// same Source after the foreign observation and before returning.
 			if err := errors.Join(source.caller.Err(), source.ctx.Err()); err != nil {
 				return network.RuntimeView{}, err
 			}
@@ -159,7 +193,16 @@ func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMod
 			if err != nil {
 				return network.RuntimeView{}, errors.Join(err, source.caller.Err(), source.ctx.Err())
 			}
-			if err := source.originalCurrent(); err != nil {
+			// The same original observer can check both legs before this
+			// effect. Separately bound observers still each observe.
+			if shared {
+				err = errors.Join(source.originalCurrent(&view),
+					source.config.NetworkWitness.CheckCommit(source.config.Leg.Profile),
+					config.NetworkWitness.CheckCommit(config.Leg.Profile))
+			} else {
+				err = source.originalCurrent(nil)
+			}
+			if err != nil {
 				return network.RuntimeView{}, err
 			}
 			return view, nil
@@ -167,7 +210,7 @@ func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMod
 	}
 	observation := &prefixObservation{}
 	observe := func() error {
-		if err := ctx.Err(); err != nil {
+		if err := errors.Join(ctx.Err(), childContext.Err()); err != nil {
 			return err
 		}
 		v, err := config.Current()
@@ -176,7 +219,7 @@ func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMod
 		}
 		// An observation may finish after the original caller was revoked.
 		// Derived cancellation callbacks need not have run at this boundary.
-		return errors.Join(config.Leg.Check(v, time.Now()), ctx.Err())
+		return errors.Join(config.Leg.Check(v, time.Now()), ctx.Err(), childContext.Err())
 	}
 	check := func() error { return observation.check(observe) }
 	if err := check(); err != nil {
@@ -212,7 +255,25 @@ func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMod
 		entryControl()
 		return nil, err
 	}
-	p.release = func() error { entryControl(); interiorControl(); return config.Release() }
+	var entryReceive, interiorReceive *framing.ForwardingReceive
+	p.release = func() error {
+		entryReceive.Release()
+		interiorReceive.Release()
+		entryControl()
+		interiorControl()
+		return config.Release()
+	}
+	if !bootstrapMode {
+		entryReceive, err = queues.ReserveForwardingReceive()
+		if err != nil {
+			return nil, err
+		}
+		interiorReceive, err = queues.ReserveForwardingReceive()
+		if err != nil {
+			return nil, err
+		}
+		allowance = admission.ForwardClass.ByteLimit() - role.ForwardingAdmissionWireBytes
+	}
 	a := role.Authority{Current: config.Current, Duty: config.Leg.Entry, Profile: config.Leg.Profile}
 	m, err := a.Member()
 	if err != nil {
@@ -245,7 +306,7 @@ func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMod
 	}
 	h, err := a.FreshHello(config.Deadline, ardp.PurposeForwarding, false)
 	if err == nil {
-		err = presentPrefixRole(childContext, ctx, conn, a, h, config.Present, bootstrapMode)
+		err = presentForwardingParent(childContext, ctx, conn, a, h, config.Present, entryReceive)
 	}
 	if err != nil {
 		return nil, errors.Join(err, conn.Close())
@@ -256,7 +317,13 @@ func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMod
 	if err := conn.SetDeadline(config.Deadline); err != nil {
 		return nil, errors.Join(err, conn.Close())
 	}
-	p.entry = framing.New(childContext, conn, config.Deadline, allowance, check, false, queues, nil)
+	p.entry = framing.Prepare(childContext, conn, config.Deadline, allowance, check, false, queues, framing.Handlers{})
+	if entryReceive != nil {
+		if err := p.entry.UseForwardingReceive(entryReceive); err != nil {
+			return nil, err
+		}
+	}
+	p.entry.Start()
 	p.entryHello = h
 	p.openingConn = nil
 	opened := ardp.Open{RecipientNodeID: config.Leg.InteriorMember.NodeID, RecipientDutyGeneration: config.Leg.InteriorMember.DutyGeneration, Purpose: 7, Deadline: config.Deadline}
@@ -275,7 +342,7 @@ func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMod
 	}
 	h, err = a.FreshHello(config.Deadline, ardp.PurposeForwarding, false)
 	if err == nil {
-		err = presentPrefixRole(childContext, ctx, secured, a, h, config.Present, bootstrapMode)
+		err = presentForwardingParent(childContext, ctx, secured, a, h, config.Present, interiorReceive)
 	}
 	if err != nil {
 		return nil, err
@@ -289,7 +356,13 @@ func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMod
 	if err := secured.SetDeadline(config.Deadline); err != nil {
 		return nil, err
 	}
-	p.interior = framing.New(childContext, transport.Retain(secured), config.Deadline, allowance, check, false, queues, nil)
+	p.interior = framing.Prepare(childContext, transport.Retain(secured), config.Deadline, allowance, check, false, queues, framing.Handlers{})
+	if interiorReceive != nil {
+		if err := p.interior.UseForwardingReceive(interiorReceive); err != nil {
+			return nil, err
+		}
+	}
+	p.interior.Start()
 	p.interiorHello = h
 	if err := check(); err != nil {
 		return nil, err
@@ -299,7 +372,8 @@ func openPrefix(ctx context.Context, config Config, source *Prefix, bootstrapMod
 	}
 	// The setup callback must relinquish this connection before publication;
 	// a late setup cancellation cannot close an already transferred prefix.
-	if err := errors.Join(stopSetup(), ctx.Err(), childContext.Err()); err != nil {
+	stopOpening()
+	if err := errors.Join(stopSetup(), setup.Err(), ctx.Err(), childContext.Err()); err != nil {
 		return nil, err
 	}
 	if source != nil {

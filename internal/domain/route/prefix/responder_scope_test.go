@@ -97,3 +97,26 @@ func TestResponderScopeCopiesCannotRetireOriginal(t *testing.T) {
 		t.Fatal("copied handle acquired JOIN")
 	}
 }
+
+func TestResponderPreparationRefusesMissingOriginalWitness(t *testing.T) {
+	scope := &ResponderScope{
+		ctx:    t.Context(),
+		source: &SourceScope{},
+		turn:   make(chan struct{}, 1),
+		config: Config{
+			Deadline: time.Now().Add(time.Minute),
+			Current: func() (network.RuntimeView, error) {
+				t.Fatal("currentness read ran without the original witness")
+				return network.RuntimeView{}, nil
+			},
+		},
+	}
+	scope.self = scope
+	handle, err := scope.Acquire(t.Context(), func(bool) error {
+		t.Fatal("Stock preparation ran after the original observation refused")
+		return nil
+	})
+	if handle != nil || err == nil || err.Error() != "original Network observation retired" {
+		t.Fatalf("original witness refusal was not retained: handle=%v err=%v", handle, err)
+	}
+}

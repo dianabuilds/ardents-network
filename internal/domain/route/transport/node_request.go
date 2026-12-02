@@ -36,14 +36,14 @@ func ValidateNodeRequest(ctx context.Context, input ClosedNodeCarrierRequest) er
 // and QUIC; it is distinct from a role client's certificate-free identity.
 func NodeClientTLS(certificate tls.Certificate, expected [32]byte) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate},
-		InsecureSkipVerify: true, SessionTicketsDisabled: true, ClientSessionCache: nil, NextProtos: []string{ClosedRouteProfile},
+		InsecureSkipVerify: true, SessionTicketsDisabled: true, ClientSessionCache: nil, NextProtos: []string{ClosedRouteALPN},
 		CurvePreferences: ClosedProfileKeyExchangeGroups(), VerifyConnection: ExactPeer(expected)}
 }
 
 // ValidateNodeTLS checks one negotiated Node state. A zero expected key is only
 // a syntax check and never establishes Network authority for the certificate.
 func ValidateNodeTLS(state tls.ConnectionState, expected [32]byte) error {
-	if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != ClosedRouteProfile || len(state.PeerCertificates) != 1 {
+	if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != ClosedRouteALPN || len(state.PeerCertificates) != 1 {
 		return errors.New("closed Node Carrier TLS state is invalid")
 	}
 	if expected != [32]byte{} {

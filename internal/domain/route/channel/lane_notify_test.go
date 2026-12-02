@@ -76,6 +76,52 @@ func TestLaneNotificationRetainsSignalBeforeSelect(t *testing.T) {
 	l.forgetLocked(w)
 }
 
+func TestLaneDeadlineNotifiesOnlyOnChange(t *testing.T) {
+	end := time.Now().Add(time.Minute)
+	session := &Session{ctx: t.Context()}
+	lane := &Lane{s: session, end: end, readEnd: end, writeEnd: end}
+	session.mu.Lock()
+	waiter := lane.notifyLocked()
+	session.mu.Unlock()
+
+	for _, setter := range []struct {
+		name string
+		set  func(time.Time) error
+	}{
+		{"read", lane.SetReadDeadline},
+		{"write", lane.SetWriteDeadline},
+	} {
+		t.Run(setter.name, func(t *testing.T) {
+			if err := setter.set(time.Time{}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-waiter.ch:
+				t.Fatal("the original effective deadline woke a waiter")
+			default:
+			}
+
+			shorter := end.Add(-time.Second)
+			if err := setter.set(shorter); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-waiter.ch:
+			default:
+				t.Fatal("a changed deadline did not wake the waiter")
+			}
+			if err := setter.set(shorter); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-waiter.ch:
+				t.Fatal("a repeated deadline woke a waiter")
+			default:
+			}
+		})
+	}
+}
+
 // One timer reused across waits (audit RD-4) must honor each successive deadline
 // rather than deliver a stale fire from a prior iteration's selected wake.
 func TestWaitLaneReusedTimerHonorsSuccessiveDeadlines(t *testing.T) {

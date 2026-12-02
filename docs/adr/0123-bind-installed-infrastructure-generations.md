@@ -47,16 +47,38 @@ qualification or the separately required exact bootstrap acceptance.
    generation. Deny work before physical interruption; join original domain and
    native users before resource release. No automatic restart, update, rollback,
    adoption, root reset or key reload. Unknown original completion refuses a
-   replacement and preserves histories and failures. Initially bound installed
-   Node hosting to one active invocation per host/provider allowance, a common
-   `ardents-node` account and one retained Hosting root across the five role
-   units; Source has its separate account and no Hosting allowance. This smaller
-   installed contract must not duplicate provider capacity or change Hosting policy.
+   replacement and preserves histories and failures. Installed Node roles use the
+   `ardents-node` account. The operator binds every role using one provider
+   allowance to its original Hosting history. Hosting accounts for all their
+   reservations and measured traffic in that history. Source has a separate
+   account and no Hosting allowance.
 6. Before any isolated installed execution, obtain a completed public bootstrap
    receipt explicitly covering these new targets, actual commands/artifacts and
    remaining qualification limits, accepted by the Product Owner. Preserve the
    independent participant first-pin and effective-family conditions. Existing
    ADR-0120 receipts cannot silently widen their scope.
+
+### Host resource policy amendment (2026-11-28)
+
+The Product Owner assigns general host resource policy to the OS and the
+operator. New signed Source and Node service templates inherit CPU, memory,
+task and descriptor limits and leave Go runtime tuning to platform defaults.
+Their privileged pre-start still verifies the particular signed template,
+loaded service, account, confinement, writable roots and exact commands.
+The Endpoint template also inherits host accounting. The protected worker's
+own containment limits, Hosting byte allowances and durable producer fences
+remain product requirements. Existing signed generations use their original
+checker and resources. Changing the template requires an authenticated forward
+generation and predecessor completion under ADR-0125.
+
+### Node service coexistence amendment (2026-11-29)
+
+An inactive sibling unit file used to block startup and recovery. Its presence
+says nothing about outstanding bytes or the selected invocation's processes.
+The operator owns the service set. Startup verifies its own loaded unit and
+activation triggers. Recovery verifies its own stopped unit, empty kernel scope
+and retained histories. The shared Hosting history carries outstanding
+reservations across role changes and process failure.
 
 ## Impact and acceptance
 

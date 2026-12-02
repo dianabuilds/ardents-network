@@ -21,8 +21,8 @@ HELLO/ADMIT/ACCEPT remain on lane 0. Exactly one JOIN operation 5 uses local odd
 lane 1, without OPEN. Only an accepted fixed RESULT on that lane, matching the
 local request nonce after opposite-side pairing, activates its framed data.
 
-Retain the original 64-KiB receive window and independently admitted byte/time
-reserve. Setup expires at the earlier JOIN deadline or ten seconds from its
+Keep the independently admitted byte/time reserve. Setup expires at the
+earlier JOIN deadline or ten seconds from its
 reservation; pairing never extends the original data or Work Safety lifetime.
 Existing BYTES/CREDIT/EOF/CLOSE carry Service TLS ciphertext and all accounting.
 The pairing owner maps the two local lanes without copying their operation
@@ -35,7 +35,16 @@ A candidate lacking this transition cannot participate in this data path;
 existing floor-preserving artifact/profile adoption remains required.
 
 The setup ceiling is amended to thirty seconds by
-[ADR-0121](0121-bound-installed-connection-setup.md); other decisions remain.
+[ADR-0121](0121-bound-installed-connection-setup.md).
+
+The Product Owner approved revising the fixed receive window on 2026-11-29
+after the [80-ms and 300-ms paired controls](https://github.com/dianabuilds/ardents-network/issues/1069#issuecomment-7252127961).
+Each endpoint reserves its offered receive window of 64, 128 or 256 KiB from
+the original framing memory budget before sending JOIN. Prefer 256 KiB when
+there is capacity. The paired RESULT echoes the local offer and grants the
+counterpart's offer for sending. Version 1 binds these fields in the fixed-size
+request and result. An incompatible version or grant refuses before data.
+Credit frames continue to grant at most 64 KiB from actual consumption.
 
 ## Consequences
 

@@ -44,6 +44,7 @@ const (
 	NetworkSourceHandle
 	PublicationInitialSlots
 	PublicationReadyCandidates
+	ConnectionUnsentBytes
 )
 
 const MeasurementSchema = "ardents-domain-measurements-v1"
@@ -149,6 +150,7 @@ var instrumentSpecs = [...]InstrumentSpec{
 	ExecutionCleanupSlots:      {"execution.cleanup_slots", "execution", GaugeInstrument, SlotsUnit},
 	ConnectionSendBytes:        {"connection.active_send_queue_bytes", "connection", GaugeInstrument, BytesUnit},
 	ConnectionReceiveBytes:     {"connection.active_receive_queue_bytes", "connection", GaugeInstrument, BytesUnit},
+	ConnectionUnsentBytes:      {"connection.unsent_application_bytes", "connection", GaugeInstrument, BytesUnit},
 }
 
 func (id Instrument) Spec() (InstrumentSpec, bool) {

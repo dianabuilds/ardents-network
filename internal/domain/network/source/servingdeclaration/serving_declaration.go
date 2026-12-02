@@ -7,9 +7,11 @@ import (
 	"io"
 )
 
+// ProcessProfile is the retained Source declaration identifier.
+const ProcessProfile = "ardents-source-process-v1"
+
 // ServingDeclaration is the existing local Source command grammar. These are
-// declarations only: State retains all signed authority/time/root decisions
-// and processguard admits actual placement.
+// declarations only. State retains the signed authority, time and root decisions.
 type ServingDeclaration struct {
 	Network           *ServingNetwork `json:"network"`
 	ProcessProfile    string          `json:"process_profile"`

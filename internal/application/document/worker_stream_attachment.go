@@ -48,6 +48,83 @@ type ByteStreamPort interface {
 	CloseInput() error
 }
 
+const workerRelayFrames = workerCredit / workerFrameLimit
+
+// workerRelayCredit keeps the ordered sizes already exposed to the fixed
+// worker. The sole reader can validate credit while the sender reads its port.
+type workerRelayCredit struct {
+	mu        sync.Mutex
+	pending   [workerRelayFrames]uint32
+	count     int
+	forwarded int
+	consumed  int
+	changed   chan struct{}
+}
+
+func (credit *workerRelayCredit) expose(size uint32) bool {
+	credit.mu.Lock()
+	defer credit.mu.Unlock()
+	if credit.count == len(credit.pending) {
+		return false
+	}
+	credit.pending[credit.count] = size
+	credit.count++
+	return true
+}
+
+func (credit *workerRelayCredit) observeForwarded(size uint32) bool {
+	credit.mu.Lock()
+	defer credit.mu.Unlock()
+	if credit.forwarded == credit.count || credit.pending[credit.forwarded] != size {
+		return false
+	}
+	credit.forwarded++
+	return true
+}
+
+func (credit *workerRelayCredit) consume(size uint32) bool {
+	credit.mu.Lock()
+	defer credit.mu.Unlock()
+	if credit.consumed == credit.forwarded || credit.pending[credit.consumed] != size {
+		return false
+	}
+	credit.consumed++
+	return true
+}
+
+func (credit *workerRelayCredit) acknowledge(size uint32) bool {
+	credit.mu.Lock()
+	defer credit.mu.Unlock()
+	if credit.consumed == 0 || credit.pending[0] != size {
+		return false
+	}
+	credit.count--
+	credit.forwarded--
+	credit.consumed--
+	copy(credit.pending[:], credit.pending[1:credit.count+1])
+	select {
+	case credit.changed <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+func (credit *workerRelayCredit) waitForSlots(ctx context.Context, limit int) (int, error) {
+	for {
+		credit.mu.Lock()
+		available := limit - credit.count
+		credit.mu.Unlock()
+		if available > 0 {
+			return available, ctx.Err()
+		}
+		select {
+		case <-credit.changed:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+}
+
 // BridgeByteStreamWorker runs the fixed two-port exchange after verified worker
 // initialization. Both ports and the worker attachment are borrowed for the
 // exchange. The caller still owns authentication and terminal policy.
@@ -78,12 +155,22 @@ func BridgeByteStreamWorker(ctx context.Context, attachment io.ReadWriteCloser, 
 		}
 	}
 	ports := [2]ByteStreamPort{first, second}
-	incoming := [2]chan workerFrame{make(chan workerFrame, 2), make(chan workerFrame, 2)}
-	credits := [2]chan uint32{make(chan uint32, 1), make(chan uint32, 1)}
+	incoming := [2]chan workerFrame{make(chan workerFrame, workerRelayFrames+1), make(chan workerFrame, workerRelayFrames+1)}
+	credits := [2]workerRelayCredit{{changed: make(chan struct{}, 1)}, {changed: make(chan struct{}, 1)}}
 	var writeMu sync.Mutex
 	write := func(frame workerFrame) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
+		if err := child.Err(); err != nil {
+			return err
+		}
+		index := (frame.id - 1) / 2
+		if frame.kind == 2 && !credits[index].expose(uint32(len(frame.body))) {
+			return errWorkerRelayProtocol
+		}
+		if frame.kind == 3 && !credits[1-index].consume(binary.BigEndian.Uint32(frame.body)) {
+			return errWorkerRelayProtocol
+		}
 		return writeWorkerFrame(attachment, frame)
 	}
 	var firstFailure error
@@ -131,16 +218,17 @@ func BridgeByteStreamWorker(ctx context.Context, attachment io.ReadWriteCloser, 
 			index := (frame.id - 1) / 2
 			switch frame.kind {
 			case 2, 4:
+				if frame.kind == 2 && !credits[1-index].observeForwarded(uint32(len(frame.body))) {
+					break
+				}
 				select {
 				case incoming[index] <- frame:
 					continue
 				default:
 				}
 			case 3:
-				select {
-				case credits[index] <- binary.BigEndian.Uint32(frame.body):
+				if credits[index].acknowledge(binary.BigEndian.Uint32(frame.body)) {
 					continue
-				default:
 				}
 			}
 			fail(errWorkerRelayProtocol)
@@ -151,7 +239,7 @@ func BridgeByteStreamWorker(ctx context.Context, attachment io.ReadWriteCloser, 
 	for index, port := range ports {
 		id := uint32(2*index + 1)
 		go func() {
-			err := sendWorkerBytes(child, port, id, credits[index], write)
+			err := sendWorkerBytes(child, port, id, &credits[index], write)
 			fail(err)
 			results <- err
 		}()
@@ -181,21 +269,31 @@ func BridgeByteStreamWorker(ctx context.Context, attachment io.ReadWriteCloser, 
 	return result
 }
 
-func sendWorkerBytes(ctx context.Context, port io.Reader, id uint32, credit <-chan uint32, write func(workerFrame) error) error {
-	var buffer [workerFrameLimit]byte
+func sendWorkerBytes(ctx context.Context, port io.Reader, id uint32, credit *workerRelayCredit, write func(workerFrame) error) error {
+	var buffer [workerCredit]byte
+	defer clear(buffer[:])
 	for {
-		n, err := port.Read(buffer[:])
-		if n > 0 {
-			if writeErr := write(workerFrame{kind: 2, id: id, body: buffer[:n]}); writeErr != nil {
+		available, err := credit.waitForSlots(ctx, workerRelayFrames)
+		if err != nil {
+			return err
+		}
+		// This sender alone can expose new frames. While it reads, the
+		// receiver can only return slots, so the batch fits the original credit.
+		offer := buffer[:available*workerFrameLimit]
+		n, err := port.Read(offer)
+		if n < 0 || n > len(offer) {
+			return errWorkerRelayRead
+		}
+		for body := offer[:n]; len(body) != 0; {
+			size := min(len(body), workerFrameLimit)
+			if writeErr := write(workerFrame{kind: 2, id: id, body: body[:size]}); writeErr != nil {
 				return errors.Join(errWorkerRelayProtocol, writeErr)
 			}
-			select {
-			case acknowledged := <-credit:
-				if acknowledged != uint32(n) {
-					return errWorkerRelayProtocol
-				}
-			case <-ctx.Done():
-				return ctx.Err()
+			body = body[size:]
+		}
+		if err != nil {
+			if _, drainErr := credit.waitForSlots(ctx, 1); drainErr != nil {
+				return drainErr
 			}
 		}
 		if err == io.EOF {

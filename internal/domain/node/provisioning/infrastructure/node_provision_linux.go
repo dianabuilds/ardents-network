@@ -161,7 +161,7 @@ func prepareNodeSigned(ctx context.Context, role nodeProvisioningRole, args []st
 		if err := plan.current(role, time.Now().UTC()); err != nil {
 			return err
 		}
-		return inputs.CheckProtected()
+		return inputs.CheckRootOwned()
 	}
 	if err := check(); err != nil {
 		return nil, err

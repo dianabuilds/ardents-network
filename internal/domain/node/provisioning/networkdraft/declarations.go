@@ -11,6 +11,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // ErrUnavailable is the refusal for an unavailable public preparation.
@@ -112,7 +113,7 @@ func (p *profilePreparationKey) UnmarshalJSON(raw []byte) error {
 
 // ParseTime reads the canonical UTC seconds used by preparation and signing plans.
 func ParseTime(value string) (time.Time, error) {
-	t, ok := artifacts.ParseUTCSecond(value)
+	t, ok := strictjson.ParseUTCSecond(value)
 	if !ok {
 		return time.Time{}, ErrUnavailable
 	}

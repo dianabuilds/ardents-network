@@ -17,7 +17,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 // DescriptorConfig declares one original authenticated Descriptor duty. State
@@ -109,11 +108,6 @@ func listenDescriptor(ctx context.Context, config DescriptorConfig, retained boo
 			result = f.joinedStartupFailure(result)
 		}
 	}()
-	var err error
-	f.process, err = processguard.Open(f.ctx, processguard.DescriptorProfile)
-	if err != nil {
-		return nil, err
-	}
 	if err := f.admission(); err != nil {
 		return nil, err
 	}
@@ -179,7 +173,7 @@ func (f *descriptorInvocation) current() (network.RuntimeView, error) {
 		return network.RuntimeView{}, f.failedObservation(err, "reachability")
 	}
 	// Store does native I/O only, with no foreign observer. Reobserve original
-	// native process and signed State after that I/O before any Route effect.
+	// participation and signed State after that I/O before any Route effect.
 	return f.currentBase()
 }
 

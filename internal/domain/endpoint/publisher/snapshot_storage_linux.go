@@ -7,9 +7,14 @@ import (
 	"os"
 	"sync/atomic"
 	"syscall"
+	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/publication/instance"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/snapshot"
 )
+
+var errSnapshotStage = errors.New("private snapshot storage is unavailable")
 
 // SnapshotStorage retains the installed Endpoint's checked private directory.
 type SnapshotStorage struct {
@@ -46,10 +51,10 @@ func (storage *SnapshotStorage) Close() error { return storage.root.Close() }
 // input. A committed Publication owns the reservation through worker and
 // stream retirement. An aborted receive releases it after cleanup.
 func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStorage, size int64, receive func(context.Context, io.Writer) error) (result error) {
-	if owner == nil || owner.boundary == nil || ctx == nil || storage == nil || receive == nil || size < 0 || size > storage.quota {
+	if owner == nil || owner.check == nil || ctx == nil || storage == nil || receive == nil || size < 0 || size > storage.quota {
 		return errSnapshotStage
 	}
-	if err := errors.Join(ctx.Err(), owner.ctx.Err(), owner.boundary()); err != nil {
+	if err := errors.Join(ctx.Err(), owner.ctx.Err(), owner.check()); err != nil {
 		return err
 	}
 	request, err := owner.local.AdmitAdministration(ctx, owner.principal)
@@ -95,11 +100,28 @@ func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStor
 		result = errors.Join(result, cleanupErr)
 	}()
 	if err := storage.root.CheckOriginalAccess(); err != nil {
+		return errors.Join(errSnapshotStage, err)
+	}
+	private, err := instance.Open(ctx, owner.plan.InstanceRoot)
+	if err != nil {
+		return errors.Join(errPublicationInstance, err)
+	}
+	defer func() { result = errors.Join(result, private.Close()) }()
+	credential, err := private.Credential(ctx)
+	if err != nil {
+		return errors.Join(errPublicationInstance, err)
+	}
+	value := credential.Delegation()
+	now := time.Now()
+	if now.Before(value.NotBefore) || !now.Before(value.NotAfter) {
+		return errPublicationInstance
+	}
+	if err := errors.Join(ctx.Err(), request.Check()); err != nil {
 		return err
 	}
-	stage, err := openSnapshotStage(storage.root.Descriptor(), size)
+	stage, err := snapshot.OpenStage(storage.root.Descriptor(), size)
 	if err != nil {
-		return err
+		return errors.Join(errSnapshotStage, err)
 	}
 	defer func() { cleanupErr = errors.Join(cleanupErr, stage.Close()) }()
 	if err := receive(ctx, stage); err != nil {
@@ -108,14 +130,34 @@ func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStor
 	if err := errors.Join(ctx.Err(), request.Check(), storage.root.CheckOriginalAccess()); err != nil {
 		return err
 	}
-	source, err := stage.finish()
+	source, err := stage.Finish()
 	if err != nil {
 		// A failed descriptor handoff can leave cleanup uncertain.
 		canRelease = false
-		return err
+		return errors.Join(errSnapshotStage, err)
 	}
 	// publish consumes the finished source even when handoff fails.
 	canRelease = false
 	owned := &snapshotSource{file: source, size: size, staging: staging, release: func() { storage.busy.Store(false) }}
-	return owner.publish(ctx, nil, nil, owned)
+	prepared := private
+	private = nil
+	return owner.publish(ctx, nil, owned, prepared)
+}
+
+// SnapshotFailureStage projects only bounded local diagnostic categories.
+func SnapshotFailureStage(err error) string {
+	switch {
+	case errors.Is(err, instance.ErrSuccessorRequired):
+		return "publication-instance-successor-required"
+	case errors.Is(err, instance.ErrPending):
+		return "publication-instance-response-pending"
+	case errors.Is(err, errPublicationInstance):
+		return "publication-instance"
+	case errors.Is(err, errSnapshotStage):
+		return "publication-snapshot-storage"
+	case errors.Is(err, errPublicationAcknowledgement):
+		return "publication-acknowledgement"
+	default:
+		return "publication-setup"
+	}
 }

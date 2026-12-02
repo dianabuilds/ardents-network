@@ -20,8 +20,7 @@ unchanged. Never use diagnostic keys as the operational release authority.
 The transitional Forwarding orchestration and its OLD preparation are retired
 (#604 FJD stage D, ADR-0125). `ardents-control forwarding prepare-template`,
 `prepare-request`, `prepare-plan`, `prepare-hosting` and `prepare-state` were
-removed. `ardents-next platform template` emits the exact
-canonical platform unit template (`infrastructure.PlatformUnitTemplate`). The
+removed. Use `internal/host/systemd/infrastructure.service.in` as the signed unit template. The
 former `scripts/installation/prepare-forwarding-release-plan.py` public plan
 transformation and its build-records native control are removed with the
 orchestration; a new-path Forwarding candidate build and release plan builder is
@@ -60,7 +59,7 @@ distinct `forwarding sign-forward-release` with the retained original five-key
 directory and complete predecessor distribution for an explicit forward
 candidate. After the #604 FJD stage D signing cutover the bound program is the
 static Linux-amd64 `ardents-next` binary and the bound template is the exact
-canonical platform unit template (`infrastructure.PlatformUnitTemplate`); the
+canonical platform unit template (`internal/host/systemd/infrastructure.service.in`); the
 signer refuses a substituted program or template. The public
 `forwarding prepare-release-plan` / `prepare-forward-release-plan` flag-based
 producers emit the closed plans from reviewed public claims; the forward plan
@@ -81,8 +80,7 @@ and direct Product Owner acceptance before any installed execution.
 The transitional JOIN orchestration and its OLD preparation are retired (#604
 FJD stage D, ADR-0125). `ardents-control join prepare-template`,
 `prepare-request`, `prepare-plan`, `prepare-hosting` and `prepare-state` were
-removed. `ardents-next platform template` emits the exact
-canonical platform unit template (`infrastructure.PlatformUnitTemplate`). The
+removed. Use `internal/host/systemd/infrastructure.service.in` as the signed unit template. The
 former `scripts/installation/prepare-join-release-plan.py` public plan
 transformation and its build-records native control are removed with the
 orchestration; a new-path JOIN candidate build and release plan builder is a
@@ -97,7 +95,7 @@ runtime. Use `join sign-initial-release` for the initial plan and the distinct
 complete predecessor distribution for an explicit forward candidate. After the
 #604 FJD stage D signing cutover the bound program is the static Linux-amd64
 `ardents-next` binary and the bound template is the exact canonical platform unit
-template (`infrastructure.PlatformUnitTemplate`); the signer refuses a
+template (`internal/host/systemd/infrastructure.service.in`); the signer refuses a
 substituted program or template. The public `join prepare-release-plan` /
 `prepare-forward-release-plan` flag-based producers emit the closed plans from
 reviewed public claims; the forward plan schema is
@@ -118,8 +116,7 @@ acceptance before any installed execution.
 The transitional Descriptor orchestration and its OLD preparation are retired
 (#604 FJD stage D, ADR-0125). `ardents-control descriptor prepare-template`,
 `prepare-request`, `prepare-plan`, `prepare-hosting` and `prepare-state` were
-removed. `ardents-next platform template` emits the exact
-canonical platform unit template (`infrastructure.PlatformUnitTemplate`). The
+removed. Use `internal/host/systemd/infrastructure.service.in` as the signed unit template. The
 former `scripts/installation/prepare-descriptor-release-plan.py` public plan
 transformation and its build-records native control are removed with the
 orchestration; a new-path Descriptor candidate build and release plan builder is
@@ -135,7 +132,7 @@ and the distinct `descriptor sign-forward-release` with the retained original
 five-key directory and complete predecessor distribution for an explicit forward
 candidate. After the #604 FJD stage D signing cutover the bound program is the
 static Linux-amd64 `ardents-next` binary and the bound template is the exact
-canonical platform unit template (`infrastructure.PlatformUnitTemplate`); the
+canonical platform unit template (`internal/host/systemd/infrastructure.service.in`); the
 signer refuses a substituted program or template. The public
 `descriptor prepare-release-plan` / `prepare-forward-release-plan` flag-based
 producers emit the closed plans from reviewed public claims; the forward plan
@@ -207,10 +204,10 @@ artifacts through Infrastructure and Enrollment. The
 Use the actual canonical compiled Linux-amd64 `ardents-next` command bytes, the
 canonical platform unit template, a release identity and positive version to
 prepare the descriptor in a fresh native output directory. Retain original
-protected inputs through physical output Close and readback. Preparation
+root-owned public inputs and their ancestors through physical output Close and readback.
+They may reside on a separate filesystem. Preparation
 produces public unsigned bytes and grants no signing or trust authority.
-`ardents-next platform template` emits that exact canonical platform unit
-template (`infrastructure.PlatformUnitTemplate`). The former
+Use `internal/host/systemd/infrastructure.service.in` as the signed unit template. The former
 `source prepare-template` producer was removed (ADR-0125).
 
 The distinct canonical `ardents infrastructure sign-release source sign-initial-release` producer
@@ -219,7 +216,7 @@ describes only `ardents/linux-amd64/node` and
 existing five-key/ordinary-three-signature and rebuild policy. After the #604
 stage 1.6 signing cutover the bound program is the static Linux-amd64
 `ardents-next` binary and the bound template is the exact canonical platform
-unit template (`infrastructure.PlatformUnitTemplate`); the signer refuses a
+unit template (`internal/host/systemd/infrastructure.service.in`); the signer refuses a
 substituted program or template. Its separate
 [closed plan and original custody](../reference/commands.md) neither reinterpret
 the Endpoint signer below nor accept an arbitrary target/message. Supply fresh
@@ -396,18 +393,17 @@ transport inputs from **externally supplied credentials**. Certificate/key/CA
 issuance, operational trust delivery, rotation/revocation and hot reload remain
 external responsibilities. This finite operation supplies no State or startup
 authority. Runtime alone reads its matching private pair and checks certificates
-again at each handshake using State's sole trusted clock.
+again at each handshake using State's sole trusted clock. The
+fresh output requires exclusive creation and successful file and directory sync. The plan and the six public certificate and CA inputs
+may be read from separate root-controlled directories. Preparation
+compares the certificate and CA digests with the plan and rechecks every
+original file through publication.
 
-The development `source serve` consumer retains the original serve plan,
-certificate, matching private-key and client-CA files/ancestors until State's
-actual Close/Wait and input observers join. Supply canonical direct regular
-single-link files; keep the private key owned by the invoking user without
-group/other access. This runtime admission does not inherit the root-only
-offline key-generation directory policy. Changed/replaced/unlinked inputs or
-access/ancestor loss retire the original process; do not edit PEM or restore a
-path to revive it. A separate explicit invocation readmits all inputs after
-original join. The clock file remains live evidence owned by State. This is
-neither credential installation/delivery nor accepted infrastructure startup.
+The development `source serve` command verifies the original plan,
+certificate, matching private key and client CA before opening State. Supply
+direct single-link files and restrict the private key to its invoking user.
+The process uses its loaded credentials through joined shutdown. A fresh launch
+reads and checks its own inputs. State continues to observe the clock file.
 
 The plan is one complete JSON object, at most 64 KiB, with no unknown, duplicate,
 null, missing or trailing fields. Its exact fields are:
@@ -459,8 +455,8 @@ stdout or diagnostics. The receipt hashes local plans but grants no authority.
 
 The caller must be Linux root with root-controlled, non-group/other-writable
 direct ancestors. Original public descriptors must be root-owned single-link
-regular files, not writable by group/other, on actual native ext4; output's
-parent is root-owned 0700 on native ext4. Original bytes/inodes/access and every
+regular files with group and other write access disabled. The Source trust plan
+and its root-owned 0700 output parent must remain under root control. Original bytes/inodes/access and every
 ancestor remain retained and reobserved through the 30-second operation. The
 finite writer performs exclusive creation, file sync/close, directory/parent
 sync and exact readback/inventory **after the final original-input barrier**.
@@ -483,7 +479,7 @@ or supplied private/seed fields refuse. The production command uses fresh
 standard-library OS-backed randomness for every Ed25519 key and refuses the
 whole attempt on a repeated public key; it never redraws a role or identity.
 
-The actual Linux-root/direct-ancestor/native-ext4 admission below applies.
+The actual Linux root and direct-ancestor admission below applies.
 The parent must be 0700, every direct ancestor root-owned without group/other
 write, and the destination previously absent. A fresh 0700 directory contains
 exclusive 0600 canonical complete PKCS8 files `state-key.pem`, ordered
@@ -608,7 +604,7 @@ Epoch and materialization verification. They admit TCP/TLS only.
 
 Linux root, root-owned non-group/other-writable direct ancestors, one original
 root-owned single-link regular 0600 PKCS#8 Ed25519 file (at most 16 KiB), and
-root-controlled native ext4 output are required. Public inputs are retained
+root-controlled output are required. Public inputs are retained
 bounded direct root-owned files without group/other write. The output parent
 must be 0700. Original descriptors, bytes, access and links are reobserved
 through use and commit. Key encoding is canonical unencrypted version-zero
@@ -724,8 +720,7 @@ separate acceptance evidence.
 Use the canonical Descriptor public commands in the [command reference](../reference/commands.md#descriptor-role-public-preparation).
 After the #604 FJD stage D signing cutover the bound program is the static
 `ardents-next` binary and the bound template is the canonical platform unit
-template (`infrastructure.PlatformUnitTemplate`, emitted by `ardents-next
-platform template`). Keep the actual program, platform template, infrastructure
+template at `internal/host/systemd/infrastructure.service.in`. Keep the actual program, platform template, infrastructure
 descriptor and four Release metadata files as the exact seven-file inventory
 input; public preparation cannot supply signatures, independently delivered
 first trust or operational build qualification. Record original input/output

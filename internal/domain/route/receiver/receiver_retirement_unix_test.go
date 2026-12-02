@@ -15,6 +15,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -24,6 +25,68 @@ type retiredReceiverListener struct{}
 // isolates Receiver's ordering without supplying any successful authority.
 type receiverSocketOrderListener struct {
 	connectionClosed <-chan struct{}
+}
+
+func TestIssuerWaitsForJoinedOrdinaryWorkWithinOriginalBounds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &Receiver{
+			queues:        framing.NewBudget(256 << 10),
+			issuerWork:    make(chan struct{}, 1),
+			issuerWaiting: make(chan struct{}, 1),
+		}
+		r.config.Issue = func(context.Context, []byte, bool) ([]byte, error) { return nil, nil }
+		active, err := r.holdIssuer(t.Context(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		returnActive := sync.OnceFunc(active)
+		defer returnActive()
+
+		type outcome struct {
+			release func()
+			err     error
+		}
+		wait := func(ctx context.Context) <-chan outcome {
+			result := make(chan outcome, 1)
+			go func() {
+				release, err := r.holdIssuer(ctx, false)
+				result <- outcome{release, err}
+			}()
+			synctest.Wait()
+			return result
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		expiring := wait(ctx)
+		if len(r.issuerWaiting) != 1 {
+			t.Fatal("ordinary issuer channel did not wait")
+		}
+		for _, bootstrap := range []bool{false, true} {
+			if release, err := r.holdIssuer(t.Context(), bootstrap); err == nil {
+				release()
+				t.Fatal("issuer admitted work beyond its active and waiting capacities")
+			}
+		}
+		time.Sleep(time.Second)
+		if result := <-expiring; result.release != nil || !errors.Is(result.err, context.DeadlineExceeded) {
+			t.Fatal("waiting issuer channel lost its original deadline", result.err)
+		}
+		next := wait(t.Context())
+		select {
+		case result := <-next:
+			if result.release != nil {
+				result.release()
+			}
+			t.Fatal("waiting issuer channel advanced before active work joined", result.err)
+		default:
+		}
+		returnActive()
+		if result := <-next; result.err != nil || result.release == nil {
+			t.Fatal("issuer capacity did not return to its waiting channel", result.err)
+		} else {
+			result.release()
+		}
+	})
 }
 
 func (receiverSocketOrderListener) Accept(context.Context, time.Duration) (transport.ClosedSharedCarrier, error) {
@@ -85,7 +148,7 @@ func TestIssuerBlockedRefusalOutputRetainsCancellationAndExclusiveWork(t *testin
 	r.config.Issue = func(context.Context, []byte, bool) ([]byte, error) {
 		return admission.EncodeClosedTokenBatchResult(admission.ClosedTokenBatchResult{Status: admission.ClosedTokenUnavailable})
 	}
-	release, err := r.holdIssuer(false)
+	release, err := r.holdIssuer(t.Context(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +185,7 @@ func TestIssuerBlockedRefusalOutputRetainsCancellationAndExclusiveWork(t *testin
 		t.Fatal("unread output completed", err)
 	default:
 	}
-	if extra, err := r.holdIssuer(false); err == nil {
+	if extra, err := r.holdIssuer(t.Context(), false); err == nil {
 		extra()
 		t.Fatal("blocked output released exclusive work")
 	}
@@ -132,7 +195,7 @@ func TestIssuerBlockedRefusalOutputRetainsCancellationAndExclusiveWork(t *testin
 	}
 	returnWork() // writer is joined; the enclosing owner may now return work
 	returnWork()
-	if next, err := r.holdIssuer(false); err != nil {
+	if next, err := r.holdIssuer(t.Context(), false); err != nil {
 		t.Fatal("joined issuer work did not return capacity", err)
 	} else {
 		next()
@@ -189,7 +252,8 @@ func TestReceiverRetainsJoinedWriterFailure(t *testing.T) {
 
 func TestReceiverDoesNotRetainPeerSessionRefusal(t *testing.T) {
 	r := &Receiver{}
-	s := framing.New(context.Background(), newLifecycleConn(false), time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), nil)
+	s := framing.Prepare(context.Background(), newLifecycleConn(false), time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), framing.Handlers{})
+	s.Start()
 	refusal := errors.New("peer session refused")
 	s.Retire(refusal)
 	if err := r.finishSession(s); !errors.Is(err, refusal) {

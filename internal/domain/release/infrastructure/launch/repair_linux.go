@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"os/user"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	nodeplan "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/process"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
@@ -60,43 +64,24 @@ func repair(ctx context.Context, role, path string) (result error) {
 	}
 	config.LocalRoleStateRoot = roots[1]
 	config.PermitWork = inputs.Check
-	switch role {
-	case "source":
-		return withRepairManager(bounded, systemd.OpenSourceRuntime, func(manager *systemd.SourceRuntime) error {
-			return state.RepairRetainedSourceProducer(bounded, config, manager, path)
-		})
-	case "forwarding":
-		return withRepairManager(bounded, systemd.OpenForwardingRuntime, func(manager *systemd.ForwardingRuntime) error {
-			return state.RepairRetainedForwardingProducer(bounded, config, manager, path, roots)
-		})
-	case "join":
-		return withRepairManager(bounded, systemd.OpenJoinRuntime, func(manager *systemd.JoinRuntime) error {
-			return state.RepairRetainedJoinProducer(bounded, config, manager, path, roots)
-		})
-	case "descriptor":
-		return withRepairManager(bounded, systemd.OpenDescriptorRuntime, func(manager *systemd.DescriptorRuntime) error {
-			return state.RepairRetainedDescriptorProducer(bounded, config, manager, path, roots)
-		})
-	case "introduction":
-		return withRepairManager(bounded, systemd.OpenIntroductionRuntime, func(manager *systemd.IntroductionRuntime) error {
-			return state.RepairRetainedIntroductionProducer(bounded, config, manager, path, roots)
-		})
+	if err := process.RequireUnprivilegedPrincipal(); err != nil {
+		return err
 	}
-	return artifacts.ErrObservedInput
-}
-
-func withRepairManager[T any, P interface {
-	*T
-	Close() error
-}](ctx context.Context, open func(context.Context) (P, error), repair func(P) error) (result error) {
-	manager, err := open(ctx)
+	principal, err := user.Lookup(systemd.InfrastructureAccount(role))
+	if err != nil || principal.Uid != strconv.Itoa(os.Geteuid()) || principal.Gid != strconv.Itoa(os.Getegid()) {
+		return artifacts.ErrObservedInput
+	}
+	manager, err := systemd.OpenServiceReference(bounded, role)
 	if manager != nil {
 		defer func() { result = errors.Join(result, manager.Close()) }()
 	}
 	if err != nil {
 		return err
 	}
-	return repair(manager)
+	if role == "source" {
+		return repairRetainedSourceProducer(bounded, config, manager, path)
+	}
+	return repairNodeProducer(bounded, role, config, manager, path, roots)
 }
 
 // RunRepair adapts retained recovery to the command writers and exit status.
@@ -105,7 +90,7 @@ func RunRepair(ctx context.Context, role string, args []string, out, diagnostic 
 		return 2
 	}
 	if err := repair(ctx, role, args[0]); err != nil {
-		if serving.WriteFailureReport(diagnostic, "repair", &serving.Terminal{FirstOwner: "state", First: err}, nil) != nil {
+		if serving.WriteFailureReport(diagnostic, "repair", &serving.Terminal{FirstOwner: "state", First: err}) != nil {
 			return 2
 		}
 		return 1

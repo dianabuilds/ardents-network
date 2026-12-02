@@ -109,14 +109,12 @@ func TestSourceCallerCancellationDuringBlockedReadyOutputRetainsCaller(t *testin
 	owner := &sourcePipeLifetime{}
 	joined := make(chan error, 1)
 	go func() {
-		joined <- superviseSource(ctx, owner, func() error {
-			select {
-			case <-checked:
-			default:
+		joined <- serving.Supervise(ctx, owner, deny, func(ctx context.Context, event serving.Event) error {
+			if event.Phase == "listening" {
 				close(checked)
 			}
-			return nil
-		}, deny, writer, io.Discard, nil)
+			return Events(writer, io.Discard)(ctx, event)
+		})
 	}()
 	<-checked
 	cancel()
@@ -125,16 +123,8 @@ func TestSourceCallerCancellationDuringBlockedReadyOutputRetainsCaller(t *testin
 	}
 }
 
-type sourceFailureWriter func([]byte) (int, error)
-
-func (writer sourceFailureWriter) Write(raw []byte) (int, error) { return writer(raw) }
-
 type sourceLifetime interface {
 	Current() (state.Snapshot, error)
 	Wait(context.Context) error
 	Close() error
-}
-
-func superviseSource(ctx context.Context, owner sourceLifetime, check func() error, deny context.CancelFunc, out, diagnostic io.Writer, joinInputs func() error) error {
-	return serving.Supervise(ctx, owner, check, deny, Events(out, diagnostic), joinInputs)
 }

@@ -17,6 +17,7 @@ import (
 // Connection. The original acquisition remains held until Close joins all
 // framing and lower-channel borrowers.
 type Joined struct {
+	fund        func(context.Context) error
 	acquisition *Acquisition
 	session     *framing.Session
 	lane        *framing.Lane
@@ -54,22 +55,31 @@ func (j *Joined) CheckResponderScope(scope *prefix.ResponderScope) error {
 	return borrow.CheckScope(scope)
 }
 
-// CheckSourceCaller reobserves this exact physical acquisition under its
-// original Source scope. One full observation covers their retained identical
-// leg and authentic observer; provenance and local seals are checked on both
-// sides, including the original caller and absolute bounds.
-func (j *Joined) CheckSourceCaller(scope *prefix.SourceScope, caller context.Context, network, profile [32]byte, end time.Time) error {
-	if j == nil || j.acquisition == nil {
+// CheckSourceCaller matches this exact acquisition, original Source, caller,
+// profile and bounds. A full observation covers the same retained leg on
+// both sides. Only the TLS borrower uses the local match alone, paired with
+// Read/Write, which observe that acquisition before and after physical I/O.
+func (j *Joined) CheckSourceCaller(scope *prefix.SourceScope, caller context.Context, network, profile [32]byte, end time.Time, observe bool) error {
+	if j == nil || j.acquisition == nil || j.session == nil || j.lane == nil {
 		return errors.New("route JOIN original stream unavailable")
 	}
 	borrow, ok := j.acquisition.borrows.(*prefix.SourceJoinBorrow)
 	if !ok {
 		return errors.New("JOIN has no original scoped Source")
 	}
-	if err := borrow.MatchSourceCaller(scope, caller, network, profile, end); err != nil {
+	match := func() error {
+		j.acquisition.mu.Lock()
+		original := j.acquisition.stream == j
+		j.acquisition.mu.Unlock()
+		if !original {
+			return errors.New("route JOIN original stream unavailable")
+		}
+		return borrow.MatchSourceCaller(scope, caller, network, profile, end)
+	}
+	if err := match(); err != nil || !observe {
 		return err
 	}
-	return errors.Join(j.CheckOriginal(), borrow.MatchSourceCaller(scope, caller, network, profile, end))
+	return errors.Join(j.CheckOriginal(), match())
 }
 
 // CheckOriginal reobserves this exact acquisition; it does not authorize a
@@ -157,6 +167,11 @@ func (j *Joined) Read(body []byte) (int, error) {
 	if err := j.acquisition.current(); err != nil {
 		return 0, err
 	}
+	if j.fund != nil && len(body) > 0 {
+		if err := j.fund(j.acquisition.ctx); err != nil {
+			return 0, err
+		}
+	}
 	n, err := j.lane.Read(body)
 	if current := j.acquisition.current(); current != nil {
 		return 0, errors.Join(err, current)
@@ -171,8 +186,30 @@ func (j *Joined) Write(body []byte) (int, error) {
 	if err := j.acquisition.current(); err != nil {
 		return 0, err
 	}
+	if j.fund != nil && len(body) > 0 {
+		if err := j.fund(j.acquisition.ctx); err != nil {
+			return 0, err
+		}
+	}
 	n, err := j.lane.Write(body)
 	return n, errors.Join(err, j.acquisition.current())
+}
+
+// RecordWriteLimit reports the largest write that fits one BYTES frame at
+// the original lane's framing depth. It grants no credit or authority.
+func (j *Joined) RecordWriteLimit() int {
+	if j == nil {
+		return 0
+	}
+	return j.lane.RecordWriteLimit()
+}
+
+// RetainTLSBatch borrows the buffer already reserved by this exact JOIN.
+func (j *Joined) RetainTLSBatch() (func(), error) {
+	if j == nil {
+		return nil, net.ErrClosed
+	}
+	return j.lane.RetainJoinBatch()
 }
 
 func (j *Joined) CloseWrite() error {

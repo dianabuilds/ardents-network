@@ -18,6 +18,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/quota"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // ResultSetup is detached filesystem and pin configuration. Runtime owners
@@ -111,7 +112,7 @@ func DecodeSetupLedgerBinding(raw []byte) (quota.LedgerBinding, error) {
 func resultFields(raw []byte, names ...string) (map[string]json.RawMessage, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
-	if artifacts.UniqueJSON(d) != nil {
+	if strictjson.UniqueJSON(d) != nil {
 		return nil, ErrInvalid
 	}
 	if _, err := d.Token(); err != io.EOF {
@@ -261,7 +262,7 @@ func DecodeKeyBinding(raw []byte) (Binding, error) {
 // facts still require the accounting owner's authenticated validation.
 func DecodeBatchFacts(raw []byte) (admission.Facts, error) {
 	var values map[string]string
-	if err := artifacts.DecodeObject(raw, &values); err != nil || len(values) != 10 {
+	if err := strictjson.DecodeObject(raw, &values); err != nil || len(values) != 10 {
 		return admission.Facts{}, ErrInvalid
 	}
 	var facts admission.Facts
@@ -301,7 +302,7 @@ func admissionHex(value string, n int) ([]byte, error) {
 	return raw, nil
 }
 func admissionTime(value string) (time.Time, error) {
-	t, ok := artifacts.ParseUTCSecond(value)
+	t, ok := strictjson.ParseUTCSecond(value)
 	if !ok {
 		return time.Time{}, errors.New("invalid-input")
 	}

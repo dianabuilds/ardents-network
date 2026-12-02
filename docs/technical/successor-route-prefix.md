@@ -166,7 +166,7 @@ Network owns signed State/profile acceptance, conflict/time history and current
 membership. Admission Stock durably marks presentation before returning token
 bytes. Receiving Admission owns verification, capacity-before-spend ordering,
 irreversible debit and finite Grant transfer. Hosting owns the independent
-provider budget and work/termination reservations. Route receives these narrow
+provider budget and work/termination reservations when a local quota is configured. An ordinary installed Endpoint and an unmetered Forwarding or JOIN relay perform no provider accounting. Route receives these narrow
 operations from command composition and never implements their decisions.
 
 Composition wraps the Hosting return in `Channel.HoldReservation`. An Admission
@@ -413,6 +413,9 @@ capacity with the Admission class's 32 MiB; the matching ACCEPT costs another
 21 bytes from that replacement. A cumulative usage witness preserves intervening
 child debits instead of resetting history or adding another allowance. A refused,
 invalid or missing acknowledgement cannot authorize replacement or token replay.
+The sole reader observes current authority before committing and debiting ACCEPT.
+The caller makes one fresh observation before returning the result. Authority
+loss at that handoff retires the parent and preserves the already charged bytes.
 
 Command composition reserves the positive additional shared ingress/egress
 envelope through the same Hosting owner and exact original reservation before
@@ -560,7 +563,11 @@ the writer joins. This mechanical control issues only Unavailable; it does not
 establish successful blocked RESULT output through a complete admitted Carrier.
 
 Receiving issuer work is exclusive before private Admission and is retained
-through joined payload retirement and work reservation return. For ordinary
+through joined payload retirement and work reservation return. One ordinary
+channel may wait for that slot before receiving Admission, under its original
+caller and HELLO deadline. It reobserves current authority before Admission.
+A full waiting position and busy restricted bootstrap refuse immediately.
+For ordinary
 admitted issuance, Route joins the original TLS exchange and all selected
 lower writes, then returns the Hosting work share and releases the exclusive
 slot before sending the existing clean lower CLOSE. The original Hosting
@@ -572,8 +579,8 @@ lane's retirement. A refused CLOSE or failed write still fails the exchange.
 The holder ends its lower sending
 direction and waits for the relay's clean CLOSE under its original deadline.
 Directional EOF alone is insufficient. Restricted bootstrap keeps its separate
-existing claim and retirement contract. A busy peer cannot spend
-another Control token at the receiver or start another signing operation.
+existing claim and retirement contract. Waiting grants no receiving spend
+or signing operation.
 Its holder presentation and pending allocation are nevertheless irreversible;
 an explicit same-prefix retry retains the original batch and delivery binding.
 If the work share cannot be returned, the receiving owner retains that failure

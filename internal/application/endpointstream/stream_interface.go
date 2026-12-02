@@ -10,8 +10,11 @@ import (
 // retains the original caller lifetime and separately bounded Connections.
 const ReaderTimeout = 60 * time.Second
 
-// ByteStreamSegmentDirectionalLimit bounds one Connection segment per direction.
-const ByteStreamSegmentDirectionalLimit uint64 = 4 << 20
+// PublisherSetupTimeout bounds initial local publication, including its admission.
+const PublisherSetupTimeout = 10 * time.Minute
+
+// BoundedByteStreamDirectionalLimit is the per-direction bound for the qualification byte stream.
+const BoundedByteStreamDirectionalLimit uint64 = 8 << 20
 
 // Stream is one authenticated opaque Application byte stream. Read and Write
 // may proceed concurrently; the transport splits writes into frames of at

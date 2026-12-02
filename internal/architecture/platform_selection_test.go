@@ -113,7 +113,6 @@ func TestInfrastructureExecutableMechanismHasExactPlatformSelection(t *testing.T
 			"internal/domain/network/source/preparation/state_files_linux.go",
 			"internal/domain/network/source/preparation/state_files_linux_test.go",
 			"internal/host/artifacts/protected_input_linux.go",
-			"internal/host/artifacts/protected_storage_linux.go",
 			"internal/domain/network/source/command/inspect_linux.go",
 			"internal/domain/network/source/inspection/inspection_linux.go",
 			"internal/domain/network/source/inspection/inspection_linux_test.go",
@@ -127,7 +126,6 @@ func TestInfrastructureExecutableMechanismHasExactPlatformSelection(t *testing.T
 			"internal/domain/release/infrastructure/signing/node_release_linux.go",
 			"internal/domain/release/infrastructure/signing/node_release_predecessor_linux.go",
 			"internal/domain/release/infrastructure/signing/join_release_plan_linux_test.go",
-			"internal/domain/release/infrastructure/join_admission.go",
 			"internal/host/artifacts/output_linux.go",
 			"internal/domain/release/infrastructure/signing/source_release_linux.go",
 			"internal/domain/release/infrastructure/signing/source_release_predecessor_linux.go",
@@ -139,11 +137,8 @@ func TestInfrastructureExecutableMechanismHasExactPlatformSelection(t *testing.T
 			"internal/domain/node/provisioning/sourcegenesis/plan_linux_test.go",
 			"internal/domain/node/provisioning/sourcegenesis/plan_linux.go",
 			"internal/host/artifacts/key_linux.go",
-			"internal/host/systemd/node_slots_linux.go",
-			"internal/host/systemd/node_slots_linux_test.go",
 			"internal/host/systemd/reference_objects_linux_test.go",
 			"internal/host/systemd/manager_properties_linux.go",
-			"internal/host/systemd/source_manager_linux.go",
 			"internal/domain/release/history_binding_linux.go",
 			"internal/domain/release/history_binding_linux_test.go",
 		} {
@@ -218,7 +213,7 @@ func TestInfrastructureExecutableMechanismHasExactPlatformSelection(t *testing.T
 // internal/host/durablefile inspection port and the de-tagged consumer mechanisms
 // keep their exact inode-identity, root-custody, mode-bit and single-link
 // semantics on both platforms. Every other platform receives the same explicit
-// typed refusal; the genuine Linux ext4 storage floor and the Linux output
+// typed refusal; the Linux root-owned input and output
 // composition keep their Linux boundary.
 func TestCohort0UnixFamilyInspectionPortSelection(t *testing.T) {
 	root := repositoryRoot(t)
@@ -269,7 +264,6 @@ func TestCohort0UnixFamilyInspectionPortSelection(t *testing.T) {
 		}
 		for _, name := range []string{
 			"internal/host/durablefile/inode_times_linux.go",
-			"internal/host/artifacts/protected_storage_linux.go",
 			"internal/domain/node/provisioning/networkpreparation/prepare_linux.go",
 		} {
 			selected, err := profile.MatchFile(path.Join(root, path.Dir(name)), path.Base(name))
@@ -303,7 +297,7 @@ func TestCohort0UnixFamilyInspectionPortSelection(t *testing.T) {
 // index recheck, re-proven at runtime against netstat. The macOS measure files
 // keep their darwin-only boundary as a genuine platform port. Every other
 // platform receives the same explicit typed refusal. The Linux-only retained
-// history inspection keeps its ext4 floor and root-only lease, with a !linux
+// history inspection keeps its original identity and root-only lease, with a !linux
 // typed refusal elsewhere. No weaker accepting path is introduced.
 func TestHostingUnixLeasePortSelection(t *testing.T) {
 	root := repositoryRoot(t)
@@ -373,7 +367,7 @@ func TestHostingUnixLeasePortSelection(t *testing.T) {
 // profile codecs, the public report writer, the release-key receipt and the
 // pure option-grammar and closed-profile signing-transcript leaves they compose.
 // The genuine Linux boundaries stay Linux with the same explicit typed refusal
-// elsewhere: the ext4 storage floor and protected input/output composition
+// elsewhere: protected input/output composition
 // (artifacts output/protected_input/protected_storage, network_preparation),
 // the Enrollment infrastructure inventory and its /proc/self/exe running-program
 // proof (a macOS port needs a security-equivalent proc_pidpath point capability,
@@ -428,7 +422,6 @@ func TestCohort2bReleaseProvisioningUnixPortSelection(t *testing.T) {
 			"internal/domain/node/provisioning/initial_network_keys_linux.go",
 			"internal/host/artifacts/output_linux.go",
 			"internal/host/artifacts/protected_input_linux.go",
-			"internal/host/artifacts/protected_storage_linux.go",
 			"internal/domain/enrollment/infrastructure_snapshot_linux.go",
 			"internal/domain/enrollment/infrastructure_process_linux.go",
 			"internal/domain/release/infrastructure/preparation_linux.go",
@@ -703,7 +696,7 @@ func TestP1BBatch3PureProductionRunsOnEveryMandatoryTarget(t *testing.T) {
 // launches no native worker itself; publisher launches the native worker
 // (LaunchPublisher/LaunchByteStreamPublisher) BEFORE openPublication, so macOS
 // receives the typed worker refusal before any root state; snapshot imports the
-// caller input read-only (localsnapshot.Read creates no filesystem state or
+// caller input read-only (snapshot.Read creates no filesystem state or
 // authority) before the same typed launch refusal; byte_stream composes only the
 // portable application/endpointstream contract, not the Refuse typed-refusal projection.
 // They move to linux || darwin and their opening/snapshot refusals narrow to

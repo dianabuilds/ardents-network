@@ -10,6 +10,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment"
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
@@ -102,7 +103,7 @@ func readSourceReleasePredecessor(ctx context.Context, inputs *artifactio.Inputs
 		}
 		*destination = version.Signed.Version
 	}
-	return p, errors.Join(check(), inputs.CheckProtected(), p.candidate.Check())
+	return p, errors.Join(check(), inputs.CheckRootOwned(), p.candidate.Check())
 }
 
 // Exact retained resources and custom declarations, rather than an equal version
@@ -162,34 +163,31 @@ func (p *sourceReleasePredecessor) matchKeys(ids []string) error {
 	return nil
 }
 
+// The first authenticated program establishes the four diagnostic metadata
+// floors. The subsequent candidate check authenticates both target byte images
+// together under those floors before any successor signature.
+func predecessorProgram(ctx context.Context, v *release.Verifier, original map[string][]byte, network string, reference time.Time) (release.Inputs, error) {
+	files, err := release.StaticMetadataFiles(original["root.json"], original["timestamp.json"], original["snapshot.json"], original["targets.json"])
+	if err != nil {
+		return release.Inputs{}, err
+	}
+	in := release.Inputs{
+		RootBytes: original["root.json"], Files: files, TargetPath: infrastructure.ProgramTarget, Artifact: original[infrastructure.ProgramName],
+		Local: release.LocalEnvironment{Platform: "linux-amd64", Architecture: "amd64", Environment: "alpha", Network: network, RefTime: reference},
+	}
+	decision := v.Evaluate(ctx, in)
+	if _, ok := decision.Authorization(); !ok {
+		return release.Inputs{}, errors.Join(artifactio.ErrInput, decision.Err())
+	}
+	return in, nil
+}
+
 func (p *sourceReleasePredecessor) authenticate(ctx context.Context, v *release.Verifier, plan sourceReleasePlan) error {
-	files, err := release.StaticMetadataFiles(p.files["root.json"], p.files["timestamp.json"], p.files["snapshot.json"], p.files["targets.json"])
+	in, err := predecessorProgram(ctx, v, p.files, plan.Network, plan.Reference)
 	if err != nil {
 		return err
 	}
-	var proofs []release.Authorization
-	for i, target := range []string{infrastructure.ProgramTarget, infrastructure.GenerationTarget} {
-		artifact := p.files[infrastructure.ProgramName]
-		if i == 1 {
-			artifact = p.files[infrastructure.DescriptorName]
-		}
-		decision := v.Evaluate(ctx, release.Inputs{RootBytes: p.files["root.json"], Files: files, TargetPath: target, Artifact: artifact,
-			Local: release.LocalEnvironment{Platform: "linux-amd64", Architecture: "amd64", Environment: "alpha", Network: plan.Network, RefTime: plan.Reference}})
-		proof, ok := decision.Authorization()
-		if !ok {
-			return errors.Join(artifactio.ErrInput, decision.Err())
-		}
-		proofs = append(proofs, proof)
-	}
-	if err := v.CheckAuthorizations(ctx, proofs...); err != nil {
-		return err
-	}
-	// Reevaluate through Installation's actual coherent-pair consumer. This
-	// binds both signed target identities to the exact predecessor descriptor
-	// after the seed evaluations have established complete diagnostic floors.
-	a, err := infrastructure.AuthenticateCandidate(ctx, v, p.candidate, release.Inputs{
-		RootBytes: p.files["root.json"], Files: files, TargetPath: infrastructure.ProgramTarget, Artifact: p.files[infrastructure.ProgramName],
-		Local: release.LocalEnvironment{Platform: "linux-amd64", Architecture: "amd64", Environment: "alpha", Network: plan.Network, RefTime: plan.Reference}})
+	a, err := infrastructure.AuthenticateCandidate(ctx, v, p.candidate, in)
 	if err != nil {
 		return err
 	}

@@ -1,7 +1,6 @@
 package administration
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -12,34 +11,23 @@ import (
 )
 
 const (
-	// MaximumSnapshotBytes bounds the in-memory compatibility adapter.
-	MaximumSnapshotBytes = 4 << 20
-	// SnapshotTimeout bounds the entire Snapshot request, without renewal after input.
+	// SnapshotTimeout bounds an idle staging exchange and completion after its last byte.
 	SnapshotTimeout      = 45 * time.Second
 	snapshotRequest      = "stage-v1\n"
 	snapshotCommit  byte = 1
 	snapshotReady        = "ready\n"
 )
 
-// SnapshotPublisher extends the existing owner-authorized Administration
-// boundary with document bytes, never a host path or publication authority.
-// PublishSnapshot must authorize and commit the publication before returning
-// nil. The input is borrowed only until return; retaining it requires a copy.
-// Owners that do not implement this operation refuse it without calling Publish.
-type SnapshotPublisher interface {
-	PublishSnapshot(context.Context, []byte) error
-}
+var errSnapshotRefused = errors.New("local Service snapshot input refused")
 
 func requestSnapshot(ctx context.Context, path string, stage func(io.ReadWriter) error) (Outcome, error) {
-	ctx, cancel := context.WithTimeout(ctx, SnapshotTimeout)
-	defer cancel()
 	return requestOperation(ctx, path, func(output io.ReadWriter) error {
 		if err := stage(output); err != nil {
 			return err
 		}
 		_, err := output.Write([]byte{snapshotCommit})
 		return err
-	}, Published)
+	}, Published, SnapshotTimeout)
 }
 
 func beginSnapshot(connection io.ReadWriter, size int64) error {
@@ -54,12 +42,12 @@ func beginSnapshot(connection io.ReadWriter, size int64) error {
 		return err
 	}
 	if string(response[:]) != snapshotReady {
-		return errors.New("local Service snapshot input refused")
+		return errSnapshotRefused
 	}
 	return nil
 }
 
-func (server *server) handleSnapshot(connection *net.UnixConn, input io.Reader, deadline time.Time) {
+func (server *server) handleSnapshot(connection *net.UnixConn, input io.Reader) {
 	// Publish the terminal response only after the reserved operation joins
 	// and releases the admission slot. Receipt permits the next local request.
 	response := "unavailable\n"
@@ -68,8 +56,7 @@ func (server *server) handleSnapshot(connection *net.UnixConn, input io.Reader, 
 			writeResponse(connection, response)
 		}
 	}()
-	owner, ok := server.owner.(SnapshotPublisher)
-	if !ok && server.stageSnapshot == nil {
+	if server.stageSnapshot == nil {
 		return
 	}
 	// Ordinary withdrawal remains reachable while staging is in progress.
@@ -84,17 +71,25 @@ func (server *server) handleSnapshot(connection *net.UnixConn, input io.Reader, 
 		return
 	}
 	length := binary.BigEndian.Uint64(size[:])
-	if length > math.MaxInt64 || server.stageSnapshot == nil && length > MaximumSnapshotBytes {
+	if length > math.MaxInt64 {
 		return
 	}
-	// Input keeps its original fifteen-second bound. Publication receives only
-	// the remainder of the deadline established before reading the request.
-	ctx, cancel := context.WithDeadline(server.ctx, deadline)
+	ctx, cancel := context.WithCancel(server.ctx)
 	defer cancel()
+	watchdog := time.AfterFunc(SnapshotTimeout, cancel)
+	defer watchdog.Stop()
+	if socketInput, ok := input.(requestInput); ok {
+		socketInput.deadline = time.Time{}
+		input = socketInput
+	}
+	input = snapshotProgressReader{input, watchdog}
+	if err := connection.SetWriteDeadline(time.Now().Add(SnapshotTimeout)); err != nil {
+		return
+	}
 	if err := localRequestError(ctx, nil); err != nil {
 		return
 	}
-	if err := server.publishSnapshot(ctx, connection, input, int64(length), owner); err != nil {
+	if err := server.publishSnapshot(ctx, connection, input, int64(length)); err != nil {
 		if errors.Is(err, errSnapshotUnreadTail) {
 			response = ""
 		}
@@ -105,7 +100,7 @@ func (server *server) handleSnapshot(connection *net.UnixConn, input io.Reader, 
 	}
 }
 
-func (server *server) publishSnapshot(ctx context.Context, connection *net.UnixConn, input io.Reader, length int64, owner SnapshotPublisher) error {
+func (server *server) publishSnapshot(ctx context.Context, connection *net.UnixConn, input io.Reader, length int64) error {
 	receive := func(receiveContext context.Context, output io.Writer) error {
 		interrupted := make(chan struct{})
 		stop := context.AfterFunc(receiveContext, func() {
@@ -129,18 +124,26 @@ func (server *server) publishSnapshot(ctx context.Context, connection *net.UnixC
 		if err := localRequestError(receiveContext, nil); err != nil {
 			return err
 		}
-		deadline, _ := ctx.Deadline()
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			deadline = time.Now().Add(SnapshotTimeout)
+		}
 		return connection.SetWriteDeadline(deadline)
 	}
-	if server.stageSnapshot != nil {
-		return server.stageSnapshot(ctx, length, receive)
+	return server.stageSnapshot(ctx, length, receive)
+}
+
+type snapshotProgressReader struct {
+	input io.Reader
+	timer *time.Timer
+}
+
+func (r snapshotProgressReader) Read(p []byte) (int, error) {
+	n, err := r.input.Read(p)
+	if n > 0 {
+		r.timer.Reset(SnapshotTimeout)
 	}
-	body := bytes.NewBuffer(make([]byte, 0, int(length)))
-	defer func() { clear(body.Bytes()) }()
-	if err := receive(ctx, body); err != nil {
-		return err
-	}
-	return owner.PublishSnapshot(ctx, body.Bytes())
+	return n, err
 }
 
 var errSnapshotUnreadTail = errors.New("local Service snapshot surplus exceeds its drain bound")

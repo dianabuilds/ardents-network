@@ -16,8 +16,6 @@ test -r /sys/fs/cgroup/cgroup.controllers
 : "${ARDENTS_NODE_OWNER_TEST_SHA256:?independent Node owner test digest is required}"
 : "${ARDENTS_NODE_E2E_TEST:?Node e2e test binary is required}"
 : "${ARDENTS_NODE_E2E_TEST_SHA256:?independent Node e2e digest is required}"
-: "${ARDENTS_NODE_RESOURCE_TEST:?native resource test binary is required}"
-: "${ARDENTS_NODE_RESOURCE_TEST_SHA256:?independent resource test digest is required}"
 
 verify() {
     case "$1" in /*) ;; *) echo 'native artifact path must be absolute' >&2; exit 2;; esac
@@ -30,25 +28,8 @@ verify "$ARDENTS_NODE_NATIVE_COMMAND" "$ARDENTS_NODE_NATIVE_COMMAND_SHA256"
 verify "$ARDENTS_NODE_OWNER_TEST" "$ARDENTS_NODE_OWNER_TEST_SHA256"
 "$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeNodeIssuerOperationProcess$' | grep -Fx TestNativeNodeIssuerOperationProcess >/dev/null
 verify "$ARDENTS_NODE_E2E_TEST" "$ARDENTS_NODE_E2E_TEST_SHA256"
-verify "$ARDENTS_NODE_RESOURCE_TEST" "$ARDENTS_NODE_RESOURCE_TEST_SHA256"
 
 # Discovery is part of the selected Issuer profile; zero-test runs fail.
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeIssuerBootstrapOrdinaryAndFreshSpendBothCarriers$' | grep -Fx TestNativeIssuerBootstrapOrdinaryAndFreshSpendBothCarriers >/dev/null
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeIssuerOriginalFailureBothCarriers$' | grep -Fx TestNativeIssuerOriginalFailureBothCarriers >/dev/null
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeIssuerPartialStartupRefusalsBothCarriers$' | grep -Fx TestNativeIssuerPartialStartupRefusalsBothCarriers >/dev/null
-"$ARDENTS_NODE_E2E_TEST" -test.list='^TestNativeIssuerUnavailableCompletionRetainsOriginalProducerBothCarriers$' | grep -Fx TestNativeIssuerUnavailableCompletionRetainsOriginalProducerBothCarriers >/dev/null
-"$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeIssuer' | grep '^TestNativeIssuerOperationJoinAndExactRetryBothCarriers$' >/dev/null
-"$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeIssuer' | grep '^TestNativeIssuerStorageUncertaintyBothCarriers$' >/dev/null
-"$ARDENTS_NODE_RESOURCE_TEST" -test.list='^TestOriginalNativeIssuer' | grep '^TestOriginalNativeIssuerProcessProfile$' >/dev/null
-"$ARDENTS_NODE_RESOURCE_TEST" -test.list='^TestOriginalNativeIssuer' | grep '^TestOriginalNativeIssuerEvidenceLossRetainsActualCloseFailure$' >/dev/null
-"$ARDENTS_NODE_RESOURCE_TEST" -test.list='^TestOriginalNativeIssuer' | grep '^TestOriginalNativeIssuerManagedMemoryPressureRetires$' >/dev/null
-unit=ardents-issuer-resource-native-$$.service
-systemd-run --quiet --wait --pipe --collect --unit="$unit" \
-    --property=CPUQuota=100% --property=CPUQuotaPeriodSec=100ms \
-    --property=MemoryMax=1G --property=MemoryHigh=768M --property=TasksMax=256 \
-    --property=LimitNOFILE=1024 --property=RuntimeMaxSec=120s \
-    --setenv=GOMAXPROCS=1 --setenv=GOMEMLIMIT=512MiB \
-    -- "$ARDENTS_NODE_RESOURCE_TEST" -test.v=true -test.run='^TestOriginalNativeIssuer' -test.timeout=90s
 
 # Independent lifecycle and issuing-operation workloads each retain the same
 # registered process timeout. Both are mandatory and execute sequentially under
@@ -59,9 +40,12 @@ TestNativeIssuerOriginalAuthorityAndJoinBothCarriers
 TestNativeIssuerStorageUncertaintyBothCarriers'
 discovered=$("$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeIssuer' | grep '^TestNativeIssuer' | sort)
 test "$discovered" = "$expected" || { echo 'Issuer workload discovery differs' >&2; exit 2; }
-"$ARDENTS_NODE_OWNER_TEST" -test.list='^TestNativeIssuerOriginalAuthorityAndJoinBothCarriers$' | grep -Fx TestNativeIssuerOriginalAuthorityAndJoinBothCarriers >/dev/null
-"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeIssuerOriginalAuthorityAndJoinBothCarriers$' -test.timeout=3m
-"$ARDENTS_NODE_OWNER_TEST" -test.v=true -test.run='^TestNativeIssuer(OperationJoinAndExactRetryTCP|StorageUncertaintyTCP)$' -test.timeout=3m
-"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeIssuerPartialStartupRefusalsBothCarriers$' -test.timeout=3m
-"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeIssuerUnavailableCompletionRetainsOriginalProducerBothCarriers$' -test.timeout=3m
-"$ARDENTS_NODE_E2E_TEST" -test.v=true -test.run='^TestNativeIssuer(BootstrapOrdinaryAndFreshSpendTCP|OriginalFailureTCP)$' -test.timeout=3m
+sh "$(dirname "$0")/run-test-group.sh" "$ARDENTS_NODE_OWNER_TEST" "$1" TestNativeIssuerOriginalAuthorityAndJoinBothCarriers
+sh "$(dirname "$0")/run-test-group.sh" "$ARDENTS_NODE_OWNER_TEST" "$1" \
+    TestNativeIssuerOperationJoinAndExactRetryBothCarriers \
+    TestNativeIssuerStorageUncertaintyBothCarriers
+sh "$(dirname "$0")/run-test-group.sh" "$ARDENTS_NODE_E2E_TEST" "$1" TestNativeIssuerPartialStartupRefusalsBothCarriers
+sh "$(dirname "$0")/run-test-group.sh" "$ARDENTS_NODE_E2E_TEST" "$1" TestNativeIssuerUnavailableCompletionRetainsOriginalProducerBothCarriers
+sh "$(dirname "$0")/run-test-group.sh" "$ARDENTS_NODE_E2E_TEST" "$1" \
+    TestNativeIssuerBootstrapOrdinaryAndFreshSpendBothCarriers \
+    TestNativeIssuerOriginalFailureBothCarriers

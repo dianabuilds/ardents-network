@@ -8,8 +8,8 @@ import (
 	"io"
 )
 
-// RunNative reports unavailable native platform operations.
-func RunNative(_ context.Context, _ []string, out io.Writer) int {
+// Run reports unavailable native platform operations.
+func Run(_ context.Context, _ []string, out io.Writer) int {
 	if json.NewEncoder(out).Encode(struct {
 		Operation string `json:"operation"`
 		Phase     string `json:"phase"`

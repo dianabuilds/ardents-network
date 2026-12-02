@@ -69,17 +69,14 @@ func TestSourcePreparationNativeInitialReleasePurposeAndKeyCustody(t *testing.T)
 	parent := sourceArtifactNativeParent(t)
 	command, _ := sourceNativePinnedProgram(t, "ARDENTS_INFRASTRUCTURE_RELEASE_PROGRAM")
 	nextPath, nextBytes := sourceNativePinnedProgram(t, "ARDENTS_SOURCE_NEXT_PROGRAM")
-	preparedTemplate, err := exec.CommandContext(t.Context(), nextPath, "platform", "template").Output()
-	if err != nil || !bytes.Equal(preparedTemplate, []byte(systemd.PlatformUnitTemplate)) {
-		t.Fatal("canonical platform template producer", err)
-	}
+	preparedTemplate := []byte(systemd.InfrastructureTemplate())
 	program, template, descriptor := filepath.Join(parent, "node"), filepath.Join(parent, "template"), filepath.Join(parent, "descriptor")
 	for path, raw := range map[string][]byte{program: nextBytes, template: preparedTemplate} {
 		if err := os.WriteFile(path, raw, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	descriptorBytes, err := infrastructure.PrepareRuntimeDescriptor("source", "one", 1, nextBytes, []byte(systemd.PlatformUnitTemplate))
+	descriptorBytes, err := infrastructure.PrepareRuntimeDescriptor("source", "one", 1, nextBytes, []byte(systemd.InfrastructureTemplate()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +297,7 @@ func TestSourcePreparationNativeInitialReleasePurposeAndKeyCustody(t *testing.T)
 	if err := os.WriteFile(program, foreignProgram, 0600); err != nil {
 		t.Fatal(err)
 	}
-	badDescriptor, err := infrastructure.PrepareRuntimeDescriptor("source", "one", 1, foreignProgram, []byte(systemd.PlatformUnitTemplate))
+	badDescriptor, err := infrastructure.PrepareRuntimeDescriptor("source", "one", 1, foreignProgram, []byte(systemd.InfrastructureTemplate()))
 	if err != nil {
 		t.Fatal(err)
 	}

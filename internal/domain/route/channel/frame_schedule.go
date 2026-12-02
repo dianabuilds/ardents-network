@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
@@ -46,7 +47,7 @@ func (e *frameRetirement) Unwrap() error { return net.ErrClosed }
 // scheduleLocked serves new control first, then one round-robin data frame
 // before another control. A credit waiter never enters this queue.
 func (s *Session) scheduleLocked() {
-	if s.stopped || len(s.output) == 0 || len(s.writer) != 0 {
+	if s.stopped || len(s.output) == 0 || s.writing {
 		return
 	}
 	control, data, wrap := -1, -1, -1
@@ -75,7 +76,7 @@ func (s *Session) scheduleLocked() {
 		return
 	}
 	t := s.output[chosen]
-	s.output = append(s.output[:chosen], s.output[chosen+1:]...)
+	s.output = slices.Delete(s.output, chosen, chosen+1)
 	t.selected = true
 	t.queuedMetric.Add(-1)
 	t.queuedMetric = measurement.Gauge{}
@@ -83,14 +84,16 @@ func (s *Session) scheduleLocked() {
 	if !t.control {
 		s.lastData = t.lane.id
 	}
-	s.writer <- struct{}{}
-	close(t.ready)
+	s.writing = true
+	if t.ready != nil {
+		close(t.ready)
+	}
 }
 
 func (s *Session) turn(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (func(), error) {
 	defer measurement.Begin(runtimeevent.RouteOutputWait).End()
 
-	t := &frameTurn{lane: l, control: f.Kind != ardp.KindBytes, ready: make(chan struct{})}
+	t := &frameTurn{lane: l, control: f.Kind != ardp.KindBytes}
 	s.mu.Lock()
 	if s.stopped || s.finishingRole || l.peerClosed || (!terminal && l.closed) {
 		s.mu.Unlock()
@@ -136,6 +139,11 @@ func (s *Session) turn(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (func
 	s.writes.Add(1)
 	l.writes.Add(1)
 	s.scheduleLocked()
+	selected := t.selected
+	if !selected {
+		// A queued frame is notified by the next owner of the session lock.
+		t.ready = make(chan struct{})
+	}
 	s.mu.Unlock()
 	finish := func() {
 		s.mu.Lock()
@@ -147,11 +155,11 @@ func (s *Session) turn(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (func
 			l.queueBound.release(bytes)
 		}
 		if t.selected {
-			<-s.writer
+			s.writing = false
 		} else {
 			for i, queued := range s.output {
 				if queued == t {
-					s.output = append(s.output[:i], s.output[i+1:]...)
+					s.output = slices.Delete(s.output, i, i+1)
 					break
 				}
 			}
@@ -166,6 +174,9 @@ func (s *Session) turn(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (func
 		s.mu.Unlock()
 		l.writes.Done()
 		s.writes.Done()
+	}
+	if selected {
+		return finish, nil
 	}
 	var waiter *laneWaiter
 	var timer laneTimer

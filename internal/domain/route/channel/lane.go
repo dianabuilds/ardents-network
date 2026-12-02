@@ -23,8 +23,10 @@ type Lane struct {
 	id                                    uint32
 	end, readEnd, writeEnd, cleanupEnd    time.Time
 	openEnd                               time.Time
-	buffer                                []byte
+	input                                 laneInput
+	sendWindow, receiveWindow             uint32
 	credit, receive                       uint32
+	forwardingChild                       bool
 	// Consumed bytes remain unavailable to the peer until their CREDIT starts
 	// physical output. Pending and queued credit are distinct for concurrent reads.
 	pendingCredit, queuedCredit       uint32
@@ -48,6 +50,8 @@ type Lane struct {
 	queuedOutput                      uint64
 	queueTermination                  bool
 	trafficLimit, trafficUsed         uint64
+	carrierSetup                      uint64
+	roleAccounted                     bool
 	chargeOutput                      func(uint64, bool) error
 	localClosed, peerRefused          bool
 	physicalAttempts, payloadAttempts uint64
@@ -178,17 +182,22 @@ func (l *Lane) Read(p []byte) (int, error) {
 			l.s.mu.Unlock()
 			return 0, os.ErrDeadlineExceeded
 		}
-		if len(l.buffer) > 0 {
-			n := copy(p, l.buffer)
-			l.buffer = l.buffer[n:]
-			l.s.queued -= uint64(n)
-			l.s.queues.release(uint64(n))
-			if l.queueBound != nil {
-				l.queueBound.release(uint64(n))
+		// A paid successor can open while its predecessor still holds the
+		// single funded window. A reader can claim it after that predecessor
+		// joins. The existing frame writer gates the actual credit effect.
+		if l.s.borrowForwardingWindowLocked(l) {
+			l.s.mu.Unlock()
+			err := l.s.write(l, ardp.ForwardingCredit(l.id), false)
+			if refused, ok := err.(*frameRetirement); err != nil &&
+				(!ok || refused.lane != l || refused.kind != ardp.KindForwardingCredit) {
+				return 0, err
 			}
-			if len(l.buffer) == 0 && l.finished {
-				delete(l.s.lanes, l.id)
-			}
+			continue
+		}
+		if l.input.size() > 0 {
+			n := l.input.read(p[:min(len(p), int(Window))])
+			l.releaseQueuedLocked(uint64(n))
+			l.s.detachFinishedLaneLocked(l)
 			// Retained payload is released only by consumption or joined owner
 			// cleanup. CLOSE and outbound CREDIT never refund its reservation.
 			l.receive += uint32(n)
@@ -206,8 +215,8 @@ func (l *Lane) Read(p []byte) (int, error) {
 				l.pendingCredit += credited
 				credited = 0
 				if l.pendingCredit >= Window/2 {
-					credited = l.pendingCredit
-					l.pendingCredit = 0
+					credited = min(l.pendingCredit, Window)
+					l.pendingCredit -= credited
 					l.queuedCredit += credited
 				}
 			}
@@ -266,10 +275,42 @@ func (l *Lane) RecordWriteLimit() int {
 	if l == nil || l.s == nil {
 		return 0
 	}
+	if l.s.joinReceiveLane == l {
+		return ardp.MaximumJoinBytes
+	}
 	return min(ardp.MaximumBodySize, transport.TLSWriteLimit(l.s.conn)-ardp.HeaderSize)
 }
 
 func (l *Lane) Write(p []byte) (int, error) {
+	return l.writePayload(p, nil)
+}
+
+// RelayFrom copies opaque forwarding bytes through the existing frame writer.
+// The caller owns buffer until this method returns and joins the relay before
+// releasing it. The first bytes of the buffer are reserved for the frame header.
+func (l *Lane) RelayFrom(source io.Reader, buffer []byte) error {
+	width := min(len(buffer)-ardp.HeaderSize, l.RecordWriteLimit())
+	if width <= 0 {
+		return errors.New("forwarding lane record capacity unavailable")
+	}
+	input := buffer[ardp.HeaderSize : ardp.HeaderSize+width]
+	for {
+		n, readErr := source.Read(input)
+		if n > 0 {
+			if _, err := l.writePayload(input[:n], buffer[:ardp.HeaderSize+n]); err != nil {
+				return err
+			}
+		}
+		if readErr == io.EOF {
+			return nil
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
+}
+
+func (l *Lane) writePayload(p, buffer []byte) (int, error) {
 	l.writeMu.Lock()
 	defer l.writeMu.Unlock()
 	// Relays write opaque bytes directly, without an inner TLS writer to
@@ -316,9 +357,13 @@ func (l *Lane) Write(p []byte) (int, error) {
 			continue
 		}
 		count := min(len(p), limit, int(credit))
-		// Copy before queueing: canceled output cannot retain caller memory.
-		body := append([]byte(nil), p[:count]...)
-		if err := l.s.write(l, ardp.Frame{Kind: ardp.KindBytes, Lane: l.id, Body: body}, false); err != nil {
+		var wire []byte
+		if buffer != nil {
+			// A partial grant can split a read across turns. Subsequent headers
+			// reuse bytes whose preceding physical write has already returned.
+			wire = buffer[n : n+ardp.HeaderSize+count]
+		}
+		if err := l.s.writeFrame(l, ardp.Frame{Kind: ardp.KindBytes, Lane: l.id, Body: p[:count]}, false, wire); err != nil {
 			return n, err
 		}
 		n += count
@@ -513,8 +558,10 @@ func (l *Lane) SetReadDeadline(t time.Time) error {
 	if t.IsZero() || t.After(l.end) {
 		t = l.end
 	}
-	l.readEnd = t
-	l.signalLocked()
+	if l.readEnd != t {
+		l.readEnd = t
+		l.signalLocked()
+	}
 	return nil
 }
 func (l *Lane) SetWriteDeadline(t time.Time) error {
@@ -526,8 +573,10 @@ func (l *Lane) SetWriteDeadline(t time.Time) error {
 	if t.IsZero() || t.After(l.end) {
 		t = l.end
 	}
-	l.writeEnd = t
-	l.signalLocked()
+	if l.writeEnd != t {
+		l.writeEnd = t
+		l.signalLocked()
+	}
 	// Receive-credit output follows the original lane/control lifetime, rather
 	// than this data-write deadline. TLS half-close must not interrupt its
 	// already started frame. Actual lane/parent retirement still bounds it.
@@ -566,20 +615,31 @@ func (l *Lane) RetainUntilFinish(release func()) error {
 
 // Finish belongs to the work owner after its readers/writers have joined.
 // Identifier floors stay in the session; retained input keeps its accounting.
-func (l *Lane) Finish() {
+func (l *Lane) Finish() { l.finish(false) }
+
+// FinishDiscardInput returns the completed child's unused input. Its work
+// owner calls this after joining the final consumer. The sole physical reader
+// may still hold a body buffer, so the funded window waits for that loan.
+func (l *Lane) FinishDiscardInput() { l.finish(true) }
+
+func (l *Lane) finish(discardInput bool) {
 	l.s.mu.Lock()
 	if l.finished {
 		l.s.mu.Unlock()
 		return
+	}
+	if discardInput {
+		l.stopLocked(nil)
+		l.releaseQueuedLocked(uint64(l.input.size()))
+		l.input.buffer = nil
+		l.input.count = 0
 	}
 	if l.queueTermination {
 		l.queueBound.release(ardp.HeaderSize + 1)
 		l.queueTermination = false
 	}
 	l.s.finishChildLocked(l)
-	if len(l.buffer) == 0 {
-		delete(l.s.lanes, l.id)
-	}
+	l.s.detachFinishedLaneLocked(l)
 	release := l.afterFinish
 	l.afterFinish = nil
 	if release != nil {
@@ -592,11 +652,21 @@ func (l *Lane) Finish() {
 	}
 }
 
+func (l *Lane) releaseQueuedLocked(size uint64) {
+	l.s.queued -= size
+	if l.input.storage == nil {
+		l.s.queues.release(size)
+	}
+	if l.queueBound != nil {
+		l.queueBound.release(size)
+	}
+}
+
 func (l *Lane) frameDeadline(f ardp.Frame, terminal bool) time.Time {
 	if terminal {
 		return MinDeadline(l.cleanupEnd, l.s.end)
 	}
-	if f.Kind == ardp.KindCredit {
+	if f.Kind == ardp.KindCredit || f.Kind == ardp.KindForwardingCredit {
 		return l.end
 	}
 	if f.Kind == ardp.KindOpen {
@@ -648,15 +718,29 @@ func (l *Lane) BeginRole() error {
 		return errors.New("route pending child unavailable")
 	}
 	l.handshake = false
-	l.uncredited = uint32(len(l.buffer))
+	l.uncredited = uint32(l.input.size())
 	return nil
 }
 
-func (l *Lane) Admit(end time.Time) error {
+// Admit transfers an ordinary Carrier lane to its verified local role. The
+// forwarding sender accounts at its admitted parent, the receiver at its
+// independently admitted inner role. Neither peer can signal this transition.
+func (l *Lane) Admit(end time.Time) error { return l.activate(end, true) }
+
+// ActivateBootstrap keeps the complete restricted exchange on its original
+// physical reserve as well as its own smaller bootstrap budget.
+func (l *Lane) ActivateBootstrap(end time.Time) error { return l.activate(end, false) }
+
+func (l *Lane) activate(end time.Time, admittedRole bool) error {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
-	if l.closed || l.handshake || !time.Now().Before(l.end) || end.After(l.hardEnd) {
+	if l.closed || l.handshake || !time.Now().Before(l.end) || !time.Now().Before(end) || end.After(l.hardEnd) || (admittedRole && l.trafficLimit != 0) {
 		return errors.New("route admitted child unavailable")
+	}
+	if admittedRole && l.s.nodeCarrier && !l.roleAccounted {
+		l.s.used -= l.carrierSetup
+		l.carrierSetup = 0
+		l.roleAccounted = true
 	}
 	l.end = end
 	l.readEnd = end

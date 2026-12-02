@@ -6,33 +6,34 @@ import (
 	"strings"
 )
 
-// DedicatedAccountID returns the common UID and GID of the named fixed service
-// account from retained local passwd and group records. Both records must
-// bind the same unprivileged ID and the required local account shape.
-func DedicatedAccountID(passwd, group []byte, name string) (uint32, bool) {
-	id := ""
-	var uid uint32
+// DedicatedAccountIDs resolves the service UID and its exclusive primary GID
+// from the retained local passwd and group records.
+func DedicatedAccountIDs(passwd, group []byte, name string) (uid, gid uint32, ok bool) {
 	records := strings.Split(string(passwd), "\n")
+	var userID, groupID string
 	for _, line := range records {
 		fields := strings.Split(line, ":")
-		if len(fields) == 7 && fields[0] == name {
-			if id != "" || fields[1] != "x" || fields[2] != fields[3] || fields[5] != "/nonexistent" || fields[6] != "/usr/sbin/nologin" {
-				return 0, false
-			}
-			n, err := strconv.ParseUint(fields[2], 10, 32)
-			if err != nil || n < 100 || n > 999 || strconv.FormatUint(n, 10) != fields[2] {
-				return 0, false
-			}
-			id, uid = fields[2], uint32(n)
+		if len(fields) != 7 || fields[0] != name {
+			continue
+		}
+		if userID != "" || fields[1] != "x" || fields[5] != "/nonexistent" || fields[6] != "/usr/sbin/nologin" {
+			return 0, 0, false
+		}
+		userID, groupID = fields[2], fields[3]
+		var uidOK, gidOK bool
+		uid, uidOK = serviceAccountID(userID)
+		gid, gidOK = serviceAccountID(groupID)
+		if !uidOK || !gidOK {
+			return 0, 0, false
 		}
 	}
-	if id == "" {
-		return 0, false
+	if userID == "" {
+		return 0, 0, false
 	}
 	for _, line := range records {
 		fields := strings.Split(line, ":")
-		if len(fields) == 7 && fields[0] != name && (fields[2] == id || fields[3] == id) {
-			return 0, false
+		if len(fields) == 7 && fields[0] != name && (accountIDMatches(fields[2], uid) || accountIDMatches(fields[3], gid)) {
+			return 0, 0, false
 		}
 	}
 	found := false
@@ -42,30 +43,40 @@ func DedicatedAccountID(passwd, group []byte, name string) (uint32, bool) {
 			continue
 		}
 		if fields[0] == name {
-			if found || fields[1] != "x" || fields[2] != id || fields[3] != "" {
-				return 0, false
+			if found || fields[1] != "x" || fields[2] != groupID || fields[3] != "" {
+				return 0, 0, false
 			}
 			found = true
-		} else if fields[2] == id {
-			return 0, false
+		} else if accountIDMatches(fields[2], gid) {
+			return 0, 0, false
 		}
 		for _, member := range strings.Split(fields[3], ",") {
 			if member == name {
-				return 0, false
+				return 0, 0, false
 			}
 		}
 	}
 	if !found {
-		return 0, false
+		return 0, 0, false
 	}
-	return uid, true
+	return uid, gid, true
 }
 
-// RequireFixedServicePrincipal checks the invoking process's real and
+func serviceAccountID(raw string) (uint32, bool) {
+	n, err := strconv.ParseUint(raw, 10, 32)
+	return uint32(n), err == nil && n != 0 && n != 1<<32-1 && strconv.FormatUint(n, 10) == raw
+}
+
+func accountIDMatches(raw string, wanted uint32) bool {
+	n, err := strconv.ParseUint(raw, 10, 32)
+	return err == nil && uint32(n) == wanted
+}
+
+// RequireUnprivilegedPrincipal checks the invoking process's real and
 // effective user and group IDs and supplementary groups.
-func RequireFixedServicePrincipal() error {
-	uid := os.Geteuid()
-	if uid < 100 || uid > 999 || os.Getuid() != uid || os.Getgid() != uid || os.Getegid() != uid {
+func RequireUnprivilegedPrincipal() error {
+	uid, gid := os.Geteuid(), os.Getegid()
+	if uid == 0 || gid == 0 || os.Getuid() != uid || os.Getgid() != gid {
 		return errInput
 	}
 	groups, err := os.Getgroups()
@@ -73,7 +84,7 @@ func RequireFixedServicePrincipal() error {
 		return err
 	}
 	for _, group := range groups {
-		if group != uid {
+		if group != gid {
 			return errInput
 		}
 	}

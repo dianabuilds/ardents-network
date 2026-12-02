@@ -29,10 +29,8 @@ import (
 	roletls "github.com/dianabuilds/ardents-network/internal/domain/route/transport/tls"
 )
 
-// forwardCopyBuffers reuses one record-sized copy buffer per forwarded child
-// direction instead of allocating 32 KiB per io.Copy (audit RD-6). A record-sized
-// buffer also keeps each read within a single BYTES frame.
-var forwardCopyBuffers = sync.Pool{New: func() any { b := make([]byte, ardp.MaximumBodySize); return &b }}
+// Each forwarding direction borrows one buffer through its last physical write.
+var forwardCopyBuffers = sync.Pool{New: func() any { b := make([]byte, ardp.HeaderSize+ardp.MaximumBodySize); return &b }}
 
 // ReceiverConfig binds one actual new receiving forwarding duty. Admit must
 // call receiving.Owner.Accept with its genuine Hosting capacity callback.
@@ -78,6 +76,7 @@ type Receiver struct {
 	registrations *introduction.Registry
 	joins         *pairing.Pairing
 	issuerWork    chan struct{}
+	issuerWaiting chan struct{}
 }
 
 func Listen(ctx context.Context, config ReceiverConfig) (*Receiver, error) {
@@ -105,6 +104,7 @@ func Listen(ctx context.Context, config ReceiverConfig) (*Receiver, error) {
 	r.joins = pairing.NewPairing(r.record)
 	if issuerDuty {
 		r.issuerWork = make(chan struct{}, 1)
+		r.issuerWaiting = make(chan struct{}, 1)
 	}
 	if introductionDuty {
 		if config.Introduction == nil {
@@ -149,6 +149,13 @@ func Listen(ctx context.Context, config ReceiverConfig) (*Receiver, error) {
 }
 
 func (r *Receiver) peer(key [32]byte) (network.Member, error) {
+	if r.registrations == nil {
+		v, m, err := r.config.Authority.ObserveMember()
+		if err != nil {
+			return network.Member{}, err
+		}
+		return adjacentPeer(v, m, key)
+	}
 	m, err := r.currentMember()
 	if err != nil {
 		return network.Member{}, err
@@ -337,7 +344,7 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 	if err := conn.SetDeadline(h.Deadline); err != nil {
 		return err
 	}
-	check := func() error { return r.checkOuterPeer(h, member, peer, accepted.NodeKey) }
+	check := func() error { return r.checkOuterPeer(h, peer, accepted.NodeKey) }
 	adjacency := r.bootstrap.Adjacency()
 	defer adjacency.Seal()
 	// Preparation is synchronous; Open owns the later physical work. A
@@ -349,7 +356,7 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 		release  func() error
 	}
 	var bootstrapChildren sync.Map
-	s := framing.Prepare(ctx, conn, h.Deadline, 32<<20, check, true, r.queues, framing.Handlers{PrepareOpen: func(l *framing.Lane, body []byte) error {
+	s := framing.PrepareNodeCarrier(ctx, conn, h.Deadline, check, true, r.queues, framing.Handlers{PrepareOpen: func(l *framing.Lane, body []byte) error {
 		nodeOpen, err := ardp.DecodeNodeOpen(body)
 		if err != nil {
 			return errors.New("route Node OPEN restriction unavailable")
@@ -497,7 +504,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		return err
 	}
 	capacity := &admissionRetirement{registry: r.registrations, joinQueues: r.queues}
-	start, first, err := readChannelStart(ctx, conn, r.config.Authority, opened, capacity)
+	start, first, err := readChannelStart(ctx, conn, r.config.Authority, opened, bootstrapClaim != nil, capacity)
 	h := start.Hello
 	var grant receiving.Grant
 	var s *framing.Session
@@ -554,7 +561,13 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		return err
 	}
 	if h.Purpose == ardp.PurposeIssuer {
-		releaseIssuer, err = r.holdIssuer(bootstrapClaim != nil)
+		wait, cancel := context.WithDeadline(ctx, h.Deadline)
+		releaseIssuer, err = r.holdIssuer(wait, bootstrapClaim != nil)
+		cancel()
+		if err == nil {
+			_, current := r.config.Authority.Hello(h, false)
+			err = errors.Join(current, ctx.Err())
+		}
 		if err != nil {
 			clear(first.Body)
 			return err
@@ -584,9 +597,6 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	}
 	if h.Purpose == ardp.PurposeIssuer && capacity.issuerTerminal == nil {
 		return errors.New("route Issuer termination reservation absent")
-	}
-	if opened != nil && (h.RecipientNodeID != opened.RecipientNodeID || h.RecipientDutyGeneration != opened.RecipientDutyGeneration || uint8(h.Purpose) != opened.Purpose || h.Deadline.After(opened.Deadline)) {
-		return errors.New("route inner HELLO differs from OPEN")
 	}
 	if err := conn.SetDeadline(h.Deadline); err != nil {
 		return err
@@ -626,41 +636,50 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 			Deadline: grant.Allowance().Deadline(), Record: r.record,
 		})
 	}
+	// The original binding contains the verified HELLO and exporter of this
+	// exact role channel. New rights remain held until physical retirement.
+	var refill pairing.Refill
+	if r.config.Refill != nil && (h.Purpose == ardp.PurposeForwarding || h.Purpose == ardp.PurposeDataJoin) {
+		refill = func(ctx context.Context, remaining uint64, token []byte) (uint64, error) {
+			if err := errors.Join(ctx.Err(), check()); err != nil {
+				return 0, err
+			}
+			next, err := r.config.Refill(ctx, start, grant, remaining, token)
+			additions = append(additions, next)
+			if err := errors.Join(err, ctx.Err(), check()); err != nil {
+				return 0, err
+			}
+			if next.Allowance().Deadline() != h.Deadline {
+				return 0, errors.New("route refill horizon differs")
+			}
+			return next.Allowance().Bytes(), nil
+		}
+	}
 	if h.Purpose == ardp.PurposeDataJoin {
 		if outer == nil {
 			return errors.New("route JOIN original lane unavailable")
 		}
-		return r.joins.Serve(ctx, conn, h, grant.Allowance().Bytes(), check, capacity.join, outer.InterruptIO)
+		return r.joins.Serve(ctx, conn, h, grant.Allowance().Bytes(), check, capacity.join, outer.InterruptIO, refill)
 	}
 	handlers := framing.Handlers{Open: func(ctx context.Context, l *framing.Lane, body []byte) error {
 		return r.forward(ctx, l, h, body, ardp.OrdinaryChild)
 	}}
-	if r.config.Refill != nil && h.Purpose == ardp.PurposeForwarding {
-		hash, err := role.Binding(conn, h)
-		if err != nil {
-			return err
-		}
-		binding := Channel{Hello: h, Binding: hash, capacity: capacity}
+	if refill != nil {
 		handlers.ParentControl = func(ctx context.Context, f ardp.Frame, witness, remaining uint64) error {
-			if err := errors.Join(ctx.Err(), check()); err != nil {
+			added, err := refill(ctx, remaining, f.Body[1:])
+			if err != nil {
 				return err
 			}
-			next, err := r.config.Refill(ctx, binding, grant, remaining, f.Body[1:])
-			// Even a post-spend failure must retain a returned Grant until join.
-			additions = append(additions, next)
-			if err = errors.Join(err, ctx.Err(), check()); err != nil {
-				return err
-			}
-			if next.Allowance().Deadline() != h.Deadline {
-				return errors.New("route refill horizon differs")
-			}
-			if err := s.AcceptParent(ctx, witness, next.Allowance().Bytes()); err != nil {
+			if err := s.AcceptParent(ctx, witness, added); err != nil {
 				return err
 			}
 			return errors.Join(ctx.Err(), check())
 		}
 	}
-	s = framing.Prepare(ctx, conn, h.Deadline, grant.Allowance().Bytes()-role.AdmissionWireBytes, check, false, r.queues, handlers)
+	s = framing.Prepare(ctx, conn, h.Deadline, grant.Allowance().Bytes()-role.ForwardingAdmissionWireBytes, check, false, r.queues, handlers)
+	if err := s.UseForwardingReceive(capacity.forwarding); err != nil {
+		return err
+	}
 	s.Start()
 	<-s.Done()
 	return nil
@@ -701,7 +720,9 @@ func (r *Receiver) forward(ctx context.Context, source *framing.Lane, parent ard
 	if err := source.Bound(opened.Deadline); err != nil {
 		return err
 	}
-	v, err := r.config.Authority.Current()
+	// Bound can update the active writer's physical deadline. Reobserve the
+	// parent HELLO and select the next hop together after that boundary.
+	v, local, err := r.config.Authority.ObserveHello(parent, false)
 	if err != nil {
 		return err
 	}
@@ -734,9 +755,6 @@ func (r *Receiver) forward(ctx context.Context, source *framing.Lane, parent ard
 		return err
 	}
 	a := role.Authority{Current: r.config.Authority.Current, Duty: duty, Profile: v.ProfileBinding()}
-	if _, err := a.Member(); err != nil {
-		return err
-	}
 	pooled, err := r.pool.borrow(ctx, a, func() error { _, err := a.Member(); return err }, func(ctx context.Context) (*framing.Session, func(), error) { return r.openNode(ctx, a) })
 	if err != nil {
 		return err
@@ -751,7 +769,13 @@ func (r *Receiver) forward(ctx context.Context, source *framing.Lane, parent ard
 	if err != nil {
 		return err
 	}
-	defer target.Finish()
+	defer target.FinishDiscardInput()
+	if restriction == ardp.OrdinaryChild {
+		// Every byte relayed here passes through the verified paying parent.
+		if err := target.Admit(opened.Deadline); err != nil {
+			return errors.Join(err, target.CloseRefused())
+		}
+	}
 	if issuance && restriction == ardp.OrdinaryChild {
 		return relayIssuer(ctx, source, target)
 	}
@@ -765,24 +789,8 @@ func (r *Receiver) forward(ctx context.Context, source *framing.Lane, parent ard
 		}
 	}()
 	results := make(chan error, 2)
-	go func() {
-		buf := forwardCopyBuffers.Get().(*[]byte)
-		defer forwardCopyBuffers.Put(buf)
-		_, err := io.CopyBuffer(target, source, *buf)
-		if err == nil {
-			err = target.CloseWrite()
-		}
-		results <- err
-	}()
-	go func() {
-		buf := forwardCopyBuffers.Get().(*[]byte)
-		defer forwardCopyBuffers.Put(buf)
-		_, err := io.CopyBuffer(source, target, *buf)
-		if err == nil {
-			err = source.CloseWrite()
-		}
-		results <- err
-	}()
+	go func() { results <- forwardLane(target, source) }()
+	go func() { results <- forwardLane(source, target) }()
 	first := <-results
 	if first != nil {
 		_ = target.Close()
@@ -790,6 +798,15 @@ func (r *Receiver) forward(ctx context.Context, source *framing.Lane, parent ard
 	}
 	second := <-results
 	return errors.Join(first, second, target.Close(), source.Close())
+}
+
+func forwardLane(destination *framing.Lane, source io.Reader) error {
+	buffer := forwardCopyBuffers.Get().(*[]byte)
+	defer forwardCopyBuffers.Put(buffer)
+	if err := destination.RelayFrom(source, *buffer); err != nil {
+		return err
+	}
+	return destination.CloseWrite()
 }
 
 func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.Session, release func(), result error) {
@@ -874,16 +891,14 @@ func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.S
 	}
 	sealed = true
 	check := func() error {
-		if _, err := r.config.Authority.Member(); err != nil {
-			return err
-		}
-		_, err := a.Member()
-		return err
+		return r.config.Authority.CheckPeerDuty(a.Duty, a.Profile)
 	}
 	if err := check(); err != nil {
 		return nil, nil, err
 	}
-	return framing.New(r.ctx, conn, h.Deadline, 32<<20, check, false, r.queues, nil), control, nil
+	s := framing.PrepareNodeCarrier(r.ctx, conn, h.Deadline, check, false, r.queues, framing.Handlers{})
+	s.Start()
+	return s, control, nil
 }
 
 func (r *Receiver) closeListener() error {

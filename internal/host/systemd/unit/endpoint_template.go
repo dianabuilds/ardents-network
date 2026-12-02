@@ -45,8 +45,7 @@ func PrepareEndpointTemplate(template []byte, installationRoot, directory string
 		"Service.ProtectKernelModules": "yes", "Service.ProtectKernelLogs": "yes",
 		"Service.RestrictSUIDSGID": "yes", "Service.LockPersonality": "yes",
 		"Service.RestrictAddressFamilies": "AF_UNIX AF_INET AF_INET6",
-		"Service.MemoryAccounting":        "yes", "Service.CPUAccounting": "yes", "Service.TasksAccounting": "yes",
-		"Service.LimitCORE": "0", "Service.Restart": "no", "Service.RemainAfterExit": "no",
+		"Service.LimitCORE":               "0", "Service.Restart": "no", "Service.RemainAfterExit": "no",
 		"Service.KillMode": "control-group", "Service.TimeoutStopSec": "30s",
 		"Service.StandardOutput": "journal", "Service.StandardError": "journal",
 	}
@@ -64,12 +63,19 @@ func PrepareEndpointTemplate(template []byte, installationRoot, directory string
 		key, value, found := strings.Cut(line, "=")
 		name := section + "." + key
 		expected, known := required[name]
+		if !known {
+			switch name {
+			case "Service.CPUAccounting", "Service.MemoryAccounting", "Service.TasksAccounting":
+				expected, known = value, value == "yes" || value == "no"
+			}
+		}
 		if !found || !known || seen[name] || value != expected {
 			return EndpointTemplate{}, errors.New("installation Endpoint template differs from its fixed contract")
 		}
 		seen[name] = true
+		delete(required, name)
 	}
-	if len(seen) != len(required) {
+	if len(required) != 0 {
 		return EndpointTemplate{}, errors.New("installation Endpoint template is incomplete")
 	}
 	for _, marker := range []string{"@ARDENTS_ENDPOINT_PROGRAM@", "@ARDENTS_INSTALLATION_ROOT@", "@ARDENTS_WRITE_PATHS@"} {

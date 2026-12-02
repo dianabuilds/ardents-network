@@ -13,64 +13,70 @@ import (
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
 )
 
+const initialAttachmentGeneration uint64 = 1
+
+type streamEvent uint8
+
+const (
+	applicationReadReady streamEvent = iota
+	applicationWriteReady
+	recordReadReady
+	recordWriteReady
+	streamEventCount
+)
+
 // Stream owns the logical byte and Terminal state of one authenticated
 // Connection. Physical authentication remains with its exact retained owner;
 // neither a supplied transport nor copied offsets can construct this stream.
 // Recovery source composition and replacement are additional admission work,
 // not permission to expose an incompletely composed ordinary Service path.
 type Stream struct {
-	self                      *Stream
-	owner                     *AuthenticatedAttachment
-	contract                  executionruntime.StreamContract
-	ctx                       context.Context
-	cancel                    context.CancelFunc
-	mu                        sync.Mutex
-	changed                   chan struct{} // Stream.mu owns notification replacement.
-	writeMu                   sync.Mutex
-	transfer                  *transfer.State
-	segment                   *segmentBoundaryExchange
-	segmentBoundary           *retiredSegmentBoundary
-	plannedDrainAt            time.Time
-	readerContinuationClaimed bool
-	pendingPublisher          *continuationClaim
-	key                       [32]byte
-	failure                   error
-	closing                   bool
-	settled                   bool
-	outcome                   chan endpointstream.Outcome
-	records                   *attachmentRecords
-	publisherRoute            *publisherRecoveryRoute
-	initiatorRoute            *InitiatorSource
-	recipientRevision         uint64
-	recoveryUsers             sync.WaitGroup
-	joined                    chan struct{}
-	settledDone               chan struct{}
-	watcherDone               chan struct{}
-	stop                      sync.Once
-	closeErr                  error
-	cleanupErr                error
-	lastProgress              time.Time
-	recovery                  *transfer.RecoveryEpisode
-	publisherProposal         *PublisherReplacement
-	initiatorProposal         *initiatorReplacement
-	prepareUsers              sync.WaitGroup
-	recoveryCleanup           error
-	recoveryLoss              error // First retired Attachment work failure, not logical permission.
+	self              *Stream
+	owner             *AuthenticatedAttachment
+	contract          executionruntime.StreamContract
+	ctx               context.Context
+	cancel            context.CancelFunc
+	mu                sync.Mutex
+	changed           [streamEventCount]chan struct{} // Stream.mu owns notification replacement.
+	writeMu           sync.Mutex
+	transfer          *transfer.State
+	replayBudget      *ReplayBudget
+	replayReserved    bool
+	key               [32]byte
+	failure           error
+	closing           bool
+	settled           bool
+	readEOF           bool // original Application received directional EOF
+	outcome           chan endpointstream.Outcome
+	records           *attachmentRecords
+	publisherRoute    *publisherRecoveryRoute
+	initiatorRoute    *InitiatorSource
+	recipientRevision uint64
+	recoveryUsers     sync.WaitGroup
+	joined            chan struct{}
+	settledDone       chan struct{}
+	watcherDone       chan struct{}
+	stop              sync.Once
+	closeErr          error
+	cleanupErr        error
+	lastProgress      time.Time
+	recovery          *transfer.RecoveryEpisode
+	publisherProposal *PublisherReplacement
+	initiatorProposal *initiatorReplacement
+	prepareUsers      sync.WaitGroup
+	recoveryCleanup   error
+	recoveryLoss      error // First retired Attachment work failure, not logical permission.
 }
 
 // OpenStream consumes the exact completed initial authentication once and
 // retains its original logical Instance/Execution borrow. Trusted composition
 // must finish its Route-backed replacement source before Application handoff.
 func (owner *AuthenticatedAttachment) OpenStream(contract executionruntime.StreamContract) (*Stream, error) {
-	return owner.openStream(contract, nil, nil)
+	return owner.openStream(contract, nil, nil, nil)
 }
 
-func (owner *AuthenticatedAttachment) openStream(contract executionruntime.StreamContract, publisherRoute *publisherRecoveryRoute, initiatorRoute *InitiatorSource) (*Stream, error) {
-	return owner.openStreamWithSegment(contract, publisherRoute, initiatorRoute, nil, nil)
-}
-
-func (owner *AuthenticatedAttachment) openStreamWithSegment(contract executionruntime.StreamContract, publisherRoute *publisherRecoveryRoute, initiatorRoute *InitiatorSource, segment *segmentBoundaryExchange, opening *segmentOpening) (_ *Stream, result error) {
-	if owner == nil || owner.self != owner || segment != nil && opening != nil {
+func (owner *AuthenticatedAttachment) openStream(contract executionruntime.StreamContract, publisherRoute *publisherRecoveryRoute, initiatorRoute *InitiatorSource, replay *ReplayBudget) (*Stream, error) {
+	if owner == nil || owner.self != owner {
 		return nil, errIntegrity
 	}
 	owner.streamStart.Lock()
@@ -81,20 +87,17 @@ func (owner *AuthenticatedAttachment) openStreamWithSegment(contract executionru
 	if unavailable {
 		return nil, errIntegrity
 	}
-	if opening != nil {
-		// A refused or incomplete Resume retires the same Attachment. A
-		// subsequent ordinary OpenStream cannot consume the rejected flight.
-		defer func() {
-			if result != nil {
-				result = errors.Join(result, owner.Close())
-			}
-		}()
-	}
 	sendLimit, receiveLimit, err := contract.Limits(owner.operation)
 	if err != nil {
 		return nil, err
 	}
-	flow, err := transfer.New(initialAttachmentGeneration, sendLimit, receiveLimit)
+	newFlow := transfer.New
+	if contract.Continuous() {
+		newFlow = transfer.NewContinuous
+	} else {
+		replay = nil
+	}
+	flow, err := newFlow(initialAttachmentGeneration, sendLimit, receiveLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -102,19 +105,6 @@ func (owner *AuthenticatedAttachment) openStreamWithSegment(contract executionru
 	// handoff barrier and the consumer's state mutex.
 	if err := errors.Join(owner.check(), publisherRoute.check(owner)); err != nil {
 		return nil, err
-	}
-	if opening != nil {
-		segment, err = opening.confirm(owner)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if segment != nil && segment.localInputEnded() {
-		// The new Connection authenticates its zero-byte direction as closed.
-		// The original Application input cannot reopen at a segment boundary.
-		if err := flow.CloseInput(); err != nil {
-			return nil, err
-		}
 	}
 	var stream *Stream
 	handoff := func(checkOriginal func() error) error {
@@ -133,14 +123,9 @@ func (owner *AuthenticatedAttachment) openStreamWithSegment(contract executionru
 			return errors.Join(errIntegrity, err)
 		}
 		ctx, cancel := context.WithCancel(owner.context())
-		stream = &Stream{owner: owner, contract: contract, ctx: ctx, cancel: cancel, transfer: flow, segment: segment, publisherRoute: publisherRoute,
+		stream = &Stream{owner: owner, contract: contract, ctx: ctx, cancel: cancel, transfer: flow, replayBudget: replay, publisherRoute: publisherRoute,
 			initiatorRoute: initiatorRoute, key: owner.key, recipientRevision: owner.recipientRevision, lastProgress: time.Now(), outcome: make(chan endpointstream.Outcome, 1), joined: make(chan struct{}), settledDone: make(chan struct{}), watcherDone: make(chan struct{})}
 		stream.self = stream
-		if segment != nil {
-			// Reserve a complete bounded control flight before the unchanged
-			// recovery cutoff. Active I/O may still use the original lifetime.
-			stream.plannedDrainAt = time.Unix(owner.identity.NoNewRecoveryAfter, 0).Add(-15 * time.Second)
-		}
 		if initiatorRoute != nil {
 			initiatorRoute.mu.Lock()
 			if err := initiatorRoute.localLocked(); err != nil || initiatorRoute.owner != owner || initiatorRoute.stream != nil || owner.role != wire.RoleInitiator || publisherRoute != nil {
@@ -149,9 +134,6 @@ func (owner *AuthenticatedAttachment) openStreamWithSegment(contract executionru
 				return errors.Join(errIntegrity, err)
 			}
 			initiatorRoute.stream = stream
-			// The live segment retains only absolute positions and its own
-			// current ticket, never a chain of retired Connections.
-			initiatorRoute.previous = nil
 			initiatorRoute.mu.Unlock()
 		}
 		owner.consumed = true
@@ -182,9 +164,6 @@ func (stream *Stream) checkLocked() error {
 	if err := stream.ctx.Err(); err != nil {
 		return errors.Join(stream.failure, context.Cause(stream.ctx))
 	}
-	if _, _, err := stream.contract.Limits(stream.owner.operation); err != nil {
-		return err
-	}
 	return stream.owner.checkLogicalCommit()
 }
 
@@ -198,7 +177,7 @@ func (stream *Stream) commit(action func() error) error {
 // Delivery is bounded local memory work after the original final fences, under
 // the same locks. It cannot observe another owner, perform I/O or wait.
 func (stream *Stream) commitHandoff(action func() error, delivery func()) (result error) {
-	if stream == nil || stream.self != stream || stream.owner == nil || action == nil {
+	if stream == nil || stream.self != stream || stream.owner == nil || action == nil && delivery == nil {
 		return errIntegrity
 	}
 	// Original-owner refusal can happen before the local handoff takes its
@@ -233,11 +212,13 @@ func (stream *Stream) commitHandoff(action func() error, delivery func()) (resul
 				return err
 			}
 		}
-		if err := errors.Join(checkOriginal(), stream.checkLocked()); err != nil {
-			return err
-		}
-		if err := action(); err != nil {
-			return err
+		if action != nil {
+			if err := errors.Join(checkOriginal(), stream.checkLocked()); err != nil {
+				return err
+			}
+			if err := action(); err != nil {
+				return err
+			}
 		}
 		if err := errors.Join(checkOriginal(), stream.checkLocked()); err != nil {
 			return err
@@ -245,10 +226,9 @@ func (stream *Stream) commitHandoff(action func() error, delivery func()) (resul
 		if delivery != nil {
 			delivery()
 		}
-		// Clean outcome is an Application handoff too. It follows the final
-		// original checks and any byte delivery, never an unfinished action.
+		// Record Application delivery after the final original checks. The
+		// terminal result still requires joined retirement of the current JOIN.
 		stream.settleLocked()
-		stream.requestTimedDrainLocked(time.Now())
 		return nil
 	}
 	if stream.publisherRoute != nil {
@@ -264,18 +244,25 @@ func (stream *Stream) commitHandoff(action func() error, delivery func()) (resul
 	return stream.owner.initiator.physical.CommitOriginal(stream.ctx, handoff)
 }
 
-func (stream *Stream) changeLocked() <-chan struct{} {
-	if stream.changed == nil {
-		stream.changed = make(chan struct{})
+func (stream *Stream) changeLocked(event streamEvent) <-chan struct{} {
+	if stream.changed[event] == nil {
+		stream.changed[event] = make(chan struct{})
 	}
-	return stream.changed
+	return stream.changed[event]
 }
 
+// Retirement and Attachment replacement can invalidate every outstanding wait.
 func (stream *Stream) signalLocked() {
-	if stream.changed != nil {
-		close(stream.changed)
+	for event := range streamEventCount {
+		stream.notifyLocked(event)
 	}
-	stream.changed = make(chan struct{})
+}
+
+func (stream *Stream) notifyLocked(event streamEvent) {
+	if ready := stream.changed[event]; ready != nil {
+		close(ready)
+		stream.changed[event] = nil
+	}
 }
 
 func (stream *Stream) waitChange(changed <-chan struct{}) {

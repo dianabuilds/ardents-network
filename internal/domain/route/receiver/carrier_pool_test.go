@@ -24,7 +24,9 @@ func TestNodePoolOneOpeningAndIndependentWaiterCancellation(t *testing.T) {
 		opened.Add(1)
 		close(entered)
 		<-gate
-		return framing.New(context.Background(), physical, time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), nil), func() { released.Add(1) }, nil
+		session := framing.Prepare(context.Background(), physical, time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), framing.Handlers{})
+		session.Start()
+		return session, func() { released.Add(1) }, nil
 	}
 	validate := func() error { return nil }
 	firstResult := make(chan *pooledCarrier, 1)
@@ -83,7 +85,9 @@ func TestNodePoolWithdrawalJoinsUnpublishableLateDial(t *testing.T) {
 		_, err := p.borrow(t.Context(), a, func() error { return nil }, func(context.Context) (*framing.Session, func(), error) {
 			close(entered)
 			<-gate
-			return framing.New(context.Background(), physical, time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), nil), func() { released.Add(1) }, nil
+			session := framing.Prepare(context.Background(), physical, time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), framing.Handlers{})
+			session.Start()
+			return session, func() { released.Add(1) }, nil
 		})
 		result <- err
 	}()

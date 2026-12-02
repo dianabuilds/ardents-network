@@ -11,7 +11,9 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +27,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure/launch"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
@@ -88,7 +89,7 @@ func TestNativeForwardingPlatformInstalledLifecycle(t *testing.T) {
 	if _, err := exec.Command("/usr/bin/busctl", "--system", "--no-pager", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.DBus.Properties", "Get", "ss", "org.freedesktop.systemd1.Manager", "Version").Output(); err != nil {
 		t.Fatal("real platform systemd manager unavailable:", err)
 	}
-	stand := provisionForwardingPlatformStand(t)
+	stand := provisionForwardingPlatformStand(t, true)
 
 	// First installed launch: the real ExecStartPre check accepts the genuine
 	// provisioned delivery against the loaded manager, then the retained runtime
@@ -117,7 +118,7 @@ func TestNativeForwardingPlatformInstalledLifecycle(t *testing.T) {
 	if err := os.RemoveAll(stand.distribution); err != nil {
 		t.Fatal(err)
 	}
-	releasefixture.InfrastructureDistribution(t, stand.base, forwardBytes, stand.authority, 2, nil, "forwarding", []byte(systemd.PlatformUnitTemplate))
+	releasefixture.InfrastructureDistribution(t, stand.base, forwardBytes, stand.authority, 2, nil, "forwarding", []byte(systemd.InfrastructureTemplate()))
 	if err := os.WriteFile(stand.program, forwardBytes, 0555); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func TestNativeForwardingPlatformInstalledLifecycle(t *testing.T) {
 	if err := os.RemoveAll(stand.distribution); err != nil {
 		t.Fatal(err)
 	}
-	releasefixture.InfrastructureDistribution(t, stand.base, stand.binaryBytes, stand.authority, 1, nil, "forwarding", []byte(systemd.PlatformUnitTemplate))
+	releasefixture.InfrastructureDistribution(t, stand.base, stand.binaryBytes, stand.authority, 1, nil, "forwarding", []byte(systemd.InfrastructureTemplate()))
 	if err := os.WriteFile(stand.program, stand.binaryBytes, 0555); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestNativeForwardingPlatformInstalledLifecycle(t *testing.T) {
 	if err := os.RemoveAll(stand.distribution); err != nil {
 		t.Fatal(err)
 	}
-	releasefixture.InfrastructureDistribution(t, stand.base, forwardBytes, stand.authority, 2, nil, "forwarding", []byte(systemd.PlatformUnitTemplate))
+	releasefixture.InfrastructureDistribution(t, stand.base, forwardBytes, stand.authority, 2, nil, "forwarding", []byte(systemd.InfrastructureTemplate()))
 	if err := os.WriteFile(stand.program, forwardBytes, 0555); err != nil {
 		t.Fatal(err)
 	}
@@ -161,6 +162,7 @@ func TestNativeForwardingPlatformInstalledLifecycle(t *testing.T) {
 	_ = exec.CommandContext(t.Context(), "systemctl", "start", "ardents-forwarding.service").Run()
 	waitForwardingPlatformFailed(t)
 	forwardingPlatformProducerPresent(t, stand, true, "after refused relaunch")
+	denyRepairVersionQuery(t)
 	out, err := runAsInstalledNode(t, stand.program, "node", "forwarding", "repair-retained", stand.planPath)
 	if err != nil || !bytes.Contains(out, []byte("repaired")) {
 		t.Fatal("bounded repair against real manager facts", string(out), err)
@@ -205,7 +207,48 @@ func TestNativeForwardingPlatformInstalledLifecycle(t *testing.T) {
 	invocation.stop(t, "restored launch")
 }
 
-func provisionForwardingPlatformStand(t *testing.T) *forwardingPlatformStand {
+// A stopped invocation must be recoverable with only GetUnit and its typed
+// GetAll observations. Restrict the disposable service account on the real bus.
+func denyRepairVersionQuery(t *testing.T) {
+	t.Helper()
+	const policy = `<busconfig><policy user="ardents-node"><deny send_interface="org.freedesktop.DBus.Properties" send_member="Get"/></policy></busconfig>`
+	config, err := os.CreateTemp("/etc/dbus-1/system.d", "ardents-repair-*.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reload := func() {
+		t.Helper()
+		out, err := exec.Command("busctl", "--system", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig").CombinedOutput()
+		if err != nil {
+			t.Fatalf("reload test bus policy: %s: %v", out, err)
+		}
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(config.Name()); err != nil {
+			t.Error(err)
+		}
+		reload()
+	})
+	_, writeErr := config.WriteString(policy)
+	if err := errors.Join(writeErr, config.Chmod(0644), config.Close()); err != nil {
+		t.Fatal(err)
+	}
+	reload()
+	out, err := runAsInstalledNode(t, "/usr/bin/busctl", "--system", "get-property", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "Version")
+	if err == nil || !(bytes.Contains(out, []byte("denied")) || bytes.Contains(out, []byte("Rejected send message"))) {
+		t.Fatalf("expected the test account's manager version query to be denied: %s: %v", out, err)
+	}
+}
+
+func TestNativeForwardingUnmeteredInstallation(t *testing.T) {
+	stand := provisionForwardingPlatformStand(t, false)
+	startForwardingPlatformUnit(t)
+	original := waitForwardingPlatformReady(t, stand, "unmetered relay")
+	original.stop(t, "unmetered relay")
+	forwardingPlatformProducerPresent(t, stand, false, "unmetered relay completion")
+}
+
+func provisionForwardingPlatformStand(t *testing.T, metered bool) *forwardingPlatformStand {
 	t.Helper()
 	ctx := t.Context()
 	binary := buildNodeCommand(t)
@@ -224,7 +267,6 @@ func provisionForwardingPlatformStand(t *testing.T) *forwardingPlatformStand {
 	stand.stateRoot = filepath.Join(stand.rolesBase, "state")
 	stand.participationRoot = filepath.Join(stand.rolesBase, "participation")
 	stand.spendRoot = filepath.Join(stand.rolesBase, "spend")
-	stand.hostingRoot = filepath.Join(stand.rolesBase, "hosting")
 	stand.clockPath = filepath.Join(stand.rolesBase, "clock")
 	stand.planPath = filepath.Join(stand.etcDir, "forwarding.json")
 	stand.launchPath = filepath.Join(stand.etcDir, "launch.json")
@@ -339,18 +381,27 @@ func provisionForwardingPlatformStand(t *testing.T) *forwardingPlatformStand {
 		t.Fatal(err)
 	}
 
-	start := time.Now().UTC().Truncate(time.Hour)
-	if err := hosting.Initialize(stand.hostingRoot, hosting.Policy{Provider: "Forwarding installed test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: 100, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
-		t.Fatal(err)
-	}
-	if err := chownInstalledNodeTree(stand.hostingRoot, stand.uid); err != nil {
-		t.Fatal(err)
-	}
-
-	plan := map[string]any{"network": stand.networkPlan, "node_id": stand.nodeID, "process_profile": processguard.ForwardingProfile,
-		"participation_root": stand.participationRoot, "spend_root": stand.spendRoot, "hosting_root": stand.hostingRoot,
+	plan := map[string]any{"network": stand.networkPlan, "node_id": stand.nodeID, "process_profile": nodeplanschema.ForwardingProfile,
+		"participation_root": stand.participationRoot, "spend_root": stand.spendRoot,
 		"certificate": stand.certPath, "private_key": stand.keyPath,
-		"work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000}
+		"retirement_wait_ms": 5000}
+	writable := []string{stand.stateRoot, stand.participationRoot, stand.spendRoot}
+	if metered {
+		start := time.Now().UTC().Truncate(time.Hour)
+		const sharedHosting = "/var/lib/ardents/roles/hosting"
+		if err := hosting.Initialize(sharedHosting, hosting.Policy{Provider: "Forwarding installed test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: 100, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
+			t.Fatal(err)
+		}
+		stand.hostingRoot = sharedHosting // Initialize exclusively created this directory.
+		if err := chownInstalledNodeTree(stand.hostingRoot, stand.uid); err != nil {
+			t.Fatal(err)
+		}
+
+		plan["hosting_root"] = stand.hostingRoot
+		plan["work"] = hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}
+		plan["termination"] = hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}
+		writable = append(writable, stand.hostingRoot)
+	}
 	planRaw, err := json.Marshal(plan)
 	if err != nil {
 		t.Fatal(err)
@@ -360,7 +411,7 @@ func provisionForwardingPlatformStand(t *testing.T) *forwardingPlatformStand {
 	}
 
 	stand.authority = releasefixture.NewReleaseAuthority(t, releasefixture.InfrastructureReference().Add(365*24*time.Hour))
-	_, inventoryPin, _ := releasefixture.InfrastructureDistribution(t, stand.base, binaryBytes, stand.authority, 1, nil, "forwarding", []byte(systemd.PlatformUnitTemplate))
+	_, inventoryPin, _ := releasefixture.InfrastructureDistribution(t, stand.base, binaryBytes, stand.authority, 1, nil, "forwarding", []byte(systemd.InfrastructureTemplate()))
 	if err := os.WriteFile(stand.program, binaryBytes, 0555); err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +424,7 @@ func provisionForwardingPlatformStand(t *testing.T) *forwardingPlatformStand {
 		Program:       stand.program,
 		Configuration: stand.planPath,
 		ConfigSHA256:  releasefixture.FixtureDigest(planRaw),
-		WritableRoots: []string{stand.stateRoot, stand.participationRoot, stand.spendRoot, stand.hostingRoot},
+		WritableRoots: writable,
 		Inputs: map[string]string{
 			stand.certPath: certDigest,
 			stand.keyPath:  keyDigest,
@@ -403,8 +454,30 @@ func provisionForwardingPlatformStand(t *testing.T) *forwardingPlatformStand {
 	if err := os.WriteFile("/etc/systemd/system/ardents-forwarding.service", stand.unit, 0644); err != nil {
 		t.Fatal(err)
 	}
+	// Keep an installed, inactive sibling visible throughout startup and crash repair.
+	const sibling = "/run/systemd/system/ardents-join.service"
+	f, err := os.OpenFile(sibling, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(sibling); err != nil {
+			t.Error(err)
+		}
+	})
+	_, writeErr := f.WriteString("[Service]\nType=oneshot\nExecStart=/usr/bin/true\n")
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		t.Fatal(err)
+	}
 	if err := exec.Command("systemctl", "daemon-reload").Run(); err != nil {
 		t.Fatal("daemon-reload", err)
+	}
+
+	for property, want := range map[string]string{"FragmentPath": sibling, "ActiveState": "inactive"} {
+		out, err := exec.CommandContext(ctx, "systemctl", "show", "--value", "--property="+property, "ardents-join.service").Output()
+		if err != nil || strings.TrimSpace(string(out)) != want {
+			t.Fatal("sibling service", property, string(out), err)
+		}
 	}
 
 	// First installation: the fresh --config composition creates the participation
@@ -527,4 +600,9 @@ func cleanupForwardingPlatformStand(t *testing.T, stand *forwardingPlatformStand
 	_ = os.RemoveAll(stand.programDir)
 	_ = os.RemoveAll(stand.base)
 	_ = os.RemoveAll(stand.rolesBase)
+	if stand.hostingRoot != "" {
+		if err := os.RemoveAll(stand.hostingRoot); err != nil {
+			t.Error(err)
+		}
+	}
 }

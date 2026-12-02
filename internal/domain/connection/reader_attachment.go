@@ -44,10 +44,10 @@ func (attachment *initiatorAttachment) check() error {
 	return attachment.observe(true)
 }
 
-// TLS's concrete JOIN Read/Write already observes its original acquisition
-// before and after physical I/O. Those calls use observe(false) for the
-// separate logical binding and local seal; all other callers also need the
-// explicit physical observation, including reads satisfied by TLS buffering.
+// Established TLS's concrete JOIN Read/Write observes its original acquisition
+// before and after physical I/O. For that same effect, verify the exact Source
+// match and logical seals locally. Setup and callers that can receive already
+// buffered plaintext still perform their own full observations.
 func (attachment *initiatorAttachment) observe(physical bool) error {
 	if attachment == nil || attachment.self != attachment || attachment.binding == nil || attachment.physical == nil {
 		return errIntegrity
@@ -63,10 +63,13 @@ func (attachment *initiatorAttachment) observe(physical bool) error {
 	// native I/O. The attachment seal must remain independently accessible
 	// to interruption and Close while those owners are being observed.
 	var err error
-	if physical {
-		err = attachment.binding.checkWithJoin(!initialComplete, attachment.physical)
-	} else {
-		err = attachment.binding.check(!initialComplete)
+	switch {
+	case physical:
+		err = attachment.binding.checkWithJoin(!initialComplete, attachment.physical, true)
+	case !initialComplete:
+		err = attachment.binding.check(true)
+	default:
+		err = attachment.binding.checkWithJoin(false, attachment.physical, false)
 	}
 	attachment.mu.Lock()
 	defer attachment.mu.Unlock()
@@ -128,7 +131,7 @@ func (attachment *initiatorAttachment) Write(body []byte) (int, error) {
 		return 0, err
 	}
 	defer attachment.users.Done()
-	n, err := attachment.connection.Write(body)
+	n, err := writeInstanceTLS(attachment.connection, body)
 	return n, errors.Join(err, attachment.check())
 }
 

@@ -105,21 +105,3 @@ func ValidateRuntimeResources(role string, descriptor, program, template []byte)
 	}
 	return validateResources(descriptor, program, template, role, name)
 }
-
-// ValidateForwardingResources checks exact public bytes before Release history is
-// opened. It grants no initial provenance, native custody or accepting authority.
-func ValidateForwardingResources(raw, program, template []byte) (Declaration, error) {
-	return validateResources(raw, program, template, "forwarding", ForwardingTemplateName)
-}
-
-// ValidateJoinResources compares exact public bytes before Release history is
-// opened. Its detached declaration supplies no pin, authority or runtime right.
-func ValidateJoinResources(raw, program, template []byte) (Declaration, error) {
-	return validateResources(raw, program, template, "join", JoinTemplateName)
-}
-
-// ValidateDescriptorResources compares exact public bytes before Release history is
-// opened. Its detached declaration supplies no pin, authority or runtime right.
-func ValidateDescriptorResources(raw, program, template []byte) (Declaration, error) {
-	return validateResources(raw, program, template, "descriptor", DescriptorTemplateName)
-}

@@ -50,6 +50,15 @@ func TestPresentationOriginalCallerCancellationPreventsAdmit(t *testing.T) {
 			return
 		}
 		frame, err := ardp.ReadFrame(server)
+		if err != nil || frame.Kind != ardp.KindForwardingCredit || frame.Lane != 0 {
+			peer <- errors.Join(errors.New("missing funded offer"), err)
+			return
+		}
+		if err := ardp.WriteFrame(server, ardp.ForwardingCredit(0)); err != nil {
+			peer <- err
+			return
+		}
+		frame, err = ardp.ReadFrame(server)
 		if err == nil || frame.Kind == ardp.KindAdmit {
 			peer <- errors.New("ADMIT emitted after original caller cancellation")
 			return
@@ -58,11 +67,16 @@ func TestPresentationOriginalCallerCancellationPreventsAdmit(t *testing.T) {
 	}()
 	placeholder := bytes.Repeat([]byte{99}, 354)
 	presentations := 0
-	err = Present(t.Context(), caller, client, a, hello, func(context.Context, ardp.Hello) ([]byte, error) {
+	receive, err := channel.NewBudget(uint64(ardp.ForwardingWindow)).ReserveForwardingReceive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receive.Release()
+	err = PresentForwarding(t.Context(), caller, client, a, hello, func(context.Context, ardp.Hello) ([]byte, error) {
 		presentations++
 		cancel() // Derived physical context deliberately remains live.
 		return placeholder, nil
-	})
+	}, receive)
 	if !errors.Is(err, context.Canceled) || presentations != 1 {
 		t.Fatal("original caller loss not retained", err, presentations)
 	}

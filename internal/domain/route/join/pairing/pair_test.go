@@ -68,7 +68,7 @@ func TestJoinPreparationRefusesUnreservedCapacityBeforeIO(t *testing.T) {
 	defer local.Close()
 	defer remote.Close()
 	owner := NewPairing(nil)
-	err := owner.Serve(t.Context(), local, ardp.Hello{Purpose: ardp.PurposeDataJoin}, 32<<20, nil, capacity, nil)
+	err := owner.Serve(t.Context(), local, ardp.Hello{Purpose: ardp.PurposeDataJoin}, 32<<20, nil, capacity, nil, nil)
 	if err == nil || len(owner.entries) != 0 {
 		t.Fatal("unreserved capacity entered pairing", err)
 	}
@@ -91,6 +91,7 @@ func TestJoinPreparationRefusesUnreservedCapacityBeforeIO(t *testing.T) {
 type joinBoundsPeer struct {
 	conn     net.Conn
 	done     chan error
+	cancel   context.CancelFunc
 	capacity *Capacity
 	finished bool
 	result   error
@@ -119,6 +120,15 @@ func (f *joinBoundsFixture) startWithProfile(t *testing.T, request ardp.JoinRequ
 
 func (f *joinBoundsFixture) startWithBounds(t *testing.T, request ardp.JoinRequest, wrap func(net.Conn) net.Conn, profile [32]byte, limit uint64) *joinBoundsPeer {
 	t.Helper()
+	body, err := ardp.EncodeJoinRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.startWithJoinBody(t, body, wrap, profile, limit)
+}
+
+func (f *joinBoundsFixture) startWithJoinBody(t *testing.T, body []byte, wrap func(net.Conn) net.Conn, profile [32]byte, limit uint64) *joinBoundsPeer {
+	t.Helper()
 	local, remote := net.Pipe()
 	capacity, err := ReserveCapacity(f.queues)
 	if err != nil {
@@ -126,17 +136,14 @@ func (f *joinBoundsFixture) startWithBounds(t *testing.T, request ardp.JoinReque
 		_ = remote.Close()
 		t.Fatal(err)
 	}
-	peer := &joinBoundsPeer{conn: remote, done: make(chan error, 1), capacity: capacity}
+	ctx, cancel := context.WithCancel(f.ctx)
+	peer := &joinBoundsPeer{conn: remote, done: make(chan error, 1), cancel: cancel, capacity: capacity}
 	f.peers = append(f.peers, peer)
 	if wrap != nil {
 		local = wrap(local)
 	}
 	hello := ardp.Hello{ProfileDigest: profile, Purpose: ardp.PurposeDataJoin, Deadline: time.Now().Add(time.Minute).UTC().Truncate(time.Second)}
-	go func() { peer.done <- f.pairs.Serve(f.ctx, local, hello, limit, nil, capacity, nil) }()
-	body, err := ardp.EncodeJoinRequest(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	go func() { peer.done <- f.pairs.Serve(ctx, local, hello, limit, nil, capacity, nil, nil) }()
 	if err := ardp.WriteFrame(remote, ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: body}); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +172,7 @@ func (f *joinBoundsFixture) close(t *testing.T) {
 }
 
 func joinBoundsRequest(side, nonce uint8) ardp.JoinRequest {
-	return ardp.JoinRequest{Nonce: [32]byte{nonce}, Secret: [32]byte{4}, Context: [32]byte{5}, Side: side, Deadline: time.Now().Add(10 * time.Second).UTC().Truncate(time.Second)}
+	return ardp.JoinRequest{ReceiveCredit: 64 << 10, Nonce: [32]byte{nonce}, Secret: [32]byte{4}, Context: [32]byte{5}, Side: side, Deadline: time.Now().Add(10 * time.Second).UTC().Truncate(time.Second)}
 }
 
 func readJoinBoundsResult(t *testing.T, peer *joinBoundsPeer, nonce uint8) {
@@ -177,9 +184,49 @@ func readJoinBoundsResult(t *testing.T, peer *joinBoundsPeer, nonce uint8) {
 	if frame.Kind != ardp.KindResult || frame.Lane != 1 {
 		t.Fatal("paired side did not receive its local RESULT")
 	}
-	if status, err := ardp.DecodeJoinResult(frame.Body, [32]byte{nonce}); err != nil || status != 0 {
+	if outcome, err := ardp.DecodeJoinResult(frame.Body, [32]byte{nonce}); err != nil || outcome.Status != 0 {
 		t.Fatal("original side or accepted result changed", err)
 	}
+}
+
+func TestJoinPairEchoesDirectionalOffersAndGrantsOppositeCredit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newJoinBoundsFixture()
+		defer fixture.close(t)
+		first, second := joinBoundsRequest(1, 1), joinBoundsRequest(2, 2)
+		first.ReceiveCredit, second.ReceiveCredit = 128<<10, 256<<10
+		peers := [2]*joinBoundsPeer{fixture.start(t, first, nil), fixture.start(t, second, nil)}
+		for i, offer := range []ardp.JoinRequest{first, second} {
+			frame, err := ardp.ReadFrame(peers[i].conn)
+			if err != nil || frame.Kind != ardp.KindResult || frame.Lane != 1 {
+				t.Fatal("original paired RESULT was missing", err)
+			}
+			grant, err := ardp.DecodeJoinResult(frame.Body, offer.Nonce)
+			want := ardp.JoinResult{ReceiveCredit: offer.ReceiveCredit, SendCredit: [2]uint32{second.ReceiveCredit, first.ReceiveCredit}[i]}
+			if err != nil || grant != want {
+				t.Fatal("paired RESULT failed to bind both directional limits", grant, err)
+			}
+		}
+	})
+}
+
+func TestJoinPairRefusesLegacyBeforeMatchingOrForwarding(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newJoinBoundsFixture()
+		defer fixture.close(t)
+		body, err := ardp.EncodeJoinRequest(joinBoundsRequest(1, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		clear(body[106:111]) // The previous format requires zero here.
+		legacy := fixture.startWithJoinBody(t, body, nil, [32]byte{3}, 32<<20)
+		if _, err := ardp.ReadFrame(legacy.conn); err == nil {
+			t.Fatal("an incompatible JOIN produced a result or payload")
+		}
+		if err := legacy.wait(); err == nil || len(fixture.pairs.entries) != 0 {
+			t.Fatal("an incompatible JOIN entered paired state", err)
+		}
+	})
 }
 
 func TestJoinPairRefusedArrivalPreservesWaitingSide(t *testing.T) {
@@ -203,7 +250,7 @@ func TestJoinPairRefusedArrivalPreservesWaitingSide(t *testing.T) {
 				if err != nil || frame.Kind != ardp.KindResult || frame.Lane != 1 || len(frame.Body) != 16384 {
 					t.Fatal("canonical conflicting JOIN did not receive fixed local refusal RESULT", err)
 				}
-				if status, err := ardp.DecodeJoinResult(frame.Body, [32]byte{2}); err != nil || status == 0 {
+				if outcome, err := ardp.DecodeJoinResult(frame.Body, [32]byte{2}); err != nil || outcome.Status == 0 {
 					t.Fatal("conflicting JOIN refusal lost its own nonce or status", err)
 				}
 				if err := refused.wait(); err == nil {
@@ -253,7 +300,7 @@ func TestJoinPairThirdArrivalCannotReplaceEitherMatchedSide(t *testing.T) {
 		if err != nil || frame.Kind != ardp.KindResult || frame.Lane != 1 {
 			t.Fatal("third arrival lost its own refusal", err)
 		}
-		if status, err := ardp.DecodeJoinResult(frame.Body, [32]byte{3}); err != nil || status == 0 || third.wait() == nil {
+		if outcome, err := ardp.DecodeJoinResult(frame.Body, [32]byte{3}); err != nil || outcome.Status == 0 || third.wait() == nil {
 			t.Fatal("third arrival acquired the matched pair", err)
 		}
 		fixture.pairs.mu.Lock()
@@ -449,6 +496,57 @@ func TestJoinPairCloseInterruptsStartedPartialWriterWithoutFurtherWrite(t *testi
 	})
 }
 
+type joinTerminalWriteGate struct {
+	net.Conn
+	entered chan struct{}
+	release <-chan struct{}
+}
+
+func (wire *joinTerminalWriteGate) Write(body []byte) (int, error) {
+	if len(body) >= ardp.HeaderSize && body[6] == ardp.KindClose {
+		close(wire.entered)
+		<-wire.release
+	}
+	return wire.Conn.Write(body)
+}
+
+func TestJoinPairFirstAcknowledgedSideDoesNotInterruptOppositeTerminal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newJoinBoundsFixture()
+		defer fixture.close(t)
+		entered, release := make(chan struct{}), make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		first := fixture.start(t, joinBoundsRequest(1, 1), nil)
+		second := fixture.start(t, joinBoundsRequest(2, 2), func(conn net.Conn) net.Conn {
+			return &joinTerminalWriteGate{Conn: conn, entered: entered, release: release}
+		})
+		readJoinBoundsResult(t, first, 1)
+		readJoinBoundsResult(t, second, 2)
+		if err := ardp.WriteFrame(first.conn, ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{0}}); err != nil {
+			t.Fatal(err)
+		}
+		assertCleanTerminal := func(peer *joinBoundsPeer) {
+			t.Helper()
+			frame, err := ardp.ReadFrame(peer.conn)
+			if err != nil || frame.Kind != ardp.KindClose || !bytes.Equal(frame.Body, []byte{0}) {
+				t.Fatalf("original side missed its terminal: %v", err)
+			}
+		}
+		assertCleanTerminal(first)
+		<-entered
+		first.cancel() // The first holder retires as soon as its terminal arrives.
+		synctest.Wait()
+		unblock()
+		assertCleanTerminal(second)
+		for _, peer := range []*joinBoundsPeer{first, second} {
+			if err := peer.wait(); err != nil {
+				t.Fatal("orderly terminal failed to join", err)
+			}
+		}
+	})
+}
+
 type joinBoundsDeadlineObservation struct {
 	net.Conn
 	interrupted chan struct{}
@@ -605,12 +703,12 @@ func TestJoinPairWaitsForBothActualResultsBeforeReadingData(t *testing.T) {
 				t.Fatal(err)
 			}
 			h := ardp.Hello{ProfileDigest: [32]byte{3}, Purpose: ardp.PurposeDataJoin, Deadline: time.Now().Add(time.Minute).UTC().Truncate(time.Second)}
-			r := ardp.JoinRequest{Nonce: [32]byte{byte(i + 1)}, Secret: [32]byte{4}, Context: [32]byte{5}, Side: uint8(i + 1), Deadline: time.Now().Add(10 * time.Second).UTC().Truncate(time.Second)}
+			r := ardp.JoinRequest{ReceiveCredit: 64 << 10, Nonce: [32]byte{byte(i + 1)}, Secret: [32]byte{4}, Context: [32]byte{5}, Side: uint8(i + 1), Deadline: time.Now().Add(10 * time.Second).UTC().Truncate(time.Second)}
 			body, err := ardp.EncodeJoinRequest(r)
 			if err != nil {
 				t.Fatal(err)
 			}
-			go func() { results <- pairs.Serve(ctx, observed[i], h, 32<<20, nil, capacities[i], nil) }()
+			go func() { results <- pairs.Serve(ctx, observed[i], h, 32<<20, nil, capacities[i], nil, nil) }()
 			if err := ardp.WriteFrame(remote, ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: body}); err != nil {
 				t.Fatal(err)
 			}
@@ -622,7 +720,7 @@ func TestJoinPairWaitsForBothActualResultsBeforeReadingData(t *testing.T) {
 		if first.Kind != ardp.KindResult || first.Lane != 1 {
 			t.Fatal("missing local JOIN result")
 		}
-		if status, err := ardp.DecodeJoinResult(first.Body, [32]byte{1}); err != nil || status != 0 {
+		if outcome, err := ardp.DecodeJoinResult(first.Body, [32]byte{1}); err != nil || outcome.Status != 0 {
 			t.Fatal("first local nonce or result differs", err)
 		}
 		synctest.Wait()
@@ -644,7 +742,7 @@ func TestJoinPairWaitsForBothActualResultsBeforeReadingData(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if status, err := ardp.DecodeJoinResult(second.Body, [32]byte{2}); err != nil || status != 0 {
+		if outcome, err := ardp.DecodeJoinResult(second.Body, [32]byte{2}); err != nil || outcome.Status != 0 {
 			t.Fatal("second local nonce or result differs", err)
 		}
 		data, err := ardp.ReadFrame(peers[1])
@@ -726,7 +824,7 @@ func TestJoinCleanTerminalCannotEraseLateOppositeRefusal(t *testing.T) {
 					// must precede the first terminal in this late-result control.
 					c.waitRead = started
 				}
-				p.sides[i] = &joinSide{ctx: context.Background(), conn: c, hello: ardp.Hello{Deadline: time.Now().Add(time.Minute)}, pair: p, limit: 1 << 20, credit: framing.Window}
+				p.sides[i] = &joinSide{ctx: context.Background(), conn: c, hello: ardp.Hello{Deadline: time.Now().Add(time.Minute)}, pair: p, limit: 1 << 20, request: ardp.JoinRequest{ReceiveCredit: framing.Window}, credit: framing.Window}
 			}
 			p.relay(p.sides)
 			if p.err == nil {
@@ -767,13 +865,13 @@ func TestJoinCanceledAttachmentCannotLeaveUnownedPair(t *testing.T) {
 		}
 		defer capacity.Release()
 		end := time.Now().Add(time.Minute).UTC().Truncate(time.Second)
-		raw, err := ardp.EncodeJoinRequest(ardp.JoinRequest{Nonce: [32]byte{1}, Secret: [32]byte{2}, Context: [32]byte{3}, Side: 1, Deadline: end})
+		raw, err := ardp.EncodeJoinRequest(ardp.JoinRequest{ReceiveCredit: 64 << 10, Nonce: [32]byte{1}, Secret: [32]byte{2}, Context: [32]byte{3}, Side: 1, Deadline: end})
 		if err != nil {
 			t.Fatal(err)
 		}
 		done := make(chan error, 1)
 		go func() {
-			done <- owner.Serve(ctx, local, ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, 1<<20, nil, capacity, nil)
+			done <- owner.Serve(ctx, local, ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, 1<<20, nil, capacity, nil, nil)
 		}()
 		if err := ardp.WriteFrame(remote, ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: raw}); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatal(err)

@@ -98,11 +98,11 @@ remain proposed until their current contracts and real consumers are verified.
 | **Network:** which authenticated facts may be used now? | Candidate eligibility/assignment, Epoch/profile history and conflicts, bound membership, trusted time/floors, coherent accepted observations and same-observation retained duty; local participation is a separate lifetime | Route purpose/path choice, tokens/spend, physical Hosting budget, process-wide resource monitor, private profile signing, Job/Service authority | [new Network](../technical/successor-network-state.md), `internal/domain/network`; State application and authentication/Source/durable/duty adapters have separate responsibilities |
 | **Admission:** which finite rights can be obtained and spent? | Allocation; issuance quota; private material and retained results; holder permission/pending batch/stock; presentation history; receiving verification, allowance and durable spend are separate owners; opaque one-use fresh receiving-root creation fact belongs to storage lifecycle | Network authenticity, transport scheduling, Introduction slots and their independent history, provider budget, Local Grants, Custody keys and file delivery; a creation fact grants no token or transport authority | [new Admission boundary](../technical/successor-admission-boundary.md), [implemented owner map](../../internal/domain/admission/README.md) |
 | **Hosting:** which physical allowance can this owner reserve? | One provider-period Tx/Rx accounting policy, coherent measurements from its `hosting/counters` platform adapter, durable budget, work/termination reservations and their exact release | Token authority/debit, Node assignment, role envelope calculation, transport stop/join, CPU/RAM/cgroups or global process monitor | [new Hosting](../technical/successor-hosting-budget.md), `internal/domain/hosting` |
-| **Route:** which protected leg and role channel may this operation use? | Entry/Interior selection and retention; role-purpose rules; prefix/lanes and credit; forwarding parents/children and permitted parent refill transport; receiving Introduction slots/delivery/floors; JOIN pairing and physical termination | State acceptance, Admission quotas/verification/spend, Hosting budget, publication readiness, Descriptor authority/history, Instance authentication and logical recovery | [Route protocol](../technical/protected-route-protocol.md), [migration contract](route-migration-contract.md), [implemented retained prefix](../technical/successor-route-prefix.md), [registration owner](../technical/successor-route-introduction.md) and [JOIN owner](../technical/successor-route-join.md); `internal/domain/route`, `selection`, `ardp`, `channel`, `role`, `issuer`, `prefix`, `join`, `join/pairing`, `receiver`, `transport/tls` and `introduction` with real `ardents-next` consumers. `join/pairing` owns the receiving JOIN Rendezvous matching/relay/retirement that Receiver consumes directly; the holder JOIN aggregate stays in `join`. Lower `transport` owns no operation or adapter selection; former `carrier` and `operation` are removed. Genuine forwarding-parent refill and issuer Control use real Admission/Hosting owners. Descriptor Control composes separately owned Reachability Store/history. Opaque delivery composes the genuine Publication recipient and Connection/Execution consumers under the [integration contract](route-delivery-join-boundary.md). Five original Node compositions consume receiving roles. Deferred QUIC is refused before Route effects; its unresolved dependency finding blocks future QUIC admission; operator cutover, old-runtime retirement and qualification retain separate boundaries |
-| **Local Application execution:** may this process invocation perform this operation? | Volatile Local Grant generation; local session with exact current/last Job and one-use handoff; separate supervisor cleanup capacity and terminal admission latch; qualified launch and joined original worker descendants. Job is a lifetime entity within the session consistency boundary, not an independent network Context | Token allowance, Service authority, Target/path choice, private routing history, remote publication, Connection recovery, software acceptance, global resource pressure, Application data interpretation and qualification Run | [Execution contract](../technical/application-execution.md); [confinement owner](../technical/application-confinement.md). New `internal/domain/execution` implements local authority/session/Job and independent cleanup supervision; `execution/worker` implements fixed native mechanisms; `execution/runtime` has genuine permission-preparation and bounded live Route-holder consumers. One exact operation retains qualified original cleanup through Route and authenticated Service Connection borrower join. Bounded installed Reader/Publisher composition consumes genuine independently admitted startup and permission preparation; full installed qualification remains separate |
+| **Route:** which protected leg and role channel may this operation use? | Entry/Interior selection and retention; role-purpose rules; prefix/lanes and credit; forwarding parents/children and permitted parent refill transport; receiving Introduction slots/delivery/floors; JOIN pairing and physical termination | State acceptance, Admission quotas/verification/spend, Hosting budget, publication readiness, Descriptor authority/history, Instance authentication and logical recovery | [Route protocol](../technical/protected-route-protocol.md), [migration contract](route-migration-contract.md), [implemented retained prefix](../technical/successor-route-prefix.md), [registration owner](../technical/successor-route-introduction.md) and [JOIN owner](../technical/successor-route-join.md); `internal/domain/route`, `selection`, `ardp`, `channel`, `role`, `issuer`, `prefix`, `join`, `join/pairing`, `receiver`, `transport/tls` and `introduction` with real `ardents-next` consumers. `join/pairing` owns the receiving JOIN Rendezvous matching/relay/retirement that Receiver consumes directly; the holder JOIN aggregate stays in `join`. Lower `transport` owns no operation or adapter selection; former `carrier` and `operation` are removed. Genuine forwarding-parent refill and issuer Control use real Admission/Hosting owners. Descriptor Control composes separately owned Reachability Store/history. Opaque delivery composes the genuine Publication recipient and Connection/Execution consumers under the [integration contract](route-delivery-join-boundary.md). Five original Node compositions consume receiving roles. ADR-0136 admits TCP/TLS and QUIC as selected Carriers; installed QUIC qualification and operator cutover retain separate acceptance boundaries |
+| **Local Application execution:** may this process invocation perform this operation? | Volatile Local Grant generation; local session with exact current/last Job and one-use handoff; separate supervisor cleanup capacity and terminal admission latch; qualified launch and joined original worker descendants. Job is a lifetime entity within the session consistency boundary, not an independent network Context | Token allowance, Service authority, Target/path choice, private routing history, remote publication, Connection recovery, software acceptance, global resource pressure, Application data interpretation and qualification Run | [Execution contract](../technical/application-execution.md); [confinement owner](../technical/application-confinement.md). New `internal/domain/execution` implements local authority/session/Job and independent cleanup supervision; `internal/host/worker` implements fixed native mechanisms; `execution/runtime` has genuine permission-preparation and bounded live Route-holder consumers. One exact operation retains qualified original cleanup through Route and authenticated Service Connection borrower join. Bounded installed Reader/Publisher composition consumes genuine independently admitted startup and permission preparation; full installed qualification remains separate |
 | **Service Publication:** which authorized Instance is accepting work? | Publication generation/revision, current/pending/predecessor registration pair, private recipient lifetime, ACK/readiness, refresh and withdrawal; Instance authority/material remain purpose-scoped | Credential root signing, raw Route transport, Descriptor Store conflict floors, logical Connection recovery, Local Grant/Job mutation and worker cleanup; retain an exact live Execution operation instead | `internal/domain/publication` public proof rules, `publication/durable` exclusive floors, `publication/instance` purpose-scoped private lifetime and `publication/runtime` live qualified Publisher have real `ardents-next` consumers; [Service owner](../technical/endpoint-service-runtime.md), [private reachability](../technical/private-reachability.md), [Execution seam](../technical/application-execution.md#required-lifecycle-and-linearization) |
 | **Reachability:** what current proof is valid for this Target? | Receiving Descriptor Store and durable conflicts; local lookup verification/history is a separate owner at another principal | Publication readiness, admission spend, path choice, Service Instance authentication and logical Connection | `internal/domain/reachability` implements portable proof/conflict/history rules and `reachability/store` owns native receiving Store custody; real Route Prefix/Receiver and `ardents-next` consume them. [Reachability contract](../technical/private-reachability.md) records signed-input acceptance and its limits. Predecessor `service/reachability`, Endpoint history and Node resolution remain independent; their complete Service consumers are not transferred by this boundary |
-| **Service Connection:** how does one authenticated logical stream retain its identity? | Immutable destination/provenance, exact Instance TLS authentication, ordered byte state, Attachment generation, continuity/recovery deadline and retained Service terminal outcome; checks the exact retained Execution operation at effects and final handoffs | New Target/Application operation, new Grant, Job mutation/worker cleanup, publication authority, path policy and independent physical reservations | `internal/domain/connection` owns immutable logical binding, exact-role authentication, ordered byte/Terminal ledgers and finite Attachment proposals; `connection/wire` owns canonical records and transcripts. `connection/recipient` shares public tuple and transcript derivation for both roles. `connection/recordio` handles bounded physical framing for the two authenticators and the Stream reader. `connection/transfer` owns ordered byte replay, the current Terminal exchange and recovery proposal accounting under the original Stream lock. Stream owns generation change and the join of its exact record actors. `stream_replacement.go` ties the original actor join to both role commits. `stream_retirement.go` seals and joins that same owner and decides when the Terminal tail can retire. The installed participant's Reader Source and Publication accepted-stream composition consume these owners; complete acceptance remains separate. Predecessor evidence: `service/connection`, Endpoint Service/binding/recovery; [Service owner](../technical/endpoint-service-runtime.md), [Execution seam](../technical/application-execution.md#required-lifecycle-and-linearization) |
+| **Service Connection:** how does one authenticated logical stream retain its identity? | Immutable destination/provenance, exact Instance TLS authentication, ordered byte state, Attachment generation, continuity/recovery deadline and retained Service terminal outcome; checks the exact retained Execution operation at effects and final handoffs | New Target/Application operation, new Grant, Job mutation/worker cleanup, publication authority, path policy and independent physical reservations | `internal/domain/connection` owns immutable logical binding, exact-role authentication, ordered byte/Terminal ledgers and finite Attachment proposals; `connection/wire` owns canonical records and transcripts. `connection/recipient` shares public tuple and transcript derivation for both roles. `connection/recordio` handles bounded physical framing for the two authenticators and the Stream reader. `connection/transfer` owns ordered byte replay, the current Terminal exchange and recovery proposal accounting under the original Stream lock. The original Stream carries the whole file and owns Attachment replacement after transport loss, including the join of both original record actors. `stream_replacement.go` ties the original actor join to both role commits. `stream_retirement.go` seals and joins that same owner and decides when the Terminal tail can retire. The installed participant's Reader Source and Publication accepted-stream composition consume these owners; complete acceptance remains separate. Predecessor evidence: `service/connection`, Endpoint Service/binding/recovery; [Service owner](../technical/endpoint-service-runtime.md), [Execution seam](../technical/application-execution.md#required-lifecycle-and-linearization) |
 | **Software acceptance:** which exact generation may be installed or run? | Separate Enrollment initial-pin/inventory and Release exact-target authorization/monotonic floors | Network membership, Admission permissions, Service authority, generic signing, platform delivery and automatic rollback | [Enrollment](../technical/enrollment-verification.md), [Release/Custody](../technical/release-update-custody.md); current installation consumers are transitional mechanisms under [ADR-0125](../adr/0125-separate-software-delivery-and-infrastructure-deployment.md) |
 | **Authority Custody** (supporting boundary) | Purpose-specific encrypted authority storage, approved signing commitments and recovery floors; authority kinds never become one signing right | Generic `Sign`, exported private authority, Network/Service/Admission decisions assigned to their own domains; runtime Instance/Node keys | New `internal/domain/custody` owns encrypted records and purpose-specific Admission through new Allocation and real `ardents-custody`; Service Authority issuance consumes the one pure Publication request/response contract; predecessor records remain evidence, never signing adoption; [Custody contract](../technical/release-update-custody.md) |
 
@@ -112,20 +112,11 @@ owns authentication and freshness, and each consumer still validates its own
 observation, role and effect boundary. Admission cannot import State or retain
 its witness through this value conversion.
 
-Forwarding retains distinct supervision responsibilities within one original
-Node invocation: the independent Node timer checks Guard and participation;
-Route's joined authority watcher calls Node's full State/duty observation.
-Canonical installed composition separately supervises Startup. Every effect
-still requires fresh original observations; none of these timers caches authority
-or substitutes another owner's physical completion.
-Concurrent requests to the same original Startup may share a complete physical
-round only if each request was admitted before that round began. An in-progress
-or completed round cannot admit a later request; checks on opposite sides of a
-domain effect still require separate fresh rounds. Startup retains and joins
-both physical observation and waiter uses without changing any supervisor timer.
-Before sealing the next batch, the one-processor observer yields to resumed
-consumers; this permits their fresh post-I/O requests to be admitted before
-that next physical round, never during or after it.
+Forwarding's Node timer checks the retained participation producer while the
+Route watcher observes State and duty. Each network effect rechecks its own
+authority. Installed Endpoint inspects its generation, process and manager at
+startup and releases the inspection before returning the plans. Execution
+retains the original worker and its cleanup obligations for each admitted Job.
 
 ## Software delivery and infrastructure deployment
 
@@ -173,11 +164,17 @@ guarantee; a directory move is not that transfer. Existing roots are preserved,
 with no automatic migration, reset or uncertain-process adoption. The detailed
 current transition remains with its technical owner until that transfer.
 
+The [OS call inventory](../technical/network-route-node.md#os-calls-on-the-working-path)
+connects the installed adapters, direct network processes, worker and retained
+recovery to their respective guarantees. Source releases its input descriptors
+before opening State. Network State and the role owners retain their own
+physical completion and durable history.
+
 ## Supporting mechanisms and composition
 
 Public infrastructure descriptor and inventory preparation belongs to
 `internal/domain/release/infrastructure`. Platform Artifacts supplies the retained
-root-controlled input, ext4 check and exclusive durable output.
+root-controlled input and exclusive durable output.
 
 The owner-only generation stores share filesystem operations and generation
 encodings in `internal/host/durablefile` (R1, #764). The package implements bounded
@@ -282,7 +279,7 @@ is refusal-by-absence (the binary is removed). The former canonical installed De
 composition (`cmd/ardents-node/descriptor_installed_linux.go`) and its R01
 five-import exception are removed; Descriptor was the last canonical installed
 role, so R01 now has zero installed exceptions and no old-command role consumer
-remains. The retained repair mechanisms (`systemd.DescriptorRuntime`,
+remains. The retained repair mechanisms (`systemd.NodeRuntime`,
 `cgroup.CheckDescriptorRecoveryQuiescent`, the `network/state` producer repair and
 `reachability/store.RepairStage`) keep their independent read-only custody
 and grant no Start, Stop, domain initialization or installed qualification. The
@@ -332,7 +329,7 @@ admission through the canonical platform unit, `ardents-next node join
 --retained-config` and `join repair-retained`; `ardents-node join ...` is refusal-by-absence (the binary is removed). The former canonical installed JOIN composition
 (`cmd/ardents-node/join_installed_linux.go`) and its R01 five-import exception
 are removed; no old-command JOIN consumer remains. The retained repair
-mechanisms (`systemd.JoinRuntime`, `cgroup.CheckJoinRecoveryQuiescent` and the
+mechanisms (`systemd.NodeRuntime`, `cgroup.CheckJoinRecoveryQuiescent` and the
 `network/state` producer repair) keep their independent read-only custody and
 grant no Start, Stop, domain initialization or installed qualification. Each
 JOIN pair participant owns a separate participation root and sole node-duty
@@ -364,8 +361,7 @@ declaration/collision and leaf-key transcript rules with runtime TLS; no public
 observation grants a live Plan or clock. Private runtime paths remain opaque and
 are never opened by the preparer. The existing installed Network projection is
 pure declaration adaptation; State still owns signed acceptance/time/exposures/
-floors, Installation startup admission, processguard original protection and
-Source command physical completion remain separate. Platform Artifacts supplies retained public input custody and exclusive finite
+floors. Installed startup admission and Source command completion have separate owners. Platform Artifacts supplies retained public input custody and exclusive finite
 output. The command renders the joined receipt. External credential
 issuance, operational trust delivery, effective family independence and installed
 qualification are not supplied by this operation. No universal Identity/PKI
@@ -431,34 +427,34 @@ semantic authority. The [Source lifecycle owner](../technical/network-route-node
 and the [operator procedure](../operations/source-platform-lifecycle.md) define
 these boundaries; installed causal acceptance remains in the selected issue
 ledger.
-Private installed Startup reads fresh fixed manager facts on one bounded native
-connection per observation, retaining the unique manager across its original
-lifetime. Both complete property rounds, original file/process reobservations
-and physical cancellation remain distinct checks. The portable `platform/systemd/observation` package preserves original wire
-signatures in detached facts. Endpoint unit policy checks those facts against
-its admitted generation and invocation. The original manager retains physical
-custody through both observation rounds and their cancellation.
+On installed Endpoint startup `internal/host/systemd` reads the service and its two
+activation sockets once on an authenticated connection. The manager identity
+must match before and after the reads. Endpoint matches the returned properties
+to its generation and process. `internal/host/systemd/observation` preserves the original
+property signatures. Replacement holds a reference to the previous service so
+its exit result remains available after stop. State recovery holds its history
+leases while checking the stopped unit and kernel process population.
 Original interruption preserves its caller's exclusive cancellation cause;
 independent physical failures remain failures. Finishing an already verified
 decoder frame after socket Close grants no manager or startup authority.
-After original inode and executable matching, private Startup retains sealed
-generation files only in its own Snapshot, which fully reobserves them before
-and after manager observations. Its separate installed-file reader retains
-selection, fixed resources and original ancestors. Root inspection and recovery
-keep their independent custody; no accepting cache crosses these lifetimes.
+Endpoint startup opens the selected generation once. It verifies the signed
+inventory, binds the executable inode and reobserves the same snapshot before
+and after the manager observations. Replacement opens its own predecessor
+snapshot and keeps it through staging. Both operations keep selection, fixed
+resources and original ancestors in a separate reader.
 
 | Owner | Scope | Boundary to preserve |
 |---|---|---|
 | `admission/issuerprofile/signing` | Independently pinned imported Ed25519 material, original lease/failure/Close and validated issuer-profile signing within Admission | It grants no duty and is not Person/Device/Persona, Network membership or a generic runtime Node identity service |
 | Endpoint / Node composition | Construct genuine domain owners, perform live operation ordering and supervise their lifetimes | Composition must not accumulate domain policy or become the new version of the old monolithic owner; old composers cannot consume new Route — [R01](route-migration-contract.md#r01-isolate-both-directions) now admits zero canonical installed exceptions after the Descriptor retirement |
 | State/Hosting/Route physical adapters | Byte verification, durable transactions, counters, sockets and Carrier mechanisms under their declared owners | Mechanisms cannot mint authority, reset floors or copy a second domain decision implementation |
-| Endpoint launch | Owns platform initial trust and pre-start composition, stages checked generations, validates the stopped original predecessor before replacement and retains installed observations through runtime use | The platform owns account, root and unit setup and service management. Application history stays with its runtime owner. |
+| Endpoint launch | Owns platform initial trust and pre-start composition, stages checked generations, validates the stopped original predecessor before replacement and closes the startup inspection before returning the checked plans | The platform owns account, root and unit setup and service management. Application history stays with its runtime owner. |
 | Endpoint declarations and writable roots | `endpoint/plan` checks canonical portable declarations, literal launch paths, writable roots and read-only Source credentials. Linux file custody retains original input provenance | Both staging and pre-start consume the same rule. Checked plans supply configuration data, while Enrollment/Release and the runtime separately establish authority. |
-| Native observations | `platform/cgroup` observes actual kernel inventory. `platform/artifacts` retains original configuration files and executable identity. `platform/systemd` retains typed units, socket state and manager identity. `platform/process` retains native execution and principal facts. | Callers own the admitted policy, effect order and joined completion. |
-| Endpoint unit policy | `endpoint/unit` checks exact loaded Endpoint and activation-socket configuration and renders the enrolled template with the same pre-start arguments | Typed observations supply facts for Endpoint and Execution decisions. |
+| Native observations | `internal/host/cgroup` observes actual kernel inventory. `internal/host/artifacts` retains original configuration files and executable identity. `internal/host/systemd` retains typed units, socket state and manager identity. `internal/host/process` retains native execution and principal facts. | Callers own the admitted policy, effect order and joined completion. |
+| Endpoint unit policy | `internal/host/systemd/unit` checks exact loaded Endpoint and activation-socket configuration and renders the enrolled template with the same pre-start arguments | Typed observations supply facts for Endpoint and Execution decisions. |
 | Endpoint immutable generation | `endpoint/generation` exclusively stages and seals the exact inventory and independently retains original bytes and identity | Staging consumes fresh Release proofs and original request provenance. Startup independently observes the selected generation. |
-| Process resource protection | `processguard` owns the original process and cgroup observations and the fail-closed resource profile check. | `node` and `network/source/serving` own the runtime reaction and joined completion. Network State and Hosting retain their own acceptance and provider-period budget policies. |
-| Provisioning composition and signing owner | `ardents-next network prepare-initial-keys` owns a strict finite public count, fresh distinct State/Node keys, original protected files, secret erasure and a public-only receipt, without creating identities or accepting authority. `ardents-next network prepare-initial-node-record`, `prepare-initial-epoch` and `prepare-closed-profile` adapt bounded public declarations directly to Network's canonical unsigned preparation, retaining fresh native output custody. Its separate `sign-initial-node-record`, `sign-initial-epoch` and `sign-closed-profile` consumers retain exact reviewed preparations, independent purpose-specific public pins, original protected private custody/time and exclusive durable output | Private keys stay in offline command composition, outside Network; State acceptance, assignment redraw and runtime launch are not admitted. Unsigned grammar and durable output grant neither signature nor current authority; private issuer-profile signing belongs to Admission; no new Control domain or generic signing service is introduced |
+| Host resources | The operator sets general process limits. Execution enforces limits on the confined worker. | Source and Node join their own work. Hosting owns the provider-period byte budget. |
+| Provisioning composition and signing owner | `ardents-next network prepare-initial-keys` owns a strict finite public count, fresh distinct State/Node keys, original protected files, secret erasure and a public-only receipt, without creating identities or accepting authority. `ardents-next network prepare-initial-node-record`, `prepare-initial-epoch` and `prepare-closed-profile` adapt bounded public declarations directly to Network's canonical unsigned preparation, retaining fresh native output custody. Its separate `sign-initial-node-record`, `sign-initial-epoch` and `sign-closed-profile` consumers retain exact reviewed preparations, independent purpose-specific public pins, original protected private custody/time and exclusive durable output | Private keys stay in offline command composition, outside Network; State acceptance, assignment redraw and runtime launch are not admitted. Reproducible unsigned output uses caller-selected storage and grants neither signature nor current authority; private issuer-profile signing belongs to Admission; no new Control domain or generic signing service is introduced |
 | Integration/regression harness | Registered test composition across genuine new public/application contracts | It is not a product domain, production coordinator or new test-only command; domain-local tests remain with domain rules |
 | Document Application | `internal/host/snapshot` reads the selected local file for publication. `internal/application/document` owns bounded byte exchange, multiplexing and credit. Its `localread` package reads the supplied Target Link, obtains the completed document and writes escaped text to the local terminal. | Application semantics remain outside Execution and Service Connection. The confined worker receives the selected snapshot and bounded bytes, never destination, publication or Endpoint authority. This product-specific owner is not another network authority |
 | Local Application IPC | AAI4 byte-stream Connection requests, ordered local streams and separately authorized Administration publication/withdrawal and fixed byte-stream upgrade; shared `internal/application/endpointstream`, its `client`, `server` and `targetlink`, separate `application/console` and `administration` | Interface admission and local transport cleanup remain explicit; an IPC request, peer socket or READY message cannot attest a qualified Job. The Administration upgrade admits a local attachment. The authenticated Service Connection supplies the remote profile and terminal result |
@@ -485,6 +481,10 @@ The lane owns consumption and the frame writer credits only physical emission.
 Retirement retains each source's native failure through reader, writer and
 child joins. Prefix, receiving roles and the paired JOIN use these same
 operations and retain their own role authority and completion.
+For a paired JOIN the receiving Endpoint reserves its offered window in the
+original framing budget before sending the JOIN operation. Rendezvous binds
+the two directional grants to those offers. The joined Endpoint lane holds
+its reserved receive storage through physical retirement.
 
 ## Node composition: original lifetime boundary
 
@@ -580,14 +580,14 @@ alone initializes spend; Route alone owns Introduction slots; Reachability alone
 initializes and owns Store. Native deployment may supply paths/access but cannot
 write their contents or interpret detached observations as runtime rights.
 
-Source's actual original plan/TLS/input lifetime and State Current/Wait/Close
+Source's startup plan and TLS configuration and State Current/Wait/Close
 remain with its command/runtime owners. `internal/host/artifacts` shares the
 Linux directory traversal and original-descriptor reobservation used by Source,
 platform pre-start, and offline Network commands. It also owns the bounded
 regular-file read shared by Source and platform pre-start. Each invocation retains its
 own descriptors and its required access checks. This mechanism confers no
 State, signing, startup or Route authority. Node retains original duty, credential,
-participation producer and process protection. Unresolved live producers survive
+participation producer and joined runtime lifetime. Unresolved live producers survive
 expiry/lost cleanup; retained openings do not initialize erased histories.
 These obligations apply independently of a custom native transaction or a
 platform-managed invocation. Exact bootstrap acceptance under ADR-0123 and
@@ -630,8 +630,8 @@ Network and Route retain their own substantive domain models.
 | `node/forwarding`, `outer`, `introduction`, `join`: queues, channels, slots, pairing and physical work | Route | New `receiver`, `channel`, `introduction`, `join` and concrete Carriers own these mechanisms; Node must not copy them |
 | `node/issuer` and `node/hosting`: issuance and reserve-before-spend adapters | Admission owns issuance/spend; Hosting owns the period; Route owns the physical exchange | New `admission/issuer`, `receiving`, `hosting`, `route/issuer` and the real `route receive` composition already collaborate |
 | `node/resolution`: receiving Descriptor rules and physical listener | Reachability owns proof/conflict/history; Route owns receiving transport | New `reachability/store.Store` and `receiver` have a real command consumer; Node grants no Store ACK or publication readiness |
-| `node/resource_pressure.go`, `resource`: OS observations, pressure classification and reaction | Separate process-resource owner measures/classifies; Node lifetime reacts; Hosting retains provider-period accounting | New `processguard` owns actual original Linux placement, counters and pressure; `node` composes its synchronous work checks. Predecessor native source remains evidence, with no runtime import or historical profile revival |
-| `cmd/ardents-node/source_runtime.go`: Source serving/background termination | Network State and Source, with their own command composition | New State owns Source exposure, Wait and Close; `ardents-next source serve` composes that original owner with its distinct processguard Source guard. State joins transport/handlers before guard release, retains its own root lease through producer cleanup, and composition releases process pins last. A Source is not another Route role selected by Node dispatch |
+| `node/resource_pressure.go`, `resource`: OS observations, pressure classification and reaction | The OS and operator own process pressure; Hosting retains provider-period accounting | Node reads byte counters for the provider allowance and checks its retained participation producer |
+| `cmd/ardents-node/source_runtime.go`: Source serving/background termination | Network State and Source, with their own command composition | State owns Source exposure, Wait and Close. `ardents-next source serve` joins transport, handlers and the readiness report. State keeps its root lease through producer cleanup. A Source is not another Route role selected by Node dispatch |
 | `node/identity.go`, command key loading and signing preparation | Purpose-specific credential mechanisms and provisioning; accepted Node identity stays with Network facts | Admission `issuerprofile/signing` grants only imported offline issuer-profile signing, not generic TLS/Node authority or State signing |
 | Lifecycle/resource event output and qualification fixtures | Bounded diagnostic projection and independent test composition | Neither output success nor a measured/unknown field grants readiness; old tests are inspected evidence, not the new oracle |
 
@@ -654,7 +654,7 @@ role or silently rebind that lifetime to a successor.
 |---|---|
 | Prepare original invocation | Validate declared roots/credentials/resource profile; obtain genuine current Network binding and producer-scoped participation admission before accepting role work |
 | Acquire role | Retain the original startup caller; open genuine collaborating owners; recheck after native I/O and before publishing the accepting lifetime; creator joins rejected partial acquisitions |
-| Serve | Route rechecks authority at its effects. Process protection controls new work through the original runtime; measurements require declared scope, freshness and availability |
+| Serve | Route rechecks authority at its effects. The original runtime controls new work and Hosting enforces its admitted byte budget |
 | Protect or retire | Local denial is synchronous. A pressure observation, diagnostic event or polling tick cannot substitute for denial; interrupt original dependents before waiting |
 | Join and finish | Route joins physical users first; then composition closes purpose roots/Hosting borrows, updates only its own participation producer and releases remaining owners. Preserve first failure and all cleanup causes |
 
@@ -751,8 +751,7 @@ to Node. Ordinary Control and separate Bootstrap physical reservations remain
 with Hosting, without Forward refill. Network's
 `duty.OpenNodeProducer` retains a private producer and original caller through
 short journal transactions, checking retained generation/digest floors without
-holding a live shared lease. `processguard` independently observes the
-original Linux proc/cgroup and selected limits. Node retains purpose-specific
+holding a live shared lease. Node retains purpose-specific
 TLS custody, original admission/retirement and cleanup result; diagnostics
 projects observations without authority. These implementations grant no Source,
 provisioning, unselected-role or installed qualification. Their exact behavior and
@@ -773,7 +772,7 @@ participation owns its empty first generation and exclusive new lease. A
 preparation failure preserves completed and partial native history, with no
 automatic continuation or cleanup. Platform Artifacts retains and reobserves the public files and prepared
 directories. Both owners and inputs join before the command renders its receipt;
-no Source transport, producer, process Guard or Installation Startup is opened.
+Source transport, the producer and installed startup remain unopened.
 
 The retained opening used by installed Source, Node and Endpoint readers
 reconciles the signed Epoch chain and distribution journal on the original
@@ -842,7 +841,15 @@ preparation/issuance/presentation and retains shared Entry/Hosting parents.
 `endpoint/reader` owns the qualified request's Source, lookup history, selected
 roles, stream handoff and joined local result. Its one qualified Operation
 is consumed by both installed IPC and the console Reader; root construction
-retains its original ordering around that operation. `endpoint/publisher` owns snapshot
+retains its original ordering around that operation. The Reader retains its original selection and Hosting owners for the
+transfer. Connection owns the live stream and recovery to its authenticated
+peer after attachment loss. Publication retains the original stream through
+physical retirement.
+Connection also owns the sender's unsent queue and confirmed replay
+cursor. The original Reader coordinator and each Publication supply their
+own bounded replay storage budget. A Stream holds one reservation across
+Attachment recovery and returns it after all of its actors join.
+`endpoint/publisher` owns snapshot
 launch, pending/active handoff, Source/Introduction/Responder composition,
 Instance/history borrows, serving and joined withdrawal. These are application
 scenario boundaries, not new semantic domains. Their sole command consumer
@@ -856,10 +863,10 @@ all requests/publications before closing shared parents, Stock and authority.
 The local Application listeners keep their original socket entry in
 `application/internal/socketfile`. After joining their own accepted clients,
 they retire that entry within the original parent.
-`endpoint` owns the original participant's use of Startup, State, local Execution
-and shared parents. `endpoint/launch` retains the installed Startup observations.
+`endpoint` owns the original participant's use of verified startup plans, State, local Execution
+and shared parents. `endpoint/launch` verifies the installed plans and closes its observations before returning them.
 Endpoint’s `permission_handover_linux.go` retains the local file exchange under the
-participant's original Startup check and the Stock owner's exact response
+participant's preparation and Network checks and the Stock owner's exact response
 admission. Bound Installation declarations also serve offline Source preparation.
 `endpoint/command` handles the installed start and offline preparation arguments
 and public command results. Each command runs the existing preparation or
@@ -929,7 +936,9 @@ Service lease through transport gaps. Publication retains accepting generation,
 recipient cutoff and delivery replay history; Instance owns non-exporting TLS
 and proof signing. Connection owns continuity, directional workload counters,
 Attachment proposals/replay and the logical Terminal outcome. Route owns the
-exact physical JOIN and its reservation return. Joined cleanup receipts report
+exact physical JOIN, its paid same-channel refill exchange and its reservation
+return. Admission retains durable spend and Hosting retains the additional
+traffic capacity through physical join. Joined cleanup receipts report
 physical retirement only; neither clean cleanup nor a completed Application
 result supplies accepting authority. Execution retains the original worker's
 protocol reader and cleanup capacity until those borrowers finish. These seams
@@ -938,10 +947,12 @@ The Connection Reader reuses one TLS profile for the original and replacement
 Attachment. Its private certificate verifier compares only the exact public
 Instance key. Publisher retains its own Instance proof and live lease, and Route
 retains its original transport and physical join.
-Connection stages received bytes privately while its original owners validate
-the final handoff. Bounded caller-memory delivery and clean-outcome publication
-then run under the same local locks, with no foreign I/O or owner observation.
-Failure exposes neither a positive read count nor the staged plaintext.
+Connection keeps received bytes in its private replay window while its original
+owners validate the final handoff. Bounded caller-memory delivery then runs
+under the same local locks, with no foreign I/O or owner observation. A refused
+handoff exposes neither a positive read count nor the staged plaintext. The
+terminal outcome follows joined retirement of the current Attachment and its
+record actors. Clean completion requires that JOIN's decoded clean peer CLOSE.
 An early original-owner refusal retains the Stream's first logical failure;
 later cancellation cannot replace it. Failed Source/Responder acquisition also
 retains the joined original generation outcome before any replacement handoff.
@@ -980,8 +991,7 @@ with their original owners; a use borrow supplies no Admission authority.
 
 Canonical installed command continuation composes its private Reader and
 snapshot Administration consumers after the original retained Startup checks.
-The participant owns one shared Entry history and initialized Hosting budget;
-each operation owns its role selection, physical borrows and qualified worker.
+The installed participant owns one shared Entry history. Each operation owns its role selection, physical borrows and qualified worker.
 Fresh Link/Withdraw admission belongs to the original Execution generation and
 creates no worker or Service authority. Local listeners join before pending and
 active Publication retirement, which precedes shared-root closure. This realized
@@ -1061,7 +1071,7 @@ import. The technical owner defines the exact callable or wire Interface.
 
 | Collaboration | Mechanism and evidence or right passed | Consumer check / prohibited expansion |
 |---|---|---|
-| Network State to Direct-Origin Source serving | State configuration, PermitWork, Current/Wait/Close and retained SourceCompletion; Platform Artifacts Check/Close and Source processguard Check/Close | `internal/domain/network/source/serving` supplies original input/process/caller admission outside State locks. Original file loss is latched without reload or rebinding. Caller cancellation starts the same State.Close during a held observation. State owns live clock, serving policy and transport join. Serving joins original State and observations before releasing files and process pins and records the causal terminal result. The command projects the bounded listening, refusal, unavailable and joined reports. Source has its own State duty, independent of Node and Route roles. |
+| Network State to Direct-Origin Source serving | State configuration, PermitWork, Current/Wait/Close and retained SourceCompletion; startup input Check/Close | Serving verifies and closes startup files before State opens. Caller cancellation closes the original State during a held observation. State owns live clock, signed serving policy and transport join. Serving joins original State and reporting, clears the loaded key and records the terminal result before the producer can retire. |
 | Network to Admission/Route application | `CurrentRuntime` with coherent authenticated profile/member/time; `RetainDuty` from that same observation and `MatchDuty` against a fresh one | Reobserve at effect/commit points; no diagnostic Snapshot/receipt authority, successor rebinding, cached approval or callback into an already locked owner; exact role/Purpose and actual peer authentication remain consumer rules |
 | Admission to Route | Purpose/receiver-bound finite accepted allowance and exactly transferred reservation lifetime | Admission owns the Control, Forward and Registration class bounds in the [private admission contract](../technical/private-admission.md); this map does not maintain another numeric register. No token refund, new deadline, second claim or transport authorization based only on Node identity. Receiving Admission may request reservation rollback; Route's `Channel.HoldReservation` retains its physical return until joined retirement, including refusal without a Grant |
 | Admission root creation to Route slot-history initialization | `receiving.Owner.TakeFreshRoot` passes an opaque one-use fact of genuinely durable fresh receiving-root creation for an exact public duty binding, before admission attempts; Route consumes it through its own history initialization | This is storage lifecycle evidence, not token/Network/Service authority. Retained reopen or pruned-empty spends cannot recreate a missing Route floor; attempts, Close, stale binding and late completion invalidate the fact. No shared lease/mutex or private spend parsing. The [implemented owner](../technical/successor-route-introduction.md) retains the failure/adoption boundary |
@@ -1077,7 +1087,7 @@ import. The technical owner defines the exact callable or wire Interface.
 | Allocation to Custody | Custody invokes `allocation.Prepare` and original `Request.Decide` over authenticated retained journal and exact independently approved holder request; no caller-supplied Decision | Allocation owns finite rights/hour/retry; Custody owns private signing, encrypted successor/readback/floor before response. Domains receive no private root. Service approval and generation policy remain purpose-specific Custody rules; the pure Publication codec grants no issuance authority |
 | Enrollment to Release authorization | Independently pinned, verified immutable inventory and retained initial-pin provenance passed through the owning public contract | Pin/inventory verification cannot sign, authorize a successor Release or install. Consumers use the same verified bytes; copied identifiers cannot recreate initial-pin provenance |
 | Release to Endpoint launch | Fresh coherent exact program/generation proofs and original Enrollment inventory | Release retains trust floors. Endpoint checks generation and transition conditions before native effects. |
-| Endpoint launch to installed runtime composition | `launch.OpenStartup`, retained `Startup.Check` and detached `Plans` after exact original installed generation, process and platform manager observation | Recheck before participant effects. Each operation retains its own live Execution permit. |
+| Endpoint launch to installed runtime composition | `launch.ReadStartupPlans` returns verified declarations after observing the installed generation, process and platform manager | Release inspection handles before starting participant work. Each operation retains its own live Execution permit. |
 | Application profiles and local IPC to Execution/Connection composition | Closed AAI4 document, AAI4 byte-stream and Administration requests with bounded worker handoffs through their registered Interfaces | Document owns document semantics; Execution owns local admission/worker cleanup; Connection owns authenticated logical bytes. No destination, Service key or Route authority crosses into the worker. IPC/READY alone cannot attest a qualified Job |
 
 ## Inter-domain interaction contract
@@ -1149,6 +1159,9 @@ replacement. Full signed/durable/time observations remain mandatory outside
 consumer locks; the local witness supplies no accepting authority or root
 borrow. Network invalidates it on its own retirement or authority transition;
 Route and Connection retain their own stop, join and outcome responsibilities.
+Paired Source and Responder checks share one fresh observation when they have
+the same observation operation and original witness. Route checks each exact leg
+and retains its local refusal and retirement boundaries.
 
 ### Dependency and information boundaries
 

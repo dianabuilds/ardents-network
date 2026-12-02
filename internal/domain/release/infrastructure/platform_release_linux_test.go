@@ -30,7 +30,7 @@ func TestPlatformRuntimeReleaseUsesRetainedFloorsAndOriginalProof(t *testing.T) 
 	for _, role := range []string{"source", "forwarding", "issuer", "descriptor", "introduction", "join"} {
 		t.Run(role, func(t *testing.T) {
 			program := []byte("signed program fixture")
-			dir, _, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), program, nil, 1, nil, role, []byte(systemd.PlatformUnitTemplate))
+			dir, _, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), program, nil, 1, nil, role, []byte(systemd.InfrastructureTemplate()))
 			candidate, err := enrollment.ReadInfrastructureCandidate(t.Context(), dir)
 			if err != nil {
 				t.Fatal(err)
@@ -157,7 +157,7 @@ func TestPlatformSourceForwardProgramKeepsSignedStateAndRefusesMixedRelease(t *t
 	}
 	authority := releasefixture.NewReleaseAuthority(t, now.Add(365*24*time.Hour))
 	load := func(version int64, program []byte, mutate func(map[string]*metadata.TargetFiles)) enrollment.InfrastructureCandidate {
-		dir, _, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), program, authority, version, mutate, "source", []byte(systemd.PlatformUnitTemplate))
+		dir, _, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), program, authority, version, mutate, "source", []byte(systemd.InfrastructureTemplate()))
 		candidate, err := enrollment.ReadInfrastructureCandidate(t.Context(), dir)
 		if err != nil {
 			t.Fatal(err)
@@ -270,7 +270,7 @@ func TestPlatformRuntimeReleaseRefusesRollbackAfterReopen(t *testing.T) {
 	authority := releasefixture.NewReleaseAuthority(t, releasefixture.InfrastructureReference().Add(365*24*time.Hour))
 	program := []byte("same signed runtime")
 	load := func(version int64) enrollment.InfrastructureCandidate {
-		dir, _, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), program, authority, version, nil, "introduction", []byte(systemd.PlatformUnitTemplate))
+		dir, _, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), program, authority, version, nil, "introduction", []byte(systemd.InfrastructureTemplate()))
 		c, err := enrollment.ReadInfrastructureCandidate(t.Context(), dir)
 		if err != nil {
 			t.Fatal(err)

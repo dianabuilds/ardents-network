@@ -31,13 +31,34 @@ trust floors. Runtime owners validate their configuration, admit and complete
 their own work, and retain their durable data. Ardents does not introduce a
 general installer or a separate lifecycle manager.
 
-The selected Ubuntu delivery uses the host service manager to start and
-stop the protected Endpoint and fixed infrastructure roles. Endpoint
-delivery and infrastructure deployment retain exact artifact and configuration
-binding, predecessor completion, joined cleanup, and existing data and floors.
+The OS and operator own package installation, process supervision and host
+resource policy. The operator supplies storage that enforces access rights and
+honors file and directory sync for data that must survive restart. Ardents
+checks the actual writes, access and retained histories. Ardents verifies the selected artifacts and startup
+configuration, requires actual confinement for the protected Application
+worker, and reports joined shutdown only after its own work has completed.
+Replacement preserves the exact artifact binding, predecessor completion,
+user data and Release floors. Explicit recovery may release a retained
+producer only after proving that its old invocation is stopped and validating
+its existing histories.
+
+Direct Source and Node commands establish their authorized network connections
+without a service manager. In the installed Ubuntu profile the operator starts
+and restarts services. Ardents checks which signed program and configuration
+the service will execute. Execution uses Ubuntu socket activation to run the
+reader or publisher in a separate, confined process. Before replacing a
+generation or releasing a retained producer, Ardents checks that the original
+invocation has stopped. Source loads its credentials and configuration once
+per start. Signed State, participant and credential bindings, and the Route,
+Admission and Hosting limits govern network work.
+Roles using one provider allowance must share its retained Hosting history. The operator supplies that directory in each role plan.
+The OS and operator set host accounting, CPU, memory, task and descriptor limits. New Source, Node and Endpoint service templates inherit host policy. The worker retains its fixed containment limits.
 The [technical ownership map](../development/domain-map.md#software-delivery-and-infrastructure-deployment)
 and [command reference](../reference/commands.md) describe the current owners
 and entry points.
+
+The Route connection and byte-stream code use Go sockets and the selected
+Carrier directly.
 
 Windows, Ubuntu and macOS are mandatory product targets. The product contract
 and every behavior that can be implemented portably are shared across them.

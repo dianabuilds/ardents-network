@@ -48,17 +48,34 @@ func relayIssuer(ctx context.Context, source, target *framing.Lane) error {
 	return errors.Join(first, <-results, target.Close(), ctx.Err())
 }
 
-// holdIssuer admits one operation against the issuer's already exclusive durable
-// owners. It neither waits on a root nor creates an unbounded signing queue.
-// The caller retains this slot and all transport copies until physical join.
-func (r *Receiver) holdIssuer(bootstrap bool) (func(), error) {
-	if r.config.Issue == nil || r.issuerWork == nil {
+// holdIssuer retains one active operation and at most one waiting ordinary
+// channel. Waiting begins before Admission spend and ends at the original
+// caller or HELLO bound. The active slot survives until physical join.
+func (r *Receiver) holdIssuer(ctx context.Context, bootstrap bool) (func(), error) {
+	if ctx == nil || r.config.Issue == nil || r.issuerWork == nil {
 		return nil, errors.New("route issuer composition absent")
 	}
 	select {
 	case r.issuerWork <- struct{}{}:
 	default:
-		return nil, errors.New("route issuer operation busy")
+		if bootstrap {
+			return nil, errors.New("route issuer operation busy")
+		}
+		select {
+		case r.issuerWaiting <- struct{}{}:
+		default:
+			return nil, errors.New("route issuer operation busy")
+		}
+		defer func() { <-r.issuerWaiting }()
+		select {
+		case r.issuerWork <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		<-r.issuerWork
+		return nil, err
 	}
 	queues := r.queues
 	if bootstrap {

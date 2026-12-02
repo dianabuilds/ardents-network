@@ -32,18 +32,18 @@ func (p *Prefix) openRoleLane(ctx, caller context.Context, recipient network.Ret
 // handshake and the retained connection; end bounds the HELLO. A connection is
 // returned only once it has been retained, including after a later failure, so
 // its owner closes it on every path.
-func (p *Prefix) presentRoleLane(ctx, caller context.Context, lane *framing.Lane, authority role.Authority, member network.Member, purpose ardp.Purpose, end, setup time.Time, bootstrap bool) (net.Conn, error) {
+func (p *Prefix) presentRoleLane(ctx, caller context.Context, lane *framing.Lane, authority role.Authority, member network.Member, purpose ardp.Purpose, end, setup time.Time, bootstrap bool) (net.Conn, ardp.Hello, error) {
 	secured, err := roletls.OpenRole(ctx, lane, member.PublicKey, framing.MinDeadline(setup, time.Now().Add(10*time.Second)))
 	if err != nil {
-		return nil, err
+		return nil, ardp.Hello{}, err
 	}
 	conn := transport.Retain(secured)
 	if err := conn.SetDeadline(setup); err != nil {
-		return conn, err
+		return conn, ardp.Hello{}, err
 	}
 	hello, err := authority.FreshHello(end, purpose, false)
 	if err != nil {
-		return conn, err
+		return conn, ardp.Hello{}, err
 	}
-	return conn, presentPrefixRole(ctx, caller, conn, authority, hello, p.config.Present, bootstrap)
+	return conn, hello, presentPrefixRole(ctx, caller, conn, authority, hello, p.config.Present, bootstrap)
 }

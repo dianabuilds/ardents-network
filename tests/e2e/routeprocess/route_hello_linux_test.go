@@ -28,6 +28,29 @@ import (
 	"time"
 )
 
+const forwardingCreditALPN = "ardents-route-v3-join-refill-1"
+
+// Keep this encoding independent of the compiled receiver's Route codec.
+func exchangeForwardingOffer(conn io.ReadWriter, hello []byte) error {
+	var offer [20]byte
+	copy(offer[:], "ARDP")
+	binary.BigEndian.PutUint16(offer[4:6], 3)
+	offer[6] = 13
+	binary.BigEndian.PutUint32(offer[12:16], 4)
+	binary.BigEndian.PutUint32(offer[16:20], 1536<<10)
+	if _, err := conn.Write(append(bytes.Clone(hello), offer[:]...)); err != nil {
+		return err
+	}
+	var reply [20]byte
+	if _, err := io.ReadFull(conn, reply[:]); err != nil {
+		return err
+	}
+	if reply != offer {
+		return errors.New("receiving Forwarding window differs")
+	}
+	return nil
+}
+
 // TestRouteRejectsInvalidHelloBeforeSpend sends independently encoded wire
 // bytes over real role TLS to the compiled receiving command.
 func TestRouteRejectsInvalidHelloBeforeSpend(t *testing.T) {
@@ -172,10 +195,10 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss bool) {
 	}
 	open := func(t *testing.T) *tls.Conn {
 		t.Helper()
-		cfg := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, NextProtos: []string{"ardents-route-v3"},
+		cfg := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, NextProtos: []string{forwardingCreditALPN},
 			InsecureSkipVerify: true, // Independently pin the signed Node key below.
 			VerifyConnection: func(s tls.ConnectionState) error {
-				if s.NegotiatedProtocol != "ardents-route-v3" || len(s.PeerCertificates) != 1 {
+				if s.NegotiatedProtocol != forwardingCreditALPN || len(s.PeerCertificates) != 1 {
 					return errors.New("role TLS identity absent")
 				}
 				cert := s.PeerCertificates[0]
@@ -192,11 +215,15 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss bool) {
 		if err != nil {
 			t.Fatal("role TLS", err)
 		}
+		if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			_ = conn.Close()
+			t.Fatal(err)
+		}
 		return conn
 	}
 	var result [1]byte
 	if !clockLoss {
-		// A correct HELLO waits for ADMIT: this control detects an independently
+		// A correct HELLO waits for an offer: this control detects an independently
 		// encoded frame rejected before the field-specific negative cases.
 		control := open(t)
 		if _, err := control.Write(base); err != nil {
@@ -235,7 +262,7 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss bool) {
 				}
 				// An invalid HELLO alone must be rejected before the receiver waits
 				// for any token. The valid-HELLO control above proves that a correctly
-				// encoded request does wait for ADMIT at this boundary.
+				// encoded request does wait for the offer at this boundary.
 				helloOnly := open(t)
 				if _, err := helloOnly.Write(frame); err != nil {
 					t.Fatal(err)
@@ -293,7 +320,10 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss bool) {
 	binary.BigEndian.PutUint32(admit[12:16], 355)
 	admit = append(admit, 2)
 	admit = append(admit, resultToken.Token...)
-	if _, err := positive.Write(append(bytes.Clone(base), admit...)); err != nil {
+	if err := exchangeForwardingOffer(positive, base); err != nil {
+		t.Fatal("initial Forwarding offer", err)
+	}
+	if _, err := positive.Write(admit); err != nil {
 		t.Fatal(err)
 	}
 	if err := positive.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
@@ -365,7 +395,10 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss bool) {
 	lostAdmit := bytes.Clone(admit)
 	copy(lostAdmit[17:], lostToken.Token)
 	lost := open(t)
-	if _, err := lost.Write(append(bytes.Clone(lostHello), lostAdmit...)); err != nil {
+	if err := exchangeForwardingOffer(lost, lostHello); err != nil {
+		t.Fatal("Forwarding offer before lost response", err)
+	}
+	if _, err := lost.Write(lostAdmit); err != nil {
 		t.Fatal("lost-response presentation", err)
 	}
 	afterLost := waitForCommittedSpend(t, journalPath, afterFirst, lostToken.Token, challenge.WindowStart)
@@ -381,7 +414,10 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss bool) {
 	lostRefillAdmit := bytes.Clone(admit)
 	copy(lostRefillAdmit[17:], lostRefillToken.Token)
 	second := open(t)
-	if _, err := second.Write(append(bytes.Clone(refillHello), secondAdmit...)); err != nil {
+	if err := exchangeForwardingOffer(second, refillHello); err != nil {
+		t.Fatal("second Forwarding offer", err)
+	}
+	if _, err := second.Write(secondAdmit); err != nil {
 		t.Fatal("second parent admission", err)
 	}
 	if err := second.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
@@ -455,7 +491,10 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss bool) {
 	peer = startRouteBootstrapPeer(t, nodeBinary, receiverConfig)
 	for _, packet := range [][]byte{append(bytes.Clone(base), admit...), append(bytes.Clone(base), refillAdmit...), append(bytes.Clone(lostHello), lostAdmit...), append(bytes.Clone(refillHello), secondAdmit...), append(bytes.Clone(refillHello), lostRefillAdmit...)} {
 		replay := open(t)
-		if _, err := replay.Write(packet); err != nil {
+		if err := exchangeForwardingOffer(replay, packet[:len(base)]); err != nil {
+			t.Fatal("Forwarding offer before duplicate presentation", err)
+		}
+		if _, err := replay.Write(packet[len(base):]); err != nil {
 			t.Fatal(err)
 		}
 		if err := replay.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
@@ -631,10 +670,10 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 		t.Fatal("holder completion", reply.Outcome)
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
-		NextProtos: []string{"ardents-route-v3"}, Certificates: []tls.Certificate{certificates[[32]byte{13}]},
+		NextProtos: []string{forwardingCreditALPN}, Certificates: []tls.Certificate{certificates[[32]byte{13}]},
 		InsecureSkipVerify: true, // Verify the signed receiver key and certificate below.
 		VerifyConnection: func(s tls.ConnectionState) error {
-			if s.NegotiatedProtocol != "ardents-route-v3" || len(s.PeerCertificates) != 1 {
+			if s.NegotiatedProtocol != forwardingCreditALPN || len(s.PeerCertificates) != 1 {
 				return errors.New("Node TLS identity absent")
 			}
 			cert := s.PeerCertificates[0]
@@ -806,7 +845,7 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 	roleConfig := cfg.Clone()
 	roleConfig.Certificates = nil
 	roleConfig.VerifyConnection = cfg.VerifyConnection
-	openRole := func(id uint32, nonce byte, right []byte) (*tls.Conn, error) {
+	openRole := func(id uint32, nonce byte, right []byte, ordinary bool) (*tls.Conn, error) {
 		lane := &e2eRouteWireLane{Conn: conn, id: id}
 		secured := tls.Client(lane, roleConfig)
 		if err := secured.HandshakeContext(t.Context()); err != nil {
@@ -821,7 +860,14 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 		binary.BigEndian.PutUint32(admit[12:16], 355)
 		admit = append(admit, 2)
 		admit = append(admit, right...)
-		if _, err := secured.Write(append(inner, admit...)); err != nil {
+		if ordinary {
+			if err := exchangeForwardingOffer(secured, inner); err != nil {
+				return secured, err
+			}
+		} else {
+			admit = append(inner, admit...)
+		}
+		if _, err := secured.Write(admit); err != nil {
 			return secured, err
 		}
 		var answer [21]byte
@@ -836,7 +882,7 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	_, restrictedErr := openRole(5, 21, rights[0])
+	_, restrictedErr := openRole(5, 21, rights[0], false)
 	if restrictedErr == nil || errors.Is(restrictedErr, os.ErrDeadlineExceeded) {
 		t.Fatal("restricted Bootstrap child accepted private Admission or stalled", restrictedErr)
 	}
@@ -850,7 +896,7 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 	if _, err := conn.Write(ordinary); err != nil {
 		t.Fatal("ordinary sibling OPEN", err)
 	}
-	if _, err := openRole(15, 22, rights[1]); err != nil {
+	if _, err := openRole(15, 22, rights[1], true); err != nil {
 		t.Fatal("ordinary sibling Admission", err)
 	}
 	afterOrdinary, err := os.ReadFile(spendPath)

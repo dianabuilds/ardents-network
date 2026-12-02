@@ -103,7 +103,7 @@ func TestPresentedRoleLaneLeavesItsRetainedConnectionToTheOwner(t *testing.T) {
 			cause := errors.New("original Network observation refused")
 			authority := role.Authority{Current: func() (network.RuntimeView, error) { return network.RuntimeView{}, cause }}
 			end := time.Now().Add(5 * time.Second)
-			conn, err := p.presentRoleLane(t.Context(), t.Context(), lane, authority, network.Member{PublicKey: key}, ardp.PurposeIssuer, end, end, false)
+			conn, _, err := p.presentRoleLane(t.Context(), t.Context(), lane, authority, network.Member{PublicKey: key}, ardp.PurposeIssuer, end, end, false)
 			server := <-peer
 			if server.err != nil {
 				t.Fatal(server.err)

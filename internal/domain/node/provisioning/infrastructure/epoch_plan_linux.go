@@ -192,7 +192,7 @@ func prepareNodeEpoch(ctx context.Context, role nodeProvisioningRole, args []str
 	if err != nil || len(raw)+1 > maximumNodeEpochPlan {
 		return p, nil, artifacts.ErrInput
 	}
-	check := func() error { return errors.Join(p.current(role, time.Now().UTC()), inputs.CheckProtected()) }
+	check := func() error { return errors.Join(p.current(role, time.Now().UTC()), inputs.CheckRootOwned()) }
 	if err := check(); err != nil {
 		return p, nil, err
 	}

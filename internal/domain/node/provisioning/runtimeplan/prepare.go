@@ -15,7 +15,6 @@ import (
 	nodeplan "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/platform/processguard"
 )
 
 var errRuntimePlan = errors.New("invalid runtime plan input")
@@ -32,7 +31,7 @@ func prepare(ctx context.Context, role string, flags map[string]string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	for _, name := range []string{"network", "participation-root", "spend-root", "hosting-root", "certificate", "private-key", "output"} {
+	for _, name := range []string{"network", "participation-root", "spend-root", "certificate", "private-key", "output"} {
 		if !pathcheck.IsCleanAbsolute(flags[name]) {
 			return errRuntimePlan
 		}
@@ -49,14 +48,6 @@ func prepare(ctx context.Context, role string, flags map[string]string) error {
 	if !ok {
 		return errRuntimePlan
 	}
-	work, err := preparePlanTraffic(flags["work"])
-	if err != nil {
-		return errRuntimePlan
-	}
-	termination, err := preparePlanTraffic(flags["termination"])
-	if err != nil {
-		return errRuntimePlan
-	}
 	wait, err := parsePlanNumber(flags["retirement-wait-ms"], 32)
 	if err != nil || wait == 0 || wait > 5000 {
 		return errRuntimePlan
@@ -71,9 +62,20 @@ func prepare(ctx context.Context, role string, flags map[string]string) error {
 	}
 	plan := map[string]any{
 		"network": network, "node_id": id, "process_profile": profile,
-		"participation_root": flags["participation-root"], "spend_root": flags["spend-root"], "hosting_root": flags["hosting-root"],
+		"participation_root": flags["participation-root"], "spend_root": flags["spend-root"],
 		"certificate": flags["certificate"], "private_key": flags["private-key"],
-		"work": work, "termination": termination, "retirement_wait_ms": uint32(wait),
+		"retirement_wait_ms": uint32(wait),
+	}
+	if root := flags["hosting-root"]; root != "" {
+		work, err := preparePlanTraffic(flags["work"])
+		if err != nil {
+			return errRuntimePlan
+		}
+		termination, err := preparePlanTraffic(flags["termination"])
+		if err != nil {
+			return errRuntimePlan
+		}
+		plan["hosting_root"], plan["work"], plan["termination"] = root, work, termination
 	}
 	switch role {
 	case "descriptor":
@@ -107,29 +109,32 @@ func prepare(ctx context.Context, role string, flags map[string]string) error {
 // in the declaration producer.
 func preparePlanRole(role string, flags map[string]string) (profile string, roots []string, issuanceRaw []byte, bootstrap hosting.Traffic, err error) {
 	bad := errors.New("invalid prepare-plan role input")
-	roots = []string{flags["participation-root"], flags["spend-root"], flags["hosting-root"]}
+	roots = []string{flags["participation-root"], flags["spend-root"]}
+	if root := flags["hosting-root"]; root != "" {
+		roots = append(roots, root)
+	}
 	switch role {
 	case "forwarding":
-		profile = processguard.ForwardingProfile
+		profile = nodeplan.ForwardingProfile
 	case "join":
-		profile = processguard.JoinProfile
+		profile = nodeplan.JoinProfile
 	case "descriptor":
 		if !pathcheck.IsCleanAbsolute(flags["descriptor-root"]) {
 			return "", nil, nil, bootstrap, bad
 		}
-		profile = processguard.DescriptorProfile
+		profile = nodeplan.DescriptorProfile
 		roots = append(roots, flags["descriptor-root"])
 	case "introduction":
 		if !pathcheck.IsCleanAbsolute(flags["introduction-root"]) {
 			return "", nil, nil, bootstrap, bad
 		}
-		profile = processguard.IntroductionProfile
+		profile = nodeplan.IntroductionProfile
 		roots = append(roots, flags["introduction-root"])
 	case "issuer":
 		if !pathcheck.IsCleanAbsolute(flags["issuance"]) {
 			return "", nil, nil, bootstrap, bad
 		}
-		profile = processguard.IssuerProfile
+		profile = nodeplan.IssuerProfile
 		issuanceRaw, err = artifacts.ReadBoundedFile(flags["issuance"], 16<<10)
 		if err != nil {
 			return "", nil, nil, bootstrap, bad

@@ -25,8 +25,23 @@ func (source *observedSnapshotSource) ReadAt(body []byte, offset int64) (int, er
 	return source.Reader.ReadAt(body, offset)
 }
 
+type snapshotPublisherFixture struct {
+	*publisherFixture
+	writes     []int
+	afterWrite func([]byte)
+}
+
+func (stream *snapshotPublisherFixture) Write(body []byte) (int, error) {
+	stream.writes = append(stream.writes, len(body))
+	n, err := stream.publisherFixture.Write(body)
+	if stream.afterWrite != nil {
+		stream.afterWrite(body)
+	}
+	return n, err
+}
+
 func TestPublisherSnapshotSourceStreamsIndependentBoundedReads(t *testing.T) {
-	for _, size := range []int{0, 160<<10 + 1, document.MaximumBytes + 17} {
+	for _, size := range []int{0, 16<<10 + 1, 160<<10 + 1, document.MaximumBytes + 17} {
 		body := bytes.Repeat([]byte{0x80, 0xff, 0x00, 0x4d}, (size+3)/4)[:size]
 		source := &observedSnapshotSource{Reader: bytes.NewReader(body)}
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -55,16 +70,50 @@ func TestPublisherSnapshotSourceStreamsIndependentBoundedReads(t *testing.T) {
 			defer close(harness.finished)
 			harness.err = document.ServeWorkerSnapshot(ctx, endpoint, harness.incoming, source, int64(size))
 		}()
-		first, second := newPublisherFixture(nil, nil), newPublisherFixture(nil, nil)
+		first := &snapshotPublisherFixture{publisherFixture: newPublisherFixture(nil, nil)}
+		second := &snapshotPublisherFixture{publisherFixture: newPublisherFixture(nil, nil)}
 		invalid := newPublisherFixture([]byte{0x01}, nil)
 		harness.admit(t, first)
 		harness.admit(t, invalid)
 		harness.admit(t, second)
+		starts := 2
+		borrowUnchanged := true
+		if size > 64<<10 {
+			interrupted := &snapshotPublisherFixture{
+				publisherFixture: newPublisherFixture(nil, make(chan struct{})),
+				afterWrite: func(block []byte) {
+					borrowUnchanged = bytes.Equal(block, body[:len(block)])
+				},
+			}
+			harness.admit(t, interrupted)
+			select {
+			case <-interrupted.started:
+			case <-ctx.Done():
+				t.Fatal("interrupted Publisher snapshot did not start a Service write")
+			}
+			interrupted.finish(endpointstream.IndeterminateFailure)
+			starts++
+		}
 		harness.drain(t)
 		first.assertResponse(t, body)
 		second.assertResponse(t, body)
 		invalid.assertResponse(t, nil)
-		if size > 0 && (source.maximumRead != 16<<10 || source.starts != 2) {
+		for _, stream := range []*snapshotPublisherFixture{first, second} {
+			remaining := size
+			for _, count := range stream.writes {
+				if want := min(48<<10, remaining); count != want {
+					t.Fatalf("Service write = %d bytes, want %d with %d remaining", count, want, remaining)
+				}
+				remaining -= count
+			}
+			if remaining != 0 {
+				t.Fatalf("Service writes omitted %d bytes", remaining)
+			}
+		}
+		if !borrowUnchanged {
+			t.Fatal("cancellation changed bytes still borrowed by the Service writer")
+		}
+		if size > 0 && (source.maximumRead != 16<<10 || source.starts != starts) {
 			t.Fatalf("source reads = largest %d, %d initial positions", source.maximumRead, source.starts)
 		}
 	}

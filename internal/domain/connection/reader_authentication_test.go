@@ -150,7 +150,12 @@ func TestRealTLSExporterBindsExactAttachmentContext(t *testing.T) {
 	defer rawPublisher.Close()
 	var expectedInstance [32]byte
 	copy(expectedInstance[:], public)
-	client := newInstanceTLSClient(rawClient, expectedInstance)
+	counted := &tlsRecordCounter{Conn: rawClient}
+	const reservedFrame = 64 << 10
+	client := newInstanceTLSBatchClient(counted, expectedInstance, reservedFrame, func() (func(), error) { return func() {}, nil })
+	if n, err := writeInstanceTLS(client, make([]byte, wire.MaximumContinuousDataBytes)); n != 0 || err == nil || counted.writes != 0 {
+		t.Fatal("a batch started before the original TLS handshake")
+	}
 	publisher := tls.Server(rawPublisher, &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, SessionTicketsDisabled: true, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519}, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}})
 	if err := rawClient.SetDeadline(now.Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
@@ -221,6 +226,86 @@ func TestRealTLSExporterBindsExactAttachmentContext(t *testing.T) {
 	if _, err := receipt.Consume(publisherBinding, expected); err == nil {
 		t.Fatal("initial receipt used twice")
 	}
+	// A large initial Data envelope fits one JOIN write, even while Go's
+	// default adaptive sizing would break it into multiple TLS records.
+	counted.writes, counted.bytes = 0, 0
+	payload := bytes.Repeat([]byte{43}, 16<<10-wire.DataEnvelopeOverhead-22-128)
+	data := wire.Record{Data: &wire.Data{AttachmentGeneration: 1, Payload: payload}}
+	received := make(chan error, 1)
+	go func() {
+		record, err := wire.Read(publisher)
+		if err == nil && (record.Data == nil || !bytes.Equal(payload, record.Data.Payload)) {
+			err = errors.New("peer received different Data")
+		}
+		received <- err
+	}()
+	writeErr := wire.Write(client, data)
+	if writeErr != nil {
+		_ = rawClient.Close()
+	}
+	if err := errors.Join(writeErr, <-received); err != nil {
+		t.Fatal(err)
+	}
+	if want := len(payload) + wire.DataEnvelopeOverhead + 22; counted.writes != 1 || counted.bytes != want {
+		t.Fatalf("first Data used %d TLS writes, %d bytes, want one write of %d bytes", counted.writes, counted.bytes, want)
+	}
+	bulk := bytes.Repeat([]byte{67}, wire.MaximumContinuousDataBytes)
+	var envelope bytes.Buffer
+	if err := wire.WriteContinuousRecord(&envelope, wire.Record{Data: &wire.Data{AttachmentGeneration: 1, Payload: bulk}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range []struct {
+		name   string
+		write  func([]byte) (int, error)
+		writes int
+	}{
+		{"one-by-one TLS", client.Write, 4},
+		{"batched JOIN output", func(p []byte) (int, error) { return writeInstanceTLS(client, p) }, 1},
+	} {
+		counted.writes, counted.bytes = 0, 0
+		go func() {
+			record, err := wire.ReadContinuousStream(publisher)
+			if err == nil && (record.Data == nil || !bytes.Equal(record.Data.Payload, bulk)) {
+				err = errors.New("batched data was altered")
+			}
+			received <- err
+		}()
+		n, err := profile.write(envelope.Bytes())
+		if err != nil {
+			_ = rawClient.Close()
+		}
+		if err := errors.Join(err, <-received); err != nil || n != envelope.Len() {
+			t.Fatalf("%s did not deliver the exact record: %d, %v", profile.name, n, err)
+		}
+		wantBytes := envelope.Len() + 4*22
+		if counted.writes != profile.writes || counted.bytes != wantBytes || counted.bytes > reservedFrame {
+			t.Fatalf("%s used %d writes and %d bytes", profile.name, counted.writes, counted.bytes)
+		}
+	}
+	counted.fail = errors.New("original lower writer failed after partial output")
+	writes := counted.writes
+	if n, err := writeInstanceTLS(client, envelope.Bytes()); n != 0 || !errors.Is(err, counted.fail) || counted.writes != writes+1 {
+		t.Fatal("a partial lower write supplied plaintext progress", n, err)
+	}
+	if n, err := writeInstanceTLS(client, []byte{0}); n != 0 || !errors.Is(err, counted.fail) || counted.writes != writes+1 {
+		t.Fatal("a failed batch allowed later lower output", n, err)
+	}
+}
+
+type tlsRecordCounter struct {
+	net.Conn
+	writes, bytes int
+	fail          error
+}
+
+func (counter *tlsRecordCounter) Write(body []byte) (int, error) {
+	counter.writes++
+	if counter.fail != nil {
+		return len(body) / 2, counter.fail
+	}
+	n, err := counter.Conn.Write(body)
+	counter.bytes += n
+	return n, err
 }
 
 func mustContinuity(t *testing.T, key, exporter [32]byte) wire.Continuity {

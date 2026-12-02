@@ -23,6 +23,7 @@ func (s *Session) newChildLocked(id uint32, body []byte) *Lane {
 		return nil
 	}
 	l := s.newLaneLocked(id)
+	s.prepareForwardingChildLocked(l, body)
 	l.reservedControl = reserved
 	if reserved {
 		s.reservedControls++

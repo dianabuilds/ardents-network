@@ -17,10 +17,8 @@ import (
 )
 
 // Prepare writes one unsigned artifact from the original public
-// plan. It creates no signed State or runtime authority. The input reader uses
-// the Unix-family inspection port, but publication composes the Linux ext4
-// output floor (artifacts.PublishUnsigned), so the operation keeps its Linux
-// boundary until a macOS storage floor is selected (portability audit #848).
+// plan. The caller selects the storage for the reproducible unsigned bytes.
+// The Linux publisher retains the original private parent through readback.
 func Prepare(ctx context.Context, operation, input, output string) (Artifact, error) {
 	if ctx == nil || !networkdraft.IsPreparation(operation) {
 		return Artifact{}, networkdraft.ErrUnavailable

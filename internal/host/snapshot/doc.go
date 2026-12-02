@@ -1,5 +1,4 @@
-// Package localsnapshot reads an explicitly selected local file for publication.
-// On Linux and macOS it opens every path component without following symlinks
-// and verifies the bounded contents before transferring a copy to the caller.
-// Other platforms refuse the import. The caller clears the copy after transfer.
-package localsnapshot
+// Package snapshot verifies and streams a selected local file on Linux and
+// macOS. On Linux it also reserves anonymous storage and hands off an immutable
+// read-only descriptor. Callers own authorization, quotas and publication.
+package snapshot

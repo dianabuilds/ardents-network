@@ -145,3 +145,39 @@ func TestDecodeNodeNetworkClosedGrammar(t *testing.T) {
 		}
 	}
 }
+
+func TestUnmeteredRelayPlanRoundTrip(t *testing.T) {
+	fields := testCoreMap()
+	delete(fields, "hosting_root")
+	delete(fields, "work")
+	delete(fields, "termination")
+	for _, profile := range []string{ForwardingProfile, JoinProfile} {
+		fields["process_profile"] = profile
+		raw := marshalTestPlan(t, fields)
+		if profile == ForwardingProfile {
+			p, err := DecodeForwardingPlan(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err = json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := DecodeForwardingPlan(raw); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			p, err := DecodeJoinPlan(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err = json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := DecodeJoinPlan(raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

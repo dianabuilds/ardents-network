@@ -42,9 +42,6 @@ func (opening *IntroductionOpening) prepareResponder(ctx context.Context) error 
 		return ctx.Err()
 	}
 	if p.config.PrepareJoin != nil {
-		// The accepted nonce and both selected recipients are now fixed. Fund
-		// JOIN on the exact existing Source while opening the independently
-		// funded Responder. Neither result is published before both join.
 		source, err := p.sourceScope.CurrentHandle(ctx)
 		if err != nil {
 			return err
@@ -52,24 +49,32 @@ func (opening *IntroductionOpening) prepareResponder(ctx context.Context) error 
 		defer source.Close()
 		preparing, cancel := context.WithCancel(ctx)
 		defer cancel()
-		funded := make(chan error, 1)
-		go func() {
-			err := p.config.PrepareJoin(preparing, source, opening.rendezvous)
-			if err != nil {
-				cancel()
+		var funded chan error
+		opening.responder, err = p.responderScope.Acquire(preparing, func(refillingParents bool) error {
+			if refillingParents {
+				return p.config.PrepareJoin(preparing, source, opening.rendezvous, true)
 			}
-			funded <- err
-		}()
-		opening.responder, err = p.responderScope.Acquire(preparing)
+			funded = make(chan error, 1)
+			go func() {
+				err := p.config.PrepareJoin(preparing, source, opening.rendezvous, false)
+				if err != nil {
+					cancel()
+				}
+				funded <- err
+			}()
+			return nil
+		})
 		if err != nil {
 			cancel()
 		}
-		// A failed or canceled sibling cannot leave an issuer operation using
-		// the Source after this preparation/initial delivery has returned.
-		return errors.Join(err, <-funded, ctx.Err())
+		if funded != nil {
+			// A canceled original preparation joins before Source release.
+			err = errors.Join(err, <-funded)
+		}
+		return errors.Join(err, ctx.Err())
 	}
 	var err error
-	opening.responder, err = p.responderScope.Acquire(ctx)
+	opening.responder, err = p.responderScope.Acquire(ctx, nil)
 	if err != nil {
 		return err
 	}

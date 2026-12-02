@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -22,7 +23,6 @@ import (
 	endpointreader "github.com/dianabuilds/ardents-network/internal/domain/endpoint/reader"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
-	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 )
@@ -31,7 +31,7 @@ import (
 // ordinary canceled cleanup after requested shutdown.
 var ErrUnavailable = errors.New("installed participant unavailable")
 
-// Progress is a public permission-exchange observation, never readiness or authority.
+// Progress is a local permission-exchange or publication diagnostic observation.
 type Progress struct {
 	Phase  string
 	Role   string
@@ -55,14 +55,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	startup, err := endpointlaunch.OpenStartup(ctx, root)
-	if err != nil {
-		return phase, errors.Join(ErrUnavailable, err)
-	}
-	defer func() {
-		result = errors.Join(result, startup.Close())
-	}()
-	headlessRaw, sourceRaw, err := startup.Plans()
+	headlessRaw, sourceRaw, err := endpointlaunch.ReadStartupPlans(ctx, root)
 	if err != nil {
 		return phase, errors.Join(ErrUnavailable, err)
 	}
@@ -82,7 +75,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 	defer func() {
 		result = errors.Join(result, owner.Close())
 	}()
-	if err := startup.CheckFull(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return phase, errors.Join(ErrUnavailable, err)
 	}
 	phase = "reader-preparation"
@@ -93,7 +86,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 	defer func() {
 		result = errors.Join(result, reader.Close())
 	}()
-	check := func() error { return errors.Join(startup.CheckFull(), reader.Check(), ctx.Err()) }
+	check := func() error { return errors.Join(reader.Check(), ctx.Err()) }
 	var publisher *executionruntime.Preparation
 	if plan.Role == "" {
 		phase = "publisher-preparation"
@@ -121,7 +114,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 	defer clearSourceClientKey(config)
 	// Source intake has its own State lifetime. Joined preparation provenance
 	// gates permission bootstrap only and cannot stand in for a live worker.
-	config.PermitWork = startup.Check
+	config.PermitWork = ctx.Err
 	phase = "network-open"
 	network, err := state.OpenRetained(config)
 	clearSourceClientKey(config)
@@ -135,7 +128,12 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 	if _, err := network.Refresh(ctx); err != nil {
 		return phase, errors.Join(ErrUnavailable, err)
 	}
-	authority := funding.Observe(network.CurrentRuntime, network.CurrentRuntimeWitness, funding.PresentationGuard(network.CurrentRuntime))
+	// State checks the participant context before reading its live authority.
+	current := func() (networkdomain.RuntimeView, error) {
+		view, err := network.CurrentRuntime()
+		return view, errors.Join(err, ctx.Err())
+	}
+	authority := funding.Observe(current, network.CurrentRuntimeWitness, funding.PresentationGuard(current))
 	observe := func() (admission.AuthorityFacts, time.Time, error) {
 		view, err := authority.Current()
 		if err != nil {
@@ -204,7 +202,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 			return phase, errors.Join(ErrUnavailable, err)
 		}
 		permissionCheck := func() error {
-			if err := check(); err != nil {
+			if err := preparationCheck(); err != nil {
 				return err
 			}
 			current, _, err := observe()
@@ -241,31 +239,8 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 	}
 	{
 		phase = "service-route"
-		// The actual provider budget must already exist; runtime cannot
-		// initialize or reset Hosting history to manufacture capacity.
-		current := func() error { return errors.Join(startup.Check(), ctx.Err()) }
-		// Operation admission boundaries use the full-content installed
-		// observation; inner effect brackets (current, PermitWork) use the
-		// identity-only granularity.
-		boundary := func() error { return errors.Join(startup.CheckFull(), ctx.Err()) }
-		originalCurrent := authority.Current
-		serviceCurrent := func() (networkdomain.RuntimeView, error) {
-			// CurrentRuntime already calls this same Startup.Check through
-			// config.PermitWork before reading Network state. Retain the caller
-			// precheck and the original post-I/O Startup observation, without
-			// repeating the full installed observation before that owner call.
-			if err := ctx.Err(); err != nil {
-				return networkdomain.RuntimeView{}, err
-			}
-			view, err := originalCurrent()
-			return view, errors.Join(err, current())
-		}
-		serviceAuthority := funding.Observe(serviceCurrent, network.CurrentRuntimeWitness, funding.PresentationGuard(serviceCurrent))
-		readerPlan := funding.Plan{EntryRoot: filepath.Join(plan.EntryStateRoot, "entry"), InteriorRoot: filepath.Join(plan.EntryStateRoot, "reader-interior"),
-			HostingRoot: filepath.Join(plan.EntryStateRoot, "hosting"), Domain: 1,
-			Work:        hosting.Traffic{Tx: admission.ForwardClass.ByteLimit(), Rx: admission.ForwardClass.ByteLimit()},
-			Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()}}
-		routes, err := funding.OpenParents(readerPlan, serviceAuthority)
+		readerPlan := funding.Plan{EntryRoot: filepath.Join(plan.EntryStateRoot, "entry"), InteriorRoot: filepath.Join(plan.EntryStateRoot, "reader-interior"), Domain: 1}
+		routes, err := funding.OpenParents(readerPlan, authority)
 		if err != nil {
 			return phase, errors.Join(ErrUnavailable, err)
 		}
@@ -274,7 +249,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 			result = errors.Join(result, routes.Close())
 		}()
 		readerOwner := endpointreader.New(endpointreader.Config{Local: owner, Principal: local.Grants[0].Principal,
-			Authority: serviceAuthority, Holder: holders["reader"], Check: current, Boundary: boundary, Plan: readerPlan, Parents: routes})
+			Authority: authority, Holder: holders["reader"], Check: ctx.Err, Plan: readerPlan, Parents: routes})
 		if plan.Role == "" {
 			phase = "administration-listener"
 			publisherPlan := readerPlan
@@ -286,8 +261,8 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 			publisherOwner := endpointpublisher.New(endpointpublisher.Config{Context: ctx,
 				Local: owner, Principal: local.Grants[1].Principal,
 				Plan:  endpointpublisher.Plan{InstanceRoot: plan.ServiceInstanceRoot, Root: plan.PublicationRoot},
-				Route: publisherPlan, Parents: routes, Authority: serviceAuthority,
-				Holder: holders["publisher"], Check: current, Boundary: boundary, Failed: cancel})
+				Route: publisherPlan, Parents: routes, Authority: authority,
+				Holder: holders["publisher"], Check: ctx.Err, Failed: cancel})
 			defer func() {
 				cancel()
 				result = errors.Join(result, publisherOwner.Close())
@@ -295,22 +270,26 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 					result = errors.Join(result, snapshotStorage.Close())
 				}
 			}()
-			if err := current(); err != nil {
+			if err := ctx.Err(); err != nil {
 				return phase, errors.Join(ErrUnavailable, err)
 			}
-			var administrationServer administration.Server
-			if plan.SnapshotRoot != "" {
-				snapshotStorage, err = endpointpublisher.OpenSnapshotStorage(ctx, plan.SnapshotRoot, plan.SnapshotQuotaBytes)
-				if err != nil {
-					return phase, errors.Join(ErrUnavailable, err)
-				}
-				administrationServer, err = administration.ListenWithSnapshotStaging(plan.AdministrationSocket, publisherOwner,
-					func(caller context.Context, size int64, receive func(context.Context, io.Writer) error) error {
-						return publisherOwner.StageSnapshot(caller, snapshotStorage, size, receive)
-					})
-			} else {
-				administrationServer, err = administration.Listen(plan.AdministrationSocket, publisherOwner)
+			// An older declaration already grants a private writable publication
+			// directory. Anonymous reserved files add no entries to its history.
+			root, quota := plan.SnapshotRoot, plan.SnapshotQuotaBytes
+			if root == "" {
+				root, quota = plan.PublicationRoot, math.MaxInt64
 			}
+			snapshotStorage, err = endpointpublisher.OpenSnapshotStorage(ctx, root, quota)
+			if err != nil {
+				return phase, errors.Join(ErrUnavailable, err)
+			}
+			administrationServer, err := administration.Listen(plan.AdministrationSocket, publisherOwner,
+				func(caller context.Context, size int64, receive func(context.Context, io.Writer) error) error {
+					if err := publisherOwner.StageSnapshot(caller, snapshotStorage, size, receive); err != nil {
+						return errors.Join(err, report(Progress{Phase: endpointpublisher.SnapshotFailureStage(err)}))
+					}
+					return nil
+				})
 			if err != nil {
 				return phase, errors.Join(ErrUnavailable, err)
 			}
@@ -319,7 +298,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 				result = errors.Join(result, administrationServer.Close())
 			}()
 		}
-		if err := current(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return phase, errors.Join(ErrUnavailable, err)
 		}
 		phase = "reader-listener"
@@ -331,7 +310,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 			cancel()
 			result = errors.Join(result, server.Close())
 		}()
-		if err := current(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return phase, errors.Join(ErrUnavailable, err)
 		}
 	}
