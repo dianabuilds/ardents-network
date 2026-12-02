@@ -46,6 +46,7 @@ func TestInstalledExecutionRouteTCP(t *testing.T) {
 			t.Run("publication", func(t *testing.T) { runInstalledPublisher(t, carrier) })
 			t.Run("publication-ack", func(t *testing.T) { runInstalledPublisherACK(t, carrier, "") })
 			t.Run("publication-withdraw-ack", func(t *testing.T) { runInstalledPublisherACK(t, carrier, "withdraw") })
+			t.Run("publication-candidate-ack", func(t *testing.T) { runInstalledPublisherACK(t, carrier, "candidate") })
 			t.Run("publication-caller-ack", func(t *testing.T) { runInstalledPublisherACK(t, carrier, "caller") })
 			t.Run("publication-worker-ack", func(t *testing.T) { runInstalledPublisherACK(t, carrier, "worker") })
 			t.Run("publication-network-ack", func(t *testing.T) { runInstalledPublisherACK(t, carrier, "network") })

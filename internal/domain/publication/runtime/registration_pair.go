@@ -22,6 +22,7 @@ type registrationPair struct {
 	receipt        introduction.Receipt
 	recipient      *instance.Recipient
 	descriptor     []byte
+	retired        bool // Publisher mutex; a failed pending refresh cannot allocate another slot.
 	firstACK       time.Time
 	cutoff         time.Time
 	closeOnce      sync.Once

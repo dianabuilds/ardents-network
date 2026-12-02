@@ -11,17 +11,23 @@ func (p *Publisher) schedule() {
 	defer close(p.schedulerDone)
 	for {
 		p.mu.Lock()
-		current, prior, pending, closed, flight := p.current, p.predecessor, p.pending, p.closed, p.flight
+		if p.closed {
+			p.mu.Unlock()
+			return
+		}
+		current, prior, pending, flight := p.current, p.predecessor, p.pending, p.flight
 		var next time.Time
-		var ended <-chan struct{}
+		var currentDone, pendingDone <-chan struct{}
 		if current != nil {
-			ended = current.registration.Done()
+			currentDone = current.registration.Done()
 		}
 		if prior != nil {
 			next = prior.cutoff
+		} else if pending != nil && pending.retired {
+			next = current.cutoff
 		} else if !flight && pending != nil {
 			next = pending.receipt.Facts().Expiry
-			ended = pending.registration.Done()
+			pendingDone = pending.registration.Done()
 		} else if current != nil {
 			next = current.receipt.Facts().Created.Add(300 * time.Second)
 		}
@@ -29,9 +35,6 @@ func (p *Publisher) schedule() {
 			next = time.Time{}
 		}
 		p.mu.Unlock()
-		if closed {
-			return
-		}
 		var timer *time.Timer
 		var tick <-chan time.Time
 		if !next.IsZero() {
@@ -49,12 +52,20 @@ func (p *Publisher) schedule() {
 				timer.Stop()
 			}
 			continue
-		case <-ended:
+		case <-currentDone:
 			if timer != nil {
 				timer.Stop()
 			}
-			p.stop()
-			return
+			p.mu.Lock()
+			if !p.closed && p.current == current {
+				p.stopLocked()
+			}
+			p.mu.Unlock()
+			continue
+		case <-pendingDone:
+			if timer != nil {
+				timer.Stop()
+			}
 		case <-tick:
 		}
 		if prior != nil {
@@ -73,8 +84,32 @@ func (p *Publisher) schedule() {
 			continue
 		}
 		if pending != nil {
-			p.stop()
-			return
+			p.mu.Lock()
+			if p.closed || p.current != current || p.pending != pending || p.flight {
+				p.mu.Unlock()
+				continue
+			}
+			if current == nil || pending.retired {
+				// Initial publication failed, or the retained current pair expired.
+				p.stopLocked()
+				p.mu.Unlock()
+				return
+			}
+			pending.retired = true
+			p.mu.Unlock()
+			// The spent revision stays pending to prevent another REGISTER.
+			// Its original close and physical results remain with Publisher.drain.
+			_ = pending.close()
+			if err := current.check(p, p.ctx); err != nil {
+				p.mu.Lock()
+				if !p.closed {
+					p.failure = errors.Join(p.failure, err)
+					p.stopLocked()
+				}
+				p.mu.Unlock()
+				return
+			}
+			continue
 		}
 		if _, err := p.Refresh(p.ctx); err != nil {
 			if errors.Is(err, errFlight) || errors.Is(err, errPredecessor) {
@@ -84,8 +119,6 @@ func (p *Publisher) schedule() {
 			// background wakeups never invent a fresh slot or widen retries.
 			p.mu.Lock()
 			p.failure = errors.Join(p.failure, err)
-			p.mu.Unlock()
-			p.mu.Lock()
 			stopped, retained := p.closed, p.pending != nil
 			p.mu.Unlock()
 			if stopped {

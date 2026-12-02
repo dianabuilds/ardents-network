@@ -36,6 +36,10 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 		return "", errPredecessor
 	}
 	pair := p.pending
+	if pair != nil && pair.retired {
+		p.mu.Unlock()
+		return "", errors.New("publisher pending registration retired")
+	}
 	if pair == nil {
 		if p.revision == ^uint64(0) {
 			p.mu.Unlock()
@@ -117,26 +121,11 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 		if err := errors.Join(checkSource(), p.checkLocal(ctx), pair.ctx.Err()); err != nil {
 			return err
 		}
-		now := time.Now()
-		pair.firstACK = now
-		pair.cutoff = pair.receipt.Facts().Expiry
-		if p.current != nil {
-			prior := p.current
-			prior.cutoff = prior.receipt.Facts().Expiry
-			if bound := now.Add(60 * time.Second); bound.Before(prior.cutoff) {
-				prior.cutoff = bound
-			}
-			// Seal the private accepting boundary synchronously with the first
-			// switch. Timer scheduling/physical join may be late; neither can
-			// extend this recipient's authority or change its signed expiry.
-			if err := prior.recipient.LimitAcceptance(prior.cutoff); err != nil {
-				stopOnError = true
-				return err
-			}
-			p.predecessor = prior
-		}
-		p.current, p.pending = pair, nil
-		return nil
+		return pair.registration.CommitReceipt(pair.receipt, func() error {
+			err := p.switchPairLocked(pair)
+			stopOnError = err != nil
+			return err
+		})
 	})
 	if err != nil {
 		if stopOnError {
@@ -149,6 +138,29 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 	default:
 	}
 	return p.Link(ctx)
+}
+
+// The Publisher mutex and the candidate's exact receipt seal are held.
+func (p *Publisher) switchPairLocked(pair *registrationPair) error {
+	now := time.Now()
+	if p.current != nil {
+		prior := p.current
+		cutoff := prior.cutoff
+		if bound := now.Add(60 * time.Second); bound.Before(cutoff) {
+			cutoff = bound
+		}
+		// Seal the private accepting boundary synchronously with the first
+		// switch. Timer scheduling/physical join may be late; neither can
+		// extend this recipient's authority or change its signed expiry.
+		if err := prior.recipient.LimitAcceptance(cutoff); err != nil {
+			return err
+		}
+		prior.cutoff = cutoff
+		p.predecessor = prior
+	}
+	pair.firstACK, pair.cutoff = now, pair.receipt.Facts().Expiry
+	p.current, p.pending = pair, nil
+	return nil
 }
 
 func (p *Publisher) preparePair(pair *registrationPair, revision uint64, initial bool) error {

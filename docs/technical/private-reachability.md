@@ -122,7 +122,12 @@ readiness only after the exact Descriptor receives a verified acknowledgement.
 While publication waits on the network, the context reserves its Instance
 without holding the Endpoint publication mutex. Legacy publication operations
 cannot take that reservation. The prior published registration remains usable
-until that switch, bounded by its original signed expiry. The registration retains the time of its first verified publication acknowledgement;
+until that switch, bounded by its original signed expiry. Publication commits
+the switch under the exact replacement registration's retirement and withdrawal
+barrier. If that registration ends first, Publication joins its cleanup, keeps
+the prior live pair's original cutoff and spends no further REGISTER attempt.
+Loss of shared Publication authority still denies acceptance.
+The registration retains the time of its first verified publication acknowledgement;
 an exact retry cannot replace this local transition receipt. The switch shortens
 its remaining acceptance to at most 60 seconds; an exact retry cannot extend
 the cutoff. A live Connection recovery resolves the same Target again and can

@@ -15,7 +15,7 @@ func TestReceiptRefusesLossDuringObservation(t *testing.T) {
 		t.Run(loss, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			r := &HolderRegistration{ctx: ctx}
+			r := &HolderRegistration{ctx: ctx, caller: ctx}
 			r.receipt = Receipt{owner: r, facts: RegistrationFacts{Expiry: time.Now().Add(time.Minute)}}
 			if loss == "expiry" {
 				r.receipt.facts.Expiry = time.Now().Add(20 * time.Millisecond)
@@ -67,5 +67,37 @@ func TestReceiptRejectsForeignAndDetachedFacts(t *testing.T) {
 	facts.Revision++
 	if r.receipt.Facts().Revision != 1 {
 		t.Fatal("detached facts changed original receipt")
+	}
+}
+
+// Exercise the seal separately from the installed test's genuine REGISTER.
+func TestReceiptCommitSerializesWithRegistrationStop(t *testing.T) {
+	caller := t.Context()
+	child, cancel := context.WithCancel(caller)
+	r := &HolderRegistration{ctx: child, caller: caller, cancel: cancel, check: child.Err, retiring: make(chan struct{})}
+	r.self = r
+	r.receipt = Receipt{owner: r, facts: RegistrationFacts{Expiry: time.Now().Add(time.Minute)}}
+	receipt, err := r.Receipt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.CommitReceipt(receipt, func() error {
+		if r.mu.TryLock() {
+			r.mu.Unlock()
+			t.Fatal("registration stop can pass during the handoff")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.Stop()
+	if caller.Err() != nil {
+		t.Fatal("stopping the registration canceled its caller")
+	}
+	if err := r.CommitReceipt(receipt, func() error {
+		t.Fatal("previously checked receipt committed after registration stop")
+		return nil
+	}); err == nil {
+		t.Fatal("stopped registration passed the handoff")
 	}
 }

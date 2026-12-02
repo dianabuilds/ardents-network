@@ -230,6 +230,11 @@ func (p *Publisher) Refresh(ctx context.Context) (string, error) {
 
 func (p *Publisher) stop() {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stopLocked()
+}
+
+func (p *Publisher) stopLocked() {
 	p.closed = true
 	// Seal original registration outcomes before interrupting our owned
 	// contexts. Stop does not join; drain retains every physical owner.
@@ -242,7 +247,6 @@ func (p *Publisher) stop() {
 		stream.Stop()
 	}
 	p.cancel()
-	p.mu.Unlock()
 }
 
 func (p *Publisher) Close() error {

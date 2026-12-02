@@ -249,6 +249,13 @@ func (g *publicationACKGate) observeResult(current func() (network.RuntimeView, 
 func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, retirement string) {
 	f, reservations, certificates := installedPublisherNetwork(t, carrier)
 	deliveryGate := &publicationDeliveryCloseGate{}
+	candidateLoss := retirement == "candidate"
+	readerFault := &publicationReaderFault{cause: errors.New("original candidate registration reader refused"), joined: make(chan struct{})}
+	if candidateLoss {
+		original := f.current
+		f.current = func() (network.RuntimeView, error) { return readerFault.observe(original) }
+		f.authority = networkAdmissionAuthority(f.current, func() error { return nil }, f.authority.Witness)
+	}
 	resultLost := false
 	if retirement == "delivery-close" {
 		original := f.current
@@ -271,6 +278,9 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 		f.authority = networkAdmissionAuthority(f.current, func() error { return nil }, f.authority.Witness)
 	}
 	operationLimit, routeLimit := 45*time.Second, 40*time.Second
+	if candidateLoss {
+		operationLimit, routeLimit = 120*time.Second, 110*time.Second
+	}
 	if retirement == "elapsed" {
 		operationLimit, routeLimit = 460*time.Second, 450*time.Second
 	}
@@ -284,6 +294,9 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 	checkCleanup := func(err error) bool {
 		if err == nil {
 			return true
+		}
+		if candidateLoss {
+			return publicationReaderFailureOnly(err, readerFault.cause)
 		}
 		if resultLost {
 			return publicationDeliveryExpiryOnly(err)
@@ -315,7 +328,7 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 				return true
 			}
 		}
-		return (networkLost || resultLost) && checkCleanup(err) || (workerLost || networkLost) && transport.IsPeerRetirementCause(err)
+		return (networkLost || resultLost) && checkCleanup(err) || (workerLost || networkLost || candidateLoss) && transport.IsPeerRetirementCause(err)
 	}
 	servers := installedPublisherReceiversChecked(t, receivingNetwork, reservations, certificates, store, checkReceiver, func() (network.RuntimeView, error) {
 		if retirement == "decoded-network" {
@@ -428,6 +441,10 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 			gate.arm(t)
 			defer gate.release()
 			finished := make(chan error, 1)
+			failSwitch := phase == "replacement" && candidateLoss
+			switchCaller := &publicationSwitchCaller{Context: ctx, entered: make(chan struct{}), resume: make(chan struct{})}
+			var resume sync.Once
+			releaseSwitch := func() { resume.Do(func() { close(switchCaller.resume) }) }
 			go func() {
 				call := owner.Owner().Publish
 				if phase == "replacement" {
@@ -436,7 +453,11 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 				// Publication retains its original worker lifetime after this
 				// individual setup request completes, for both initial and refresh.
 				request, finishRequest := context.WithCancel(ctx)
-				link, err := call(request)
+				var caller context.Context = request
+				if failSwitch {
+					caller = switchCaller
+				}
+				link, err := call(caller)
 				finishRequest()
 				if err == nil && link != expected {
 					err = errors.New("actual ACK returned foreign Link")
@@ -446,6 +467,7 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 			joined := false
 			defer func() {
 				gate.release()
+				releaseSwitch()
 				if !joined {
 					<-finished
 				}
@@ -485,7 +507,7 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 				t.Fatal("held Store response completed", err)
 			default:
 			}
-			retiring := retirement != "" && retirement != "delivery-close" && phase == "replacement"
+			retiring := retirement != "" && retirement != "delivery-close" && !candidateLoss && phase == "replacement"
 			if retiring {
 				if retirement == "caller" {
 					cancelPublisher()
@@ -533,11 +555,25 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 					t.Fatal("retirement left accepting Link before held response release")
 				}
 			}
+			publisher := reflect.ValueOf(owner.Owner()).Elem()
+			var original uintptr
+			if failSwitch {
+				original = publisher.FieldByName("current").Pointer()
+			}
 			gate.release()
+			if failSwitch {
+				switchCaller.wait(t)
+				readerFault.armed.Store(true)
+				installedPublisherSubmitNonce(t, f, proof, false)
+				if readerFault.armed.Load() {
+					t.Fatal("candidate submission missed its original registration reader")
+				}
+				releaseSwitch()
+			}
 			select {
 			case err := <-finished:
 				joined = true
-				if (err == nil) == retiring {
+				if (err == nil) == (retiring || failSwitch) {
 					t.Fatal("actual ACK/retirement result disagreed", err)
 				}
 				if retiring && retirement == "decoded-network" {
@@ -565,6 +601,26 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 				}
 			} else if linkErr != nil || link != expected {
 				t.Fatal("actual ACK lacks current Link", linkErr)
+			}
+			if failSwitch {
+				select {
+				case <-readerFault.joined:
+				case <-ctx.Done():
+					t.Fatal("scheduler did not join the rejected pending registration", ctx.Err())
+				}
+				current := publisher.FieldByName("current")
+				if current.Pointer() != original || !publisher.FieldByName("predecessor").IsNil() ||
+					!current.Elem().FieldByName("cutoff").Equal(reflect.ValueOf(previous.Introduction.NotAfter)) ||
+					!current.Elem().FieldByName("recipient").Elem().FieldByName("acceptUntil").Equal(reflect.ValueOf(previous.Introduction.NotAfter)) {
+					t.Fatal("rejected switch changed original pair or its signed acceptance horizon")
+				}
+				installedPublisherAcceptedNonce(t, f, previous)
+				if _, err := owner.Owner().Refresh(ctx); err == nil || publisher.FieldByName("revision").Uint() != proof.Introduction.Revision {
+					t.Fatal("retired replacement started another registration", err)
+				}
+			}
+			if retirement == "" && phase == "replacement" {
+				installedPublisherAcceptedNonce(t, f, proof)
 			}
 			predecessor, previous = previous, proof
 			if retirement == "worker" && phase == "initial" {
@@ -604,6 +660,9 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 		}
 		inspect(withdrawErr)
 	}
+	if candidateLoss && !errors.Is(withdrawErr, readerFault.cause) {
+		t.Fatal("Publisher lost the original failed registration result", withdrawErr)
+	}
 	if !checkCleanup(withdrawErr) || (retirement == "caller" || workerLost || networkLost || resultLost) && withdrawErr == nil {
 		t.Fatal("owning withdrawal lost or changed original retirement result", withdrawErr)
 	}
@@ -614,6 +673,15 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 		}
 	}
 	closeErr := owner.Close()
+	if candidateLoss {
+		joinedOwner, ok := owner.Owner().(interface{ CleanupResult() (error, bool) })
+		if !ok {
+			t.Fatal("original registration cleanup owner absent")
+		}
+		if physical, joined := joinedOwner.CleanupResult(); !joined || physical != nil {
+			t.Fatal("original failed refresh did not join clean physical retirement", physical, joined)
+		}
+	}
 	if !checkCleanup(closeErr) || (retirement == "caller" || workerLost || networkLost || resultLost) && closeErr == nil {
 		t.Fatal("owning close lost or changed original retirement result", closeErr)
 	}
@@ -701,7 +769,7 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 			t.Log("retained original failed receiver after actual caller loss", err)
 			continue
 		}
-		if err != nil && !((networkLost || resultLost) && checkCleanup(err)) && (!(workerLost || networkLost) || !transport.IsPeerRetirementCause(err)) {
+		if err != nil && !((networkLost || resultLost) && checkCleanup(err)) && (!(workerLost || networkLost || candidateLoss) || !transport.IsPeerRetirementCause(err)) {
 			t.Fatal("actual receiving join", err)
 		} else if err != nil {
 			t.Log("retained failed receiver after original authority loss", err)

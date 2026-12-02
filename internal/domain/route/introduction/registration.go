@@ -171,6 +171,21 @@ type Receipt struct {
 
 func (receipt Receipt) Facts() RegistrationFacts { return receipt.facts }
 
+// CommitReceipt fences a short local handoff after a fresh CheckReceipt. Stop
+// and Withdraw share this registration's mutex with the handoff. The callback
+// must not reenter the registration, perform I/O or wait for physical cleanup.
+func (r *HolderRegistration) CommitReceipt(receipt Receipt, handoff func() error) error {
+	if r == nil || r.self != r || receipt.owner != r || receipt != r.receipt || handoff == nil {
+		return errors.New("route registration receipt differs")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.receiptCurrentLocked(); err != nil {
+		return err
+	}
+	return handoff()
+}
+
 // Receipt checks the original channel before handing out its public binding.
 // The consumer must CheckReceipt again at its own effects and handoffs.
 func (r *HolderRegistration) Receipt() (Receipt, error) {
@@ -202,10 +217,14 @@ func (r *HolderRegistration) CheckReceipt(receipt Receipt) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.stopped || r.withdrawing || !time.Now().Before(receipt.facts.Expiry) {
+	return r.receiptCurrentLocked()
+}
+
+func (r *HolderRegistration) receiptCurrentLocked() error {
+	if r.stopped || r.withdrawing || !time.Now().Before(r.receipt.facts.Expiry) {
 		return errors.New("route registration unavailable")
 	}
-	return r.ctx.Err()
+	return errors.Join(r.caller.Err(), r.ctx.Err())
 }
 
 func (r *HolderRegistration) interruptPhysical() {
