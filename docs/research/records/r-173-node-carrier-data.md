@@ -979,6 +979,52 @@ The sampled original trace measures where local time passes. For 132 matched 256
 
 The separate writer, inherited priority and bounded drain remain diagnostic patches. The next causal comparison should isolate synchronous Forwarding replenishment from the consumption of already received bytes while preserving the original paid allowance and joined retirement. The current trace attributes the longest measured local consumption stall to that call path. It does not attribute the sustained throughput gap to one owner. Focused race tests and the complete native TCP/TLS and QUIC `route-check` passed on the bounded-drain snapshot. The general `make check` reported the same `staticcheck` and Windows `deadcode` findings on that snapshot and on the exact source baseline. All installed timing here is single-client TCP/TLS on QEMU.
 
+### Direct TCP limits and CREDIT after the Forwarding repair
+
+On 2026-12-03 the same two Ubuntu amd64 QEMU guests kept 12 ms of egress
+delay each while only the direct TCP rate setting changed in 500/96/96/500
+Mbit/s order. The probe reused the fixture's `ExchangeJourneyBaseline` and
+the 33 MiB seed-3 payload. Each of the four runs verified 34,603,008 bytes
+and the same SHA-256 as the installed fixture. Direct payload rates were
+28.161 and 28.012 MiB/s at 500 Mbit/s and 10.615 and 10.609 MiB/s at
+96 Mbit/s. The 96 Mbit/s setting alone imposes an 11.44 MiB/s ceiling
+before headers. Earlier 500 Mbit/s results and recent 96 Mbit/s results
+therefore describe different profiles. Compare Ardents builds at the same
+rate and delay, with direct TCP before and after each arm.
+
+On `ca34d2c69d5f5659b7539155cfdb9674f0d8d6f4` a held physical CREDIT still
+blocked the original funded reader for the 40 ms hold while another 32 KiB
+of already accepted payload remained queued and the allowance was ready.
+The causal control passed five times under the race detector. A diagnostic
+variant kept one pending byte counter and used a bounded wake for one
+joined CREDIT writer. With the first CREDIT held, the reader delivered
+two additional paid batches and the variant later returned those bytes as
+one 64 KiB grant. The causal test and the existing funding and CREDIT
+regressions passed 20 repetitions under the race detector.
+
+The same pair then ran `TestMeasuredPaidJoin` at 96 Mbit/s over TCP/TLS
+with the original Go 1.27.4 toolchain, identical input and direct brackets.
+Each arm verified the 33 MiB payload and joined both holders. This is the
+protected JOIN control without Service publication and CLI delivery.
+
+| Run order | Maintained body | Coalesced body | Direct-normalized change |
+| --- | ---: | ---: | ---: |
+| Maintained then coalesced | 17.300 s | 19.869 s | -12.93% |
+| Coalesced then maintained, repeated | 17.942 s | 17.317 s | +3.67% |
+
+The first reverse pair had 10.20% drift between the coalesced arm's direct
+brackets and was repeated. The accepted comparisons missed the original
+15% criterion. Coalescing remains a diagnostic variant. The controlled
+read improvement and the paired body results show why a separate CREDIT
+writer alone is an insufficient basis for changing the maintained path.
+
+The 33 MiB installed comparison of `6bfafc09f` and `ca34d2c69` stopped
+before file delivery. Two attempts with the byte-identical earlier control
+binary reached 10.61 MiB/s on the first direct bracket and then failed
+during publication. Diagnostic builds observed EOF in the Descriptor Store
+exchange and, in a separate run, while opening Publication. The full-file
+before/after speed estimate for the Forwarding repair remains open.
+
 ## Disposition
 
 The protected-only and installed comparisons locate costs in both the
