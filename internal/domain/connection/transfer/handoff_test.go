@@ -31,7 +31,7 @@ func TestByteHandoffPlanningLeavesOriginalLedgersUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := sent.checkAccept(staged); err != nil || sent.end != 0 || len(sent.data) != 0 {
+		if err := sent.checkAccept(len(staged)); err != nil || sent.end != 0 || len(sent.data) != 0 {
 			t.Fatal("planning exposed uncommitted output bytes", err, sent.end)
 		}
 	}

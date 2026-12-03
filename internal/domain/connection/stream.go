@@ -33,7 +33,7 @@ const (
 type Stream struct {
 	self              *Stream
 	owner             *AuthenticatedAttachment
-	contract          executionruntime.StreamContract
+	continuous        bool
 	ctx               context.Context
 	cancel            context.CancelFunc
 	mu                sync.Mutex
@@ -91,8 +91,9 @@ func (owner *AuthenticatedAttachment) openStream(contract executionruntime.Strea
 	if err != nil {
 		return nil, err
 	}
+	continuous := contract.Continuous()
 	newFlow := transfer.New
-	if contract.Continuous() {
+	if continuous {
 		newFlow = transfer.NewContinuous
 	} else {
 		replay = nil
@@ -123,7 +124,7 @@ func (owner *AuthenticatedAttachment) openStream(contract executionruntime.Strea
 			return errors.Join(errIntegrity, err)
 		}
 		ctx, cancel := context.WithCancel(owner.context())
-		stream = &Stream{owner: owner, contract: contract, ctx: ctx, cancel: cancel, transfer: flow, replayBudget: replay, publisherRoute: publisherRoute,
+		stream = &Stream{owner: owner, continuous: continuous, ctx: ctx, cancel: cancel, transfer: flow, replayBudget: replay, publisherRoute: publisherRoute,
 			initiatorRoute: initiatorRoute, key: owner.key, recipientRevision: owner.recipientRevision, lastProgress: time.Now(), outcome: make(chan endpointstream.Outcome, 1), joined: make(chan struct{}), settledDone: make(chan struct{}), watcherDone: make(chan struct{})}
 		stream.self = stream
 		if initiatorRoute != nil {
@@ -186,8 +187,11 @@ func (stream *Stream) commitHandoff(action func() error, delivery func()) (resul
 		if result != nil {
 			stream.mu.Lock()
 			first := stream.failure
+			if first == nil && stream.ctx != nil {
+				first = context.Cause(stream.ctx)
+			}
 			stream.mu.Unlock()
-			if first != nil {
+			if first != nil && !errors.Is(result, first) {
 				result = errors.Join(first, result)
 			}
 		}

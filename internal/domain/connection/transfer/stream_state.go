@@ -85,18 +85,33 @@ func (s *State) Progress() Progress {
 
 func (s *State) Read(body []byte) (int, error) { return s.receive.read(body) }
 
+// ReadReady reports whether a nonempty Application read would return bytes or EOF.
+func (s *State) ReadReady() bool {
+	return s.receive.readAt != s.receive.next || s.receive.terminal
+}
+
 func (s *State) Write(body []byte) error {
 	return s.send.accept(body)
 }
 
-// SendSpace reports how many new bytes may enter both send bounds.
-func (s *State) SendSpace() uint64 { return s.send.space() }
+// CheckWrite checks local admission without accepting bytes or changing capacity.
+func (s *State) CheckWrite(size int) error { return s.send.checkAccept(size) }
+
+// SendSpace reports the free space in the unsent queue and replay window.
+func (s *State) SendSpace() (unsent, replay uint64) { return s.send.space() }
+
+// CanExpandSendReplay reports whether expansion would admit this blocked write.
+func (s *State) CanExpandSendReplay(size int) bool {
+	unsent, replay := s.send.space()
+	return s.send.dataLimit == wire.MaximumContinuousDataBytes && s.send.capacity == logicalQueueLimit &&
+		uint64(size) > replay && uint64(size) <= min(unsent, replay+expandedReplayBytes-logicalQueueLimit) &&
+		s.CheckWrite(size) == ErrBackpressure
+}
 
 // ExpandSendReplay transfers a reserved window to an active continuous sender.
 // The caller holds the Stream lock and retains that reservation until join.
-func (s *State) ExpandSendReplay() bool {
-	if s.send.dataLimit != wire.MaximumContinuousDataBytes || s.send.closed ||
-		s.send.capacity != logicalQueueLimit || len(s.send.data) == 0 {
+func (s *State) ExpandSendReplay(size int) bool {
+	if !s.CanExpandSendReplay(size) {
 		return false
 	}
 	s.send.growReplay()

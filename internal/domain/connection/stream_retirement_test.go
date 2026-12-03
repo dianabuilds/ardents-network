@@ -22,44 +22,53 @@ import (
 func TestReplayBudgetReturnsWindowAfterOriginalActorsJoin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var budget ReplayBudget
-		newStream := func() *Stream {
+		newStream := func() (*Stream, []byte) {
 			t.Helper()
-			state, err := transfer.NewContinuous(1, 16<<20, 16<<20)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := state.Write([]byte("retained")); err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithCancel(t.Context())
 			owner := &AuthenticatedAttachment{}
 			owner.self = owner
-			records := &attachmentRecords{readerDone: make(chan struct{}), writerDone: make(chan struct{})}
-			close(records.readerDone)
-			return &Stream{ctx: ctx, cancel: cancel, owner: owner, records: records, transfer: state,
-				replayBudget: &budget, joined: make(chan struct{}), outcome: make(chan endpointstream.Outcome, 1), settled: true}
+			stream := newContinuousTestStream(t, t.Context(), owner, &budget)
+			stream.settled = true
+			close(stream.records.readerDone)
+			block := fillApplicationSendQueue(t, stream)
+			_, ticket := beginApplicationRecordWrite(t, stream)
+			if err := stream.writeApplicationLocked(block); err != transfer.ErrBackpressure || stream.replayReserved {
+				t.Fatal("full unsent queue reserved replay", err)
+			}
+			if err := stream.transfer.FinishRecordWrite(ticket, nil); err != nil {
+				t.Fatal("complete physical write without acknowledgement", err)
+			}
+			return stream, block
 		}
 		streams := make([]*Stream, replayWindowsPerOwner)
 		for index := range streams {
-			streams[index] = newStream()
-			if !streams[index].expandReplayLocked() {
-				t.Fatal("available reservation was refused", index)
+			stream, block := newStream()
+			streams[index] = stream
+			if err := stream.writeApplicationLocked(block); err != nil || !stream.replayReserved ||
+				stream.transfer.ReplayOffsets().SendEnd != 6*uint64(len(block)) || budget.windows != index+1 {
+				t.Fatal("replay expansion did not admit the blocked write once", index, err)
 			}
 		}
-		waiting := newStream()
-		if waiting.expandReplayLocked() {
-			t.Fatal("budget granted a window beyond its capacity")
+		waiting, block := newStream()
+		if err := waiting.writeApplicationLocked(block); err != transfer.ErrBackpressure || waiting.replayReserved {
+			t.Fatal("write acquired a window beyond the budget", err)
 		}
 		original := streams[0]
+		writerHeld := true
+		defer func() {
+			if writerHeld {
+				close(original.records.writerDone)
+			}
+		}()
 		go original.retire()
 		synctest.Wait()
-		if waiting.expandReplayLocked() {
-			t.Fatal("reservation returned before original writer joined")
+		if err := waiting.writeApplicationLocked(block); err != transfer.ErrBackpressure || waiting.replayReserved {
+			t.Fatal("reservation returned before original writer joined", err)
 		}
 		close(original.records.writerDone)
+		writerHeld = false
 		<-original.joined
-		if !waiting.expandReplayLocked() {
-			t.Fatal("joined transfer did not return its reservation")
+		if err := waiting.writeApplicationLocked(block); err != nil || !waiting.replayReserved {
+			t.Fatal("joined transfer did not return its reservation", err)
 		}
 		for _, stream := range append(streams[1:], waiting) {
 			close(stream.records.writerDone)
@@ -69,6 +78,34 @@ func TestReplayBudgetReturnsWindowAfterOriginalActorsJoin(t *testing.T) {
 			t.Fatal("retirement leaked replay reservations", budget.windows)
 		}
 	})
+}
+
+// The local transfer tests control when the record actors finish.
+func newContinuousTestStream(t *testing.T, caller context.Context, owner *AuthenticatedAttachment, budget *ReplayBudget) *Stream {
+	t.Helper()
+	flow, err := transfer.NewContinuous(initialAttachmentGeneration, 16<<20, 16<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(caller)
+	t.Cleanup(cancel)
+	stream := &Stream{
+		owner: owner, continuous: true, ctx: ctx, cancel: cancel, transfer: flow, replayBudget: budget,
+		records: &attachmentRecords{generation: initialAttachmentGeneration, readerDone: make(chan struct{}), writerDone: make(chan struct{})},
+		joined:  make(chan struct{}), outcome: make(chan endpointstream.Outcome, 1),
+		settledDone: make(chan struct{}), watcherDone: make(chan struct{}),
+	}
+	stream.self = stream
+	return stream
+}
+
+func beginApplicationRecordWrite(t *testing.T, stream *Stream) (wire.Record, *transfer.RecordWrite) {
+	t.Helper()
+	record, ticket, err := stream.transfer.BeginRecordWrite(wire.MaximumContinuousDataBytes)
+	if record.Data == nil || ticket == nil || err != nil {
+		t.Fatal("begin physical Data write", err)
+	}
+	return record, ticket
 }
 
 // These local retirement states supply no successful authentication or

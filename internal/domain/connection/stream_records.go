@@ -38,7 +38,7 @@ func (stream *Stream) readRecords(records *attachmentRecords) {
 	var result error
 	defer func() { records.readerResult = result; close(records.readerDone) }()
 	input := recordio.NewStreamReader(records.physical)
-	if stream.contract.Continuous() {
+	if stream.continuous {
 		input = recordio.NewContinuousStreamReader(records.physical)
 	}
 	defer input.Discard()
@@ -135,7 +135,7 @@ func (stream *Stream) acceptRecordLocked(record wire.Record) error {
 		return errIntegrity
 	}
 	before := stream.transfer.ReplayOffsets()
-	space := stream.transfer.SendSpace()
+	unsent, replay := stream.transfer.SendSpace()
 	if err := stream.transfer.AcceptRecord(record); err != nil {
 		return err
 	}
@@ -143,9 +143,7 @@ func (stream *Stream) acceptRecordLocked(record wire.Record) error {
 	if after.ReceiveNext != before.ReceiveNext || record.Terminal != nil {
 		stream.notifyLocked(applicationReadReady)
 	}
-	if stream.transfer.SendSpace() > space {
-		stream.notifyLocked(applicationWriteReady)
-	}
+	stream.notifySendSpaceLocked(unsent, replay)
 	if stream.transfer.RecordWritePending() {
 		stream.notifyLocked(recordWriteReady)
 	}
@@ -159,7 +157,7 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 	defer func() { records.writerResult = result; close(records.writerDone) }()
 	dataLimit := records.physical.dataWriteLimit()
 	writeRecord := wire.Write
-	if stream.contract.Continuous() {
+	if stream.continuous {
 		dataLimit = wire.MaximumContinuousDataBytes
 		writeRecord = wire.WriteContinuousRecord
 	}
@@ -202,34 +200,9 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 		writeErr := writeRecord(records.physical, record)
 		result = writeErr
 		err = stream.commit(func() error {
-			if stream.records != records || stream.transfer.Generation() != records.generation {
-				return errors.Join(errIntegrity, writeErr)
-			}
-			before := stream.transfer.Progress()
-			space := stream.transfer.SendSpace()
-			err := stream.transfer.FinishRecordWrite(ticket, writeErr)
-			if records.retiring {
-				finished = true
-				return nil
-			}
-			if err != nil {
-				if !errors.Is(err, wire.ErrInvalidRecord) && (stream.publisherRoute != nil || stream.initiatorRoute != nil) {
-					if recoveryErr := stream.startRecoveryLocked(records, err); recoveryErr != nil {
-						return errors.Join(err, recoveryErr)
-					}
-					finished = true
-					return nil
-				}
-				return err
-			}
-			if stream.transfer.SendSpace() > space {
-				stream.notifyLocked(applicationWriteReady)
-			}
-			stream.noteRecordProgressLocked(before)
-			if record.Terminal != nil || record.Acknowledgement != nil && record.Acknowledgement.Terminal {
-				stream.notifyLocked(recordReadReady)
-			}
-			return nil
+			var finishErr error
+			finished, finishErr = stream.finishRecordWriteLocked(records, ticket, record, writeErr)
+			return finishErr
 		})
 		if err != nil {
 			result = errors.Join(writeErr, err)
@@ -239,6 +212,40 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 		if finished {
 			return
 		}
+	}
+}
+
+func (stream *Stream) finishRecordWriteLocked(records *attachmentRecords, ticket *transfer.RecordWrite, record wire.Record, writeErr error) (bool, error) {
+	if stream.records != records || stream.transfer.Generation() != records.generation {
+		return false, errors.Join(errIntegrity, writeErr)
+	}
+	before := stream.transfer.Progress()
+	unsent, replay := stream.transfer.SendSpace()
+	err := stream.transfer.FinishRecordWrite(ticket, writeErr)
+	if records.retiring {
+		return true, nil
+	}
+	if err != nil {
+		if !errors.Is(err, wire.ErrInvalidRecord) && (stream.publisherRoute != nil || stream.initiatorRoute != nil) {
+			if recoveryErr := stream.startRecoveryLocked(records, err); recoveryErr != nil {
+				return false, errors.Join(err, recoveryErr)
+			}
+			return true, nil
+		}
+		return false, err
+	}
+	stream.notifySendSpaceLocked(unsent, replay)
+	stream.noteRecordProgressLocked(before)
+	if record.Terminal != nil || record.Acknowledgement != nil && record.Acknowledgement.Terminal {
+		stream.notifyLocked(recordReadReady)
+	}
+	return false, nil
+}
+
+func (stream *Stream) notifySendSpaceLocked(unsent, replay uint64) {
+	nextUnsent, nextReplay := stream.transfer.SendSpace()
+	if nextUnsent > unsent || nextReplay > replay {
+		stream.notifyLocked(applicationWriteReady)
 	}
 }
 

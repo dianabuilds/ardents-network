@@ -17,11 +17,15 @@ func (stream *Stream) Read(destination []byte) (int, error) {
 		return 0, errIntegrity
 	}
 	limit := wire.MaximumDataBytes
-	if stream.contract.Continuous() {
+	if stream.continuous {
 		limit = wire.MaximumContinuousDataBytes
 	}
 	destination = destination[:min(len(destination), limit)]
 	for {
+		if changed := stream.idleReadChange(len(destination)); changed != nil {
+			stream.waitChange(changed)
+			continue
+		}
 		var n int
 		var readErr error
 		var changed <-chan struct{}
@@ -58,11 +62,16 @@ func (stream *Stream) Write(body []byte) (int, error) {
 	defer stream.writeMu.Unlock()
 
 	limit := wire.MaximumDataBytes
-	if stream.contract.Continuous() {
+	if stream.continuous {
 		limit = wire.MaximumContinuousDataBytes
 	}
 	accepted := 0
 	for {
+		size := min(len(body)-accepted, limit)
+		if changed := stream.blockedWriteChange(size); changed != nil {
+			stream.waitChange(changed)
+			continue
+		}
 		var changed <-chan struct{}
 		var writeErr error
 		err := stream.commitHandoff(nil, func() {
@@ -70,15 +79,10 @@ func (stream *Stream) Write(body []byte) (int, error) {
 				writeErr = io.ErrClosedPipe
 				return
 			}
-			if accepted == len(body) {
+			if size == 0 {
 				return
 			}
-			size := min(len(body)-accepted, limit)
-			payload := body[accepted : accepted+size]
-			writeErr = stream.transfer.Write(payload)
-			if errors.Is(writeErr, transfer.ErrBackpressure) && stream.expandReplayLocked() {
-				writeErr = stream.transfer.Write(payload)
-			}
+			writeErr = stream.writeApplicationLocked(body[accepted : accepted+size])
 			if errors.Is(writeErr, transfer.ErrBackpressure) {
 				changed = stream.changeLocked(applicationWriteReady)
 				writeErr = nil
@@ -98,6 +102,37 @@ func (stream *Stream) Write(body []byte) (int, error) {
 			stream.waitChange(changed)
 		}
 	}
+}
+
+func (stream *Stream) writeApplicationLocked(payload []byte) error {
+	if err := stream.transfer.Write(payload); err != transfer.ErrBackpressure || !stream.expandReplayLocked(len(payload)) {
+		return err
+	}
+	return stream.transfer.Write(payload)
+}
+
+// Wait registration and the readiness decision share the notifier's lock.
+// Resumed Application effects still enter the original owner handoff.
+func (stream *Stream) idleReadChange(size int) <-chan struct{} {
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	if size == 0 || stream.closing || stream.ctx == nil || stream.ctx.Err() != nil || stream.transfer.ReadReady() {
+		return nil
+	}
+	return stream.changeLocked(applicationReadReady)
+}
+
+func (stream *Stream) blockedWriteChange(size int) <-chan struct{} {
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	if size == 0 || stream.closing || stream.ctx == nil || stream.ctx.Err() != nil || stream.settled ||
+		stream.transfer.CheckWrite(size) != transfer.ErrBackpressure {
+		return nil
+	}
+	if stream.replayBudget != nil && !stream.replayReserved && stream.transfer.CanExpandSendReplay(size) && stream.replayBudget.available() {
+		return nil
+	}
+	return stream.changeLocked(applicationWriteReady)
 }
 
 func (stream *Stream) CloseInput() error {

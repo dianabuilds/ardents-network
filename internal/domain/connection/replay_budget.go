@@ -11,6 +11,12 @@ type ReplayBudget struct {
 	windows int
 }
 
+func (budget *ReplayBudget) available() bool {
+	budget.mu.Lock()
+	defer budget.mu.Unlock()
+	return budget.windows < replayWindowsPerOwner
+}
+
 func (budget *ReplayBudget) reserve() bool {
 	budget.mu.Lock()
 	defer budget.mu.Unlock()
@@ -29,11 +35,12 @@ func (budget *ReplayBudget) release() {
 
 // expandReplayLocked runs at Application backpressure, with the original
 // Stream's authority and mutex held. The same reservation survives replacement.
-func (stream *Stream) expandReplayLocked() bool {
-	if stream.replayBudget == nil || stream.replayReserved || !stream.replayBudget.reserve() {
+func (stream *Stream) expandReplayLocked(size int) bool {
+	if stream.replayBudget == nil || stream.replayReserved || !stream.transfer.CanExpandSendReplay(size) ||
+		!stream.replayBudget.reserve() {
 		return false
 	}
-	if !stream.transfer.ExpandSendReplay() {
+	if !stream.transfer.ExpandSendReplay(size) {
 		stream.replayBudget.release()
 		return false
 	}

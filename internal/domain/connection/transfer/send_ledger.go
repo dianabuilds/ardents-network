@@ -47,7 +47,7 @@ func newSendLedger(generation, limit uint64) (*sendLedger, error) {
 }
 
 func (ledger *sendLedger) accept(payload []byte) error {
-	if err := ledger.checkAccept(payload); err != nil {
+	if err := ledger.checkAccept(len(payload)); err != nil {
 		return err
 	}
 	if ledger.data == nil {
@@ -62,19 +62,20 @@ func (ledger *sendLedger) accept(payload []byte) error {
 
 // Admission planning changes neither accepted bytes nor the replay cursor.
 // The Stream performs accept only after its original final handoff fences.
-func (ledger *sendLedger) checkAccept(payload []byte) error {
-	if ledger.closed || len(payload) == 0 || len(payload) > ledger.dataLimit ||
-		uint64(len(payload)) > ^uint64(0)-ledger.end || ledger.end+uint64(len(payload)) > ledger.limit {
+func (ledger *sendLedger) checkAccept(size int) error {
+	if ledger.closed || size <= 0 || size > ledger.dataLimit ||
+		uint64(size) > ^uint64(0)-ledger.end || ledger.end+uint64(size) > ledger.limit {
 		return ErrIntegrity
 	}
-	if uint64(len(payload)) > ledger.space() {
+	unsent, replay := ledger.space()
+	if uint64(size) > min(unsent, replay) {
 		return ErrBackpressure
 	}
 	return nil
 }
 
-func (ledger *sendLedger) space() uint64 {
-	return min(logicalQueueLimit-(ledger.end-ledger.firstSent), ledger.capacity-(ledger.end-ledger.base))
+func (ledger *sendLedger) space() (unsent, replay uint64) {
+	return logicalQueueLimit - (ledger.end - ledger.firstSent), ledger.capacity - (ledger.end - ledger.base)
 }
 
 // growReplay keeps absolute offsets and moves only the bytes still retained.
