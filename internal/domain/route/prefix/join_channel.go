@@ -155,20 +155,29 @@ func (t *JoinChannel) PrepareJoined(check func() error, receive *framing.JoinRec
 // parent/control hold remain private and return only after joined retirement.
 func (t *JoinChannel) Stream() net.Conn { return t.conn }
 
+const joinRefillThreshold = 16 << 20
+
+// TrafficReady reports whether the original low-water check can pass without
+// a refill. The frame writer still checks and debits the actual output.
+func (t *JoinChannel) TrafficReady() bool {
+	if t == nil || t.prefix == nil || t.joined == nil || t.hello.Purpose != ardp.PurposeDataJoin {
+		return false
+	}
+	p := t.prefix
+	return p.config.HoldRefill == nil || (p.entry.HasRemaining(joinRefillThreshold) &&
+		p.interior.HasRemaining(joinRefillThreshold) && t.joined.HasRemaining(joinRefillThreshold))
+}
+
 // FundTraffic replenishes only the original active JOIN or its forwarding
 // parents after actual use. The outer parent covers the local interface bytes
 // for the nested channels. The receiving roles each admit their own resource.
 func (t *JoinChannel) FundTraffic(ctx context.Context) error {
 	joined := t.joined
 	p := t.prefix
-	const low = 16 << 20
 	if p == nil || joined == nil || ctx == nil || t.hello.Purpose != ardp.PurposeDataJoin {
 		return errors.New("original JOIN funding unavailable")
 	}
-	if p.config.HoldRefill == nil {
-		return nil
-	}
-	if p.entry.HasRemaining(low) && p.interior.HasRemaining(low) && joined.HasRemaining(low) {
+	if t.TrafficReady() {
 		return nil
 	}
 	release, err := p.beginFunding(ctx)
@@ -176,12 +185,12 @@ func (t *JoinChannel) FundTraffic(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	if !p.entry.HasRemaining(low) || !p.interior.HasRemaining(low) {
-		if err := p.replenish(ctx, low); err != nil {
+	if !p.entry.HasRemaining(joinRefillThreshold) || !p.interior.HasRemaining(joinRefillThreshold) {
+		if err := p.replenish(ctx, joinRefillThreshold); err != nil {
 			return err
 		}
 	}
-	if joined.HasRemaining(low) {
+	if joined.HasRemaining(joinRefillThreshold) {
 		return nil
 	}
 	if err := p.originalCurrent(nil); err != nil {

@@ -126,7 +126,7 @@ func (a *Acquisition) Join(ctx context.Context, config Config) (_ *Joined, resul
 	if err != nil {
 		return nil, err
 	}
-	joined = &Joined{fund: terminal.FundTraffic, acquisition: a, session: session, lane: lane, parent: terminal, retiring: make(chan struct{}), watcherDone: make(chan struct{}), end: config.Deadline,
+	joined = &Joined{fund: terminal.FundTraffic, trafficReady: terminal.TrafficReady, acquisition: a, session: session, lane: lane, parent: terminal, retiring: make(chan struct{}), watcherDone: make(chan struct{}), end: config.Deadline,
 		setupEnd: config.SetupDeadline, side: side, secretDigest: sha256.Sum256(config.Secret[:]), intent: config.Context}
 	go joined.watch(ctx)
 	session.Start()

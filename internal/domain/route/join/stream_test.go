@@ -1,11 +1,13 @@
 package join
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -14,6 +16,167 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
+
+func TestJoinedReadDrainsAcceptedBytesWhileFundingIsHeld(t *testing.T) {
+	for _, schedule := range []string{"queued-before-read", "arrives-during-refill"} {
+		t.Run(schedule, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { testJoinedReadWithHeldFunding(t, schedule == "queued-before-read") })
+		})
+	}
+}
+
+func testJoinedReadWithHeldFunding(t *testing.T, queuedFirst bool) {
+	t.Helper()
+	ctx := t.Context()
+	claim := &joinedReadClaim{new(acquisitionLifetimeClaim)}
+	a, err := startAcquisition(ctx, func(func(), func() error) (joinClaim, error) {
+		return claim, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	local, peer := net.Pipe()
+	defer peer.Close()
+	const allowance = 1 << 20
+	end := time.Now().Add(time.Minute)
+	session, lane, err := newJoinedSession(ctx, local, end, allowance, nil, framing.NewBudget(4<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	entered := make(chan struct{}, 8)
+	canceled := make(chan struct{}, 8)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	fund := func(ctx context.Context) error {
+		entered <- struct{}{}
+		select {
+		case <-gate:
+			return nil
+		case <-ctx.Done():
+			canceled <- struct{}{}
+			<-gate
+			return ctx.Err()
+		}
+	}
+	j := &Joined{fund: fund, acquisition: a, session: session, lane: lane, parent: joinedReadParent{},
+		retiring: make(chan struct{}), watcherDone: make(chan struct{}), end: end}
+	if err := a.publish(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	go j.watch(ctx)
+
+	payload := []byte("first input frame")
+	type readResult struct {
+		body []byte
+		err  error
+	}
+	read := func() <-chan readResult {
+		result := make(chan readResult, 1)
+		go func() {
+			buffer := make([]byte, len(payload))
+			n, err := j.Read(buffer)
+			result <- readResult{buffer[:n], err}
+		}()
+		return result
+	}
+	written := make(chan error, 1)
+	write := func() { go func() { _, err := j.Write([]byte("outbound")); written <- err }() }
+	var received <-chan readResult
+	if queuedFirst {
+		write()
+	} else {
+		received = read()
+	}
+	<-entered
+	synctest.Wait()
+	if !session.HasRemaining(allowance) {
+		t.Fatal("funding started after the input debit")
+	}
+	if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: payload}); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Wait()
+	remaining := uint64(allowance - ardp.HeaderSize - len(payload))
+	if !session.HasRemaining(remaining) || session.HasRemaining(remaining+1) {
+		t.Fatal("input frame had not been accepted and debited")
+	}
+	if queuedFirst {
+		received = read()
+	}
+	synctest.Wait()
+	select {
+	case result := <-received:
+		if result.err != nil || !bytes.Equal(result.body, payload) {
+			t.Fatal("already debited bytes changed", result)
+		}
+	default:
+		t.Fatal("already accepted and debited bytes wait for Forwarding funding")
+	}
+
+	empty := read()
+	if !queuedFirst {
+		write()
+	}
+	synctest.Wait()
+	select {
+	case <-entered:
+		t.Fatal("the empty read or write started a second funding attempt")
+	case result := <-empty:
+		t.Fatal("empty read escaped held funding", result)
+	case err := <-written:
+		t.Fatal("outbound write escaped held funding", err)
+	default:
+	}
+	if !session.HasRemaining(remaining) || session.HasRemaining(remaining+1) {
+		t.Fatal("reading the buffered frame changed the wire debit")
+	}
+
+	terminal := make(chan error, 1)
+	go func() {
+		frame, err := ardp.ReadFrame(peer)
+		if err == nil && (frame.Kind != ardp.KindClose || frame.Lane != 1 || !bytes.Equal(frame.Body, []byte{0})) {
+			err = errors.New("unexpected wire output at Close")
+		}
+		if err == nil {
+			err = ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{0}})
+		}
+		terminal <- err
+	}()
+	closed := make(chan error, 1)
+	go func() { closed <- j.Close() }()
+	<-canceled
+	synctest.Wait()
+	if _, joined := j.CleanupResult(); joined || claim.returns.Load() != 0 {
+		t.Fatal("Close returned a borrow before its refill joined")
+	}
+	release()
+	if err := errors.Join(<-closed, <-terminal); err != nil {
+		t.Fatal("Close or peer terminal failed", err)
+	}
+	if result := <-empty; len(result.body) != 0 || !errors.Is(result.err, context.Canceled) {
+		t.Fatal("Close lost the waiting read result", result)
+	}
+	if err := <-written; !errors.Is(err, context.Canceled) {
+		t.Fatal("Close lost the waiting write result", err)
+	}
+	if cleanup, joined := j.CleanupResult(); !joined || cleanup != nil || claim.returns.Load() != 1 {
+		t.Fatal("Close lost its clean joined result", cleanup, joined, claim.returns.Load())
+	}
+}
+
+// The acceptance boundary in this control is real framing. The fixture
+// supplies currentness and holds funding without dialing the Admission owner.
+type joinedReadClaim struct{ *acquisitionLifetimeClaim }
+
+func (*joinedReadClaim) CheckOriginal() error { return nil }
+
+type joinedReadParent struct{}
+
+func (joinedReadParent) CloseParent() error                 { return nil }
+func (joinedReadParent) ParentCleanupResult() (error, bool) { return nil, true }
 
 // Actual framing provides socket metadata/deadline mechanisms. This incomplete
 // acquisition only proves refusal; it supplies no accepting role or JOIN ACK.

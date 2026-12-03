@@ -215,6 +215,21 @@ only on the requesting side after restoring its allowance at the request's
 accounting position. The paired credit, original deadline and charged
 traffic survive the exchange. Forwarding parents keep their own paid accounts.
 
+An Endpoint can drain JOIN bytes accepted and debited by its framing reader
+while its Forwarding allowance is being replenished. An empty read prepares
+the original paid allowance and waits for either that result or newly accepted
+bytes covered by the existing grant. Payload writes wait for funding before
+output. The original JOIN shares at most one funding attempt across readers
+and writers, bounded by its admitted lifetime. Close cancels and joins that
+attempt before returning the parent; a funding refusal remains available to
+the next operation that needs the allowance.
+
+If returning CREDIT requires replenishment, consumed bytes stay in the
+existing pending credit counter. Once the allowance is ready, the reader
+returns eligible batches through the ordinary frame writer, including before
+it waits on an empty queue. Only physical CREDIT output increases the peer's
+usable grant.
+
 Each relay direction reads the header and body into its reserved frame buffer.
 It validates the header before reading the body, then validates the complete
 frame and debits the paired credit before forwarding the same encoded bytes.

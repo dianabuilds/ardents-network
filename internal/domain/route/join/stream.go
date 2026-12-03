@@ -17,11 +17,13 @@ import (
 // Connection. The original acquisition remains held until Close joins all
 // framing and lower-channel borrowers.
 type Joined struct {
-	fund        func(context.Context) error
-	acquisition *Acquisition
-	session     *framing.Session
-	lane        *framing.Lane
-	parent      interface {
+	fund         func(context.Context) error
+	trafficReady func() bool
+	funding      *trafficFunding // Guarded by acquisition.mu.
+	acquisition  *Acquisition
+	session      *framing.Session
+	lane         *framing.Lane
+	parent       interface {
 		CloseParent() error
 		ParentCleanupResult() (error, bool)
 	}
@@ -167,12 +169,13 @@ func (j *Joined) Read(body []byte) (int, error) {
 	if err := j.acquisition.current(); err != nil {
 		return 0, err
 	}
-	if j.fund != nil && len(body) > 0 {
-		if err := j.fund(j.acquisition.ctx); err != nil {
-			return 0, err
-		}
+	var n int
+	var err error
+	if j.fund == nil {
+		n, err = j.lane.Read(body)
+	} else {
+		n, err = j.lane.ReadFunded(body, j.creditFundingReady, j.prepareTraffic)
 	}
-	n, err := j.lane.Read(body)
 	if current := j.acquisition.current(); current != nil {
 		return 0, errors.Join(err, current)
 	}
@@ -187,8 +190,15 @@ func (j *Joined) Write(body []byte) (int, error) {
 		return 0, err
 	}
 	if j.fund != nil && len(body) > 0 {
-		if err := j.fund(j.acquisition.ctx); err != nil {
+		funding, err := j.prepareTraffic()
+		if err != nil {
 			return 0, err
+		}
+		if funding != nil {
+			<-funding.Done()
+			if err := funding.Err(); err != nil {
+				return 0, err
+			}
 		}
 	}
 	n, err := j.lane.Write(body)
@@ -288,6 +298,7 @@ func (j *Joined) closePhysical() error {
 	j.once.Do(func() {
 		j.stopOnce.Do(func() { close(j.retiring) })
 		<-j.watcherDone
+		j.joinFunding()
 		if j.terminal == nil {
 			// Sending local CLOSE does not prove the pair's opposite writer
 			// joined. Read its authenticated terminal before retiring the lower
