@@ -274,9 +274,12 @@ Each channel reserves separate 16 KiB control capacity within its principal's
 aggregate ceiling. Data queues fit 4 MiB per prefix/session and 64 MiB per
 receiving Node, with 64 KiB lane receive windows and at most 16 KiB frames.
 One frame per ready lane is selected round-robin; control receives first
-service and then alternates with queued data. Waiting for credit holds no
-physical writer. Queue cancellation consumes no emitted bytes or credit and
-cannot alter a sibling's active deadline. A failed started physical frame
+service and then alternates with queued data. Waiting for credit and observing
+authority to prepare a frame hold no physical writer at that framing level.
+A ready sibling can take the turn. A whole selected TLS write still owns its
+stream through the lower Lane's admission and physical output. Queue
+cancellation consumes no emitted bytes or credit and cannot alter a sibling's
+active deadline. A failed started physical frame
 poisons its shared framing boundary and retains its failure.
 
 The TCP Node adapter guards writes to its original socket beneath TLS record
@@ -424,6 +427,14 @@ The sole reader observes current authority before committing and debiting ACCEPT
 The caller makes one fresh observation before returning the result. Authority
 loss at that handoff retires the parent and preserves the already charged bytes.
 
+For live JOIN writes, the 16 MiB threshold requests refill ahead of depletion.
+The selected JOIN frame may continue against the still available paid Entry
+and Interior accounts. The original framing writer holds its exact nested wire
+charges and preserves paid room for control and termination. When an account
+cannot pay the next frame, the writer relinquishes its turn before waiting.
+An ACCEPT wakes that account's waiters independently of the remaining work
+in the same original funding attempt.
+
 Command composition reserves the positive additional shared ingress/egress
 envelope through the same Hosting owner and exact original reservation before
 spend. Holder reservation occurs before emission; if child traffic changes the
@@ -451,6 +462,10 @@ retains the original authority cause and any actual late write/close failure.
 Original parent context cancellation also denies new child deadline effects
 synchronously, before its reader's retirement callback marks the framing owner
 stopped. Callback scheduling cannot reopen that effect window.
+When explicit Close joins the canceled Prefix lifetime ahead of its framing
+observers, Close retains an already canceled original caller as the work result
+if physical retirement supplies no earlier failure. The physical cleanup receipt
+still reports the joined framing and resource returns.
 Retained Rendezvous checks use the original Prefix leg, observer and immutable
 deadline through Prefix-owned operations. JOIN Context retains the selected
 choices and exclusions and commits its result against the same original pair;

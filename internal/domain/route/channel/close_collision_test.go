@@ -33,11 +33,7 @@ func TestPeerCLOSEDischargesUnemittedLocalCLOSE(t *testing.T) {
 					release := func() {}
 					if phase == "queued" {
 						sibling := lifecycleLane(t, s, 3)
-						var err error
-						release, err = s.turn(sibling, ardp.Frame{Kind: ardp.KindCredit, Lane: 3, Body: []byte{0, 0, 0, 1}}, false, ardp.HeaderSize+4)
-						if err != nil {
-							t.Fatal(err)
-						}
+						release = holdOutput(t, sibling, ardp.Frame{Kind: ardp.KindCredit, Lane: 3, Body: []byte{0, 0, 0, 1}})
 					}
 					s.Start()
 					joined := make(chan error, 1)

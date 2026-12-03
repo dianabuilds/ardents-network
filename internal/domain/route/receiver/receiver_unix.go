@@ -465,7 +465,11 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 				return err
 			}
 		}
-		secured, err := roletls.AcceptRole(ctx, l, r.config.Certificate, l.Deadline())
+		accept := roletls.AcceptRole
+		if opened.Purpose == uint8(ardp.PurposeDataJoin) {
+			accept = roletls.AcceptJoinRole
+		}
+		secured, err := accept(ctx, l, r.config.Certificate, l.Deadline())
 		if err != nil {
 			return err
 		}

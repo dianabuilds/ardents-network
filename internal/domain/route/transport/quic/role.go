@@ -25,7 +25,7 @@ func OpenEndpoint(ctx context.Context, input transport.ClosedRoleCarrierRequest)
 	if err != nil {
 		return nil, err
 	}
-	if err := transport.ValidateRoleTLS(connection.ConnectionState().TLS, input.ExpectedServer, false); err != nil {
+	if err := transport.ValidateRoleTLS(connection.ConnectionState().TLS, input.ExpectedServer, false, transport.ClosedRouteALPN); err != nil {
 		_ = connection.CloseWithError(1, "role-peer-invalid")
 		return nil, err
 	}

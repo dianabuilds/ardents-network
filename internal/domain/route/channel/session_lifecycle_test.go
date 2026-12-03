@@ -21,6 +21,19 @@ func New(ctx context.Context, conn net.Conn, end time.Time, limit uint64, check 
 	return session
 }
 
+func holdOutput(t *testing.T, l *Lane, f ardp.Frame) func() {
+	t.Helper()
+	turn, release, err := l.s.reserveOutput(l, f, false, uint64(ardp.HeaderSize+len(f.Body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.s.admitOutput(turn, f, false); err != nil {
+		release()
+		t.Fatal(err)
+	}
+	return release
+}
+
 // Nested Close uses actual lower scheduling. The held turn and observation
 // gate establish only I/O ordering, never successful domain authority.
 func TestNestedCloseParentRetirementBeforeOutput(t *testing.T) {
@@ -40,11 +53,7 @@ func TestNestedCloseParentRetirementBeforeOutput(t *testing.T) {
 			release := func() {}
 			if phase == "queued" {
 				sibling := lifecycleLane(t, lower, 3)
-				var err error
-				release, err = lower.turn(sibling, ardp.Frame{Kind: ardp.KindCredit, Lane: 3, Body: []byte{0, 0, 0, 1}}, false, ardp.HeaderSize+4)
-				if err != nil {
-					t.Fatal(err)
-				}
+				release = holdOutput(t, sibling, ardp.Frame{Kind: ardp.KindCredit, Lane: 3, Body: []byte{0, 0, 0, 1}})
 			}
 			var releaseOnce, resumeOnce sync.Once
 			finishTurn := func() { releaseOnce.Do(release) }

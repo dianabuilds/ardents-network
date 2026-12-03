@@ -11,6 +11,7 @@ import (
 type trafficFunding struct {
 	done chan struct{}
 	err  error
+	stop error
 }
 
 func (f *trafficFunding) Done() <-chan struct{} { return f.done }
@@ -30,7 +31,6 @@ func (j *Joined) creditFundingReady() bool {
 // Readers can leave that attempt to finish after consuming paid input.
 // A completed failure stays available to the next network operation.
 func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
-	ready := j.trafficReady != nil && j.trafficReady()
 	a := j.acquisition
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -40,7 +40,7 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 	if j.funding != nil {
 		return j.funding, nil
 	}
-	if ready {
+	if j.trafficReady != nil && j.trafficReady() {
 		return nil, nil
 	}
 	attempt := &trafficFunding{done: make(chan struct{})}
@@ -48,10 +48,12 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 	go func() {
 		ctx, cancel := context.WithDeadline(a.ctx, j.end)
 		err := j.fund(ctx)
+		stop := ctx.Err()
 		cancel()
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		attempt.err = err
+		attempt.stop = stop
 		if err == nil {
 			j.funding = nil
 		}
@@ -62,12 +64,16 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 
 // Acquisition.Close has already sealed and canceled this owner before joining
 // its refill. No attempt can enter while the parent is being returned.
-func (j *Joined) joinFunding() {
+func (j *Joined) joinFunding() error {
 	a := j.acquisition
 	a.mu.Lock()
 	attempt := j.funding
 	a.mu.Unlock()
 	if attempt != nil {
 		<-attempt.done
+		if !framing.OnlyCancellation(attempt.err, attempt.stop) {
+			return attempt.err
+		}
 	}
+	return nil
 }

@@ -73,15 +73,21 @@ func TestReadCreditRetirementPreservesConsumedBytesOnlyForCleanPeer(t *testing.T
 				synctest.Wait()
 				select {
 				case result := <-consumed:
-					t.Fatal("read did not wait for queued CREDIT", result)
+					if result.n != 1 || result.b != 7 || result.err != nil {
+						t.Fatal("accepted bytes changed while CREDIT was queued", result)
+					}
 				default:
+					t.Fatal("read held accepted bytes while CREDIT was queued")
 				}
 				if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindClose, Lane: lane.id, Body: []byte{status}}); err != nil {
 					t.Fatal(err)
 				}
-				result := <-consumed
-				if result.n != 1 || result.b != 7 || (result.err == nil) != (status == 0) {
-					t.Fatal("consumed bytes acquired unnecessary CREDIT failure or hid refusal", result)
+				synctest.Wait()
+				var next [1]byte
+				if n, err := lane.Read(next[:]); n != 0 ||
+					(status == 0 && err != io.EOF) ||
+					(status == 1 && (err == nil || err.Error() != "route peer refused lane")) {
+					t.Fatal("original peer outcome was lost", n, err)
 				}
 				var body [1]byte
 				if _, err := io.ReadFull(peer, body[:]); err != nil || body[0] != 9 || <-written != nil {
@@ -156,8 +162,8 @@ func TestCREDITQueuedRetirementNeverReachesPhysicalOutput(t *testing.T) {
 	if err := credit.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := lifecycleResult(t, consumed); !errors.Is(err, net.ErrClosed) {
-		t.Fatal("wrong queued refusal", err)
+	if err := lifecycleResult(t, consumed); err != nil {
+		t.Fatal("consumed bytes depended on queued CREDIT", err)
 	}
 	select {
 	case raw := <-physical.writes:
@@ -212,8 +218,8 @@ func TestCREDITStartedFailureHeldUntilJoined(t *testing.T) {
 		t.Fatal("original capacity released before writer joined", held)
 	}
 	close(physical.writeGate)
-	if err := lifecycleResult(t, read); !errors.Is(err, late) {
-		t.Fatal("CREDIT cause lost", err)
+	if err := lifecycleResult(t, read); err != nil {
+		t.Fatal("accepted bytes depended on started CREDIT", err)
 	}
 	first := lifecycleResult(t, joined)
 	if !errors.Is(first, late) || s.Close() != first {

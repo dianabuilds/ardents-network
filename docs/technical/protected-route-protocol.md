@@ -32,10 +32,12 @@ ADR-0081 selects successor Carrier profiles
 `ardents-carrier-tcp-tls-v2` and `ardents-carrier-quic-v2`.
 [ADR-0137](../adr/0137-reserve-forwarding-credit-before-admission.md)
 selects advance reservation for Forwarding credit and larger dedicated JOIN
-frames. With live JOIN replenishment under
-[ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md),
-the Carrier and inner role TLS use ALPN `ardents-route-v3-join-refill-1`
-under signed Network profile `ardents-route-v3`.
+frames. The Carrier and ordinary inner role TLS use ALPN
+`ardents-route-v3-join-refill-1` under signed Network profile `ardents-route-v3`.
+[ADR-0139](../adr/0139-expand-the-funded-data-join-receive-window.md) selects
+`ardents-route-v3-data-join-2` only for the inner TLS channel on an authenticated
+data JOIN OPEN. The holder and Rendezvous pin that ALPN before the role's
+HELLO and ADMIT. A peer of an incompatible JOIN edition fails this handshake.
 Both Carriers carry the same protected lane and inner TLS
 composition. The old v1 identifiers retain their generation-2 meaning; a new
 ALPN/binding must not silently change that signed identity. Retain the QUIC
@@ -591,18 +593,23 @@ An eligible child that opened with the base window can claim the same
 reservation on read after the previous child returns it. The new borrower's buffered bytes move into that
 allocation in order. The existing child grant still passes the original
 output checks.
-A dedicated JOIN lane uses its authenticated
-directional offers and reserves the local receive memory before advertising it.
+A dedicated JOIN lane uses its authenticated directional offers of 768, 704,
+256, 128 or 64 KiB. Each holder picks the largest offer that fits its original
+framing budget with the existing JOIN staging and reserves it before advertising.
+The choice leaves queue space for a maximum JOIN frame and one maximum
+enclosing frame on each of its two Forwarding levels.
 CREDIT is granted only after bytes leave that queue for the actual consumer.
 Prefix queues total at most 4 MiB; complete Node queues remain within the
 admission owner's 64 MiB ceiling.
 Consumption accumulates a CREDIT batch until at least 32 KiB have been
-consumed. Each frame returns at most 64 KiB. This needs no timer or background
-reader because the peer retains
-the unspent part of its original window while the batch accumulates. Consumed
-and queued-but-unemitted credit cannot authorize additional incoming bytes;
-the grant becomes usable only when its frame enters physical output. Pending
-handshake bytes grant no extra credit, and retirement discards unused batches.
+consumed. Each frame returns at most 64 KiB. The consuming read can return
+already admitted bytes while the lane's writer returns the grant. At most one
+grant per lane leaves the pending counter at a time. The peer retains the
+unspent part of its original window while the batch accumulates, so batching
+needs no timer or background reader. Consumed and queued-but-unemitted credit
+cannot authorize additional incoming bytes. The grant becomes usable only
+when its frame enters physical output. Pending handshake bytes grant no extra
+credit. Retirement discards unused batches and joins any selected writer.
 A slow lane cannot block reading another lane's bounded control/termination.
 Funded Forwarding and JOIN lanes reuse the vacated slots in their original
 receive allocation. Refilling a partially consumed window leaves unread bytes
@@ -640,9 +647,14 @@ Schedule one at-most-16-KiB frame per ready lane in round-robin order. Reserve
 a separate 16 KiB/channel control queue. Give a newly available control frame
 first service, then one already queued data frame before another control frame,
 with control-rate admission to prevent priority flooding or data starvation.
-The same lock reserves queue capacity and selects the output turn. Only a
-frame that has to wait needs a notification. Both paths enter the same
-authority, deadline and accounting checks before physical output.
+The same lock reserves queue capacity and selects the output turn. Preparation
+holds that queue charge while it encodes the frame and observes fresh original
+authority. Only prepared frames enter the round-robin and control scheduling
+order. A frame selected after intervening output keeps its place while it
+reobserves original authority. That check completes before any debit or
+physical write. The selected writer checks original retirement, deadlines,
+credit and allowance at admission, then owns the entire physical write
+including its nested TLS and lower Lane output.
 An authenticated terminal that becomes ready while another control is already
 physically active may take the next service before queued data so the active
 frame cannot strand teardown. That terminal consumes the one priority turn:
@@ -827,8 +839,8 @@ no stable logical Connection label reaches Rendezvous. No candidate-provided
 IP is honored.
 
 Rendezvous JOIN carries join-secret[32], side u8 (User=1, Publisher=2),
-handshake-context[32], deadline u64, credit version u8 (1) and receive-credit
-offer u32 (65,536, 131,072 or 262,144), followed by zero padding. The endpoint
+handshake-context[32], deadline u64, credit version u8 (2) and receive-credit
+offer u32 (65,536, 131,072, 262,144, 720,896 or 786,432), followed by zero padding. The endpoint
 reserves the largest supported offer its original framing budget can hold.
 Both independently authenticated
 terminal lanes must match the secret/context/profile and opposite side.
@@ -859,7 +871,7 @@ seconds from reservation, as amended by
 
 Only after pairing may Rendezvous emit the fixed 16,384-byte RESULT on local
 lane 1. It carries that channel's matching request nonce[32], status u8,
-credit version u8 (1), send-credit u32, echoed local receive-credit u32 and zero
+credit version u8 (2), send-credit u32, echoed local receive-credit u32 and zero
 padding. The send grant is the other side's receive offer. Refusal has the same
 fixed size, zero credits and activates nothing. An incompatible version or
 an echo differing from the original offer refuses before payload. The

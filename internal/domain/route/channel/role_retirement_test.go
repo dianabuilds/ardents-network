@@ -24,14 +24,15 @@ func TestShortenedRoleBoundInterruptsAlreadyStartedCREDIT(t *testing.T) {
 		// Its real eight-byte prefix is already emitted; the peer withholds
 		// consumption of the rest. Shortening the original lane horizon must
 		// interrupt this original physical write, not wait its old five seconds.
-		if err := <-f.consumed; !errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatal("started CREDIT lost its physical deadline failure", err)
+		if err := <-f.consumed; err != nil {
+			t.Fatal("accepted input depended on CREDIT output", err)
 		}
-		if time.Since(start) > time.Second {
-			t.Fatal("started CREDIT outlived shortened role retirement bound", time.Since(start))
-		}
+		<-f.s.Done()
 		if err := f.s.Close(); !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatal("joined retirement erased physical CREDIT failure", err)
+		}
+		if time.Since(start) != time.Second {
+			t.Fatal("started CREDIT did not retire at shortened role bound", time.Since(start))
 		}
 	})
 }

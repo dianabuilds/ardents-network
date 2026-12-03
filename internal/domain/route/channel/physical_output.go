@@ -237,10 +237,10 @@ func writePhysicalOutput(conn net.Conn, kind uint8, raw []byte, initial error, c
 // queued work consumes neither physical output nor credit. A failed started
 // frame invalidates the shared framing boundary even when Write returns zero.
 func (s *Session) write(l *Lane, f ardp.Frame, terminal bool) error {
-	return s.writeFrame(l, f, terminal, nil)
+	return s.writeFrame(l, f, terminal, nil, false, nil)
 }
 
-func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte) error {
+func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte, funded bool, funding ReadFunding) error {
 	valid, encode := ardp.ValidFrame, ardp.EncodeFrame
 	joined := s.joinReceiveLane == l
 	if joined {
@@ -253,7 +253,7 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte) e
 	} else if !valid(f) {
 		return errors.New("closed lane frame is invalid")
 	}
-	release, err := s.turn(l, f, terminal, uint64(ardp.HeaderSize+len(f.Body)))
+	turn, release, err := s.reserveOutput(l, f, terminal, uint64(ardp.HeaderSize+len(f.Body)))
 	if err != nil {
 		return err
 	}
@@ -264,22 +264,22 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte) e
 			return err
 		}
 	}
-	if s.check != nil {
-		if err := s.check(); err != nil {
-			s.Retire(err)
+	var lowerPaid *paidFrameBudget
+	if funded {
+		lowerPaid, err = s.paidOutputPath.frame(s.conn, len(raw))
+		if err != nil {
 			return err
 		}
 	}
+	if err := s.admitOutput(turn, f, terminal); err != nil {
+		return err
+	}
 	s.mu.Lock()
+	if err := s.checkOutputLocked(l, f, terminal); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	end := l.frameDeadline(f, terminal)
-	if s.stopped || s.finishingRole || s.ctx.Err() != nil || l.peerClosed || (!terminal && l.closed) {
-		s.mu.Unlock()
-		return &frameRetirement{lane: l, kind: f.Kind}
-	}
-	if !time.Now().Before(end) {
-		s.mu.Unlock()
-		return &frameExpiry{end: end}
-	}
 	if f.Kind == ardp.KindAdmit && f.Lane == 0 && l.caller != nil {
 		// Currentness observation can finish after the original operation is
 		// canceled, before its cancellation callback closes the control lane.
@@ -291,11 +291,31 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte) e
 	}
 	cost := uint64(len(raw))
 	charge := s.sessionChargeLocked(l, f.Kind, cost)
-	if charge > s.limit-s.used {
+	available := s.availableLocked()
+	var paid *paidFrameBudget
+	if f.Kind == ardp.KindBytes {
+		paid = l.paidOutput
+	}
+	if paid != nil {
+		available = paid.left
+		lowerPaid = paid.next
+	}
+	if funded {
+		if _, err := fundingState(funding); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		if charge+paidControlReserve > available {
+			err := s.paidFrameBlockedLocked()
+			s.mu.Unlock()
+			return err
+		}
+	}
+	if charge > available {
 		s.mu.Unlock()
 		return errors.New("route byte allowance exhausted")
 	}
-	if f.Kind == ardp.KindAdmit && f.Lane == 0 && cost == s.limit-s.used {
+	if f.Kind == ardp.KindAdmit && f.Lane == 0 && cost == available {
 		s.mu.Unlock()
 		return errors.New("route refill requires positive original reserve")
 	}
@@ -322,6 +342,13 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte) e
 		s.mu.Unlock()
 		return &frameCapacityRefusal{cause: cause}
 	}
+	if funded && lowerPaid != nil {
+		if err := lowerPaid.hold(); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		defer lowerPaid.release()
+	}
 	if s.chargeOutput != nil {
 		if err := s.chargeOutput(cost); err != nil {
 			l.stopLocked(err)
@@ -345,6 +372,10 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte) e
 		if l.handshake {
 			l.handshakeOutput += uint32(len(f.Body))
 		}
+	}
+	if paid != nil {
+		paid.left -= charge
+		s.paidOutputHeld -= charge
 	}
 	s.debitLocked(l, charge)
 	if f.Kind == ardp.KindAdmit && f.Lane == 0 {
@@ -404,7 +435,17 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte) e
 		s.mu.Unlock()
 	}
 	if performed && !refused {
+		if lowerPaid != nil {
+			lowerPaid.lane.s.mu.Lock()
+			lowerPaid.lane.paidOutput = lowerPaid
+			lowerPaid.lane.s.mu.Unlock()
+		}
 		output = writePhysicalOutput(s.conn, f.Kind, raw, err, control)
+		if lowerPaid != nil {
+			lowerPaid.lane.s.mu.Lock()
+			lowerPaid.lane.paidOutput = nil
+			lowerPaid.lane.s.mu.Unlock()
+		}
 	} else if !performed && err == nil {
 		output.err = &frameRetirement{lane: l, kind: f.Kind}
 		refused = true

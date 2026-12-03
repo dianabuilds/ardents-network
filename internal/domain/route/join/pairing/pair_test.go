@@ -124,10 +124,10 @@ func (f *joinBoundsFixture) startWithBounds(t *testing.T, request ardp.JoinReque
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f.startWithJoinBody(t, body, wrap, profile, limit)
+	return f.startWithJoinBody(t, body, wrap, profile, limit, nil)
 }
 
-func (f *joinBoundsFixture) startWithJoinBody(t *testing.T, body []byte, wrap func(net.Conn) net.Conn, profile [32]byte, limit uint64) *joinBoundsPeer {
+func (f *joinBoundsFixture) startWithJoinBody(t *testing.T, body []byte, wrap func(net.Conn) net.Conn, profile [32]byte, limit uint64, refill Refill) *joinBoundsPeer {
 	t.Helper()
 	local, remote := net.Pipe()
 	capacity, err := ReserveCapacity(f.queues)
@@ -143,7 +143,7 @@ func (f *joinBoundsFixture) startWithJoinBody(t *testing.T, body []byte, wrap fu
 		local = wrap(local)
 	}
 	hello := ardp.Hello{ProfileDigest: profile, Purpose: ardp.PurposeDataJoin, Deadline: time.Now().Add(time.Minute).UTC().Truncate(time.Second)}
-	go func() { peer.done <- f.pairs.Serve(ctx, local, hello, limit, nil, capacity, nil, nil) }()
+	go func() { peer.done <- f.pairs.Serve(ctx, local, hello, limit, nil, capacity, nil, refill) }()
 	if err := ardp.WriteFrame(remote, ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: body}); err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestJoinPairEchoesDirectionalOffersAndGrantsOppositeCredit(t *testing.T) {
 		fixture := newJoinBoundsFixture()
 		defer fixture.close(t)
 		first, second := joinBoundsRequest(1, 1), joinBoundsRequest(2, 2)
-		first.ReceiveCredit, second.ReceiveCredit = 128<<10, 256<<10
+		first.ReceiveCredit, second.ReceiveCredit = 128<<10, 768<<10
 		peers := [2]*joinBoundsPeer{fixture.start(t, first, nil), fixture.start(t, second, nil)}
 		for i, offer := range []ardp.JoinRequest{first, second} {
 			frame, err := ardp.ReadFrame(peers[i].conn)
@@ -218,8 +218,8 @@ func TestJoinPairRefusesLegacyBeforeMatchingOrForwarding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		clear(body[106:111]) // The previous format requires zero here.
-		legacy := fixture.startWithJoinBody(t, body, nil, [32]byte{3}, 32<<20)
+		body[106] = 1 // The previous negotiated-window edition.
+		legacy := fixture.startWithJoinBody(t, body, nil, [32]byte{3}, 32<<20, nil)
 		if _, err := ardp.ReadFrame(legacy.conn); err == nil {
 			t.Fatal("an incompatible JOIN produced a result or payload")
 		}

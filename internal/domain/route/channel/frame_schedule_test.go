@@ -3,8 +3,10 @@ package channel
 import (
 	"bytes"
 	"context"
+	"net"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -78,4 +80,89 @@ func TestFrameScheduleControlAlternatesWithRoundRobinData(t *testing.T) {
 	if writing || retained {
 		t.Fatalf("output still owns a frame: writing=%v retained=%v", writing, retained)
 	}
+}
+
+func TestPreparedDataKeepsTurnDuringSiblingOutput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		conn, peer := net.Pipe()
+		observations := make(chan chan struct{})
+		check := func() error {
+			done := make(chan struct{})
+			select {
+			case observations <- done:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			select {
+			case <-done:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		s := Prepare(ctx, conn, time.Now().Add(time.Second), 1<<20, check, false, NewBudget(4<<20), Handlers{})
+		defer s.Close()
+		defer peer.Close()
+		defer cancel()
+		slow, fast := lifecycleLane(t, s, 1), lifecycleLane(t, s, 3)
+		end := time.Now().Add(60 * time.Millisecond)
+		if err := slow.SetWriteDeadline(end); err != nil {
+			t.Fatal(err)
+		}
+		type result struct {
+			n   int
+			err error
+		}
+		write := func(lane *Lane, value byte) <-chan result {
+			done := make(chan result, 1)
+			go func() {
+				n, err := lane.Write([]byte{value})
+				done <- result{n, err}
+			}()
+			return done
+		}
+		read := func(lane *Lane, value byte, done <-chan result) {
+			t.Helper()
+			frame, err := ardp.ReadFrame(peer)
+			if err != nil || frame.Kind != ardp.KindBytes || frame.Lane != lane.id || !bytes.Equal(frame.Body, []byte{value}) {
+				t.Fatal("unexpected wire output", frame, err)
+			}
+			if got := <-done; got.n != 1 || got.err != nil {
+				t.Fatal("prepared frame did not complete", got)
+			}
+		}
+
+		data := write(slow, 1)
+		first := <-observations
+		for value := byte(10); value <= 12; value++ {
+			sibling := write(fast, value)
+			close(<-observations)
+			read(fast, value, sibling)
+			time.Sleep(10 * time.Millisecond)
+		}
+		close(first)
+		final := <-observations
+
+		// More work prepares while the data frame's final observation is
+		// outstanding. These arrivals cannot push it out of its chosen turn.
+		sibling := write(fast, 13)
+		close(<-observations)
+		synctest.Wait()
+		s.mu.Lock()
+		reserved := s.writing && s.active == nil && len(s.output) == 1 && s.output[0].lane == fast
+		s.mu.Unlock()
+		if !reserved {
+			t.Fatal("ready sibling displaced the original selected admission")
+		}
+		time.Sleep(15 * time.Millisecond)
+		close(final)
+		read(slow, 1, data)
+		if now := time.Now(); !now.Before(end) {
+			t.Fatal("data missed its original deadline", now, end)
+		}
+		// The queued sibling also reobserves across the earlier effect.
+		close(<-observations)
+		read(fast, 13, sibling)
+	})
 }

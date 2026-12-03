@@ -46,6 +46,9 @@ counterpart's offer for sending. Version 1 binds these fields in the fixed-size
 request and result. An incompatible version or grant refuses before data.
 Credit frames continue to grant at most 64 KiB from actual consumption.
 
+[ADR-0139](0139-expand-the-funded-data-join-receive-window.md) amends the offer
+set and selects the version 2 data JOIN transport edition.
+
 ## Consequences
 
 Implement the actual pairing and framed data owners before claiming the full

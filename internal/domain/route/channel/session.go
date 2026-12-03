@@ -38,11 +38,15 @@ type Session struct {
 	live                    uint32
 	reservedControls        uint32
 	queued, used, limit     uint64
+	paidOutputHeld          uint64
+	paidOutputChanged       chan struct{} // allocated only when a selected paid frame cannot start
+	paidOutputPath          paidOutputPath
 	stopped                 bool
 	started                 bool
 	finishingRole           bool
 	failure                 error
-	writing                 bool // protected by mu; one frame owns the output turn
+	writing                 bool   // protected by mu; one frame owns the output turn
+	completedOutput         uint64 // advance when an output turn joins
 	opening                 chan struct{}
 	active                  *Lane
 	activeKind              uint8
@@ -236,17 +240,19 @@ func (s *Session) read() {
 			status, credit, acceptErr := ardp.DecodeAcceptFrame(f)
 			refillBytes := s.exchange.remaining
 			if acceptErr != nil || status != 0 || credit != Window || s.exchange.caller == nil || s.exchange.caller.Err() != nil ||
-				s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes || s.used-s.exchange.witness > refillBytes {
+				s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes ||
+				cost > refillBytes || s.used-s.exchange.witness+s.paidOutputHeld > refillBytes-cost {
 				s.mu.Unlock()
 				s.Retire(errors.Join(errors.New("route refill acknowledgement refused"), acceptErr))
 				return
 			}
 			// Replacement precedes the ACK debit; concurrent debits remain used.
 			s.limit = s.exchange.witness + refillBytes
+			s.signalPaidOutputLocked()
 		}
 		l := s.lanes[f.Lane]
 		charge := s.sessionChargeLocked(l, f.Kind, cost)
-		if charge > s.limit-s.used {
+		if charge > s.availableLocked() {
 			s.mu.Unlock()
 			s.Retire(errors.New("route byte allowance exhausted"))
 			return

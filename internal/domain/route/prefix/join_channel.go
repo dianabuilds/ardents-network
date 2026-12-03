@@ -157,8 +157,9 @@ func (t *JoinChannel) Stream() net.Conn { return t.conn }
 
 const joinRefillThreshold = 16 << 20
 
-// TrafficReady reports whether the original low-water check can pass without
-// a refill. The frame writer still checks and debits the actual output.
+// TrafficReady reports whether the original low-water check permits work
+// without starting funding. Read uses this same policy for CREDIT. Payload
+// admission belongs to the writer and checks the wire charge at every level.
 func (t *JoinChannel) TrafficReady() bool {
 	if t == nil || t.prefix == nil || t.joined == nil || t.hello.Purpose != ardp.PurposeDataJoin {
 		return false

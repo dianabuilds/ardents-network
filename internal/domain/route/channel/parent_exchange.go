@@ -130,7 +130,10 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		s.Retire(caller.Err())
 		return caller.Err()
 	case <-s.ctx.Done():
-		return s.ctx.Err()
+		s.mu.Lock()
+		failure := s.failure
+		s.mu.Unlock()
+		return errors.Join(s.ctx.Err(), failure)
 	}
 	status, credit, err := ardp.DecodeAcceptFrame(accepted)
 	// The sole reader committed and debited ACCEPT before handoff. Observe
@@ -166,9 +169,10 @@ func (s *Session) replaceRemaining(witness, remaining uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped || s.dedicated || !time.Now().Before(s.end) || remaining == 0 ||
-		witness > s.used || s.used > s.limit || witness > math.MaxUint64-remaining || s.used-witness > remaining {
+		witness > s.used || s.used > s.limit || witness > math.MaxUint64-remaining || s.used-witness+s.paidOutputHeld > remaining {
 		return errors.New("route replenishment transition unavailable")
 	}
 	s.limit = witness + remaining
+	s.signalPaidOutputLocked()
 	return nil
 }

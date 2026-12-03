@@ -16,17 +16,29 @@ import (
 // The caller retains the raw carrier's physical close ownership on both
 // success and failure; the returned TLS connection wraps that same carrier.
 func AcceptRole(ctx context.Context, raw net.Conn, certificate tls.Certificate, deadline time.Time) (*tls.Conn, error) {
+	return acceptRole(ctx, raw, certificate, deadline, transport.ClosedRouteALPN)
+}
+
+// AcceptJoinRole pins the data JOIN protocol for an already admitted OPEN
+// purpose. A mismatched peer cannot enter the role's HELLO or ADMIT exchange.
+func AcceptJoinRole(ctx context.Context, raw net.Conn, certificate tls.Certificate, deadline time.Time) (*tls.Conn, error) {
+	return acceptRole(ctx, raw, certificate, deadline, transport.ClosedJoinRoleALPN)
+}
+
+func acceptRole(ctx context.Context, raw net.Conn, certificate tls.Certificate, deadline time.Time, protocol string) (*tls.Conn, error) {
 	if ctx == nil || raw == nil || certificate.PrivateKey == nil || deadline.IsZero() || !time.Now().Before(deadline) {
 		return nil, errors.New("closed role TLS acceptance is invalid")
 	}
-	secured := tls.Server(newRoleInput(raw), transport.RoleServerTLS(certificate))
+	config := transport.RoleServerTLS(certificate)
+	config.NextProtos[0] = protocol
+	secured := tls.Server(newRoleInput(raw), config)
 	if err := secured.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
 	if err := secured.HandshakeContext(ctx); err != nil {
 		return nil, err
 	}
-	if err := transport.ValidateRoleTLS(secured.ConnectionState(), [32]byte{}, true); err != nil {
+	if err := transport.ValidateRoleTLS(secured.ConnectionState(), [32]byte{}, true, protocol); err != nil {
 		return nil, err
 	}
 	if err := secured.SetDeadline(time.Time{}); err != nil {

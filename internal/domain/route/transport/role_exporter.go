@@ -34,7 +34,7 @@ func ClosedRoleTLSExporter(connection net.Conn) (ClosedTLSExporter, error) {
 // state. Profile validation is not Network authenticity or an Admission right;
 // the physical adapter still owns peer authentication and principal separation.
 func RoleExporter(state tls.ConnectionState) (ClosedTLSExporter, error) {
-	if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != ClosedRouteALPN {
+	if state.Version != tls.VersionTLS13 || !roleTLSProtocol(state.NegotiatedProtocol) {
 		return nil, errors.New("closed role TLS exporter is unavailable")
 	}
 	return func(label string, context []byte, length int) ([]byte, error) {

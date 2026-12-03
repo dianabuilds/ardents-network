@@ -90,24 +90,17 @@ func (s *Session) scheduleLocked() {
 	}
 }
 
-func (s *Session) turn(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (func(), error) {
-	defer measurement.Begin(runtimeevent.RouteOutputWait).End()
-
+func (s *Session) reserveOutput(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (*frameTurn, func(), error) {
 	t := &frameTurn{lane: l, control: f.Kind != ardp.KindBytes}
 	s.mu.Lock()
-	if s.stopped || s.finishingRole || l.peerClosed || (!terminal && l.closed) {
+	if err := s.checkOutputLocked(l, f, terminal); err != nil {
 		s.mu.Unlock()
-		return nil, &frameRetirement{lane: l, kind: f.Kind}
-	}
-	end := l.frameDeadline(f, terminal)
-	if !time.Now().Before(end) {
-		s.mu.Unlock()
-		return nil, &frameExpiry{end: end}
+		return nil, nil, err
 	}
 	if l.queueBound != nil && !(terminal && f.Kind == ardp.KindClose && l.queueTermination) {
 		if !l.queueBound.reserve(bytes) {
 			s.mu.Unlock()
-			return nil, errors.New("route child output queue exhausted")
+			return nil, nil, errors.New("route child output queue exhausted")
 		}
 		t.bounded = true
 	}
@@ -117,7 +110,7 @@ func (s *Session) turn(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (func
 				l.queueBound.release(bytes)
 			}
 			s.mu.Unlock()
-			return nil, errors.New("route control queue exhausted")
+			return nil, nil, errors.New("route control queue exhausted")
 		}
 		s.controlQueued += bytes
 	} else {
@@ -126,7 +119,7 @@ func (s *Session) turn(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (func
 				l.queueBound.release(bytes)
 			}
 			s.mu.Unlock()
-			return nil, errors.New("route output queue exhausted")
+			return nil, nil, errors.New("route output queue exhausted")
 		}
 		s.outbound += bytes
 	}
@@ -135,15 +128,8 @@ func (s *Session) turn(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (func
 	frameMeasurement.Add(1)
 	t.queuedMetric = measurement.Track(runtimeevent.RouteQueuedFrames)
 	t.queuedMetric.Add(1)
-	s.output = append(s.output, t)
 	s.writes.Add(1)
 	l.writes.Add(1)
-	s.scheduleLocked()
-	selected := t.selected
-	if !selected {
-		// A queued frame is notified by the next owner of the session lock.
-		t.ready = make(chan struct{})
-	}
 	s.mu.Unlock()
 	finish := func() {
 		s.mu.Lock()
@@ -156,6 +142,7 @@ func (s *Session) turn(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (func
 		}
 		if t.selected {
 			s.writing = false
+			s.completedOutput++
 		} else {
 			for i, queued := range s.output {
 				if queued == t {
@@ -175,39 +162,101 @@ func (s *Session) turn(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (func
 		l.writes.Done()
 		s.writes.Done()
 	}
-	if selected {
-		return finish, nil
+	return t, finish, nil
+}
+
+func (s *Session) checkOutputLocked(l *Lane, f ardp.Frame, terminal bool) error {
+	if s.stopped || s.finishingRole || s.ctx.Err() != nil || l.peerClosed ||
+		(!terminal && l.closed) ||
+		(l.creditSealed && (f.Kind == ardp.KindCredit || f.Kind == ardp.KindForwardingCredit)) {
+		return &frameRetirement{lane: l, kind: f.Kind}
 	}
+	if end := l.frameDeadline(f, terminal); !time.Now().Before(end) {
+		return &frameExpiry{end: end}
+	}
+	return nil
+}
+
+func (s *Session) admitOutput(t *frameTurn, f ardp.Frame, terminal bool) error {
+	if s.check == nil {
+		return s.awaitOutput(t, f, terminal)
+	}
+	s.mu.Lock()
+	before := s.completedOutput
+	err := s.checkOutputLocked(t.lane, f, terminal)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	// While the first observation is in progress this frame cannot claim the
+	// shared turn. Once prepared, it stays eligible under the normal scheduler.
+	if err := s.observeOutput(); err != nil {
+		return err
+	}
+	if err := s.awaitOutput(t, f, terminal); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	intervened := s.completedOutput != before
+	err = s.checkOutputLocked(t.lane, f, terminal)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	// An intervening writer requires a fresh observation at the selected
+	// admission. Keep this frame next while it reobserves. No bytes, credit
+	// or allowance have been admitted at this point.
+	if intervened {
+		return s.observeOutput()
+	}
+	return nil
+}
+
+func (s *Session) observeOutput() error {
+	err := s.check()
+	if err != nil {
+		s.Retire(err)
+	}
+	return err
+}
+
+func (s *Session) awaitOutput(t *frameTurn, f ardp.Frame, terminal bool) error {
+	defer measurement.Begin(runtimeevent.RouteOutputWait).End()
+	l := t.lane
+	s.mu.Lock()
+	if err := s.checkOutputLocked(l, f, terminal); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.output = append(s.output, t)
+	s.scheduleLocked()
+	if t.selected {
+		s.mu.Unlock()
+		return nil
+	}
+	t.ready = make(chan struct{})
 	var waiter *laneWaiter
 	var timer laneTimer
 	defer func() {
 		timer.stop()
-		if waiter != nil {
-			s.mu.Lock()
-			l.forgetLocked(waiter)
-			s.mu.Unlock()
-		}
+		s.mu.Lock()
+		l.forgetLocked(waiter)
+		s.mu.Unlock()
 	}()
 	for {
-		s.mu.Lock()
 		if t.selected {
 			s.mu.Unlock()
-			return finish, nil
+			return nil
+		}
+		if err := s.checkOutputLocked(l, f, terminal); err != nil {
+			s.mu.Unlock()
+			return err
 		}
 		end := l.frameDeadline(f, terminal)
-		stopped := s.stopped || l.peerClosed || (!terminal && l.closed)
-		if !stopped && waiter == nil {
+		if waiter == nil {
 			waiter = l.notifyLocked()
 		}
 		s.mu.Unlock()
-		if stopped {
-			finish()
-			return nil, &frameRetirement{lane: l, kind: f.Kind}
-		}
-		if !time.Now().Before(end) {
-			finish()
-			return nil, &frameExpiry{end: end}
-		}
 		timer.reset(end)
 		select {
 		case <-t.ready:
@@ -215,5 +264,6 @@ func (s *Session) turn(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (func
 		case <-s.ctx.Done():
 		case <-timer.timer.C:
 		}
+		s.mu.Lock()
 	}
 }

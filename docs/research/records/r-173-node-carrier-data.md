@@ -1104,6 +1104,163 @@ and 2.464 s in forwarding. These intervals overlap with other actors.
 They locate the remaining cost across funded output and nested flow
 control while keeping the underlying kernel write unmeasured on its own.
 
+### Paid output while a refill is in flight
+
+On 2026-12-03 the sender and Rendezvous were tested with the original refill
+acknowledgement held. On `6bcd289b27a28879a594e6eaebeb952aa62b98f0`, the
+holder test stalled before sending a frame covered by its paid balance, and
+the receiving test stalled before forwarding such a frame to the peer. The
+candidate advanced the exact frame, held the next one at the paid boundary
+and resumed it on the required account's ACK. The nested TLS control verified
+the lower wire debit and the retained control allowance. Refusal retained its
+cause, and closing a side waited for its original refill worker.
+
+The [paid JOIN probe](../../../experiments/r-173-node-carrier-data/file-path/README.md)
+ran over TCP/TLS between two Ubuntu 24.04.5 amd64 QEMU TCG guests on one
+arm64 host. Each guest applied 96 Mbit/s with 12 ms egress delay. Go 1.27.4
+built both arms. The final source snapshot was
+`a83f1b1fec8870652b351c1da0b5b7d90f46d84f`. Both disposable builds used the
+same probe patch. Direct TCP preceded and followed each protected transfer.
+The baseline and final probe binary SHA-256 digests were
+`a92dd3993da4c1793132f264b830b22e8ebfe68e2f31f4093afb01e7196bdd99` and
+`4ee20df18008e9bbb1ac8ca100f3b627bc61b2149561c8146e61ea3e73e70e5b`.
+
+| Run order | Protected body | Protected MiB/s | Direct before / after, MiB/s | Share of direct mean |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 15.606 s | 2.115 | 10.60 / 10.61 | 19.93% |
+| Preliminary paid-writer build | 16.232 s | 2.033 | 10.61 / 10.61 | 19.15% |
+| Final paid-writer snapshot | 15.156 s | 2.177 | 10.61 / 10.61 | 20.52% |
+| Baseline repeat | 14.748 s | 2.237 | 10.60 / 10.61 | 21.09% |
+
+Each protected transfer and its direct controls checked 34,603,008 bytes
+against SHA-256
+`7e60ce8ffa4d601d36a4105a2f5a472ba4efab328cee3f70eb2f8e4ca61fdce1`.
+Each protected arm opened two original JOINs, observed four accepted refills
+covering both original sides, retained positive Hosting usage and returned
+the JOIN reserve to zero. Maximum direct drift within a bracket was 0.12%.
+The final snapshot's protected body time fell within baseline variation.
+These runs establish paid Route progress and accounting on this profile.
+
+Two baseline attempts and one attempt on each paid-writer build exercised
+the installed file fixture on the same guests. All stopped at
+`publication-setup` before the file body. The final attempt's direct TCP run
+delivered 10.61 MiB/s before setup. The fixture stopped before its trailing
+direct control. The publication refusal's underlying cause remains unknown.
+Installed body performance, the installed sender gap and QUIC throughput
+remain unmeasured for this change.
+
+The first Linux `route-check` passed the race-enabled package phase. Its
+process phase failed the post-spend refill cancellation case on QUIC at
+Prefix shutdown with `route child horizon invalid`. On the exact baseline tree
+the same case returned the same shutdown failure on TCP/TLS during a
+20-run repeat. The final snapshot passed 20 focused repeats across both
+Carriers and the focused process scenarios for encrypted JOIN traffic,
+sibling Prefix survival and post-spend cancellation. A repeat of the complete
+race-enabled Route process phase and the architecture checks also passed.
+
+### JOIN window and CREDIT feedback on native Linux
+
+On 2026-12-03 a physical amd64 Linux stand ran two independent holder
+processes over real paid TCP/TLS. Receiving Nodes ran with the Reader.
+Namespace-local shaping applied 96 Mbit/s per direction and 12 ms of egress
+delay only between the Publisher and the Reader-side namespace address.
+Each run bracketed the protected transfer with direct TCP carrying the same
+33 MiB, and checked the digest, four accepted JOIN refills on the two
+original JOINs and zero retained JOIN reserve. Logs record the negotiated
+offers and local cumulative write waits per layer. The instrumentation
+does not combine clocks from different processes.
+
+The control kept the original encoded credit frame and scheduling. A
+diagnostic build could reserve an additional 768 KiB offer within the
+original framing budget. It preferred that offer and otherwise used the
+original offers. The adoption threshold was at least 15% higher
+direct-normalized throughput in both run orders. Direct bracket drift
+above 10% excluded an arm from that comparison.
+
+| Paired order | 256 KiB protected | 768 KiB protected | 256 / 768 KiB as share of direct | Gain after normalization |
+| --- | ---: | ---: | ---: | ---: |
+| 768 then 256 | 6.473 MiB/s | 10.713 MiB/s | 57.81% / 95.86% | +65.8% |
+| 256 then 768 | 5.878 MiB/s | 10.045 MiB/s | 52.47% / 89.74% | +71.0% |
+
+The first valid comparison reduced the Publisher's cumulative waits for
+JOIN send credit from 3.584 s to 1.438 s. Its lower writers reported zero
+credit waits in both arms. A separate 256 KiB control at 0 ms and the same
+rate reached 9.971 MiB/s (90.07% of direct). Two asymmetric direct brackets
+drifted by 54.57% and 55.96% and are excluded from the table. A local Docker
+fallback lacked the shaping tool. The Linux stand completed and released its
+original lease after the measurement log was recovered from a disconnected
+client.
+
+These results identify the allowed in-flight window as an important limit
+under the exercised delay. They support the funded offer selected by
+[ADR-0139](../../adr/0139-expand-the-funded-data-join-receive-window.md).
+They measure the protected paid JOIN without the installed Publication,
+Service record, workers or CLI.
+
+The first implementation of JOIN version 2 was measured on a second physical amd64
+Linux stand using the same isolated shaping, workload and numeric observer.
+The baseline included the paid writer snapshot
+`c6c6707`. The version 2 source was `e494a60ecd7d2e078d2e1acaf92e6eee6b284e49`.
+The implemented build offered 768 KiB under its production JOIN ALPN and
+version, without the optional window override from the diagnostic control.
+The baseline and version 2 probe binary SHA-256 digests were
+`2b4bdcbf2286d0b559c5c63d0e7553a4d0286ca065e6b98c95a4fd67d6d703ea` and
+`7b9a8952d1b7b7b75d4159dd58321e61b2e8cb40412c7110425d9f54f1ddf635`.
+
+| Paired order | Baseline body | Version 2 body | Baseline / version 2 MiB/s | Gain after normalization |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline then version 2 | 4.177 s | 3.008 s | 7.899 / 10.971 | +38.9% |
+| Version 2 then baseline | 4.209 s | 3.009 s | 7.840 / 10.965 | +39.9% |
+
+All eight direct brackets delivered 11.20 MiB/s to two decimal places.
+Version 2 reached 97.9% of that direct rate in both orders. The Publisher's
+JOIN credit waits fell from 3.048–3.075 s to 1.850–1.898 s. Both lower
+layers still reported zero credit waits on the Publisher. Each arm verified
+34,603,008 bytes against
+`7e60ce8ffa4d601d36a4105a2f5a472ba4efab328cee3f70eb2f8e4ca61fdce1`.
+Each arm opened two original JOINs and replenished both sides. The two
+baseline arms accepted four refills each, and the two version 2 arms
+accepted three each. Every arm returned the retained JOIN reserve to zero.
+
+The real process test then exposed a queue boundary. A fully funded prefix
+could advertise 768 KiB while leaving only 80 KiB free in its 4 MiB framing
+budget. A maximum JOIN frame holds its queue charge while the enclosing
+Entry and Interior writers admit their own frames. That simultaneous output
+needs up to 98,352 bytes. Before data, the final offer has to leave that
+room in the same budget. Version 2 adds a 704 KiB offer so a fully funded
+prefix can keep the larger window and the full frame boundary together.
+
+The final version 2 source `7776859b0c4a125104faec8f3e179b4af1efce5c` ran
+against the same paid-writer baseline on one physical amd64 Linux stand.
+The protected probe binary SHA-256 was
+`77a875e641a08484f975a321362cdf99b644a1e2f19600c56c594f460d074bfc`.
+Both final arms negotiated 704 KiB in each direction under the production
+selection rule. All eight direct brackets delivered 11.20–11.21 MiB/s.
+The largest within-arm direct drift was 0.05%.
+
+| Paired order | Baseline body | Final body | Baseline / final MiB/s | Baseline / final as share of direct |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline then final | 5.253 s | 3.019 s | 6.282 / 10.932 | 56.08% / 97.57% |
+| Final then baseline | 5.105 s | 3.121 s | 6.464 / 10.574 | 57.71% / 94.40% |
+
+The Publisher's cumulative JOIN credit waits fell from 3.65–3.84 s to
+1.52–1.53 s. Its lower writers reported zero credit waits across all four
+arms. Each arm verified the same 34,603,008 bytes and SHA-256 quoted above
+for both the protected and direct streams, opened two original JOINs,
+accepted four JOIN refills across both sides and ended with zero retained
+JOIN reserve. The result applies to this single protected TCP/TLS transfer
+and namespace-local link model. Installed file throughput and QUIC bulk
+throughput remain unmeasured for the final version 2 source.
+
+The corrected source passed the Linux `route-check` with the race detector
+and the separate command scenarios for maximum JOIN frames, concurrent
+Prefix survival, cancellation after admission and retained choices after
+reopen on both TCP/TLS and QUIC. The first, uncorrected version 2 source
+failed the maximum-frame scenario on both Carriers with `route output queue
+exhausted`. The corrected source also passed five focused race runs and
+`quick-check` on the macOS verification snapshot, and cross-compiled the
+touched Route packages for Windows amd64.
+
 ## Disposition
 
 The protected-only and installed comparisons locate costs in both the

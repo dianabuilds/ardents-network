@@ -33,7 +33,11 @@ func (p *Prefix) openRoleLane(ctx, caller context.Context, recipient network.Ret
 // returned only once it has been retained, including after a later failure, so
 // its owner closes it on every path.
 func (p *Prefix) presentRoleLane(ctx, caller context.Context, lane *framing.Lane, authority role.Authority, member network.Member, purpose ardp.Purpose, end, setup time.Time, bootstrap bool) (net.Conn, ardp.Hello, error) {
-	secured, err := roletls.OpenRole(ctx, lane, member.PublicKey, framing.MinDeadline(setup, time.Now().Add(10*time.Second)))
+	open := roletls.OpenRole
+	if purpose == ardp.PurposeDataJoin {
+		open = roletls.OpenJoinRole
+	}
+	secured, err := open(ctx, lane, member.PublicKey, framing.MinDeadline(setup, time.Now().Add(10*time.Second)))
 	if err != nil {
 		return nil, ardp.Hello{}, err
 	}

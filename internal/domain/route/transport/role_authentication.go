@@ -28,8 +28,8 @@ func RoleServerTLS(certificate tls.Certificate) *tls.Config {
 
 // ValidateRoleTLS checks the negotiated state after either physical adapter's
 // handshake. The server and client have deliberately different identities.
-func ValidateRoleTLS(state tls.ConnectionState, expected [32]byte, server bool) error {
-	if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != ClosedRouteALPN {
+func ValidateRoleTLS(state tls.ConnectionState, expected [32]byte, server bool, protocol string) error {
+	if !roleTLSProtocol(protocol) || state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != protocol {
 		return errors.New("closed role TLS state is invalid")
 	}
 	if server {
@@ -42,4 +42,8 @@ func ValidateRoleTLS(state tls.ConnectionState, expected [32]byte, server bool) 
 		return errors.New("closed role TLS server certificate is invalid")
 	}
 	return ExactPeer(expected)(state)
+}
+
+func roleTLSProtocol(protocol string) bool {
+	return protocol == ClosedRouteALPN || protocol == ClosedJoinRoleALPN
 }

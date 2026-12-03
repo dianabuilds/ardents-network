@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -25,6 +26,141 @@ func TestJoinedReadDrainsAcceptedBytesWhileFundingIsHeld(t *testing.T) {
 	}
 }
 
+func TestJoinedWriteUsesPaidFramesBeforeRefillAcknowledgement(t *testing.T) {
+	for _, mode := range []string{"accept", "refuse"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { testJoinedWriteWithHeldAck(t, mode == "accept") })
+		})
+	}
+}
+
+func testJoinedWriteWithHeldAck(t *testing.T, accepted bool) {
+	t.Helper()
+	ctx := t.Context()
+	claim := &joinedReadClaim{new(acquisitionLifetimeClaim)}
+	a, err := startAcquisition(ctx, func(func(), func() error) (joinClaim, error) { return claim, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	conn, peer := net.Pipe()
+	defer peer.Close()
+	end := time.Now().Add(time.Minute)
+	first := bytes.Repeat([]byte{0x57}, 8192)
+	const reserve = uint64(16 << 10)
+	const admitCost = ardp.HeaderSize + 355
+	parent := framing.Prepare(ctx, conn, end, 1<<20, nil, false, framing.NewBudget(4<<20), framing.Handlers{})
+	offer, err := parent.ReserveJoinReceive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer offer.Release()
+	s, lane, err := parent.PrepareNegotiatedJoined(ctx, conn, end, reserve+admitCost+uint64(ardp.HeaderSize+len(first)), nil, offer, framing.Window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Start()
+	defer s.Close()
+	var attempts atomic.Int32
+	fund := func(ctx context.Context) error {
+		attempts.Add(1)
+		return s.ExchangeParent(ctx, ctx, end, 32<<20, func(context.Context) (ardp.Frame, error) {
+			body := make([]byte, 355)
+			body[0] = 2
+			return ardp.Frame{Kind: ardp.KindAdmit, Body: body}, nil
+		})
+	}
+	j := &Joined{fund: fund, trafficReady: func() bool { return s.HasRemaining(64 << 10) },
+		acquisition: a, session: s, lane: lane, parent: joinedReadParent{},
+		retiring: make(chan struct{}), watcherDone: make(chan struct{}), end: end}
+	if err := a.publish(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	go j.watch(ctx)
+	go func() { _, _ = j.Read(make([]byte, 1)) }()
+	frame, err := ardp.ReadFrame(peer)
+	if err != nil || frame.Kind != ardp.KindAdmit || frame.Lane != 0 {
+		t.Fatal("missing original paid ADMIT", frame.Kind, err)
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	write := func(body []byte) <-chan result {
+		out := make(chan result, 1)
+		go func() { n, err := j.Write(body); out <- result{n, err} }()
+		return out
+	}
+	type input struct {
+		frame ardp.Frame
+		err   error
+	}
+	readFrame := func() <-chan input {
+		out := make(chan input, 1)
+		go func() { frame, err := ardp.ReadFrame(peer); out <- input{frame, err} }()
+		return out
+	}
+	paid, physical := write(first), readFrame()
+	synctest.Wait()
+	select {
+	case got := <-physical:
+		if got.err != nil || got.frame.Kind != ardp.KindBytes || got.frame.Lane != 1 || !bytes.Equal(got.frame.Body, first) {
+			t.Fatal("first paid frame changed", got.frame.Kind, got.err)
+		}
+	default:
+		t.Fatal("covered payload waited for the held refill acknowledgement")
+	}
+	if got := <-paid; got.err != nil || got.n != len(first) || !s.HasRemaining(reserve) || s.HasRemaining(reserve+1) {
+		t.Fatal("wrong paid write count or remaining allowance", got)
+	}
+	second := []byte("next paid frame")
+	blocked, physical := write(second), readFrame()
+	synctest.Wait()
+	select {
+	case got := <-physical:
+		t.Fatal("payload used the retained control allowance", got.frame.Kind, got.err)
+	case got := <-blocked:
+		t.Fatal("write returned before the refill outcome", got)
+	default:
+	}
+	if attempts.Load() != 1 {
+		t.Fatal("started another exchange on the same original owner", attempts.Load())
+	}
+	status, credit := uint8(0), framing.Window
+	if !accepted {
+		status, credit = 1, 0
+	}
+	ack, err := ardp.AcceptFrame(status, credit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ardp.WriteFrame(peer, ack); err != nil {
+		t.Fatal(err)
+	}
+	if !accepted {
+		if got := <-blocked; got.n != 0 || got.err == nil || !strings.Contains(got.err.Error(), "refill acknowledgement refused") {
+			t.Fatal("blocked write lost the original refusal", got)
+		}
+		if got := <-physical; got.err == nil {
+			t.Fatal("refused refill emitted payload", got.frame.Kind)
+		}
+		if err := j.Close(); err == nil || !strings.Contains(err.Error(), "refill acknowledgement refused") {
+			t.Fatal("joined Close lost the refusal", err)
+		}
+		return
+	}
+	if got := <-physical; got.err != nil || got.frame.Kind != ardp.KindBytes || !bytes.Equal(got.frame.Body, second) {
+		t.Fatal("ACK did not resume the exact blocked write", got.frame.Kind, got.err)
+	}
+	if got := <-blocked; got.n != len(second) || got.err != nil {
+		t.Fatal("resumed write returned wrong result", got)
+	}
+	remaining := uint64(32<<20 - 21 - ardp.HeaderSize - len(first) - ardp.HeaderSize - len(second))
+	if !s.HasRemaining(remaining) || s.HasRemaining(remaining+1) {
+		t.Fatal("refill erased intervening physical debits")
+	}
+}
+
 func testJoinedReadWithHeldFunding(t *testing.T, queuedFirst bool) {
 	t.Helper()
 	ctx := t.Context()
@@ -38,7 +174,9 @@ func testJoinedReadWithHeldFunding(t *testing.T, queuedFirst bool) {
 	defer a.Close()
 	local, peer := net.Pipe()
 	defer peer.Close()
-	const allowance = 1 << 20
+	// There is enough allowance to accept the input and close; a payload
+	// write would use the paid control reserve.
+	const allowance = (16 << 10) + 1
 	end := time.Now().Add(time.Minute)
 	session, lane, err := newJoinedSession(ctx, local, end, allowance, nil, framing.NewBudget(4<<20))
 	if err != nil {
@@ -159,7 +297,7 @@ func testJoinedReadWithHeldFunding(t *testing.T, queuedFirst bool) {
 	if result := <-empty; len(result.body) != 0 || !errors.Is(result.err, context.Canceled) {
 		t.Fatal("Close lost the waiting read result", result)
 	}
-	if err := <-written; !errors.Is(err, context.Canceled) {
+	if err := <-written; !errors.Is(err, context.Canceled) && !errors.Is(err, net.ErrClosed) {
 		t.Fatal("Close lost the waiting write result", err)
 	}
 	if cleanup, joined := j.CleanupResult(); !joined || cleanup != nil || claim.returns.Load() != 1 {

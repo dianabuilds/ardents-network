@@ -17,7 +17,244 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 )
+
+func TestRelayCreditPassesRefillReplyPreparingOutput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, peer := net.Pipe()
+		defer conn.Close()
+		defer peer.Close()
+		entered, resume := make(chan struct{}), make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(resume) })
+		defer unblock()
+		p := &joinPair{owner: NewPairing(nil)}
+		var checks atomic.Int32
+		side := &joinSide{
+			pair: p, ctx: t.Context(), conn: conn, limit: 1 << 20,
+			hello: ardp.Hello{Deadline: time.Now().Add(time.Second)},
+			check: func() error {
+				if checks.Add(1) == 1 {
+					close(entered)
+					<-resume
+				}
+				return nil
+			},
+		}
+		accept, err := ardp.AcceptFrame(0, framing.Window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ackDone := make(chan error, 1)
+		go func() { ackDone <- side.writeFrame(accept) }()
+		<-entered
+		credit := ardp.Frame{Kind: ardp.KindCredit, Lane: 1, Body: []byte{0, 0, 128, 0}}
+		raw, err := ardp.EncodeJoinFrame(credit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		creditDone := make(chan error, 1)
+		go func() { creditDone <- side.write(credit, raw) }()
+		frame, err := ardp.ReadFrame(peer)
+		if err != nil || frame.Kind != credit.Kind || frame.Lane != credit.Lane || !bytes.Equal(frame.Body, credit.Body) {
+			t.Fatal("wire CREDIT held or changed by refill preparation", frame, err)
+		}
+		if err := <-creditDone; err != nil {
+			t.Fatal(err)
+		}
+		unblock()
+		frame, err = ardp.ReadFrame(peer)
+		if err != nil || frame.Kind != accept.Kind || frame.Lane != accept.Lane || !bytes.Equal(frame.Body, accept.Body) {
+			t.Fatal("refill acknowledgement changed after preparing again", frame, err)
+		}
+		if err := <-ackDone; err != nil {
+			t.Fatal(err)
+		}
+		if want := uint64(2*ardp.HeaderSize + len(credit.Body) + len(accept.Body)); side.used != want || checks.Load() != 3 {
+			t.Fatal("joined writes changed debit or skipped observation", side.used, want, checks.Load())
+		}
+	})
+}
+
+func TestReadyRefillReplyKeepsTurnDuringRelayOutput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		conn, peer := net.Pipe()
+		defer conn.Close()
+		defer peer.Close()
+		defer cancel()
+		checks := make(chan chan struct{})
+		p := &joinPair{owner: NewPairing(nil)}
+		side := &joinSide{
+			pair: p, ctx: ctx, conn: conn, limit: 1 << 20,
+			hello: ardp.Hello{Deadline: time.Now().Add(60 * time.Millisecond)},
+			refill: func(context.Context, uint64, []byte) (uint64, error) {
+				return 2 << 20, nil
+			},
+			check: func() error {
+				done := make(chan struct{})
+				select {
+				case checks <- done:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				select {
+				case <-done:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			},
+		}
+		reply := make(chan error, 1)
+		go func() { reply <- side.acceptRefill(ctx, 0, 1<<20, nil) }()
+		close(<-checks)
+		close(<-checks)
+		first := <-checks
+		relay := func(value byte) <-chan error {
+			t.Helper()
+			f := ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte{value}}
+			wire, err := ardp.EncodeJoinFrame(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := make(chan error, 1)
+			go func() { result <- side.write(f, wire) }()
+			return result
+		}
+		readData := func(value byte, result <-chan error) {
+			t.Helper()
+			f, err := ardp.ReadFrame(peer)
+			if err != nil || f.Kind != ardp.KindBytes || f.Lane != 1 || !bytes.Equal(f.Body, []byte{value}) {
+				t.Fatal("relayed frame changed", f, err)
+			}
+			if err := <-result; err != nil {
+				t.Fatal(err)
+			}
+		}
+		for value := byte(1); value <= 2; value++ {
+			sent := relay(value)
+			close(<-checks)
+			readData(value, sent)
+			time.Sleep(10 * time.Millisecond)
+		}
+		close(first)
+		final := <-checks
+
+		// Another relayed frame completes its preparation while the chosen
+		// acknowledgement is reobserving its authority.
+		sent := relay(3)
+		close(<-checks)
+		synctest.Wait()
+		time.Sleep(10 * time.Millisecond)
+		close(final)
+		ack, err := ardp.ReadFrame(peer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, credit, err := ardp.DecodeAcceptFrame(ack); err != nil || status != 0 || credit != framing.Window || ack.Lane != 0 {
+			t.Fatal("prepared refill reply lost its place", ack, err)
+		}
+		if err := <-reply; err != nil {
+			t.Fatal(err)
+		}
+		close(<-checks)
+		readData(3, sent)
+		if want := uint64(4*ardp.HeaderSize + 3 + len(ack.Body)); side.used != want || side.limit != 2<<20 {
+			t.Fatal("joined output did not retain the effective refill accounting", side.used, side.limit)
+		}
+	})
+}
+
+func TestPairedRelayForwardsPaidInputDuringOriginalRefill(t *testing.T) {
+	for _, accept := range []bool{true, false} {
+		t.Run(map[bool]string{true: "accept", false: "close"}[accept], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { testPairedRelayRefill(t, accept) })
+		})
+	}
+}
+
+func testPairedRelayRefill(t *testing.T, accept bool) {
+	t.Helper()
+	f := newJoinBoundsFixture()
+	defer f.close(t)
+	entered := make(chan uint64, 1)
+	canceled := make(chan struct{})
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	refill := func(ctx context.Context, remaining uint64, _ []byte) (uint64, error) {
+		entered <- remaining
+		if !accept {
+			<-ctx.Done()
+			close(canceled)
+		}
+		<-gate
+		return 32 << 20, ctx.Err()
+	}
+	request := joinBoundsRequest(1, 1)
+	body, err := ardp.EncodeJoinRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const allowance = 1 << 20
+	a := f.startWithJoinBody(t, body, nil, [32]byte{3}, allowance, refill)
+	b := f.start(t, joinBoundsRequest(2, 2), nil)
+	readJoinBoundsResult(t, a, 1)
+	readJoinBoundsResult(t, b, 2)
+	admit := ardp.Frame{Kind: ardp.KindAdmit, Body: make([]byte, 355)}
+	admit.Body[0] = 2
+	if err := ardp.WriteFrame(a.conn, admit); err != nil {
+		t.Fatal(err)
+	}
+	const expected = allowance - role.AdmissionWireBytes - 4096 - ardp.HeaderSize - 16384 - ardp.HeaderSize - 355 - ardp.HeaderSize
+	if remaining := <-entered; remaining != expected {
+		t.Fatal("wrong remaining allowance at original ADMIT", remaining, expected)
+	}
+	payload := bytes.Repeat([]byte{0x40}, 8192)
+	written, forwarded := make(chan error, 1), make(chan error, 1)
+	go func() {
+		written <- ardp.WriteFrame(a.conn, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: payload})
+	}()
+	go func() {
+		frame, err := ardp.ReadFrame(b.conn)
+		if err == nil && (frame.Kind != ardp.KindBytes || frame.Lane != 1 || !bytes.Equal(frame.Body, payload)) {
+			err = errors.New("peer payload changed")
+		}
+		forwarded <- err
+	}()
+	synctest.Wait()
+	select {
+	case err := <-forwarded:
+		if err := errors.Join(err, <-written); err != nil {
+			t.Fatal("covered frame failed while ACCEPT was held", err)
+		}
+	default:
+		t.Fatal("original JOIN reader stopped forwarding paid payload during refill")
+	}
+	if !accept {
+		a.cancel()
+		<-canceled
+		synctest.Wait()
+		select {
+		case err := <-a.done:
+			t.Fatal("Serve returned before its original refill worker", err)
+		default:
+		}
+		release()
+		_ = a.wait()
+		_ = b.wait()
+		return
+	}
+	release()
+	ack, err := ardp.ReadFrame(a.conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, credit, err := ardp.DecodeAcceptFrame(ack); err != nil || status != 0 || credit != framing.Window {
+		t.Fatal("refill did not emit its original ACCEPT", status, credit, err)
+	}
+}
 
 // Observe the actual pipe's deadline calls. A stopped nested framing lane
 // refuses locally, without another call to this underlying physical owner.

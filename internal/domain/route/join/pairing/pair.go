@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -64,26 +65,32 @@ type joinPair struct {
 	err                      error
 	interruptErr             error
 	interruptOnce            sync.Once
+	refills                  sync.WaitGroup
+	refillErr                error
 }
 
 type joinSide struct {
-	ctx         context.Context
-	conn        net.Conn
-	hello       ardp.Hello
-	request     ardp.JoinRequest
-	check       func() error
-	refill      Refill
-	output      sync.Mutex
-	interruptIO func() error
-	pair        *joinPair
-	limit, used uint64
-	credit      uint32
-	eof         bool
-	closeOnce   sync.Once
-	closeErr    error
-	physicalErr error
-	activeKind  uint8 // guarded by pair.owner.mu while paired
-	terminalOut bool  // the relay owns this side's selected final write
+	ctx          context.Context
+	conn         net.Conn
+	hello        ardp.Hello
+	request      ardp.JoinRequest
+	check        func() error
+	refill       Refill
+	outputMu     sync.Mutex
+	outputReady  *sync.Cond
+	nextOutput   uint64
+	servedOutput atomic.Uint64
+	interruptIO  func() error
+	pair         *joinPair
+	limit, used  uint64
+	credit       uint32
+	eof          bool
+	closeOnce    sync.Once
+	closeErr     error
+	physicalErr  error
+	activeKind   uint8              // guarded by pair.owner.mu while paired
+	terminalOut  bool               // the relay owns this side's selected final write
+	cancelRefill context.CancelFunc // guarded by pair.owner.mu while paired
 }
 
 // Refill admits fresh work on this side's original authenticated channel.
@@ -207,18 +214,25 @@ func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, li
 }
 
 func (s *joinSide) current() error {
-	if err := s.ctx.Err(); err != nil {
+	if err := s.currentCaller(); err != nil {
 		return err
-	}
-	if !time.Now().Before(s.hello.Deadline) {
-		return context.DeadlineExceeded
 	}
 	if s.check != nil {
 		if err := s.check(); err != nil {
 			return err
 		}
 	}
-	return s.ctx.Err()
+	return s.currentCaller()
+}
+
+func (s *joinSide) currentCaller() error {
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	if !time.Now().Before(s.hello.Deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 func (s *joinSide) interrupt() {
@@ -237,11 +251,7 @@ func (s *joinSide) interruptPhysical() error {
 
 func (p *joinPair) stop(cause error) {
 	p.owner.mu.Lock()
-	if !p.sealed {
-		p.sealed = true
-		p.err = cause
-		close(p.stopped)
-	}
+	p.sealLocked(cause)
 	sides := p.sides
 	p.owner.mu.Unlock()
 	p.interruptOnce.Do(func() {
@@ -270,6 +280,20 @@ func (p *joinPair) stop(cause error) {
 		}
 		joins.Wait()
 	})
+}
+
+func (p *joinPair) sealLocked(cause error) {
+	if p.sealed {
+		return
+	}
+	p.sealed = true
+	p.err = cause
+	for _, side := range p.sides {
+		if side != nil && side.cancelRefill != nil {
+			side.cancelRefill()
+		}
+	}
+	close(p.stopped)
 }
 
 func (p *joinPair) run() {

@@ -52,9 +52,14 @@ func (q *Budget) HoldChild(memory uint64) (func(), error) {
 }
 
 func (q *Budget) reserve(n uint64) bool {
+	return q.reserveLeaving(n, 0)
+}
+
+func (q *Budget) reserveLeaving(n, remaining uint64) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if n > q.maximum-q.used {
+	available := q.maximum - q.used
+	if n > available || remaining > available-n {
 		return false
 	}
 	q.used += n

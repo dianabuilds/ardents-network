@@ -2,7 +2,6 @@ package channel
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -28,8 +27,14 @@ type Lane struct {
 	credit, receive                       uint32
 	forwardingChild                       bool
 	// Consumed bytes remain unavailable to the peer until their CREDIT starts
-	// physical output. Pending and queued credit are distinct for concurrent reads.
+	// physical output. The lane's credit writer owns at most one grant outside
+	// the pending counter, including while a physical return is in progress.
 	pendingCredit, queuedCredit       uint32
+	creditDone                        chan struct{}
+	creditKick, creditDeferred        bool
+	creditSealed                      bool
+	creditErr                         error
+	forwardingCreditDue               bool
 	eof, closed, peerClosed           bool
 	cause                             error
 	waiters                           []*laneWaiter
@@ -62,6 +67,7 @@ type Lane struct {
 	joinRequestOutput                 bool   // one unpublished holder JOIN request; guarded by s.mu
 	deadlines                         sync.WaitGroup
 	refill                            *parentExchange
+	paidOutput                        *paidFrameBudget // selected upper writer's exact nested output
 	ctx                               context.Context
 	caller                            context.Context
 	cancel                            context.CancelCauseFunc
@@ -151,6 +157,10 @@ func waitLane(changed <-chan struct{}, end time.Time, timer *laneTimer) error {
 }
 
 func waitLaneOrFunding(changed, funded <-chan struct{}, end time.Time, timer *laneTimer) error {
+	return waitLaneProgress(changed, funded, nil, end, timer)
+}
+
+func waitLaneProgress(changed, funded, paid <-chan struct{}, end time.Time, timer *laneTimer) error {
 	if !time.Now().Before(end) {
 		return os.ErrDeadlineExceeded
 	}
@@ -159,6 +169,8 @@ func waitLaneOrFunding(changed, funded <-chan struct{}, end time.Time, timer *la
 	case <-changed:
 		return nil
 	case <-funded:
+		return nil
+	case <-paid:
 		return nil
 	case <-timer.timer.C:
 		return os.ErrDeadlineExceeded
@@ -169,7 +181,7 @@ func (l *Lane) Read(p []byte) (int, error) {
 	return l.read(p, nil, nil)
 }
 
-// ReadFunding reports one attempt owned and joined by the original JOIN.
+// ReadFunding reports one traffic attempt owned and joined by the original JOIN.
 // Err is available after Done closes.
 type ReadFunding interface {
 	Done() <-chan struct{}
@@ -212,13 +224,8 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 		// single funded window. A reader can claim it after that predecessor
 		// joins. The existing frame writer gates the actual credit effect.
 		if l.s.borrowForwardingWindowLocked(l) {
-			l.s.mu.Unlock()
-			err := l.s.write(l, ardp.ForwardingCredit(l.id), false)
-			if refused, ok := err.(*frameRetirement); err != nil &&
-				(!ok || refused.lane != l || refused.kind != ardp.KindForwardingCredit) {
-				return 0, err
-			}
-			continue
+			l.forwardingCreditDue = true
+			l.kickReadCreditLocked(trafficReady)
 		}
 		if l.input.size() > 0 {
 			n := l.input.read(p[:min(len(p), int(Window))])
@@ -233,21 +240,15 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 			if !l.closed && !l.handshake {
 				l.pendingCredit += uint32(n) - uncredited
 			}
-			if trafficReady != nil && l.readCreditDueLocked() {
-				l.s.mu.Unlock()
-				// The allowance check can take the original Route session
-				// locks, including this one. Never run it under s.mu.
-				if !trafficReady() {
-					return n, nil
-				}
-				l.s.mu.Lock()
-			}
-			credit := l.takeReadCreditLocked()
+			l.kickReadCreditLocked(trafficReady)
 			l.s.mu.Unlock()
-			return n, l.writeReadCredit(credit)
+			return n, nil
 		}
 		if l.closed {
 			cause := l.cause
+			if cause == nil {
+				cause = l.creditErr
+			}
 			l.s.mu.Unlock()
 			if cause == nil {
 				cause = io.EOF
@@ -258,7 +259,8 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 			l.s.mu.Unlock()
 			return 0, io.EOF
 		}
-		if fund != nil && !checkedFunding {
+		if fund != nil && funding == nil && (!checkedFunding || l.creditDeferred) {
+			l.creditDeferred = false
 			l.s.mu.Unlock()
 			var err error
 			funding, err = fund()
@@ -266,6 +268,11 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 				return 0, err
 			}
 			checkedFunding = true
+			if funding == nil {
+				l.s.mu.Lock()
+				l.kickReadCreditLocked(trafficReady)
+				l.s.mu.Unlock()
+			}
 			continue
 		}
 		var funded <-chan struct{}
@@ -278,26 +285,13 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 					return 0, err
 				}
 				funding = nil
+				l.s.mu.Lock()
+				l.creditDeferred = false
+				l.kickReadCreditLocked(trafficReady)
+				l.s.mu.Unlock()
 				continue
 			default:
 			}
-		} else if l.readCreditDueLocked() {
-			if trafficReady != nil {
-				l.s.mu.Unlock()
-				// Another reader can accrue a deferred grant while this
-				// read waits. Check funding at that new output boundary.
-				if !trafficReady() {
-					checkedFunding = false
-					continue
-				}
-				l.s.mu.Lock()
-			}
-			credit := l.takeReadCreditLocked()
-			l.s.mu.Unlock()
-			if err := l.writeReadCredit(credit); err != nil {
-				return 0, err
-			}
-			continue
 		}
 		if waiter == nil {
 			waiter = l.notifyLocked()
@@ -318,35 +312,6 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 	}
 }
 
-func (l *Lane) readCreditDueLocked() bool {
-	return !l.closed && !l.handshake && l.pendingCredit >= Window/2
-}
-
-func (l *Lane) takeReadCreditLocked() uint32 {
-	if !l.readCreditDueLocked() {
-		return 0
-	}
-	credit := min(l.pendingCredit, Window)
-	l.pendingCredit -= credit
-	l.queuedCredit += credit
-	return credit
-}
-
-func (l *Lane) writeReadCredit(credit uint32) error {
-	if credit == 0 {
-		return nil
-	}
-	before := l.retirementWitness()
-	body := binary.BigEndian.AppendUint32(nil, credit)
-	err := l.s.write(l, ardp.Frame{Kind: ardp.KindCredit, Lane: l.id, Body: body}, false)
-	// A clean peer CLOSE can retire an unnecessary CREDIT before it starts.
-	// Refusal, expiry, local retirement and physical failures still surface.
-	if errors.Is(err, net.ErrClosed) && cleanUnemittedRetirement(ardp.KindCredit, before, l.retirementWitness()) {
-		return nil
-	}
-	return err
-}
-
 // RecordWriteLimit projects immutable framing capacity, not live credit or
 // authority. Subtract this lane's frame header from its original parent's TLS
 // payload bound so nested records do not create extra small BYTES frames.
@@ -361,7 +326,13 @@ func (l *Lane) RecordWriteLimit() int {
 }
 
 func (l *Lane) Write(p []byte) (int, error) {
-	return l.writePayload(p, nil)
+	return l.writePayload(p, nil, nil)
+}
+
+// WriteFunded starts or joins the original refill before each payload frame.
+// Only a frame which cannot be paid from current allowances waits for it.
+func (l *Lane) WriteFunded(p []byte, fund func() (ReadFunding, error)) (int, error) {
+	return l.writePayload(p, nil, fund)
 }
 
 // RelayFrom copies opaque forwarding bytes through the existing frame writer.
@@ -376,7 +347,7 @@ func (l *Lane) RelayFrom(source io.Reader, buffer []byte) error {
 	for {
 		n, readErr := source.Read(input)
 		if n > 0 {
-			if _, err := l.writePayload(input[:n], buffer[:ardp.HeaderSize+n]); err != nil {
+			if _, err := l.writePayload(input[:n], buffer[:ardp.HeaderSize+n], nil); err != nil {
 				return err
 			}
 		}
@@ -389,7 +360,7 @@ func (l *Lane) RelayFrom(source io.Reader, buffer []byte) error {
 	}
 }
 
-func (l *Lane) writePayload(p, buffer []byte) (int, error) {
+func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) (int, error) {
 	l.writeMu.Lock()
 	defer l.writeMu.Unlock()
 	// Relays write opaque bytes directly, without an inner TLS writer to
@@ -414,9 +385,13 @@ func (l *Lane) writePayload(p, buffer []byte) (int, error) {
 		l.s.mu.Lock()
 		if l.closed || l.outputEOF || l.s.stopped {
 			peerEOF := l.peerClosed && !l.peerRefused && !l.localClosed && !l.s.stopped && l.s.failure == nil && !l.physicalWriteFailed
+			cause := l.cause
 			l.s.mu.Unlock()
 			if peerEOF {
 				return n, io.EOF
+			}
+			if fund != nil && cause != nil {
+				return n, cause
 			}
 			return n, net.ErrClosed
 		}
@@ -425,24 +400,75 @@ func (l *Lane) writePayload(p, buffer []byte) (int, error) {
 			return n, os.ErrDeadlineExceeded
 		}
 		credit, end := l.credit, l.writeEnd
-		if credit == 0 && waiter == nil {
+		width := min(len(p), limit)
+		waitCredit := credit == 0 || (l.paidOutput != nil && int(credit) < width)
+		if waitCredit && waiter == nil {
 			waiter = l.notifyLocked()
 		}
 		l.s.mu.Unlock()
-		if credit == 0 {
-			if err := waitLane(waiter.ch, end, &timer); err != nil {
+		var funding ReadFunding
+		if fund != nil {
+			var err error
+			funding, err = fund()
+			if err != nil {
+				return n, err
+			}
+		}
+		funded, err := fundingState(funding)
+		if err != nil {
+			return n, err
+		}
+		if waitCredit {
+			if err := waitLaneOrFunding(waiter.ch, funded, end, &timer); err != nil {
 				return n, err
 			}
 			continue
 		}
-		count := min(len(p), limit, int(credit))
+		count := min(width, int(credit))
 		var wire []byte
 		if buffer != nil {
 			// A partial grant can split a read across turns. Subsequent headers
 			// reuse bytes whose preceding physical write has already returned.
 			wire = buffer[n : n+ardp.HeaderSize+count]
 		}
-		if err := l.s.writeFrame(l, ardp.Frame{Kind: ardp.KindBytes, Lane: l.id, Body: p[:count]}, false, wire); err != nil {
+		err = l.s.writeFrame(l, ardp.Frame{Kind: ardp.KindBytes, Lane: l.id, Body: p[:count]}, false, wire, fund != nil, funding)
+		if blocked, ok := err.(*paidFrameBlocked); ok {
+			// The turn was returned before any debit or TLS output. An ACK
+			// can now take the original writer or advance a lower parent.
+			// Recheck the attempt because the frame may have become blocked
+			// while waiting for credit or the selected physical turn.
+			next, err := fund()
+			if err != nil {
+				return n, err
+			}
+			done, err := fundingState(next)
+			if err != nil {
+				return n, err
+			}
+			if done == nil && !blocked.held {
+				select {
+				case <-blocked.changed:
+					continue
+				default:
+					return n, errors.New("route byte allowance exhausted")
+				}
+			}
+			l.s.mu.Lock()
+			stopped := l.closed || l.outputEOF || l.s.stopped
+			end := l.writeEnd
+			if !stopped && waiter == nil {
+				waiter = l.notifyLocked()
+			}
+			l.s.mu.Unlock()
+			if stopped {
+				continue
+			}
+			if err := waitLaneProgress(waiter.ch, done, blocked.changed, end, &timer); err != nil {
+				return n, err
+			}
+			continue
+		}
+		if err != nil {
 			return n, err
 		}
 		n += count
@@ -492,6 +518,9 @@ func (l *Lane) closeAfterJoin(status byte, returned func() error) error {
 		// including queued credit, must relinquish its turn before close returns.
 		l.writes.Wait()
 		l.deadlines.Wait()
+		l.s.mu.Lock()
+		creditErr := l.creditErr
+		l.s.mu.Unlock()
 		if returned != nil && returned() != nil {
 			status = 1
 		}
@@ -528,6 +557,9 @@ func (l *Lane) closeAfterJoin(status byte, returned func() error) error {
 		}
 		if l.closeErr != nil && !localCapacityRefusal(l.closeErr) {
 			l.s.Retire(l.closeErr)
+		}
+		if creditErr != nil {
+			l.closeErr = errors.Join(l.closeErr, creditErr)
 		}
 	})
 	return l.closeErr
@@ -702,6 +734,14 @@ func (l *Lane) Finish() { l.finish(false) }
 func (l *Lane) FinishDiscardInput() { l.finish(true) }
 
 func (l *Lane) finish(discardInput bool) {
+	l.s.mu.Lock()
+	l.creditSealed = true
+	l.signalLocked()
+	creditDone := l.creditDone
+	l.s.mu.Unlock()
+	if creditDone != nil {
+		<-creditDone
+	}
 	l.s.mu.Lock()
 	if l.finished {
 		l.s.mu.Unlock()

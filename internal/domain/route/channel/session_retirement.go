@@ -33,6 +33,7 @@ func (s *Session) Retire(cause error) {
 	if !s.stopped {
 		s.stopped = true
 		s.failure = cause
+		s.signalPaidOutputLocked()
 		for _, l := range s.lanes {
 			l.stopLocked(cause)
 		}
@@ -110,7 +111,7 @@ func (s *Session) Live() bool {
 func (s *Session) HasRemaining(bytes uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.stopped && !s.finishingRole && s.used <= s.limit && s.limit-s.used >= bytes
+	return !s.stopped && !s.finishingRole && s.availableLocked() >= bytes
 }
 
 // WaitTerminal joins the sole dedicated reader within the original channel

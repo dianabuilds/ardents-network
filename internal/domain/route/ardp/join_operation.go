@@ -6,11 +6,21 @@ import (
 	"time"
 )
 
-const joinCreditVersion = 1
+const joinCreditVersion = 2
+
+// JoinReceiveOffers lists the exact wire offers in descending order.
+func JoinReceiveOffers() [5]uint32 {
+	return [...]uint32{768 << 10, 704 << 10, 256 << 10, 128 << 10, 64 << 10}
+}
 
 // ValidJoinReceiveCredit reports the finite offers of the versioned JOIN.
 func ValidJoinReceiveCredit(bytes uint32) bool {
-	return bytes == 64<<10 || bytes == 128<<10 || bytes == 256<<10
+	for _, offer := range JoinReceiveOffers() {
+		if bytes == offer {
+			return true
+		}
+	}
+	return false
 }
 
 // JoinRequest carries one channel-local request for an opposite-side match.

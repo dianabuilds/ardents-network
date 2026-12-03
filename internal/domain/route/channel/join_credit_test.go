@@ -16,6 +16,9 @@ func TestJoinReceiveOfferUsesOriginalBudget(t *testing.T) {
 		budget     uint64
 		wantCredit uint32
 	}{
+		{"maximum", 768<<10 + joinBatchMemory, 768 << 10},
+		{"one-byte-below-maximum", 768<<10 + joinBatchMemory - 1, 704 << 10},
+		{"two-paid-forwarding-windows", (4 << 20) - (3 << 20) - (48 << 10) - joinOutputHeadroom, 704 << 10},
 		{"large", 256<<10 + joinBatchMemory, 256 << 10},
 		{"middle", 200<<10 + joinBatchMemory, 128 << 10},
 		{"minimum", 80<<10 + joinBatchMemory, 64 << 10},
@@ -24,7 +27,7 @@ func TestJoinReceiveOfferUsesOriginalBudget(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			local, peer := net.Pipe()
 			defer peer.Close()
-			budget := NewBudget(test.budget)
+			budget := NewBudget(test.budget + joinOutputHeadroom)
 			owner := Prepare(t.Context(), local, time.Now().Add(time.Second), 1<<20, nil, false, budget, Handlers{})
 			defer owner.Close()
 			reservation, err := owner.ReserveJoinReceive()
@@ -49,12 +52,13 @@ func TestJoinReceiveOfferUsesOriginalBudget(t *testing.T) {
 func TestJoinNegotiatedReceiveMemoryStaysHeldThroughJoinedClose(t *testing.T) {
 	parentConn, parentPeer := net.Pipe()
 	defer parentPeer.Close()
-	budget := NewBudget(300<<10 + joinBatchMemory)
+	const receiveWindow = 768 << 10
+	budget := NewBudget(receiveWindow + joinBatchMemory + joinOutputHeadroom)
 	end := time.Now().Add(5 * time.Second)
 	parent := Prepare(t.Context(), parentConn, end, 2<<20, nil, false, budget, Handlers{})
 	defer parent.Close()
 	receive, err := parent.ReserveJoinReceive()
-	if err != nil || receive.Credit() != 256<<10 {
+	if err != nil || receive.Credit() != receiveWindow {
 		t.Fatal("original receive reservation absent", err)
 	}
 	defer receive.Release()
@@ -76,7 +80,7 @@ func TestJoinNegotiatedReceiveMemoryStaysHeldThroughJoinedClose(t *testing.T) {
 	if _, _, err := parent.PrepareNegotiatedJoined(t.Context(), input, end, 1<<20, nil, receive, Window); err == nil {
 		t.Fatal("original offer accepted a second claimant")
 	}
-	if lane.credit != 128<<10 || lane.receive != 256<<10 || len(lane.input.storage) != 256<<10 {
+	if lane.credit != 128<<10 || lane.receive != receiveWindow || len(lane.input.storage) != receiveWindow {
 		t.Fatal("directional grant or exact receive allocation differs")
 	}
 	session.Start()
@@ -95,7 +99,7 @@ func TestJoinNegotiatedReceiveMemoryStaysHeldThroughJoinedClose(t *testing.T) {
 	budget.mu.Lock()
 	held := budget.used
 	budget.mu.Unlock()
-	if held != 256<<10+joinBatchMemory {
+	if held != receiveWindow+joinBatchMemory {
 		t.Fatal("received bytes double-charged or returned the live reservation", held)
 	}
 	release, err := lane.RetainJoinBatch()
@@ -118,7 +122,7 @@ func TestJoinNegotiatedReceiveMemoryStaysHeldThroughJoinedClose(t *testing.T) {
 	budget.mu.Unlock()
 	release()
 	release()
-	if held != 256<<10+joinBatchMemory {
+	if held != receiveWindow+joinBatchMemory {
 		t.Fatal("the live batch lost its memory before it joined", held)
 	}
 	if err := <-closed; err != nil {

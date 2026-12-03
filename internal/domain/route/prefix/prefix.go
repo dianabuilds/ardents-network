@@ -621,7 +621,16 @@ func (p *Prefix) Close() error {
 	}
 	p.once.Do(func() {
 		p.Seal()
+		// Explicit Close can join both framing owners before their callbacks
+		// record a cancellation already observed by this Prefix lifetime.
+		var callerErr error
+		if p.caller != nil && p.ctx.Err() != nil {
+			callerErr = p.caller.Err()
+		}
 		p.err = p.closeOpening()
+		if p.err == nil {
+			p.err = callerErr
+		}
 	})
 	<-p.done
 	return p.err

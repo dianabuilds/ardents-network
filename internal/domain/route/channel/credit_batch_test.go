@@ -45,12 +45,14 @@ func consumeBeforeCredit(t *testing.T, peer net.Conn, lane *Lane, count int) {
 
 type creditBatchConn struct {
 	net.Conn
-	credits atomic.Int32
+	credits     atomic.Int32
+	creditBytes atomic.Uint32
 }
 
 func (c *creditBatchConn) Write(raw []byte) (int, error) {
-	if len(raw) >= ardp.HeaderSize && raw[6] == ardp.KindCredit {
+	if len(raw) == ardp.HeaderSize+4 && raw[6] == ardp.KindCredit {
 		c.credits.Add(1)
+		c.creditBytes.Add(binary.BigEndian.Uint32(raw[ardp.HeaderSize:]))
 	}
 	return c.Conn.Write(raw)
 }
@@ -94,8 +96,11 @@ func TestCreditBatchMakesProgressAcrossWindows(t *testing.T) {
 		if err := <-sent; err != nil || !bytes.Equal(got.Bytes(), body) {
 			t.Fatal("batched credit stalled or changed bytes", err)
 		}
-		if count := observed.credits.Load(); count < 5 || count > 6 {
-			t.Fatal("credit was lost or fragmented per read", count)
+		synctest.Wait()
+		granted := observed.creditBytes.Load()
+		if count := observed.credits.Load(); count < 3 || count > 6 ||
+			granted > uint32(len(body)) || uint32(len(body))-granted >= Window/2 {
+			t.Fatal("credit was lost or fragmented per read", count, granted)
 		}
 	})
 }
@@ -141,10 +146,7 @@ func TestCreditBatchQueuedOutputDoesNotGrantPeerBytes(t *testing.T) {
 		consumeBeforeCredit(t, peer, lane, int(Window/2)-1)
 		// A sibling retains the physical turn before this CREDIT can start.
 		sibling := lifecycleLane(t, s, 3)
-		release, err := s.turn(sibling, ardp.Frame{Kind: ardp.KindBytes, Lane: 3, Body: []byte{2}}, false, ardp.HeaderSize+1)
-		if err != nil {
-			t.Fatal(err)
-		}
+		release := holdOutput(t, sibling, ardp.Frame{Kind: ardp.KindBytes, Lane: 3, Body: []byte{2}})
 		defer release()
 		if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: lane.id, Body: []byte{42}}); err != nil {
 			t.Fatal(err)
@@ -152,6 +154,9 @@ func TestCreditBatchQueuedOutputDoesNotGrantPeerBytes(t *testing.T) {
 		consumed := make(chan error, 1)
 		go func() { var body [1]byte; _, err := lane.Read(body[:]); consumed <- err }()
 		synctest.Wait()
+		if err := <-consumed; err != nil {
+			t.Fatal("accepted input depends on queued output", err)
+		}
 		s.mu.Lock()
 		queued := lane.queuedCredit == Window/2 && lane.pendingCredit == 0
 		s.mu.Unlock()
@@ -174,8 +179,11 @@ func TestCreditBatchQueuedOutputDoesNotGrantPeerBytes(t *testing.T) {
 		default:
 			t.Fatal("queued CREDIT authorized extra input")
 		}
-		if err := <-consumed; err == nil {
-			t.Fatal("peer credit violation disappeared from queued consumption")
+		s.mu.Lock()
+		cause := s.failure
+		s.mu.Unlock()
+		if cause == nil || cause.Error() != "route receive credit exhausted" {
+			t.Fatal("peer credit violation disappeared from original outcome", cause)
 		}
 	})
 }

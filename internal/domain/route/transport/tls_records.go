@@ -7,6 +7,10 @@ import (
 	"net"
 )
 
+// TLS13RecordOverhead is the header, inner content type and AEAD tag of a
+// retained Route TLS record. Route role TLS disables dynamic record sizing.
+const TLS13RecordOverhead = 5 + 1 + 16
+
 // TLSWriteLimit projects only physical record capacity through the original
 // connection. It grants no credit or authority and performs no I/O. A framed
 // lower stream accounts for its own headers before returning its payload limit.
@@ -15,7 +19,7 @@ func TLSWriteLimit(conn net.Conn) int {
 		switch current := conn.(type) {
 		case *tls.Conn:
 			if current.ConnectionState().Version == tls.VersionTLS13 {
-				return min(16<<10, TLSWriteLimit(current.NetConn())) - 5 - 1 - 16
+				return min(16<<10, TLSWriteLimit(current.NetConn())) - TLS13RecordOverhead
 			}
 			return 16 << 10
 		case interface{ RecordWriteLimit() int }:

@@ -204,9 +204,13 @@ both successful RESULT writes have returned.
 
 Unpaired setup ends at the earlier original request bound or thirty seconds from
 reservation ([ADR-0121](../adr/0121-bound-installed-connection-setup.md)). Paired data uses the original admitted parent/State/duty bounds,
-64, 128 or 256 KiB of receive credit per direction, dedicated JOIN BYTES at most 64 KiB and
-the original shared queue budget. The endpoint holds its receive reservation
-through joined cleanup. Incompatible versions refuse before data. Setup, control,
+64, 128, 256, 704 or 768 KiB of receive credit per direction, dedicated JOIN BYTES at
+most 64 KiB and the original shared queue budget. Each holder prefers the
+largest offer it can reserve with its existing staging while leaving room
+for a maximum nested output. It holds that
+reservation through joined cleanup. [ADR-0139](../adr/0139-expand-the-funded-data-join-receive-window.md)
+pins the version 2 data JOIN ALPN before presenting JOIN admission. The version 2
+JOIN and RESULT bind the exact offers. Setup, control,
 headers, data and terminal traffic count toward paid allowance. CREDIT returns
 only after consumption. [ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md)
 permits one in-flight class-2 ADMIT per active side on lane zero. The receiving
@@ -218,17 +222,27 @@ traffic survive the exchange. Forwarding parents keep their own paid accounts.
 An Endpoint can drain JOIN bytes accepted and debited by its framing reader
 while its Forwarding allowance is being replenished. An empty read prepares
 the original paid allowance and waits for either that result or newly accepted
-bytes covered by the existing grant. Payload writes wait for funding before
-output. The original JOIN shares at most one funding attempt across readers
-and writers, bounded by its admitted lifetime. Close cancels and joins that
-attempt before returning the parent; a funding refusal remains available to
-the next operation that needs the allowance.
+bytes covered by the existing grant. Reads and payload writes share one
+funding attempt on the original JOIN. The 16 MiB low-water check on JOIN,
+Interior and Entry starts funding. Each payload frame still enters the
+original writer. Admission there accounts for its actual ARDP frame and holds
+the exact nested TLS and ARDP charges on its original Forwarding lanes before
+starting output. A lower writer converts those held bytes to its normal debit
+as it selects each TLS record's enclosing frame. Control and termination can
+use the 16 KiB of paid allowance left by payload on each level. The existing
+control queue and actual wire debits still apply. A frame that cannot fit
+returns its output turn before waiting. It can retry when the limiting account
+changes, including on that parent's ACK while another refill is still pending.
+Close cancels and joins the original funding attempt before returning the
+parent and retains an independent funding failure in the joined work result.
 
 If returning CREDIT requires replenishment, consumed bytes stay in the
-existing pending credit counter. Once the allowance is ready, the reader
-returns eligible batches through the ordinary frame writer, including before
-it waits on an empty queue. Only physical CREDIT output increases the peer's
-usable grant.
+pending credit counter. The empty reader or paid writer prepares the same
+funding attempt. The lane's joined credit writer returns eligible batches
+through ordinary frame output as allowance becomes ready. Buffered reads can
+continue during that output. Only physical CREDIT admission increases the
+peer's usable grant. Lane retirement joins the credit writer before its
+terminal frame and resource return.
 
 Each relay direction reads the header and body into its reserved frame buffer.
 It validates the header before reading the body, then validates the complete
@@ -236,6 +250,16 @@ frame and debits the paired credit before forwarding the same encoded bytes.
 The buffer stays with its pump through physical output and is cleared when the
 pump joins. Locally generated acknowledgements and terminal frames use the
 ordinary encoder.
+The pump lends one bounded token copy to its original side's refill worker.
+The pump continues forwarding frames covered by the old allowance during
+reservation and spend. The worker charges intervening traffic against the
+replacement at the ADMIT's position and uses the same serialized output for
+ACCEPT. Each side observes its original authority before queuing prepared
+output. Prepared relay frames and acknowledgements take turns in arrival
+order. A selected writer reobserves after intervening output, then checks
+pair state and charges the frame at admission. Seal cancels the refill worker.
+The pair joins it and both pumps before terminal output and resource return,
+preserving original failures.
 
 Forwarding parents preserve an already selected directional EOF through
 bounded physical join when the dedicated child closes. Its exact original

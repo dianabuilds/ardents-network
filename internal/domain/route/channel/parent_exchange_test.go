@@ -230,18 +230,18 @@ func TestHolderRefillCanceledDuringCurrentnessStartsNoAdmit(t *testing.T) {
 	conn := newLifecycleConn(false)
 	operation := &refillDeferredCaller{Context: context.Background()}
 	var s *Session
-	selected := false
+	prepared := false
 	check := func() error {
 		if s == nil {
 			return nil
 		}
 		s.mu.Lock()
-		writerSelected := s.writing
+		frameReserved := s.controlQueued != 0
 		s.mu.Unlock()
-		if writerSelected {
-			// The writer has selected its turn and its observation completes
-			// after cancellation; propagation into lane state remains delayed.
-			selected = true
+		if frameReserved {
+			// The write's final observation completes after cancellation;
+			// propagation into lane state remains delayed.
+			prepared = true
 			operation.canceled.Store(true)
 		}
 		return nil
@@ -259,8 +259,8 @@ func TestHolderRefillCanceledDuringCurrentnessStartsNoAdmit(t *testing.T) {
 	conn.mu.Lock()
 	emitted := len(conn.output)
 	conn.mu.Unlock()
-	if !selected || used != 0 || emitted != 0 {
-		t.Fatalf("canceled operation started ADMIT: selected=%v used=%d emitted=%d", selected, used, emitted)
+	if !prepared || used != 0 || emitted != 0 {
+		t.Fatalf("canceled operation started ADMIT: prepared=%v used=%d emitted=%d", prepared, used, emitted)
 	}
 }
 

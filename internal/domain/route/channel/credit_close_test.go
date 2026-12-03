@@ -252,13 +252,15 @@ func TestCREDITCloseGraceCannotExtendOriginalOrFirstCleanupBound(t *testing.T) {
 				}
 				// Do not consume the remaining frame. Its actual pipe write must fail at
 				// the retained earlier bound, never become a clean terminal outcome.
-				if err := <-f.consumed; !errors.Is(err, os.ErrDeadlineExceeded) {
-					t.Fatal("missing original bounded physical timeout", err)
+				if err := <-closed; !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatal("missing original bounded physical timeout in joined lane", err)
 				}
 				if time.Now() != expected {
 					t.Fatalf("physical CREDIT ended at %s want %s", time.Now(), expected)
 				}
-				<-closed
+				if err := <-f.consumed; err != nil {
+					t.Fatal("accepted bytes depended on CREDIT completion", err)
+				}
 				if err := f.s.Close(); !errors.Is(err, os.ErrDeadlineExceeded) {
 					t.Fatal("bounded CREDIT timeout disappeared from terminal", err)
 				}
@@ -307,10 +309,12 @@ func TestCREDITPeerClosedLocalCloseJoinsLatePhysicalFailure(t *testing.T) {
 			t.Fatal("original control capacity returned before physical join", held)
 		}
 		unblock()
-		if err := <-f.consumed; !errors.Is(err, late) {
-			t.Fatal("late CREDIT writer cause lost", err)
+		if err := <-f.consumed; err != nil {
+			t.Fatal("accepted bytes depended on CREDIT completion", err)
 		}
-		<-closed
+		if err := <-closed; !errors.Is(err, late) {
+			t.Fatal("late CREDIT writer cause lost by joined lane", err)
+		}
 		result := <-joined
 		if !errors.Is(result, late) || f.s.Close() != result {
 			t.Fatal("joined terminal lost/replaced late CREDIT failure", result)

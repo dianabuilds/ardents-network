@@ -477,7 +477,9 @@ reservations remain separate and grant no bypass of these Route limits.
 
 Within `route/channel`, child opening, physical output and Session retirement
 use the same original Session. Both OPEN directions share the capacity owner.
-The lane owns consumption and the frame writer credits only physical emission.
+The lane owns consumption and the joined writer that returns the grant.
+The framing owner prepares output before taking its physical turn and credits
+only physical emission.
 Retirement retains each source's native failure through reader, writer and
 child joins. Prefix, receiving roles and the paired JOIN use these same
 operations and retain their own role authority and completion.
@@ -485,6 +487,13 @@ For a paired JOIN the receiving Endpoint reserves its offered window in the
 original framing budget before sending the JOIN operation. Rendezvous binds
 the two directional grants to those offers. The joined Endpoint lane holds
 its reserved receive storage through physical retirement.
+Its version 2 data JOIN TLS profile pins the exact wire edition before token
+presentation. The holder chooses the largest offer that fits the original
+framing budget with its existing staging and room for maximum nested output.
+For live paid output, JOIN starts its original funding attempt at the
+low-water threshold. The framing writer holds paid wire charges on the exact
+nested Forwarding lanes before emitting a JOIN frame. Rendezvous retains and
+joins one refill worker per side, while the physical pumps forward paid bytes.
 
 ## Node composition: original lifetime boundary
 

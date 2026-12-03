@@ -25,4 +25,5 @@ const (
 	ClosedCarrierQUIC  CarrierProfile = "ardents-carrier-quic-v2"
 	ClosedRouteProfile                = "ardents-route-v3"
 	ClosedRouteALPN                   = ClosedRouteProfile + "-join-refill-1"
+	ClosedJoinRoleALPN                = ClosedRouteProfile + "-data-join-2"
 )

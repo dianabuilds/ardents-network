@@ -1,11 +1,13 @@
 package pairing
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
 	"math"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -58,9 +60,16 @@ func (s *joinSide) account(n uint64, terminal bool) (uint64, error) {
 	if p != nil {
 		p.owner.mu.Lock()
 		defer p.owner.mu.Unlock()
-		if p.sealed && !terminal {
-			return 0, &joinPairSealed{}
-		}
+	}
+	return s.accountLocked(n, terminal)
+}
+
+func (s *joinSide) accountLocked(n uint64, terminal bool) (uint64, error) {
+	if err := s.currentCaller(); err != nil {
+		return 0, err
+	}
+	if s.pair != nil && s.pair.sealed && !terminal {
+		return 0, &joinPairSealed{}
 	}
 	if s.used > s.limit || n > s.limit-s.used {
 		return 0, errors.New("route JOIN allowance exhausted")
@@ -160,19 +169,57 @@ func (s *joinSide) writeFrame(f ardp.Frame) error {
 }
 
 func (s *joinSide) write(f ardp.Frame, wire []byte) error {
-	s.output.Lock()
-	defer s.output.Unlock()
-	if s.pair != nil {
-		s.pair.owner.mu.Lock()
-		s.activeKind = f.Kind
-		s.pair.owner.mu.Unlock()
-		defer func() {
-			s.pair.owner.mu.Lock()
-			s.activeKind = 0
-			s.pair.owner.mu.Unlock()
-		}()
+	before := s.servedOutput.Load()
+	if err := s.current(); err != nil {
+		return err
 	}
-	if _, err := s.account(uint64(ardp.HeaderSize+len(f.Body)), f.Kind == ardp.KindClose); err != nil {
+
+	// Only prepared writers claim a place, in arrival order. The relay can
+	// keep writing during refill preparation, and cannot pass a ready ACK.
+	s.outputMu.Lock()
+	turn := s.nextOutput
+	s.nextOutput++
+	if turn != s.servedOutput.Load() && s.outputReady == nil {
+		s.outputReady = sync.NewCond(&s.outputMu)
+	}
+	for turn != s.servedOutput.Load() {
+		s.outputReady.Wait()
+	}
+	s.outputMu.Unlock()
+	defer func() {
+		s.outputMu.Lock()
+		s.servedOutput.Add(1)
+		if s.outputReady != nil {
+			s.outputReady.Broadcast()
+		}
+		s.outputMu.Unlock()
+	}()
+
+	// A preceding output makes the selected writer reobserve before it can
+	// account the frame. Its place is already fixed through physical join.
+	if turn != before {
+		if err := s.current(); err != nil {
+			return err
+		}
+	}
+	cost := uint64(ardp.HeaderSize + len(f.Body))
+	terminal := f.Kind == ardp.KindClose
+	if p := s.pair; p != nil {
+		p.owner.mu.Lock()
+		_, err := s.accountLocked(cost, terminal)
+		if err == nil {
+			s.activeKind = f.Kind
+		}
+		p.owner.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		defer func() {
+			p.owner.mu.Lock()
+			s.activeKind = 0
+			p.owner.mu.Unlock()
+		}()
+	} else if _, err := s.accountLocked(cost, terminal); err != nil {
 		return err
 	}
 	var output framing.FrameOutput
@@ -185,14 +232,11 @@ func (s *joinSide) write(f ardp.Frame, wire []byte) error {
 	return output.Err()
 }
 
-// The request pays from the original allowance. Keep charging relay traffic
-// during durable admission. Only this side's pump can commit the new limit.
-func (s *joinSide) acceptRefill(witness uint64, body []byte) error {
+// The pump lends one bounded copy of the paid ADMIT to its own side's worker.
+// Until the worker returns the ACK, another exchange on this side is invalid.
+func (s *joinSide) startRefill(witness uint64, body []byte) error {
 	if len(body) != 355 || body[0] != 2 || s.refill == nil {
 		return errors.New("invalid JOIN replenishment")
-	}
-	if err := s.current(); err != nil {
-		return err
 	}
 	p := s.pair
 	p.owner.mu.Lock()
@@ -200,14 +244,51 @@ func (s *joinSide) acceptRefill(witness uint64, body []byte) error {
 		p.owner.mu.Unlock()
 		return errors.New("JOIN has no remaining refill allowance")
 	}
+	if s.cancelRefill != nil {
+		p.owner.mu.Unlock()
+		return errors.New("JOIN replenishment already in progress")
+	}
 	remaining := s.limit - witness
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.cancelRefill = cancel
+	token := append([]byte(nil), body[1:]...)
+	p.refills.Add(1)
 	p.owner.mu.Unlock()
-	allowance, err := s.refill(s.ctx, remaining, body[1:])
-	if err := errors.Join(err, s.current()); err != nil {
+	go func() {
+		defer p.refills.Done()
+		defer clear(token)
+		err := s.acceptRefill(ctx, witness, remaining, token)
+		stop := ctx.Err()
+		cancel()
+		p.owner.mu.Lock()
+		s.cancelRefill = nil
+		_, sealed := err.(*joinPairSealed)
+		if err != nil && !sealed && !framing.OnlyCancellation(err, stop) {
+			p.refillErr = errors.Join(p.refillErr, err)
+			p.sealLocked(nil)
+		}
+		p.owner.mu.Unlock()
+	}()
+	return nil
+}
+
+// Charge intervening traffic against the replacement at the ADMIT's original
+// accounting position. ACK still shares the exact side's serialized writer.
+func (s *joinSide) acceptRefill(ctx context.Context, witness, remaining uint64, token []byte) error {
+	if err := errors.Join(ctx.Err(), s.current(), ctx.Err()); err != nil {
 		return err
 	}
+	allowance, err := s.refill(ctx, remaining, token)
+	if err := errors.Join(err, ctx.Err(), s.current()); err != nil {
+		return err
+	}
+	p := s.pair
 	p.owner.mu.Lock()
-	if p.sealed || allowance == 0 || witness > math.MaxUint64-allowance || s.used > witness+allowance {
+	if p.sealed {
+		p.owner.mu.Unlock()
+		return &joinPairSealed{}
+	}
+	if allowance == 0 || witness > math.MaxUint64-allowance || s.used > witness+allowance {
 		p.owner.mu.Unlock()
 		return errors.New("JOIN replenishment no longer current")
 	}
@@ -241,7 +322,7 @@ func (s *joinSide) pump(peer *joinSide) joinPumpResult {
 			return joinPumpResult{err: err}
 		}
 		if f.Lane == 0 {
-			err := s.acceptRefill(f.witness, f.Body)
+			err := s.startRefill(f.witness, f.Body)
 			clear(f.Body)
 			if err != nil {
 				return joinPumpResult{err: err}
@@ -356,21 +437,21 @@ func (p *joinPair) relay(sides [2]*joinSide) {
 		p.stop(nil)
 		<-completed
 		<-completed
+		p.joinRefills()
 		return
 	}
 	if !first.terminal {
 		p.stop(first.err)
 		<-completed
+		p.joinRefills()
 		return
 	}
 	p.owner.mu.Lock()
-	if !p.sealed {
-		p.sealed = true
-		if first.status != 0 {
-			p.err = errors.New("route JOIN peer refused")
-		}
-		close(p.stopped)
+	var cause error
+	if first.status != 0 {
+		cause = errors.New("route JOIN peer refused")
 	}
+	p.sealLocked(cause)
 	p.owner.mu.Unlock()
 	// Seal before interrupting both pumps. A directional EOF never reaches
 	// this path. Physical write failure remains visible even during cleanup.
@@ -384,6 +465,7 @@ func (p *joinPair) relay(sides [2]*joinSide) {
 		}
 	}
 	second := <-completed
+	refillErr := p.joinRefills()
 	secondErr := second.err
 	if second.terminal && second.status != 0 {
 		secondErr = errors.Join(secondErr, errors.New("route JOIN opposite peer refused"))
@@ -396,7 +478,7 @@ func (p *joinPair) relay(sides [2]*joinSide) {
 		p.err = errors.Join(p.err, secondErr)
 		p.owner.mu.Unlock()
 	}
-	if sides[0].physicalErr != nil || sides[1].physicalErr != nil || secondErr != nil {
+	if sides[0].physicalErr != nil || sides[1].physicalErr != nil || secondErr != nil || refillErr != nil {
 		// A damaged framing boundary admits no later encoded output. Retire
 		// physically, preserving the already joined failure, instead of trying
 		// to manufacture a terminal success after a partial frame.
@@ -422,4 +504,13 @@ func (p *joinPair) relay(sides [2]*joinSide) {
 			break
 		}
 	}
+}
+
+// The pumps are already joined, so no further ADMIT can start a worker.
+func (p *joinPair) joinRefills() error {
+	p.refills.Wait()
+	p.owner.mu.Lock()
+	defer p.owner.mu.Unlock()
+	p.err = errors.Join(p.err, p.refillErr)
+	return p.refillErr
 }

@@ -25,6 +25,11 @@ type JoinReceiveReservation struct {
 // writer-turn charge.
 const joinBatchMemory = 2 * ardp.MaximumJoinBytes
 
+// A selected JOIN frame holds its queue charge while one frame at each
+// Forwarding level enters the same principal's writer. Leave enough space
+// for that simultaneous output when choosing the long-lived receive offer.
+const joinOutputHeadroom = ardp.MaximumJoinBytes + ardp.HeaderSize + 2*(ardp.MaximumBodySize+ardp.HeaderSize)
+
 // RetainJoinBatch holds the original JOIN reservation through one outer TLS
 // writer, including staging before it enters the scheduled lane writer.
 func (l *Lane) RetainJoinBatch() (func(), error) {
@@ -58,8 +63,8 @@ func (s *Session) ReserveJoinReceive() (*JoinReceiveReservation, error) {
 	if s.stopped || s.finishingRole || s.ctx.Err() != nil {
 		return nil, net.ErrClosed
 	}
-	for _, credit := range [...]uint32{256 << 10, 128 << 10, Window} {
-		if s.queues.reserve(uint64(credit) + joinBatchMemory) {
+	for _, credit := range ardp.JoinReceiveOffers() {
+		if s.queues.reserveLeaving(uint64(credit)+joinBatchMemory, joinOutputHeadroom) {
 			reservation := &JoinReceiveReservation{owner: s, credit: credit}
 			reservation.self = reservation
 			return reservation, nil

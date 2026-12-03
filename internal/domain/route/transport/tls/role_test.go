@@ -42,6 +42,68 @@ type roleAcceptance struct {
 	err        error
 }
 
+func TestDataJoinRolePinsItsALPN(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		joinClient   bool
+		joinServer   bool
+		wantAccepted bool
+	}{
+		{name: "current-join", joinClient: true, joinServer: true, wantAccepted: true},
+		{name: "old-holder", joinServer: true},
+		{name: "old-rendezvous", joinClient: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := time.Now()
+			end := now.Add(time.Second)
+			certificate, key := roleCertificate(t, now.Add(-time.Minute), now.Add(time.Minute))
+			local, peer := net.Pipe()
+			defer local.Close()
+			defer peer.Close()
+			open, accept := roletls.OpenRole, roletls.AcceptRole
+			if test.joinClient {
+				open = roletls.OpenJoinRole
+			}
+			if test.joinServer {
+				accept = roletls.AcceptJoinRole
+			}
+			accepted := make(chan roleAcceptance, 1)
+			go func() {
+				conn, err := accept(t.Context(), peer, certificate, end)
+				accepted <- roleAcceptance{conn, err}
+			}()
+			client, clientErr := open(t.Context(), local, key, end)
+			server := <-accepted
+			if !test.wantAccepted {
+				if client != nil || server.connection != nil || clientErr == nil || server.err == nil {
+					t.Fatal("mismatched JOIN protocol published a role stream", clientErr, server.err)
+				}
+				return
+			}
+			if err := errors.Join(clientErr, server.err); err != nil {
+				t.Fatal(err)
+			}
+			var exported [2][]byte
+			for i, conn := range []*stdtls.Conn{client, server.connection} {
+				if conn.ConnectionState().NegotiatedProtocol != "ardents-route-v3-data-join-2" {
+					t.Fatal("wrong negotiated JOIN ALPN")
+				}
+				exporter, err := transport.ClosedRoleTLSExporter(transport.Retain(conn))
+				if err != nil {
+					t.Fatal(err)
+				}
+				exported[i], err = exporter("EXPORTER-route-join-edition-test", nil, 32)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !bytes.Equal(exported[0], exported[1]) {
+				t.Fatal("JOIN peers derived different authenticated binding")
+			}
+		})
+	}
+}
+
 func TestRetainedTLSReadPreservesOriginalPeerEOFProvenance(t *testing.T) {
 	for _, localClose := range []bool{false, true} {
 		t.Run(map[bool]string{false: "peer", true: "local"}[localClose], func(t *testing.T) {
@@ -397,7 +459,7 @@ func TestRoleTLSSharedAuthenticationRejectsWrongProfileAndClientIdentity(t *test
 		{Version: stdtls.VersionTLS13, NegotiatedProtocol: "ardents-route-v3-forwarding-credit-1"},
 		{Version: stdtls.VersionTLS13, NegotiatedProtocol: "ardents-route-v3-join-refill-1", PeerCertificates: []*x509.Certificate{{}}},
 	} {
-		if transport.ValidateRoleTLS(state, [32]byte{}, true) == nil {
+		if transport.ValidateRoleTLS(state, [32]byte{}, true, transport.ClosedRouteALPN) == nil {
 			t.Fatal("invalid negotiated role state accepted")
 		}
 	}

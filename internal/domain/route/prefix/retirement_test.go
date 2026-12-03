@@ -141,6 +141,45 @@ func TestPrefixCleanupReceiptSeparatesOriginalCancellationFromPhysicalFailure(t 
 	}
 }
 
+func TestPrefixCloseRetainsCallerCancellationBeforeFramingObservers(t *testing.T) {
+	caller, cancel := context.WithCancel(t.Context())
+	ctx, stop := context.WithCancel(caller)
+	defer stop()
+	entry, entryPeer := net.Pipe()
+	defer entryPeer.Close()
+	interior, interiorPeer := net.Pipe()
+	defer interiorPeer.Close()
+	end := time.Now().Add(time.Minute)
+	queues := framing.NewBudget(4 << 20)
+	framingParent := &prefixDeferredPropagation{Context: ctx}
+	p := &Prefix{ctx: ctx, caller: caller, cancel: stop, done: make(chan struct{}), closing: make(chan struct{}),
+		entry:    framing.Prepare(framingParent, entry, end, 32<<20, nil, false, queues, framing.Handlers{}),
+		interior: framing.Prepare(framingParent, interior, end, 32<<20, nil, false, queues, framing.Handlers{}),
+	}
+	p.self = p
+	var released int
+	p.release = func() error {
+		released++
+		return nil
+	}
+	p.entry.Start()
+	p.interior.Start()
+	go func() {
+		// Let explicit Close seal before the Prefix watcher handles the
+		// propagated cancellation. Both physical readers must still join.
+		<-p.closing
+		p.watch(func() error { return nil }, nil)
+	}()
+	cancel()
+	result := p.Close()
+	if !errors.Is(result, context.Canceled) || p.Close() != result || released != 1 {
+		t.Fatal("explicit join lost the original caller result", result, released)
+	}
+	if physical, joined := p.CleanupResult(); physical != nil || !joined {
+		t.Fatal("caller cancellation changed the actual physical cleanup", physical, joined)
+	}
+}
+
 // The virtual clock and manually delivered idle event isolate physical loan
 // retention; they do not qualify the real300+60 Publication timing boundary.
 func TestBoundedLifetimeSurvivesQuietIdleThenJoinsOriginalUsers(t *testing.T) {

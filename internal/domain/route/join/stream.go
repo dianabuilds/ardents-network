@@ -189,19 +189,13 @@ func (j *Joined) Write(body []byte) (int, error) {
 	if err := j.acquisition.current(); err != nil {
 		return 0, err
 	}
-	if j.fund != nil && len(body) > 0 {
-		funding, err := j.prepareTraffic()
-		if err != nil {
-			return 0, err
-		}
-		if funding != nil {
-			<-funding.Done()
-			if err := funding.Err(); err != nil {
-				return 0, err
-			}
-		}
+	var n int
+	var err error
+	if j.fund == nil {
+		n, err = j.lane.Write(body)
+	} else {
+		n, err = j.lane.WriteFunded(body, j.prepareTraffic)
 	}
-	n, err := j.lane.Write(body)
 	return n, errors.Join(err, j.acquisition.current())
 }
 
@@ -298,7 +292,7 @@ func (j *Joined) closePhysical() error {
 	j.once.Do(func() {
 		j.stopOnce.Do(func() { close(j.retiring) })
 		<-j.watcherDone
-		j.joinFunding()
+		funding := j.joinFunding()
 		if j.terminal == nil {
 			// Sending local CLOSE does not prove the pair's opposite writer
 			// joined. Read its authenticated terminal before retiring the lower
@@ -320,7 +314,7 @@ func (j *Joined) closePhysical() error {
 		if parent != nil {
 			parent = fmt.Errorf("JOIN parent retirement: %w", parent)
 		}
-		j.result = errors.Join(terminal, session, parent)
+		j.result = errors.Join(terminal, session, parent, funding)
 	})
 	return j.result
 }
