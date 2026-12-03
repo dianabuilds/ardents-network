@@ -1,0 +1,258 @@
+diff --git a/internal/domain/route/channel/credit_experiment.go b/internal/domain/route/channel/credit_experiment.go
+new file mode 100644
+--- /dev/null
++++ b/internal/domain/route/channel/credit_experiment.go
+@@ -0,0 +1,43 @@
++package channel
++
++import ("log"; "sync"; "time")
++
++type localCreditTimeline struct {
++    stream, position, occurrences uint64
++    elapsed time.Duration
++}
++
++var traceCreditState = struct {
++    sync.Mutex
++    next uint64
++    streams map[any]map[string]*localCreditTimeline
++}{streams: make(map[any]map[string]*localCreditTimeline)}
++var traceCreditStart = time.Now()
++
++func traceCredit(stream any, stage string, size uint64, elapsed time.Duration) {
++    traceCreditState.Lock()
++    defer traceCreditState.Unlock()
++    stages := traceCreditState.streams[stream]
++    if stages == nil {
++        traceCreditState.next++
++        stages = map[string]*localCreditTimeline{"": {stream: traceCreditState.next}}
++        traceCreditState.streams[stream] = stages
++    }
++    position := stages[stage]
++    if position == nil {
++        position = &localCreditTimeline{stream: stages[""].stream}
++        stages[stage] = position
++    }
++    previous := position.position
++    position.position += size
++    position.occurrences++
++    position.elapsed += elapsed
++    // Fixed numeric local positions only. Sample each 256 KiB, or every
++    // 64th size-less wait. Counters remain cumulative through each sample.
++    if (size != 0 && previous>>18 == position.position>>18) ||
++       (size == 0 && position.occurrences != 1 && position.occurrences%64 != 0) {
++        return
++    }
++    log.Printf("jointrace channel %d %s %d %d %d %d", position.stream,
++        stage, position.position, position.occurrences, time.Since(traceCreditStart).Nanoseconds(), position.elapsed.Nanoseconds())
++}
+diff --git a/internal/domain/route/channel/lane.go b/internal/domain/route/channel/lane.go
+--- a/internal/domain/route/channel/lane.go
++++ b/internal/domain/route/channel/lane.go
+@@ -203,0 +204 @@
++            if l.s.joinReceiveLane == l { traceCredit(l, "consumed", uint64(n), 0) }
+@@ -220,0 +222 @@
++                    if l.s.joinReceiveLane == l { traceCredit(l, "queued", uint64(credited), 0) }
+@@ -227 +229,4 @@
+-				if err := l.s.write(l, ardp.Frame{Kind: ardp.KindCredit, Lane: l.id, Body: body}, false); err != nil {
++                creditStart := time.Now()
++                err := l.s.write(l, ardp.Frame{Kind: ardp.KindCredit, Lane: l.id, Body: body}, false)
++                if l.s.joinReceiveLane == l { traceCredit(l, "consumer-credit", uint64(credited), time.Since(creditStart)) }
++                if err != nil {
+@@ -354 +359,4 @@
+-			if err := waitLane(waiter.ch, end, &timer); err != nil {
++            start := time.Now()
++            err := waitLane(waiter.ch, end, &timer)
++            if l.s.joinReceiveLane == l { traceCredit(l, "zero-credit", 0, time.Since(start)) }
++            if err != nil {
+@@ -366 +374,4 @@
+-		if err := l.s.writeFrame(l, ardp.Frame{Kind: ardp.KindBytes, Lane: l.id, Body: p[:count]}, false, wire); err != nil {
++		start := time.Now()
++        err := l.s.writeFrame(l, ardp.Frame{Kind: ardp.KindBytes, Lane: l.id, Body: p[:count]}, false, wire)
++        if l.s.joinReceiveLane == l { traceCredit(l, "body-write", uint64(count), time.Since(start)) }
++        if err != nil {
+diff --git a/internal/domain/route/channel/session.go b/internal/domain/route/channel/session.go
+--- a/internal/domain/route/channel/session.go
++++ b/internal/domain/route/channel/session.go
+@@ -394 +394,2 @@
+-				l.signalLocked()
++                if s.joinReceiveLane == l { traceCredit(l, "received", uint64(len(f.Body)), 0) }
++                l.signalLocked()
+@@ -402 +403,2 @@
+-				l.sendCreditMetric.Increase(uint64(n))
++                if s.joinReceiveLane == l { traceCredit(l, "credit-applied", uint64(n), 0) }
++                l.sendCreditMetric.Increase(uint64(n))
+diff --git a/internal/domain/route/channel/physical_output.go b/internal/domain/route/channel/physical_output.go
+--- a/internal/domain/route/channel/physical_output.go
++++ b/internal/domain/route/channel/physical_output.go
+@@ -256 +256,3 @@
+-	release, err := s.turn(l, f, terminal, uint64(ardp.HeaderSize+len(f.Body)))
++	turnStart := time.Now()
++    release, err := s.turn(l, f, terminal, uint64(ardp.HeaderSize+len(f.Body)))
++    if err == nil && joined && f.Kind == ardp.KindCredit { traceCredit(l, "selected", uint64(binary.BigEndian.Uint32(f.Body)), time.Since(turnStart)) }
+@@ -401,0 +404 @@
++                if joined && f.Kind == ardp.KindCredit { traceCredit(l, "credit-start", uint64(credit), 0) }
+@@ -407 +410,3 @@
+-		output = writePhysicalOutput(s.conn, f.Kind, raw, err, control)
++		start := time.Now()
++        output = writePhysicalOutput(s.conn, f.Kind, raw, err, control)
++        if joined && f.Kind == ardp.KindCredit { traceCredit(l, "credit-physical", uint64(binary.BigEndian.Uint32(f.Body)), time.Since(start)) }
+diff --git a/internal/domain/route/join/pairing/credit_experiment.go b/internal/domain/route/join/pairing/credit_experiment.go
+new file mode 100644
+--- /dev/null
++++ b/internal/domain/route/join/pairing/credit_experiment.go
+@@ -0,0 +1,43 @@
++package pairing
++
++import ("log"; "sync"; "time")
++
++type localCreditTimeline struct {
++    stream, position, occurrences uint64
++    elapsed time.Duration
++}
++
++var traceCreditState = struct {
++    sync.Mutex
++    next uint64
++    streams map[any]map[string]*localCreditTimeline
++}{streams: make(map[any]map[string]*localCreditTimeline)}
++var traceCreditStart = time.Now()
++
++func traceCredit(stream any, stage string, size uint64, elapsed time.Duration) {
++    traceCreditState.Lock()
++    defer traceCreditState.Unlock()
++    stages := traceCreditState.streams[stream]
++    if stages == nil {
++        traceCreditState.next++
++        stages = map[string]*localCreditTimeline{"": {stream: traceCreditState.next}}
++        traceCreditState.streams[stream] = stages
++    }
++    position := stages[stage]
++    if position == nil {
++        position = &localCreditTimeline{stream: stages[""].stream}
++        stages[stage] = position
++    }
++    previous := position.position
++    position.position += size
++    position.occurrences++
++    position.elapsed += elapsed
++    // Fixed numeric local positions only. Sample each 256 KiB, or every
++    // 64th size-less wait. Counters remain cumulative through each sample.
++    if (size != 0 && previous>>18 == position.position>>18) ||
++       (size == 0 && position.occurrences != 1 && position.occurrences%64 != 0) {
++        return
++    }
++    log.Printf("jointrace pairing %d %s %d %d %d %d", position.stream,
++        stage, position.position, position.occurrences, time.Since(traceCreditStart).Nanoseconds(), position.elapsed.Nanoseconds())
++}
+diff --git a/internal/domain/route/join/pairing/relay.go b/internal/domain/route/join/pairing/relay.go
+--- a/internal/domain/route/join/pairing/relay.go
++++ b/internal/domain/route/join/pairing/relay.go
+@@ -163,2 +163,4 @@
+-	s.output.Lock()
+-	defer s.output.Unlock()
++	lockStart := time.Now()
++    s.output.Lock()
++    defer s.output.Unlock()
++    if f.Kind == ardp.KindCredit { traceCredit(s, "credit-output-lock", uint64(binary.BigEndian.Uint32(f.Body)), time.Since(lockStart)) }
+@@ -182 +184,4 @@
+-		output = framing.WriteRelayedJoinFrame(s.conn, wire)
++		start := time.Now()
++        output = framing.WriteRelayedJoinFrame(s.conn, wire)
++        if f.Kind == ardp.KindCredit { traceCredit(s, "credit-relayed-physical", uint64(binary.BigEndian.Uint32(f.Body)), time.Since(start)) }
++        if f.Kind == ardp.KindBytes { traceCredit(s, "data-relayed-physical", uint64(len(f.Body)), time.Since(start)) }
+@@ -205 +210,3 @@
+-	allowance, err := s.refill(s.ctx, remaining, body[1:])
++	start := time.Now()
++    allowance, err := s.refill(s.ctx, remaining, body[1:])
++    traceCredit(s, "paid-admission", 0, time.Since(start))
+@@ -253 +260,2 @@
+-			// The actual body read can overlap revocation. A joined control
++            traceCredit(s, "credit-relay-read", uint64(binary.BigEndian.Uint32(f.Body)), 0)
++            // The actual body read can overlap revocation. A joined control
+diff --git a/internal/domain/route/prefix/join_channel.go b/internal/domain/route/prefix/join_channel.go
+--- a/internal/domain/route/prefix/join_channel.go
++++ b/internal/domain/route/prefix/join_channel.go
+@@ -3,0 +4 @@
++"log"
+@@ -174 +175,4 @@
+-	release, err := p.beginFunding(ctx)
++	start := time.Now()
++    defer func(){log.Printf("joinfund total_slow_ns=%d", time.Since(start).Nanoseconds())}()
++    release, err := p.beginFunding(ctx)
++    log.Printf("joinfund acquire_ns=%d", time.Since(start).Nanoseconds())
+@@ -180 +184,4 @@
+-		if err := p.replenish(ctx, low); err != nil {
++		start := time.Now()
++        err := p.replenish(ctx, low)
++        log.Printf("joinfund forwarding_ns=%d", time.Since(start).Nanoseconds())
++        if err != nil {
+@@ -190,2 +197,5 @@
+-	return exchangeRefill(joined, ctx, ctx, t.hello, p.config.Present)
+-}
++	start = time.Now()
++    err = exchangeRefill(joined, ctx, ctx, t.hello, p.config.Present)
++    log.Printf("joinfund original_ns=%d", time.Since(start).Nanoseconds())
++    return err
++}
+diff --git a/internal/domain/connection/credit_experiment.go b/internal/domain/connection/credit_experiment.go
+new file mode 100644
+--- /dev/null
++++ b/internal/domain/connection/credit_experiment.go
+@@ -0,0 +1,43 @@
++package connection
++
++import ("log"; "sync"; "time")
++
++type localCreditTimeline struct {
++    stream, position, occurrences uint64
++    elapsed time.Duration
++}
++
++var traceCreditState = struct {
++    sync.Mutex
++    next uint64
++    streams map[any]map[string]*localCreditTimeline
++}{streams: make(map[any]map[string]*localCreditTimeline)}
++var traceCreditStart = time.Now()
++
++func traceCredit(stream any, stage string, size uint64, elapsed time.Duration) {
++    traceCreditState.Lock()
++    defer traceCreditState.Unlock()
++    stages := traceCreditState.streams[stream]
++    if stages == nil {
++        traceCreditState.next++
++        stages = map[string]*localCreditTimeline{"": {stream: traceCreditState.next}}
++        traceCreditState.streams[stream] = stages
++    }
++    position := stages[stage]
++    if position == nil {
++        position = &localCreditTimeline{stream: stages[""].stream}
++        stages[stage] = position
++    }
++    previous := position.position
++    position.position += size
++    position.occurrences++
++    position.elapsed += elapsed
++    // Fixed numeric local positions only. Sample each 256 KiB, or every
++    // 64th size-less wait. Counters remain cumulative through each sample.
++    if (size != 0 && previous>>18 == position.position>>18) ||
++       (size == 0 && position.occurrences != 1 && position.occurrences%64 != 0) {
++        return
++    }
++    log.Printf("jointrace connection %d %s %d %d %d %d", position.stream,
++        stage, position.position, position.occurrences, time.Since(traceCreditStart).Nanoseconds(), position.elapsed.Nanoseconds())
++}
+diff --git a/internal/domain/connection/stream_records.go b/internal/domain/connection/stream_records.go
+--- a/internal/domain/connection/stream_records.go
++++ b/internal/domain/connection/stream_records.go
+@@ -46 +46,3 @@
+-		decoded, received, readErr := input.ReadRecord()
++		start := time.Now()
++        decoded, received, readErr := input.ReadRecord()
++        if decoded.Data != nil { traceCredit(records, "data-read", uint64(len(decoded.Data.Payload)), time.Since(start)) }
+@@ -202 +204,3 @@
+-		writeErr := writeRecord(records.physical, record)
++		start := time.Now()
++        writeErr := writeRecord(records.physical, record)
++        if record.Data != nil { traceCredit(records, "data-write", uint64(len(record.Data.Payload)), time.Since(start)) }

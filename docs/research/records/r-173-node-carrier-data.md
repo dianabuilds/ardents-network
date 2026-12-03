@@ -958,6 +958,27 @@ If the design changes Connection scheduling, keep one logical owner in `connecti
 
 **Scope.** The two Ubuntu amd64 systemd managers shared one arm64 QEMU TCG host. The Reader guest also hosted every receiving Node. The 96 Mbit/s cap held the direct controls near 10.60 MiB/s, while emulated CPU load, peer contention and probe overhead could still vary. All 21 runs completed. Maximum within-pair direct drift was 1.62% and maximum between-arm mean drift was 0.82%. Each arm checked the same 34,603,008 bytes (SHA-256 `7e60ce8ffa4d601d36a4105a2f5a472ba4efab328cee3f70eb2f8e4ca61fdce1`), two initial JOIN admissions, accepted refills on both original sides (four total), positive Hosting usage and zero retained JOIN reserve. Installed arms also checked withdrawal and joined both real managers. Evidence covers this healthy single-client TCP/TLS transfer. Recovery, multiple clients, physical hosts, other congestion or loss profiles and QUIC require separate measurement.
 
+### Returning credit on the negotiated JOIN
+
+The full installed experiment used `805b555fc5b07b85b0c3919ced5a294a146f6d94`, Go 1.27.4 and the same two Ubuntu amd64 QEMU guests with TCP/TLS, a 96 Mbit/s cap and 12 ms of egress delay per guest. The fixture checked the original 34,603,008 bytes and SHA-256 at the Reader CLI, withdrawal, admitted JOINs and zero retained Hosting reserve. The [patches and procedure](../../../experiments/r-173-node-carrier-data/file-path/join-credit/README.md) reproduce three controls. The adoption criterion was at least 15% higher direct-normalized body goodput, repeated in both run orders.
+
+The original `Lane.Read` consumes buffered bytes and can then block until its CREDIT exits the physical writer. A deterministic test holds a started CREDIT for 40 ms while a second input batch is already queued. The original consumer stays blocked. A separate writer lets it keep reading and joins selected and waiting output in the tested close and deadline cases. The complete file took 56.849 and 73.279 s with that writer, while unmodified bodies ranged from 28.931 to 40.353 s. Promoting inherited control in lower Route scheduling while charging it as BYTES gave 31.983 s versus 32.919 s in the adjacent original run. Direct controls stayed near 10.61 MiB/s.
+
+The bounded drain control keeps the existing writer. It can defer the half-window threshold when local input is still buffered and at least one frame of credit already granted remains unaccounted as received. It emits at the threshold when the input empties or the outstanding grant drops below one frame. A whole base-window batch always enters the existing output path. The causal test on the original code blocks at the one-frame boundary. The candidate passes that case and the immediate-grant cases for an empty queue and less than one frame remaining.
+
+| Run order | Original body, s | Bounded-drain body, s | Direct-normalized gain |
+| --- | ---: | ---: | ---: |
+| Original then candidate | 36.964 | 28.122 | +31.45% |
+| Candidate then original | 28.931 | 28.061 | +3.13% |
+| Original then candidate | 35.402 | 29.500 | +20.00% |
+| Candidate then original | 30.898 | 30.988 | -0.32% |
+
+The direct brackets were stable while the original file body varied. Both large gains occurred when the original ran first. The two reverse comparisons miss the acceptance criterion. A separate interrupted run of the bounded-drain candidate stopped and joined the original Rendezvous after two paid refills, checked zero retained reserve, and restarted the same duty. It completed the same file with the expected digest, four genuine JOIN admissions, four refills, zero final reserve and a longest gap of 3.066 s. This is one recovery observation on the isolated pair.
+
+The sampled original trace measures where local time passes. For 132 matched 256 KiB boundaries, Reader arrival to consumption had a median of 3.44 ms, p95 of 63.52 ms and a maximum of 1.814 s. The largest interval overlapped 1.846 s inside Forwarding replenishment. The Reader invoked that work before reading already queued input. Across 740 returned grants, selecting the Reader's output turn took 0.441 s cumulatively and its physical CREDIT writes took 3.893 s. The Rendezvous output lock accounted for 0.004 s, while forwarding those credits took 3.330 s. These times cover different and potentially overlapping work. The trace is a separate run and its 48.778 s body does not enter the paired comparisons.
+
+The separate writer, inherited priority and bounded drain remain diagnostic patches. The next causal comparison should isolate synchronous Forwarding replenishment from the consumption of already received bytes while preserving the original paid allowance and joined retirement. The current trace attributes the longest measured local consumption stall to that call path. It does not attribute the sustained throughput gap to one owner. Focused race tests and the complete native TCP/TLS and QUIC `route-check` passed on the bounded-drain snapshot. The general `make check` reported the same `staticcheck` and Windows `deadcode` findings on that snapshot and on the exact source baseline. All installed timing here is single-client TCP/TLS on QEMU.
+
 ## Disposition
 
 The protected-only and installed comparisons locate costs in both the

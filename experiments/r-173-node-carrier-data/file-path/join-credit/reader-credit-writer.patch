@@ -1,0 +1,278 @@
+diff --git a/internal/domain/route/channel/join_credit.go b/internal/domain/route/channel/join_credit.go
+--- a/internal/domain/route/channel/join_credit.go
++++ b/internal/domain/route/channel/join_credit.go
+@@ -4,0 +5 @@
++	"encoding/binary"
+@@ -99,0 +101,3 @@
++	// A queued grant is at least half a base window. The sum of all
++	// unemitted grants is bounded by the reserved receive window.
++	joined.joinCredit = make(chan uint32, receive.credit/(Window/2))
+@@ -101,0 +106,28 @@
++
++// returnJoinCredit is the sole consumer of this JOIN's earned grants. The
++// Session registers it as a writer before starting it and joins it on close.
++// Each grant uses the ordinary turn, accounting and physical failure path.
++func (l *Lane) returnJoinCredit() {
++	s := l.s
++	defer s.writes.Done()
++	defer l.writes.Done()
++	for {
++		select {
++		case <-l.ctx.Done():
++			return
++		case credit := <-s.joinCredit:
++			frame := ardp.Frame{Kind: ardp.KindCredit, Lane: l.id, Body: binary.BigEndian.AppendUint32(nil, credit)}
++			err := s.write(l, frame, false)
++			if err == nil {
++				continue
++			}
++			if refusal, ok := err.(*frameRetirement); !ok || refusal.lane != l || refusal.kind != ardp.KindCredit {
++				// A started write retains its physical failure even if CLOSE
++				// has already stopped the lane. An unsent refusal on the
++				// original lane needs no new terminal result.
++				s.Retire(err)
++			}
++			return
++		}
++	}
++}
+diff --git a/internal/domain/route/channel/lane.go b/internal/domain/route/channel/lane.go
+--- a/internal/domain/route/channel/lane.go
++++ b/internal/domain/route/channel/lane.go
+@@ -220,0 +221,6 @@
++					if l.s.joinReceiveLane == l {
++						// The original receive reserve bounds all waiting grants.
++						// Charge the grant only when the frame enters output.
++						l.s.joinCredit <- credited
++						credited = 0
++					}
+diff --git a/internal/domain/route/channel/session.go b/internal/domain/route/channel/session.go
+--- a/internal/domain/route/channel/session.go
++++ b/internal/domain/route/channel/session.go
+@@ -55,0 +56 @@
++	joinCredit              chan uint32
+@@ -85,0 +87,6 @@
++		lane := s.joinReceiveLane
++		returnCredit := !stopped && lane != nil && !lane.closed
++		if returnCredit {
++			s.writes.Add(1)
++			lane.writes.Add(1)
++		}
+@@ -89,0 +97,3 @@
++		}
++		if returnCredit {
++			go lane.returnJoinCredit()
+diff --git a/internal/domain/route/channel/join_credit_output_test.go b/internal/domain/route/channel/join_credit_output_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/domain/route/channel/join_credit_output_test.go
+@@ -0,0 +1,209 @@
++package channel
++
++import (
++	"bytes"
++	"errors"
++	"io"
++	"net"
++	"os"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
++)
++
++func negotiatedCreditSession(t *testing.T, conn net.Conn, end time.Time, budget *Budget) (*Session, *Lane) {
++	t.Helper()
++	parent := &Session{ctx: t.Context(), queues: budget}
++	reservation, err := parent.ReserveJoinReceive()
++	if err != nil {
++		t.Fatal(err)
++	}
++	s, lane, err := parent.PrepareNegotiatedJoined(t.Context(), conn, end, 4<<20, nil, reservation, reservation.Credit())
++	if err != nil {
++		t.Fatal(err)
++	}
++	s.Start()
++	return s, lane
++}
++
++func TestNegotiatedJoinCloseJoinsCreditAndDiscardsWaitingGrant(t *testing.T) {
++	for _, fail := range []bool{false, true} {
++		name := "completed"
++		if fail {
++			name = "physical-timeout"
++		}
++		t.Run(name, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				local, peer := net.Pipe()
++				defer peer.Close()
++				budget := NewBudget(4 << 20)
++				original := time.Now().Add(250 * time.Millisecond)
++				s, lane := negotiatedCreditSession(t, local, original, budget)
++				defer s.Close()
++				body := bytes.Repeat([]byte{11}, int(Window/2))
++				wire, err := ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: body})
++				if err != nil {
++					t.Fatal(err)
++				}
++				send := func() {
++					t.Helper()
++					if _, err := peer.Write(wire); err != nil {
++						t.Fatal(err)
++					}
++					got := make([]byte, len(body))
++					if _, err := io.ReadFull(lane, got); err != nil || !bytes.Equal(body, got) {
++						t.Fatal("actual receive batch differed", err)
++					}
++				}
++				send()
++				var prefix [8]byte
++				if _, err := io.ReadFull(peer, prefix[:]); err != nil || prefix[6] != ardp.KindCredit {
++					t.Fatalf("CREDIT prefix not emitted: %x: %v", prefix, err)
++				}
++				send()
++				if err := lane.SetWriteDeadline(time.Now()); err != nil {
++					t.Fatal(err)
++				}
++				// An actual peer terminal seals admission while one credit is
++				// physically active and a second one is waiting.
++				if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{0}}); err != nil {
++					t.Fatal(err)
++				}
++				<-s.Done()
++				closed := make(chan error, 1)
++				go func() { closed <- lane.Close() }()
++				synctest.Wait()
++				select {
++				case err := <-closed:
++					t.Fatal("retirement returned before joining CREDIT", err)
++				default:
++				}
++				budget.mu.Lock()
++				held := budget.used
++				budget.mu.Unlock()
++				if held != uint64(lane.receiveWindow)+joinBatchMemory {
++					t.Fatalf("receive reserve returned during physical output: %d", held)
++				}
++				if !fail {
++					repeated := make(chan error, 1)
++					go func() { repeated <- lane.Close() }()
++					frame, err := ardp.ReadFrame(io.MultiReader(bytes.NewReader(prefix[:]), peer))
++					if err != nil || frame.Kind != ardp.KindCredit || !bytes.Equal(frame.Body, []byte{0, 0, 128, 0}) {
++						t.Fatalf("selected credit failed: %+v, %v", frame, err)
++					}
++					if err := <-repeated; err != nil {
++						t.Fatal(err)
++					}
++				}
++				if err := <-closed; err != nil {
++					t.Fatal(err)
++				}
++				cleanup, joined := lane.CleanupResult()
++				if !joined || (fail && (!errors.Is(cleanup, os.ErrDeadlineExceeded) || !time.Now().Equal(original))) ||
++					(!fail && cleanup != nil) {
++					t.Fatalf("unexpected CREDIT cleanup at %v with original bound %v: %v, joined=%t", time.Now(), original, cleanup, joined)
++				}
++				s.mu.Lock()
++				// Two input BYTES, the peer CLOSE and exactly one output CREDIT.
++				want := 2*uint64(ardp.HeaderSize+len(body)) + (ardp.HeaderSize + 1) + (ardp.HeaderSize + 4)
++				used, control := s.used, s.controlQueued
++				s.mu.Unlock()
++				if used != want || control != 0 {
++					t.Fatalf("unemitted CREDIT charged or retained: used=%d want=%d queued=%d", used, want, control)
++				}
++				if err := s.Close(); (fail && !errors.Is(err, os.ErrDeadlineExceeded)) || (!fail && err != nil) {
++					t.Fatal("wrong original session result", err)
++				}
++				budget.mu.Lock()
++				held = budget.used
++				budget.mu.Unlock()
++				if held != 0 {
++					t.Fatalf("joined reserve still held: %d", held)
++				}
++			})
++		})
++	}
++}
++
++func TestNegotiatedJoinConsumesWhileOriginalCreditWrites(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		local, peer := net.Pipe()
++		budget := NewBudget(4 << 20)
++		s, lane := negotiatedCreditSession(t, local, time.Now().Add(time.Minute), budget)
++		defer s.Close()
++		defer peer.Close()
++
++		batch := bytes.Repeat([]byte{42}, int(Window/2))
++		rest := bytes.Repeat([]byte{17}, int(Window/2)+1)
++		for _, body := range [][]byte{batch, rest} {
++			if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: body[:len(batch)/2]}); err != nil {
++				t.Fatal(err)
++			}
++			if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: body[len(batch)/2 : len(batch)]}); err != nil {
++				t.Fatal(err)
++			}
++		}
++		if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: rest[len(batch):]}); err != nil {
++			t.Fatal(err)
++		}
++		synctest.Wait()
++
++		start := time.Now()
++		done := make(chan error, 1)
++		got := make([]byte, len(batch)+len(rest))
++		go func() {
++			// This is one consumer. Its next read cannot run before the
++			// previous call returns, even when its next bytes are queued.
++			_, err := io.ReadFull(lane, got[:len(batch)])
++			if err == nil {
++				_, err = io.ReadFull(lane, got[len(batch):2*len(batch)])
++			}
++			if err == nil {
++				_, err = io.ReadFull(lane, got[2*len(batch):])
++			}
++			done <- err
++		}()
++		var prefix [8]byte
++		if _, err := io.ReadFull(peer, prefix[:]); err != nil || prefix[6] != ardp.KindCredit {
++			t.Fatalf("first physical CREDIT did not start: %x: %v", prefix, err)
++		}
++		time.Sleep(40 * time.Millisecond) // The remainder cannot return.
++		early := false
++		synctest.Wait()
++		select {
++		case err := <-done:
++			if err != nil {
++				t.Fatal(err)
++			}
++			early = true
++		default:
++		}
++		first, err := ardp.ReadFrame(io.MultiReader(bytes.NewReader(prefix[:]), peer))
++		if err != nil || first.Kind != ardp.KindCredit || first.Lane != 1 ||
++			!bytes.Equal(first.Body, []byte{0, 0, 128, 0}) {
++			t.Fatalf("first CREDIT wire changed: %+v, %v", first, err)
++		}
++		second, err := ardp.ReadFrame(peer)
++		if err != nil || second.Kind != first.Kind || second.Lane != first.Lane ||
++			!bytes.Equal(second.Body, first.Body) {
++			t.Fatalf("second CREDIT wire changed: %+v, %v", second, err)
++		}
++		if !early {
++			if err := <-done; err != nil {
++				t.Fatal(err)
++			}
++			t.Errorf("consumer remained blocked for %s while its next bytes were already queued", time.Since(start))
++		}
++		if !bytes.Equal(got, append(batch, rest...)) {
++			t.Fatal("consumed bytes differ")
++		}
++		s.mu.Lock()
++		defer s.mu.Unlock()
++		if lane.pendingCredit != 1 || lane.queuedCredit != 0 || lane.receive != lane.receiveWindow || s.queued != 0 {
++			t.Fatalf("consumption account pending=%d queued=%d receive=%d/%d retained=%d",
++				lane.pendingCredit, lane.queuedCredit, lane.receive, lane.receiveWindow, s.queued)
++		}
++	})
++}

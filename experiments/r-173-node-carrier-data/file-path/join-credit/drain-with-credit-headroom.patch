@@ -1,0 +1,109 @@
+diff --git a/internal/domain/route/channel/lane.go b/internal/domain/route/channel/lane.go
+--- a/internal/domain/route/channel/lane.go
++++ b/internal/domain/route/channel/lane.go
+@@ -217 +217,7 @@
+-				if l.pendingCredit >= Window/2 {
++				// When the original JOIN has another full frame of
++				// emitted credit, continue draining local input before
++				// synchronously writing a grant. Otherwise make progress
++				// at the original threshold.
++				canDrain := l.s.joinReceiveLane == l && l.input.size() != 0 &&
++					l.receive >= Window+l.pendingCredit+l.queuedCredit
++				if l.pendingCredit >= Window/2 && (!canDrain || l.pendingCredit >= Window) {
+diff --git a/internal/domain/route/channel/credit_batch_test.go b/internal/domain/route/channel/credit_batch_test.go
+--- a/internal/domain/route/channel/credit_batch_test.go
++++ b/internal/domain/route/channel/credit_batch_test.go
+@@ -181,0 +182,93 @@
++
++func TestNegotiatedJoinCreditUsesRemainingPeerWindow(t *testing.T) {
++	for _, test := range []struct {
++		name     string
++		received uint32
++		grant    uint32
++	}{
++		{"read-through-with-one-frame-left", 3 * Window, Window},
++		{"return-before-peer-runs-out", 3*Window + Window/2, Window / 2},
++		{"return-when-input-empties", Window / 2, Window / 2},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			synctest.Test(t, func(t *testing.T) {
++				local, peer := net.Pipe()
++				observed := &creditBatchConn{Conn: local}
++				parent := &Session{ctx: t.Context(), queues: NewBudget(4 << 20)}
++				offer, err := parent.ReserveJoinReceive()
++				if err != nil {
++					t.Fatal(err)
++				}
++				s, lane, err := parent.PrepareNegotiatedJoined(t.Context(), observed, time.Now().Add(time.Minute), 4<<20, nil, offer, offer.Credit())
++				if err != nil {
++					t.Fatal(err)
++				}
++				t.Cleanup(func() { _ = peer.Close(); _ = s.Close() })
++				s.Start()
++
++				body := bytes.Repeat([]byte{42}, int(Window/2))
++				frame, err := ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: lane.id, Body: body})
++				if err != nil {
++					t.Fatal(err)
++				}
++				for sent := uint32(0); sent < test.received; sent += Window / 2 {
++					if _, err := peer.Write(frame); err != nil {
++						t.Fatal(err)
++					}
++				}
++				type consumption struct {
++					body []byte
++					err  error
++				}
++				read := func() <-chan consumption {
++					finished := make(chan consumption, 1)
++					go func() {
++						got := make([]byte, len(body))
++						_, err := io.ReadFull(lane, got)
++						finished <- consumption{got, err}
++					}()
++					return finished
++				}
++				check := func(got consumption) {
++					t.Helper()
++					if got.err != nil || !bytes.Equal(got.body, body) {
++						t.Fatal("received body differs", got.err)
++					}
++				}
++
++				finished := read()
++				synctest.Wait()
++				if test.grant == Window {
++					select {
++					case got := <-finished:
++						check(got)
++					default:
++						t.Fatal("read waited for CREDIT while the peer still had one whole frame")
++					}
++					s.mu.Lock()
++					pending, queued := lane.pendingCredit, lane.queuedCredit
++					s.mu.Unlock()
++					if pending != Window/2 || queued != 0 || observed.credits.Load() != 0 {
++						t.Fatal("deferred credit entered output", pending, queued, observed.credits.Load())
++					}
++					finished = read()
++					synctest.Wait()
++				}
++				select {
++				case <-finished:
++					t.Fatal("read returned before the required CREDIT")
++				default:
++				}
++				credit, err := ardp.ReadFrame(peer)
++				if err != nil || credit.Kind != ardp.KindCredit || credit.Lane != lane.id ||
++					!bytes.Equal(credit.Body, binary.BigEndian.AppendUint32(nil, test.grant)) {
++					t.Fatalf("wrong emitted credit: %+v: %v", credit, err)
++				}
++				check(<-finished)
++				if observed.credits.Load() != 1 {
++					t.Fatal("consumption granted credit more than once", observed.credits.Load())
++				}
++			})
++		})
++	}
++}

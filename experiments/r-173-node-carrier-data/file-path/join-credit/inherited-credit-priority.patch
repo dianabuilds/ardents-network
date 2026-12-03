@@ -1,0 +1,15 @@
+diff --git a/internal/domain/route/channel/frame_schedule.go b/internal/domain/route/channel/frame_schedule.go
+--- a/internal/domain/route/channel/frame_schedule.go
++++ b/internal/domain/route/channel/frame_schedule.go
+@@ -21,0 +22 @@
++	priorityControl   bool
+@@ -55 +56 @@
+-		if t.control {
++		if t.priorityControl {
+@@ -83,2 +84,2 @@
+-	s.lastControl = t.control
+-	if !t.control {
++	s.lastControl = t.priorityControl
++	if !t.priorityControl {
+@@ -97,0 +99 @@
++	t.priorityControl = t.control || l.controlOutput != 0
