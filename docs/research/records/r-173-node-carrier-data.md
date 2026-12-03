@@ -1023,7 +1023,86 @@ before file delivery. Two attempts with the byte-identical earlier control
 binary reached 10.61 MiB/s on the first direct bracket and then failed
 during publication. Diagnostic builds observed EOF in the Descriptor Store
 exchange and, in a separate run, while opening Publication. The full-file
-before/after speed estimate for the Forwarding repair remains open.
+before/after speed estimate required a new paired run.
+
+### Installed repeat and CREDIT writer timings
+
+On 2026-12-03 two fresh Ubuntu amd64 QEMU guests ran the same installed
+33 MiB file over TCP/TLS with 12 ms egress delay and a 96 Mbit/s cap per
+guest. The first run used the exact control Endpoint from the earlier
+publication failures, SHA-256
+`64578284fb7f51ea50b9c863e0ae18a96522e0a8cd6240081f863fe0df7451ac`.
+Before the warm pair, the repeated direct-only 500/96/96/500 control
+with the same delay gave 29.631/10.617/10.619/28.951 MiB/s. The fixed
+Endpoint artifact SHA-256 was
+`137f16bf463982ea166b2926f0dc1c781442cbc514ba1b61e107b434057c0043`.
+Both uninstrumented Endpoints used Go 1.27.4 and the same fixture.
+
+| Installed file, in execution order | First byte | Body | Direct before / after, MiB/s | Largest CLI gap, bytes already delivered |
+| --- | ---: | ---: | ---: | --- |
+| Cold control `6bfafc09f` | 5.740 s | 42.041 s | 10.611 / 10.605 | 1.884 s at 32,784,384 |
+| Warm fixed `ca34d2c69` | 5.394 s | 37.174 s | 10.616 / 10.610 | 1.885 s at 16,515,072 |
+| Warm control `6bfafc09f` | 6.522 s | 37.007 s | 10.612 / 10.612 | 1.866 s at 32,784,384 |
+
+All three verified the file size and SHA-256, withdrawal, two original JOIN
+admissions, four refills and zero retained JOIN Hosting reserve. The warm
+pair measured 8.36% and 8.40% of direct TCP for the fixed and control arm,
+respectively, a 0.46% relative decrease. Treat this single warm comparison
+as indistinguishable at the observed run-to-run variation. The initial
+fixed attempt stopped at the fixture preflight requiring sixteen minutes
+left in the original Admission hour. The successful warm control ran after
+the direct-only load. The initiator of the earlier publication EOFs remains
+unidentified. The separate Descriptor restart process test initially
+failed in setup because the stand's module cache was read-only. It passed
+twice under the race detector on TCP/TLS and QUIC with a writable cache.
+
+Timed protected JOIN controls ran on the same guests. The Reader's grant
+count and byte total matched across the measured stages within each build.
+The intervals are disjoint within a grant. Physical output includes
+nested TLS and all lower framing calls.
+
+| Build | Grants | Reader held in CREDIT | Output turn | Pre-write observation | Write deadline | Physical output | Other |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `6bfafc09f` | 987 | 2.151 s | 0.065 s | 0.485 s | 0.023 s | 1.392 s | 0.185 s |
+| `ca34d2c69` | 998 | 2.105 s | 0.060 s | 0.527 s | 0.012 s | 1.348 s | 0.158 s |
+
+The holder reads already accepted JOIN bytes, then synchronously returns
+the eligible CREDIT batch through the original writer. Lower framing
+schedules the TLS record as BYTES. The original control classification
+survives there for bounded physical retirement. The paid JOIN controls
+put roughly 64% of local CREDIT return time inside physical output and
+about 3% inside selection of the top output turn. These accumulated local
+intervals can overlap the opposite holder's sender wait.
+
+The instrumented installed runs also verified the complete file and joined
+accounting. Across 132 sampled 256 KiB boundaries, Reader arrival to JOIN
+consumption changed from 3.85 ms median, 55.02 ms p95 and 1.419 s maximum
+in the control to 2.11 ms, 23.71 ms and 50 ms in the fixed trace. The
+control's longest sample overlapped a 1.448 s Reader Forwarding refill.
+The instrumented body times were 45.707 s and 38.915 s, respectively.
+The causal timing comparison uses local observations from these traces.
+The warm uninstrumented pair above supplies the whole-file speed comparison.
+
+In the fixed trace, the longest sender gap between consecutive sampled JOIN
+data offsets was 3.416 s near the middle of the file, with 0.080 s spent
+inside JOIN frame writes in that span. The Publisher ran consecutive
+Forwarding refills of 2.122 s and 0.113 s and a JOIN refill of 1.057 s in
+the same local interval. Service Data write progress paused at the same
+payload offset as the largest CLI pause, 16,515,072 bytes. `Joined.Write`
+waits for funding before attempting the next frame. `TrafficReady` uses
+one 16 MiB threshold per Entry, Interior and JOIN owner to decide whether
+to fund. This couples the refill trigger with permission to start the next
+frame. A separate progress bound for the next frame should account for
+its actual cost at each layer and retain room for control and termination.
+
+The fixed Publisher also waited 17.710 s in 670 zero-CREDIT waits over the
+whole transfer. In the fixed Reader, the same 726 grants spent 5.408 s in
+the synchronous return, including 3.205 s in physical output, 1.357 s in
+pre-write observation and 0.420 s in selecting the writer. The largest
+sampled matched Rendezvous grant totals had 0.005 s at its output lock
+and 2.464 s in forwarding. These intervals overlap with other actors.
+They locate the remaining cost across funded output and nested flow
+control while keeping the underlying kernel write unmeasured on its own.
 
 ## Disposition
 
