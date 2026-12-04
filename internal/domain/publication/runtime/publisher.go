@@ -236,7 +236,7 @@ func (p *Publisher) Refresh(ctx context.Context) (string, error) {
 func (p *Publisher) stop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.retireLocked(nil)
+	p.stopLocked()
 }
 
 func (p *Publisher) interruptLocked() {

@@ -185,7 +185,7 @@ func TestSettledDeliveryCannotPublishCleanWithoutJoinedPeerClose(t *testing.T) {
 				}
 				close(records.writerDone)
 				outcome := <-stream.Done()
-				if outcome.Class != endpointstream.IndeterminateFailure || outcome.Reason != errTerminalCloseMissing.Error() {
+				if outcome.Class != endpointstream.IndeterminateFailure || outcome.Reason != "Service Connection did not verify the original JOIN terminal" {
 					t.Fatal("missing exact JOIN CLOSE produced a different terminal result", outcome)
 				}
 				select {

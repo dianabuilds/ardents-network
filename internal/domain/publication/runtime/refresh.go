@@ -58,7 +58,7 @@ func (p *Publisher) schedule() {
 			}
 			p.mu.Lock()
 			if !p.closed && p.current == current {
-				p.retireLocked(nil)
+				p.stopLocked()
 			}
 			p.mu.Unlock()
 			continue
@@ -80,7 +80,7 @@ func (p *Publisher) schedule() {
 			}
 			if current == nil || pending.retired {
 				// Initial publication failed, or the retained current pair expired.
-				p.retireLocked(nil)
+				p.stopLocked()
 				p.mu.Unlock()
 				return
 			}
@@ -97,7 +97,7 @@ func (p *Publisher) schedule() {
 				p.mu.Lock()
 				if !p.closed {
 					p.failure = errors.Join(p.failure, err)
-					p.retireLocked(nil)
+					p.stopLocked()
 				}
 				p.mu.Unlock()
 				return
@@ -143,7 +143,7 @@ func (p *Publisher) retirePredecessor(prior *registrationPair) {
 	p.failure = errors.Join(p.failure, work)
 	p.cleanupErr = errors.Join(p.cleanupErr, physical)
 	if work != nil || physical != nil {
-		p.retireLocked(nil)
+		p.stopLocked()
 	}
 	p.mu.Unlock()
 }

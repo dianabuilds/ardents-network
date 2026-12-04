@@ -242,7 +242,7 @@ func terminalTruncation(err error, received int) bool {
 var (
 	errIntegrity            = transfer.ErrIntegrity
 	errRecoveryExhausted    = transfer.ErrRecoveryExhausted
-	errTerminalCloseMissing = errors.New("Service Connection did not verify the original JOIN terminal")
+	errTerminalCloseMissing = errors.New("could not verify the original JOIN terminal")
 )
 
 // StreamFailureReason projects fixed Connection failure categories. It omits
@@ -256,7 +256,7 @@ func StreamFailureReason(err error) string {
 		}
 		return exhausted
 	case errors.Is(err, errTerminalCloseMissing):
-		return errTerminalCloseMissing.Error()
+		return "Service Connection did not verify the original JOIN terminal"
 	case errors.Is(err, errIntegrity):
 		return "Service Connection rejected an integrity contradiction"
 	case errors.Is(err, os.ErrDeadlineExceeded):

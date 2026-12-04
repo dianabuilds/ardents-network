@@ -121,7 +121,7 @@ func TestRetirementWaitersLeaveClaimedRegistrationsWithWithdraw(t *testing.T) {
 		prior := &registrationPair{ctx: pairCtx, cancel: stopPair, stopCaller: func() bool { return true }}
 		p := &Publisher{ctx: ctx, cancel: cancel, predecessor: prior, retirement: make(chan struct{}), watcherDone: make(chan struct{})}
 		p.self = p
-		p.retireLocked(t.Context())
+		p.withdrawLocked(t.Context())
 		done := make(chan error, 2)
 		go func() { done <- p.Withdraw(t.Context()) }()
 		go func() { done <- p.Close() }()
@@ -137,7 +137,8 @@ func TestRetirementWaitersLeaveClaimedRegistrationsWithWithdraw(t *testing.T) {
 		}
 		p.closeErr = errors.New("original withdrawal failed")
 		close(p.watcherDone)
-		if <-done != p.closeErr || <-done != p.closeErr || p.Withdraw(ctx) != p.closeErr {
+		first, second := <-done, <-done
+		if first != p.closeErr || second != p.closeErr || p.Withdraw(ctx) != p.closeErr {
 			t.Fatal("terminal result changed between callers")
 		}
 	})
@@ -171,7 +172,7 @@ func TestWithdrawalLeavesJoiningPredecessorWithScheduler(t *testing.T) {
 	if !prior.retired || p.predecessor != prior {
 		t.Error("released predecessor slot before join")
 	}
-	p.retireLocked(t.Context())
+	p.withdrawLocked(t.Context())
 	p.mu.Unlock()
 	// The scheduler owns this pair. An attempt to send on its absent
 	// registration here would be refused and retained as a withdrawal error.

@@ -16,24 +16,32 @@ func (p *Publisher) Withdraw(ctx context.Context) error {
 		return errors.New("publisher withdrawal caller absent")
 	}
 	p.mu.Lock()
-	p.retireLocked(ctx)
+	p.withdrawLocked(ctx)
 	p.mu.Unlock()
 	<-p.watcherDone
 	return p.closeErr
 }
 
-// The first request seals acquisition and selects the watcher’s terminal work.
-// A nil caller requests local stop. External authority and expiry still bound
-// both contexts independently, including while the owning requests are sent.
-func (p *Publisher) retireLocked(caller context.Context) {
+// stopLocked seals acquisition and interrupts local work. An owning withdrawal
+// that sealed acquisition first retains the watcher until its requests join.
+func (p *Publisher) stopLocked() {
+	if p.closed {
+		return
+	}
+	p.closed = true
+	p.interruptLocked()
+	close(p.retirement)
+}
+
+// withdrawLocked retains the original caller for the watcher's WITHDRAW work.
+// Pending setup stops immediately. External authority still bounds both contexts.
+func (p *Publisher) withdrawLocked(caller context.Context) {
 	if p.closed {
 		return
 	}
 	p.closed = true
 	p.withdrawCaller = caller
-	if caller == nil {
-		p.interruptLocked()
-	} else if pending := p.pending; pending != nil {
+	if pending := p.pending; pending != nil {
 		if pending.registration != nil {
 			pending.registration.Stop()
 		}
