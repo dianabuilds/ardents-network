@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -327,4 +328,88 @@ func (c *refillDeferredCaller) Err() error {
 		return context.Canceled
 	}
 	return nil
+}
+
+func TestTrafficRefillSealRetainsOnlySelectedAdmit(t *testing.T) {
+	for _, mode := range []string{"preparing", "ack", "caller-cancel", "original-deadline", "cleanup-bound"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				local, peer := net.Pipe()
+				defer peer.Close()
+				parent, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				bound := time.Now().Add(time.Second)
+				end := bound.Add(time.Minute)
+				if mode == "original-deadline" {
+					end = bound.Add(-500 * time.Millisecond)
+				}
+				s := New(t.Context(), local, end, 400, nil, false, NewBudget(64<<20), nil)
+				defer s.Close()
+				request, stop := NewTrafficRefill(parent, end)
+				defer stop()
+				prepared := make(chan struct{})
+				result := make(chan error, 1)
+				go func() {
+					result <- probeParentExchange(s, request, request, ardp.Hello{Purpose: ardp.PurposeForwarding, Deadline: end}, func(ctx context.Context, _ ardp.Hello) ([]byte, error) {
+						close(prepared)
+						if mode == "preparing" {
+							<-ctx.Done()
+							return nil, ctx.Err()
+						}
+						return make([]byte, 354), nil
+					})
+				}()
+				<-prepared
+				if mode != "preparing" {
+					f, err := ardp.ReadFrame(peer)
+					if err != nil || f.Kind != ardp.KindAdmit {
+						t.Fatal("missing ADMIT", err)
+					}
+				}
+				done := make(chan struct{})
+				go func() { request.Seal(bound); close(done) }()
+				synctest.Wait()
+				if mode != "preparing" && request.Err() != nil {
+					t.Fatal("selected ADMIT interrupted before ACK", request.Err())
+				}
+				switch mode {
+				case "ack":
+					ack, err := ardp.AcceptFrame(0, Window)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := ardp.WriteFrame(peer, ack); err != nil {
+						t.Fatal(err)
+					}
+				case "caller-cancel":
+					cancel()
+				}
+				err := <-result
+				<-done
+				if (err == nil) != (mode == "ack") || request.Err() == nil {
+					t.Fatal("wrong refill outcome", err, request.Err())
+				}
+				s.mu.Lock()
+				used, stopped := s.used, s.stopped
+				s.mu.Unlock()
+				switch mode {
+				case "preparing":
+					if used != 0 || stopped {
+						t.Fatal("unemitted request changed parent", used, stopped)
+					}
+				case "ack":
+					if used != 392 || stopped {
+						t.Fatal("accepted refill lost", used, stopped)
+					}
+				default:
+					if used != 371 || !stopped {
+						t.Fatal("ambiguous spend or reusable parent", used, stopped)
+					}
+				}
+				if time.Now().After(end) || time.Now().After(bound) {
+					t.Fatal("refill exceeded original bound")
+				}
+			})
+		})
+	}
 }

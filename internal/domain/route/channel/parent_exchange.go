@@ -17,6 +17,7 @@ type refillCapacityDelta struct{ additional uint64 }
 // to the session lock; the control lane borrows this same state rather than
 // keeping another accounting witness or capacity counter.
 type parentExchange struct {
+	traffic      *TrafficRefill
 	caller       context.Context
 	reply        chan ardp.Frame
 	charged      bool
@@ -39,10 +40,14 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		s.mu.Unlock()
 		return errors.New("route replenishment parent unavailable")
 	}
-	exchange := &parentExchange{remaining: remaining}
+	traffic, _ := caller.(*TrafficRefill)
+	exchange := &parentExchange{remaining: remaining, traffic: traffic}
 	s.exchange = exchange
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); s.exchange = nil; s.mu.Unlock() }()
+	if traffic != nil {
+		defer traffic.finishExchange(exchange)
+	}
 	check := func() error {
 		if err := errors.Join(ctx.Err(), caller.Err(), s.ctx.Err()); err != nil {
 			return err

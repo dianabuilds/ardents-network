@@ -17,13 +17,14 @@ import (
 // Connection. The original acquisition remains held until Close joins all
 // framing and lower-channel borrowers.
 type Joined struct {
-	fund         func(context.Context) error
-	trafficReady func() bool
-	funding      *trafficFunding // Guarded by acquisition.mu.
-	acquisition  *Acquisition
-	session      *framing.Session
-	lane         *framing.Lane
-	parent       interface {
+	fund          func(context.Context) error
+	trafficReady  func() bool
+	funding       *trafficFunding // Guarded by acquisition.mu.
+	fundingSealed bool            // Guarded by acquisition.mu.
+	acquisition   *Acquisition
+	session       *framing.Session
+	lane          *framing.Lane
+	parent        interface {
 		CloseParent() error
 		ParentCleanupResult() (error, bool)
 	}
@@ -239,6 +240,25 @@ func (j *Joined) CloseWrite() error {
 }
 
 func (j *Joined) Close() error { return j.acquisition.Close() }
+
+// CloseAfterTerminal seals traffic funding after the initiator's completed
+// Service exchange. A selected ADMIT can receive its original ACK before
+// voluntary cancellation retires that parent. No subsequent ADMIT may start.
+func (j *Joined) CloseAfterTerminal() error {
+	a := j.acquisition
+	a.mu.Lock()
+	if a.stream != j {
+		a.mu.Unlock()
+		return errors.New("route JOIN original stream unavailable")
+	}
+	j.fundingSealed = true
+	attempt := j.funding
+	a.mu.Unlock()
+	if attempt != nil {
+		attempt.request.Seal(time.Now().Add(time.Second))
+	}
+	return a.Close()
+}
 
 // MarkFailedRetirement denies a clean terminal for this exact original child.
 // It performs no I/O and grants no accepting state; Close still joins all of

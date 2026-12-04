@@ -142,14 +142,22 @@ func (attachment *initiatorAttachment) watch() {
 }
 
 func (attachment *initiatorAttachment) Close() error {
-	return attachment.close(false)
+	return attachment.close(retireInitiator)
 }
 
 func (attachment *initiatorAttachment) closeFailed() error {
-	return attachment.close(true)
+	return attachment.close(refuseInitiator)
 }
 
-func (attachment *initiatorAttachment) close(failed bool) error {
+type initiatorRetirement uint8
+
+const (
+	retireInitiator initiatorRetirement = iota
+	refuseInitiator
+	finishInitiatorTerminal
+)
+
+func (attachment *initiatorAttachment) close(mode initiatorRetirement) error {
 	if attachment == nil {
 		return nil
 	}
@@ -158,7 +166,7 @@ func (attachment *initiatorAttachment) close(failed bool) error {
 	}
 	attachment.once.Do(func() {
 		var disposition error
-		if failed {
+		if mode == refuseInitiator {
 			disposition = attachment.physical.MarkFailedRetirement()
 		}
 		attachment.mu.Lock()
@@ -167,7 +175,11 @@ func (attachment *initiatorAttachment) close(failed bool) error {
 		attachment.mu.Unlock()
 		<-attachment.watcherDone
 		attachment.users.Wait()
-		attachment.closeErr = errors.Join(disposition, attachment.physical.Close())
+		if mode == finishInitiatorTerminal {
+			attachment.closeErr = attachment.physical.CloseAfterTerminal()
+		} else {
+			attachment.closeErr = errors.Join(disposition, attachment.physical.Close())
+		}
 		var joined bool
 		attachment.cleanupErr, joined = attachment.physical.CleanupResult()
 		if !joined {

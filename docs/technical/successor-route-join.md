@@ -238,6 +238,11 @@ returns its output turn before waiting. It can retry when the limiting account
 changes, including on that parent's ACK while another refill is still pending.
 Close cancels and joins the original funding attempt before returning the
 parent and retains an independent funding failure in the joined work result.
+After the initiator completes its Service Terminal exchange, it seals new
+traffic funding. A refill already selected for physical ADMIT output may receive
+its original ACCEPT before voluntary acquisition cancellation, for at most one
+second within the original deadline. Original authority loss, caller cancellation,
+output failure and missing acknowledgement keep their existing refusal paths.
 The acquisition seal also retains its local cancellation for an operation
 that observes the seal before the context interruption has completed.
 

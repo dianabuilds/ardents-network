@@ -357,6 +357,14 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte, f
 		}
 		defer lowerPaid.release()
 	}
+	// Linearize voluntary shutdown with selection before charging the ADMIT.
+	// An original cancellation or deadline still interrupts its actual output.
+	if f.Kind == ardp.KindAdmit && l.refill != nil && l.refill.traffic != nil {
+		if err := l.refill.traffic.selectExchange(l.refill); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+	}
 	if s.chargeOutput != nil {
 		if err := s.chargeOutput(cost); err != nil {
 			l.stopLocked(err)

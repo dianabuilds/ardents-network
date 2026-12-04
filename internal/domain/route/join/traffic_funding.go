@@ -1,7 +1,6 @@
 package join
 
 import (
-	"context"
 	"errors"
 	"net"
 
@@ -9,9 +8,10 @@ import (
 )
 
 type trafficFunding struct {
-	done chan struct{}
-	err  error
-	stop error
+	request *framing.TrafficRefill
+	done    chan struct{}
+	err     error
+	stop    error
 }
 
 func (f *trafficFunding) Done() <-chan struct{} { return f.done }
@@ -34,7 +34,7 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 	a := j.acquisition
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.stream != j || a.closed || a.ctx.Err() != nil {
+	if a.stream != j || j.fundingSealed || a.closed || a.ctx.Err() != nil {
 		return nil, errors.Join(net.ErrClosed, a.ctx.Err())
 	}
 	if j.funding != nil {
@@ -43,12 +43,12 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 	if j.trafficReady != nil && j.trafficReady() {
 		return nil, nil
 	}
-	attempt := &trafficFunding{done: make(chan struct{})}
+	request, cancel := framing.NewTrafficRefill(a.ctx, j.end)
+	attempt := &trafficFunding{request: request, done: make(chan struct{})}
 	j.funding = attempt
 	go func() {
-		ctx, cancel := context.WithDeadline(a.ctx, j.end)
-		err := j.fund(ctx)
-		stop := ctx.Err()
+		err := j.fund(request)
+		stop := request.Err()
 		cancel()
 		a.mu.Lock()
 		defer a.mu.Unlock()

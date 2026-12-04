@@ -106,7 +106,11 @@ func (stream *Stream) retire() {
 		// owner first would also cancel the framing reader that observes CLOSE.
 		var terminalWork, replacementCleanup error
 		if attachment := records.physical.initiator; attachment != nil {
-			terminalWork = attachment.close(!orderly)
+			if orderly {
+				terminalWork = attachment.close(finishInitiatorTerminal)
+			} else {
+				terminalWork = attachment.closeFailed()
+			}
 			if attachment != stream.owner.initiator {
 				replacementCleanup = attachment.cleanupErr
 			}
