@@ -418,13 +418,14 @@
       },
       {
         "symbols": [
+          "tests/e2e/endpoint.PrepareLaunchQuota",
           "tests/e2e/endpoint.PrepareLaunchRoots",
           "tests/e2e/endpoint.ProvisionLaunchStand",
           "tests/e2e/endpoint.StartLaunchSources",
           "tests/e2e/endpoint.VerifyNativeEndpointReplacement"
         ],
         "classification": "native Endpoint installation fixture",
-        "rationale": "Native Endpoint drivers share provisioning for signed releases, authenticated Sources, initial histories and the native unit.",
+        "rationale": "Native Endpoint drivers share provisioning for signed releases, authenticated Sources, initial histories and the native unit. PrepareLaunchQuota initializes the separate idle-measurement meter and the original Hosting quota needed by the pinned predecessor in the native launch fixtures.",
         "owner": "Endpoint process tests",
         "retirement": "Remove when the last external native launch driver moves to Endpoint E2E."
       },
@@ -738,6 +739,7 @@
           "internal/domain/network.RuntimeView.IssuerNodeID",
           "internal/domain/network.RuntimeView.MatchDuty",
           "internal/domain/network.RuntimeView.MemberByKey",
+          "internal/domain/network.RuntimeView.MemberForDuty",
           "internal/domain/network.RuntimeView.Members",
           "internal/domain/route.CarrierPermitted",
           "internal/domain/route.PurposePermitsDuty",
@@ -750,7 +752,7 @@
           "internal/domain/route/role.Authority.memberIn"
         ],
         "classification": "Role authority observations behind unsupported Windows effects",
-        "rationale": "Node dispatch uses the exact typed role constructors after decoding its portable declarations. On Windows, typed startup stops before any native Route effect. These Network and Route checks remain reachable on Linux and retain their behavior tests.",
+        "rationale": "Node dispatch uses the exact typed role constructors after decoding its portable declarations. On Windows, typed startup stops before any native Route effect. These Network and Route checks remain reachable on Linux and retain their behavior tests. Route Authority resolves each retained duty through MemberForDuty before admitting a role effect.",
         "owner": "Network State and Route role",
         "retirement": "Remove each entry when a maintained Windows production role reaches the corresponding check."
       },
@@ -816,7 +818,7 @@
           "internal/application/document.workerRelayCredit.consume",
           "internal/application/document.workerRelayCredit.expose",
           "internal/application/document.workerRelayCredit.observeForwarded",
-          "internal/application/document.workerRelayCredit.waitBelow",
+          "internal/application/document.workerRelayCredit.waitForSlots",
           "internal/domain/connection.originalAttachmentFailure.Error",
           "internal/domain/connection.originalAttachmentFailure.Unwrap",
           "internal/domain/connection.recoveryFailure"
@@ -898,11 +900,6 @@
       },
       {
         "symbols": [
-          "internal/domain/hosting.Budget.CoversJoint",
-          "internal/domain/hosting.Budget.Reserve",
-          "internal/domain/hosting.Budget.ReserveAdditionalJoint",
-          "internal/domain/hosting.Reservation.DetachTermination",
-          "internal/domain/hosting.Reservation.Release",
           "internal/domain/hosting/counters.boundedFile",
           "internal/domain/network/source.ObservePublicTrust",
           "internal/domain/network/source.observeChain",
@@ -910,9 +907,9 @@
           "internal/domain/release.StaticMetadataFiles"
         ],
         "classification": "P1-B batch 1 de-tagged pure leaf production files with Linux-native genuine consumers (#781, #691)",
-        "rationale": "These exact functions were accidentally Linux-bound pure Go (mutex reservation accounting, bounded read, offline public X.509 observation, static metadata JSON projection). Batch 1 dropped their Linux build constraints after per-file purity verification at origin/dev; each composes only portable symbols and adds no native mechanism. Their genuine production consumers remain Linux-tagged (hosting reservation callers in node/endpoint/session/funding and cmd/ardents-next repair adapters; source.ObservePublicTrust in endpoint/source_trust_preparation_linux.go; release.StaticMetadataFiles in release/infrastructure Linux admission/signing), so they are production-dead on windows-amd64 only. The Hosting lease is Unix-family (period_lease_unix.go, #865) with its typed refusal in period_lease_unsupported.go and counters/read_other.go (!linux && !darwin); the genuine Linux measure stays counters/read_linux.go and the macOS measure reads the full 64-bit IFMIB interface-data totals (counters/read_darwin.go, #872; the routing-socket if_data64 byte counters wrap at 2^32 and are deliberately not used). De-tagged portable behavior tests execute on the windows-latest/macos-latest lane (source public_trust_test.go, release static_metadata_test.go); hosting reservation fixture-measure behavior tests are now Unix-family (linux || darwin, #865) exercising the Unix-family flock lease and still exclude Windows. Linux production reachability is unchanged and both platform test analyses must remain empty.",
-        "owner": "Product Owner and Codex; hosting, Network Source and Release owners",
-        "retirement": "Remove each exact Windows entry when a selected genuine portable production consumer reaches it (the next dependency-chain batch unlocks node/receiver/endpoint/funding/publisher/reader/session/runtime and cmd adapters), or when the owning contract is retired. Lost Linux production reachability requires repair, not another allowance."
+        "rationale": "These portable leaves support the Hosting counter reader, offline Source trust preparation and static Release metadata. Their genuine calls enter through the supported native composition. The Windows counter adapter refuses before interface measurement. Portable bounded-file, trust and metadata component tests retain their original checks.",
+        "owner": "Hosting counters, Network Source and Release owners",
+        "retirement": "Remove each exact Windows entry when a genuine Windows consumer reaches it or its owning operation retires. Linux production reachability remains required."
       },
       {
         "symbols": [
@@ -941,13 +938,12 @@
           "internal/domain/endpoint/funding.PrepareSelectedPrefix",
           "internal/domain/endpoint/funding.minRouteDeadline",
           "internal/domain/endpoint/session.minRouteDeadline",
-          "internal/domain/hosting.Reservation.ReleaseJoined",
           "internal/domain/node/runtime.failureRecord.retain",
           "internal/domain/node/runtime.failureRecord.retainCleanup",
           "internal/domain/node/runtime.failureRecord.snapshot"
         ],
         "classification": "P1-B batch 2 de-tagged newly-unlocked pure production files with Linux-native genuine consumers (#787, #691)",
-        "rationale": "These exact functions were accidentally Linux-bound pure Go unlocked by batch 1: the Node first-failure projection (node/runtime/failure.go), the whole endpoint/funding composition (source/preparation/prefix/issuance/parents/observation/reservation) and the endpoint/session deadline helper. Hosting ReleaseJoined now owns the shared bounded release and is reached by the portable nil-reservation test. Batch 2 dropped their Linux build constraints after per-file purity verification at the integration candidate: each composes only portable symbols (batch-1 hosting reservation release and stock/token/prefix/selection helpers) and adds no native mechanism. Their genuine production consumers remain Windows-excluded (session OpenPrefix/OpenBootstrap/OpenJoinContext run the genuine Unix-family composition on Linux/macOS, Cohort 2d #877, but keep a Windows typed refusal in route_other.go (!linux && !darwin) that does not reach the deadline helper; endpoint publisher/reader and cmd/ardents-next adapters stay Linux; node role lifetimes compose the Linux forwarding lifetime and route/receiver.Channel), so they are production-dead on windows-amd64 only. Portable behavior tests execute on the windows-latest/macos-latest lane and reach the Node first-failure projection (node/runtime/failure_test.go), the session reservation helpers (reservation_test.go) and funding's Stock-preparation coordination (preparation_test.go), so those are production-dead but not test-dead; the remaining funding Source/Prefix/Parents/issuance compositions are fully dead on Windows and carry a separate reviewed test_dead allowance. The native mechanism seams stay Linux-tagged with unchanged !linux typed refusals, and no weaker accepting path is introduced. Linux production reachability is unchanged and the Linux native-tag test analysis remains empty.",
+        "rationale": "These exact functions were accidentally Linux-bound pure Go unlocked by batch 1: the Node first-failure projection (node/runtime/failure.go), the whole endpoint/funding composition (source/preparation/prefix/issuance/parents/observation/reservation) and the endpoint/session deadline helper. Batch 2 dropped their Linux build constraints after per-file purity verification at the integration candidate: each composes only portable symbols (batch-1 hosting reservation release and stock/token/prefix/selection helpers) and adds no native mechanism. Their genuine production consumers remain Windows-excluded (session OpenPrefix/OpenBootstrap/OpenJoinContext run the genuine Unix-family composition on Linux/macOS, Cohort 2d #877, but keep a Windows typed refusal in route_other.go (!linux && !darwin) that does not reach the deadline helper; endpoint publisher/reader and cmd/ardents-next adapters stay Linux; node role lifetimes compose the Linux forwarding lifetime and route/receiver.Channel), so they are production-dead on windows-amd64 only. Portable behavior tests execute on the windows-latest/macos-latest lane and reach the Node first-failure projection (node/runtime/failure_test.go), the session reservation helpers (reservation_test.go) and funding's Stock-preparation coordination (preparation_test.go), so those are production-dead but not test-dead; the remaining funding Source/Prefix/Parents/issuance compositions are fully dead on Windows and carry a separate reviewed test_dead allowance. The native mechanism seams stay Linux-tagged with unchanged !linux typed refusals, and no weaker accepting path is introduced. Linux production reachability is unchanged and the Linux native-tag test analysis remains empty.",
         "owner": "Product Owner and Codex; Node, endpoint funding and session owners",
         "retirement": "Remove each exact Windows entry when a selected genuine portable production consumer reaches it (the next dependency-chain batch unlocks the session Open compositions, endpoint publisher/reader, node forwarding/receiver and cmd adapters), or when the owning contract is retired. Lost Linux production reachability requires repair, not another allowance."
       },
@@ -1066,11 +1062,15 @@
           "internal/domain/publication/runtime.Publisher.newInitialDelivery",
           "internal/domain/publication/runtime.Publisher.preparePair",
           "internal/domain/publication/runtime.Publisher.publish",
+          "internal/domain/publication/runtime.Publisher.queueInitial",
+          "internal/domain/publication/runtime.Publisher.readyForInitialAuthentication",
           "internal/domain/publication/runtime.Publisher.receiveIntroductions",
-          "internal/domain/publication/runtime.Publisher.retireLocked",
           "internal/domain/publication/runtime.Publisher.retirePredecessor",
           "internal/domain/publication/runtime.Publisher.schedule",
           "internal/domain/publication/runtime.Publisher.stop",
+          "internal/domain/publication/runtime.Publisher.stopLocked",
+          "internal/domain/publication/runtime.Publisher.switchPairLocked",
+          "internal/domain/publication/runtime.Publisher.withdrawLocked",
           "internal/domain/publication/runtime.initialDelivery.checkLocal",
           "internal/domain/publication/runtime.initialDelivery.close",
           "internal/domain/publication/runtime.initialDelivery.joinCaller",
@@ -1109,11 +1109,13 @@
           "internal/domain/route/introduction.DeliveryResultFailure.Unwrap",
           "internal/domain/route/introduction.EncodeDelivery",
           "internal/domain/route/introduction.HolderRegistration.CheckReceipt",
+          "internal/domain/route/introduction.HolderRegistration.CommitReceipt",
           "internal/domain/route/introduction.HolderRegistration.NextDelivery",
           "internal/domain/route/introduction.HolderRegistration.Receipt",
           "internal/domain/route/introduction.HolderRegistration.Stop",
           "internal/domain/route/introduction.HolderRegistration.abortDeliveries",
           "internal/domain/route/introduction.HolderRegistration.closeDelivery",
+          "internal/domain/route/introduction.HolderRegistration.receiptCurrentLocked",
           "internal/domain/route/introduction.HolderRegistration.receiveDelivery",
           "internal/domain/route/introduction.Receipt.Facts",
           "internal/domain/route/introduction.Registry.ServeSubmission",
@@ -1155,7 +1157,7 @@
           "internal/domain/route/transport/tls.socketWriteRefusal.Unwrap"
         ],
         "classification": "live Publication behind native Instance and qualified Execution composition",
-        "rationale": "The real Linux ardents-next qualified snapshot Publisher and Source reach these exact private opening, context history, initial Connection binding, HPKE preparation, actual incoming RESULT/CLOSE and original physical-error operations. Linux production analysis matches its unchanged exact registry; no Linux allowance is added. Windows refuses native Instance and qualified Publisher acquisition before opening these owners; its Source composition is unsupported. Both test projections must still be empty. This is exact platform reachability classification, not a test-only Linux waiver, Windows runtime support, Service TLS/recovery or installed qualification.",
+        "rationale": "The real Linux ardents-next qualified snapshot Publisher and Source reach these exact private opening, context history, initial Connection binding, HPKE preparation, actual incoming RESULT/CLOSE and original physical-error operations. Linux production analysis matches its unchanged exact registry; no Linux allowance is added. Windows refuses native Instance and qualified Publisher acquisition before opening these owners; its Source composition is unsupported. Both test projections must still be empty. This is exact platform reachability classification, not a test-only Linux waiver, Windows runtime support, Service TLS/recovery or installed qualification. The installed Publisher queues and checks initial delivery, switches the live pair under CommitReceipt, seals acquisition on stop and retains the original WITHDRAW caller.",
         "owner": "Publication, purpose-scoped Instance, Reachability and Route Introduction; docs/technical/endpoint-service-runtime.md",
         "retirement": "Remove each exact Windows entry when selected genuine native Windows composition reaches it, or when the owning operation is retired. Keep the exact production comparisons and empty test requirements on both platforms."
       },
@@ -1383,16 +1385,9 @@
       },
       {
         "symbols": [
-          "internal/domain/hosting.JointTraffic.cost"
-        ],
-        "classification": "Portable shared-work arithmetic with Linux physical consumer",
-        "rationale": "The Linux holder and receiving Route compositions in cmd/ardents-next/route_linux.go call Linux-only CoversJoint and ReserveAdditionalJoint, which consume this portable provider-direction arithmetic. Windows refuses physical Hosting and Route before acquisition; independent portable arithmetic tests exercise the exact cost function there. No Windows physical-work method or test-only additional-reservation API is retained.",
-        "owner": "Product Owner and Codex; Hosting reservation lifecycle",
-        "retirement": "Remove each Windows allowance when a selected Windows physical-work consumer reaches it, or when the additional-work contract and its exact operation are retired."
-      },
-      {
-        "symbols": [
           "internal/domain/route/ardp.EncodeOpen",
+          "internal/domain/route/ardp.ReadFrame",
+          "internal/domain/route/ardp.ValidJoinHeader",
           "internal/domain/route/channel.Accept",
           "internal/domain/route/channel.Accepted",
           "internal/domain/route/channel.FrameOutput.Err",
@@ -1404,9 +1399,9 @@
           "internal/domain/route/channel.SendHello",
           "internal/domain/route/channel.WithRequest",
           "internal/domain/route/channel.WriteFrame",
-          "internal/domain/route/channel.WriteJoinFrame",
           "internal/domain/route/channel.WriteJoinRequest",
-          "internal/domain/route/channel.writeExternalFrame",
+          "internal/domain/route/channel.WriteRelayedJoinFrame",
+          "internal/domain/route/channel.writeExternalFrameBytes",
           "internal/domain/route/introduction.Capacity.Release",
           "internal/domain/route/introduction.History.Check",
           "internal/domain/route/introduction.History.Claim",
@@ -1484,6 +1479,7 @@
           "internal/domain/route/join/pairing.joinReadDeadlineOnly",
           "internal/domain/route/join/pairing.joinReadFailure.Error",
           "internal/domain/route/join/pairing.joinReadFailure.Unwrap",
+          "internal/domain/route/join/pairing.joinSide.acceptRefill",
           "internal/domain/route/join/pairing.joinSide.account",
           "internal/domain/route/join/pairing.joinSide.accountLocked",
           "internal/domain/route/join/pairing.joinSide.current",
@@ -1495,6 +1491,7 @@
           "internal/domain/route/join/pairing.joinSide.readFrame",
           "internal/domain/route/join/pairing.joinSide.refuse",
           "internal/domain/route/join/pairing.joinSide.startRefill",
+          "internal/domain/route/join/pairing.joinSide.write",
           "internal/domain/route/join/pairing.joinSide.writeFrame",
           "internal/domain/route/prefix.Borrow.ChangedActivity",
           "internal/domain/route/prefix.Borrow.ReturnJoined",
@@ -1518,6 +1515,7 @@
           "internal/domain/route/prefix.JoinBorrow.WaitRetirement",
           "internal/domain/route/prefix.JoinChannel.CloseParent",
           "internal/domain/route/prefix.JoinChannel.CloseSetup",
+          "internal/domain/route/prefix.JoinChannel.FundTraffic",
           "internal/domain/route/prefix.JoinChannel.JoinSetupInterruption",
           "internal/domain/route/prefix.JoinChannel.PrepareJoined",
           "internal/domain/route/prefix.JoinChannel.ReserveJoinReceive",
@@ -1538,6 +1536,7 @@
           "internal/domain/route/prefix.Prefix.Rendezvous",
           "internal/domain/route/prefix.Prefix.Replenish",
           "internal/domain/route/prefix.Prefix.Seal",
+          "internal/domain/route/prefix.Prefix.beginFunding",
           "internal/domain/route/prefix.Prefix.beginOpening",
           "internal/domain/route/prefix.Prefix.beginTerminalOpening",
           "internal/domain/route/prefix.Prefix.borrowJoin",
@@ -1550,10 +1549,12 @@
           "internal/domain/route/prefix.Prefix.openRoleLane",
           "internal/domain/route/prefix.Prefix.originalCurrent",
           "internal/domain/route/prefix.Prefix.presentRoleLane",
+          "internal/domain/route/prefix.Prefix.replenish",
           "internal/domain/route/prefix.Prefix.retainBorrowLocked",
           "internal/domain/route/prefix.Prefix.retainOpeningLocked",
           "internal/domain/route/prefix.Prefix.sealLocked",
           "internal/domain/route/prefix.Prefix.watch",
+          "internal/domain/route/prefix.exchangeRefill",
           "internal/domain/route/prefix.interruptPrefixOpening",
           "internal/domain/route/prefix.openPrefix",
           "internal/domain/route/prefix.prefixOpening.finish",
@@ -1672,7 +1673,7 @@
           "internal/domain/route/transport/tls.sharedListener.interruption"
         ],
         "classification": "portable Route mechanisms behind native durable composition",
-        "rationale": "These exact portable channel, Prefix, holder JOIN, role, Entry-rule and TCP/TLS and QUIC Carrier adapter functions are reached by genuine Linux ardents-next consumers. Windows production composition still refuses before opening the native selection/receiving durable owners; portability of these mechanisms does not supply a Windows root adapter or installed qualification. Both-platform production analysis confirms that every listed symbol is reachable on Linux, and both-platform test analysis requires no unreachable functions. Physical/refusal tests execute on Windows without successful authority or ACK substitutes. The original registration child-cancellation callback is reached by genuine Linux Register; it retains failed original interruption even with a live caller and preserves an earlier successful owning stop. Its isolated physical callback regression runs on both platforms; it grants no native Windows authority. Original receiving History Check/Failure/short Stop and Registry BindReceiver/Failure/Stop/borrow are used by the actual Linux OpenReceivingRegistry, Receiver and route receive call chain. Windows refuses native root/listener acquisition; portable zero-owner and failure-only tests exercise these same denial contracts without supplying successful storage or authority. Linux production reachability remains required; no checker or common allowance is changed. The concurrent shared listener uses these exact private methods for original admission, socket authentication, queued handoff and retained Close. They remain behind the same Linux-only receiving composition; the real causal TLS and lifetime controls exercise them on both test platforms. The shared role lane opening and presentation (openRoleLane, presentRoleLane) are reached by those genuine Linux issuer, Descriptor, Introduction/Submission and JOIN terminal setups through one mechanism; Windows still refuses before all of them. This adds no Linux or common allowance.",
+        "rationale": "These exact portable channel, Prefix, holder JOIN, role, Entry-rule and TCP/TLS and QUIC Carrier adapter functions are reached by genuine Linux ardents-next consumers. Windows production composition still refuses before opening the native selection/receiving durable owners; portability of these mechanisms does not supply a Windows root adapter or installed qualification. Both-platform production analysis confirms that every listed symbol is reachable on Linux, and both-platform test analysis requires no unreachable functions. Physical/refusal tests execute on Windows without successful authority or ACK substitutes. The original registration child-cancellation callback is reached by genuine Linux Register; it retains failed original interruption even with a live caller and preserves an earlier successful owning stop. Its isolated physical callback regression runs on both platforms; it grants no native Windows authority. Original receiving History Check/Failure/short Stop and Registry BindReceiver/Failure/Stop/borrow are used by the actual Linux OpenReceivingRegistry, Receiver and route receive call chain. Windows refuses native root/listener acquisition; portable zero-owner and failure-only tests exercise these same denial contracts without supplying successful storage or authority. Linux production reachability remains required; no checker or common allowance is changed. The concurrent shared listener uses these exact private methods for original admission, socket authentication, queued handoff and retained Close. They remain behind the same Linux-only receiving composition; the real causal TLS and lifetime controls exercise them on both test platforms. The shared role lane opening and presentation (openRoleLane, presentRoleLane) are reached by those genuine Linux issuer, Descriptor, Introduction/Submission and JOIN terminal setups through one mechanism; Windows still refuses before all of them. This adds no Linux or common allowance. The receiving JOIN pump uses the checked header and retained frame writer, and the holder funds the same original JOIN and Forwarding parents.",
         "owner": "Route channel, Prefix, JOIN, selection and Carrier owners; docs/development/route-channel-runtime-design.md",
         "retirement": "Remove each allowance when its genuine Windows durable composition consumer is implemented and qualified, or when its owning operation is removed. Keep exact Windows/Linux production and test deadcode checks."
       },
@@ -1788,6 +1789,8 @@
           "internal/domain/connection.PublisherReplacement.Commit",
           "internal/domain/connection.PublisherReplacement.checkCommitStateLocked",
           "internal/domain/connection.PublisherReplacement.joinSetup",
+          "internal/domain/connection.ReplayBudget.release",
+          "internal/domain/connection.ReplayBudget.reserve",
           "internal/domain/connection.ReplayBudget.waitAvailable",
           "internal/domain/connection.Stream.BindPublisherRecipient",
           "internal/domain/connection.Stream.Close",
@@ -1807,19 +1810,19 @@
           "internal/domain/connection.Stream.checkLocked",
           "internal/domain/connection.Stream.commit",
           "internal/domain/connection.Stream.commitHandoff",
-          "internal/domain/connection.Stream.failLocked",
+          "internal/domain/connection.Stream.expandReplayLocked",
           "internal/domain/connection.Stream.failRecord",
           "internal/domain/connection.Stream.finishRecordWriteLocked",
           "internal/domain/connection.Stream.idleReadChange",
           "internal/domain/connection.Stream.idleWriterChange",
           "internal/domain/connection.Stream.joinFailedAttachment",
           "internal/domain/connection.Stream.noteRecordProgressLocked",
+          "internal/domain/connection.Stream.notifyLocked",
           "internal/domain/connection.Stream.notifySendSpaceLocked",
           "internal/domain/connection.Stream.prepareInitiatorReplacement",
           "internal/domain/connection.Stream.readRecords",
           "internal/domain/connection.Stream.recoverInitiator",
           "internal/domain/connection.Stream.retire",
-          "internal/domain/connection.Stream.sealRetirement",
           "internal/domain/connection.Stream.settleLocked",
           "internal/domain/connection.Stream.signalLocked",
           "internal/domain/connection.Stream.startRecoveryLocked",
@@ -1889,10 +1892,12 @@
           "internal/domain/connection/recordio.initialFlightInput.Read",
           "internal/domain/connection/recordio.newInitialReader",
           "internal/domain/connection/recordio.observedRecordRead.Read",
+          "internal/domain/connection/transfer.ConfirmsInstallation",
           "internal/domain/connection/transfer.New",
           "internal/domain/connection/transfer.NewRecoveryEpisode",
           "internal/domain/connection/transfer.NewContinuous",
           "internal/domain/connection/transfer.RecoveryEpisode.Begin",
+          "internal/domain/connection/transfer.RecoveryEpisode.BeginOffered",
           "internal/domain/connection/transfer.RecoveryEpisode.CanRetry",
           "internal/domain/connection/transfer.RecoveryEpisode.Commit",
           "internal/domain/connection/transfer.RecoveryEpisode.Deadline",
@@ -1901,11 +1906,13 @@
           "internal/domain/connection/transfer.RecoveryEpisode.Reject",
           "internal/domain/connection/transfer.RecoveryEpisode.Start",
           "internal/domain/connection/transfer.RecoveryEpisode.Stop",
+          "internal/domain/connection/transfer.RecoveryEpisode.confirmGeneration",
           "internal/domain/connection/transfer.RecoveryTicket.Deadline",
           "internal/domain/connection/transfer.RecoveryTicket.Generation",
           "internal/domain/connection/transfer.RecoveryTicket.IsRetry",
           "internal/domain/connection/transfer.Replacement.Commit",
           "internal/domain/connection/transfer.Replacement.Discard",
+          "internal/domain/connection/transfer.ReplacementGenerationAllowed",
           "internal/domain/connection/transfer.State.AcceptRecord",
           "internal/domain/connection/transfer.State.BeginRecordWrite",
           "internal/domain/connection/transfer.State.CanExpandSendReplay",
@@ -1914,9 +1921,11 @@
           "internal/domain/connection/transfer.State.CheckWrite",
           "internal/domain/connection/transfer.State.CloseInput",
           "internal/domain/connection/transfer.State.DeliveryComplete",
+          "internal/domain/connection/transfer.State.ExpandSendReplay",
           "internal/domain/connection/transfer.State.FinishRecordWrite",
           "internal/domain/connection/transfer.State.Generation",
           "internal/domain/connection/transfer.State.InputClosed",
+          "internal/domain/connection/transfer.State.InstallReplacement",
           "internal/domain/connection/transfer.State.PeerConfirmedTerminal",
           "internal/domain/connection/transfer.State.PrepareReplacement",
           "internal/domain/connection/transfer.State.Progress",
@@ -1924,8 +1933,9 @@
           "internal/domain/connection/transfer.State.ReadReady",
           "internal/domain/connection/transfer.State.RecordWritePending",
           "internal/domain/connection/transfer.State.ReplayOffsets",
-          "internal/domain/connection/transfer.State.RetireObservation",
+          "internal/domain/connection/transfer.State.Retire",
           "internal/domain/connection/transfer.State.SameGeneration",
+          "internal/domain/connection/transfer.State.SendSpace",
           "internal/domain/connection/transfer.State.TerminalComplete",
           "internal/domain/connection/transfer.State.Write",
           "internal/domain/connection/transfer.State.beginAcknowledgement",
@@ -1941,7 +1951,6 @@
           "internal/domain/connection/transfer.receiveLedger.readSize",
           "internal/domain/connection/transfer.receiveLedger.replace",
           "internal/domain/connection/transfer.receiveLedger.retireObservation",
-          "internal/domain/connection/transfer.receiveLedger.spans",
           "internal/domain/connection/transfer.sendLedger.accept",
           "internal/domain/connection/transfer.sendLedger.acknowledge",
           "internal/domain/connection/transfer.sendLedger.beginWrite",
@@ -1950,9 +1959,13 @@
           "internal/domain/connection/transfer.sendLedger.closeInput",
           "internal/domain/connection/transfer.sendLedger.finishReplacement",
           "internal/domain/connection/transfer.sendLedger.finishWrite",
+          "internal/domain/connection/transfer.sendLedger.growReplay",
+          "internal/domain/connection/transfer.sendLedger.markSent",
           "internal/domain/connection/transfer.sendLedger.prepareReplacement",
           "internal/domain/connection/transfer.sendLedger.replace",
           "internal/domain/connection/transfer.sendLedger.retireObservation",
+          "internal/domain/connection/transfer.sendLedger.space",
+          "internal/domain/connection/transfer.storeWindow",
           "internal/domain/connection/transfer.terminalExchange.beginWrite",
           "internal/domain/connection/transfer.terminalExchange.closeLocal",
           "internal/domain/connection/transfer.terminalExchange.complete",
@@ -1961,6 +1974,7 @@
           "internal/domain/connection/transfer.terminalExchange.receiveAcknowledgement",
           "internal/domain/connection/transfer.terminalExchange.receiveTerminal",
           "internal/domain/connection/transfer.terminalExchange.replace",
+          "internal/domain/connection/transfer.windowSpans",
           "internal/domain/connection/wire.AttachmentSecrets",
           "internal/domain/connection/wire.BindTLS",
           "internal/domain/connection/wire.ChallengeDigest",
@@ -2189,7 +2203,7 @@
           "internal/domain/route/transport/tls.roleInput.Read"
         ],
         "classification": "selected Linux Service Connection and original lifetime closure",
-        "rationale": "These exact functions are reached in Linux production through ardents-next Reader, Publisher and installed participant composition, including original Execution operations, Instance leases and Route Source/Responder lifetimes. Registration's original observation queue and supervision are reached through Publisher.preparePair, Register, watch and CheckReceipt. Windows adapters refuse before native acquisition. Linux production must remain reachable and both-platform test analysis must remain empty; portability of pure rules and framing does not qualify Windows or the complete installed journey.",
+        "rationale": "These exact functions are reached in Linux production through ardents-next Reader, Publisher and installed participant composition, including original Execution operations, Instance leases and Route Source/Responder lifetimes. Registration's original observation queue and supervision are reached through Publisher.preparePair, Register, watch and CheckReceipt. Windows adapters refuse before native acquisition. Linux production must remain reachable and both-platform test analysis must remain empty; portability of pure rules and framing does not qualify Windows or the complete installed journey. The original Stream uses send-window growth and slot notification at Application admission, updates its replay ledger from serialized record output, and commits the exact recovery generation.",
         "owner": "Product Owner and Codex; Service Connection and its original owner contracts",
         "retirement": "Remove each exact entry when the function is retired or a separately selected genuine Windows consumer reaches it. Lost Linux production reachability requires repair, not another allowance."
       },
@@ -2579,6 +2593,16 @@
         "rationale": "Cohort 2a (#856) de-tagged the Direct-Origin Source serving operation to the Unix family (Linux and macOS) on the cleared Cohort 0/1 seams; Windows receives the serving_other.go typed refusal. Source inspection composes the Linux-only preparation.StateConfig and stays Linux; inspection_other.go gives every non-Linux platform the same explicit unavailable contact result. These exact stub functions are the typed refusal boundary and have no Windows production consumer; they admit no input, process guard, State or live authority.",
         "owner": "Product Owner and Codex; Network Source serving and inspection",
         "retirement": "Remove each exact Windows entry when a selected genuine Windows Source composition reaches it, or when the owning operation is retired. Lost Linux production reachability requires repair, not another allowance."
+      },
+      {
+        "symbols": [
+          "internal/application/administration.server.Failed",
+          "internal/domain/execution/runtime.Owner.Failed"
+        ],
+        "classification": "Original failure notification in the Linux installed Endpoint",
+        "rationale": "The installed Linux Participant observes Administration server failure and Execution owner failure before joining original resources. Windows refuses installed Endpoint acquisition before those resource lifetimes can start.",
+        "owner": "Installed Endpoint, Administration and Execution owners",
+        "retirement": "Remove entries when the corresponding Windows installed participant consumes the original failure or when its owning notification is retired."
       }
     ]
   },
@@ -2596,18 +2620,6 @@
         "rationale": "The fixture declarations are portable data. Their only consumers exercise the Unix signing rules or native Linux signing custody, which are unavailable in this Windows test profile.",
         "owner": "Offline Network signing tests",
         "retirement": "Remove each fixture when its last signing test retires or a Windows signing test consumes it."
-      },
-      {
-        "symbols": [
-          "internal/domain/hosting.Budget.CoversJoint",
-          "internal/domain/hosting.Budget.Reserve",
-          "internal/domain/hosting.Budget.ReserveAdditionalJoint",
-          "internal/domain/hosting.Reservation.DetachTermination"
-        ],
-        "classification": "Linux-native hosting reservation composition covered by Linux-tagged tests, no Windows test path (internal/domain/hosting, P1-B batch 1 #781)",
-        "rationale": "Batch 1 de-tagged the pure hosting reservation accounting (reservation.go) and bounded read (counter_file.go) to portable. Their fixture-measure behavior tests are now Unix-family (linux || darwin, #865): budget_unix_test.go, reservation_unix_test.go, additional_reservation_unix_test.go and snapshot_unix_test.go exercise the Unix-family flock lease (period_lease_unix.go) and portable durable storage through Budget.transact with an injected fixture measure, so macOS executes them after the lease port; they do not read the Linux /sys counters (the genuine measure adapter stays platform-specific). The bounded read (boundedFile) has a portable behavior test (counter_file_test.go) and is not test-dead on Windows; it remains windows-production-dead in the production allowance. P1-B batch 2 (#787) removed Reservation.Release from this entry: the portable session route-reservation helper test (session/reservation_test.go) reaches Release through ReleaseJoined, so it is no longer test-dead on Windows (it remains windows-production-dead in the batch-1 production allowance). Windows excludes the Unix-family reservation test files and the lease and counters refuse with ErrUnsupportedPlatform (period_lease_unsupported.go, counters/read_other.go), so the remaining reservation functions are fully-dead in the windows-amd64 native-tag analysis only. This is reviewed platform-native coverage, not unreviewed test-only dead; the portable hosting allowance/joint-traffic tests still execute on Windows and the Linux native-tag test analysis remains empty.",
-        "owner": "Product Owner and Codex; hosting provider-period accounting",
-        "retirement": "Remove each exact Windows entry when a selected genuine portable test or production path reaches it (a later dependency-chain batch unlocks the node/endpoint reservation consumers), or when the owning operation is retired. The Linux native-tag test analysis must remain empty."
       },
       {
         "symbols": [
@@ -2746,6 +2758,15 @@
         "rationale": "These non-Linux refusal stubs close the compile gap flagged by the Cohort 2b endpoint boundary review (PR #860). Their only consumers and tests are the Linux endpoint byte-stream composition; Windows excludes that Linux-only composition and refuses native byte-stream launch, so the stubs are fully-dead in the windows-amd64 native-tag analysis only. This is reviewed platform-native coverage, not unreviewed test-only dead; Linux native-tag test analysis remains empty.",
         "owner": "Product Owner and Codex; Execution worker capability port (#866)",
         "retirement": "Remove each exact Windows entry when the endpoint byte-stream composition is de-tagged onto a selected genuine native test or production path, or when the owning operation is retired. The Linux native-tag test analysis must remain empty."
+      },
+      {
+        "symbols": [
+          "internal/domain/execution/runtime.Owner.Failed"
+        ],
+        "classification": "Linux-native Execution failure consumer covered by installed Endpoint tests",
+        "rationale": "The Linux installed Participant selects the supervisor failure channel through Owner.Failed. Its native installed tests exercise the original lifecycle. Windows compiles the portable projection and excludes the Linux Participant.",
+        "owner": "Execution runtime and installed Endpoint lifecycle owners",
+        "retirement": "Remove this entry when a genuine Windows participant or native test reaches that failure edge, or when the projection is retired."
       }
     ]
   }

@@ -32,12 +32,6 @@ const (
 	ForwardingWindow = uint32(1536 << 10)
 )
 
-// ValidHeader checks a complete header and its kind/lane/size grammar before a
-// caller allocates or charges its declared body. It grants no channel authority.
-func ValidHeader(header []byte) bool {
-	return validHeader(header, false)
-}
-
 func ValidJoinHeader(header []byte) bool {
 	return validHeader(header, true)
 }
@@ -157,16 +151,8 @@ func putHeader(raw []byte, kind uint8, lane uint32) {
 // ReadFrame reads one bounded frame without accepting a declared
 // body before its header and maximum have been checked.
 func ReadFrame(reader io.Reader) (Frame, error) {
-	return readFrame(reader, false)
-}
-
-func ReadJoinFrame(reader io.Reader) (Frame, error) {
-	return readFrame(reader, true)
-}
-
-func readFrame(reader io.Reader, joined bool) (Frame, error) {
 	var header [HeaderSize]byte
-	return ReadFrameInto(reader, &header, joined, nil)
+	return ReadFrameInto(reader, &header, false, nil)
 }
 
 // ReadFrameInto uses the caller's header scratch. After validating the header

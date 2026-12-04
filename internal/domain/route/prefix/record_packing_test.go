@@ -24,8 +24,14 @@ type recordPackingCounter struct {
 
 func (c *recordPackingCounter) NetConn() net.Conn { return c.Conn }
 func (c *recordPackingCounter) Write(raw []byte) (int, error) {
-	if len(raw) >= ardp.HeaderSize && ardp.ValidHeader(raw[:ardp.HeaderSize]) && raw[6] == ardp.KindBytes {
-		c.frames.Add(1)
+	if len(raw) >= ardp.HeaderSize && raw[6] == ardp.KindBytes {
+		var header [ardp.HeaderSize]byte
+		// The decoder calls the payload hook after checking the BYTES header.
+		// Count it even when this write does not include the full body.
+		_, _ = ardp.ReadFrameInto(bytes.NewReader(raw[:ardp.HeaderSize]), &header, false, func(uint32, int) []byte {
+			c.frames.Add(1)
+			return nil
+		})
 	}
 	return c.Conn.Write(raw)
 }
