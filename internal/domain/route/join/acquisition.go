@@ -151,7 +151,11 @@ func (a *Acquisition) checkLocal() error {
 	closed := a.closed
 	a.mu.Unlock()
 	if closed {
-		return net.ErrClosed
+		// stop seals the original acquisition before it interrupts its lane
+		// and cancels this context. A reader may observe that seal in the
+		// interval between those effects; retain the same local cancellation
+		// without waiting under a caller's locks or hiding an original cause.
+		return errors.Join(net.ErrClosed, context.Canceled, a.caller.Err(), a.ctx.Err())
 	}
 	if err := a.borrows.CheckLocal(); err != nil {
 		return err

@@ -48,7 +48,7 @@ func (s *Session) FinishRole() (result error) {
 	}()
 	// crypto/tls.CloseWrite applies its own five-second write deadline. The
 	// original lower lane must enforce the earlier cleanup horizon itself.
-	if err := lower.Bound(end); err != nil {
+	if err := lower.boundRoleRetirement(end); err != nil {
 		return err
 	}
 	if err := s.conn.SetReadDeadline(end); err != nil {

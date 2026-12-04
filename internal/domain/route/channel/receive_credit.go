@@ -2,6 +2,7 @@ package channel
 
 import (
 	"encoding/binary"
+	"errors"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
@@ -14,7 +15,7 @@ func (l *Lane) readCreditDueLocked() bool {
 // A lane elects one writer for a burst of consumption. It owns no payload
 // buffer and holds only the pending count and one bounded grant. Register it
 // with both owners before handing the consumed bytes back to the reader.
-func (l *Lane) kickReadCreditLocked(trafficReady func() bool) {
+func (l *Lane) kickReadCreditLocked(trafficReady func() bool, fund func() (ReadFunding, error)) {
 	if !l.readCreditDueLocked() {
 		return
 	}
@@ -25,10 +26,10 @@ func (l *Lane) kickReadCreditLocked(trafficReady func() bool) {
 	l.creditDone = make(chan struct{})
 	l.s.writes.Add(1)
 	l.writes.Add(1)
-	go l.returnReadCredit(trafficReady)
+	go l.returnReadCredit(trafficReady, fund)
 }
 
-func (l *Lane) returnReadCredit(trafficReady func() bool) {
+func (l *Lane) returnReadCredit(trafficReady func() bool, fund func() (ReadFunding, error)) {
 	s := l.s
 	defer s.writes.Done()
 	defer l.writes.Done()
@@ -40,7 +41,7 @@ func (l *Lane) returnReadCredit(trafficReady func() bool) {
 	}()
 	for l.readCreditDueLocked() {
 		l.creditKick = false
-		if trafficReady != nil && !l.forwardingCreditDue {
+		if trafficReady != nil && fund == nil && !l.forwardingCreditDue {
 			s.mu.Unlock()
 			// This may observe multiple original framing accounts. The
 			// empty read or the paid writer still owns preparing funding.
@@ -72,7 +73,12 @@ func (l *Lane) returnReadCredit(trafficReady func() bool) {
 			}
 		}
 		s.mu.Unlock()
-		err := s.write(l, frame, false)
+		var err error
+		if fund != nil && frame.Kind == ardp.KindCredit {
+			err = l.writeFundedCredit(frame, fund)
+		} else {
+			err = s.write(l, frame, false)
+		}
 		s.mu.Lock()
 		if err != nil {
 			// A seal can discard an unemitted grant. Peer and parent
@@ -83,6 +89,58 @@ func (l *Lane) returnReadCredit(trafficReady func() bool) {
 				l.stopLocked(err)
 			}
 			return
+		}
+	}
+}
+
+// A blocked grant owns its earned count but no writer turn. Each retry
+// reobserves currentness and claims the exact remaining nested wire budget.
+func (l *Lane) writeFundedCredit(frame ardp.Frame, fund func() (ReadFunding, error)) error {
+	var waiter *laneWaiter
+	var timer laneTimer
+	var funding ReadFunding
+	defer func() {
+		timer.stop()
+		if waiter != nil {
+			l.s.mu.Lock()
+			l.forgetLocked(waiter)
+			l.s.mu.Unlock()
+		}
+	}()
+	for {
+		err := l.s.writeFrame(l, frame, false, nil, true, funding)
+		blocked, ok := err.(*paidFrameBlocked)
+		if !ok {
+			return err
+		}
+		funding, err = fund()
+		if err != nil {
+			return err
+		}
+		done, err := fundingState(funding)
+		if err != nil {
+			return err
+		}
+		if done == nil && !blocked.held {
+			select {
+			case <-blocked.changed:
+				continue
+			default:
+				return errors.New("route byte allowance exhausted")
+			}
+		}
+		l.s.mu.Lock()
+		if l.closed || l.creditSealed || l.s.stopped || l.s.finishingRole || l.s.ctx.Err() != nil {
+			l.s.mu.Unlock()
+			return &frameRetirement{lane: l, kind: frame.Kind}
+		}
+		if waiter == nil {
+			waiter = l.notifyLocked()
+		}
+		end := l.end
+		l.s.mu.Unlock()
+		if err := waitLaneProgress(waiter.ch, done, blocked.changed, end, &timer); err != nil {
+			return err
 		}
 	}
 }

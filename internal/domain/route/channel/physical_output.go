@@ -305,7 +305,11 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte, f
 			s.mu.Unlock()
 			return err
 		}
-		if charge+paidControlReserve > available {
+		reserve := uint64(paidControlReserve)
+		if f.Kind == ardp.KindCredit {
+			reserve = 0
+		}
+		if charge+reserve > available {
 			err := s.paidFrameBlockedLocked()
 			s.mu.Unlock()
 			return err
@@ -343,7 +347,11 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte, f
 		return &frameCapacityRefusal{cause: cause}
 	}
 	if funded && lowerPaid != nil {
-		if err := lowerPaid.hold(); err != nil {
+		reserve := uint64(paidControlReserve)
+		if f.Kind == ardp.KindCredit {
+			reserve = 0
+		}
+		if err := lowerPaid.hold(reserve); err != nil {
 			s.mu.Unlock()
 			return err
 		}

@@ -76,6 +76,26 @@ type acquisitionLifetimeClaim struct {
 	recipient func() error
 }
 
+func TestAcquisitionSealRetainsCancellationBeforeContextInterrupt(t *testing.T) {
+	a, err := startAcquisition(t.Context(), func(func(), func() error) (joinClaim, error) {
+		return new(acquisitionLifetimeClaim), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	// This is the state published by stop before it seals the physical lane
+	// and cancels the context. Neither physical retirement nor a new effect
+	// is claimed by this local refusal.
+	a.mu.Lock()
+	a.closed = true
+	a.mu.Unlock()
+	err = a.checkLocal()
+	if !errors.Is(err, net.ErrClosed) || !errors.Is(err, context.Canceled) || a.ctx.Err() != nil {
+		t.Fatal("sealed acquisition lost its original cancellation", err, a.ctx.Err())
+	}
+}
+
 func (b *acquisitionLifetimeClaim) CheckLocal() error {
 	if b.local != nil {
 		return b.local()

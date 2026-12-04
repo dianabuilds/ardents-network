@@ -225,7 +225,7 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 		// joins. The existing frame writer gates the actual credit effect.
 		if l.s.borrowForwardingWindowLocked(l) {
 			l.forwardingCreditDue = true
-			l.kickReadCreditLocked(trafficReady)
+			l.kickReadCreditLocked(trafficReady, fund)
 		}
 		if l.input.size() > 0 {
 			n := l.input.read(p[:min(len(p), int(Window))])
@@ -240,7 +240,7 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 			if !l.closed && !l.handshake {
 				l.pendingCredit += uint32(n) - uncredited
 			}
-			l.kickReadCreditLocked(trafficReady)
+			l.kickReadCreditLocked(trafficReady, fund)
 			l.s.mu.Unlock()
 			return n, nil
 		}
@@ -270,7 +270,7 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 			checkedFunding = true
 			if funding == nil {
 				l.s.mu.Lock()
-				l.kickReadCreditLocked(trafficReady)
+				l.kickReadCreditLocked(trafficReady, fund)
 				l.s.mu.Unlock()
 			}
 			continue
@@ -287,7 +287,7 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 				funding = nil
 				l.s.mu.Lock()
 				l.creditDeferred = false
-				l.kickReadCreditLocked(trafficReady)
+				l.kickReadCreditLocked(trafficReady, fund)
 				l.s.mu.Unlock()
 				continue
 			default:
@@ -814,7 +814,25 @@ func (l *Lane) Deadline() time.Time {
 }
 
 func (l *Lane) Bound(end time.Time) error {
+	return l.bound(end, false)
+}
+
+// A retiring nested role may encounter its lower lane after the lower owner
+// already stopped. Preserve that owner's actual failure at this refusal; a
+// live or independently closed lane keeps the ordinary horizon rules.
+func (l *Lane) boundRoleRetirement(end time.Time) error {
+	return l.bound(end, true)
+}
+
+func (l *Lane) bound(end time.Time, roleRetirement bool) error {
 	l.s.mu.Lock()
+	if roleRetirement && l.closed && l.s.stopped && !end.After(l.hardEnd) && time.Now().Before(end) {
+		cause := errors.Join(l.cause, l.s.failure)
+		if cause != nil {
+			l.s.mu.Unlock()
+			return cause
+		}
+	}
 	if l.closed || end.After(l.hardEnd) || !time.Now().Before(end) {
 		l.s.mu.Unlock()
 		return errors.New("route child horizon invalid")

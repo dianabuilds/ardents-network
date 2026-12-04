@@ -87,7 +87,7 @@ func (p *paidOutputPath) frame(conn net.Conn, size int) (*paidFrameBudget, error
 
 // Lock only down the original wire path. No currentness observation or I/O
 // takes place while these claims are made or returned.
-func (p *paidFrameBudget) hold() error {
+func (p *paidFrameBudget) hold(reserve uint64) error {
 	if p == nil {
 		return nil
 	}
@@ -98,10 +98,10 @@ func (p *paidFrameBudget) hold() error {
 	if s.stopped || s.finishingRole || l.closed || l.outputEOF {
 		return net.ErrClosed
 	}
-	if p.left+paidControlReserve > s.availableLocked() {
+	if p.left+reserve > s.availableLocked() {
 		return s.paidFrameBlockedLocked()
 	}
-	if err := p.next.hold(); err != nil {
+	if err := p.next.hold(reserve); err != nil {
 		return err
 	}
 	s.paidOutputHeld += p.left

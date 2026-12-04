@@ -41,6 +41,12 @@ func TestFundedReadReturnsOnlyConsumedCreditAfterRefill(t *testing.T) {
 		if !equalRemaining(remaining) {
 			t.Fatal("original input debit differs")
 		}
+		// Keep less than one CREDIT frame on the original account. The
+		// already consumed bytes must remain earned until this budget changes.
+		session.mu.Lock()
+		session.limit = session.used + 1
+		session.mu.Unlock()
+		remaining = 1
 
 		started := make(chan struct{})
 		gate := make(chan struct{})
@@ -54,8 +60,9 @@ func TestFundedReadReturnsOnlyConsumedCreditAfterRefill(t *testing.T) {
 				return false
 			}
 		}
+		markStarted := sync.OnceFunc(func() { close(started) })
 		fund := func() (ReadFunding, error) {
-			close(started)
+			markStarted()
 			return successfulReadFunding(gate), nil
 		}
 		got := make([]byte, len(payload))
@@ -87,7 +94,7 @@ func TestFundedReadReturnsOnlyConsumedCreditAfterRefill(t *testing.T) {
 		session.mu.Lock()
 		pending, queued, buffered := lane.pendingCredit, lane.queuedCredit, lane.input.size()
 		session.mu.Unlock()
-		if pending != Window || queued != 0 || buffered != 0 {
+		if pending+queued != Window || buffered != 0 {
 			t.Fatal("deferred grants became queued, or input remained", pending, queued, buffered)
 		}
 
@@ -119,12 +126,23 @@ func TestFundedReadReturnsOnlyConsumedCreditAfterRefill(t *testing.T) {
 		if !equalRemaining(remaining) {
 			t.Fatal("waiting for funds charged CREDIT")
 		}
+		session.mu.Lock()
+		session.limit += 1 << 20
+		session.signalPaidOutputLocked()
+		session.mu.Unlock()
+		remaining += 1 << 20
 		release()
-		grant, err := ardp.ReadFrame(peer)
-		if err != nil || grant.Kind != ardp.KindCredit || grant.Lane != 1 || !bytes.Equal(grant.Body, binary.BigEndian.AppendUint32(nil, Window)) {
-			t.Fatal("wire grant differs from the bytes consumed", grant, err)
+		var granted uint32
+		var frames uint64
+		for granted < Window {
+			grant, err := ardp.ReadFrame(peer)
+			if err != nil || grant.Kind != ardp.KindCredit || grant.Lane != 1 || len(grant.Body) != 4 {
+				t.Fatal("wire grant differs from the bytes consumed", grant, err)
+			}
+			granted += binary.BigEndian.Uint32(grant.Body)
+			frames++
 		}
-		if !equalRemaining(remaining - ardp.HeaderSize - 4) {
+		if granted != Window || !equalRemaining(remaining-frames*(ardp.HeaderSize+4)) {
 			t.Fatal("physical CREDIT was not debited exactly once")
 		}
 		if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte{3}}); err != nil {

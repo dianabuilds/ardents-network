@@ -459,6 +459,10 @@ certify Carrier overhead or installed billing.
 Once the parent retires its physical connection, child close joins the original
 writer without changing the closed socket's deadline. The joined result still
 retains the original authority cause and any actual late write/close failure.
+If the lower framing owner has already stopped with a failure before nested
+role retirement can shorten its horizon, that refusal carries the original
+lower failure. An expired or extended horizon and an independently closed
+lane remain refusals; no additional terminal output is admitted.
 Original parent context cancellation also denies new child deadline effects
 synchronously, before its reader's retirement callback marks the framing owner
 stopped. Callback scheduling cannot reopen that effect window.

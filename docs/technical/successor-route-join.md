@@ -238,14 +238,19 @@ returns its output turn before waiting. It can retry when the limiting account
 changes, including on that parent's ACK while another refill is still pending.
 Close cancels and joins the original funding attempt before returning the
 parent and retains an independent funding failure in the joined work result.
+The acquisition seal also retains its local cancellation for an operation
+that observes the seal before the context interruption has completed.
 
-If returning CREDIT requires replenishment, consumed bytes stay in the
-pending credit counter. The empty reader or paid writer prepares the same
-funding attempt. The lane's joined credit writer returns eligible batches
-through ordinary frame output as allowance becomes ready. Buffered reads can
-continue during that output. Only physical CREDIT admission increases the
-peer's usable grant. Lane retirement joins the credit writer before its
-terminal frame and resource return.
+For a consumed JOIN CREDIT, the lane's joined credit writer checks the exact
+frame charge on the original JOIN and holds the nested TLS and ARDP charges
+on its Forwarding parents at output selection. It can use the paid control
+allowance while a refill is in progress. If a level cannot pay the frame, the
+earned grant remains owned by the writer, which returns its output turn and
+prepares or joins the original funding attempt before retrying on an allowance
+change. Each retry observes currentness and retains the original deadline and
+failure. Buffered reads can continue during this work. Only physical CREDIT
+admission increases the peer's usable grant. Lane retirement joins the credit
+writer before its terminal frame and resource return.
 
 Each relay direction reads the header and body into its reserved frame buffer.
 It validates the header before reading the body, then validates the complete

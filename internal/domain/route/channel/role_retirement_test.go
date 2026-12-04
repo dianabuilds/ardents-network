@@ -46,6 +46,33 @@ type retirementRoleDirection struct {
 	finished atomic.Int32
 }
 
+func TestRoleRetirementRetainsStoppedLowerOwnerFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		end := time.Now().Add(time.Minute)
+		lower, lane, err := newJoinedSession(t.Context(), local, end, 1<<20, nil, NewBudget(4<<20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		role := &retirementRoleDirection{Conn: lane}
+		upper := Prepare(t.Context(), role, end, 1<<20, nil, false, NewBudget(4<<20), Handlers{})
+		defer func() { _ = peer.Close(); _ = upper.Close(); _ = lower.Close() }()
+		cause := errors.New("original lower refill refused")
+		lower.Retire(cause)
+		for _, invalid := range []time.Time{end.Add(time.Second), time.Now()} {
+			if err := lane.boundRoleRetirement(invalid); err == nil || errors.Is(err, cause) {
+				t.Fatal("retirement concealed an invalid or expired horizon", invalid, err)
+			}
+		}
+		if err := upper.FinishRole(); !errors.Is(err, cause) || role.finished.Load() != 0 {
+			t.Fatal("role retirement lost the stopped lower owner failure or started output", err, role.finished.Load())
+		}
+		if err := upper.Close(); !errors.Is(err, cause) {
+			t.Fatal("joined upper retirement lost the original refusal", err)
+		}
+	})
+}
+
 func (c *retirementRoleDirection) NetConn() net.Conn { return c.Conn }
 func (c *retirementRoleDirection) CloseWrite() error {
 	c.finished.Add(1)
