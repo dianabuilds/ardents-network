@@ -798,7 +798,8 @@ both transitions occur only after those final fences under the same locks.
 Waits for readable bytes, replay space, record output and receive capacity
 use their own readiness signals. A writer waiting for space wakes when a
 completed write or authenticated acknowledgement increases its available
-capacity.
+capacity. When unsent space is available and only the shared replay budget
+prevents expansion, returning a neighbor’s window also wakes the writer.
 Retirement and Attachment replacement wake all affected waiters. Resumed
 delivery and output still cross the original authority fences.
 The local byte-stream bridge reads up to the worker credit available in one

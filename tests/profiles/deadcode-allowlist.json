@@ -1788,7 +1788,7 @@
           "internal/domain/connection.PublisherReplacement.Commit",
           "internal/domain/connection.PublisherReplacement.checkCommitStateLocked",
           "internal/domain/connection.PublisherReplacement.joinSetup",
-          "internal/domain/connection.ReplayBudget.available",
+          "internal/domain/connection.ReplayBudget.waitAvailable",
           "internal/domain/connection.Stream.BindPublisherRecipient",
           "internal/domain/connection.Stream.Close",
           "internal/domain/connection.Stream.CloseInput",

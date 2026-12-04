@@ -68,11 +68,14 @@ func (stream *Stream) Write(body []byte) (int, error) {
 	accepted := 0
 	for {
 		size := min(len(body)-accepted, limit)
-		if changed := stream.blockedWriteChange(size); changed != nil {
-			stream.waitChange(changed)
+		if changed, replay := stream.blockedWriteChange(size); changed != nil {
+			select {
+			case <-changed:
+			case <-replay:
+			case <-stream.ctx.Done():
+			}
 			continue
 		}
-		var changed <-chan struct{}
 		var writeErr error
 		err := stream.commitHandoff(nil, func() {
 			if stream.settled || stream.transfer.InputClosed() {
@@ -84,7 +87,8 @@ func (stream *Stream) Write(body []byte) (int, error) {
 			}
 			writeErr = stream.writeApplicationLocked(body[accepted : accepted+size])
 			if errors.Is(writeErr, transfer.ErrBackpressure) {
-				changed = stream.changeLocked(applicationWriteReady)
+				// A neighbor may have claimed the last replay window before commit.
+				// Recheck both readiness sources under their original locks.
 				writeErr = nil
 				return
 			}
@@ -97,9 +101,6 @@ func (stream *Stream) Write(body []byte) (int, error) {
 		})
 		if err = errors.Join(err, writeErr); err != nil || accepted == len(body) {
 			return accepted, err
-		}
-		if changed != nil {
-			stream.waitChange(changed)
 		}
 	}
 }
@@ -122,17 +123,21 @@ func (stream *Stream) idleReadChange(size int) <-chan struct{} {
 	return stream.changeLocked(applicationReadReady)
 }
 
-func (stream *Stream) blockedWriteChange(size int) <-chan struct{} {
+func (stream *Stream) blockedWriteChange(size int) (<-chan struct{}, <-chan struct{}) {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 	if size == 0 || stream.closing || stream.ctx == nil || stream.ctx.Err() != nil || stream.settled ||
 		stream.transfer.CheckWrite(size) != transfer.ErrBackpressure {
-		return nil
+		return nil, nil
 	}
-	if stream.replayBudget != nil && !stream.replayReserved && stream.transfer.CanExpandSendReplay(size) && stream.replayBudget.available() {
-		return nil
+	var replay <-chan struct{}
+	if stream.replayBudget != nil && !stream.replayReserved && stream.transfer.CanExpandSendReplay(size) {
+		replay = stream.replayBudget.waitAvailable()
+		if replay == nil {
+			return nil, nil
+		}
 	}
-	return stream.changeLocked(applicationWriteReady)
+	return stream.changeLocked(applicationWriteReady), replay
 }
 
 func (stream *Stream) CloseInput() error {

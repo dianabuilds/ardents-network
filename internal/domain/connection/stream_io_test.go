@@ -201,3 +201,54 @@ func applicationRefusal(t *testing.T, done <-chan applicationIOResult) error {
 		return nil
 	}
 }
+
+func TestApplicationWriteWakesOnJoinedNeighborReplayWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		waiting, observed, cancel := newApplicationWaitStream(t, wire.RolePublisher)
+		defer cancel(context.Canceled)
+		budget := waiting.replayBudget
+		neighbors := make([]*Stream, replayWindowsPerOwner)
+		for i := range neighbors {
+			owner := &AuthenticatedAttachment{}
+			owner.self = owner
+			neighbor := newContinuousTestStream(t, t.Context(), owner, budget)
+			neighbor.settled = true
+			block := fillApplicationSendQueue(t, neighbor)
+			_, ticket := beginApplicationRecordWrite(t, neighbor)
+			if err := neighbor.transfer.FinishRecordWrite(ticket, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := neighbor.writeApplicationLocked(block); err != nil || !neighbor.replayReserved {
+				t.Fatal("neighbor failed to acquire its replay reservation", err)
+			}
+			close(neighbor.records.readerDone)
+			neighbors[i] = neighbor
+		}
+		defer func() {
+			for _, neighbor := range neighbors[1:] {
+				close(neighbor.records.writerDone)
+				neighbor.retire()
+			}
+		}()
+		block := fillApplicationSendQueue(t, waiting)
+		_, ticket := beginApplicationRecordWrite(t, waiting)
+		if err := waiting.transfer.FinishRecordWrite(ticket, nil); err != nil {
+			t.Fatal(err)
+		}
+		unsent, replay := waiting.transfer.SendSpace()
+		if unsent < uint64(len(block)) || replay >= uint64(len(block)) {
+			t.Fatal("expected replay-only backpressure", unsent, replay)
+		}
+		done := runApplicationIO(func() (int, error) { return waiting.Write(block) })
+		go neighbors[0].retire()
+		assertApplicationWaiting(t, done, observed)
+		close(neighbors[0].records.writerDone)
+		<-neighbors[0].joined
+		if err := applicationRefusal(t, done); !errors.Is(err, errIntegrity) || observed.checks.Load() == 0 {
+			t.Fatal("returned window did not reach the original owner", err)
+		}
+		if waiting.replayReserved || budget.windows != replayWindowsPerOwner-1 || waiting.transfer.ReplayOffsets().SendEnd != 5*uint64(len(block)) {
+			t.Fatal("refused handoff reserved a window or accepted bytes")
+		}
+	})
+}
