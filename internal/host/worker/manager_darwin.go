@@ -104,8 +104,8 @@ func listInstances(context.Context, inventory, string) (listing, error) {
 	return listing{}, errNativeUnavailable
 }
 
-func selectNewInstance(_, _ listing, _ string) (string, error) {
-	return "", errNativeUnavailable
+func selectNewInstance(_, _ listing, _ string) (string, bool, error) {
+	return "", false, errNativeUnavailable
 }
 
 func observeInstance(context.Context, inventory, string, string) (Instance, error) {

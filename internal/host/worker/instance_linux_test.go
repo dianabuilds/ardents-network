@@ -32,14 +32,14 @@ func TestDocumentWorkerInventoryNeverChoosesAmongConcurrentActivations(t *testin
 	fresh := "ardents-text-reader@1-12-997.service"
 	before := listing{old: {Active: "activating"}}
 	// A previous activation becoming active is not a new job.
-	if got, err := selectNewInstance(before, listing{old: {Active: "active"}}, ""); err != nil || got != "" {
+	if got, active, err := selectNewInstance(before, listing{old: {Active: "active"}}, ""); err != nil || got != "" || active {
 		t.Fatal("late old activation was selected")
 	}
-	if got, err := selectNewInstance(before, listing{old: {Active: "active"}, fresh: {Active: "activating"}}, ""); err != nil || got != fresh {
+	if got, active, err := selectNewInstance(before, listing{old: {Active: "active"}, fresh: {Active: "activating"}}, ""); err != nil || got != fresh || active {
 		t.Fatal("single fresh activation was lost")
 	}
 	for _, after := range []listing{nil, {fresh: {Active: "failed"}}, {fresh: {Active: "inactive"}}, {fresh: {Active: "deactivating"}}, {fresh: {Active: "active"}, "ardents-text-reader@2-12-997.service": {Active: "activating"}}} {
-		if _, err := selectNewInstance(before, after, ""); err == nil {
+		if _, _, err := selectNewInstance(before, after, ""); err == nil {
 			t.Fatal("ambiguous or failed activation admitted")
 		}
 	}
@@ -80,7 +80,7 @@ func TestDocumentWorkerInventoryWaitsForExactQueuedStart(t *testing.T) {
 			observed, err := decodeInstances(applicationInventory, value{Type: "a(ssssssouso)", Data: json.RawMessage(test.body)}, "reader", "-12-997.service")
 			var got string
 			if err == nil {
-				got, err = selectNewInstance(listing{}, observed, "")
+				got, _, err = selectNewInstance(listing{}, observed, "")
 			}
 			if test.want && (err != nil || got != name) {
 				t.Fatalf("valid queued activation refused: %s, %v", got, err)
@@ -116,8 +116,8 @@ func TestDocumentWorkerInventoryRetainsQueuedCandidate(t *testing.T) {
 	before := listing{old: {Active: "activating"}}
 	candidate := ""
 	for _, state := range []unitState{{Active: "inactive", pendingStart: true}, {Active: "activating"}, {Active: "active"}} {
-		got, err := selectNewInstance(before, listing{old: {Active: "active"}, fresh: state}, candidate)
-		if err != nil || got != fresh {
+		got, active, err := selectNewInstance(before, listing{old: {Active: "active"}, fresh: state}, candidate)
+		if err != nil || got != fresh || active != (state.Active == "active") {
 			t.Fatalf("queued candidate transition refused: %v", err)
 		}
 		candidate = got
@@ -127,7 +127,7 @@ func TestDocumentWorkerInventoryRetainsQueuedCandidate(t *testing.T) {
 		{fresh: {Active: "inactive", pendingStart: true}, other: {Active: "activating"}},
 		{old: {Active: "active"}}, {fresh: {Active: "inactive"}},
 	} {
-		if _, err := selectNewInstance(before, after, candidate); err == nil {
+		if _, _, err := selectNewInstance(before, after, candidate); err == nil {
 			t.Fatal("candidate disappearance, substitution or ambiguity admitted")
 		}
 	}

@@ -378,7 +378,9 @@ Socket activation may expose a loaded, inactive/dead service while its start
 job is queued. Endpoint waits only when the same manager inventory tuple has
 a nonzero start job and its matching canonical job path. It retains that one
 new candidate and the original baseline through the existing launch deadline;
-a second candidate, disappearance or substitution refuses the launch. This
+a second candidate, disappearance or substitution refuses the launch. Full
+process and confinement observation starts once that same candidate is listed
+as active. This
 observation grants no readiness: active/running, exact invocation/process,
 effective confinement, artifact, accepted peer and INIT checks remain required.
 See the selected [socket job enqueue path](https://github.com/systemd/systemd/blob/v255/src/core/socket.c#L2176-L2207)

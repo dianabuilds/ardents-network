@@ -82,9 +82,9 @@ func decodeInstances(inv inventory, answer value, role, suffix string) (listing,
 // selectNewInstance only selects a newly observed unit. Its caller owns a
 // serial activation gate from the baseline through joined cleanup on failure;
 // a timed-out activation must never release that gate for a replacement job.
-func selectNewInstance(before, after listing, candidate string) (string, error) {
+func selectNewInstance(before, after listing, candidate string) (name string, active bool, err error) {
 	if before == nil || after == nil {
-		return "", errors.New("document worker activation inventory is absent")
+		return "", false, errors.New("document worker activation inventory is absent")
 	}
 	var selected string
 	for name, state := range after {
@@ -92,17 +92,17 @@ func selectNewInstance(before, after listing, candidate string) (string, error) 
 			continue
 		}
 		if selected != "" {
-			return "", errors.New("document worker activation inventory contains multiple new units")
+			return "", false, errors.New("document worker activation inventory contains multiple new units")
 		}
 		if state.Active != "active" && state.Active != "activating" && !state.pendingStart {
-			return "", errors.New("document worker activation has no active or pending start")
+			return "", false, errors.New("document worker activation has no active or pending start")
 		}
 		selected = name
 	}
 	if candidate != "" && selected != candidate {
-		return "", errors.New("document worker activation candidate disappeared or changed")
+		return "", false, errors.New("document worker activation candidate disappeared or changed")
 	}
-	return selected, nil
+	return selected, selected != "" && after[selected].Active == "active", nil
 }
 
 // ObserveInstance binds manager-owned identity to one live Application worker activation.

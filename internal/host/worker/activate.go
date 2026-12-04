@@ -94,12 +94,14 @@ func awaitInstance(ctx context.Context, inv inventory, before listing, role stri
 			}
 			return Instance{}, err
 		}
-		name, err := selectNewInstance(before, after, candidate)
+		name, active, err := selectNewInstance(before, after, candidate)
 		if err != nil {
 			return Instance{}, err
 		}
-		if name != "" {
-			candidate = name
+		// Pin a queued or activating candidate through every inventory poll.
+		// Only an active candidate can pass the full confinement observation.
+		candidate = name
+		if active {
 			observed, err := observeInstance(ctx, inv, name, role)
 			if err == nil {
 				return observed, nil
