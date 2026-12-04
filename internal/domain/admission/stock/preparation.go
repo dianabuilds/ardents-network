@@ -42,8 +42,11 @@ func (p *Preparation) Begin(intent IssuanceIntent) (Attempt, error) {
 // The fresh observation is outside stock state; Begin/Take still independently
 // validate current authority and irreversible effects.
 func (p *Preparation) Missing(challenges []token.ClosedTokenContext) ([]token.ClosedTokenContext, error) {
-	if p == nil || p.self != p || p.owner == nil || p.ctx.Err() != nil || len(challenges) == 0 || len(challenges) > admission.MaximumBatchTokens {
+	if p == nil || p.self != p || p.owner == nil || len(challenges) == 0 || len(challenges) > admission.MaximumBatchTokens {
 		return nil, errors.New("stock preparation unavailable")
+	}
+	if err := p.ctx.Err(); err != nil {
+		return nil, err
 	}
 	o := p.owner
 	if err := o.beginUse(); err != nil {
@@ -55,8 +58,11 @@ func (p *Preparation) Missing(challenges []token.ClosedTokenContext) ([]token.Cl
 	if err != nil || profile.ValidateAt(now) != nil {
 		return nil, errors.Join(errors.New("stock authority unavailable"), err)
 	}
-	if o.closed || o.failure != nil || o.preparing != p || p.ctx.Err() != nil || now.Before(o.floor) || !o.permission.CurrentFor(profile, now) {
-		return nil, errors.New("original stock preparation retired")
+	if o.closed || o.failure != nil || o.preparing != p || now.Before(o.floor) || !o.permission.CurrentFor(profile, now) {
+		return nil, errors.Join(errors.New("original stock preparation retired"), p.ctx.Err())
+	}
+	if err := p.ctx.Err(); err != nil {
+		return nil, err
 	}
 	o.floor = now
 	requested := make(map[token.ClosedTokenContext]int)

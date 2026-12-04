@@ -21,7 +21,7 @@ import (
 func TestJoinedReadDrainsAcceptedBytesWhileFundingIsHeld(t *testing.T) {
 	for _, schedule := range []string{"queued-before-read", "arrives-during-refill"} {
 		t.Run(schedule, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { testJoinedReadWithHeldFunding(t, schedule == "queued-before-read") })
+			synctest.Test(t, func(t *testing.T) { testJoinedReadWithHeldFunding(t, schedule == "queued-before-read", nil) })
 		})
 	}
 }
@@ -161,7 +161,15 @@ func testJoinedWriteWithHeldAck(t *testing.T, accepted bool) {
 	}
 }
 
-func testJoinedReadWithHeldFunding(t *testing.T, queuedFirst bool) {
+func TestJoinedCloseRetainsIndependentFundingFailureDuringCancellation(t *testing.T) {
+	for _, name := range []string{"issuer refusal", "transport failure"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { testJoinedReadWithHeldFunding(t, false, errors.New(name)) })
+		})
+	}
+}
+
+func testJoinedReadWithHeldFunding(t *testing.T, queuedFirst bool, fundingFailure error) {
 	t.Helper()
 	ctx := t.Context()
 	claim := &joinedReadClaim{new(acquisitionLifetimeClaim)}
@@ -196,7 +204,7 @@ func testJoinedReadWithHeldFunding(t *testing.T, queuedFirst bool) {
 		case <-ctx.Done():
 			canceled <- struct{}{}
 			<-gate
-			return ctx.Err()
+			return errors.Join(ctx.Err(), fundingFailure)
 		}
 	}
 	j := &Joined{fund: fund, acquisition: a, session: session, lane: lane, parent: joinedReadParent{},
@@ -291,8 +299,9 @@ func testJoinedReadWithHeldFunding(t *testing.T, queuedFirst bool) {
 		t.Fatal("Close returned a borrow before its refill joined")
 	}
 	release()
-	if err := errors.Join(<-closed, <-terminal); err != nil {
-		t.Fatal("Close or peer terminal failed", err)
+	closeErr, terminalErr := <-closed, <-terminal
+	if terminalErr != nil || (fundingFailure == nil && closeErr != nil) || (fundingFailure != nil && !errors.Is(closeErr, fundingFailure)) {
+		t.Fatal("Close or peer terminal lost the funding result", closeErr, terminalErr)
 	}
 	if result := <-empty; len(result.body) != 0 || !errors.Is(result.err, context.Canceled) {
 		t.Fatal("Close lost the waiting read result", result)

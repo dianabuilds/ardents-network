@@ -224,11 +224,15 @@ func (o *Owner) Take(ctx context.Context, presentation Presentation, class uint8
 		o.mu.Unlock()
 		return nil, err
 	}
-	if ctx.Err() != nil || presentation.NetworkID != p.NetworkID || presentation.StateGeneration != p.StateGeneration || presentation.StateDigest != p.StateDigest ||
+	if presentation.NetworkID != p.NetworkID || presentation.StateGeneration != p.StateGeneration || presentation.StateDigest != p.StateDigest ||
 		presentation.ProfileDigest != p.Digest || presentation.RecipientNodeID == [32]byte{} || presentation.RecipientDutyGeneration == 0 || presentation.ChannelNonce == [32]byte{} ||
 		!now.Before(presentation.Deadline) || presentation.Deadline.After(p.NotAfter) {
 		o.mu.Unlock()
-		return nil, errors.New("presentation binding unavailable")
+		return nil, errors.Join(errors.New("presentation binding unavailable"), ctx.Err())
+	}
+	if err := ctx.Err(); err != nil {
+		o.mu.Unlock()
+		return nil, err
 	}
 	raw, err := o.permission.consumeToken(p, now, presentation, class)
 	if err != nil {
@@ -251,9 +255,13 @@ func (o *Owner) Take(ctx context.Context, presentation Presentation, class uint8
 	profile, observedAt, observedErr = o.observeAndLock()
 	defer o.mu.Unlock()
 	after, at, err := o.current(profile, observedAt, observedErr)
-	if err != nil || o.permission != original || after != p || !at.Before(presentation.Deadline) || !at.Before(permissionEnd) || ctx.Err() != nil {
+	if err != nil || o.permission != original || after != p || !at.Before(presentation.Deadline) || !at.Before(permissionEnd) {
 		clear(raw)
 		return nil, errors.Join(errors.New("presentation authority changed"), err, ctx.Err())
+	}
+	if err := ctx.Err(); err != nil {
+		clear(raw)
+		return nil, err
 	}
 	return raw, nil
 }
