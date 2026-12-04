@@ -23,7 +23,10 @@ func (p *Prefix) openRoleLane(ctx, caller context.Context, recipient network.Ret
 		return nil, prefixSetupInterruption{}, err
 	}
 	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { defer close(done); _ = lane.Close() })
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		_ = lane.CloseInterrupted(context.Cause(ctx))
+	})
 	return lane, prefixSetupInterruption{stop: stop, done: done}, nil
 }
 

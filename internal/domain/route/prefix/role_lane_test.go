@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
@@ -86,6 +88,78 @@ func openedRecipient(t *testing.T, frames <-chan ardp.Frame, duty network.Retain
 		t.Fatalf("role lane OPEN changed its exact recipient, purpose or bound: %+v %v", frame, err)
 	}
 	return frame.Lane
+}
+
+// Funding can still be waiting for its Issuer when the settled JOIN retires.
+// A read interrupted locally must retain that cause. An earlier peer EOF
+// remains observable even when the same interruption subsequently closes the lane.
+func TestIssuerLaneReadDuringSetupInterruption(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		peerEOF bool
+		want    error
+	}{
+		{"interrupt", false, context.Canceled},
+		{"peer-eof-first", true, io.EOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p, _, peer, _, cleanup := terminalPhysicalPrefix(t)
+				defer cleanup()
+				done := make(chan error, 1)
+				go func() {
+					frame, err := ardp.ReadFrame(peer)
+					if err == nil && tc.peerEOF {
+						err = ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindEOF, Lane: frame.Lane})
+					}
+					if err == nil {
+						_, err = ardp.ReadFrame(peer) // Join the local CLOSE.
+					}
+					done <- err
+				}()
+				caller, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				end := time.Now().Add(20 * time.Second).UTC().Truncate(time.Second)
+				lane, interruption, err := p.openRoleLane(caller, caller, network.RetainedDuty{NodeID: [32]byte{1}, RecordGeneration: 1}, ardp.PurposeIssuer, end)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer lane.Finish()
+				var b [1]byte
+				if tc.peerEOF {
+					if _, err := lane.Read(b[:]); err != io.EOF {
+						t.Fatalf("peer EOF before cancellation = %v", err)
+					}
+				}
+				read := make(chan error, 1)
+				go func() {
+					_, err := lane.Read(b[:])
+					read <- err
+				}()
+				synctest.Wait()
+				if !tc.peerEOF {
+					select {
+					case err := <-read:
+						t.Fatalf("read returned before interruption: %v", err)
+					default:
+					}
+				}
+				cancel()
+				if !interruption.join() {
+					t.Fatal("original setup interruption did not run")
+				}
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				if err := <-read; err != tc.want {
+					t.Fatalf("pending read = %v, want %v", err, tc.want)
+				}
+				if _, err := lane.Read(b[:]); err != tc.want {
+					t.Fatalf("read after interruption = %v, want %v", err, tc.want)
+				}
+			})
+		})
+	}
 }
 
 // A presented role lane hands its retained connection to the owner on every

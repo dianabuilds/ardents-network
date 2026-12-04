@@ -478,7 +478,13 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 }
 
 func (l *Lane) closeStatus(status byte) error {
-	return l.closeAfterJoin(status, nil)
+	return l.closeAfterJoin(status, nil, nil)
+}
+
+// CloseInterrupted joins the same physical close as Close. An operation that
+// interrupts its own lane supplies the cause to a reader still waiting for input.
+func (l *Lane) CloseInterrupted(cause error) error {
+	return l.closeAfterJoin(0, nil, cause)
 }
 
 // CloseAfterJoin publishes the existing clean CLOSE after the receiving work
@@ -486,10 +492,10 @@ func (l *Lane) closeStatus(status byte) error {
 // output before calling returned; only terminal output can follow. The owning
 // handler must still return its reservation if another close won first.
 func (l *Lane) CloseAfterJoin(returned func() error) error {
-	return l.closeAfterJoin(0, returned)
+	return l.closeAfterJoin(0, returned, nil)
 }
 
-func (l *Lane) closeAfterJoin(status byte, returned func() error) error {
+func (l *Lane) closeAfterJoin(status byte, returned func() error, cause error) error {
 	l.closeOnce.Do(func() {
 		defer func() {
 			l.deadlines.Wait()
@@ -500,7 +506,12 @@ func (l *Lane) closeAfterJoin(status byte, returned func() error) error {
 		l.s.mu.Lock()
 		l.localClosed = true
 		emitted := l.openEmitted || l.s.open != nil || l.s.dedicated
-		l.stopLocked(nil)
+		// A preceding peer EOF or failed CREDIT already determined the empty
+		// read. A previously stopped lane retains its original cause as well.
+		if l.eof || l.creditErr != nil {
+			cause = nil
+		}
+		l.stopLocked(cause)
 		deadline := l.interruptOutputLocked()
 		l.s.mu.Unlock()
 		_, interrupt := l.s.applyOutputDeadline(deadline)
