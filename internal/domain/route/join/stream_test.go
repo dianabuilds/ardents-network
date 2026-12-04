@@ -504,3 +504,32 @@ func (p *joinedParentRetirement) CloseParent() error {
 func (p *joinedParentRetirement) ParentCleanupResult() (error, bool) {
 	return p.lane.CleanupResult()
 }
+
+// A direct Prefix claim cannot establish scoped Responder provenance. Only
+// the actual borrowed Responder may perform that Network observation.
+func TestJoinedResponderScopeRefusesUnscopedClaimBeforeObservation(t *testing.T) {
+	caller, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	claim := &observedScopeClaim{acquisitionLifetimeClaim: new(acquisitionLifetimeClaim)}
+	a := &Acquisition{caller: caller, ctx: caller, borrows: claim}
+	a.self = a
+	j := &Joined{acquisition: a, session: &framing.Session{}, lane: &framing.Lane{}}
+	a.stream = j
+	if err := j.CheckResponderScope(nil); err == nil || claim.observations != 0 {
+		t.Fatal("unscoped claim reached the scoped observation", err, claim.observations)
+	}
+	cancel()
+	if err := j.CheckResponderScope(nil); !errors.Is(err, context.Canceled) {
+		t.Fatal("scope check lost original caller retirement", err)
+	}
+}
+
+type observedScopeClaim struct {
+	*acquisitionLifetimeClaim
+	observations int
+}
+
+func (claim *observedScopeClaim) CheckOriginal() error {
+	claim.observations++
+	return errors.New("unscoped observation refused")
+}

@@ -113,7 +113,10 @@ acquisition has not yet closed; it cannot claim to change an emitted terminal.
 the original retained role scope. Prefix's scoped pair claim carries that
 generation through observations, recipient checks, opening and final handoff.
 It never follows a later generation. `Joined.CheckResponderScope` compares the
-opaque scope provenance; equal public leg facts cannot substitute another owner.
+opaque scope provenance. The scoped borrow observes its original physical pair
+once inside that check. The published JOIN checks the acquisition and its caller
+before and after the observation. Equal public leg facts cannot substitute
+another owner.
 Closing the setup handle after transfer cannot retire the actual joined stream.
 Scoped JOIN observations retain local logical-owner/generation checks before
 and after the physical pair's complete fresh observation. Initial and replacement

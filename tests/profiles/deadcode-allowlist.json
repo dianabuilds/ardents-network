@@ -2100,6 +2100,7 @@
           "internal/domain/route/join.Joined.InterruptIO",
           "internal/domain/route/join.Joined.MarkFailedRetirement",
           "internal/domain/route/join.Joined.checkBinding",
+          "internal/domain/route/join.Joined.checkPublished",
           "internal/domain/route/join.PeerClose.CheckOriginal",
           "internal/domain/route/join/pairing.joinSide.interruptPhysical",
           "internal/domain/route/prefix.BootstrapPrefix.CleanupResult",

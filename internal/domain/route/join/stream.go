@@ -47,14 +47,19 @@ const (
 )
 
 func (j *Joined) CheckResponderScope(scope *prefix.ResponderScope) error {
-	if err := j.CheckOriginal(); err != nil {
+	if err := j.checkPublished(); err != nil {
+		return err
+	}
+	if err := j.acquisition.checkLocal(); err != nil {
 		return err
 	}
 	borrow, ok := j.acquisition.borrows.(*prefix.ResponderJoinBorrow)
 	if !ok {
 		return errors.New("JOIN has no original scoped Responder")
 	}
-	return borrow.CheckScope(scope)
+	// CheckScope observes the exact borrowed physical pair. Keep the
+	// acquisition and caller fences around that single complete observation.
+	return errors.Join(borrow.CheckScope(scope), j.acquisition.checkLocal())
 }
 
 // CheckSourceCaller matches this exact acquisition, original Source, caller,
@@ -87,6 +92,13 @@ func (j *Joined) CheckSourceCaller(scope *prefix.SourceScope, caller context.Con
 // CheckOriginal reobserves this exact acquisition; it does not authorize a
 // Service or grant a new physical attempt. A copied/zero stream is unavailable.
 func (j *Joined) CheckOriginal() error {
+	if err := j.checkPublished(); err != nil {
+		return err
+	}
+	return j.acquisition.current()
+}
+
+func (j *Joined) checkPublished() error {
 	if j == nil || j.acquisition == nil || j.session == nil || j.lane == nil {
 		return errors.New("route JOIN original stream unavailable")
 	}
@@ -96,7 +108,7 @@ func (j *Joined) CheckOriginal() error {
 	if !original {
 		return errors.New("route JOIN original stream unavailable")
 	}
-	return j.acquisition.current()
+	return nil
 }
 
 // CommitOriginal reobserves the genuine parents before locking, then serializes
