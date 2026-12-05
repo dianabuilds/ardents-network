@@ -1,10 +1,9 @@
 package custody
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 )
 
 func (vault *Vault) purgeRecord(ctx context.Context, operation Operation, secrets SecretInput) (Receipt, error) {
@@ -12,11 +11,11 @@ func (vault *Vault) purgeRecord(ctx context.Context, operation Operation, secret
 		!isZeroAuthorityState(operation.Authority) || operation.Path != "" || !validRecordID(operation.RecordID) {
 		return Receipt{}, ErrInvalid
 	}
-	raw, state, path, err := vault.exportableRecord(operation.RecordID)
+	raw, state, location, err := vault.exportableRecord(operation.RecordID)
 	if err != nil {
 		return Receipt{}, err
 	}
-	password, err := readPassword(ctx, secrets, SecretPromptVaultUnlock)
+	password, err := vault.readPassword(ctx, secrets, SecretPromptVaultUnlock)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -37,21 +36,23 @@ func (vault *Vault) purgeRecord(ctx context.Context, operation Operation, secret
 	if authority.Binding != operation.Expected {
 		return Receipt{}, ErrInvalid
 	}
-	confirmed, err := secrets.Confirm(ctx, ConfirmationPromptVaultPurge)
+	confirmed, err := vault.confirm(ctx, secrets, ConfirmationPromptVaultPurge)
 	if err != nil || !confirmed {
 		if err != nil {
 			return Receipt{}, err
 		}
 		return Receipt{}, ErrInvalid
 	}
-	infoPath, err := os.Lstat(path)
-	if err != nil || !infoPath.Mode().IsRegular() || infoPath.Mode()&os.ModeSymlink != 0 {
+	current, err := vault.readVaultRegular(location.directory, location.name, maximumEnvelopeBytes)
+	if err != nil || !bytes.Equal(current, raw) {
+		zero(current)
 		return Receipt{}, fmt.Errorf("purge vault record: %w", ErrInvalid)
 	}
-	if err := os.Remove(path); err != nil {
+	zero(current)
+	if err := location.directory.root.Remove(location.name); err != nil {
 		return Receipt{}, fmt.Errorf("purge vault record: %w", err)
 	}
-	if err := syncDirectory(filepath.Dir(path)); err != nil {
+	if err := vault.syncVaultDirectory(location.directory); err != nil {
 		return Receipt{}, fmt.Errorf("purge vault record: %w", err)
 	}
 	return Receipt{Operation: OperationPurgeVaultRecord, RecordID: operation.RecordID, Envelope: info,

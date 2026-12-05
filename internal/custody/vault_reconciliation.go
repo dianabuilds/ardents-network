@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"math"
-	"os"
-	"path/filepath"
 )
 
 func (vault *Vault) activateRecoveredAuthority(ctx context.Context, operation Operation, secrets SecretInput) (Receipt, error) {
@@ -15,19 +13,19 @@ func (vault *Vault) activateRecoveredAuthority(ctx context.Context, operation Op
 		!isZeroAuthorityState(operation.Authority) || operation.Path != "" || !validRecordID(operation.RecordID) {
 		return Receipt{}, ErrInvalid
 	}
-	entries, err := os.ReadDir(vault.records)
+	entries, err := vault.readVaultDirectory(&vault.records)
 	if err != nil || len(entries) != 0 {
 		return Receipt{}, ErrInvalid
 	}
-	quarantineEntries, err := os.ReadDir(vault.quarantine)
+	quarantineEntries, err := vault.readVaultDirectory(&vault.quarantine)
 	if err != nil || len(quarantineEntries) != 1 || quarantineEntries[0].Name() != "record-"+operation.RecordID+".json" || quarantineEntries[0].IsDir() {
 		return Receipt{}, ErrInvalid
 	}
-	raw, err := readEnvelopeFile(filepath.Join(vault.quarantine, "record-"+operation.RecordID+".json"))
+	raw, err := vault.readVaultRegular(&vault.quarantine, recordFilename(operation.RecordID), maximumEnvelopeBytes)
 	if err != nil {
 		return Receipt{}, err
 	}
-	password, err := readPassword(ctx, secrets, SecretPromptVaultUnlock)
+	password, err := vault.readPassword(ctx, secrets, SecretPromptVaultUnlock)
 	if err != nil {
 		return Receipt{}, err
 	}

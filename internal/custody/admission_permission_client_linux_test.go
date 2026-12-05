@@ -6,9 +6,11 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
-	"github.com/dianabuilds/ardents-network/internal/route/credential"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/route/credential"
 )
 
 func TestIssueAdmissionPermissionRejectsWallClockRollback(t *testing.T) {
@@ -100,10 +102,11 @@ func TestIssueAdmissionPermissionAdvancesEncryptedAllocationLedger(t *testing.T)
 	if err != nil || retry.RecordID != first.RecordID || string(retry.AdmissionPermission) != string(first.AdmissionPermission) {
 		t.Fatalf("exact retry = %+v / %v", retry, err)
 	}
-	ledgerPath, err := admissionLedgerPath(vault.root, created.RecordID)
+	ledgerName, err := admissionLedgerName(created.RecordID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	ledgerPath := filepath.Join(vault.rootPath, ledgerName)
 	previousLedger, err := readEnvelopeFile(ledgerPath)
 	if err != nil {
 		t.Fatal(err)

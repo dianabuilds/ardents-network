@@ -9,7 +9,6 @@ import (
 	"errors"
 	"math"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/service/instance"
@@ -33,17 +32,17 @@ func (vault *Vault) issueServiceCredential(ctx context.Context, operation Operat
 	}
 	successorID := serviceSuccessorRecordID(operation.RecordID, request.Commitment)
 	if expired {
-		existing, readErr := readEnvelopeFile(filepath.Join(vault.records, "record-"+successorID+".json"))
+		existing, readErr := vault.readVaultRegular(&vault.records, recordFilename(successorID), maximumEnvelopeBytes)
 		zero(existing)
 		if readErr != nil {
 			return Receipt{}, ErrInvalid
 		}
 	}
-	sourceRaw, err := readEnvelopeFile(filepath.Join(vault.records, "record-"+operation.RecordID+".json"))
+	sourceRaw, err := vault.readVaultRegular(&vault.records, recordFilename(operation.RecordID), maximumEnvelopeBytes)
 	if err != nil {
 		return Receipt{}, err
 	}
-	password, err := readPassword(ctx, secrets, SecretPromptVaultUnlock)
+	password, err := vault.readPassword(ctx, secrets, SecretPromptVaultUnlock)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -175,8 +174,7 @@ func serviceSuccessorRecordID(recordID string, commitment [32]byte) string {
 }
 
 func (vault *Vault) ensureServiceSuccessor(recordID string, expected AuthorityState, password []byte, allowCreation bool) ([]byte, EnvelopeInfo, error) {
-	path := filepath.Join(vault.records, "record-"+recordID+".json")
-	raw, err := readEnvelopeFile(path)
+	raw, err := vault.readVaultRegular(&vault.records, recordFilename(recordID), maximumEnvelopeBytes)
 	if err == nil {
 		state, info, openErr := openServiceAuthority(raw, password, expected.Binding)
 		if openErr != nil || !sameAuthorityState(state, expected) {

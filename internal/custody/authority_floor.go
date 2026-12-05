@@ -4,7 +4,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 )
 
@@ -76,7 +75,7 @@ func (vault *Vault) matchesFloor(state AuthorityState) error {
 }
 
 func (vault *Vault) readFloors() ([]authorityFloor, error) {
-	raw, err := readSmallFile(vault.floors)
+	raw, err := vault.readVaultRegular(&vault.root, vaultFloorName, maximumFloorBytes)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -108,7 +107,7 @@ func (vault *Vault) writeFloors(floors []authorityFloor) error {
 		return err
 	}
 	defer zero(raw)
-	if err := writeAtomicPrivate(vault.floors, raw); err != nil {
+	if err := vault.writeAtomicPrivate(&vault.root, vaultFloorName, raw); err != nil {
 		return err
 	}
 	persisted, err := vault.readFloors()
@@ -230,18 +229,12 @@ func validWatermarks(watermarks []Watermark) bool {
 	return true
 }
 
-func writeAtomicPrivate(path string, body []byte) error {
-	directory := filepath.Dir(path)
-	temporary, err := os.CreateTemp(directory, ".authority-floor-")
+func (vault *Vault) writeAtomicPrivate(directory *vaultDirectory, name string, body []byte) error {
+	temporary, temporaryName, err := vault.createVaultTemporary(directory, ".authority-floor-")
 	if err != nil {
 		return fmt.Errorf("create authority floor temporary: %w", err)
 	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-	if err := temporary.Chmod(0o600); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("protect authority floor temporary: %w", err)
-	}
+	defer directory.root.Remove(temporaryName)
 	if _, err := temporary.Write(body); err != nil {
 		_ = temporary.Close()
 		return fmt.Errorf("write authority floor: %w", err)
@@ -253,10 +246,10 @@ func writeAtomicPrivate(path string, body []byte) error {
 	if err := temporary.Close(); err != nil {
 		return fmt.Errorf("close authority floor: %w", err)
 	}
-	if err := durableRename(temporaryPath, path); err != nil {
+	if err := directory.root.Rename(temporaryName, name); err != nil {
 		return fmt.Errorf("publish authority floor: %w", err)
 	}
-	if err := syncDirectory(directory); err != nil {
+	if err := vault.syncVaultDirectory(directory); err != nil {
 		return fmt.Errorf("flush authority floor directory: %w", err)
 	}
 	return nil

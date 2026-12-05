@@ -18,3 +18,5 @@ func syncDirectory(path string) error {
 	}
 	return closeErr
 }
+
+func syncVaultDirectoryHandle(directory *os.File) error { return directory.Sync() }

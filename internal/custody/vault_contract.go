@@ -59,8 +59,9 @@ var (
 	ErrUnlockFailed = errors.New("custody unlock failed")
 )
 
-// VaultConfig selects the exclusive local directory that contains encrypted
-// Authority Vault records. It is not a Recovery Bundle destination.
+// VaultConfig selects the owner-private, non-link exclusive local directory
+// that contains encrypted Authority Vault records. It is not a Recovery
+// Bundle destination.
 type VaultConfig struct {
 	Root string
 	// Now supplies the wall clock used for bounded credential issuance. A nil

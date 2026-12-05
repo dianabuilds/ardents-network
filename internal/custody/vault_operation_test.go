@@ -26,7 +26,7 @@ func TestVaultCreatesEncryptedRecordAndVerifiesExpectedBinding(t *testing.T) {
 	if created.RecordID == "" || created.Envelope.Purpose != PurposeVault || created.Authority.Binding != state.Binding {
 		t.Fatalf("unexpected create receipt: %+v", created)
 	}
-	raw, err := os.ReadFile(filepath.Join(vault.records, "record-"+created.RecordID+".json"))
+	raw, err := os.ReadFile(filepath.Join(vault.rootPath, vaultRecordsDirectory, recordFilename(created.RecordID)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestVaultReturnsOneUnlockFailureForWrongSecretAndAuthenticatedCiphertextMut
 	if _, err := vault.Execute(t.Context(), request, &sequenceSecrets{values: [][]byte{[]byte("wrong password but long enough")}}); !errors.Is(err, ErrUnlockFailed) {
 		t.Fatalf("wrong secret error = %v, want unlock failure", err)
 	}
-	path := filepath.Join(vault.records, "record-"+created.RecordID+".json")
+	path := filepath.Join(vault.rootPath, vaultRecordsDirectory, recordFilename(created.RecordID))
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -258,7 +258,7 @@ func TestVaultRestoreKeepsBundleAuthorityLockedAndExportOnly(t *testing.T) {
 	if restored.State != RecordAuthorityLocked || restored.Authority.Binding != state.Binding {
 		t.Fatalf("unexpected restore receipt: %+v", restored)
 	}
-	if _, err := os.Stat(filepath.Join(vault.quarantine, "record-"+restored.RecordID+".json")); err != nil {
+	if _, err := os.Stat(filepath.Join(vault.rootPath, vaultQuarantineDirectory, recordFilename(restored.RecordID))); err != nil {
 		t.Fatalf("quarantine record: %v", err)
 	}
 	if _, err := vault.Execute(t.Context(), Operation{Kind: OperationVerifyVaultRecord, RecordID: restored.RecordID, Expected: state.Binding}, &sequenceSecrets{values: [][]byte{vaultPassword}}); err == nil {
@@ -346,7 +346,7 @@ func TestVaultRejectsUnverifiablePersistedRecordAndRemovesIt(t *testing.T) {
 	if err := vault.writeRecord(recordID, []byte("not a canonical envelope")); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("write invalid persisted record = %v, want invalid", err)
 	}
-	if _, err := os.Stat(filepath.Join(vault.records, "record-"+recordID+".json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(vault.rootPath, vaultRecordsDirectory, recordFilename(recordID))); !os.IsNotExist(err) {
 		t.Fatalf("invalid persisted record remains after verification failure: %v", err)
 	}
 }

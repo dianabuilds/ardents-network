@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math"
-	"path/filepath"
 
 	"github.com/dianabuilds/ardents-network/internal/naming/namespace/authority"
 	"github.com/dianabuilds/ardents-network/internal/naming/namespace/record"
@@ -34,11 +33,11 @@ func (vault *Vault) prepareNamespaceSubmission(ctx context.Context, operation Op
 }
 
 func (vault *Vault) activeNameKey(ctx context.Context, operation Operation, secrets SecretInput) (AuthorityState, EnvelopeInfo, ed25519.PrivateKey, error) {
-	raw, err := readEnvelopeFile(filepath.Join(vault.records, "record-"+operation.RecordID+".json"))
+	raw, err := vault.readVaultRegular(&vault.records, recordFilename(operation.RecordID), maximumEnvelopeBytes)
 	if err != nil {
 		return AuthorityState{}, EnvelopeInfo{}, nil, fmt.Errorf("read vault record: %w", err)
 	}
-	password, err := readPassword(ctx, secrets, SecretPromptVaultUnlock)
+	password, err := vault.readPassword(ctx, secrets, SecretPromptVaultUnlock)
 	if err != nil {
 		return AuthorityState{}, EnvelopeInfo{}, nil, err
 	}

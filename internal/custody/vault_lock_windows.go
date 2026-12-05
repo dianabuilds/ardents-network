@@ -4,16 +4,17 @@ package custody
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/windows"
 )
 
-type vaultOperationLock struct{ handle windows.Handle }
+type vaultOperationLock struct{ file *os.File }
 
-func acquireVaultOperationLock(root string) (*vaultOperationLock, error) {
-	path := filepath.Join(root, vaultLockName)
+func acquireVaultOperationLock(vault *Vault) (*vaultOperationLock, error) {
+	path := filepath.Join(vault.rootPath, vaultLockName)
 	encoded, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, ErrInvalid
@@ -33,7 +34,20 @@ func acquireVaultOperationLock(root string) (*vaultOperationLock, error) {
 		_ = windows.CloseHandle(handle)
 		return nil, ErrInvalid
 	}
-	return &vaultOperationLock{handle: handle}, nil
+	file := os.NewFile(uintptr(handle), path)
+	if file == nil {
+		_ = windows.CloseHandle(handle)
+		return nil, ErrInvalid
+	}
+	pinned, pinnedErr := vault.root.root.Lstat(vaultLockName)
+	opened, statErr := file.Stat()
+	if pinnedErr != nil || statErr != nil || !os.SameFile(pinned, opened) ||
+		validateVaultPrivateFile(file, opened) != nil || vault.validateFilesystem() != nil {
+		_ = file.Close()
+		vault.poisoned = true
+		return nil, ErrInvalid
+	}
+	return &vaultOperationLock{file: file}, nil
 }
 
 func vaultLockNamesPath(handle windows.Handle, expected string) bool {
@@ -54,10 +68,10 @@ func vaultLockNamesPath(handle windows.Handle, expected string) bool {
 }
 
 func (lock *vaultOperationLock) release() error {
-	if lock == nil || lock.handle == windows.InvalidHandle {
+	if lock == nil || lock.file == nil {
 		return nil
 	}
-	err := windows.CloseHandle(lock.handle)
-	lock.handle = windows.InvalidHandle
+	err := lock.file.Close()
+	lock.file = nil
 	return err
 }
