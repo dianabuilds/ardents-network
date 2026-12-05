@@ -191,7 +191,6 @@ func captureViewHandler(dir, compare, socket string) http.Handler {
 		io.WriteString(w, dashboard)
 	})
 	mux.HandleFunc("GET /connection", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		if socket == "" {
 			json.NewEncoder(w).Encode(connectionObservation{State: "unselected", Records: []connectionObservationRecord{}, Missing: []string{}})
@@ -205,7 +204,6 @@ func captureViewHandler(dir, compare, socket string) http.Handler {
 		json.NewEncoder(w).Encode(observation)
 	})
 	mux.HandleFunc("GET /report", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(buildAssistantReport(dir, compare, time.Now().UTC()))
 	})
@@ -215,7 +213,6 @@ func captureViewHandler(dir, compare, socket string) http.Handler {
 			http.Error(w, "capture unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(s)
 	})
 	mux.HandleFunc("GET /samples", func(w http.ResponseWriter, r *http.Request) {
@@ -224,7 +221,6 @@ func captureViewHandler(dir, compare, socket string) http.Handler {
 			http.Error(w, "samples unavailable or incomplete", http.StatusServiceUnavailable)
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		encoder := json.NewEncoder(w)
 		for _, row := range samples {
@@ -242,7 +238,7 @@ func captureViewHandler(dir, compare, socket string) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		io.WriteString(w, metricText(s))
 	})
-	return mux
+	return localPanelHandler(mux)
 }
 
 func serve(args []string) error {

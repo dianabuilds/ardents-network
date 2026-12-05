@@ -19,7 +19,9 @@ This inventory is not an installed-host qualification receipt.
 Build the worker from the candidate commit using the
 [worker lifecycle qualification procedure](../../tests/qualification/worker-lifecycle/README.md).
 Copy the static Linux-amd64 binary and this fixed source inventory to the
-selected Ubuntu host, then run `install.py` as root with the prepared binary path.
+selected Ubuntu host. Record the candidate worker’s SHA-256 independently before
+transfer. Stage the binary under a root-controlled directory on the host and run
+`install.py` as root with the absolute path and the independently recorded hash.
 
 The installer refuses dynamically linked binaries, non-root-controlled paths,
 unexpected root contents and active qualification workers. It stops only the

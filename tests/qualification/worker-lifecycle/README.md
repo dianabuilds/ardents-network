@@ -47,7 +47,11 @@ repository root with the dedicated `ardents-endpoint` account already set up.
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false \
   -o /absolute/path/ardents-stream-qualification ./tests/qualification/worker-lifecycle/stream-worker
-python3 packaging/stream-qualification-worker/install.py /absolute/path/ardents-stream-qualification
+# On the build machine, record the reviewed candidate's hash before transfer.
+sha256sum /absolute/path/ardents-stream-qualification
+# On the Ubuntu host, stage the same worker as a root-owned regular file.
+python3 packaging/stream-qualification-worker/install.py \
+  /root/qualification/ardents-stream-qualification "$EXPECTED_WORKER_SHA256"
 ```
 The test proves
 the trusted ActivateStream confinement observation against the real system
