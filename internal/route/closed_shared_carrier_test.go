@@ -114,6 +114,55 @@ func TestClosedSharedQUICHandshakeReservationPrecedesTLS(t *testing.T) {
 	}
 }
 
+func TestClosedSharedQUICStreamlessPeerDoesNotSerializeListener(t *testing.T) {
+	serverCertificate := entryBindingCertificate(t, 185)
+	serverKey := identifierFromKey(serverCertificate.Leaf.PublicKey.(ed25519.PublicKey))
+	listener, err := ListenClosedSharedCarrier(ClosedCarrierQUIC, closedRoleCarrierTestEndpoint(t, ClosedCarrierQUIC), serverCertificate, func([32]byte) bool { return false }, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	accepted := make(chan closedSharedQUICAcceptResult, 1)
+	go func() {
+		carrier, acceptErr := listener.Accept(ctx, 3*time.Second)
+		accepted <- closedSharedQUICAcceptResult{carrier: carrier, err: acceptErr}
+	}()
+	request := ClosedRoleCarrierRequest{CarrierProfile: ClosedCarrierQUIC, Endpoint: closedSharedCarrierEndpoint(t, listener), ExpectedServer: serverKey, Deadline: time.Now().Add(5 * time.Second)}
+	streamless, err := OpenClosedRoleCarrier(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer streamless.Close()
+	ready, err := OpenClosedRoleCarrier(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ready.Close()
+	// Opening a local QUIC stream does not announce it to the server. Keep the
+	// first peer streamless while the later peer sends its first application byte.
+	if _, err := ready.Write([]byte{9}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-accepted:
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		defer result.carrier.Connection.Close()
+		if result.carrier.Kind != ClosedSharedDirect {
+			t.Fatalf("later carrier kind = %v", result.carrier.Kind)
+		}
+		var first [1]byte
+		if _, err := io.ReadFull(result.carrier.Connection, first[:]); err != nil || first[0] != 9 {
+			t.Fatalf("later carrier first byte = %v, %v", first, err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("later ready carrier was serialized behind a streamless peer")
+	}
+}
+
 func TestClosedSharedCarrierRejectsUnknownNodeBeforeARPDPayload(t *testing.T) {
 	for _, profile := range []CarrierProfile{ClosedCarrierTCP, ClosedCarrierQUIC} {
 		t.Run(string(profile), func(t *testing.T) {

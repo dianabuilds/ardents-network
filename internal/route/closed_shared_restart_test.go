@@ -60,3 +60,77 @@ func TestClosedSharedQUICCloseReleasesPortWithAcceptedCarrier(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClosedSharedQUICCloseJoinsWaiterAndQueuedResult(t *testing.T) {
+	certificate := entryBindingCertificate(t, 186)
+	key := identifierFromKey(certificate.Leaf.PublicKey.(ed25519.PublicKey))
+	listener, err := ListenClosedSharedCarrier(ClosedCarrierQUIC, closedRoleCarrierTestEndpoint(t, ClosedCarrierQUIC), certificate, func([32]byte) bool { return false }, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	concrete := listener.(*closedSharedQUICListener)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	accepted := make(chan closedSharedQUICAcceptResult, 1)
+	go func() {
+		carrier, acceptErr := listener.Accept(ctx, 10*time.Second)
+		accepted <- closedSharedQUICAcceptResult{carrier: carrier, err: acceptErr}
+	}()
+	request := ClosedRoleCarrierRequest{CarrierProfile: ClosedCarrierQUIC, Endpoint: closedSharedCarrierEndpoint(t, listener), ExpectedServer: key, Deadline: time.Now().Add(10 * time.Second)}
+	streamless, err := OpenClosedRoleCarrier(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer streamless.Close()
+	firstReady, err := OpenClosedRoleCarrier(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer firstReady.Close()
+	secondReady, err := OpenClosedRoleCarrier(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secondReady.Close()
+	if _, err := firstReady.Write([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secondReady.Write([]byte{2}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-accepted:
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		if err := result.carrier.Connection.Close(); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ready carrier was not accepted")
+	}
+	var queued closedSharedQUICAcceptResult
+	select {
+	case queued = <-concrete.results:
+		if queued.err != nil || queued.carrier.Connection == nil {
+			t.Fatalf("queued carrier result = %#v", queued)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("second ready carrier result was not queued")
+	}
+	concrete.results <- queued
+	closed := make(chan error, 1)
+	go func() { closed <- listener.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shared listener did not join stream waiter and queued carrier")
+	}
+	if len(concrete.connections) != 0 || len(concrete.results) != 0 {
+		t.Fatal("shared listener retained a queued connection or result")
+	}
+}
