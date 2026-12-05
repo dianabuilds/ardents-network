@@ -542,6 +542,9 @@ func successorImportAllowed(source, dependency string) bool {
 			return true
 		}
 	}
+	if source == "internal/domain/endpoint/command/installed_command_linux.go" && dependency == modulePath+"/internal/host/artifacts" {
+		return true
+	}
 	if dependency == modulePath+"/internal/domain/endpoint" {
 		switch source {
 		case "internal/domain/endpoint/command/installed_command_linux.go",
