@@ -2,7 +2,6 @@ package custody
 
 import (
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,10 +15,6 @@ type floorDocument struct {
 }
 
 const maximumFloorBytes = 1 << 20
-
-func readSmallFile(path string) ([]byte, error) {
-	return readRegularFile(path, maximumFloorBytes)
-}
 
 type authorityFloor struct {
 	Environment  string        `json:"environment"`
@@ -86,7 +81,7 @@ func (vault *Vault) matchesFloor(state authorityState) error {
 }
 
 func (vault *Vault) readFloors() ([]authorityFloor, error) {
-	raw, err := readSmallFile(vault.floors)
+	raw, err := vault.readVaultFile(vault.floors, maximumFloorBytes)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -118,7 +113,7 @@ func (vault *Vault) writeFloors(floors []authorityFloor) error {
 		return err
 	}
 	defer clear(raw)
-	if err := writeAtomicPrivate(vault.floors, raw); err != nil {
+	if err := vault.storage.directory(vault.root).writeAtomic(filepath.Base(vault.floors), raw); err != nil {
 		return err
 	}
 	persisted, err := vault.readFloors()
@@ -238,40 +233,4 @@ func validWatermarks(watermarks []Watermark) bool {
 		}
 	}
 	return true
-}
-
-func writeAtomicPrivate(path string, body []byte) (resultErr error) {
-	directory := filepath.Dir(path)
-	temporary, err := os.CreateTemp(directory, ".authority-floor-")
-	if err != nil {
-		return fmt.Errorf("create authority floor temporary: %w", err)
-	}
-	temporaryPath := temporary.Name()
-	defer func() {
-		if err := os.Remove(temporaryPath); err != nil && !os.IsNotExist(err) {
-			resultErr = errors.Join(resultErr, err)
-		}
-	}()
-	if err := temporary.Chmod(0o600); err != nil {
-		err = errors.Join(err, temporary.Close())
-		return fmt.Errorf("protect authority floor temporary: %w", err)
-	}
-	if _, err := temporary.Write(body); err != nil {
-		err = errors.Join(err, temporary.Close())
-		return fmt.Errorf("write authority floor: %w", err)
-	}
-	if err := temporary.Sync(); err != nil {
-		err = errors.Join(err, temporary.Close())
-		return fmt.Errorf("flush authority floor: %w", err)
-	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close authority floor: %w", err)
-	}
-	if err := durableRename(temporaryPath, path); err != nil {
-		return fmt.Errorf("publish authority floor: %w", err)
-	}
-	if err := syncDirectory(directory); err != nil {
-		return fmt.Errorf("flush authority floor directory: %w", err)
-	}
-	return nil
 }

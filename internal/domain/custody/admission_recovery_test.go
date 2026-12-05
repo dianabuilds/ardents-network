@@ -17,7 +17,7 @@ func TestAdmissionRecoveryAfterPublication(t *testing.T) {
 		name := fmt.Sprintf("after_%d_committed", completed)
 		t.Run(name, func(t *testing.T) {
 			now := time.Unix(1_800_000_000, 0).UTC()
-			cfg := VaultConfig{Root: t.TempDir(), Now: func() time.Time { return now }}
+			cfg := VaultConfig{Root: testVaultPath(t), Now: func() time.Time { return now }}
 			vault, err := Open(cfg)
 			if err != nil {
 				t.Fatal(err)

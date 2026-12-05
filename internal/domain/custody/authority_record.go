@@ -132,7 +132,7 @@ func (vault *Vault) readRetainedRecord(recordID string) ([]byte, RecordState, st
 		{vault.quarantine, RecordAuthorityLocked},
 	} {
 		path := recordPath(candidate.directory, recordID)
-		raw, err := readEnvelopeFile(path)
+		raw, err := vault.readVaultFile(path, maximumEnvelopeBytes)
 		if err == nil {
 			return raw, candidate.state, path, nil
 		}

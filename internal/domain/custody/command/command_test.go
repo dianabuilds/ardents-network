@@ -20,7 +20,7 @@ import (
 )
 
 func TestVerifyRecordUsesCustodyWithoutPrintingSecretMaterial(t *testing.T) {
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "vault")
 	vault, err := custody.Open(custody.VaultConfig{Root: root})
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestVerifyRecordRejectsMissingPublicBindingBeforeSecretInput(t *testing.T) 
 }
 
 func TestServiceAuthorityCommandsCreateAndIssueWithoutSecretDisclosure(t *testing.T) {
-	vaultRoot := t.TempDir()
+	vaultRoot := filepath.Join(t.TempDir(), "vault")
 	environment, network, authorityRoot := [32]byte{11}, [32]byte{12}, [32]byte{13}
 	password := []byte("service custody command password")
 	createArguments := []string{"create-service-authority", "-vault-root", vaultRoot,
@@ -173,7 +173,7 @@ func (failedServiceOutput) Write([]byte) (int, error) {
 }
 
 func TestIssueServiceCredentialRejectsSubstitutedRequestBeforePasswordOrMutation(t *testing.T) {
-	vaultRoot := t.TempDir()
+	vaultRoot := filepath.Join(t.TempDir(), "vault")
 	environment, network, authorityRoot := [32]byte{21}, [32]byte{22}, [32]byte{23}
 	password := []byte("service custody substitution password")
 	createArguments := []string{"create-service-authority", "-vault-root", vaultRoot,
@@ -243,7 +243,7 @@ func serviceCredentialRequest(t *testing.T, network [32]byte) ([]byte, publicati
 }
 
 func TestRecoveryBundleCommandsKeepAuthorityLockedOnRestore(t *testing.T) {
-	sourceRoot := t.TempDir()
+	sourceRoot := filepath.Join(t.TempDir(), "vault")
 	vault, err := custody.Open(custody.VaultConfig{Root: sourceRoot})
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func TestRecoveryBundleCommandsKeepAuthorityLockedOnRestore(t *testing.T) {
 	if bytes.Contains(exportOutput.Bytes(), bundlePassword) {
 		t.Fatal("export command returned secret material")
 	}
-	restoreArguments := append([]string{"restore-recovery-bundle", "-vault-root", t.TempDir(), "-bundle", bundle}, bindingArguments...)
+	restoreArguments := append([]string{"restore-recovery-bundle", "-vault-root", filepath.Join(t.TempDir(), "vault"), "-bundle", bundle}, bindingArguments...)
 	var restoreOutput bytes.Buffer
 	restoredVaultPassword := []byte("restored vault password")
 	if err := run(t.Context(), restoreArguments, &restoreOutput, &sequenceCommandSecrets{values: [][]byte{bundlePassword, restoredVaultPassword, restoredVaultPassword}}); err != nil {
@@ -282,7 +282,7 @@ func TestRecoveryBundleCommandsKeepAuthorityLockedOnRestore(t *testing.T) {
 }
 
 func TestPurgeRecordRequiresConfirmedCustodyTransition(t *testing.T) {
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "vault")
 	vault, err := custody.Open(custody.VaultConfig{Root: root})
 	if err != nil {
 		t.Fatal(err)

@@ -22,7 +22,7 @@ type serviceVaultFixture struct {
 
 func newServiceVaultFixture(t *testing.T) *serviceVaultFixture {
 	t.Helper()
-	f := &serviceVaultFixture{password: []byte("independent Service authority password"), now: time.Unix(1900000000, 0).UTC(), root: t.TempDir()}
+	f := &serviceVaultFixture{password: []byte("independent Service authority password"), now: time.Unix(1900000000, 0).UTC(), root: testVaultPath(t)}
 	var err error
 	f.vault, err = Open(VaultConfig{Root: f.root, Now: func() time.Time { return f.now }})
 	if err != nil {

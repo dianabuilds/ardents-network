@@ -19,7 +19,7 @@ type allocationVaultFixture struct {
 func newAllocationVaultFixture(t *testing.T) *allocationVaultFixture {
 	t.Helper()
 	fixture := &allocationVaultFixture{password: []byte("allocation scenario custody password"), now: time.Unix(1_800_000_000, 0).UTC()}
-	vault, err := Open(VaultConfig{Root: t.TempDir(), Now: func() time.Time { return fixture.now }})
+	vault, err := Open(VaultConfig{Root: testVaultPath(t), Now: func() time.Time { return fixture.now }})
 	if err != nil {
 		t.Fatal(err)
 	}

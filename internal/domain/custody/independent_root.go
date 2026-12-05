@@ -13,8 +13,9 @@ var independentRootRecord = []byte("ardents-custody-independent-root-v1\n")
 // or floors cannot obtain signing provenance through a renamed owner. Generic
 // encrypted evidence operations do not create this marker or adopt authority.
 func (vault *Vault) admitIndependentRoot() error {
-	path := filepath.Join(vault.root, "independent-root")
-	raw, err := readSmallFile(path)
+	directory := vault.storage.directory(vault.root)
+	const name = "independent-root"
+	raw, err := directory.read(name, maximumFloorBytes)
 	if err == nil {
 		if !bytes.Equal(raw, independentRootRecord) {
 			return ErrInvalid
@@ -34,7 +35,7 @@ func (vault *Vault) admitIndependentRoot() error {
 	// Empty record directories alone do not prove an independent root: another
 	// owner may already retain state here. Birth admits only the empty native
 	// layout Open prepared, never unrelated files, directories or symlinks.
-	entries, err := os.ReadDir(vault.root)
+	entries, err := directory.list()
 	if err != nil {
 		return err
 	}
@@ -52,24 +53,24 @@ func (vault *Vault) admitIndependentRoot() error {
 			return ErrInvalid
 		}
 	}
-	if _, err := os.Lstat(vault.floors); !errors.Is(err, os.ErrNotExist) {
+	if _, err := directory.root.Lstat(filepath.Base(vault.floors)); !errors.Is(err, os.ErrNotExist) {
 		return ErrInvalid
 	}
 	if err := vault.check(); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := directory.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	_, writeErr := file.Write(independentRootRecord)
 	syncErr := file.Sync()
 	closeErr := file.Close()
-	return errors.Join(writeErr, syncErr, closeErr, syncDirectory(vault.root))
+	return errors.Join(writeErr, syncErr, closeErr, directory.sync())
 }
 
 func (vault *Vault) requireIndependentRoot() error {
-	raw, err := readSmallFile(filepath.Join(vault.root, "independent-root"))
+	raw, err := vault.storage.directory(vault.root).read("independent-root", maximumFloorBytes)
 	if err != nil {
 		return err
 	}

@@ -156,6 +156,17 @@ On Linux, the Custody command treats SIGTERM and interrupt as cancellation;
 password input restores its original terminal settings before returning.
 Birth admits only the empty native Vault layout; unrelated root files,
 directories or symlinked record directories cannot gain signing provenance.
+The Vault opens its protected directory chain and holds the original Vault,
+record and quarantine directories until Close joins the operation. Retained
+records, ledgers, floors and the birth marker stay within those directories.
+The Vault rechecks directory identity, access and its native lease around
+terminal input and before releasing a result. A failed identity or access
+check retires the open Vault. Windows retains the native write-through
+replacement for ledger and floor commits. Existing Vault roots already
+created by Custody can reopen if their owner and protection still satisfy
+these checks. For operator-prepared directories, use private, owner-controlled
+directories for the Vault, records, and quarantine. A refusal leaves existing
+state in place for the operator to inspect and re-protect in place.
 Purge removes the selected active Admission ledger too, while retaining floors.
 A missing, malformed or skipped journal/floor refuses; one authenticated exact
 pending successor may finish its floor under a new original operation.

@@ -51,7 +51,7 @@ func TestServiceRecordCrossHandleOperationRetainsExclusiveLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	lease, err := acquireVaultOperationLock(f.root)
+	lease, err := acquireVaultOperationLock(f.vault.storage.directory(f.vault.root), f.vault.storage.lock)
 	if err != nil {
 		t.Fatal(err)
 	}

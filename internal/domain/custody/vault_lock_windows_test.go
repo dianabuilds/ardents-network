@@ -14,11 +14,13 @@ import (
 // whose path may carry 8.3 short-name components. The lock must bind the exact
 // expected file without refusing a legitimate root over path-form differences.
 func TestVaultOperationLockAcquiresRunnerTempRoot(t *testing.T) {
-	root := t.TempDir()
-	if err := prepareVaultLock(root); err != nil {
+	root := testVaultPath(t)
+	storage, err := openVaultFilesystem(root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := acquireVaultOperationLock(root)
+	t.Cleanup(func() { _ = storage.close() })
+	lock, err := acquireVaultOperationLock(storage.directory(root), storage.lock)
 	if err != nil {
 		t.Fatalf("acquire vault operation lock: %v", err)
 	}
@@ -28,26 +30,30 @@ func TestVaultOperationLockAcquiresRunnerTempRoot(t *testing.T) {
 }
 
 func TestVaultOperationLockRefusesConcurrentHolder(t *testing.T) {
-	root := t.TempDir()
-	if err := prepareVaultLock(root); err != nil {
+	root := testVaultPath(t)
+	storage, err := openVaultFilesystem(root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := acquireVaultOperationLock(root)
+	t.Cleanup(func() { _ = storage.close() })
+	lock, err := acquireVaultOperationLock(storage.directory(root), storage.lock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = lock.release() }()
-	if _, err := acquireVaultOperationLock(root); !errors.Is(err, ErrBusy) {
+	if _, err := acquireVaultOperationLock(storage.directory(root), storage.lock); !errors.Is(err, ErrBusy) {
 		t.Fatalf("concurrent acquire = %v, want ErrBusy", err)
 	}
 }
 
 func TestVaultLockNamesPathAcceptsShortAndLongForms(t *testing.T) {
-	root := t.TempDir()
-	if err := prepareVaultLock(root); err != nil {
+	root := testVaultPath(t)
+	storage, err := openVaultFilesystem(root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := acquireVaultOperationLock(root)
+	t.Cleanup(func() { _ = storage.close() })
+	lock, err := acquireVaultOperationLock(storage.directory(root), storage.lock)
 	if err != nil {
 		t.Fatal(err)
 	}

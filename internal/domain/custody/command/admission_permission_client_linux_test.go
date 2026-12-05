@@ -23,7 +23,7 @@ func TestAdmissionAuthorityCommandsKeepPermissionOutOfPublicReceipt(t *testing.T
 }
 
 func admissionAuthorityCommandsKeepPermissionOutOfPublicReceipt(t *testing.T) {
-	vaultRoot := t.TempDir()
+	vaultRoot := filepath.Join(t.TempDir(), "vault")
 	environment, network, authorityRoot := [32]byte{21}, [32]byte{22}, [32]byte{23}
 	password := []byte("admission custody command password")
 	createArguments := []string{"create-admission-authority", "-vault-root", vaultRoot,

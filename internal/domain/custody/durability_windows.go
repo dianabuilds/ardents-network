@@ -2,7 +2,10 @@
 
 package custody
 
-import "golang.org/x/sys/windows"
+import (
+	"golang.org/x/sys/windows"
+	"path/filepath"
+)
 
 func durableRename(oldPath, newPath string) error {
 	oldPointer, err := windows.UTF16PtrFromString(oldPath)
@@ -20,3 +23,10 @@ func durableRename(oldPath, newPath string) error {
 // write-through replacement, while native crash/power-loss evidence remains a
 // separate supported-platform qualification gate.
 func syncDirectory(string) error { return nil }
+
+// The native write-through path is stable while the directory anchors are held.
+func (directory *vaultDirectory) replace(oldName, newName string) error {
+	return durableRename(filepath.Join(directory.path, oldName), filepath.Join(directory.path, newName))
+}
+
+func (directory *vaultDirectory) sync() error { return nil }
