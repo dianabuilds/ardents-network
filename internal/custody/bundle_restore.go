@@ -21,7 +21,7 @@ func (vault *Vault) restoreBundle(ctx context.Context, operation Operation, secr
 	if err != nil {
 		return Receipt{}, fmt.Errorf("read recovery bundle: %w", err)
 	}
-	bundlePassword, err := readPassword(ctx, secrets, SecretPromptBundleRestore)
+	bundlePassword, err := vault.readPassword(ctx, secrets, SecretPromptBundleRestore)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -42,12 +42,12 @@ func (vault *Vault) restoreBundle(ctx context.Context, operation Operation, secr
 	if state.Binding != operation.Expected {
 		return Receipt{}, ErrInvalid
 	}
-	vaultPassword, err := readPassword(ctx, secrets, SecretPromptVaultCreate)
+	vaultPassword, err := vault.readPassword(ctx, secrets, SecretPromptVaultCreate)
 	if err != nil {
 		return Receipt{}, err
 	}
 	defer zero(vaultPassword)
-	confirmation, err := readPassword(ctx, secrets, SecretPromptVaultCreateConfirm)
+	confirmation, err := vault.readPassword(ctx, secrets, SecretPromptVaultCreateConfirm)
 	if err != nil {
 		return Receipt{}, err
 	}

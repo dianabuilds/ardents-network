@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/dianabuilds/ardents-network/internal/naming/namespace/authority"
@@ -26,14 +25,26 @@ func (vault *Vault) Execute(ctx context.Context, operation Operation, secrets Se
 	if vault.closed {
 		return Receipt{}, ErrClosed
 	}
+	if err := vault.validateFilesystem(); err != nil {
+		return Receipt{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return Receipt{}, err
 	}
-	operationLock, err := acquireVaultOperationLock(vault.root)
+	operationLock, err := acquireVaultOperationLock(vault)
 	if err != nil {
 		return Receipt{}, err
 	}
-	defer func() { resultErr = errors.Join(resultErr, operationLock.release()) }()
+	defer func() {
+		if err := vault.validateFilesystem(); err != nil {
+			receipt = Receipt{}
+			resultErr = errors.Join(resultErr, err)
+		}
+		resultErr = errors.Join(resultErr, operationLock.release())
+	}()
+	if err := vault.validateFilesystem(); err != nil {
+		return Receipt{}, err
+	}
 	if operation.Kind != OperationIssueServiceCredential && operation.Kind != OperationIssueAdmissionPermission &&
 		(len(operation.ServiceRequest) != 0 || operation.ServiceRequestCommitment != ([32]byte{})) {
 		return Receipt{}, ErrInvalid
@@ -82,12 +93,12 @@ func (vault *Vault) createRecord(ctx context.Context, operation Operation, secre
 	if err := vault.prepareFloor(operation.Authority); err != nil {
 		return Receipt{}, err
 	}
-	password, err := readPassword(ctx, secrets, SecretPromptVaultCreate)
+	password, err := vault.readPassword(ctx, secrets, SecretPromptVaultCreate)
 	if err != nil {
 		return Receipt{}, err
 	}
 	defer zero(password)
-	confirmation, err := readPassword(ctx, secrets, SecretPromptVaultCreateConfirm)
+	confirmation, err := vault.readPassword(ctx, secrets, SecretPromptVaultCreateConfirm)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -126,11 +137,11 @@ func (vault *Vault) verifyRecord(ctx context.Context, operation Operation, secre
 	if secrets == nil || operation.Path != "" || operation.Transition != nil || operation.Preparation != nil || operation.Reconciliation != nil || !isZeroAuthorityState(operation.Authority) || !validRecordID(operation.RecordID) {
 		return Receipt{}, ErrInvalid
 	}
-	raw, err := readEnvelopeFile(filepath.Join(vault.records, "record-"+operation.RecordID+".json"))
+	raw, err := vault.readVaultRegular(&vault.records, recordFilename(operation.RecordID), maximumEnvelopeBytes)
 	if err != nil {
 		return Receipt{}, fmt.Errorf("read vault record: %w", err)
 	}
-	password, err := readPassword(ctx, secrets, SecretPromptVaultUnlock)
+	password, err := vault.readPassword(ctx, secrets, SecretPromptVaultUnlock)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -171,11 +182,11 @@ func (vault *Vault) signNamespaceTransition(ctx context.Context, operation Opera
 		!isZeroAuthorityState(operation.Authority) || !validRecordID(operation.RecordID) {
 		return Receipt{}, ErrInvalid
 	}
-	raw, err := readEnvelopeFile(filepath.Join(vault.records, "record-"+operation.RecordID+".json"))
+	raw, err := vault.readVaultRegular(&vault.records, recordFilename(operation.RecordID), maximumEnvelopeBytes)
 	if err != nil {
 		return Receipt{}, fmt.Errorf("read vault record: %w", err)
 	}
-	password, err := readPassword(ctx, secrets, SecretPromptVaultUnlock)
+	password, err := vault.readPassword(ctx, secrets, SecretPromptVaultUnlock)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -253,7 +264,7 @@ func (signer *custodyTransitionSigner) erase() {
 	signer.private, signer.signature = nil, nil
 }
 
-func readPassword(ctx context.Context, input SecretInput, prompt SecretPrompt) ([]byte, error) {
+func (vault *Vault) readPassword(ctx context.Context, input SecretInput, prompt SecretPrompt) ([]byte, error) {
 	password, err := input.ReadSecret(ctx, prompt)
 	if err != nil {
 		return nil, fmt.Errorf("read custody secret: %w", err)
@@ -262,32 +273,42 @@ func readPassword(ctx context.Context, input SecretInput, prompt SecretPrompt) (
 		zero(password)
 		return nil, err
 	}
+	if err := vault.validateFilesystem(); err != nil {
+		zero(password)
+		return nil, err
+	}
 	return password, nil
 }
 
+func (vault *Vault) confirm(ctx context.Context, input SecretInput, prompt ConfirmationPrompt) (bool, error) {
+	confirmed, err := input.Confirm(ctx, prompt)
+	if err != nil {
+		return false, err
+	}
+	if err := vault.validateFilesystem(); err != nil {
+		return false, err
+	}
+	return confirmed, nil
+}
+
 func (vault *Vault) writeRecord(recordID string, body []byte) error {
-	return vault.writeRecordIn(vault.records, recordID, body)
+	return vault.writeRecordIn(&vault.records, recordID, body)
 }
 
 func (vault *Vault) writeQuarantineRecord(recordID string, body []byte) error {
-	return vault.writeRecordIn(vault.quarantine, recordID, body)
+	return vault.writeRecordIn(&vault.quarantine, recordID, body)
 }
 
-func (vault *Vault) writeRecordIn(directory, recordID string, body []byte) error {
-	path := filepath.Join(directory, "record-"+recordID+".json")
+func (vault *Vault) writeRecordIn(directory *vaultDirectory, recordID string, body []byte) error {
+	name := recordFilename(recordID)
 	if err := vault.reserveRecordSpace(int64(len(body))); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(directory, ".record-")
+	file, temporary, err := vault.createVaultTemporary(directory, ".record-")
 	if err != nil {
 		return fmt.Errorf("create encrypted vault temporary: %w", err)
 	}
-	temporary := file.Name()
-	defer os.Remove(temporary)
-	if err := file.Chmod(0o600); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("protect vault temporary: %w", err)
-	}
+	defer directory.root.Remove(temporary)
 	if _, err := file.Write(body); err != nil {
 		_ = file.Close()
 		return fmt.Errorf("write vault record: %w", err)
@@ -299,19 +320,19 @@ func (vault *Vault) writeRecordIn(directory, recordID string, body []byte) error
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("close vault record: %w", err)
 	}
-	if _, err := os.Lstat(path); err == nil {
+	if _, err := directory.root.Lstat(name); err == nil {
 		return fmt.Errorf("vault record collision: %w", ErrInvalid)
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect vault record destination: %w", err)
 	}
-	if err := durableRename(temporary, path); err != nil {
+	if err := directory.root.Rename(temporary, name); err != nil {
 		return fmt.Errorf("publish vault record: %w", err)
 	}
-	if err := syncDirectory(directory); err != nil {
+	if err := vault.syncVaultDirectory(directory); err != nil {
 		return fmt.Errorf("flush vault record directory: %w", err)
 	}
-	if err := verifyPersistedEnvelope(path, body); err != nil {
-		_ = os.Remove(path)
+	if err := vault.verifyPersistedEnvelope(directory, name, body); err != nil {
+		_ = directory.root.Remove(name)
 		return err
 	}
 	return nil
@@ -320,8 +341,8 @@ func (vault *Vault) writeRecordIn(directory, recordID string, body []byte) error
 // verifyPersistedEnvelope confirms that the completed encrypted bytes were
 // published unchanged and still meet the canonical envelope profile. It does
 // not run another KDF: one custody operation has one explicit password attempt.
-func verifyPersistedEnvelope(path string, expected []byte) error {
-	persisted, err := readEnvelopeFile(path)
+func (vault *Vault) verifyPersistedEnvelope(directory *vaultDirectory, name string, expected []byte) error {
+	persisted, err := vault.readVaultRegular(directory, name, maximumEnvelopeBytes)
 	if err != nil {
 		return fmt.Errorf("reopen encrypted vault record: %w", err)
 	}
@@ -338,8 +359,8 @@ func verifyPersistedEnvelope(path string, expected []byte) error {
 func (vault *Vault) reserveRecordSpace(incoming int64) error {
 	var count int
 	var total int64
-	for _, directory := range []string{vault.records, vault.quarantine} {
-		entries, err := os.ReadDir(directory)
+	for _, directory := range []*vaultDirectory{&vault.records, &vault.quarantine} {
+		entries, err := vault.readVaultDirectory(directory)
 		if err != nil {
 			return fmt.Errorf("list vault records: %w", err)
 		}
@@ -347,9 +368,14 @@ func (vault *Vault) reserveRecordSpace(incoming int64) error {
 			if entry.IsDir() || !validRecordFilename(entry.Name()) {
 				return fmt.Errorf("vault record root: %w", ErrInvalid)
 			}
-			info, err := entry.Info()
+			file, err := vault.openVaultRegular(directory, entry.Name())
 			if err != nil {
 				return fmt.Errorf("inspect vault record: %w", err)
+			}
+			info, err := file.Stat()
+			closeErr := file.Close()
+			if err != nil || closeErr != nil {
+				return fmt.Errorf("inspect vault record: %w", ErrInvalid)
 			}
 			count++
 			total += info.Size()
@@ -362,8 +388,8 @@ func (vault *Vault) reserveRecordSpace(incoming int64) error {
 }
 
 func (vault *Vault) isEmpty() (bool, error) {
-	for _, directory := range []string{vault.records, vault.quarantine} {
-		entries, err := os.ReadDir(directory)
+	for _, directory := range []*vaultDirectory{&vault.records, &vault.quarantine} {
+		entries, err := vault.readVaultDirectory(directory)
 		if err != nil {
 			return false, fmt.Errorf("list vault records: %w", err)
 		}
@@ -371,7 +397,7 @@ func (vault *Vault) isEmpty() (bool, error) {
 			return false, nil
 		}
 	}
-	entries, err := os.ReadDir(vault.root)
+	entries, err := vault.readVaultDirectory(&vault.root)
 	if err != nil {
 		return false, fmt.Errorf("list vault root: %w", err)
 	}
@@ -391,40 +417,14 @@ func validRecordFilename(value string) bool {
 }
 
 func readEnvelopeFile(path string) ([]byte, error) {
-	return readRegularFile(path, maximumEnvelopeBytes)
+	return readExternalRegularFile(path, maximumEnvelopeBytes)
 }
 
 func readSmallFile(path string) ([]byte, error) {
-	return readRegularFile(path, maximumFloorBytes)
+	return readExternalRegularFile(path, maximumFloorBytes)
 }
 
-// readRegularFile excludes directories, symlinks, devices, and other special
-// objects before bounded reading. Platform handle/reparse resistance remains a
-// separate qualification obligation; this is the portable lexical admission
-// guard used by every custody file reader.
-func readRegularFile(path string, maximum uint64) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, ErrInvalid
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	body, err := io.ReadAll(io.LimitReader(file, int64(maximum)+1))
-	if err != nil {
-		return nil, err
-	}
-	if uint64(len(body)) > maximum {
-		zero(body)
-		return nil, ErrInvalid
-	}
-	return body, nil
-}
+func recordFilename(recordID string) string { return "record-" + recordID + ".json" }
 
 func freshRecordID() (string, error) {
 	bytes := make([]byte, 16)

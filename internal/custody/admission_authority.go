@@ -10,7 +10,6 @@ import (
 	"errors"
 	"math"
 	"os"
-	"path/filepath"
 	"sort"
 	"time"
 
@@ -78,7 +77,7 @@ func (vault *Vault) issueAdmissionPermission(ctx context.Context, operation Oper
 	if !request.Permission.NotBefore.Equal(now) || !request.Permission.NotAfter.Equal(now.Add(time.Hour)) {
 		return Receipt{}, ErrInvalid
 	}
-	password, err := readPassword(ctx, secrets, SecretPromptVaultUnlock)
+	password, err := vault.readPassword(ctx, secrets, SecretPromptVaultUnlock)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -346,15 +345,15 @@ func decodeAdmissionJournal(raw []byte) ([]admissionAllocation, error) {
 // envelope. A successor vault record for every offline permission would turn
 // the selected 1,024-record vault bound into a lower, accidental allocation
 // quota. The durable floor binds this envelope's exact monotonic successor.
-func admissionLedgerPath(root, recordID string) (string, error) {
+func admissionLedgerName(recordID string) (string, error) {
 	if !validRecordID(recordID) {
 		return "", ErrInvalid
 	}
-	return filepath.Join(root, "admission-ledger-"+recordID+".json"), nil
+	return "admission-ledger-" + recordID + ".json", nil
 }
 
 func (vault *Vault) openCurrentAdmissionAuthority(recordID string, password []byte, expected AuthorityBinding) (AuthorityState, EnvelopeInfo, error) {
-	baseRaw, err := readEnvelopeFile(filepath.Join(vault.records, "record-"+recordID+".json"))
+	baseRaw, err := vault.readVaultRegular(&vault.records, recordFilename(recordID), maximumEnvelopeBytes)
 	if err != nil {
 		return AuthorityState{}, EnvelopeInfo{}, err
 	}
@@ -375,13 +374,13 @@ func (vault *Vault) openCurrentAdmissionAuthority(recordID string, password []by
 		zero(base.AdmissionJournal)
 		return AuthorityState{}, EnvelopeInfo{}, ErrInvalid
 	}
-	path, err := admissionLedgerPath(vault.root, recordID)
+	name, err := admissionLedgerName(recordID)
 	if err != nil {
 		zero(base.RootMaterial)
 		zero(base.AdmissionJournal)
 		return AuthorityState{}, EnvelopeInfo{}, err
 	}
-	raw, err := readEnvelopeFile(path)
+	raw, err := vault.readVaultRegular(&vault.root, name, maximumEnvelopeBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		if !floorEqualsState(floor, base) {
 			zero(base.RootMaterial)
@@ -439,11 +438,11 @@ func admissionLedgerFollowsFloor(state AuthorityState, floor authorityFloor) boo
 }
 
 func (vault *Vault) writeAdmissionSuccessor(recordID string, source, expected AuthorityState, password []byte) (EnvelopeInfo, error) {
-	path, err := admissionLedgerPath(vault.root, recordID)
+	name, err := admissionLedgerName(recordID)
 	if err != nil {
 		return EnvelopeInfo{}, err
 	}
-	raw, err := readEnvelopeFile(path)
+	raw, err := vault.readVaultRegular(&vault.root, name, maximumEnvelopeBytes)
 	if err == nil {
 		state, info, openErr := openAdmissionAuthority(raw, password, expected.Binding)
 		if openErr == nil && sameAuthorityState(state, expected) {
@@ -473,11 +472,11 @@ func (vault *Vault) writeAdmissionSuccessor(recordID string, source, expected Au
 		return EnvelopeInfo{}, err
 	}
 	defer zero(envelope)
-	if err := writeAtomicPrivate(path, envelope); err != nil {
+	if err := vault.writeAtomicPrivate(&vault.root, name, envelope); err != nil {
 		zero(envelope)
 		return EnvelopeInfo{}, err
 	}
-	if err := verifyPersistedEnvelope(path, envelope); err != nil {
+	if err := vault.verifyPersistedEnvelope(&vault.root, name, envelope); err != nil {
 		return EnvelopeInfo{}, err
 	}
 	info, err := inspectEnvelope(envelope)

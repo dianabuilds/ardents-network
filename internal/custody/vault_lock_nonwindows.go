@@ -5,15 +5,13 @@ package custody
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"syscall"
 )
 
 type vaultOperationLock struct{ file *os.File }
 
-func acquireVaultOperationLock(root string) (*vaultOperationLock, error) {
-	path := filepath.Join(root, vaultLockName)
-	file, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
+func acquireVaultOperationLock(vault *Vault) (*vaultOperationLock, error) {
+	file, err := vault.root.root.OpenFile(vaultLockName, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, ErrInvalid
 	}
@@ -25,10 +23,12 @@ func acquireVaultOperationLock(root string) (*vaultOperationLock, error) {
 		return nil, ErrInvalid
 	}
 	held, heldErr := file.Stat()
-	pathInfo, pathErr := os.Lstat(path)
-	if heldErr != nil || pathErr != nil || !held.Mode().IsRegular() || held.Size() != 0 || !os.SameFile(held, pathInfo) {
+	pathInfo, pathErr := vault.root.root.Lstat(vaultLockName)
+	if heldErr != nil || pathErr != nil || !held.Mode().IsRegular() || held.Size() != 0 ||
+		validateVaultPrivateFile(file, held) != nil || !os.SameFile(held, pathInfo) {
 		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
 		_ = file.Close()
+		vault.poisoned = true
 		return nil, ErrInvalid
 	}
 	return &vaultOperationLock{file: file}, nil

@@ -22,7 +22,7 @@ func TestPurgeRequiresConfirmationAndRetainsAuthorityFloor(t *testing.T) {
 	if _, err := vault.Execute(t.Context(), Operation{Kind: OperationPurgeVaultRecord, RecordID: created.RecordID, Expected: state.Binding}, &sequenceSecrets{values: [][]byte{password}, confirmations: []bool{false}}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unconfirmed purge error = %v", err)
 	}
-	path := filepath.Join(vault.records, "record-"+created.RecordID+".json")
+	path := filepath.Join(vault.rootPath, vaultRecordsDirectory, recordFilename(created.RecordID))
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("unconfirmed purge removed record: %v", err)
 	}

@@ -18,7 +18,7 @@ func (vault *Vault) exportBundle(ctx context.Context, operation Operation, secre
 	if err != nil {
 		return Receipt{}, fmt.Errorf("read vault record: %w", err)
 	}
-	vaultPassword, err := readPassword(ctx, secrets, SecretPromptVaultUnlock)
+	vaultPassword, err := vault.readPassword(ctx, secrets, SecretPromptVaultUnlock)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -47,12 +47,12 @@ func (vault *Vault) exportBundle(ctx context.Context, operation Operation, secre
 			return Receipt{}, err
 		}
 	}
-	bundlePassword, err := readPassword(ctx, secrets, SecretPromptBundleExport)
+	bundlePassword, err := vault.readPassword(ctx, secrets, SecretPromptBundleExport)
 	if err != nil {
 		return Receipt{}, err
 	}
 	defer zero(bundlePassword)
-	confirmation, err := readPassword(ctx, secrets, SecretPromptBundleExportConfirm)
+	confirmation, err := vault.readPassword(ctx, secrets, SecretPromptBundleExportConfirm)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -82,23 +82,29 @@ func (vault *Vault) readExportableRecord(recordID string) ([]byte, RecordState, 
 	return raw, state, err
 }
 
-func (vault *Vault) exportableRecord(recordID string) ([]byte, RecordState, string, error) {
+type vaultRecordLocation struct {
+	directory *vaultDirectory
+	name      string
+}
+
+func (vault *Vault) exportableRecord(recordID string) ([]byte, RecordState, vaultRecordLocation, error) {
 	for _, candidate := range []struct {
-		directory string
+		directory *vaultDirectory
 		state     RecordState
 	}{
-		{vault.records, RecordActive},
-		{vault.quarantine, RecordAuthorityLocked},
+		{&vault.records, RecordActive},
+		{&vault.quarantine, RecordAuthorityLocked},
 	} {
-		raw, err := readEnvelopeFile(filepath.Join(candidate.directory, "record-"+recordID+".json"))
+		name := recordFilename(recordID)
+		raw, err := vault.readVaultRegular(candidate.directory, name, maximumEnvelopeBytes)
 		if err == nil {
-			return raw, candidate.state, filepath.Join(candidate.directory, "record-"+recordID+".json"), nil
+			return raw, candidate.state, vaultRecordLocation{directory: candidate.directory, name: name}, nil
 		}
 		if !os.IsNotExist(err) {
-			return nil, "", "", fmt.Errorf("read vault record: %w", err)
+			return nil, "", vaultRecordLocation{}, fmt.Errorf("read vault record: %w", err)
 		}
 	}
-	return nil, "", "", fmt.Errorf("read vault record: %w", os.ErrNotExist)
+	return nil, "", vaultRecordLocation{}, fmt.Errorf("read vault record: %w", os.ErrNotExist)
 }
 
 func publishAndTestBundle(ctx context.Context, path string, body, password []byte, expected AuthorityBinding, input SecretInput) (EnvelopeInfo, error) {
