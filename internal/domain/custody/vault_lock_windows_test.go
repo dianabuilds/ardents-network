@@ -107,6 +107,42 @@ func TestVaultDirectoryAnchorsDenyDeleteAccessUntilClose(t *testing.T) {
 	}
 }
 
+func TestVaultWindowsDACLResolvesLocalOwnerAlias(t *testing.T) {
+	descriptor, err := windows.SecurityDescriptorFromString("O:LAD:(A;;GA;;;LA)(A;;0x4;;;BU)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, _, err := descriptor.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateVaultWindowsACL("D:(A;;GA;;;LA)(A;;0x4;;;BU)", acl, owner, false); err != nil {
+		t.Fatalf("refused the existing owner and sibling creation rights: %v", err)
+	}
+}
+
+func TestVaultWindowsAncestorDACLRefusesForeignReplacementRights(t *testing.T) {
+	descriptor, err := windows.SecurityDescriptorFromString("O:LAD:(A;;GA;;;LA)(A;;0x40;;;BU)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, _, err := descriptor.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateVaultWindowsACL("D:(A;;GA;;;LA)(A;;0x40;;;BU)", acl, owner, false); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("foreign replacement rights = %v, want ErrInvalid", err)
+	}
+}
+
 func TestVaultLockNamesPathAcceptsShortAndLongForms(t *testing.T) {
 	root := testVaultPath(t)
 	storage, err := openVaultFilesystem(root)

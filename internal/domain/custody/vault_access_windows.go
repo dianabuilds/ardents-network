@@ -59,13 +59,7 @@ func vaultDirectoryAccess(file *os.File, info os.FileInfo, private bool) error {
 	if err := validateVaultWindowsObject(file, true); err != nil {
 		return err
 	}
-	// Each ambient directory was opened without delete sharing and is checked
-	// against the configured path. Only the Vault-owned tree needs a private
-	// DACL, which is checked on the original handles.
-	if private {
-		return validateVaultWindowsPrivateAccess(file)
-	}
-	return nil
+	return validateVaultWindowsAccess(file, private)
 }
 
 func vaultReadFlags() int { return os.O_RDONLY }
@@ -77,7 +71,7 @@ func vaultRegularAccess(file *os.File, info os.FileInfo) error {
 	if err := validateVaultWindowsObject(file, false); err != nil {
 		return err
 	}
-	return validateVaultWindowsPrivateAccess(file)
+	return validateVaultWindowsAccess(file, true)
 }
 
 func validateVaultWindowsObject(file *os.File, directory bool) error {
@@ -93,7 +87,7 @@ func validateVaultWindowsObject(file *os.File, directory bool) error {
 	return nil
 }
 
-func validateVaultWindowsPrivateAccess(file *os.File) error {
+func validateVaultWindowsAccess(file *os.File, private bool) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil || user == nil || user.User.Sid == nil {
 		return fmt.Errorf("identify Vault process owner: %w", errors.Join(ErrInvalid, err))
@@ -104,17 +98,20 @@ func validateVaultWindowsPrivateAccess(file *os.File) error {
 		return fmt.Errorf("read Vault security descriptor: %w", errors.Join(ErrInvalid, err))
 	}
 	owner, _, err := security.Owner()
-	if err != nil || owner == nil || !owner.Equals(user.User.Sid) {
-		return fmt.Errorf("verify Vault owner: %w", errors.Join(ErrInvalid, err))
+	if err != nil || owner == nil {
+		return fmt.Errorf("read Vault owner: %w", errors.Join(ErrInvalid, err))
+	}
+	if private && !owner.Equals(user.User.Sid) {
+		return fmt.Errorf("verify private Vault owner: %w", ErrInvalid)
+	}
+	if !private && !trustedVaultTrustee(owner.String(), user.User.Sid) {
+		return fmt.Errorf("verify Vault ancestor owner: %w", ErrInvalid)
 	}
 	acl, defaulted, err := security.DACL()
-	if err != nil || defaulted || acl == nil || acl.AceCount == 0 {
-		return fmt.Errorf("read private Vault DACL: %w", errors.Join(ErrInvalid, err))
+	if err != nil || acl == nil || acl.AceCount == 0 || private && defaulted {
+		return fmt.Errorf("read Vault DACL: %w", errors.Join(ErrInvalid, err))
 	}
-	if err := validateVaultWindowsACL(security.String(), acl, user.User.Sid); err != nil {
-		return fmt.Errorf("verify private Vault DACL: %w", err)
-	}
-	return nil
+	return validateVaultWindowsACL(security.String(), acl, user.User.Sid, private)
 }
 
 func trustedVaultTrustee(trustee string, user *windows.SID) bool {
@@ -132,7 +129,7 @@ func trustedVaultTrustee(trustee string, user *windows.SID) bool {
 	return err == nil && sid != nil && sid.Equals(user)
 }
 
-func validateVaultWindowsACL(descriptor string, acl *windows.ACL, user *windows.SID) error {
+func validateVaultWindowsACL(descriptor string, acl *windows.ACL, user *windows.SID, private bool) error {
 	_, raw, ok := strings.Cut(descriptor, "D:")
 	if !ok {
 		return ErrInvalid
@@ -157,14 +154,24 @@ func validateVaultWindowsACL(descriptor string, acl *windows.ACL, user *windows.
 			continue
 		}
 		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || fields[0] != "A" {
-			return ErrInvalid
+			return fmt.Errorf("unsupported Vault DACL entry type: %w", ErrInvalid)
 		}
-		// Creator Owner in an inheritance-only ACE controls only children
-		// it owns. Every selected child is independently owner-checked.
-		if fields[5] == "CO" && ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
-			continue
+		if private {
+			// Creator Owner controls only children it owns. Each selected
+			// child is independently owner-checked.
+			if fields[5] == "CO" && ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
+				continue
+			}
+			return fmt.Errorf("private Vault DACL grants access to another principal: %w", ErrInvalid)
 		}
-		return ErrInvalid
+		// Share modes guard a live Vault. Ancestor DACLs must also prevent
+		// a less-trusted account from moving its directories between opens.
+		const fileDeleteChild = 0x0040
+		const namespaceWrite = windows.DELETE | fileDeleteChild | windows.WRITE_DAC |
+			windows.WRITE_OWNER | windows.FILE_WRITE_ATTRIBUTES | windows.GENERIC_WRITE | windows.GENERIC_ALL
+		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE == 0 && ace.Mask&namespaceWrite != 0 {
+			return fmt.Errorf("Vault ancestor DACL grants namespace changes to another principal: %w", ErrInvalid)
+		}
 	}
 	return nil
 }
