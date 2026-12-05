@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
@@ -25,10 +26,13 @@ type PlatformInputs struct {
 }
 
 type platformInputFile struct {
-	parent *DirectoryChain
-	file   *os.File
-	info   os.FileInfo
-	raw    []byte
+	parent           *DirectoryChain
+	file             *os.File
+	info             os.FileInfo
+	raw              []byte
+	nodeKeyAccount   string
+	nodeUID, nodeGID uint32
+	nodeKeyBootstrap bool
 }
 
 // ReadRuntime pins the role's configuration input under /etc/ardents.
@@ -36,6 +40,71 @@ type platformInputFile struct {
 // users and retains its original owner/inode/bytes. All ancestors are root-only
 // writable, and all these paths are outside the unit's runtime write grants.
 func (f *PlatformInputs) ReadRuntime(path string, maximum int64, private bool, account string) ([]byte, error) {
+	input, err := f.readRuntime(path, maximum, func(mode os.FileMode, owner uint32) bool {
+		if mode != mode.Perm() || mode.Perm()&0022 != 0 {
+			return false
+		}
+		if !private {
+			return owner == 0
+		}
+		return originalPrivateRuntimeMode(mode, owner, account)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return input.raw, nil
+}
+
+// originalPrivateRuntimeMode is the existing offline ownership policy shared
+// with Source and Endpoint; it does not prove a non-root runtime can read.
+func originalPrivateRuntimeMode(mode os.FileMode, owner uint32, account string) bool {
+	if mode != mode.Perm() || mode.Perm()&0077 != 0 {
+		return false
+	}
+	if owner == 0 {
+		return true
+	}
+	principal, err := user.Lookup(account)
+	return err == nil && principal.Uid == strconv.FormatUint(uint64(owner), 10)
+}
+
+// ReadNodeRuntimeKey pins the key under the independently admitted Node
+// account. Offline preparation may also retain its original root-only
+// bootstrap input; that layout never admits a Node start.
+func (f *PlatformInputs) ReadNodeRuntimeKey(path string, maximum int64, account string, uid, gid uint32, allowBootstrap bool) ([]byte, error) {
+	if account == "" || (uid == 0 || gid == 0) && !allowBootstrap {
+		return nil, ErrInput
+	}
+	input, err := f.readRuntime(path, maximum, func(mode os.FileMode, owner uint32) bool {
+		return allowBootstrap && originalPrivateRuntimeMode(mode, owner, account) ||
+			uid != 0 && owner == uid && mode == mode.Perm() && mode.Perm()&0077 == 0 && mode.Perm()&0400 != 0 ||
+			owner == 0 && mode == 0640
+	})
+	if err != nil {
+		return nil, err
+	}
+	input.nodeKeyAccount, input.nodeUID, input.nodeGID = account, uid, gid
+	native, ok := input.info.Sys().(*syscall.Stat_t)
+	input.nodeKeyBootstrap = ok && allowBootstrap && originalPrivateRuntimeMode(input.info.Mode(), native.Uid, account)
+	if allowBootstrap && !input.nodeKeyBootstrap && (uid == 0 || gid == 0) {
+		principal, err := user.Lookup(account)
+		if err != nil {
+			return nil, ErrInput
+		}
+		uidValue, uidErr := strconv.ParseUint(principal.Uid, 10, 32)
+		gidValue, gidErr := strconv.ParseUint(principal.Gid, 10, 32)
+		if uidErr != nil || gidErr != nil || uidValue == 0 || gidValue == 0 {
+			return nil, ErrInput
+		}
+		input.nodeUID, input.nodeGID = uint32(uidValue), uint32(gidValue)
+	}
+	if err := input.checkNodeKeyAccess(); err != nil {
+		return nil, err
+	}
+	return input.raw, nil
+}
+
+func (f *PlatformInputs) readRuntime(path string, maximum int64, admit func(os.FileMode, uint32) bool) (*platformInputFile, error) {
 	if !pathcheck.LiteralPOSIXPath(path) || !strings.HasPrefix(path, "/etc/ardents/") {
 		return nil, ErrInput
 	}
@@ -52,26 +121,70 @@ func (f *PlatformInputs) ReadRuntime(path string, maximum int64, private bool, a
 	if err != nil {
 		return nil, err
 	}
-	input.info, input.raw, err = ReadRetainedFile(input.file, maximum, func(mode os.FileMode, owner uint32) bool {
-		if mode != mode.Perm() || mode.Perm()&0022 != 0 {
-			return false
-		}
-		if !private {
-			return owner == 0
-		}
-		if mode.Perm()&0077 != 0 {
-			return false
-		}
-		if owner == 0 {
-			return true
-		}
-		principal, err := user.Lookup(account)
-		return err == nil && principal.Uid == strconv.FormatUint(uint64(owner), 10)
-	}, nil)
+	input.info, input.raw, err = ReadRetainedFile(input.file, maximum, admit, nil)
 	if err != nil || input.parent.CheckRetainedFile(input.file, input.info, input.raw, nil) != nil {
 		return nil, ErrInput
 	}
-	return input.raw, nil
+	return input, nil
+}
+
+// Check the retained descriptors, not a re-resolved pathname. Extended POSIX
+// ACLs can override mode-bit access for the service principal, so the Node
+// key path refuses them rather than treating mode bits as proof of access.
+func (input *platformInputFile) checkNodeKeyAccess() error {
+	info, err := input.file.Stat()
+	if err != nil {
+		return ErrInput
+	}
+	native, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || native.Nlink != 1 {
+		return ErrInput
+	}
+	if input.nodeKeyBootstrap {
+		return nil
+	}
+	if input.nodeUID == 0 || input.nodeGID == 0 {
+		return ErrInput
+	}
+	principal, err := user.Lookup(input.nodeKeyAccount)
+	group, groupErr := user.LookupGroup(input.nodeKeyAccount)
+	if err != nil || groupErr != nil || principal.Uid != strconv.FormatUint(uint64(input.nodeUID), 10) ||
+		principal.Gid != strconv.FormatUint(uint64(input.nodeGID), 10) || group.Gid != principal.Gid {
+		return ErrInput
+	}
+	protected := native.Uid == 0 && native.Gid == input.nodeGID && info.Mode() == 0640
+	owned := native.Uid == input.nodeUID && info.Mode() == info.Mode().Perm() && info.Mode().Perm()&0077 == 0 && info.Mode().Perm()&0400 != 0
+	if !protected && !owned || noExtendedACL(input.file) != nil {
+		return ErrInput
+	}
+	for _, directory := range input.parent.directories {
+		info, err := directory.file.Stat()
+		if err != nil {
+			return ErrInput
+		}
+		native, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || native.Uid != 0 || info.Mode()&(os.ModeSymlink|os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 ||
+			info.Mode().Perm()&0022 != 0 || protected && native.Gid != 0 || noExtendedACL(directory.file) != nil {
+			return ErrInput
+		}
+		search := os.FileMode(0001)
+		if native.Gid == input.nodeGID {
+			search = 0010
+		}
+		if info.Mode().Perm()&search == 0 {
+			return ErrInput
+		}
+	}
+	return nil
+}
+
+func noExtendedACL(file *os.File) error {
+	path := "/proc/self/fd/" + strconv.FormatUint(uint64(file.Fd()), 10)
+	_, err := syscall.Getxattr(path, "system.posix_acl_access", nil)
+	if errors.Is(err, syscall.ENODATA) || errors.Is(err, syscall.EOPNOTSUPP) {
+		return nil
+	}
+	return ErrInput
 }
 
 func (f *PlatformInputs) RetainDirectory(path string) error {
@@ -125,6 +238,9 @@ func (f *PlatformInputs) Check(ctx context.Context) error {
 	}
 	for _, input := range f.resources {
 		result = errors.Join(result, input.parent.CheckRootAccess(), input.parent.CheckRetainedFile(input.file, input.info, input.raw, nil))
+		if input.nodeKeyAccount != "" {
+			result = errors.Join(result, input.checkNodeKeyAccess())
+		}
 	}
 	return errors.Join(result, ctx.Err())
 }

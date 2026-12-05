@@ -80,3 +80,43 @@ func TestPlatformRuntimeKeyOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestNodeKeyOfflineBootstrapDoesNotRequireAccount(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Fatal("invalid native environment: root required")
+	}
+	const base = "/etc/ardents"
+	if err := os.Mkdir(base, 0755); err == nil {
+		t.Cleanup(func() {
+			if err := os.Remove(base); err != nil {
+				t.Error(err)
+			}
+		})
+	} else if !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+	parent, err := os.MkdirTemp(base, "node-bootstrap-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(parent) })
+	path := filepath.Join(parent, "key")
+	if err := os.WriteFile(path, []byte("private fixture"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	var inputs PlatformInputs
+	t.Cleanup(func() {
+		if err := inputs.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := inputs.ReadNodeRuntimeKey(path, 128, "ardents-test-no-such-account", 0, 0, true); err != nil {
+		t.Fatalf("offline root-only key required a service account: %v", err)
+	}
+	if err := inputs.Check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inputs.ReadNodeRuntimeKey(path, 128, "ardents-test-no-such-account", 0, 0, false); err == nil {
+		t.Fatal("non-root start accepted an unbound root-only key")
+	}
+}

@@ -826,6 +826,14 @@ persisted declaration format.
 The privileged Node pre-start check enforces the role process's 16 KiB plan
 bound and 8 KiB bounds for each certificate and private-key file. Source keeps
 its independently selected input bounds.
+For a Node start, the pre-start check binds the fixed local account and group
+to the retained key: it accepts a readable service-owned private key or the
+runtime's exact root-owned, Node-group-readable 0640 layout. It requires
+searchable root-controlled ancestors and refuses extended POSIX access ACLs on
+the retained key or its ancestors. This checks the selected Linux file policy;
+other access-control mechanisms can still refuse the runtime open. Offline unit
+rendering and initial trust setup may retain a root-only 0600 bootstrap key,
+which the pre-start check refuses for the non-root Node process.
 
 Node observes signed authority and its retained participation at the existing
 effect boundaries. The State observation deadline bounds fresh authority reads. The watchdog can detect participation loss during a blocked

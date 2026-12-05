@@ -91,8 +91,20 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 	if err != nil || len(names) != len(decl.Inputs) {
 		return ErrInput
 	}
+	var nodeUID, nodeGID uint32
+	if decl.Role != "source" && operation == CheckStart {
+		nodeUID, nodeGID, err = readPlatformAccount(files, systemd.InfrastructureAccount(decl.Role))
+		if err != nil {
+			return err
+		}
+	}
 	for index, name := range names {
-		raw, err := files.ReadRuntime(name, credentialLimit, index == 1, systemd.InfrastructureAccount(decl.Role))
+		var raw []byte
+		if decl.Role != "source" && index == 1 {
+			raw, err = files.ReadNodeRuntimeKey(name, credentialLimit, systemd.InfrastructureAccount(decl.Role), nodeUID, nodeGID, operation != CheckStart)
+		} else {
+			raw, err = files.ReadRuntime(name, credentialLimit, index == 1, systemd.InfrastructureAccount(decl.Role))
+		}
 		if err != nil || digest(raw) != decl.Inputs[name] {
 			return ErrInput
 		}
@@ -159,6 +171,9 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 		uid, gid, err := readPlatformAccount(files, systemd.InfrastructureAccount(decl.Role))
 		if err != nil {
 			return err
+		}
+		if decl.Role != "source" && (uid != nodeUID || gid != nodeGID) {
+			return ErrInput
 		}
 		installed, err := files.Read("/etc/systemd/system/ardents-"+decl.Role+".service", 64<<10, false)
 		if err != nil || !bytes.Equal(installed, unit) {

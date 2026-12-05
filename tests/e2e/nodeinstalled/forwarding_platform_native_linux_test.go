@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -275,6 +277,131 @@ func TestNativeForwardingPreflightRejectsOversizedInputs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNativeForwardingPreflightChecksNodeKeyAccess(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Fatal("Forwarding installed qualification requires a root driver")
+	}
+	stand := provisionForwardingPlatformStand(t, false)
+	enrolled := filepath.Join(stand.distribution, infrastructure.ProgramName)
+	checkStart := func(t *testing.T, admit bool) {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "systemctl", "start", "ardents-forwarding.service").CombinedOutput()
+		if (err == nil) != admit {
+			t.Errorf("pre-start admission=%t, want %t: %v: %s", err == nil, admit, err, out)
+		}
+		if err == nil && admit {
+			original := observeInstalledInvocation(t, "ardents-forwarding.service", "node.forwarding")
+			original.waitListening(t, "key access")
+			original.stop(t, "key access")
+		} else {
+			_ = exec.Command("systemctl", "stop", "ardents-forwarding.service").Run()
+		}
+		_ = exec.Command("systemctl", "reset-failed", "ardents-forwarding.service").Run()
+	}
+	for _, tc := range []struct {
+		name    string
+		uid     int
+		gid     int
+		mode    os.FileMode
+		canRead bool
+		admit   bool
+		offline bool
+	}{
+		{"service-owned", stand.uid, stand.uid, 0600, true, true, true},
+		{"service-unreadable", stand.uid, stand.uid, 0200, false, false, true},
+		{"root-only", 0, 0, 0600, false, false, true},
+		{"root-bootstrap-read-only", 0, 0, 0400, false, false, true},
+		{"root-bootstrap-owner-executable", 0, 0, 0500, false, false, true},
+		{"protected-node-group", 0, stand.uid, 0640, true, true, true},
+		{"foreign-group", 0, 0, 0640, false, false, false},
+		{"writable-node-group", 0, stand.uid, 0660, true, false, false},
+		{"world-readable", stand.uid, stand.uid, 0644, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.Chown(stand.keyPath, tc.uid, tc.gid); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(stand.keyPath, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			_, readErr := runAsInstalledNode(t, "/usr/bin/test", "-r", stand.keyPath)
+			if (readErr == nil) != tc.canRead {
+				t.Fatalf("service account read=%t, want %t: %v", readErr == nil, tc.canRead, readErr)
+			}
+			out, err := exec.CommandContext(t.Context(), enrolled, "platform", "unit", stand.launchPath).CombinedOutput()
+			if (err == nil) != tc.offline {
+				t.Errorf("offline unit admission=%t, want %t: %v: %s", err == nil, tc.offline, err, out)
+			}
+			checkStart(t, tc.admit)
+		})
+	}
+	// The protected root:Node group key must also be consumed by the actual
+	// systemd-launched process, not merely by the privileged preflight.
+	if err := os.Chown(stand.keyPath, 0, stand.uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(stand.keyPath, 0640); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("unsearchable parent", func(t *testing.T) {
+		if err := os.Chmod(stand.etcDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(stand.etcDir, 0755) })
+		if _, err := runAsInstalledNode(t, "/usr/bin/test", "-r", stand.keyPath); err == nil {
+			t.Fatal("service account crossed a root-only parent")
+		}
+		checkStart(t, false)
+	})
+	t.Run("extended parent ACL", func(t *testing.T) {
+		// The named service entry permits traversal here. The Node preflight
+		// still refuses extended ACLs because another named entry can override
+		// mode bits without changing the retained owner or group.
+		setNodeFixtureACL(t, stand.etcDir, stand.uid, 7, 5, 5, 5)
+		if _, err := runAsInstalledNode(t, "/usr/bin/test", "-r", stand.keyPath); err != nil {
+			t.Fatalf("fixture ACL unexpectedly denied the service account: %v", err)
+		}
+		checkStart(t, false)
+	})
+	t.Run("extended key ACL", func(t *testing.T) {
+		setNodeFixtureACL(t, stand.keyPath, stand.uid, 6, 0, 4, 0)
+		if _, err := runAsInstalledNode(t, "/usr/bin/test", "-r", stand.keyPath); err == nil {
+			t.Fatal("named ACL denial did not prevent the service account reading the key")
+		}
+		checkStart(t, false)
+	})
+	startForwardingPlatformUnit(t)
+	original := waitForwardingPlatformReady(t, stand, "protected-key launch")
+	original.stop(t, "protected-key launch")
+}
+
+func setNodeFixtureACL(t *testing.T, path string, uid int, owner, named, group, other uint16) {
+	t.Helper()
+	acl := make([]byte, 4+5*8)
+	binary.LittleEndian.PutUint32(acl, 2)
+	entries := []struct {
+		tag, perm uint16
+		id        uint32
+	}{
+		{1, owner, ^uint32(0)}, {2, named, uint32(uid)}, {4, group, ^uint32(0)},
+		{16, group, ^uint32(0)}, {32, other, ^uint32(0)},
+	}
+	for i, entry := range entries {
+		offset := 4 + i*8
+		binary.LittleEndian.PutUint16(acl[offset:], entry.tag)
+		binary.LittleEndian.PutUint16(acl[offset+2:], entry.perm)
+		binary.LittleEndian.PutUint32(acl[offset+4:], entry.id)
+	}
+	if err := syscall.Setxattr(path, "system.posix_acl_access", acl, 0); err != nil {
+		t.Fatalf("invalid environment: POSIX ACL fixture unavailable: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := syscall.Removexattr(path, "system.posix_acl_access"); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // A stopped invocation must be recoverable with only GetUnit and its typed
