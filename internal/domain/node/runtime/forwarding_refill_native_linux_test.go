@@ -50,7 +50,7 @@ func TestDirectForwardingJoinedReturn(t *testing.T) {
 			t.Fatalf("direct profile requires absent %s: %v", socket, err)
 		}
 	}
-	testParentRefillAndReopen(t, []string{"contended-refill"})
+	testParentRefillAndReopen(t, []string{"contended-original", "contended-refill"})
 }
 
 func testParentRefillAndReopen(t *testing.T, modes []string) {
@@ -142,7 +142,7 @@ func testParentRefillAndReopen(t *testing.T, modes []string) {
 					}
 					release()
 					var process *processfixture.NativeProcess
-					if mode == "contended-refill" {
+					if mode == "contended-original" || mode == "contended-refill" {
 						process = processfixture.StartDirectRole(t, "forwarding", binary, "--config", planPath)
 					} else {
 						process = processfixture.StartFreshRole(t, "forwarding", binary, planPath, 90)
@@ -219,6 +219,14 @@ func testParentRefillAndReopen(t *testing.T, modes []string) {
 							t.Fatal("original Node reservation", before, err)
 						}
 					}
+					if mode == "contended-original" {
+						stopAndRestartAfterLeaseWait(t, process, binary, planPath, budgetRoot, budget, end)
+						retained, err := os.ReadFile(filepath.Join(spend, "closed-token-spends"))
+						if err != nil || !bytes.Equal(retained, firstSpend) {
+							t.Fatal("retained restart changed original spend", err)
+						}
+						return
+					}
 					var blocker *hosting.Reservation
 					if mode == "capacity-before-spend" {
 						// Leave space for real in-flight Carrier packets, then charge
@@ -279,13 +287,7 @@ func testParentRefillAndReopen(t *testing.T, modes []string) {
 					// A peer reset before stopping would manufacture collateral
 					// physical failure in the positive cancellation control.
 					if mode == "contended-refill" {
-						stopForwardingDuringLeaseWait(t, process, budgetRoot, budget, end)
-						restarted := processfixture.StartDirectRole(t, "forwarding", binary, "--retained-config", planPath)
-						if err := restarted.Command.Process.Signal(os.Interrupt); err != nil {
-							t.Fatal(err)
-						}
-						restarted.Signaled = true
-						restarted.Stop(t)
+						stopAndRestartAfterLeaseWait(t, process, binary, planPath, budgetRoot, budget, end)
 					} else {
 						process.Stop(t, mode == "capacity-before-spend")
 					}
@@ -364,7 +366,7 @@ func testParentRefillAndReopen(t *testing.T, modes []string) {
 // The first writer close on the locked lease file proves the Node exhausted
 // one acquisition attempt. No operator sleeps or process timing estimate
 // determines when the competing owner gives up its lock.
-func stopForwardingDuringLeaseWait(t *testing.T, process *processfixture.NativeProcess, root string, budget *hosting.Budget, end time.Time) {
+func stopAndRestartAfterLeaseWait(t *testing.T, process *processfixture.NativeProcess, binary, planPath, root string, budget *hosting.Budget, end time.Time) {
 	t.Helper()
 	other, err := budget.Reserve(t.Context(), hosting.ReservationRequest{
 		Work: hosting.Traffic{Tx: 50}, Termination: hosting.Traffic{Tx: 10}, WorkUntil: end, HoldUntil: end,
@@ -416,6 +418,16 @@ func stopForwardingDuringLeaseWait(t *testing.T, process *processfixture.NativeP
 	}
 	if err := other.ReleaseJoined(); err != nil {
 		t.Fatal(err)
+	}
+	restarted := processfixture.StartDirectRole(t, "forwarding", binary, "--retained-config", planPath)
+	if err := restarted.Command.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	restarted.Signaled = true
+	restarted.Stop(t)
+	view, err = reopened.Observe(t.Context())
+	if err != nil || view.ReservedBytes != 0 {
+		t.Fatalf("after retained restart: %+v, %v", view, err)
 	}
 }
 
