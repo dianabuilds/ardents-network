@@ -67,6 +67,7 @@ func TestRetainedInstallationRefusesForeignNetworkBeforePointerRecovery(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer owner.Close()
 			selected, err := selectEntryPair(owner.entries, 3)
 			if err != nil {
 				t.Fatal(err)
@@ -109,8 +110,16 @@ func TestRetainedInstallationRefusesForeignNetworkBeforePointerRecovery(t *testi
 			if err != nil {
 				t.Fatalf("original Network could not recover pointer: %v", err)
 			}
-			recovered := entryHistoryFiles(t, root)
-			if recovered["current"] != string(expectedCurrent) || recovered["watermark"] != string(watermark) {
+			defer owner.Close()
+			recoveredCurrent, err := os.ReadFile(current)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recoveredWatermark, err := os.ReadFile(filepath.Join(root, "watermark"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(recoveredCurrent) != string(expectedCurrent) || string(recoveredWatermark) != string(watermark) {
 				t.Fatal("recovery did not restore the original pointer and preserve the floor")
 			}
 			if got, err := selectEntryPair(owner.entries, 3); err != nil || got != selected {
