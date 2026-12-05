@@ -7,19 +7,31 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/duty"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/durable"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/journal"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 )
+
+// The domain adapter returns its original sequence sentinel for an empty
+// reconciliation. Compare with that independent refusal without duplicating
+// or interpreting the domain error text.
+func sequenceRefusal(t *testing.T) error {
+	t.Helper()
+	_, _, err := (&State{}).selectEpochHistory(nil)
+	if err == nil {
+		t.Fatal("empty Epoch reconciliation unexpectedly succeeded")
+	}
+	return err
+}
 
 func newSequenceGapState(t *testing.T, expectedClose ...error) (*State, networkfixture.Epoch, networkfixture.Epoch) {
 	t.Helper()
@@ -109,7 +121,7 @@ func TestRejectedSequenceWavePersistsObservationsAndBackoff(t *testing.T) {
 	var calls atomic.Int32
 	owner.config.fetchSourceOperation = func(context.Context, int, source.Message) (source.Message, error) { calls.Add(1); return response, nil }
 	start := owner.config.clock().Unix()
-	if _, err := owner.Refresh(t.Context()); !errors.Is(err, network.ErrEpochSequence) {
+	if _, err := owner.Refresh(t.Context()); !errors.Is(err, sequenceRefusal(t)) {
 		t.Fatalf("Refresh result = %v", err)
 	}
 	end := owner.config.clock().Unix()
@@ -149,10 +161,10 @@ func TestRejectedSequenceWaveAwaitsTrustedTime(t *testing.T) {
 	started, results := prepareSequenceGapWave(t, owner, third)
 	owner.config.observe = nil
 	_, err := owner.completeSourceWave(started, owner.current, results)
-	if !errors.Is(err, network.ErrEpochSequence) || !errors.Is(err, errClockUncertain) {
+	if !errors.Is(err, sequenceRefusal(t)) || !errors.Is(err, errClockUncertain) {
 		t.Fatalf("selection and clock errors = %v", err)
 	}
-	if owner.distribution.CycleActive || owner.distribution.NextAutomatic != network.AcquisitionBackoffAwaitingTime || owner.distribution.Outcomes != [4]byte{journal.OutcomeValid, journal.OutcomeValid} {
+	if owner.distribution.CycleActive || owner.distribution.NextAutomatic != math.MaxInt64 || owner.distribution.Outcomes != [4]byte{journal.OutcomeValid, journal.OutcomeValid} {
 		t.Fatalf("uncertain clock did not retain conservative terminal wave: %+v", owner.distribution)
 	}
 	snapshot := owner.snapshotWithDistribution(started)
@@ -171,7 +183,7 @@ func TestRejectedSequenceWaveBackoffStartsAfterLateJoin(t *testing.T) {
 	if _, err := owner.completeSourceWave(started, owner.current, results); !errors.Is(err, errClockUncertain) {
 		t.Fatalf("clock error = %v", err)
 	}
-	if owner.distribution.NextAutomatic != network.AcquisitionBackoffAwaitingTime {
+	if owner.distribution.NextAutomatic != math.MaxInt64 {
 		t.Fatalf("backoff did not wait for trusted time: next=%d", owner.distribution.NextAutomatic)
 	}
 	var calls atomic.Int32
@@ -211,7 +223,7 @@ func TestRejectedSequenceWaveDeferredBackoffSurvivesReopen(t *testing.T) {
 		return source.Message{}, nil
 	}
 	reopened := reopenSequenceGapState(t, config)
-	if reopened.distribution.NextAutomatic != network.AcquisitionBackoffAwaitingTime {
+	if reopened.distribution.NextAutomatic != math.MaxInt64 {
 		t.Fatalf("reopen lost deferred backoff: %+v", reopened.distribution)
 	}
 	if _, err := reopened.Refresh(t.Context()); !errors.Is(err, errRefreshUnavailable) || calls.Load() != 0 {
@@ -233,7 +245,7 @@ func TestDeferredSourceBackoffCommitFailureKeepsMarker(t *testing.T) {
 	if err := owner.startDeferredSourceBackoffWithCommit(started.Add(time.Hour), func(string, []byte) error { return failure }); !errors.Is(err, failure) {
 		t.Fatalf("backoff commit error = %v", err)
 	}
-	if owner.distribution.NextAutomatic != network.AcquisitionBackoffAwaitingTime || owner.distribution.ConsecutiveFailures != 1 {
+	if owner.distribution.NextAutomatic != math.MaxInt64 || owner.distribution.ConsecutiveFailures != 1 {
 		t.Fatalf("failed commit lost deferred marker: %+v", owner.distribution)
 	}
 }
@@ -311,13 +323,13 @@ func TestRejectedAutomaticWaveRetainsTerminalResult(t *testing.T) {
 	ticks <- time.Now()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if err := owner.Wait(ctx); !errors.Is(err, network.ErrEpochSequence) || !errors.Is(err, errClockUncertain) {
+	if err := owner.Wait(ctx); !errors.Is(err, sequenceRefusal(t)) || !errors.Is(err, errClockUncertain) {
 		t.Fatalf("automatic wave Wait = %v", err)
 	}
-	if _, err := owner.Current(); !errors.Is(err, network.ErrEpochSequence) {
+	if _, err := owner.Current(); !errors.Is(err, sequenceRefusal(t)) {
 		t.Fatalf("Current hid rejected wave: %v", err)
 	}
-	if err := owner.Close(); !errors.Is(err, network.ErrEpochSequence) {
+	if err := owner.Close(); !errors.Is(err, sequenceRefusal(t)) {
 		t.Fatalf("Close hid rejected wave: %v", err)
 	}
 }
@@ -327,7 +339,7 @@ func TestRejectedSequenceWaveCommitFailureKeepsWaveActive(t *testing.T) {
 	started, results := prepareSequenceGapWave(t, owner, third)
 	failure := errors.New("injected journal failure")
 	_, err := owner.completeSourceWaveWithConflictCommit(started, owner.current, results, func(string, []byte) error { return failure })
-	if !errors.Is(err, network.ErrEpochSequence) || !errors.Is(err, failure) {
+	if !errors.Is(err, sequenceRefusal(t)) || !errors.Is(err, failure) {
 		t.Fatalf("selection and commit errors = %v", err)
 	}
 	if !owner.distribution.CycleActive || owner.distribution.Attempts != [4]byte{journal.AttemptInFlight, journal.AttemptInFlight} {
@@ -339,7 +351,7 @@ func TestRejectedSequenceWaveUncertainCommitRetainsGuard(t *testing.T) {
 	owner, _, third := newSequenceGapState(t, durable.ErrPointerSyncUncertain)
 	started, results := prepareSequenceGapWave(t, owner, third)
 	_, err := owner.completeSourceWaveWithConflictCommit(started, owner.current, results, func(string, []byte) error { return durable.ErrPointerSyncUncertain })
-	if !errors.Is(err, network.ErrEpochSequence) || !errors.Is(err, durable.ErrPointerSyncUncertain) || !owner.closed {
+	if !errors.Is(err, sequenceRefusal(t)) || !errors.Is(err, durable.ErrPointerSyncUncertain) || !owner.closed {
 		t.Fatalf("uncertain commit did not retain terminal failure: closed=%t err=%v", owner.closed, err)
 	}
 	identity := owner.config.sourceInfo.Identities[0]

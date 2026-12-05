@@ -7,7 +7,6 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
-	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	source2 "github.com/dianabuilds/ardents-network/internal/domain/network/source"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/journal"
@@ -56,7 +55,7 @@ func (s *State) Refresh(ctx context.Context) (Snapshot, error) {
 		s.mu.Unlock()
 		return Snapshot{}, err
 	}
-	if s.distribution.NextAutomatic == networkdomain.AcquisitionBackoffAwaitingTime {
+	if deferredSourceBackoff(s.distribution.NextAutomatic) {
 		if err := s.startDeferredSourceBackoff(now); err != nil {
 			s.mu.Unlock()
 			return Snapshot{}, err

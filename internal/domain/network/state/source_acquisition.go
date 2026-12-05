@@ -8,6 +8,12 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/journal"
 )
 
+// deferredSourceBackoff identifies the Network policy's durable marker at
+// this adapter boundary; State does not interpret it as an ordinary deadline.
+func deferredSourceBackoff(next int64) bool {
+	return next == networkdomain.AcquisitionBackoffAwaitingTime
+}
+
 // checkSourceExposureCapacity refuses a changed plan before its first contact
 // could grow the durable history beyond the decoder's fixed bound. A validated
 // Source plan contains two distinct exposure identities.
