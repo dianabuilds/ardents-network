@@ -122,7 +122,8 @@ It exports the same catalogue quantities every second and at completion through
 `telemetry`'s bounded transport: 250 ms per export, one connection, 32 KiB bodies,
 4 KiB responses, no retries/redirects, no exemplars or dynamic attributes.
 Exporter unavailability cannot block owner transitions or change their result;
-the capture retains finite `unavailable` delivery. The sampler joins its last
+the capture retains finite `unavailable` delivery, including when the explicitly
+configured collector address cannot be admitted. The sampler joins its last
 bounded export, sends the final snapshot and closes the exporter before local
 emission. Counter `StartTime` is capture start; no field/label is a trace identity.
 Offline Custody always supplies no exporter; its measurement path adds no SDK or network client,

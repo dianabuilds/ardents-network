@@ -16,6 +16,15 @@ type Exporter interface {
 	Close() bool
 }
 
+// UnavailableExporter records a configured but unavailable delivery while
+// keeping the local capture and the original command lifetime independent.
+func UnavailableExporter() Exporter { return unavailableExporter{} }
+
+type unavailableExporter struct{}
+
+func (unavailableExporter) ExportMeasurements(runtimeevent.MeasurementSnapshot) bool { return false }
+func (unavailableExporter) Close() bool                                              { return true }
+
 // Run records one explicit local command capture. Sampling retains at most 32
 // aggregate snapshots in memory, with overwrite accounting. Producers never
 // wait for output or a collector. Emission happens after original work returns;

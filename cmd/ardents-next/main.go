@@ -21,12 +21,10 @@ func main() {
 	case "1":
 		endpoint := os.Getenv("ARDENTS_METRICS_OTLP_ENDPOINT")
 		observer, err := telemetry.Open(endpoint)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "measurement exporter configuration unavailable")
-			break
-		}
 		var exporter measurement.Exporter
-		if observer != nil {
+		if err != nil {
+			exporter = measurement.UnavailableExporter()
+		} else if observer != nil {
 			exporter = observer
 		}
 		code = measurement.Run(os.Stderr, work, exporter)
