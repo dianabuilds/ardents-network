@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // WriteStartupFile creates and syncs a fixture input under its declared name.
@@ -52,6 +54,12 @@ func WriteLaunchFile(t testing.TB, path string, raw []byte, mode os.FileMode) {
 // PublishPermissionResponse atomically exposes the synced response without
 // overwriting a prior response at the original participant's handover path.
 func PublishPermissionResponse(t testing.TB, path string, response []byte, uid, gid uint32) (resultErr error) {
+	return publishPermissionResponse(t, path, response, uid, gid, nil)
+}
+
+// afterPublication observes the publication point in the fixture's own
+// regression; ordinary installed scenarios pass nil.
+func publishPermissionResponse(t testing.TB, path string, response []byte, uid, gid uint32, afterPublication func() error) (resultErr error) {
 	t.Helper()
 	pending := path + ".pending"
 	WriteLaunchFile(t, pending, response, 0600)
@@ -65,8 +73,11 @@ func PublishPermissionResponse(t testing.TB, path string, response []byte, uid, 
 		return err
 	}
 	SyncStartupPath(t, pending)
-	if err := os.Link(pending, path); err != nil {
+	if err := unix.Renameat2(unix.AT_FDCWD, pending, unix.AT_FDCWD, path, unix.RENAME_NOREPLACE); err != nil {
 		return fmt.Errorf("publish original permission response without replacement: %w", err)
+	}
+	if afterPublication != nil {
+		return afterPublication()
 	}
 	return nil
 }
