@@ -34,7 +34,7 @@ func TestClosedIntroductionSlotsSurviveLeaseTransferAndExpire(t *testing.T) {
 	if err := slots.Claim(slot, now.Add(time.Minute), now); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(slots.path)
+	raw, err := os.ReadFile(filepath.Join(root, closedIntroductionSlotName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,18 +96,19 @@ func TestClosedIntroductionSlotsRefuseDamagedFloor(t *testing.T) {
 			if err := ledger.Close(); err != nil {
 				t.Fatal(err)
 			}
-			raw, err := os.ReadFile(slots.path)
+			path := filepath.Join(root, closedIntroductionSlotName)
+			raw, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
 			switch damage {
 			case "missing":
-				err = os.Remove(slots.path)
+				err = os.Remove(path)
 			case "truncated":
-				err = os.WriteFile(slots.path, raw[:len(raw)-1], 0600)
+				err = os.WriteFile(path, raw[:len(raw)-1], 0600)
 			case "foreign-binding":
 				raw[8]++
-				err = os.WriteFile(slots.path, raw, 0600)
+				err = os.WriteFile(path, raw, 0600)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -143,14 +144,15 @@ func TestClosedIntroductionSlotsPersistenceFailureStopsClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := slots.path + ".retained"
-	if err := os.Rename(slots.path, original); err != nil {
+	path := filepath.Join(root, closedIntroductionSlotName)
+	original := path + ".retained"
+	if err := os.Rename(path, original); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(slots.path, 0700); err != nil {
+	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	obstruction := filepath.Join(slots.path, "obstruction")
+	obstruction := filepath.Join(path, "obstruction")
 	if err := os.WriteFile(obstruction, []byte("prevent replacement"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -161,10 +163,10 @@ func TestClosedIntroductionSlotsPersistenceFailureStopsClaims(t *testing.T) {
 	if err := os.Remove(obstruction); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(slots.path); err != nil {
+	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(original, slots.path); err != nil {
+	if err := os.Rename(original, path); err != nil {
 		t.Fatal(err)
 	}
 	if err := slots.Claim([32]byte{2}, now.Add(time.Minute), now); err == nil {

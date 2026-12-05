@@ -6,18 +6,20 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
-	"path/filepath"
 	"sort"
 	"time"
 )
 
-const closedIntroductionSlotMaximum = 1024
+const (
+	closedIntroductionSlotMaximum = 1024
+	closedIntroductionSlotName    = "closed-introduction-slots"
+)
 
 // ClosedIntroductionSlots retains only slot hashes and terminal expiry under
 // the receiving duty's exclusive spend-root lease. It grants no registration.
 type ClosedIntroductionSlots struct {
 	owner   *ClosedSpendLedger
-	path    string
+	file    *os.File
 	entries map[[32]byte]time.Time
 	floor   time.Time
 	closed  bool
@@ -32,44 +34,64 @@ func (ledger *ClosedSpendLedger) IntroductionSlots() (*ClosedIntroductionSlots, 
 	}
 	ledger.mu.Lock()
 	defer ledger.mu.Unlock()
-	if ledger.closed {
-		return nil, errors.New("closed Introduction slot owner released")
+	if ledger.closed || ledger.failure != nil {
+		return nil, errors.Join(errors.New("closed Introduction slot owner released or unavailable"), ledger.failure)
 	}
 	if ledger.slots != nil {
 		return ledger.slots, nil
 	}
-	owner := &ClosedIntroductionSlots{owner: ledger, path: filepath.Join(filepath.Dir(ledger.path), "closed-introduction-slots"), entries: make(map[[32]byte]time.Time)}
+	poison := func(cause error) (*ClosedIntroductionSlots, error) {
+		ledger.failure = cause
+		return nil, cause
+	}
+	spendSize := int64(closedSpendLedgerHeaderSize + len(ledger.spent)*closedSpendRecordSize)
+	if err := ledger.verifyOwner(spendSize); err != nil {
+		return poison(err)
+	}
+	owner := &ClosedIntroductionSlots{owner: ledger, entries: make(map[[32]byte]time.Time)}
 	header := owner.header()
-	raw, err := readClosedSpendFile(owner.path, len(header)+closedIntroductionSlotMaximum*40)
+	file, _, err := openClosedSpendFile(ledger.root, closedIntroductionSlotName, os.O_RDWR, false)
 	if errors.Is(err, os.ErrNotExist) {
 		if len(ledger.spent) != 0 {
-			return nil, errors.New("closed Introduction slot floor missing after admission")
+			return poison(errors.New("closed Introduction slot floor missing after admission"))
 		}
-		if err := replaceClosedReplayFile(owner.path, header); err != nil {
-			return nil, err
+		var created bool
+		file, created, err = openClosedSpendFile(ledger.root, closedIntroductionSlotName, os.O_RDWR, true)
+		if err != nil || !created {
+			return poison(errors.Join(errors.New("closed Introduction slot floor changed before creation"), err))
+		}
+		if err := initializeClosedSpendFile(ledger.root, closedIntroductionSlotName, file, header); err != nil {
+			return poison(errors.Join(err, file.Close()))
 		}
 	} else if err != nil {
-		return nil, err
-	} else {
-		if len(raw) < len(header) || !bytes.Equal(raw[:closedSpendLedgerHeaderSize], header[:closedSpendLedgerHeaderSize]) || (len(raw)-len(header))%40 != 0 {
-			return nil, errors.New("closed Introduction slot floor invalid or rebound")
+		return poison(err)
+	}
+	owner.file = file
+	raw, err := readClosedSpendFile(ledger.root, closedIntroductionSlotName, file, len(header)+closedIntroductionSlotMaximum*40)
+	if err != nil {
+		return poison(errors.Join(err, file.Close()))
+	}
+	if len(raw) < len(header) || !bytes.Equal(raw[:closedSpendLedgerHeaderSize], header[:closedSpendLedgerHeaderSize]) || (len(raw)-len(header))%40 != 0 {
+		return poison(errors.Join(errors.New("closed Introduction slot floor invalid or rebound"), file.Close()))
+	}
+	seconds := binary.BigEndian.Uint64(raw[closedSpendLedgerHeaderSize:len(header)])
+	if seconds > 1<<63-1 {
+		return poison(errors.Join(errors.New("closed Introduction slot time floor invalid"), file.Close()))
+	}
+	if seconds != 0 {
+		owner.floor = time.Unix(int64(seconds), 0).UTC()
+	}
+	for offset := len(header); offset < len(raw); offset += 40 {
+		var digest [32]byte
+		copy(digest[:], raw[offset:offset+32])
+		expiry := binary.BigEndian.Uint64(raw[offset+32 : offset+40])
+		if digest == [32]byte{} || expiry == 0 || expiry > 1<<63-1 || !owner.entries[digest].IsZero() {
+			return poison(errors.Join(errors.New("closed Introduction slot floor entry invalid"), file.Close()))
 		}
-		seconds := binary.BigEndian.Uint64(raw[closedSpendLedgerHeaderSize:len(header)])
-		if seconds > 1<<63-1 {
-			return nil, errors.New("closed Introduction slot time floor invalid")
-		}
-		if seconds != 0 {
-			owner.floor = time.Unix(int64(seconds), 0).UTC()
-		}
-		for offset := len(header); offset < len(raw); offset += 40 {
-			var digest [32]byte
-			copy(digest[:], raw[offset:offset+32])
-			expiry := binary.BigEndian.Uint64(raw[offset+32 : offset+40])
-			if digest == [32]byte{} || expiry == 0 || expiry > 1<<63-1 || !owner.entries[digest].IsZero() {
-				return nil, errors.New("closed Introduction slot floor entry invalid")
-			}
-			owner.entries[digest] = time.Unix(int64(expiry), 0).UTC()
-		}
+		owner.entries[digest] = time.Unix(int64(expiry), 0).UTC()
+	}
+	if err := ledger.verifyOwner(spendSize); err != nil {
+		return poison(errors.Join(err, file.Close()))
 	}
 	ledger.slots = owner
 	return owner, nil
@@ -84,8 +106,14 @@ func (slots *ClosedIntroductionSlots) Claim(slot [32]byte, expiry, now time.Time
 	}
 	slots.owner.mu.Lock()
 	defer slots.owner.mu.Unlock()
-	if slots.closed || slots.failure != nil {
-		return errors.Join(errors.New("closed Introduction slot floor unavailable"), slots.failure)
+	if slots.closed || slots.failure != nil || slots.owner.failure != nil {
+		return errors.Join(errors.New("closed Introduction slot floor unavailable"), slots.failure, slots.owner.failure)
+	}
+	spendSize := int64(closedSpendLedgerHeaderSize + len(slots.owner.spent)*closedSpendRecordSize)
+	if err := slots.owner.verifyOwner(spendSize); err != nil {
+		slots.failure = err
+		slots.owner.failure = err
+		return err
 	}
 	if now.Before(slots.floor) || now.Unix() <= 0 {
 		return errors.New("closed Introduction slot clock below retained floor")
@@ -116,8 +144,17 @@ func (slots *ClosedIntroductionSlots) Claim(slot [32]byte, expiry, now time.Time
 		raw = append(raw, id[:]...)
 		raw = binary.BigEndian.AppendUint64(raw, uint64(next[id].Unix()))
 	}
-	if err := replaceClosedReplayFile(slots.path, raw); err != nil {
+	expected := int64(len(slots.header()) + len(slots.entries)*40)
+	nextFile, err := replaceClosedSpendFile(slots.owner.root, closedIntroductionSlotName, slots.file, expected, raw)
+	if err != nil {
 		slots.failure = err
+		slots.owner.failure = err
+		return err
+	}
+	slots.file = nextFile
+	if err := slots.owner.verifyOwner(spendSize); err != nil {
+		slots.failure = err
+		slots.owner.failure = err
 		return err
 	}
 	slots.entries, slots.floor = next, newFloor

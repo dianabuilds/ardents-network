@@ -4,8 +4,8 @@ package route
 
 import "os"
 
-func syncClosedSpendDirectory(path string) error {
-	directory, err := os.Open(path)
+func syncClosedSpendDirectory(root *os.Root) error {
+	directory, err := root.Open(".")
 	if err != nil {
 		return err
 	}
