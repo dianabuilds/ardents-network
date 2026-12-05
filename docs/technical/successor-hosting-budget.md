@@ -9,6 +9,10 @@ Installed Endpoint file transfer uses no provider journal. Forwarding and JOIN r
 The `internal/domain/hosting` owner provides Initialize,
 Open, Observe, Sample, Reserve, Close and Reservation.Release. Policy, Traffic and
 Observation retain finite provider-period bounds and separate Tx/Rx counts.
+Open measures and commits current counters before returning the runtime handle.
+The observe command binds the period directory and runs one Sample with the
+caller's context. Cancellation can end the lease wait or prevent a new write.
+Once the write begins, Sample waits for commit and cleanup before returning.
 Sample shares confirmed persisted observations up to one second old. Under the
 exclusive lease it checks for an unfinished write, syncs the period directory
 and reads back the journal before reusing a measurement. A visible

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/hosting/counters"
 )
 
 // Snapshot is a confirmed observation, never permission to start work.
@@ -57,7 +59,7 @@ func SampleRoot(ctx context.Context, root string, maximumAge time.Duration) (res
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	owner, err := Open(root)
+	owner, err := bindBudget(root, counters.Read, hostingNow)
 	if err != nil {
 		return result, err
 	}

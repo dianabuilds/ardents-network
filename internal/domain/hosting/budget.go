@@ -60,13 +60,31 @@ func InitializeContext(ctx context.Context, root string, policy Policy) error {
 // Open reopens the same locally installed accounting root. Node or
 // Endpoint identities, listeners and job contexts do not select another budget.
 func Open(root string) (*Budget, error) {
+	return openHosting(root, counters.Read, hostingNow)
+}
+
+func hostingNow() time.Time { return time.Now().UTC() }
+
+func openHosting(path string, measure func([]string) (counters.Reading, error), now func() time.Time) (*Budget, error) {
+	owner, err := bindBudget(path, measure, now)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := owner.Observe(ctx); err != nil {
+		return nil, errors.Join(err, owner.Close())
+	}
+	return owner, nil
+}
+
+// bindBudget pins the directory for the lifetime of this handle. Its caller
+// selects the first transaction: startup observes unconditionally, SampleRoot
+// can reuse a recent confirmed observation.
+func bindBudget(path string, measure func([]string) (counters.Reading, error), now func() time.Time) (*Budget, error) {
 	if !counters.Supported() {
 		return nil, ErrUnsupportedPlatform
 	}
-	return openHosting(root, counters.Read, func() time.Time { return time.Now().UTC() })
-}
-
-func openHosting(path string, measure func([]string) (counters.Reading, error), now func() time.Time) (*Budget, error) {
 	if measure == nil || now == nil {
 		return nil, errors.New("hosting observation is unavailable")
 	}
@@ -83,11 +101,6 @@ func openHosting(path string, measure func([]string) (counters.Reading, error), 
 		now:           now,
 	}}
 	owner.gate <- struct{}{}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if _, err := owner.Observe(ctx); err != nil {
-		return nil, errors.Join(err, owner.Close())
-	}
 	return owner, nil
 }
 
@@ -171,7 +184,11 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 	if err != nil {
 		return empty, unavailable, err
 	}
-	state, err := owner.readState(maximumAge > 0)
+	sampling := maximumAge > 0
+	if sampling && ctx.Err() != nil {
+		return empty, unavailable, errors.Join(ctx.Err(), lease.close())
+	}
+	state, err := owner.readState(sampling)
 	if err != nil {
 		return empty, unavailable, errors.Join(err, lease.close())
 	}
@@ -179,7 +196,7 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 	if now.Before(state.Observed) {
 		return empty, unavailable, errors.Join(errors.New("hosting observation moved backward"), lease.close())
 	}
-	recent := maximumAge > 0 && now.Sub(state.Observed) <= maximumAge
+	recent := sampling && now.Sub(state.Observed) <= maximumAge
 	if !recent {
 		reading, measureErr := owner.measure(state.Policy.Interfaces)
 		err = measureErr
@@ -191,8 +208,12 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 		}
 	}
 	var refusal error
-	if ctx.Err() != nil {
-		refusal = ctx.Err()
+	if err := ctx.Err(); err != nil {
+		if sampling {
+			// Measurement has no durable effect until writeState starts.
+			return empty, unavailable, errors.Join(err, lease.close())
+		}
+		refusal = err
 	} else if change != nil {
 		current := owner.now()
 		if current.Before(now) {
