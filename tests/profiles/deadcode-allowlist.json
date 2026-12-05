@@ -458,10 +458,11 @@
           "tests/e2e/endpoint.GrantOriginalPermissions",
           "tests/e2e/endpoint.PublishPermissionResponse",
           "tests/e2e/endpoint.WriteLaunchFile",
+          "tests/e2e/endpoint.publishPermissionResponse",
           "tests/e2e/endpoint.waitPermissionEvent"
         ],
         "classification": "native Endpoint permission handover fixtures",
-        "rationale": "The native Endpoint launcher and latency driver stage signed permission response bytes and expose them through the actual file handover.",
+        "rationale": "The native Endpoint launcher and latency driver stage signed permission response bytes and expose them through the actual file handover. The fixture regression observes the atomic publication boundary.",
         "owner": "Endpoint process tests",
         "retirement": "Remove with the last native permission handover case."
       },
