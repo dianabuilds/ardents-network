@@ -106,9 +106,10 @@ func evaluate(ctx context.Context, in Inputs, store floorPersistence) Decision {
 		targetDecision.RootVersion = successor.RootVersion
 		targetDecision.Notice = notice
 		targetDecision.EvidenceNotice = h3EvidenceNotice
-		if combined == outcomeReleaseAccepted || combined == outcomeNoUpdate {
-			targetDecision = authorize(targetDecision)
+		if err := store.CheckIdentity(); err != nil {
+			return rejectCurrent(outcomeReleaseInvalid, "release state identity changed before authorization", err)
 		}
+		targetDecision = authorize(targetDecision)
 		return targetDecision
 	default:
 		targetDecision.Outcome = combined

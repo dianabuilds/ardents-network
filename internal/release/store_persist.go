@@ -30,11 +30,10 @@ func (store *floorStore) ReadFloors() (FloorSet, error) {
 	if err := store.available(); err != nil {
 		return FloorSet{}, err
 	}
-	pointerPath := filepath.Join(store.path, "current")
-	raw, err := readBoundedFloorFile(pointerPath, 80)
+	raw, err := readBoundedFloorFile(store.root, "current", 80)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return FloorSet{}, nil
+			return FloorSet{}, store.available()
 		}
 		return FloorSet{}, err
 	}
@@ -42,7 +41,14 @@ func (store *floorStore) ReadFloors() (FloorSet, error) {
 	if string(raw) != name+"\n" || !floorGenerationName.MatchString(name) {
 		return FloorSet{}, errors.New("release: state root pointer is invalid")
 	}
-	return readFloorGeneration(store.path, name)
+	floors, err := readFloorGeneration(store.root, name)
+	if err != nil {
+		return FloorSet{}, err
+	}
+	if err := store.available(); err != nil {
+		return FloorSet{}, err
+	}
+	return floors, nil
 }
 
 // CommitFloors atomically publishes the supplied floor set as a single
@@ -70,25 +76,41 @@ func (store *floorStore) CommitFloors(floors FloorSet, rootChain [][]byte) error
 		return err
 	}
 	name := floorGenerationID(payload, archive)
-	generations := filepath.Join(store.path, "generations")
+	generations := "generations"
 	final := filepath.Join(generations, name)
-	if existing, err := os.Stat(final); err == nil {
+	if existing, err := store.root.Stat(final); err == nil {
 		if !existing.IsDir() {
 			return errors.New("release: existing generation entry is not a directory")
 		}
-		stored, loadErr := readFloorGenerationFromPath(final)
+		stored, loadErr := readFloorGenerationFromPath(store.root, final)
 		if loadErr != nil || !floorSetEqual(stored, floors) {
 			return errors.New("release: existing generation disagrees with supplied floors")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("release: inspect generation: %w", err)
 	} else {
-		if err := publishFloorGeneration(generations, name, payload, archive); err != nil {
+		if err := store.available(); err != nil {
+			return err
+		}
+		if err := publishFloorGeneration(store.root, generations, name, payload, archive); err != nil {
 			return err
 		}
 	}
-	if err := writeFloorStorePointer(store.path, name); err != nil {
+	if err := store.available(); err != nil {
 		return err
+	}
+	if err := writeFloorStorePointer(store.root, name); err != nil {
+		return err
+	}
+	if err := store.available(); err != nil {
+		return err
+	}
+	committed, err := store.ReadFloors()
+	if err != nil {
+		return fmt.Errorf("release: read back committed floors: %w", err)
+	}
+	if !floorSetEqual(committed, floors) {
+		return errors.New("release: committed floors disagree with the supplied successor")
 	}
 	return nil
 }
@@ -112,16 +134,21 @@ func (store *floorStore) Close() error {
 	if store.closed {
 		return nil
 	}
+	identityErr := store.checkHistoryIdentity()
 	store.closed = true
-	return store.releaseLease()
+	return errors.Join(identityErr, store.releaseLease())
 }
 
-// available reports a stored error if the store has been closed.
+// available reports a stored error if the store has been closed or its
+// retained state-root identity no longer matches the claimed pathname.
 func (store *floorStore) available() error {
 	if store.closed {
 		return errors.New("release: state root is closed")
 	}
-	return nil
+	if store.failure != nil {
+		return store.failure
+	}
+	return store.checkHistoryIdentity()
 }
 
 // validateFloorSet accepts a root-only generation because each verified root

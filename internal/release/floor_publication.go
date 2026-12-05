@@ -9,42 +9,41 @@ import (
 	"path/filepath"
 )
 
-func publishFloorGeneration(generations, name string, payload []byte, roots []rootArchiveEntry) error {
-	staging, err := os.MkdirTemp(generations, ".stage-")
+func publishFloorGeneration(root *os.Root, generations, name string, payload []byte, roots []rootArchiveEntry) error {
+	staging, err := createFloorStoreStagingDirectory(root, generations, ".stage-")
 	if err != nil {
 		return fmt.Errorf("release: create generation staging: %w", err)
 	}
-	if err := writeSyncedFile(filepath.Join(staging, "state.bin"), payload); err != nil {
-		return cleanupStagedGeneration(staging, err)
+	if err := writeSyncedFile(root, filepath.Join(staging, "state.bin"), payload); err != nil {
+		return cleanupStagedGeneration(root, staging, err)
 	}
-	if err := writeRootArchive(staging, roots); err != nil {
-		return cleanupStagedGeneration(staging, err)
+	if err := writeRootArchive(root, staging, roots); err != nil {
+		return cleanupStagedGeneration(root, staging, err)
 	}
-	if err := syncDirectory(staging); err != nil {
-		return cleanupStagedGeneration(staging, fmt.Errorf("release: sync staged generation: %w", err))
+	if err := syncDirectory(root, staging); err != nil {
+		return cleanupStagedGeneration(root, staging, fmt.Errorf("release: sync staged generation: %w", err))
 	}
 	final := filepath.Join(generations, name)
-	if err := durableRename(staging, final); err != nil {
-		return cleanupStagedGeneration(staging, fmt.Errorf("release: publish generation: %w", err))
+	if err := durableRename(root, staging, final); err != nil {
+		return cleanupStagedGeneration(root, staging, fmt.Errorf("release: publish generation: %w", err))
 	}
-	if err := syncDirectory(generations); err != nil {
+	if err := syncDirectory(root, generations); err != nil {
 		return fmt.Errorf("release: sync generations directory: %w", err)
 	}
 	return nil
 }
 
-func cleanupStagedGeneration(path string, cause error) error {
-	return errors.Join(cause, os.RemoveAll(path))
+func cleanupStagedGeneration(root *os.Root, path string, cause error) error {
+	return errors.Join(cause, root.RemoveAll(path))
 }
 
-func writeFloorStorePointer(root, name string) (resultErr error) {
-	temporary, err := os.CreateTemp(root, ".current-")
+func writeFloorStorePointer(root *os.Root, name string) (resultErr error) {
+	temporary, path, err := createFloorStoreStagingFile(root, ".", ".current-")
 	if err != nil {
 		return fmt.Errorf("release: create current pointer staging: %w", err)
 	}
-	path := temporary.Name()
 	defer func() {
-		removeErr := os.Remove(path)
+		removeErr := root.Remove(path)
 		if errors.Is(removeErr, os.ErrNotExist) {
 			removeErr = nil
 		}
@@ -63,10 +62,10 @@ func writeFloorStorePointer(root, name string) (resultErr error) {
 	if closeErr != nil {
 		return fmt.Errorf("release: close current pointer: %w", closeErr)
 	}
-	if err := durableRename(path, filepath.Join(root, "current")); err != nil {
+	if err := durableRename(root, path, "current"); err != nil {
 		return fmt.Errorf("release: replace current pointer: %w", err)
 	}
-	if err := syncDirectory(root); err != nil {
+	if err := syncDirectory(root, "."); err != nil {
 		return fmt.Errorf("release: sync state-root pointer: %w", err)
 	}
 	return nil

@@ -7,8 +7,8 @@ import (
 	"os"
 )
 
-func readBoundedFloorFile(path string, bound int64) ([]byte, error) {
-	before, err := os.Lstat(path)
+func readBoundedFloorFile(root *os.Root, path string, bound int64) ([]byte, error) {
+	before, err := root.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
@@ -18,7 +18,7 @@ func readBoundedFloorFile(path string, bound int64) ([]byte, error) {
 	if before.Size() > bound {
 		return nil, fmt.Errorf("release: %s exceeds the bound", path)
 	}
-	file, err := os.Open(path)
+	file, err := root.Open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -38,15 +38,15 @@ func readBoundedFloorFile(path string, bound int64) ([]byte, error) {
 	return buffer, nil
 }
 
-func readFloorStoreDirectory(path string, bound int) (result []os.DirEntry, resultErr error) {
-	before, err := os.Lstat(path)
+func readFloorStoreDirectory(root *os.Root, path string, bound int) (result []os.DirEntry, resultErr error) {
+	before, err := root.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !before.IsDir() || before.Mode()&os.ModeSymlink != 0 {
 		return nil, errors.New("release: state directory is not a directory")
 	}
-	directory, err := os.Open(path)
+	directory, err := root.Open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -71,8 +71,8 @@ func readFloorStoreDirectory(path string, bound int) (result []os.DirEntry, resu
 	}
 }
 
-func requireRegularFile(path string) error {
-	info, err := os.Lstat(path)
+func requireRegularFile(root *os.Root, path string) error {
+	info, err := root.Lstat(path)
 	if err != nil {
 		return err
 	}

@@ -4,12 +4,12 @@ package release
 
 import "os"
 
-func durableRename(oldPath, newPath string) error {
-	return os.Rename(oldPath, newPath)
+func durableRename(root *os.Root, oldPath, newPath string) error {
+	return root.Rename(oldPath, newPath)
 }
 
-func syncDirectory(path string) error {
-	directory, err := os.Open(path)
+func syncDirectory(root *os.Root, path string) error {
+	directory, err := root.Open(path)
 	if err != nil {
 		return err
 	}

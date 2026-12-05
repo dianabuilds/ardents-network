@@ -16,6 +16,9 @@ import (
 // any tamper, truncation, or missing file is reported as an error and
 // never silently downgrades the security watermark.
 type floorPersistence interface {
+	// CheckIdentity verifies that the retained state root and lease are still
+	// named by the path claimed when the persistence owner was opened.
+	CheckIdentity() error
 	// ReadFloors returns the committed set. Root-only means metadata has not
 	// yet been accepted; an empty set means the store has never been committed.
 	ReadFloors() (FloorSet, error)
@@ -40,9 +43,11 @@ type floorPersistence interface {
 // directory and uses an atomic directory rename to publish successor
 // generations, mirroring the network/store atomic publication pattern.
 type floorStore struct {
-	path   string
-	lock   *os.File
-	closed bool
+	path    string
+	root    *os.Root
+	lock    *os.File
+	failure error
+	closed  bool
 }
 
 // Verifier owns one exclusive, durable release-floor state root. It verifies
@@ -84,15 +89,19 @@ func openFloorStore(path string) (floorPersistence, error) {
 	if err != nil {
 		return nil, fmt.Errorf("release: resolve state root: %w", err)
 	}
-	if err := inspectFloorStoreRoot(absolute); err != nil {
-		return nil, err
-	}
-	lock, err := acquireFloorStoreLease(absolute)
+	root, err := inspectFloorStoreRoot(absolute)
 	if err != nil {
 		return nil, err
 	}
-	store := &floorStore{path: absolute, lock: lock}
-	if err := prepareFloorStoreRoot(absolute); err != nil {
+	lock, err := acquireFloorStoreLease(root)
+	if err != nil {
+		return nil, errors.Join(err, root.Close())
+	}
+	store := &floorStore{path: absolute, root: root, lock: lock}
+	if err := store.CheckIdentity(); err != nil {
+		return nil, errors.Join(err, store.Close())
+	}
+	if err := prepareFloorStoreRoot(root); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
 	if _, err := store.ReadFloors(); err != nil {
@@ -112,26 +121,38 @@ const (
 
 // inspectFloorStoreRoot refuses non-owned or symlinked state roots and
 // refuses to claim a state root that already contains unknown entries.
-func inspectFloorStoreRoot(root string) error {
+func inspectFloorStoreRoot(root string) (*os.Root, error) {
 	info, err := os.Lstat(root)
 	if err == nil {
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("release: state root is not an owned directory")
+			return nil, errors.New("release: state root is not an owned directory")
 		}
 	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("release: inspect state root: %w", err)
+		return nil, fmt.Errorf("release: inspect state root: %w", err)
 	} else if err := os.MkdirAll(root, 0o700); err != nil {
-		return fmt.Errorf("release: create state root: %w", err)
+		return nil, fmt.Errorf("release: create state root: %w", err)
+	} else {
+		info, err = os.Lstat(root)
+		if err != nil {
+			return nil, fmt.Errorf("release: inspect created state root: %w", err)
+		}
 	}
-	markerPath := filepath.Join(root, floorStoreMarkerName)
-	markerInfo, markerErr := os.Lstat(markerPath)
+	retained, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, fmt.Errorf("release: retain state root: %w", err)
+	}
+	retainedInfo, err := retained.Stat(".")
+	if err != nil || !retainedInfo.IsDir() || !os.SameFile(info, retainedInfo) {
+		return nil, errors.Join(errors.New("release: state root changed while it was retained"), err, retained.Close())
+	}
+	markerInfo, markerErr := retained.Lstat(floorStoreMarkerName)
 	if markerErr == nil {
 		if !markerInfo.Mode().IsRegular() || markerInfo.Mode()&os.ModeSymlink != 0 {
-			return errors.New("release: state root marker is not a regular file")
+			return nil, errors.Join(errors.New("release: state root marker is not a regular file"), retained.Close())
 		}
-		entries, readErr := readFloorStoreDirectory(root, 70)
+		entries, readErr := readFloorStoreDirectory(retained, ".", 70)
 		if readErr != nil {
-			return fmt.Errorf("release: inspect owned state root: %w", readErr)
+			return nil, errors.Join(fmt.Errorf("release: inspect owned state root: %w", readErr), retained.Close())
 		}
 		for _, entry := range entries {
 			name := entry.Name()
@@ -139,36 +160,35 @@ func inspectFloorStoreRoot(root string) error {
 				name == "current" || strings.HasPrefix(name, ".current-") {
 				continue
 			}
-			return fmt.Errorf("release: unknown state-root entry %q", name)
+			return nil, errors.Join(fmt.Errorf("release: unknown state-root entry %q", name), retained.Close())
 		}
-		return nil
+		return retained, nil
 	}
 	if !os.IsNotExist(markerErr) {
-		return fmt.Errorf("release: inspect state root marker: %w", markerErr)
+		return nil, errors.Join(fmt.Errorf("release: inspect state root marker: %w", markerErr), retained.Close())
 	}
-	entries, readErr := readFloorStoreDirectory(root, 2)
+	entries, readErr := readFloorStoreDirectory(retained, ".", 2)
 	if readErr != nil {
-		return fmt.Errorf("release: inspect state root: %w", readErr)
+		return nil, errors.Join(fmt.Errorf("release: inspect state root: %w", readErr), retained.Close())
 	}
 	if len(entries) > 1 {
-		return errors.New("release: refusing to claim a non-empty unowned state root")
+		return nil, errors.Join(errors.New("release: refusing to claim a non-empty unowned state root"), retained.Close())
 	}
 	if len(entries) == 1 && entries[0].Name() != floorStoreLockName {
-		return errors.New("release: refusing to claim a non-empty unowned state root")
+		return nil, errors.Join(errors.New("release: refusing to claim a non-empty unowned state root"), retained.Close())
 	}
-	return nil
+	return retained, nil
 }
 
 // prepareFloorStoreRoot writes the ownership marker, prepares the
 // generations directory, and removes any interrupted staging from a
 // previous crash.
-func prepareFloorStoreRoot(root string) error {
+func prepareFloorStoreRoot(root *os.Root) error {
 	if err := writeFloorStoreMarker(root); err != nil {
 		return err
 	}
-	generations := filepath.Join(root, "generations")
-	if err := os.MkdirAll(generations, 0o700); err != nil {
+	if err := root.MkdirAll("generations", 0o700); err != nil {
 		return fmt.Errorf("release: create generations directory: %w", err)
 	}
-	return cleanupFloorStoreStaging(root, generations)
+	return cleanupFloorStoreStaging(root)
 }

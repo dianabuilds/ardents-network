@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 )
 
-func writeSyncedFile(path string, contents []byte) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+func writeSyncedFile(root *os.Root, path string, contents []byte) error {
+	file, err := root.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("release: create %s: %w", filepath.Base(path), err)
 	}
@@ -30,10 +30,9 @@ func writeSyncedFile(path string, contents []byte) error {
 	return nil
 }
 
-func writeFloorStoreMarker(root string) error {
-	markerPath := filepath.Join(root, floorStoreMarkerName)
-	if err := requireRegularFile(markerPath); err == nil {
-		contents, readErr := readBoundedFloorFile(markerPath, int64(len(floorStoreMarker)))
+func writeFloorStoreMarker(root *os.Root) error {
+	if err := requireRegularFile(root, floorStoreMarkerName); err == nil {
+		contents, readErr := readBoundedFloorFile(root, floorStoreMarkerName, int64(len(floorStoreMarker)))
 		if readErr != nil || string(contents) != floorStoreMarker {
 			return errors.New("release: state root marker is invalid")
 		}
@@ -41,15 +40,15 @@ func writeFloorStoreMarker(root string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("release: inspect state root marker: %w", err)
 	}
-	entries, err := readFloorStoreDirectory(root, 2)
+	entries, err := readFloorStoreDirectory(root, ".", 2)
 	if err != nil {
 		return fmt.Errorf("release: inspect state root: %w", err)
 	}
 	if len(entries) > 1 || len(entries) == 1 && entries[0].Name() != floorStoreLockName {
 		return errors.New("release: refusing to claim a non-empty unowned state root")
 	}
-	if err := writeSyncedFile(markerPath, []byte(floorStoreMarker)); err != nil {
+	if err := writeSyncedFile(root, floorStoreMarkerName, []byte(floorStoreMarker)); err != nil {
 		return err
 	}
-	return syncDirectory(root)
+	return syncDirectory(root, ".")
 }

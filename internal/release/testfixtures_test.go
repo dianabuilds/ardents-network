@@ -441,6 +441,13 @@ type memoryStore struct {
 	rootCommits []int64
 }
 
+func (store *memoryStore) CheckIdentity() error {
+	if store.closed {
+		return fmt.Errorf("release: memory store is closed")
+	}
+	return nil
+}
+
 // ReadFloors returns the in-memory committed floors.
 func (store *memoryStore) ReadFloors() (FloorSet, error) {
 	if store.closed {

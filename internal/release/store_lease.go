@@ -4,14 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 const floorStoreLeaseContents = "ardents-release-decision-exclusive-lease-v1\n"
 
-func acquireFloorStoreLease(root string) (*os.File, error) {
-	path := filepath.Join(root, floorStoreLockName)
-	lock, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+func acquireFloorStoreLease(root *os.Root) (*os.File, error) {
+	lock, err := root.OpenFile(floorStoreLockName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return nil, errors.New("release: state root already has an active or unrecovered lease")
@@ -19,17 +17,17 @@ func acquireFloorStoreLease(root string) (*os.File, error) {
 		return nil, fmt.Errorf("release: acquire state-root lease: %w", err)
 	}
 	if _, err := lock.WriteString(floorStoreLeaseContents); err != nil {
-		return nil, abandonFloorStoreLease(lock, path, fmt.Errorf("release: write state-root lease: %w", err))
+		return nil, abandonFloorStoreLease(root, lock, fmt.Errorf("release: write state-root lease: %w", err))
 	}
 	if err := lock.Sync(); err != nil {
-		return nil, abandonFloorStoreLease(lock, path, fmt.Errorf("release: sync state-root lease: %w", err))
+		return nil, abandonFloorStoreLease(root, lock, fmt.Errorf("release: sync state-root lease: %w", err))
 	}
 	return lock, nil
 }
 
-func abandonFloorStoreLease(lock *os.File, path string, cause error) error {
+func abandonFloorStoreLease(root *os.Root, lock *os.File, cause error) error {
 	closeErr := lock.Close()
-	removeErr := os.Remove(path)
+	removeErr := root.Remove(floorStoreLockName)
 	if errors.Is(removeErr, os.ErrNotExist) {
 		removeErr = nil
 	}
@@ -37,14 +35,26 @@ func abandonFloorStoreLease(lock *os.File, path string, cause error) error {
 }
 
 func (store *floorStore) releaseLease() error {
-	if store.lock == nil {
+	if store.root == nil {
 		return nil
 	}
-	closeErr := store.lock.Close()
-	store.lock = nil
-	removeErr := os.Remove(filepath.Join(store.path, floorStoreLockName))
-	if closeErr != nil || (removeErr != nil && !errors.Is(removeErr, os.ErrNotExist)) {
-		return errors.Join(closeErr, removeErr)
+	leaseErr := store.retainedLeaseIdentity()
+	var closeErr error
+	if store.lock != nil {
+		closeErr = store.lock.Close()
 	}
-	return syncDirectory(store.path)
+	store.lock = nil
+	var removeErr, syncErr error
+	if leaseErr == nil {
+		removeErr = store.root.Remove(floorStoreLockName)
+		if errors.Is(removeErr, os.ErrNotExist) {
+			removeErr = nil
+		}
+		if removeErr == nil {
+			syncErr = syncDirectory(store.root, ".")
+		}
+	}
+	rootCloseErr := store.root.Close()
+	store.root = nil
+	return errors.Join(leaseErr, closeErr, removeErr, syncErr, rootCloseErr)
 }
