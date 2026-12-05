@@ -60,7 +60,7 @@ func writeOutput(parent context.Context, out io.Writer, raw []byte, kind outputK
 	}
 	if info.Mode()&(os.ModeNamedPipe|os.ModeCharDevice|os.ModeSocket) == 0 {
 		if kind == reportOutput {
-			return errors.New("report for Source requires interruptible output")
+			return errors.New("command report requires interruptible output")
 		}
 		return errors.New("artifact receipt requires interruptible native output")
 	}

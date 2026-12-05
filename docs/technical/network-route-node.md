@@ -765,7 +765,12 @@ Lifecycle output remains a bounded diagnostic projection. On Unix, each write
 uses one retained nonblocking descriptor and advances its offset only for
 positive syscall byte counts. Saturated pipe or journal socket output waits
 within the required caller deadline; cancellation and peer write failures
-remain errors. Successful output neither grants readiness nor proves cleanup.
+remain errors. The bounded report refuses regular-file descriptors, whose write
+cannot be interrupted by this mechanism; use an interruptible pipe, terminal or
+socket. Successful output neither grants readiness nor proves cleanup.
+The original Node's retirement interrupts a blocked readiness report as well
+as caller cancellation. A timeout report runs alongside physical join and
+cannot retain the State lease after the role actually joins.
 
 The shared Hosting handle closes and the local-role producer record is removed
 before `WITHDRAWN` is published. If a role has not joined by its bounded drain

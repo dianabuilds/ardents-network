@@ -2,6 +2,7 @@ package command
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	noderuntime "github.com/dianabuilds/ardents-network/internal/domain/node/runtime"
@@ -25,7 +26,7 @@ func TestForwardingStartupReportsNetworkCleanupFailure(t *testing.T) {
 func TestForwardingWaitExpiryKeepsJoinedOutcome(t *testing.T) {
 	var out bytes.Buffer
 	firstFailure := func() *noderuntime.FailureDiagnostic { return nil }
-	reportWaitExpired(&out, forwardingOperation, firstFailure)
+	reportWaitExpired(context.Background(), &out, forwardingOperation, firstFailure)
 	var event map[string]string
 	if err := json.Unmarshal(out.Bytes(), &event); err != nil || event["phase"] != "retiring" || event["outcome"] != "completion-unavailable" {
 		t.Fatalf("invalid wait expiry report: %v, %v", event, err)

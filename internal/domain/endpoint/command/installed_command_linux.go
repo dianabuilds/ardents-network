@@ -3,6 +3,7 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 func Run(ctx context.Context, args []string, diagnostic io.Writer) int {
@@ -35,21 +37,25 @@ func Run(ctx context.Context, args []string, diagnostic io.Writer) int {
 	if ctx.Err() != nil {
 		return 1
 	}
-	phase, err := endpoint.Run(ctx, args[1], func(progress endpoint.Progress) error {
-		return reportInstalledProgress(diagnostic, progress)
-	})
+	phase, err := endpoint.Run(ctx, args[1], installedProgressReporter(diagnostic))
 	code := installedEndpointFailure(ctx, err)
 	if code != 0 {
-		_ = runtimeevent.WriteCommand(diagnostic, "endpoint.start-installed", phase, "unavailable")
+		_ = writeInstalledCommand(context.Background(), diagnostic, phase, "unavailable")
 	}
 	if code == 0 {
 		outcome := "completed"
 		if ctx.Err() == context.Canceled {
 			outcome = "canceled"
 		}
-		_ = runtimeevent.WriteCommand(diagnostic, "endpoint.start-installed", "joined", outcome)
+		_ = writeInstalledCommand(context.Background(), diagnostic, "joined", outcome)
 	}
 	return code
+}
+
+func installedProgressReporter(out io.Writer) func(context.Context, endpoint.Progress) error {
+	return func(ctx context.Context, progress endpoint.Progress) error {
+		return reportInstalledProgress(ctx, out, progress)
+	}
 }
 
 // A requested shutdown is not a failed system-manager invocation once original
@@ -88,9 +94,9 @@ func installedEndpointCanceledOnly(err error) bool {
 	return false
 }
 
-func reportInstalledProgress(out io.Writer, progress endpoint.Progress) error {
+func reportInstalledProgress(ctx context.Context, out io.Writer, progress endpoint.Progress) error {
 	if progress.Phase != "permission-pending" && progress.Phase != "permission-accepted" {
-		return runtimeevent.WriteCommand(out, "endpoint.start-installed", progress.Phase, "unavailable")
+		return writeInstalledCommand(ctx, out, progress.Phase, "unavailable")
 	}
 	outcome := "pending"
 	if progress.Phase == "permission-accepted" {
@@ -100,8 +106,24 @@ func reportInstalledProgress(out io.Writer, progress endpoint.Progress) error {
 	if !valid {
 		return errors.New("command diagnostic unavailable")
 	}
-	return json.NewEncoder(out).Encode(map[string]string{
+	raw, err := json.Marshal(map[string]string{
 		"operation": observation.Operation, "phase": observation.Phase, "outcome": observation.Outcome,
 		"role": progress.Role, "request_digest": hex.EncodeToString(progress.Digest[:]),
 	})
+	if err != nil {
+		return err
+	}
+	return writeInstalledOutput(ctx, out, append(raw, '\n'))
+}
+
+func writeInstalledCommand(ctx context.Context, out io.Writer, phase, outcome string) error {
+	var raw bytes.Buffer
+	if err := runtimeevent.WriteCommand(&raw, "endpoint.start-installed", phase, outcome); err != nil {
+		return err
+	}
+	return writeInstalledOutput(ctx, out, raw.Bytes())
+}
+
+func writeInstalledOutput(ctx context.Context, out io.Writer, raw []byte) error {
+	return artifacts.WriteReport(ctx, out, raw)
 }

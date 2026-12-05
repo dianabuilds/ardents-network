@@ -41,7 +41,7 @@ type Progress struct {
 // Run retains the original installed participant until every IPC, Service and
 // root borrower joins. report renders public progress only; it supplies no
 // authority. The returned phase contains no paths, keys or remote identities.
-func Run(ctx context.Context, root string, report func(Progress) error) (phase string, result error) {
+func Run(ctx context.Context, root string, report func(context.Context, Progress) error) (phase string, result error) {
 	startupMeasurement := measurement.Begin(runtimeevent.EndpointStartup)
 	defer startupMeasurement.End()
 
@@ -218,13 +218,19 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 		if err := publishPermissionRequest(permission.RequestPath, request, permissionCheck); err != nil {
 			return phase, errors.Join(ErrUnavailable, err)
 		}
-		if err := report(Progress{Phase: "permission-pending", Role: name, Digest: digest}); err != nil {
+		if err := report(ctx, Progress{Phase: "permission-pending", Role: name, Digest: digest}); err != nil {
+			if err == ctx.Err() {
+				return phase, err
+			}
 			return phase, errors.Join(ErrUnavailable, err)
 		}
 		if err := awaitPermissionResponse(ctx, permission.ResponsePath, digest, decoded.Permission.NotAfter, holder, permissionCheck); err != nil {
 			return phase, err
 		}
-		if err := report(Progress{Phase: "permission-accepted", Role: name, Digest: digest}); err != nil {
+		if err := report(ctx, Progress{Phase: "permission-accepted", Role: name, Digest: digest}); err != nil {
+			if err == ctx.Err() {
+				return phase, err
+			}
 			return phase, errors.Join(ErrUnavailable, err)
 		}
 	}
@@ -288,7 +294,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 			administrationServer, err := administration.Listen(plan.AdministrationSocket, publisherOwner,
 				func(caller context.Context, size int64, receive func(context.Context, io.Writer) error) error {
 					if err := publisherOwner.StageSnapshot(caller, snapshotStorage, size, receive); err != nil {
-						return errors.Join(err, report(Progress{Phase: endpointpublisher.SnapshotFailureStage(err)}))
+						return errors.Join(err, reportSnapshotFailure(ctx, caller, report, Progress{Phase: endpointpublisher.SnapshotFailureStage(err)}))
 					}
 					return nil
 				})
@@ -315,6 +321,24 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 		startupMeasurement.End()
 		return "running", runParticipant(ctx, cancel, network.Wait, owner.Failed(), server, administrationFailure)
 	}
+}
+
+// A snapshot report belongs to both the participant and the Administration
+// request. Join the local cancellation callback before returning to the owner.
+func reportSnapshotFailure(participant, caller context.Context, report func(context.Context, Progress) error, progress Progress) error {
+	if err := caller.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(participant)
+	joined := make(chan struct{})
+	stop := context.AfterFunc(caller, func() { defer close(joined); cancel() })
+	defer func() {
+		if !stop() {
+			<-joined
+		}
+		cancel()
+	}()
+	return report(ctx, progress)
 }
 
 // runParticipant owns the opened Reader through its physical join. The caller

@@ -19,7 +19,7 @@ func TestNodeTimeoutRetainsOriginalCompletion(t *testing.T) {
 	}
 	done := make(chan observed, 1)
 	go func() {
-		result, timedOut := awaitNodeCompletion(joined, timeout, func() { close(notified) })
+		result, timedOut := awaitNodeCompletion(joined, timeout, func(context.Context) { close(notified) })
 		done <- observed{result, timedOut}
 	}()
 	timeout <- time.Now()
@@ -43,9 +43,45 @@ func TestNodeTimeoutRetainsOriginalCompletion(t *testing.T) {
 func TestNodeCompletionBeforeTimeoutKeepsOriginalResult(t *testing.T) {
 	joined := make(chan InvocationCompletion, 1)
 	joined <- InvocationCompletion{Outcome: "canceled"}
-	result, timedOut := awaitNodeCompletion(joined, make(chan time.Time), func() { t.Error("unexpected timeout notice") })
+	result, timedOut := awaitNodeCompletion(joined, make(chan time.Time), func(context.Context) { t.Error("unexpected timeout notice") })
 	if timedOut || result.Outcome != "canceled" {
 		t.Fatal("completed original was not retained", result, timedOut)
+	}
+}
+
+func TestNodeTimeoutNoticeSurvivesImmediatePhysicalJoin(t *testing.T) {
+	joined := make(chan InvocationCompletion, 1)
+	timeout := make(chan time.Time, 1)
+	entered, proceed, reported := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	done := make(chan InvocationCompletion, 1)
+	go func() {
+		result, _ := awaitNodeCompletion(joined, timeout, func(ctx context.Context) {
+			close(entered)
+			<-proceed
+			reported <- ctx.Err()
+		})
+		done <- result
+	}()
+	timeout <- time.Now()
+	<-entered
+	joined <- InvocationCompletion{Outcome: "failed", CleanupOwner: "hosting"}
+	close(proceed)
+	if err := <-reported; err != nil {
+		t.Fatalf("physical join canceled the deadline notice: %v", err)
+	}
+	if result := <-done; result.CleanupOwner != "hosting" {
+		t.Fatalf("late result lost: %+v", result)
+	}
+}
+
+func TestNodeAnnouncementDeadlineRemainsFailure(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	role := invocationTestRole{stopped: make(chan struct{}), joined: make(chan struct{})}
+	close(role.joined)
+	result := SuperviseInvocation(ctx, role, time.Second, func(context.Context) error { return ctx.Err() }, func(context.Context) {}, func() error { return nil })
+	if !errors.Is(result.AnnouncementError, context.DeadlineExceeded) {
+		t.Fatalf("announcement deadline lost: %+v", result)
 	}
 }
 
@@ -69,10 +105,10 @@ func TestInvocationRetainsAuthorityUntilPhysicalJoin(t *testing.T) {
 	released := make(chan struct{})
 	result := make(chan InvocationCompletion, 1)
 	go func() {
-		result <- SuperviseInvocation(ctx, role, time.Millisecond, func() error {
+		result <- SuperviseInvocation(ctx, role, time.Millisecond, func(context.Context) error {
 			cancel()
 			return nil
-		}, func() {
+		}, func(context.Context) {
 			close(unavailable)
 		}, func() error {
 			close(released)

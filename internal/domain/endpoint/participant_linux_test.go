@@ -19,12 +19,61 @@ func TestCanceledParticipantDoesNotReadStartupOrReportProgress(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "absent")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	phase, err := Run(ctx, root, func(Progress) error { t.Fatal("canceled participant emitted progress"); return nil })
+	phase, err := Run(ctx, root, func(context.Context, Progress) error { t.Fatal("canceled participant emitted progress"); return nil })
 	if phase != "installed-startup" || !errors.Is(err, context.Canceled) || !errors.Is(err, ErrUnavailable) {
 		t.Fatal(phase, err)
 	}
 	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("startup root changed", err)
+	}
+}
+
+func TestSnapshotFailureReportObservesBothOwners(t *testing.T) {
+	for _, owner := range []string{"participant", "caller"} {
+		t.Run(owner, func(t *testing.T) {
+			participant, cancelParticipant := context.WithCancel(t.Context())
+			caller, cancelCaller := context.WithCancel(t.Context())
+			defer cancelParticipant()
+			defer cancelCaller()
+			entered := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				done <- reportSnapshotFailure(participant, caller, func(ctx context.Context, _ Progress) error {
+					close(entered)
+					<-ctx.Done()
+					return ctx.Err()
+				}, Progress{})
+			}()
+			<-entered
+			if owner == "participant" {
+				cancelParticipant()
+			} else {
+				cancelCaller()
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("report error = %v", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("report did not observe owner cancellation")
+			}
+			if owner == "participant" && caller.Err() != nil || owner == "caller" && participant.Err() != nil {
+				t.Fatal("test canceled both original owners")
+			}
+		})
+	}
+}
+
+func TestSnapshotFailureReportRefusesCanceledCallerBeforeOutput(t *testing.T) {
+	caller, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := reportSnapshotFailure(t.Context(), caller, func(context.Context, Progress) error {
+		t.Fatal("canceled caller reached report")
+		return nil
+	}, Progress{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled caller = %v", err)
 	}
 }
 

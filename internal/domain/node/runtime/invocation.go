@@ -9,13 +9,18 @@ import (
 
 // A timeout reports unavailability but cannot make the original Node or State
 // appear joined. The final result is retained until physical completion.
-func awaitNodeCompletion(joined <-chan InvocationCompletion, timeout <-chan time.Time, notify func()) (InvocationCompletion, bool) {
+func awaitNodeCompletion(joined <-chan InvocationCompletion, timeout <-chan time.Time, notify func(context.Context)) (InvocationCompletion, bool) {
 	select {
 	case result := <-joined:
 		return result, false
 	case <-timeout:
-		notify()
-		return <-joined, true
+		noticeContext, cancel := context.WithCancel(context.Background())
+		noticeDone := make(chan struct{})
+		go func() { defer close(noticeDone); notify(noticeContext) }()
+		result := <-joined
+		<-noticeDone
+		cancel()
+		return result, true
 	}
 }
 
@@ -51,8 +56,30 @@ type InvocationCompletion struct {
 // SuperviseInvocation announces a running role, waits for cancellation or role
 // retirement, and joins it before releasing its borrowed authority. The timeout
 // callback reports slow retirement without releasing the authority early.
-func SuperviseInvocation(ctx context.Context, original InvocationRole, wait time.Duration, announce func() error, unavailable func(), releaseAuthority func() error) InvocationCompletion {
-	announcementErr := announce()
+func SuperviseInvocation(ctx context.Context, original InvocationRole, wait time.Duration, announce func(context.Context) error, unavailable func(context.Context), releaseAuthority func() error) InvocationCompletion {
+	announcementContext, cancelAnnouncement := context.WithCancel(ctx)
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		select {
+		case <-original.Done():
+			cancelAnnouncement()
+		case <-announcementContext.Done():
+		}
+	}()
+	announcementErr := announce(announcementContext)
+	cancelAnnouncement()
+	<-watchDone
+	if announcementErr == context.Canceled && ctx.Err() != context.DeadlineExceeded {
+		select {
+		case <-original.Done():
+			announcementErr = nil
+		default:
+			if ctx.Err() == context.Canceled {
+				announcementErr = nil
+			}
+		}
+	}
 	if announcementErr == nil {
 		select {
 		case <-ctx.Done():

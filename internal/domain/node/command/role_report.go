@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 
@@ -12,7 +13,11 @@ const forwardingOperation = "node.forwarding"
 
 // writeEvent encodes the bounded CLI event for an original Node operation.
 func writeEvent(out io.Writer, operation, phase, outcome, first, cleanup, failure string) error {
-	return json.NewEncoder(out).Encode(struct {
+	return writeEventContext(context.Background(), out, operation, phase, outcome, first, cleanup, failure)
+}
+
+func writeEventContext(ctx context.Context, out io.Writer, operation, phase, outcome, first, cleanup, failure string) error {
+	raw, err := json.Marshal(struct {
 		FirstFailure string `json:"first_failure,omitempty"`
 		Operation    string `json:"operation"`
 		Phase        string `json:"phase"`
@@ -20,6 +25,10 @@ func writeEvent(out io.Writer, operation, phase, outcome, first, cleanup, failur
 		First        string `json:"first_owner,omitempty"`
 		Cleanup      string `json:"cleanup_owner,omitempty"`
 	}{failure, operation, phase, outcome, first, cleanup})
+	if err != nil {
+		return err
+	}
+	return writeNodeOutput(ctx, out, append(raw, '\n'))
 }
 
 // Preserve the original one-object/string-field role report. The encoded local
@@ -78,10 +87,10 @@ func startupRefusal(out io.Writer, operation string, cause, cleanup error) int {
 }
 
 // reportWaitExpired reports unavailability while the original invocation still joins.
-func reportWaitExpired(diagnostic io.Writer, operation string, firstFailure func() *noderuntime.FailureDiagnostic) {
+func reportWaitExpired(ctx context.Context, diagnostic io.Writer, operation string, firstFailure func() *noderuntime.FailureDiagnostic) {
 	detail := ""
 	if operation == forwardingOperation {
 		detail = failureDiagnostic(firstFailure())
 	}
-	_ = writeEvent(diagnostic, operation, "retiring", "completion-unavailable", "", "", detail)
+	_ = writeEventContext(ctx, diagnostic, operation, "retiring", "completion-unavailable", "", "", detail)
 }

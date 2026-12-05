@@ -118,7 +118,11 @@ Endpoint command diagnostics name `endpoint.start-installed`,
 `endpoint.prepare-history` and `endpoint.construct-plan` explicitly. Installed
 permission progress adds fixed pending/accepted categories while preserving the
 original local role/request-digest exchange; the shared diagnostic projection
-excludes those private fields. A successful joined command report follows all
+excludes those private fields. On Unix, pipe and journal-socket progress writes
+are bounded and observe the participant's own cancellation, including owner
+failure; a blocked report cannot
+retain State or Stock. Regular-file descriptors are refused because this output
+mechanism cannot interrupt their writes. A successful joined command report follows all
 original cleanup. Holder and Receiver local conversation reports follow both
 child retirement and the original Network authority close, so their retained
 exit code includes either cleanup failure. Diagnostic delivery or a command exit

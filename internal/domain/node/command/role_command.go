@@ -129,10 +129,10 @@ func runNodeWithState(ctx context.Context, out, diagnostic io.Writer, operation 
 	if err != nil {
 		return startupRefusal(out, operation, err, owner.Close())
 	}
-	result := noderuntime.SuperviseInvocation(ctx, original, time.Duration(waitMS)*time.Millisecond, func() error {
-		return writeEvent(out, operation, "listening", "original-duty", "", "", "")
-	}, func() {
-		reportWaitExpired(diagnostic, operation, original.FirstFailure)
+	result := noderuntime.SuperviseInvocation(ctx, original, time.Duration(waitMS)*time.Millisecond, func(announcement context.Context) error {
+		return writeEventContext(announcement, out, operation, "listening", "original-duty", "", "", "")
+	}, func(notice context.Context) {
+		reportWaitExpired(notice, diagnostic, operation, original.FirstFailure)
 	}, owner.Close)
 	return reportCompletion(diagnostic, operation, result, original.FirstFailure)
 }
