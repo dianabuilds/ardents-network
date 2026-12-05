@@ -9,6 +9,9 @@ Supply `ARDENTS_NODE_NATIVE_COMMAND` and its independently computed
 `ARDENTS_NODE_NATIVE_COMMAND_SHA256`. The Source test verifies the actual signed
 response and rejected peers. Forwarding opens and closes a funded prefix, then
 uses an insufficient reservation and compares the spend file before and after.
+The paid-refill scenario holds the provider journal lease across the first
+return attempt, observes that attempt close its descriptor, then checks the
+foreign reserve, retained Forwarding restart and both original spends.
 The installed Ubuntu tests separately exercise service configuration, worker
 isolation, replacement and explicit repair.
 

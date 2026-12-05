@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -38,10 +39,25 @@ import (
 // and parent refill execute inside the genuine original Node command, with its
 // producer, receiving journal and Hosting reservations.
 func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
+	testParentRefillAndReopen(t, []string{"refill", "capacity-before-spend", "unmetered"})
+}
+
+// The isolated Linux profile launches the real command directly through two
+// generations, with a genuine competing owner in the shared provider period.
+func TestDirectForwardingJoinedReturn(t *testing.T) {
+	for _, socket := range []string{"/run/dbus/system_bus_socket", "/run/systemd/private"} {
+		if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("direct profile requires absent %s: %v", socket, err)
+		}
+	}
+	testParentRefillAndReopen(t, []string{"contended-refill"})
+}
+
+func testParentRefillAndReopen(t *testing.T, modes []string) {
 	binary := processfixture.PinnedCommand(t)
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			for _, mode := range []string{"refill", "capacity-before-spend", "unmetered"} {
+			for _, mode := range modes {
 				t.Run(mode, func(t *testing.T) {
 					if remaining := time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)); remaining < time.Minute {
 						timer := time.NewTimer(remaining)
@@ -125,7 +141,12 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 						t.Fatal(err)
 					}
 					release()
-					process := processfixture.StartFreshRole(t, "forwarding", binary, planPath, 90)
+					var process *processfixture.NativeProcess
+					if mode == "contended-refill" {
+						process = processfixture.StartDirectRole(t, "forwarding", binary, "--config", planPath)
+					} else {
+						process = processfixture.StartFreshRole(t, "forwarding", binary, planPath, 90)
+					}
 					end := time.Now().Add(20 * time.Second).UTC().Truncate(time.Second)
 					conn, err := openRoleEndpoint(t.Context(), transport.ClosedRoleCarrierRequest{CarrierProfile: carrier, Endpoint: member.Endpoint, ExpectedServer: member.PublicKey, Deadline: end})
 					if err != nil {
@@ -257,7 +278,17 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 					// Keep the real peer open until original Node cancellation.
 					// A peer reset before stopping would manufacture collateral
 					// physical failure in the positive cancellation control.
-					process.Stop(t, mode == "capacity-before-spend")
+					if mode == "contended-refill" {
+						stopForwardingDuringLeaseWait(t, process, budgetRoot, budget, end)
+						restarted := processfixture.StartDirectRole(t, "forwarding", binary, "--retained-config", planPath)
+						if err := restarted.Command.Process.Signal(os.Interrupt); err != nil {
+							t.Fatal(err)
+						}
+						restarted.Signaled = true
+						restarted.Stop(t)
+					} else {
+						process.Stop(t, mode == "capacity-before-spend")
+					}
 					if blocker != nil {
 						if err := blocker.ReleaseJoined(); err != nil {
 							t.Fatal(err)
@@ -327,6 +358,64 @@ func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// The first writer close on the locked lease file proves the Node exhausted
+// one acquisition attempt. No operator sleeps or process timing estimate
+// determines when the competing owner gives up its lock.
+func stopForwardingDuringLeaseWait(t *testing.T, process *processfixture.NativeProcess, root string, budget *hosting.Budget, end time.Time) {
+	t.Helper()
+	other, err := budget.Reserve(t.Context(), hosting.ReservationRequest{
+		Work: hosting.Traffic{Tx: 50}, Termination: hosting.Traffic{Tx: 10}, WorkUntil: end, HoldUntil: end,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "budget.lock")
+	lock, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := syscall.InotifyInit1(syscall.IN_NONBLOCK | syscall.IN_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := os.NewFile(uintptr(fd), "hosting lease events")
+	defer events.Close()
+	if _, err := syscall.InotifyAddWatch(fd, path, syscall.IN_CLOSE_WRITE); err != nil {
+		t.Fatal(err)
+	}
+	if err := events.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := process.Command.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	process.Signaled = true
+	var event [syscall.SizeofInotifyEvent]byte
+	if n, err := events.Read(event[:]); n != len(event) || err != nil {
+		t.Fatalf("waiting for original Node's contended lease attempt: %d, %v", n, err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	process.Stop(t)
+	reopened, err := hosting.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	view, err := reopened.Observe(t.Context())
+	if err != nil || view.ReservedBytes != 60 {
+		t.Fatalf("reopened after Node join: %+v, %v", view, err)
+	}
+	if err := other.ReleaseJoined(); err != nil {
+		t.Fatal(err)
 	}
 }
 

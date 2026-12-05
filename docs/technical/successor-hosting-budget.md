@@ -160,6 +160,10 @@ renew either deadline. A late or canceled handoff attempts one independent
 cleanup; an uncertain refund remains unavailable. Expiry does not automatically
 release admitted work. Its consumer must stop and join children before Release.
 Used traffic remains spent after release, cancel, reopen or exhausted periods.
+After physical join, the original release handle can retry a timed-out journal
+lease acquisition within its single five-second cleanup deadline. Hosting
+confirms that the attempt closed the lock file before entering the transaction.
+Once the refund mutation starts, every caller observes its original result.
 
 Ordinary admitted Issuer work can transfer the existing termination share to
 a separate release callback before admission, with no change to the durable

@@ -21,12 +21,16 @@ func acquireHostingLeaseMode(ctx context.Context, root *os.Root, mode int) (*hos
 	if err != nil {
 		return nil, err
 	}
-	wait, cancel := context.WithTimeout(ctx, time.Second)
+	wait, cancel := context.WithTimeoutCause(ctx, time.Second, errLeaseWait)
 	defer cancel()
 	retryDelay := time.Millisecond
 	for {
 		if err := wait.Err(); err != nil {
-			return nil, errors.Join(err, file.Close())
+			closeErr := file.Close()
+			if closeErr == nil && context.Cause(wait) == errLeaseWait {
+				return nil, errLeaseWait
+			}
+			return nil, errors.Join(err, closeErr)
 		}
 		err := syscall.Flock(int(file.Fd()), mode|syscall.LOCK_NB)
 		if err == nil {

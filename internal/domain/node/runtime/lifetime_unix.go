@@ -404,6 +404,8 @@ func (l *nodeLifetime) holdChannelReservation(c receiver.Channel, held *hosting.
 	l.refillReservations[c] = held
 	l.mu.Unlock()
 	return c.HoldReservation(func() error {
+		// Seal refill lookup before returning capacity. The channel's callback
+		// keeps the original handle through Hosting's bounded lease wait.
 		l.mu.Lock()
 		delete(l.refillReservations, c)
 		l.mu.Unlock()

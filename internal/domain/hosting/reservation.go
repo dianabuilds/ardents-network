@@ -3,6 +3,7 @@ package hosting
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"sync"
 	"time"
@@ -83,9 +84,26 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 // ReleaseJoined releases a reservation after its consumer has joined. It uses
 // a separate bounded context so cancellation of the work cannot skip release.
 func (reservation *Reservation) ReleaseJoined() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	return reservation.releaseJoined(context.Background())
+}
+
+// Only lease acquisition can return this exact error, after closing its file
+// and before entering the journal transaction. A joined storage/close error
+// can also wrap a deadline and must retain its original outcome.
+var errLeaseWait = fmt.Errorf("hosting lease wait: %w", context.DeadlineExceeded)
+
+func (reservation *Reservation) releaseJoined(parent context.Context) error {
+	if parent == nil {
+		return ErrInvalid
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	return reservation.Release(ctx)
+	for {
+		err := reservation.Release(ctx)
+		if err != errLeaseWait || ctx.Err() != nil {
+			return err
+		}
+	}
 }
 
 // Release is called only after the consumer has joined its admitted work and
@@ -150,5 +168,5 @@ func (reservation *Reservation) DetachTermination() (func(context.Context) error
 	terminal := &Reservation{reservationState: &reservationState{owner: p.owner, bytes: p.bytes - p.workBytes}}
 	p.bytes = p.workBytes
 	p.request.Termination = Traffic{}
-	return terminal.Release, nil
+	return terminal.releaseJoined, nil
 }

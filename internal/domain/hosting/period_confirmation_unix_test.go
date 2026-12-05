@@ -4,6 +4,7 @@ package hosting
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -43,10 +44,12 @@ func TestSampleConfirmsRenamedStateAfterUncertainRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	reading.Interfaces[0].Tx += 7
-	failure := errors.New("directory sync failed")
+	// A deadline from directory Sync follows the visible refund. It cannot
+	// authorize a retry, even though acquisition timeouts also wrap it.
+	failure := context.DeadlineExceeded
 	writer.syncFile = failPeriodSync(true, failure)
 	reader.syncFile = failPeriodSync(true, failure)
-	releaseErr := held.Release(t.Context())
+	releaseErr := held.ReleaseJoined()
 	if !errors.Is(releaseErr, ErrUncertain) || !errors.Is(releaseErr, failure) {
 		t.Fatalf("Release = %v", releaseErr)
 	}
@@ -58,7 +61,7 @@ func TestSampleConfirmsRenamedStateAfterUncertainRelease(t *testing.T) {
 		t.Errorf("independent Sample during directory sync failure = %+v, %v", sample, err)
 	}
 	writer.syncFile, reader.syncFile = (*os.File).Sync, (*os.File).Sync
-	if retry := held.Release(t.Context()); retry != releaseErr {
+	if retry := held.ReleaseJoined(); retry != releaseErr {
 		t.Fatalf("second Release = %v, want original %v", retry, releaseErr)
 	}
 	check := func(b *Budget) {
