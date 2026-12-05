@@ -35,23 +35,23 @@ func inspectRetainedEntries(root string) (result error) {
 	return nil
 }
 
-func readRetainedHistory(root string) (durableState, error) {
+func readRetainedHistory(root string) (durableState, string, error) {
 	if err := inspectRetainedEntries(root); err != nil {
-		return durableState{}, err
+		return durableState{}, "", err
 	}
 	generation, name, present, err := loadWatermark(root)
 	if err != nil || !present {
-		return durableState{}, errors.New("retained participation watermark is absent or invalid")
+		return durableState{}, "", errors.New("retained participation watermark is absent or invalid")
 	}
 	pointer, err := readBounded(filepath.Join(root, "current"), 65)
 	if err != nil || string(pointer) != name+"\n" {
-		return durableState{}, errors.New("retained participation pointer requires recovery")
+		return durableState{}, "", errors.New("retained participation pointer requires recovery")
 	}
 	state, err := loadGeneration(root, name)
 	if err != nil || state.Generation != generation {
-		return durableState{}, errors.New("retained participation generation differs")
+		return durableState{}, "", errors.New("retained participation generation differs")
 	}
-	return state, nil
+	return state, name, nil
 }
 
 // CheckSourceProducer verifies the exact retained serving obligation without a
@@ -115,7 +115,7 @@ func CheckRetainedSourceGuard(ctx context.Context, path string, producer [32]byt
 	if err := verifyRootClaim(root, false); err != nil {
 		return err
 	}
-	state, err := readRetainedHistory(root)
+	state, _, err := readRetainedHistory(root)
 	if err != nil || expected == nil {
 		return err
 	}

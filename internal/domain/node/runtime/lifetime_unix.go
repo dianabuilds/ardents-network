@@ -306,10 +306,17 @@ func (l *nodeLifetime) serve() error {
 }
 
 // openProducer opens the original participation producer with the role's root and
-// the original member binding. Retained openings never create missing history.
+// the original member binding. Retained openings require complete participation history.
 func (l *nodeLifetime) openProducer(retained bool, m network.Member) error {
+	open := duty.OpenNodeProducer
+	if retained {
+		open = duty.OpenRetainedNodeProducer
+	}
+	config := duty.Config{Root: l.participationRoot, Clock: time.Now, Create: !retained}
+	participation := duty.NodeParticipation{Identity: m.NodeID, FamilyID: m.FamilyID, Assignment: m.Assignment,
+		EpochUntil: l.authority.Duty.Epoch.ValidUntil, RecordUntil: m.NotAfter()}
 	var err error
-	l.producer, err = duty.OpenNodeProducer(l.ctx, duty.Config{Root: l.participationRoot, Clock: time.Now, Create: !retained}, duty.NodeParticipation{Identity: m.NodeID, FamilyID: m.FamilyID, Assignment: m.Assignment, EpochUntil: l.authority.Duty.Epoch.ValidUntil, RecordUntil: m.NotAfter()})
+	l.producer, err = open(l.ctx, config, participation)
 	return err
 }
 

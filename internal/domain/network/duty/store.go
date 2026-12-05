@@ -118,13 +118,12 @@ func openStoreMode(input Config, ctx context.Context, fresh, retained bool) (ope
 	if err := verifyRootClaim(root, input.Create); err != nil {
 		return nil, err
 	}
+	readHistory := loadState
 	if retained {
 		if err := validateRetainedRootPermissions(root); err != nil {
 			return nil, err
 		}
-		if _, err := readRetainedHistory(root); err != nil {
-			return nil, err
-		}
+		readHistory = readRetainedHistory
 	} else {
 		if err := validateRootPermissions(root); err != nil {
 			return nil, err
@@ -133,7 +132,7 @@ func openStoreMode(input Config, ctx context.Context, fresh, retained bool) (ope
 			return nil, err
 		}
 	}
-	state, current, err := loadState(root)
+	state, current, err := readHistory(root)
 	if err != nil {
 		return nil, err
 	}

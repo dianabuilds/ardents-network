@@ -33,6 +33,16 @@ type nodeProducer struct {
 // producer. Ambiguous failures retain durable conflict rather than inventing
 // successful removal; they grant no runtime admission.
 func OpenNodeProducer(ctx context.Context, config Config, participation NodeParticipation) (*NodeProducer, error) {
+	return openNodeProducer(ctx, config, participation, OpenOperation)
+}
+
+// OpenRetainedNodeProducer registers a new producer only on complete existing
+// history. Validation and the prepared record commit share one exclusive lease.
+func OpenRetainedNodeProducer(ctx context.Context, config Config, participation NodeParticipation) (*NodeProducer, error) {
+	return openNodeProducer(ctx, config, participation, OpenRetainedOperation)
+}
+
+func openNodeProducer(ctx context.Context, config Config, participation NodeParticipation, open func(context.Context, Config) (*Store, error)) (*NodeProducer, error) {
 	if ctx == nil || !pathcheck.IsCleanAbsolute(config.Root) {
 		return nil, errors.New("original Node participation caller or root unavailable")
 	}
@@ -47,7 +57,7 @@ func OpenNodeProducer(ctx context.Context, config Config, participation NodePart
 	if _, err := rand.Read(original.producer[:]); err != nil {
 		return nil, err
 	}
-	store, err := OpenOperation(ctx, config)
+	store, err := open(ctx, config)
 	if err != nil {
 		return nil, err
 	}

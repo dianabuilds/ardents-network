@@ -1389,6 +1389,11 @@ Missing, damaged or unresolved history refuses rather than silently creating
 new rights. This path admits no automatic restart, incompatible live replacement,
 adoption after uncertain completion or domain-state reset.
 
+At retained Node startup, participation checks for staging and verifies that
+`current` and `watermark` select the same valid generation. It holds the
+exclusive journal lease from this check through registration of the prepared
+producer. An incomplete history refuses before the role opens its listener.
+
 The unit has `Restart=no`, `KillMode=control-group`, `SendSIGKILL=no` and an
 infinite stop wait: runtime denial, interruption and original joins complete
 before process exit. The existing commands retain failure after their bounded
