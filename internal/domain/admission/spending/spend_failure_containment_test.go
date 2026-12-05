@@ -152,7 +152,7 @@ func TestSpendRequiresTheOriginalJournalHandle(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := ledger.Spend(closedSpendFailureToken(1), window, window.Add(time.Minute))
-	if !errors.Is(first, os.ErrClosed) {
+	if !errors.Is(first, errOriginalSpendFile) {
 		t.Fatalf("lost original journal result = %v", first)
 	}
 	if _, err := ledger.TakeFreshRoot(); err == nil {

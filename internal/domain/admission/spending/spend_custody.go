@@ -8,6 +8,8 @@ import (
 	"os"
 )
 
+var errOriginalSpendFile = errors.New("closed spend original file changed")
+
 // A configured pathname can invalidate the original owner, but only the
 // retained directory and files supply I/O. The Ledger mutex owns these pins.
 type spendCustody struct {
@@ -54,7 +56,7 @@ func (c *spendCustody) checkFile(name string, file *os.File) error {
 	named, nameErr := c.root.Lstat(name)
 	pinned, pinErr := file.Stat()
 	if nameErr != nil || pinErr != nil || !named.Mode().IsRegular() || named.Mode() != pinned.Mode() || !os.SameFile(named, pinned) {
-		return errors.Join(errors.New("closed spend original file changed: "+name), nameErr, pinErr)
+		return errors.Join(errOriginalSpendFile, nameErr, pinErr)
 	}
 	return checkSpendFileLinks(file)
 }
