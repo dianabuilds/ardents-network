@@ -90,6 +90,9 @@ func (o *Owner) current() (Observation, error) {
 // can leave on cancellation or denial. Close seals admission before joining all
 // original users, including callbacks which cannot be interrupted here.
 func (o *Owner) begin(ctx context.Context) (func(), error) {
+	if cause := context.Cause(o.SpendFailure()); cause != nil {
+		return nil, cause
+	}
 	o.mu.Lock()
 	if o.closed || ctx.Err() != nil {
 		o.mu.Unlock()
@@ -161,6 +164,14 @@ func (g Grant) Release() error {
 	return s.err
 }
 
+// SpendFailure carries the terminal journal signal for this original duty.
+func (o *Owner) SpendFailure() context.Context {
+	if o == nil {
+		return context.Background()
+	}
+	return o.ledger.Failure()
+}
+
 // Accept verifies a token before capacity or spending effects.
 func (o *Owner) Accept(ctx context.Context, class admission.Class, raw []byte, deadline time.Time, reserve func() (func() error, error)) (Grant, error) {
 	return o.admit(ctx, class, raw, deadline, Grant{}, 0, reserve)
@@ -188,6 +199,11 @@ func (o *Owner) admit(ctx context.Context, class admission.Class, raw []byte, de
 		return Grant{}, err
 	}
 	defer end()
+	// The preceding serialized attempt may have lost the journal while this
+	// request was queued. Neither a new channel nor a refill can reserve then.
+	if cause := context.Cause(o.SpendFailure()); cause != nil {
+		return Grant{}, cause
+	}
 	initial, err := o.current()
 	if err != nil {
 		return Grant{}, err

@@ -288,6 +288,91 @@ func TestReceivingOriginalAttemptCancellationAndRefill(t *testing.T) {
 	}
 }
 
+func TestReceivingRequestRefusalsKeepSpendAvailable(t *testing.T) {
+	firstHour, firstTokens := receivingLifetimeTokens(t)
+	nextHour, nextTokens := receivingLifetimeTokensAt(t, firstHour.Profile.NotAfter)
+	current := firstHour
+	current.Profile.NotAfter, current.NotAfter = nextHour.Profile.NotAfter, nextHour.NotAfter
+	current.Profile.TokenKeyCount = 6
+	copy(current.Profile.TokenKeys[3:6], nextHour.Profile.TokenKeys[:3])
+	owner, err := Open(t.TempDir(), current.Receiver, func() (Observation, error) { return current, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	reserves, returns := 0, 0
+	reserve := func() (func() error, error) {
+		reserves++
+		return func() error { returns++; return nil }, nil
+	}
+	accept := func(raw []byte) (Grant, error) {
+		return owner.Accept(t.Context(), admission.ForwardClass, raw, current.Now.Add(time.Minute), reserve)
+	}
+	first, err := accept(firstTokens[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Release()
+	if _, err := accept(firstTokens[0]); err == nil || reserves != 2 || returns != 1 {
+		t.Fatalf("replay: %v, reserves/returns %d/%d", err, reserves, returns)
+	}
+	current.Now = nextHour.Now
+	if _, err := accept(firstTokens[1]); err == nil || reserves != 2 {
+		t.Fatalf("expired token: %v, reserves %d", err, reserves)
+	}
+	next, err := accept(nextTokens[0])
+	if err != nil || reserves != 3 || owner.SpendFailure().Err() != nil {
+		t.Fatalf("fresh token after replay and expiry: %v, reserves %d", err, reserves)
+	}
+	defer next.Release()
+}
+
+func TestKnownSpendFailureRefusesAcceptAndRefillBeforeReservation(t *testing.T) {
+	observation, tokens := receivingLifetimeTokens(t)
+	root := t.TempDir()
+	owner, err := Open(root, observation.Receiver, func() (Observation, error) { return observation, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	path := filepath.Join(root, "closed-token-spends")
+	deadline := observation.Now.Add(time.Minute)
+	reserves, returns := 0, 0
+	reserve := func() (func() error, error) {
+		reserves++
+		return func() error { returns++; return nil }, nil
+	}
+	first, err := owner.Accept(t.Context(), admission.ForwardClass, tokens[0], deadline, reserve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Release()
+	committed, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = owner.Accept(t.Context(), admission.ForwardClass, tokens[1], deadline, reserve)
+	cause := context.Cause(owner.SpendFailure())
+	if !errors.Is(cause, os.ErrNotExist) || !errors.Is(err, cause) || reserves != 2 || returns != 1 {
+		t.Fatalf("failed append: %v, retained %v, reserves/returns %d/%d", err, cause, reserves, returns)
+	}
+	if err := os.Rename(path+".saved", path); err != nil {
+		t.Fatal(err)
+	}
+	_, acceptErr := owner.Accept(t.Context(), admission.ForwardClass, tokens[2], deadline, reserve)
+	_, refillErr := owner.Refill(t.Context(), first, 1, tokens[2], reserve)
+	if acceptErr != cause || refillErr != cause || reserves != 2 || returns != 1 {
+		t.Fatalf("after restored path: Accept %v, Refill %v, reserves/returns %d/%d", acceptErr, refillErr, reserves, returns)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(committed, after) || !errors.Is(owner.Close(), cause) {
+		t.Fatal("terminal owner changed spends or lost original failure", err)
+	}
+}
+
 func TestReceivingRefillRetainsDeadlineAndExactlyOnceTransfer(t *testing.T) {
 	observation, tokens := receivingLifetimeTokens(t)
 	owner, err := Open(t.TempDir(), observation.Receiver, func() (Observation, error) { return observation, nil })
@@ -410,6 +495,11 @@ func TestReceivingCloseDuringVerificationDeniesReservation(t *testing.T) {
 
 func receivingLifetimeTokens(t *testing.T) (Observation, [][]byte) {
 	t.Helper()
+	return receivingLifetimeTokensAt(t, time.Unix(1_800_000_000, 0).UTC().Truncate(time.Hour))
+}
+
+func receivingLifetimeTokensAt(t *testing.T, window time.Time) (Observation, [][]byte) {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -418,7 +508,6 @@ func receivingLifetimeTokens(t *testing.T) (Observation, [][]byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	window := time.Unix(1_800_000_000, 0).UTC().Truncate(time.Hour)
 	receiver := Receiver{NetworkID: [32]byte{1}, StateGeneration: [32]byte{2}, StateDigest: [32]byte{3}, ProfileDigest: [32]byte{4}, NodeID: [32]byte{5}, DutyGeneration: 6}
 	profile := admission.AuthorityFacts{NetworkID: receiver.NetworkID, StateGeneration: receiver.StateGeneration, StateDigest: receiver.StateDigest, Digest: receiver.ProfileDigest, IssuerNodeID: [32]byte{7}, IssuanceAuthorityKey: [32]byte{8}, IssuerDutyGeneration: 9, NotBefore: window, NotAfter: window.Add(time.Hour), TokenKeyCount: 3}
 	for i := range 3 {

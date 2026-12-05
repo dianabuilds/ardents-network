@@ -2,6 +2,7 @@ package spending
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -37,7 +38,8 @@ type Binding struct {
 type Ledger struct {
 	closed         bool
 	closeErr       error
-	failure        error
+	failure        context.Context
+	reportFailure  context.CancelCauseFunc
 	mu             sync.Mutex
 	path           string
 	binding        Binding
@@ -47,6 +49,11 @@ type Ledger struct {
 	lease          closedSpendLease
 	openAppendFile func(string) (closedSpendAppendFile, error)
 	freshRootPhase uint8
+}
+
+func newSpendLedger(path string, binding Binding) *Ledger {
+	failure, report := context.WithCancelCause(context.Background())
+	return &Ledger{path: path, binding: binding, spent: make(map[[32]byte]time.Time), failure: failure, reportFailure: report}
 }
 
 type closedSpendAppendFile interface {
@@ -98,7 +105,8 @@ func openSpendHistory(root string, binding Binding, syncRoot func(string) error,
 	path := filepath.Join(root, closedSpendLedgerName)
 	raw, err := readClosedSpendFile(path, closedSpendLedgerHeaderSize+(maximumClosedSpends+1)*closedSpendRecordSize)
 	if errors.Is(err, os.ErrNotExist) && lease.created {
-		ledger := &Ledger{path: path, binding: binding, spent: make(map[[32]byte]time.Time), lease: lease}
+		ledger := newSpendLedger(path, binding)
+		ledger.lease = lease
 		if err := writeClosedSpendExclusive(path, encodeClosedSpendHeader(binding)); err != nil {
 			return fail(err)
 		}
@@ -144,6 +152,15 @@ func syncClosedSpendRoot(path string) error {
 	return syncClosedSpendDirectory(filepath.Dir(path))
 }
 
+// Failure signals the first retained failure of this open Spend journal.
+// Its cause remains available through physical Close.
+func (ledger *Ledger) Failure() context.Context {
+	if ledger == nil || ledger.failure == nil {
+		return context.Background()
+	}
+	return ledger.failure
+}
+
 // Close releases the process-held journal lease. It does not erase spent
 // records, which remain authoritative for the accepted duty/window.
 func (ledger *Ledger) Close() error {
@@ -158,7 +175,7 @@ func (ledger *Ledger) Close() error {
 	ledger.closed = true
 	err := ledger.lease.release()
 	ledger.lease = closedSpendLease{}
-	ledger.closeErr = errors.Join(ledger.failure, err)
+	ledger.closeErr = errors.Join(context.Cause(ledger.Failure()), err)
 	return ledger.closeErr
 }
 
@@ -167,7 +184,7 @@ func (ledger *Ledger) Close() error {
 // its time floor, so a backward clock cannot revive deleted spends after reopen.
 func (ledger *Ledger) Spend(token []byte, window, now time.Time) error {
 	ledger.InvalidateFreshRoot()
-	if ledger == nil || len(token) != 354 || !ValidWindow(window) || now.IsZero() {
+	if ledger == nil || ledger.reportFailure == nil || len(token) != 354 || !ValidWindow(window) || now.IsZero() {
 		return errors.New("closed token spend is invalid")
 	}
 	now = now.UTC()
@@ -180,11 +197,11 @@ func (ledger *Ledger) Spend(token []byte, window, now time.Time) error {
 	if ledger.closed {
 		return errors.New("closed spend owner released")
 	}
-	if ledger.failure != nil {
-		return ledger.failure
+	if cause := context.Cause(ledger.Failure()); cause != nil {
+		return cause
 	}
 	if err := ledger.prune(now); err != nil {
-		ledger.failure = err
+		ledger.reportFailure(err)
 		return err
 	}
 	if _, found := ledger.spent[digest]; found {
@@ -194,7 +211,7 @@ func (ledger *Ledger) Spend(token []byte, window, now time.Time) error {
 		return errors.New("closed token spend journal is exhausted")
 	}
 	if err := ledger.appendRecord(digest, window); err != nil {
-		ledger.failure = err
+		ledger.reportFailure(err)
 		return err
 	}
 	ledger.spent[digest] = window
@@ -273,7 +290,7 @@ func decodeLedgerWithRepair(path string, binding Binding, raw []byte, repair fun
 	if len(raw) < closedSpendLedgerHeaderSize || !bytes.Equal(raw[:8], []byte(closedSpendLedgerMagic)) || !bytes.Equal(raw[:closedSpendLedgerHeaderSize], encodeClosedSpendHeader(binding)) {
 		return nil, errors.New("closed spend ledger cannot be rebound")
 	}
-	ledger := &Ledger{path: path, binding: binding, spent: make(map[[32]byte]time.Time)}
+	ledger := newSpendLedger(path, binding)
 	offset := closedSpendLedgerHeaderSize
 	complete := len(raw) - (len(raw)-offset)%closedSpendRecordSize
 	repairAt := -1

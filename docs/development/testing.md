@@ -12,6 +12,9 @@ uses an insufficient reservation and compares the spend file before and after.
 The paid-refill scenario holds the provider journal lease across the first
 return attempt, observes that attempt close its descriptor, then checks the
 foreign reserve, retained Forwarding restart and both original spends.
+On both Carriers a pending Hosting write at return or refill, or a failed open
+for Spend at refill, must end the original process without an external Stop.
+The driver checks the primary owner and the retained journal contents.
 The installed Ubuntu tests separately exercise service configuration, worker
 isolation, replacement and explicit repair.
 

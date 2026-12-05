@@ -54,7 +54,7 @@ func TestDirectForwardingJoinedReturn(t *testing.T) {
 }
 
 func TestDirectForwardingJournalRetirement(t *testing.T) {
-	testParentRefillAndReopen(t, true, []string{"pending-at-return", "pending-at-refill"})
+	testParentRefillAndReopen(t, true, []string{"pending-at-return", "pending-at-refill", "spend-at-refill"})
 }
 
 func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
@@ -222,6 +222,28 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 						if err != nil || before.ReservedBytes != (64<<20)+(128<<10) {
 							t.Fatal("original Node reservation", before, err)
 						}
+					}
+					if mode == "spend-at-refill" {
+						path := filepath.Join(spend, "closed-token-spends")
+						if err := os.Rename(path, path+".saved"); err != nil {
+							t.Fatal(err)
+						}
+						if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, second...)}); err != nil {
+							t.Fatal(err)
+						}
+						process.FailedJoin(t, "admission")
+						retained, err := os.ReadFile(path + ".saved")
+						if err != nil || !bytes.Equal(retained, firstSpend) {
+							t.Fatal("failed refill changed the first spend", err)
+						}
+						if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+							t.Fatal("failed refill recreated the spend journal", err)
+						}
+						final, err := budget.Observe(t.Context())
+						if err != nil || final.ReservedBytes != 0 {
+							t.Fatal("original reservations survived physical join", final, err)
+						}
+						return
 					}
 					if mode == "pending-at-return" || mode == "pending-at-refill" {
 						pending := filepath.Join(budgetRoot, "budget.pending")

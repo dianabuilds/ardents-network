@@ -16,7 +16,7 @@ func TestCloseRetainsJoinedFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	failure := errors.New("ambiguous journal write")
-	ledger.failure = failure
+	ledger.reportFailure(failure)
 	if err := ledger.lease.file.Close(); err != nil {
 		t.Fatal(err)
 	}

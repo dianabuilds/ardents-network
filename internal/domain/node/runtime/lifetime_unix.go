@@ -196,14 +196,17 @@ func (l *nodeLifetime) observeReceiving(binding receiving.Receiver) (receiving.O
 // observes signed State.
 func (l *nodeLifetime) supervise() {
 	uncertainty := l.budget.Uncertainty()
+	spendFailure := l.receiving.SpendFailure()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-l.ctx.Done():
 			l.deny(l.caller.Err(), "caller")
+		case <-spendFailure.Done():
+			l.deny(context.Cause(spendFailure), "admission")
 		case <-uncertainty.Done():
-			l.deny(context.Cause(uncertainty), "hosting")
+			l.checkJournals()
 		case <-l.role.Done():
 			l.deny(nil, "route")
 		case <-ticker.C:
@@ -281,6 +284,10 @@ func (l *nodeLifetime) joinedStartupFailure(result error) error {
 // checkJournals denies transport effects as soon as an original owner
 // reports lost continuity, including while the supervisor is waking up.
 func (l *nodeLifetime) checkJournals() error {
+	if cause := context.Cause(l.receiving.SpendFailure()); cause != nil {
+		l.deny(cause, "admission")
+		return l.retired
+	}
 	if cause := context.Cause(l.budget.Uncertainty()); cause != nil {
 		l.deny(cause, "hosting")
 		return l.retired
@@ -317,7 +324,7 @@ func (l *nodeLifetime) serve() error {
 	if err != nil {
 		return err
 	}
-	if _, err := l.hooks.current(); err != nil {
+	if _, err := authority.Current(); err != nil {
 		return err
 	}
 	l.mu.Lock()

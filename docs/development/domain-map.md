@@ -742,7 +742,11 @@ Node Forwarding role. Each consumer retains its own reservation map and lifetime
 JOIN lifetimes through the typed CLI adapters in
 `internal/domain/node/command/role_command.go`. The shared `node/admission`
 package transfers public profile facts and retains physical reservations in the
-original Route channel. JOIN surrounds the existing Receiver/Pairing with exact original process,
+original Route channel. Hosting and Spend each signal the first terminal journal
+error on their original handle. Node uses that cause to deny admission and
+supervise the physical Receiver join. Receiving serializes subsequent requests
+against the retained Spend failure before reserving any capacity.
+JOIN surrounds the existing Receiver/Pairing with exact original process,
 producer and fixed TLS custody, full class-2 reserve-before-spend and retained
 joined completion. Matching, both RESULT writes, credit, EOF and CLOSE remain
 Route rules. It grants no refill, Service authority or automatic replacement.

@@ -58,6 +58,11 @@ its Close refuses while an original exchange remains active. Composition joins
 that exchange before returning coordination. Failed pending batches and the
 two-batch allowance retain their existing retry and no-refund rules.
 
+A permanent Spend error stays with the original receiving journal through
+Close. Receiving checks it after admission serialization and before reserving
+capacity for either Accept or Refill. Node observes the same cause to retire
+the original role. Replay, expiry and insufficient capacity refuse the request.
+
 ## Explicit exclusions
 
 | Responsibility | Owner and reason |

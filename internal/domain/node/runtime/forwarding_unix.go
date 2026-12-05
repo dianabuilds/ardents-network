@@ -223,29 +223,28 @@ func (f *forwarding) deny(cause error, owners ...string) {
 // held. It grants no RuntimeView; every effect still calls current synchronously.
 func (f *forwarding) supervise() {
 	uncertainty := f.budget.Uncertainty()
+	spendFailure := f.receiving.SpendFailure()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-f.ctx.Done():
 			f.deny(f.ctx.Err())
-			f.finish()
-			return
+		case <-spendFailure.Done():
+			f.deny(context.Cause(spendFailure), "admission")
 		case <-uncertainty.Done():
-			f.deny(context.Cause(uncertainty), "hosting")
-			f.finish()
-			return
+			f.checkJournals()
 		case <-f.role.Done():
 			f.deny(nil)
-			f.finish()
-			return
 		case <-ticker.C:
 			if err := f.producer.Check(); err != nil {
 				f.deny(err, "participation")
-				f.finish()
-				return
+			} else {
+				continue
 			}
 		}
+		f.finish()
+		return
 	}
 }
 

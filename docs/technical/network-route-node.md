@@ -897,7 +897,8 @@ Forward class allowance before spend. Refill keeps the original reservation,
 deadline and termination dependency. A smaller operator envelope refuses;
 neither a small test workload nor successful HELLO can certify full coverage.
 
-An ambiguous Hosting journal operation seals new Node admission. The original
+An ambiguous Hosting journal operation or a retained Spend journal failure
+seals new Node admission. The original
 supervisor interrupts and joins Receiver workers before closing their owners.
 The first journal cause and independent return failures survive completion.
 Ordinary capacity exhaustion refuses only the request before Spend.
