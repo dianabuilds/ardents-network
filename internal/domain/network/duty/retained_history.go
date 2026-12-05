@@ -1,6 +1,7 @@
 package duty
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -27,30 +28,30 @@ func inspectRetainedEntries(root string) (result error) {
 			return errors.New("retained participation has an uncertain prefix")
 		}
 		info, err := os.Lstat(filepath.Join(root, entry.Name()))
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		if err != nil || !retainedRecordMode(info.Mode()) {
 			return errors.New("retained participation record access differs")
 		}
 	}
 	return nil
 }
 
-func verifyRetainedHistory(root string) error {
+func readRetainedHistory(root string) (durableState, error) {
 	if err := inspectRetainedEntries(root); err != nil {
-		return err
+		return durableState{}, err
 	}
 	generation, name, present, err := loadWatermark(root)
 	if err != nil || !present {
-		return errors.New("retained participation watermark is absent or invalid")
+		return durableState{}, errors.New("retained participation watermark is absent or invalid")
 	}
 	pointer, err := readBounded(filepath.Join(root, "current"), 65)
 	if err != nil || string(pointer) != name+"\n" {
-		return errors.New("retained participation pointer requires recovery")
+		return durableState{}, errors.New("retained participation pointer requires recovery")
 	}
 	state, err := loadGeneration(root, name)
 	if err != nil || state.Generation != generation {
-		return errors.New("retained participation generation differs")
+		return durableState{}, errors.New("retained participation generation differs")
 	}
-	return nil
+	return state, nil
 }
 
 // CheckSourceProducer verifies the exact retained serving obligation without a
@@ -80,17 +81,50 @@ func (store *Store) CheckSourceProducer(producer [32]byte, expected Duty) error 
 	return nil
 }
 
-// CheckSourceExposures verifies the exact retained outbound Source producer
-// without changing it or relying on the current clock. A live record retains
-// its conflict until explicit release; an exposed record must cover the bound.
-func (store *Store) CheckSourceExposures(producer [32]byte, expected [2]Duty, bound time.Time) error {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if store.closed || store.failed != nil || producer == ([32]byte{}) || bound.IsZero() {
+// CheckRetainedSourceGuard checks existing participation under its original
+// lease without using the clock or making any changes. With a non-nil expected
+// pair it checks the exact outbound Source producer and exposure bound. A nil
+// pair checks complete retained history for a wave with no recorded contacts.
+func CheckRetainedSourceGuard(ctx context.Context, path string, producer [32]byte, expected *[2]Duty, bound time.Time) (result error) {
+	if ctx == nil || path == "" || expected != nil && (producer == ([32]byte{}) || bound.IsZero()) {
 		return errors.New("source exposure inspection is unavailable")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	root, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	if err := inspectRoot(root, false); err != nil {
+		return err
+	}
+	if err := inspectRetainedEntries(root); err != nil {
+		return err
+	}
+	bounded, cancel := context.WithTimeout(ctx, operationLeaseWait)
+	defer cancel()
+	lease, err := acquireOperationLeaseMode(bounded, root, false)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, lease.release()) }()
+	if err := validateRootPermissions(root); err != nil {
+		return err
+	}
+	if err := verifyRootClaim(root, false); err != nil {
+		return err
+	}
+	state, err := readRetainedHistory(root)
+	if err != nil || expected == nil {
+		return err
+	}
+	return checkSourceExposures(state.Duties, producer, *expected, bound)
+}
+
+func checkSourceExposures(records []dutyRecord, producer [32]byte, expected [2]Duty, bound time.Time) error {
 	var found [2]bool
-	for _, record := range store.state.Duties {
+	for _, record := range records {
 		if record.Producer != producer {
 			continue
 		}

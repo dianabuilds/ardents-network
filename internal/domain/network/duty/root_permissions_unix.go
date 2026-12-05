@@ -15,3 +15,5 @@ func validateOwnerOnlyRoot(_ string, info os.FileInfo) error {
 }
 
 func validateRetainedRootPermissions(root string) error { return validateRootPermissions(root) }
+
+func retainedRecordMode(mode os.FileMode) bool { return mode.IsRegular() && mode.Perm() == 0600 }

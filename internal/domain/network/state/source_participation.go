@@ -171,23 +171,19 @@ func (s *State) recoverSourceWaveGuard() error {
 		}
 		// Verify the original retained producer without expiring, replacing or
 		// creating any Duty while time is uncertain.
-		clock := func() time.Time { return time.Unix(max(1, s.distribution.TrustedTimeFloor), 0) }
-		roles, openErr := duty.OpenRetainedOperation(context.Background(), duty.Config{Root: s.config.localRoles, Clock: clock})
-		if openErr != nil {
-			return errors.Join(&RecoveryRequiredError{Reason: "retained Source guard is unavailable"}, err, openErr)
+		var expected *[2]duty.Duty
+		if len(s.distribution.History) > 0 {
+			expected = new([2]duty.Duty)
+			for index, identity := range s.config.sourceInfo.Identities {
+				expected[index] = duty.Duty{Identity: identity, Family: sha256.Sum256([]byte(s.config.sourceInfo.Families[index]))}
+			}
 		}
-		if len(s.distribution.History) == 0 {
-			return roles.Close()
-		}
-		var expected [2]duty.Duty
-		for index, identity := range s.config.sourceInfo.Identities {
-			expected[index] = duty.Duty{Identity: identity, Family: sha256.Sum256([]byte(s.config.sourceInfo.Families[index]))}
-		}
-		checkErr := roles.CheckSourceExposures(sourceProducer("exposure", s.config.root), expected, s.sourceExposureBound())
+		checkErr := duty.CheckRetainedSourceGuard(context.Background(), s.config.localRoles,
+			sourceProducer("exposure", s.config.root), expected, s.sourceExposureBound())
 		if checkErr != nil {
-			checkErr = errors.Join(&RecoveryRequiredError{Reason: "retained Source guard is invalid"}, err, checkErr)
+			return errors.Join(&RecoveryRequiredError{Reason: "retained Source guard could not be verified"}, err, checkErr)
 		}
-		return errors.Join(checkErr, roles.Close())
+		return nil
 	}
 	return s.releaseJoinedSourceWaveAt(now)
 }

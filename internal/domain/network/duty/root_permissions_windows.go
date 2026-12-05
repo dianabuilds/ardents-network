@@ -12,6 +12,9 @@ func validateRetainedRootPermissions(string) error {
 	return errors.New("retained participation repair is unavailable on Windows")
 }
 
+// Windows custody uses the native DACL check under the held root lease.
+func retainedRecordMode(mode os.FileMode) bool { return mode.IsRegular() }
+
 func validateOwnerOnlyRoot(root string, _ os.FileInfo) error {
 	return durablefile.EnforceOwnerOnlyRoot(root, durablefile.OwnerOnlyRootRefusal{
 		OwnerSID: "read local role owner SID",

@@ -361,11 +361,12 @@ journal uses the maximum signed 64-bit retry time as a fail-closed marker. It
 cannot arise from ordinary backoff arithmetic; older readers therefore refuse
 new contacts. At the first later trusted time State durably starts the original
 backoff and refuses that attempt without contact. The live Source guard remains
-until a trusted time can bound its release. Recovery with uncertain time verifies
-the original participation history and, when contacts were recorded, the exact
-Source producer without changing it. It refuses missing or insufficient
-retained protection until time is trustworthy, including an already-expired
-producer whose safe absence cannot be established from the retained history.
+until a trusted time can bound its release. Recovery with uncertain time uses
+a read-only check under the original participation lease. It verifies the
+existing history and, when contacts were recorded, the exact Source producer.
+It refuses missing or insufficient retained protection until time is
+trustworthy, including an already-expired producer whose safe absence cannot
+be established from the retained history.
 Neither case accepts a gap.
 
 Source marks transport unavailability, TLS authentication, and response or

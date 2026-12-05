@@ -122,7 +122,7 @@ func openStoreMode(input Config, ctx context.Context, fresh, retained bool) (ope
 		if err := validateRetainedRootPermissions(root); err != nil {
 			return nil, err
 		}
-		if err := verifyRetainedHistory(root); err != nil {
+		if _, err := readRetainedHistory(root); err != nil {
 			return nil, err
 		}
 	} else {

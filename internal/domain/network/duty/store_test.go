@@ -11,7 +11,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/duty"
 )
 
-func TestCheckSourceExposuresRequiresOriginalProducerAndBounds(t *testing.T) {
+func TestCheckRetainedSourceGuardRequiresOriginalProducerAndBounds(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	producer := [32]byte{7}
 	expected := [2]duty.Duty{{Identity: [32]byte{1}, Family: [32]byte{3}}, {Identity: [32]byte{2}, Family: [32]byte{4}}}
@@ -30,7 +30,8 @@ func TestCheckSourceExposuresRequiresOriginalProducerAndBounds(t *testing.T) {
 		{"foreign producer", [32]byte{8}, "live", now.Add(time.Hour), 2, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			store, err := duty.Open(duty.Config{Root: filepath.Join(t.TempDir(), "roles"), Clock: func() time.Time { return now }, Create: true})
+			root := filepath.Join(t.TempDir(), "roles")
+			store, err := duty.Open(duty.Config{Root: root, Clock: func() time.Time { return now }, Create: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -47,11 +48,39 @@ func TestCheckSourceExposuresRequiresOriginalProducerAndBounds(t *testing.T) {
 			if err := store.Replace(test.producer, entries); err != nil {
 				t.Fatal(err)
 			}
-			err = store.CheckSourceExposures(producer, expected, now.Add(time.Hour))
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			err = duty.CheckRetainedSourceGuard(t.Context(), root, producer, &expected, now.Add(time.Hour))
 			if (err == nil) != test.wantOK {
 				t.Fatalf("inspection error = %v, want success %t", err, test.wantOK)
 			}
 		})
+	}
+}
+
+func TestCheckRetainedSourceGuardRefusesToRecoverMissingPointer(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "roles")
+	store, err := duty.Open(duty.Config{Root: root, Clock: time.Now, Create: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := duty.CheckRetainedSourceGuard(t.Context(), root, [32]byte{}, nil, time.Time{}); err != nil {
+		t.Fatalf("complete history without a recorded contact: %v", err)
+	}
+	pointer := filepath.Join(root, "current")
+	if err := os.Remove(pointer); err != nil {
+		t.Fatal(err)
+	}
+	err = duty.CheckRetainedSourceGuard(t.Context(), root, [32]byte{}, nil, time.Time{})
+	if err == nil || err.Error() != "retained participation pointer requires recovery" {
+		t.Fatalf("missing pointer returned %v", err)
+	}
+	if _, err := os.Stat(pointer); !os.IsNotExist(err) {
+		t.Fatalf("check repaired the pointer: %v", err)
 	}
 }
 
