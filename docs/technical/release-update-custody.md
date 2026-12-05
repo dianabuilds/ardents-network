@@ -152,6 +152,8 @@ scrubbing of Go/crypto runtime allocations. Its state
 mutex does not cover foreign I/O/join. Only a fresh independently marked root
 can create Admission or Service signing authority. Existing predecessor Service/Name records
 and quarantine remain inspectable/verifiable/exportable/purgeable evidence.
+On Linux, the Custody command treats SIGTERM and interrupt as cancellation;
+password input restores its original terminal settings before returning.
 Birth admits only the empty native Vault layout; unrelated root files,
 directories or symlinked record directories cannot gain signing provenance.
 Purge removes the selected active Admission ledger too, while retaining floors.
