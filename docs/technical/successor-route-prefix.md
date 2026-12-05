@@ -48,9 +48,11 @@ from the already selected profile, without fallback. The former `carrier`
 package is removed; shared actual-adapter behavior tests belong to the actual opening/composition
 owner and exercise TCP/TLS plus deferred-QUIC refusal of the lower contract. Lower transport
 imports neither adapter, including in tests.
-The shared TCP listener retains one original accepting lifetime and finite
-concurrent authentication capacity. Each native arrival keeps its original
-at-most-ten-second bound; scheduling cannot renew it. Already canceled or closed
+The shared TCP and QUIC listeners each retain one original accepting lifetime
+and finite concurrent authentication capacity. On QUIC a connection keeps its
+original reservation through TLS, first-stream acceptance, and handoff or joined
+disposal of the result. Each native arrival keeps its original at-most-ten-second
+bound, which scheduling cannot renew. Already canceled or closed
 Accept callers neither dispatch nor latch a timeout. An authenticated queued
 carrier remains listener-owned until the original waiter passes its handoff
 check. Close seals admission, interrupts original acceptance/authentication,

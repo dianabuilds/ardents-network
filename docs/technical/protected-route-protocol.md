@@ -71,9 +71,11 @@ direct role handling. The shared finite TLS-handshake reservation applies
 before this classification; source identity or a rejected certificate cannot
 increase it. The shared listener starts each bounded TLS/first-stream
 acceptance interval when that connection arrives, not when the listening duty
-begins waiting. Its maximum remains ten seconds, and caller cancellation still
-bounds the handshake. Listener idle time consumes no peer handshake allowance;
-no HELLO, admission, parent or authority deadline is extended.
+begins waiting. Its maximum remains ten seconds. The listener owns independent
+handshake work within its existing capacity, and cancellation of an individual
+Accept bounds only that caller's wait. Closing the listener interrupts and joins
+work it still owns. Listener idle time consumes no peer handshake allowance.
+No HELLO, admission, parent or authority deadline is extended.
 Use the exact Node/role key from authenticated State, not Web PKI or DNS.
 
 Use the Go 1.27.2 build baseline selected by the
