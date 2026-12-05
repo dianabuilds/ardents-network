@@ -20,7 +20,7 @@ func TestAdmissionBundleQuarantineExportAndConfirmedPurgeRetainFloors(t *testing
 	if err != nil || !exported.TestRestored {
 		t.Fatalf("export/test restore: %+v / %v", exported, err)
 	}
-	quarantine, err := Open(VaultConfig{Root: t.TempDir(), Now: fixture.vault.now})
+	quarantine, err := Open(VaultConfig{Root: testVaultPath(t), Now: fixture.vault.now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestAdmissionRecoveryRefusesRollbackAfterActivePurge(t *testing.T) {
 func TestRetainedNameAndServiceBundlesRemainEvidenceOnly(t *testing.T) {
 	for _, kind := range []AuthorityKind{AuthorityName, AuthorityService} {
 		t.Run(string(kind), func(t *testing.T) {
-			v, err := Open(VaultConfig{Root: t.TempDir()})
+			v, err := Open(VaultConfig{Root: testVaultPath(t)})
 			if err != nil {
 				t.Fatal(err)
 			}

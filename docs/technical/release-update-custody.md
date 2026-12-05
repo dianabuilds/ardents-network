@@ -156,6 +156,20 @@ On Linux, the Custody command treats SIGTERM and interrupt as cancellation;
 password input restores its original terminal settings before returning.
 Birth admits only the empty native Vault layout; unrelated root files,
 directories or symlinked record directories cannot gain signing provenance.
+The Vault opens its protected directory chain and holds the original Vault,
+record and quarantine directories until Close joins the operation. Retained
+records, ledgers, floors and the birth marker stay within those directories.
+The Vault rechecks directory identity, access and its native lease around
+terminal input and before releasing a result. A failed identity or access
+check retires the open Vault. On Windows, the native directory handles deny
+delete sharing along the configured path. Ancestor owner and DACL checks
+protect the path between opens. The Vault checks its own directories and
+files for private DACLs and retains native write-through replacement for
+ledger and floor commits. Existing Vault roots already
+created by Custody can reopen if their owner and protection still satisfy
+these checks. For operator-prepared directories, use private, owner-controlled
+directories for the Vault, records, and quarantine. A refusal leaves existing
+state in place for the operator to inspect and re-protect in place.
 Purge removes the selected active Admission ledger too, while retaining floors.
 A missing, malformed or skipped journal/floor refuses; one authenticated exact
 pending successor may finish its floor under a new original operation.
@@ -252,6 +266,14 @@ the captured reference time. Its output is a bounded public Decision and
 opaque authorization. It does not download artifacts, run a repository,
 maintain an ambient cache, sign metadata, select a mirror, or expose its floor
 storage.
+
+Each floor observation and publication retains the original root and native
+lease. Unix history I/O, staging, recovery and flush resolve through the held
+directory rather than reopening its pathname. Windows retains its existing
+parent/root handles, exclusive lease, creation descriptors and write-through
+publication. Lost custody permanently retires that verifier. A commit reads
+back its successor floors, and the verifier rechecks custody before the final
+cancellation/Close handoff barrier can expose an authorization.
 
 On Windows the history owner requires a volume with persistent ACLs. A new
 root is born with an owner-only protected DACL; an existing root is checked

@@ -34,13 +34,13 @@ func (vault *Vault) issueServiceCredential(ctx context.Context, operation Operat
 	}
 	successorID := serviceSuccessorRecordID(operation.RecordID, request.Commitment)
 	if expired {
-		existing, readErr := readEnvelopeFile(recordPath(vault.records, successorID))
+		existing, readErr := vault.readVaultFile(recordPath(vault.records, successorID), maximumEnvelopeBytes)
 		clear(existing)
 		if readErr != nil {
 			return Receipt{}, ErrInvalid
 		}
 	}
-	sourceRaw, err := readEnvelopeFile(recordPath(vault.records, operation.RecordID))
+	sourceRaw, err := vault.readVaultFile(recordPath(vault.records, operation.RecordID), maximumEnvelopeBytes)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -216,7 +216,7 @@ func serviceSuccessorRecordID(recordID string, commitment [32]byte) string {
 
 func (vault *Vault) ensureServiceSuccessor(recordID string, expected authorityState, password []byte, allowCreation bool, request publication.RequestView) ([]byte, EnvelopeInfo, error) {
 	path := recordPath(vault.records, recordID)
-	raw, err := readEnvelopeFile(path)
+	raw, err := vault.readVaultFile(path, maximumEnvelopeBytes)
 	if err == nil {
 		state, info, openErr := openServiceAuthority(raw, password, expected.Binding)
 		if openErr != nil || !sameAuthorityState(state, expected) {

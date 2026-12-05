@@ -96,7 +96,7 @@ func TestServiceQuarantineCannotSignAndPurgeRetainsFloor(t *testing.T) {
 	if err != nil || !exported.TestRestored {
 		t.Fatal("Service bundle", err)
 	}
-	recovered, err := Open(VaultConfig{Root: t.TempDir(), Now: func() time.Time { return f.now }})
+	recovered, err := Open(VaultConfig{Root: testVaultPath(t), Now: func() time.Time { return f.now }})
 	if err != nil {
 		t.Fatal(err)
 	}

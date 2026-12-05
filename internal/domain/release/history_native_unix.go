@@ -5,7 +5,6 @@ package release
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"syscall"
 )
 
@@ -26,18 +25,6 @@ func (*historyRoot) check(info os.FileInfo) error { return checkHistoryRoot(info
 func (*historyRoot) release() error               { return nil }
 func checkHistoryObject(*os.File, bool) error     { return nil }
 
-// New history objects use the host's private creation semantics.
-func createHistoryFile(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-}
-func createHistoryDirectory(path string) error { return os.Mkdir(path, 0700) }
-func createHistoryTempDirectory(parent, prefix string) (string, error) {
-	return os.MkdirTemp(parent, prefix)
-}
-func createHistoryTempFile(parent, prefix string) (*os.File, error) {
-	return os.CreateTemp(parent, prefix)
-}
-
 type historyLease struct {
 	file      *os.File
 	directory *os.File
@@ -51,8 +38,8 @@ func checkHistoryRoot(info os.FileInfo) error {
 	}
 	return nil
 }
-func acquireHistoryLease(root string) (historyLease, error) {
-	d, err := os.OpenFile(root, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+func acquireHistoryLease(root string, files *os.Root) (historyLease, error) {
+	d, err := files.OpenFile(".", os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return historyLease{}, err
 	}
@@ -63,7 +50,7 @@ func acquireHistoryLease(root string) (historyLease, error) {
 	if err != nil {
 		return historyLease{}, errors.Join(err, d.Close())
 	}
-	f, err := os.OpenFile(filepath.Join(root, floorStoreLockName), os.O_RDWR|syscall.O_NOFOLLOW, 0)
+	f, err := files.OpenFile(floorStoreLockName, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return historyLease{}, errors.Join(err, d.Close())
 	}
@@ -97,11 +84,57 @@ func (l *historyLease) release() error {
 	l.directory = nil
 	return err
 }
-func durableRename(from, to string) error { return os.Rename(from, to) }
-func syncDirectory(path string) error {
-	f, err := os.Open(path)
+
+func (l *historyLease) checkIdentity(root *os.Root) error {
+	if l.file == nil || l.directory == nil {
+		return ErrTrustUnavailable
+	}
+	dir, dirErr := l.directory.Stat()
+	held, heldErr := root.Stat(".")
+	file, fileErr := l.file.Stat()
+	named, namedErr := root.Lstat(floorStoreLockName)
+	if dirErr != nil || heldErr != nil || fileErr != nil || namedErr != nil ||
+		!os.SameFile(l.original, dir) || !os.SameFile(dir, held) || !os.SameFile(file, named) ||
+		!file.Mode().IsRegular() || file.Mode() != named.Mode() || file.Mode().Perm()&0077 != 0 {
+		return errors.Join(ErrTrustUnavailable, dirErr, heldErr, fileErr, namedErr)
+	}
+	stat, ok := file.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
+		return ErrTrustUnavailable
+	}
+	before, originalOK := l.original.Sys().(*syscall.Stat_t)
+	after, currentOK := held.Sys().(*syscall.Stat_t)
+	if !originalOK || !currentOK || before.Uid != after.Uid || before.Gid != after.Gid {
+		return ErrTrustUnavailable
+	}
+	return nil
+}
+
+func (s *floorStore) createFile(path string) (*os.File, error) {
+	return s.openFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+}
+func (s *floorStore) createDirectory(path string) error {
+	name, err := s.relative(path)
 	if err != nil {
 		return err
 	}
-	return errors.Join(f.Sync(), f.Close())
+	return s.files.Mkdir(name, 0700)
+}
+func (s *floorStore) rename(from, to string) error {
+	a, err := s.relative(from)
+	if err != nil {
+		return err
+	}
+	b, err := s.relative(to)
+	if err != nil {
+		return err
+	}
+	return s.files.Rename(a, b)
+}
+func (s *floorStore) syncDirectory(path string) error {
+	file, err := s.open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(file.Sync(), file.Close())
 }

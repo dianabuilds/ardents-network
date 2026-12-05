@@ -65,7 +65,7 @@ func (vault *Vault) issueAdmissionPermission(ctx context.Context, operation Oper
 	if err != nil || sha256.Sum256(decoded.AuthorityKey[:]) != operation.Expected.IDCommitment {
 		return Receipt{}, ErrInvalid
 	}
-	raw, err := readEnvelopeFile(recordPath(vault.records, operation.RecordID))
+	raw, err := vault.readVaultFile(recordPath(vault.records, operation.RecordID), maximumEnvelopeBytes)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -227,7 +227,7 @@ func admissionLedgerPath(root, recordID string) (string, error) {
 }
 
 func (vault *Vault) openCurrentAdmissionAuthority(recordID string, password []byte, expected AuthorityBinding) (authorityState, EnvelopeInfo, error) {
-	baseRaw, err := readEnvelopeFile(recordPath(vault.records, recordID))
+	baseRaw, err := vault.readVaultFile(recordPath(vault.records, recordID), maximumEnvelopeBytes)
 	if err != nil {
 		return authorityState{}, EnvelopeInfo{}, err
 	}
@@ -270,7 +270,7 @@ func (vault *Vault) currentAdmissionAuthorityFromBase(basePlaintext []byte, base
 		clear(base.AdmissionJournal)
 		return authorityState{}, EnvelopeInfo{}, err
 	}
-	raw, err := readEnvelopeFile(path)
+	raw, err := vault.readVaultFile(path, maximumEnvelopeBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		if !floorEqualsState(floor, base) {
 			clear(base.RootMaterial)
@@ -340,7 +340,7 @@ func (vault *Vault) writeAdmissionSuccessor(recordID string, source authoritySta
 	if err != nil {
 		return EnvelopeInfo{}, err
 	}
-	if _, err := os.Lstat(path); err == nil {
+	if _, err := vault.storage.directory(vault.root).root.Lstat(filepath.Base(path)); err == nil {
 		if sameAuthorityState(source, expected) {
 			return sourceInfo, nil
 		}
@@ -365,11 +365,11 @@ func (vault *Vault) writeAdmissionSuccessor(recordID string, source authoritySta
 	if err := vault.check(); err != nil {
 		return EnvelopeInfo{}, err
 	}
-	if err := writeAtomicPrivate(path, envelope); err != nil {
+	if err := vault.storage.directory(vault.root).writeAtomic(filepath.Base(path), envelope); err != nil {
 		clear(envelope)
 		return EnvelopeInfo{}, err
 	}
-	if err := verifyPersistedEnvelope(path, envelope); err != nil {
+	if err := verifyPersistedEnvelope(vault.storage.directory(vault.root), filepath.Base(path), envelope); err != nil {
 		return EnvelopeInfo{}, err
 	}
 	info, err := inspectEnvelope(envelope)

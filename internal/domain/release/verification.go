@@ -150,6 +150,11 @@ func (v *Verifier) Evaluate(ctx context.Context, in Inputs) Decision {
 	}
 	in = freezeInputs(in)
 	decision := evaluate(work, in, &operationStore{floorStore: v.store, ctx: work, original: ctx})
+	if decision.Outcome == outcomeReleaseAccepted || decision.Outcome == outcomeNoUpdate {
+		if err := v.store.checkHistoryIdentity(); err != nil {
+			decision = reject(outcomeReleaseUnavailable, "history unavailable before handoff", err)
+		}
+	}
 	// Linearize handoff against Close under the same admission lock. Cancellation
 	// after a durable effect retains floors but cannot expose an authorization.
 	v.mu.Lock()

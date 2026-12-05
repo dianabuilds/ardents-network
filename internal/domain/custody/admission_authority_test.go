@@ -7,7 +7,7 @@ import (
 )
 
 func TestCreateAdmissionAuthorityKeepsSigningKeyEncrypted(t *testing.T) {
-	vault, err := Open(VaultConfig{Root: t.TempDir()})
+	vault, err := Open(VaultConfig{Root: testVaultPath(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

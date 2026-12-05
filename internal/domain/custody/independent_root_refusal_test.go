@@ -10,7 +10,10 @@ import (
 func TestAuthorityBirthRejectsForeignRootBeforeSecretsOrProvenance(t *testing.T) {
 	for _, kind := range []AuthorityKind{AuthorityService, AuthorityAdmission} {
 		t.Run(string(kind), func(t *testing.T) {
-			root := t.TempDir()
+			root := testVaultPath(t)
+			if err := createVaultDirectory(root); err != nil {
+				t.Fatal(err)
+			}
 			foreign := filepath.Join(root, "another-owner.state")
 			if err := os.WriteFile(foreign, []byte("retained foreign owner evidence"), 0600); err != nil {
 				t.Fatal(err)
@@ -50,20 +53,18 @@ func TestAuthorityBirthRejectsForeignRootBeforeSecretsOrProvenance(t *testing.T)
 func TestAuthorityBirthRejectsSymlinkedRecordDirectories(t *testing.T) {
 	for _, directory := range []string{"records", "quarantine"} {
 		t.Run(directory, func(t *testing.T) {
-			root, foreign := t.TempDir(), t.TempDir()
+			root, foreign := testVaultPath(t), t.TempDir()
+			if err := createVaultDirectory(root); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.Symlink(foreign, filepath.Join(root, directory)); err != nil {
 				t.Fatal("symlink test environment unavailable", err)
 			}
-			vault, err := Open(VaultConfig{Root: root})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer vault.Close()
-			input := &sequenceSecrets{values: [][]byte{[]byte("independent root test password"), []byte("independent root test password")}}
-			_, err = vault.Execute(t.Context(), Operation{Kind: OperationCreateServiceAuthority,
-				Binding: AuthorityBinding{Kind: AuthorityService, Environment: [32]byte{1}, Network: [32]byte{2}, Root: [32]byte{3}}}, input)
-			if !errors.Is(err, ErrInvalid) || len(input.values) != 2 {
-				t.Fatal("symlinked root reached authority creation or secrets", err)
+			if vault, err := Open(VaultConfig{Root: root}); !errors.Is(err, ErrInvalid) {
+				if vault != nil {
+					_ = vault.Close()
+				}
+				t.Fatal("Vault opened a symlinked record directory", err)
 			}
 			if _, err := os.Lstat(filepath.Join(root, "independent-root")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("symlinked root gained provenance", err)

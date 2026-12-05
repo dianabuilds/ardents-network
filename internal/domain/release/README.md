@@ -56,6 +56,13 @@ marker или floors любой верхней роли не создаёт init
 `FloorSet.Complete` принадлежит Release и проверяет наличие versions/digests
 всех четырёх ролей; retained opening и Installation используют одно правило.
 Полная detached проекция не аутентифицирует metadata и не выдаёт authorization.
+Все операции с floors проверяют исходный каталог и удерживаемую lease; потеря
+любой из этих связей навсегда прекращает работу данного Verifier. На Unix
+чтение, публикация, восстановление и flush разрешают имена через удерживаемый
+`os.Root`. Windows сохраняет native parent/root pins, original lease, точные
+creation descriptors и write-through rename. Подтверждённые floors перечитываются
+после commit; перед финальной передачей authorization повторяется проверка
+исходной custody вне state mutex. Отмена и Close сохраняют свой handoff barrier.
 Linux-only `CheckHistoryPath` сопоставляет canonical declaration вызывающего с
 исходным Verifier, проверяет удерживаемые с открытия native directory и lock-file
 identities до и после чтения floors под его operation gate. Подмена до первого
