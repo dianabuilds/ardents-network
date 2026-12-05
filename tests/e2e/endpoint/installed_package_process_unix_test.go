@@ -19,12 +19,13 @@ import (
 	"time"
 )
 
-// TestUbuntuDebInstallsOnlyProgramAndStaticEnrollmentBytes proves the first
-// installed Endpoint package shape with a real command artifact. It runs dpkg
-// against a test-owned package database/image root instead of modifying the
-// host. The selected Linux package-e2e profile executes this test as root
-// because dpkg and setpriv must create and verify root-owned package files
-// before the Endpoint runs as an unprivileged user.
+// TestUbuntuDebInstallsOnlyProgramAndStaticEnrollmentBytes proves exclusive
+// package publication and the first installed Endpoint package shape with a
+// real command artifact. It runs dpkg against a test-owned package
+// database/image root instead of modifying the host. The selected Linux
+// package-e2e profile executes this test as root because dpkg and setpriv must
+// create and verify root-owned package files before the Endpoint runs as an
+// unprivileged user.
 func TestUbuntuDebInstallsOnlyProgramAndStaticEnrollmentBytes(t *testing.T) {
 	if _, err := exec.LookPath("dpkg-deb"); err != nil {
 		t.Fatal("installed Endpoint package process profile requires dpkg-deb")
@@ -35,6 +36,7 @@ func TestUbuntuDebInstallsOnlyProgramAndStaticEnrollmentBytes(t *testing.T) {
 	if _, err := exec.LookPath("setpriv"); err != nil {
 		t.Fatal("installed Endpoint package process profile requires setpriv")
 	}
+	verifyUbuntuDebPublicationBoundary(t)
 	command := buildArdents(t)
 	bundle, enrolled, alphaInput, keys, rootBytes := enrolledRuntimeBundleWithKeys(t, command)
 	staticRoot := packageStaticEnrollment(t, bundle, filepath.Base(enrolled))

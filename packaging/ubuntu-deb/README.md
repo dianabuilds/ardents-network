@@ -12,7 +12,8 @@ an updater.
   directory, containing `SHA256SUMS`, `RELEASE`, the Release root, and metadata
   but **not** the executable; and
 - `ARDENTS_PACKAGE_OUTPUT`: an absolute path outside the repository for the
-  generated `.deb`.
+  generated `.deb`; its direct existing parent must be owned by the builder
+  and must not be group- or other-writable.
 
 The package contains only:
 
