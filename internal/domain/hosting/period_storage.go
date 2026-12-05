@@ -25,6 +25,11 @@ const (
 	hostingSchema        = "ardents-hosting-budget-v1"
 )
 
+type periodJournal struct {
+	root     *os.Root
+	syncFile func(*os.File) error
+}
+
 func openHostingRoot(path string) (*os.Root, error) {
 	if !pathcheck.IsCleanAbsolute(path) {
 		return nil, errors.New("hosting root is invalid")
@@ -76,19 +81,20 @@ func initializeHosting(path string, policy Policy, reading counters.Reading, now
 	// The initializer owns this directory through actual close. A late close
 	// failure remains an uncertain initialization, including after readback.
 	defer func() { outcome = errors.Join(outcome, root.Close()) }()
+	journal := periodJournal{root: root, syncFile: (*os.File).Sync}
 	policyBytes, err := json.Marshal(policy)
 	if err != nil {
 		return err
 	}
 	digest := sha256.Sum256(policyBytes)
-	if err := createHostingFile(root, periodPolicyPinFile, []byte(hex.EncodeToString(digest[:]))); err != nil {
+	if err := journal.createFile(periodPolicyPinFile, []byte(hex.EncodeToString(digest[:]))); err != nil {
 		return err
 	}
-	if err := createHostingFile(root, periodLeaseFile, nil); err != nil {
+	if err := journal.createFile(periodLeaseFile, nil); err != nil {
 		return err
 	}
 	state := hostingState{Schema: hostingSchema, Policy: policy, Used: policy.InitialUsedBytes, Observed: now, Reading: reading}
-	if err := writeHostingState(root, state); err != nil {
+	if err := journal.writeState(state); err != nil {
 		return err
 	}
 	parent, err := os.Open(filepath.Dir(path))
@@ -98,23 +104,18 @@ func initializeHosting(path string, policy Policy, reading counters.Reading, now
 	return errors.Join(parent.Sync(), parent.Close())
 }
 
-func createHostingFile(root *os.Root, name string, body []byte) error {
-	_, err := createHostingOriginal(root, name, body)
-	return err
-}
-
-func createHostingOriginal(root *os.Root, name string, body []byte) (os.FileInfo, error) {
-	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+func (j periodJournal) createFile(name string, body []byte) error {
+	file, err := j.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	count, writeErr := file.Write(body)
 	if writeErr == nil && count != len(body) {
 		writeErr = io.ErrShortWrite
 	}
-	syncErr := file.Sync()
-	info, statErr := file.Stat()
-	return info, errors.Join(writeErr, syncErr, statErr, file.Close())
+	syncErr := j.syncFile(file)
+	_, statErr := file.Stat()
+	return errors.Join(writeErr, syncErr, statErr, file.Close())
 }
 
 func readHostingFile(root *os.Root, name string, maximum int64) ([]byte, error) {
@@ -139,11 +140,21 @@ func readHostingFile(root *os.Root, name string, maximum int64) ([]byte, error) 
 	return body, nil
 }
 
-func readHostingState(root *os.Root) (hostingState, error) {
-	if _, err := root.Lstat(periodPendingFile); !errors.Is(err, os.ErrNotExist) {
-		return hostingState{}, errors.New("hosting state has an unfinished write")
+func (j periodJournal) readState(forSample bool) (hostingState, error) {
+	if _, err := j.root.Lstat(periodPendingFile); err == nil {
+		return hostingState{}, errors.Join(ErrUncertain, errors.New("hosting state has an unfinished write"))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return hostingState{}, errors.New("hosting pending file is unavailable")
 	}
-	return readCommittedHostingState(root)
+	// Rename can make a file-synced replacement visible even when the writer's
+	// directory sync failed. Sample may reuse these bytes without a write of
+	// its own, so confirm the directory before readback under the same lease.
+	if forSample {
+		if err := j.syncDirectory(); err != nil {
+			return hostingState{}, errors.Join(ErrUncertain, err)
+		}
+	}
+	return readCommittedHostingState(j.root)
 }
 
 func readCommittedHostingState(root *os.Root) (hostingState, error) {
@@ -213,7 +224,7 @@ func decodeHostingCanonical(raw []byte, output any) error {
 	return nil
 }
 
-func writeHostingState(root *os.Root, state hostingState) error {
+func (j periodJournal) writeState(state hostingState) error {
 	body, err := json.Marshal(state)
 	if err != nil {
 		return err
@@ -227,22 +238,26 @@ func writeHostingState(root *os.Root, state hostingState) error {
 	if err != nil || len(raw) > maxPeriodStateBytes {
 		return errors.New("hosting state exceeds its bound")
 	}
-	if err := createHostingFile(root, periodPendingFile, raw); err != nil {
+	if err := j.createFile(periodPendingFile, raw); err != nil {
 		return err
 	}
-	if err := root.Rename(periodPendingFile, periodStateFile); err != nil {
+	if err := j.root.Rename(periodPendingFile, periodStateFile); err != nil {
 		return err
 	}
-	directory, err := root.Open(".")
-	if err != nil {
+	if err := j.syncDirectory(); err != nil {
 		return err
 	}
-	if err := errors.Join(directory.Sync(), directory.Close()); err != nil {
-		return err
-	}
-	confirmed, err := readHostingFile(root, periodStateFile, maxPeriodStateBytes)
+	confirmed, err := readHostingFile(j.root, periodStateFile, maxPeriodStateBytes)
 	if err != nil || !bytes.Equal(raw, confirmed) {
 		return errors.New("hosting commit could not be confirmed")
 	}
 	return nil
+}
+
+func (j periodJournal) syncDirectory() error {
+	directory, err := j.root.Open(".")
+	if err != nil {
+		return err
+	}
+	return errors.Join(j.syncFile(directory), directory.Close())
 }

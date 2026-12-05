@@ -9,9 +9,13 @@ Installed Endpoint file transfer uses no provider journal. Forwarding and JOIN r
 The `internal/domain/hosting` owner provides Initialize,
 Open, Observe, Sample, Reserve, Close and Reservation.Release. Policy, Traffic and
 Observation retain finite provider-period bounds and separate Tx/Rx counts.
-Sample shares confirmed persisted observations up to one second old; every read
-still checks the journal under its exclusive lease. There is no global in-memory
-cache or process/cgroup placement. Reservations always measure fresh counters.
+Sample shares confirmed persisted observations up to one second old. Under the
+exclusive lease it checks for an unfinished write, syncs the period directory
+and reads back the journal before reusing a measurement. A visible
+`budget.pending` makes subsequent operations and reopen return
+`ErrUncertain`. The observe command reports `storage-uncertain`.
+There is no global in-memory cache or process/cgroup placement. Reservations
+always measure fresh counters.
 
 Fresh roots use ardents-hosting-budget-v1 and budget.pin, budget.lock,
 budget.json and budget.pending. Old period roots refuse without effects;

@@ -18,8 +18,8 @@ import (
 type Budget struct{ *budgetState }
 
 type budgetState struct {
+	periodJournal
 	gate     chan struct{}
-	root     *os.Root
 	measure  func([]string) (counters.Reading, error)
 	now      func() time.Time
 	closed   bool
@@ -72,7 +72,12 @@ func openHosting(path string, measure func([]string) (counters.Reading, error), 
 	if err != nil {
 		return nil, err
 	}
-	owner := &Budget{&budgetState{gate: make(chan struct{}, 1), root: root, measure: measure, now: now}}
+	owner := &Budget{&budgetState{
+		periodJournal: periodJournal{root: root, syncFile: (*os.File).Sync},
+		gate:          make(chan struct{}, 1),
+		measure:       measure,
+		now:           now,
+	}}
 	owner.gate <- struct{}{}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -145,7 +150,7 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 	if err != nil {
 		return empty, unavailable, err
 	}
-	state, err := readHostingState(owner.root)
+	state, err := owner.readState(maximumAge > 0)
 	if err != nil {
 		return empty, unavailable, errors.Join(err, lease.close())
 	}
@@ -177,7 +182,7 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 	}
 	// Even a refused reservation must retain already incurred host traffic.
 	if !recent || change != nil {
-		if err := writeHostingState(owner.root, state); err != nil {
+		if err := owner.writeState(state); err != nil {
 			return empty, unavailable, errors.Join(ErrUncertain, err, lease.close())
 		}
 	}

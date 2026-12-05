@@ -105,6 +105,15 @@ func TestHostingCompiledCLIInitializationAndObservation(t *testing.T) {
 		result.Observation.ReservedBytes != 0 || result.ObservedAt == nil || result.ValidUntil == nil {
 		t.Fatal("observation", result, err)
 	}
+	if err := os.WriteFile(filepath.Join(plan.Root, "budget.pending"), []byte("unfinished"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err = command("observe", map[string]string{"root": plan.Root})
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || result.Outcome != "storage-uncertain" ||
+		result.Phase != "execute" || result.Observation != nil || result.ObservedAt != nil || result.ValidUntil != nil {
+		t.Fatal("observation with pending write", result, err)
+	}
 }
 
 func TestHostingOTLPContainsOnlyFiniteAttributes(t *testing.T) {
