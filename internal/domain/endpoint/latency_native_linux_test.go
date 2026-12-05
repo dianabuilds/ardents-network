@@ -431,7 +431,7 @@ func latencyDeclarations(root string) ([]byte, []byte, error) {
 // latencyFundPermission drives the original Request -> external approval ->
 // Import handover. The signing key never enters this MainPID; the root driver
 // approves the exact qualified request and writes the signed response.
-func latencyFundPermission(ctx context.Context, holder *stock.Owner, permission PermissionPlan, check func() error) error {
+func latencyFundPermission(ctx context.Context, holder *stock.Owner, permission PermissionPlan, check func() error) (result error) {
 	if err := retirePermissionHandover(permission.RequestPath, permission.ResponsePath, check); err != nil {
 		return err
 	}
@@ -443,10 +443,19 @@ func latencyFundPermission(ctx context.Context, holder *stock.Owner, permission 
 	if err != nil {
 		return err
 	}
-	if err := publishPermissionRequest(permission.RequestPath, request, check); err != nil {
+	parent, err := openPermissionParent(permission.RequestPath)
+	if err != nil {
 		return err
 	}
-	return awaitPermissionResponse(ctx, permission.ResponsePath, digest, decoded.Permission.NotAfter, holder, check)
+	defer func() {
+		if closeErr := parent.root.Close(); closeErr != nil {
+			result = errors.Join(result, closeErr)
+		}
+	}()
+	if err := publishPermissionRequestAnchored(permission.RequestPath, request, check, parent); err != nil {
+		return err
+	}
+	return awaitPermissionResponseAnchored(ctx, permission.ResponsePath, digest, decoded.Permission.NotAfter, holder, check, parent)
 }
 
 // warmLoop measures new Connections 1-30 s after the prior read in the same

@@ -5,13 +5,30 @@ package endpoint
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
+	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 )
+
+func publishPermissionRequest(path string, raw []byte, check func() error) error {
+	return publishPermissionRequestAnchored(path, raw, check, nil)
+}
+
+func readPermissionResponse(path string) ([]byte, error) {
+	return readPermissionResponseAnchored(path, nil)
+}
+
+func awaitPermissionResponse(ctx context.Context, path string, digest [32]byte, deadline time.Time, holder *stock.Owner, check func() error) error {
+	return awaitPermissionResponseAnchored(ctx, path, digest, deadline, holder, check, nil)
+}
 
 func TestInstalledPermissionWaitDistinguishesMissingParent(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "handover")
@@ -48,8 +65,123 @@ func TestInstalledPermissionWaitDistinguishesMissingParent(t *testing.T) {
 		return nil
 	})
 	cancel()
-	if checks != 1 || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "permission parent unavailable") {
+	if checks != 0 || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "permission parent unavailable") {
 		t.Fatalf("missing parent was retried: checks=%d err=%v", checks, err)
+	}
+}
+
+func TestInstalledPermissionWaitRefusesReplacedParentBetweenPolls(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "handover")
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	request, response := filepath.Join(parent, "request"), filepath.Join(parent, "response")
+	if err := publishPermissionRequest(request, []byte("public request"), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	checks := 0
+	err := awaitPermissionResponse(ctx, response, [32]byte{}, time.Now().Add(time.Minute), nil, func() error {
+		checks++
+		if checks == 2 {
+			if err := os.Rename(parent, parent+"-original"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(parent, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if checks == 3 {
+			cancel()
+		}
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "permission parent changed") {
+		t.Fatalf("replacement parent was not refused: checks=%d err=%v", checks, err)
+	}
+}
+
+func TestInstalledPermissionWaitRefusesParentReplacedAfterPublication(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "handover")
+	if err := os.Mkdir(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	request, response := filepath.Join(directory, "request"), filepath.Join(directory, "response")
+	parent, err := openPermissionParent(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.root.Close()
+	if err := publishPermissionRequestAnchored(request, []byte("public request"), func() error { return nil }, parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(directory, directory+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(response, bytes.Repeat([]byte{7}, 228), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = awaitPermissionResponseAnchored(t.Context(), response, [32]byte{}, time.Now().Add(time.Minute), nil, func() error { return nil }, parent)
+	if err == nil || !strings.Contains(err.Error(), "permission parent changed") {
+		t.Fatalf("replacement parent was not refused after publication: %v", err)
+	}
+}
+
+func TestInstalledPermissionHandoverImportsSignedResponse(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	facts, _ := participantStockFactsAt(t, now, 1)
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(key)
+	copy(facts.IssuanceAuthorityKey[:], public)
+	holder, err := stock.Open(t.TempDir(), admission.AllocationUser, func() (admission.AuthorityFacts, time.Time, error) {
+		return facts, now, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	request, digest, err := holder.Request([3]uint32{0, 4, 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := admission.DecodePermissionRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	permission := decoded.Permission
+	copy(permission.Signature[:], ed25519.Sign(key, admission.PermissionTranscript(permission)))
+	response, err := admission.EncodePermission(permission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := openPermissionParent(filepath.Join(directory, "request"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.root.Close()
+	check := func() error { return nil }
+	if err := publishPermissionRequestAnchored(filepath.Join(directory, "request"), request, check, parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "response"), response, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := awaitPermissionResponseAnchored(t.Context(), filepath.Join(directory, "response"), digest, permission.NotAfter, holder, check, parent); err != nil {
+		t.Fatalf("signed Permission was refused: %v", err)
+	}
+	if err := holder.CheckPermission(t.Context(), facts, now); err != nil {
+		t.Fatalf("Stock did not retain the signed Permission: %v", err)
 	}
 }
 

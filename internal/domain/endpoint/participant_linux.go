@@ -215,16 +215,28 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 			}
 			return nil
 		}
-		if err := publishPermissionRequest(permission.RequestPath, request, permissionCheck); err != nil {
-			return phase, errors.Join(ErrUnavailable, err)
-		}
-		if err := report(ctx, Progress{Phase: "permission-pending", Role: name, Digest: digest}); err != nil {
-			if err == ctx.Err() {
-				return phase, err
+		handoverErr := func() (result error) {
+			parent, err := openPermissionParent(permission.RequestPath)
+			if err != nil {
+				return errors.Join(ErrUnavailable, err)
 			}
-			return phase, errors.Join(ErrUnavailable, err)
-		}
-		if err := awaitPermissionResponse(ctx, permission.ResponsePath, digest, decoded.Permission.NotAfter, holder, permissionCheck); err != nil {
+			defer func() {
+				if closeErr := parent.root.Close(); closeErr != nil {
+					result = errors.Join(result, closeErr)
+				}
+			}()
+			if err := publishPermissionRequestAnchored(permission.RequestPath, request, permissionCheck, parent); err != nil {
+				return errors.Join(ErrUnavailable, err)
+			}
+			if err := report(ctx, Progress{Phase: "permission-pending", Role: name, Digest: digest}); err != nil {
+				if err == ctx.Err() {
+					return err
+				}
+				return errors.Join(ErrUnavailable, err)
+			}
+			return awaitPermissionResponseAnchored(ctx, permission.ResponsePath, digest, decoded.Permission.NotAfter, holder, permissionCheck, parent)
+		}()
+		if err := handoverErr; err != nil {
 			return phase, err
 		}
 		if err := report(ctx, Progress{Phase: "permission-accepted", Role: name, Digest: digest}); err != nil {

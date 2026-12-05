@@ -668,9 +668,10 @@ checks do not replace the independent authority checks for later Stock effects.
 Each selected role's Permission request and response use distinct files in the
 same parent directory, checked during plan construction and declaration
 validation and rechecked by the file handover.
-An absent response remains pending only if its private parent is present and
-unchanged during that read. Loss of the parent is a refusal, not a missing
-response; the read also refuses a parent replacement observed during that read.
+The handover retains its original private parent from request publication until
+response import. An absent response remains pending only while that parent is
+still linked at its original path. Loss or replacement of the parent is a
+refusal, not a missing response.
 Once Administration is
 listening, an authorized snapshot request starts the Publication. Bodyless
 Publish refuses.
