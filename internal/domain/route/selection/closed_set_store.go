@@ -91,8 +91,8 @@ func openClosedSetsMode(config ClosedSetConfig, opening closedSetOpening, acquir
 		if err := inspectClosedSetRoot(root); err != nil {
 			return nil, err
 		}
-		retained, name, err := loadClosedSets(root)
-		if err != nil || retained.NetworkID != config.NetworkID {
+		retained, name, err := loadClosedSets(root, config.NetworkID)
+		if err != nil {
 			return nil, errors.New("closed Entry retained authority unavailable")
 		}
 		owner.state, owner.name = retained, name
@@ -111,7 +111,7 @@ func inspectClosedSetRoot(root string) error {
 	return inspectStoreRoot(root, closedSetGrammar())
 }
 
-func loadClosedSets(root string) (closedSetState, string, error) {
+func loadClosedSets(root string, network [32]byte) (closedSetState, string, error) {
 	floor, exists, err := loadWatermark(root)
 	if err != nil || !exists {
 		return closedSetState{}, "", errors.New("closed Entry floor unavailable")
@@ -131,7 +131,7 @@ func loadClosedSets(root string) (closedSetState, string, error) {
 		}
 	}
 	retained, err := readClosedSetGeneration(root, floor.name)
-	if err != nil || retained.Generation != floor.generation {
+	if err != nil || retained.Generation != floor.generation || retained.NetworkID != network {
 		return closedSetState{}, "", errors.New("closed Entry floor target unavailable")
 	}
 	if retained.Previous != "" {

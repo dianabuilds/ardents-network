@@ -54,6 +54,75 @@ func TestInstallationFirstPreparationAndRetainedOpening(t *testing.T) {
 	}
 }
 
+func TestRetainedInstallationRefusesForeignNetworkBeforePointerRecovery(t *testing.T) {
+	for _, pointer := range []string{"missing", "behind"} {
+		t.Run(pointer, func(t *testing.T) {
+			view := installationView(t, 1)
+			root := ownedRootFixture(t)
+			config := InstallationConfig{EntryRoot: root, Current: func() (network.RuntimeView, error) { return view, nil }}
+			if err := InitializeInstallation(config); err != nil {
+				t.Fatal(err)
+			}
+			owner, err := OpenRetainedInstallation(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			selected, err := selectEntryPair(owner.entries, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			previous := owner.entries.state.Previous
+			if previous == "" {
+				t.Fatal("fixture did not create an earlier generation")
+			}
+			if err := owner.Close(); err != nil {
+				t.Fatal(err)
+			}
+			current := filepath.Join(root, "current")
+			expectedCurrent, err := os.ReadFile(current)
+			if err != nil {
+				t.Fatal(err)
+			}
+			watermark, err := os.ReadFile(filepath.Join(root, "watermark"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pointer == "missing" {
+				err = os.Remove(current)
+			} else {
+				err = os.WriteFile(current, []byte(previous+"\n"), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := entryHistoryFiles(t, root)
+			view = installationView(t, 2)
+			if foreign, err := OpenRetainedInstallation(config); err == nil {
+				_ = foreign.Close()
+				t.Fatal("accepted foreign Network history")
+			}
+			if !maps.Equal(before, entryHistoryFiles(t, root)) {
+				t.Fatal("foreign Network refusal changed Entry history")
+			}
+			view = installationView(t, 1)
+			owner, err = OpenRetainedInstallation(config)
+			if err != nil {
+				t.Fatalf("original Network could not recover pointer: %v", err)
+			}
+			recovered := entryHistoryFiles(t, root)
+			if recovered["current"] != string(expectedCurrent) || recovered["watermark"] != string(watermark) {
+				t.Fatal("recovery did not restore the original pointer and preserve the floor")
+			}
+			if got, err := selectEntryPair(owner.entries, 3); err != nil || got != selected {
+				t.Fatalf("recovery changed the retained pair: %v", err)
+			}
+			if err := owner.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func entryHistoryFiles(t *testing.T, root string) map[string]string {
 	t.Helper()
 	entries, err := os.ReadDir(root)
