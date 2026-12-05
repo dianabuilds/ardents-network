@@ -661,7 +661,11 @@ The new canonical `ardents-next endpoint start-installed` continuation exposes
 the separate AAI4 and Administration Interfaces after original startup, signed
 State and finite Stock handover. Reader-only continuation opens no Publisher
 owner or Administration listener. Dual-role startup waits for both role
-permissions before opening the Reader listener. Once Administration is
+permissions and rechecks all selected original Stock owners against one fresh
+authority and hour immediately before each listener opens. An expired role,
+changed authority or hour crossing during those checks refuses startup; these
+checks do not replace the independent authority checks for later Stock effects.
+Once Administration is
 listening, an authorized snapshot request starts the Publication. Bodyless
 Publish refuses.
 After the joined Store ACK, Publication joins the registration pair's setup-only

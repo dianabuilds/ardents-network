@@ -169,6 +169,33 @@ func (o *Owner) Import(digest [32]byte, raw []byte) error {
 	return o.permission.acceptResponse(p, now, digest, grant)
 }
 
+// CheckPermission refuses unless the retained, signed permission is current
+// both at the shared admission phase and at this owner's fresh observation.
+// The supplied phase cannot confer authority or extend the permission lifetime.
+func (o *Owner) CheckPermission(ctx context.Context, phase admission.AuthorityFacts, at time.Time) error {
+	if ctx == nil {
+		return errors.New("holder unavailable")
+	}
+	if err := o.beginUse(); err != nil {
+		return err
+	}
+	defer o.users.Done()
+	profile, observedAt, observedErr := o.observeAndLock()
+	defer o.mu.Unlock()
+	current, now, err := o.current(profile, observedAt, observedErr)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if at.IsZero() || phase.ValidateAt(at) != nil || current != phase || now.Before(at) ||
+		!o.permission.CurrentFor(phase, at) || !o.permission.CurrentFor(current, now) {
+		return errors.New("holder permission is not current in the admission phase")
+	}
+	return nil
+}
+
 func (o *Owner) clear() {
 	o.active = nil
 	if o.permission != nil {

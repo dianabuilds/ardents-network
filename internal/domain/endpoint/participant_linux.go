@@ -291,6 +291,9 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 			if err != nil {
 				return phase, errors.Join(ErrUnavailable, err)
 			}
+			if err := checkSelectedPermissions(ctx, observe, holders, plan.Role); err != nil {
+				return phase, errors.Join(ErrUnavailable, err)
+			}
 			administrationServer, err := administration.Listen(plan.AdministrationSocket, publisherOwner,
 				func(caller context.Context, size int64, receive func(context.Context, io.Writer) error) error {
 					if err := publisherOwner.StageSnapshot(caller, snapshotStorage, size, receive); err != nil {
@@ -311,6 +314,9 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 			return phase, errors.Join(ErrUnavailable, err)
 		}
 		phase = "reader-listener"
+		if err := checkSelectedPermissions(ctx, observe, holders, plan.Role); err != nil {
+			return phase, errors.Join(ErrUnavailable, err)
+		}
 		server, err := endpointserver.Listen(plan.ApplicationSocket, readerOwner)
 		if err != nil {
 			return phase, errors.Join(ErrUnavailable, err)
@@ -321,6 +327,33 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		startupMeasurement.End()
 		return "running", runParticipant(ctx, cancel, network.Wait, owner.Failed(), server, administrationFailure)
 	}
+}
+
+// checkSelectedPermissions ties each original Stock owner to one freshly
+// observed phase. A second observation rejects a change while checking roles;
+// later Stock effects still perform their own independent authority checks.
+func checkSelectedPermissions(ctx context.Context, observe func() (admission.AuthorityFacts, time.Time, error), holders map[string]*stock.Owner, role string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	profile, at, err := observe()
+	if err != nil || at.IsZero() || profile.ValidateAt(at) != nil {
+		return errors.Join(errors.New("permission admission authority unavailable"), err)
+	}
+	roles := []string{"reader"}
+	if role != "reader" {
+		roles = append(roles, "publisher")
+	}
+	for _, name := range roles {
+		if err := holders[name].CheckPermission(ctx, profile, at); err != nil {
+			return errors.Join(errors.New("selected permission unavailable: "+name), err)
+		}
+	}
+	last, end, err := observe()
+	if err != nil || last != profile || end.Before(at) || !end.Truncate(time.Hour).Equal(at.Truncate(time.Hour)) || last.ValidateAt(end) != nil {
+		return errors.Join(errors.New("permission admission phase changed"), err)
+	}
+	return ctx.Err()
 }
 
 // A snapshot report belongs to both the participant and the Administration
