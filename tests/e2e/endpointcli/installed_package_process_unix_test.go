@@ -40,6 +40,18 @@ func TestUbuntuDebInstallsOnlyProgramAndStaticEnrollmentBytes(t *testing.T) {
 	if output, err := builder.CombinedOutput(); err != nil {
 		t.Fatalf("build Ubuntu package: %v\n%s", err, output)
 	}
+	packageBytes, err := os.ReadFile(packagePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeat := exec.CommandContext(t.Context(), "sh", packageBuilder(t))
+	repeat.Env = builder.Env
+	if output, err := repeat.CombinedOutput(); err == nil || !strings.Contains(string(output), "refusing to overwrite package output") {
+		t.Fatalf("repeat did not refuse the existing package: %v\n%s", err, output)
+	}
+	if got, err := os.ReadFile(packagePath); err != nil || !bytes.Equal(got, packageBytes) {
+		t.Fatal("repeat changed the published package", err)
+	}
 	foreign := filepath.Join(staticRoot, "ardents-custody-linux-amd64")
 	writeEnrollmentFile(t, foreign, []byte("foreign Custody distribution"), 0o600)
 	rejected := filepath.Join(t.TempDir(), "rejected.deb")

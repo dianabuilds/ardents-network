@@ -16,6 +16,43 @@ case "$ARDENTS_PACKAGE_OUTPUT" in
   *) echo "ARDENTS_PACKAGE_OUTPUT must be absolute" >&2; exit 2 ;;
 esac
 
+output_name=$(basename -- "$ARDENTS_PACKAGE_OUTPUT")
+output_parent=$(dirname -- "$ARDENTS_PACKAGE_OUTPUT")
+case "$output_name" in
+  '' | . | .. | */*) echo "ARDENTS_PACKAGE_OUTPUT must name a package file" >&2; exit 2 ;;
+esac
+if [ ! -d "$output_parent" ] || [ -L "$output_parent" ]; then
+  echo "package output parent must be a direct existing directory" >&2
+  exit 2
+fi
+
+# Keep the caller's directory for relative build inputs. Opening '.' after cd
+# holds the actual output directory, never a re-resolved path to the parent.
+exec 8<.
+cd -P -- "$output_parent"
+exec 9<.
+cd -P -- /proc/self/fd/8
+exec 8<&-
+output_parent_fd=/proc/self/fd/9
+if [ "$(stat -Lc '%u' -- "$output_parent_fd")" != "$(id -u)" ]; then
+  echo "package output parent must be owned by the builder" >&2
+  exit 2
+fi
+case $(stat -Lc '%A' -- "$output_parent_fd") in
+  ?????w???? | ????????w?)
+    echo "package output parent must not be group or other writable" >&2
+    exit 2 ;;
+esac
+output_parent_identity=$(stat -Lc '%d:%i' -- "$output_parent_fd")
+check_output_parent() {
+  if [ -L "$output_parent" ] || [ "$(stat -Lc '%d:%i' -- "$output_parent")" != "$output_parent_identity" ]; then
+    echo "package output parent changed" >&2
+    return 1
+  fi
+}
+check_output_parent
+package_output="$output_parent_fd/$output_name"
+
 if [ ! -f "$ARDENTS_PACKAGE_PROGRAM" ] || [ -L "$ARDENTS_PACKAGE_PROGRAM" ]; then
   echo "package program must be a direct regular file" >&2
   exit 2
@@ -28,16 +65,26 @@ if [ ! -f "$ARDENTS_PACKAGE_STATIC_ROOT/SHA256SUMS" ] || [ ! -f "$ARDENTS_PACKAG
   echo "package static root lacks SHA256SUMS or RELEASE" >&2
   exit 2
 fi
-if [ -e "$ARDENTS_PACKAGE_OUTPUT" ]; then
+if [ -e "$package_output" ] || [ -L "$package_output" ]; then
   echo "refusing to overwrite package output" >&2
   exit 2
 fi
 
-package_stage=$(mktemp -d "${TMPDIR:-/tmp}/ardents-ubuntu-deb.XXXXXX")
+package_stage=''
+output_stage=''
 cleanup() {
-  rm -rf "$package_stage"
+  if [ -n "$output_stage" ]; then
+    rm -f -- "$output_stage/package.deb"
+    rmdir -- "$output_stage"
+  fi
+  if [ -n "$package_stage" ]; then
+    rm -rf -- "$package_stage"
+  fi
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+package_stage=$(mktemp -d "${TMPDIR:-/tmp}/ardents-ubuntu-deb.XXXXXX")
+output_stage=$(mktemp -d "$output_parent_fd/.ardents-deb.XXXXXX")
 
 static_destination="$package_stage/usr/share/ardents/enrollment/$ARDENTS_PACKAGE_VERSION"
 mkdir -p "$package_stage/DEBIAN" "$package_stage/usr/bin" "$package_stage/usr/lib/ardents" "$static_destination"
@@ -66,4 +113,13 @@ chmod 0644 "$static_destination"/*
 printf '%s\n' '#!/bin/sh' 'exec /usr/lib/ardents/ardents "$@"' > "$package_stage/usr/bin/ardents"
 chmod 0755 "$package_stage/usr/bin/ardents"
 
-dpkg-deb --build --root-owner-group "$package_stage" "$ARDENTS_PACKAGE_OUTPUT"
+dpkg-deb --build --root-owner-group "$package_stage" "$output_stage/package.deb"
+sync -- "$output_stage/package.deb"
+check_output_parent
+# -T requires the exact output leaf and rejects every existing destination.
+ln -T -- "$output_stage/package.deb" "$package_output"
+rm -- "$output_stage/package.deb"
+rmdir -- "$output_stage"
+output_stage=''
+sync -- "$output_parent_fd"
+check_output_parent
