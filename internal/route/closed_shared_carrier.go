@@ -44,6 +44,25 @@ type ClosedSharedCarrierListener interface {
 	Close() error
 }
 
+type closedSharedPeerFailure struct{ err error }
+
+func (failure *closedSharedPeerFailure) Error() string { return failure.err.Error() }
+func (failure *closedSharedPeerFailure) Unwrap() error { return failure.err }
+
+// IsClosedSharedPeerFailure reports an error caused by one rejected shared
+// carrier peer. Callers may continue accepting unrelated connections.
+func IsClosedSharedPeerFailure(err error) bool {
+	var failure *closedSharedPeerFailure
+	return errors.As(err, &failure)
+}
+
+func markClosedSharedPeerFailure(err error) error {
+	if err == nil || IsClosedSharedPeerFailure(err) {
+		return err
+	}
+	return &closedSharedPeerFailure{err: err}
+}
+
 // ListenClosedSharedCarrier creates the one v3 listener shared by direct role
 // and Node Carrier TLS. The verifier must read current authenticated State at
 // classification time; a rejected certificate is closed before ARDP work.
@@ -69,7 +88,12 @@ func ListenClosedSharedCarrier(profile CarrierProfile, endpoint string, certific
 		if err != nil {
 			return nil, errors.Join(err, transport.Close(), socket.Close())
 		}
-		return &closedSharedQUICListener{listener: listener, transport: transport, socket: socket, verify: verify}, nil
+		running := &closedSharedQUICListener{listener: listener, transport: transport, socket: socket, verify: verify,
+			connections: make(chan *quic.Conn, handshakeLimit), acceptErrors: make(chan error, 1),
+			results: make(chan closedSharedQUICAcceptResult, handshakeLimit), closing: make(chan struct{})}
+		running.activities.Add(1)
+		go running.acceptConnections()
+		return running, nil
 	default:
 		return nil, errors.New("closed shared carrier profile is unsupported")
 	}
@@ -79,6 +103,7 @@ type closedSharedQUICHandshakeContextKey struct{}
 
 type closedSharedQUICHandshakeReservation struct {
 	slots    chan struct{}
+	arrived  time.Time
 	stop     func() bool
 	released chan struct{}
 	once     sync.Once
@@ -88,7 +113,7 @@ func closedSharedQUICHandshakeContext(slots chan struct{}) func(context.Context,
 	return func(ctx context.Context, _ *quic.ClientInfo) (context.Context, error) {
 		select {
 		case slots <- struct{}{}:
-			reservation := &closedSharedQUICHandshakeReservation{slots: slots, released: make(chan struct{})}
+			reservation := &closedSharedQUICHandshakeReservation{slots: slots, arrived: time.Now(), released: make(chan struct{})}
 			reservation.stop = context.AfterFunc(ctx, reservation.releaseSlot)
 			return context.WithValue(ctx, closedSharedQUICHandshakeContextKey{}, reservation), nil
 		default:
@@ -98,9 +123,13 @@ func closedSharedQUICHandshakeContext(slots chan struct{}) func(context.Context,
 }
 
 func (reservation *closedSharedQUICHandshakeReservation) release() {
-	if reservation != nil && reservation.stop != nil && reservation.stop() {
+	if reservation == nil || reservation.stop == nil {
+		return
+	}
+	if reservation.stop() {
 		reservation.releaseSlot()
 	}
+	<-reservation.released
 }
 
 func (reservation *closedSharedQUICHandshakeReservation) releaseSlot() {
@@ -166,66 +195,176 @@ admitted:
 func (listener *closedSharedTCPListener) Close() error { return listener.listener.Close() }
 
 type closedSharedQUICListener struct {
-	transport *quic.Transport
-	socket    net.PacketConn
-	closeOnce sync.Once
-	closeErr  error
-	listener  *quic.Listener
-	verify    ClosedSharedPeerVerifier
+	transport    *quic.Transport
+	socket       net.PacketConn
+	closeOnce    sync.Once
+	closeErr     error
+	listener     *quic.Listener
+	verify       ClosedSharedPeerVerifier
+	connections  chan *quic.Conn
+	acceptErrors chan error
+	results      chan closedSharedQUICAcceptResult
+	closing      chan struct{}
+	activityMu   sync.Mutex
+	closed       bool
+	activities   sync.WaitGroup
+}
+
+type closedSharedQUICAcceptResult struct {
+	carrier ClosedSharedCarrier
+	err     error
+}
+
+func (listener *closedSharedQUICListener) beginActivity() bool {
+	listener.activityMu.Lock()
+	defer listener.activityMu.Unlock()
+	if listener.closed {
+		return false
+	}
+	listener.activities.Add(1)
+	return true
+}
+
+func (listener *closedSharedQUICListener) acceptConnections() {
+	defer listener.activities.Done()
+	for {
+		connection, err := listener.listener.Accept(context.Background())
+		if err != nil {
+			select {
+			case listener.acceptErrors <- err:
+			case <-listener.closing:
+			}
+			return
+		}
+		select {
+		case listener.connections <- connection:
+		case <-listener.closing:
+			listener.closePendingConnection(connection)
+			return
+		}
+	}
 }
 
 func (listener *closedSharedQUICListener) Accept(ctx context.Context, handshakeTimeout time.Duration) (ClosedSharedCarrier, error) {
 	if ctx == nil || handshakeTimeout <= 0 || handshakeTimeout > 10*time.Second {
 		return ClosedSharedCarrier{}, errors.New("closed shared carrier acceptance is invalid")
 	}
-	var connection *quic.Conn
-	for {
-		var err error
-		connection, err = listener.listener.Accept(ctx)
-		if err != nil {
-			return ClosedSharedCarrier{}, err
-		}
-		reservation, _ := connection.Context().Value(closedSharedQUICHandshakeContextKey{}).(*closedSharedQUICHandshakeReservation)
-		if reservation == nil {
-			_ = connection.CloseWithError(1, "handshake-capacity-unavailable")
-			continue
-		}
-		defer reservation.release()
-		goto admitted
+	if !listener.beginActivity() {
+		return ClosedSharedCarrier{}, net.ErrClosed
 	}
-admitted:
-	deadline := time.Now().Add(handshakeTimeout)
+	defer listener.activities.Done()
+	for {
+		select {
+		case result := <-listener.results:
+			return result.carrier, result.err
+		case connection := <-listener.connections:
+			reservation, _ := connection.Context().Value(closedSharedQUICHandshakeContextKey{}).(*closedSharedQUICHandshakeReservation)
+			if reservation == nil {
+				_ = connection.CloseWithError(1, "handshake-capacity-unavailable")
+				continue
+			}
+			if !listener.beginActivity() {
+				listener.closePendingConnection(connection)
+				return ClosedSharedCarrier{}, net.ErrClosed
+			}
+			go listener.acceptCarrier(ctx, handshakeTimeout, connection, reservation)
+		case err := <-listener.acceptErrors:
+			return ClosedSharedCarrier{}, err
+		case <-listener.closing:
+			return ClosedSharedCarrier{}, net.ErrClosed
+		case <-ctx.Done():
+			return ClosedSharedCarrier{}, ctx.Err()
+		}
+	}
+}
+
+func (listener *closedSharedQUICListener) acceptCarrier(ctx context.Context, handshakeTimeout time.Duration, connection *quic.Conn, reservation *closedSharedQUICHandshakeReservation) {
+	defer listener.activities.Done()
+	defer reservation.release()
+	result := listener.finishCarrier(ctx, handshakeTimeout, connection, reservation)
+	if ctx.Err() != nil {
+		listener.closeResult(result)
+		return
+	}
+	select {
+	case listener.results <- result:
+	case <-ctx.Done():
+		listener.closeResult(result)
+	case <-listener.closing:
+		listener.closeResult(result)
+	}
+}
+
+func (listener *closedSharedQUICListener) finishCarrier(ctx context.Context, handshakeTimeout time.Duration, connection *quic.Conn, reservation *closedSharedQUICHandshakeReservation) closedSharedQUICAcceptResult {
+	deadline := reservation.arrived.Add(handshakeTimeout)
 	classified, err := classifyClosedSharedTLS(connection.ConnectionState().TLS, listener.verify)
 	if err != nil {
 		_ = connection.CloseWithError(1, "carrier-peer-invalid")
-		return ClosedSharedCarrier{}, err
+		return closedSharedQUICAcceptResult{err: markClosedSharedPeerFailure(err)}
 	}
 	attempt, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	stream, err := connection.AcceptStream(attempt)
 	if err != nil {
 		_ = connection.CloseWithError(1, "carrier-stream-invalid")
-		return ClosedSharedCarrier{}, err
+		return closedSharedQUICAcceptResult{err: markClosedSharedPeerFailure(err)}
 	}
 	carrier := &closedRoleQUICCarrier{stream: stream, connection: connection}
 	if err := carrier.SetDeadline(deadline); err != nil {
 		_ = carrier.Close()
-		return ClosedSharedCarrier{}, err
+		return closedSharedQUICAcceptResult{err: markClosedSharedPeerFailure(err)}
 	}
 	if err := carrier.SetDeadline(time.Time{}); err != nil {
 		_ = carrier.Close()
-		return ClosedSharedCarrier{}, err
+		return closedSharedQUICAcceptResult{err: markClosedSharedPeerFailure(err)}
 	}
 	classified.Connection = carrier
-	return classified, nil
+	return closedSharedQUICAcceptResult{carrier: classified}
+}
+
+func (listener *closedSharedQUICListener) closePendingConnection(connection *quic.Conn) {
+	if connection == nil {
+		return
+	}
+	_ = connection.CloseWithError(1, "shared-listener-closed")
+	reservation, _ := connection.Context().Value(closedSharedQUICHandshakeContextKey{}).(*closedSharedQUICHandshakeReservation)
+	reservation.release()
+}
+
+func (listener *closedSharedQUICListener) closeResult(result closedSharedQUICAcceptResult) {
+	if result.carrier.Connection != nil {
+		_ = result.carrier.Connection.Close()
+	}
 }
 
 func (listener *closedSharedQUICListener) Close() error {
 	listener.closeOnce.Do(func() {
+		listener.activityMu.Lock()
+		listener.closed = true
+		close(listener.closing)
+		listener.activityMu.Unlock()
 		// Listener.Close alone leaves accepted connections and their UDP socket
 		// owned by quic-go. Join the transport before releasing the local socket
 		// so a completed duty can immediately reopen its State-selected address.
 		listener.closeErr = errors.Join(listener.listener.Close(), listener.transport.Close(), listener.socket.Close())
+		listener.activities.Wait()
+		for {
+			select {
+			case connection := <-listener.connections:
+				listener.closePendingConnection(connection)
+			default:
+				goto results
+			}
+		}
+	results:
+		for {
+			select {
+			case result := <-listener.results:
+				listener.closeResult(result)
+			default:
+				return
+			}
+		}
 	})
 	return listener.closeErr
 }
