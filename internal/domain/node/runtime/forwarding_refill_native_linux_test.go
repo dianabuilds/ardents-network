@@ -39,7 +39,7 @@ import (
 // and parent refill execute inside the genuine original Node command, with its
 // producer, receiving journal and Hosting reservations.
 func TestNativeNodeParentRefillAndReopenBothCarriers(t *testing.T) {
-	testParentRefillAndReopen(t, []string{"refill", "capacity-before-spend", "unmetered"})
+	testParentRefillAndReopen(t, false, []string{"refill", "capacity-before-spend", "unmetered"})
 }
 
 // The isolated Linux profile launches the real command directly through two
@@ -50,10 +50,14 @@ func TestDirectForwardingJoinedReturn(t *testing.T) {
 			t.Fatalf("direct profile requires absent %s: %v", socket, err)
 		}
 	}
-	testParentRefillAndReopen(t, []string{"contended-original", "contended-refill"})
+	testParentRefillAndReopen(t, true, []string{"contended-original", "contended-refill"})
 }
 
-func testParentRefillAndReopen(t *testing.T, modes []string) {
+func TestDirectForwardingJournalRetirement(t *testing.T) {
+	testParentRefillAndReopen(t, true, []string{"pending-at-return", "pending-at-refill"})
+}
+
+func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 	binary := processfixture.PinnedCommand(t)
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
@@ -142,7 +146,7 @@ func testParentRefillAndReopen(t *testing.T, modes []string) {
 					}
 					release()
 					var process *processfixture.NativeProcess
-					if mode == "contended-original" || mode == "contended-refill" {
+					if direct {
 						process = processfixture.StartDirectRole(t, "forwarding", binary, "--config", planPath)
 					} else {
 						process = processfixture.StartFreshRole(t, "forwarding", binary, planPath, 90)
@@ -218,6 +222,31 @@ func testParentRefillAndReopen(t *testing.T, modes []string) {
 						if err != nil || before.ReservedBytes != (64<<20)+(128<<10) {
 							t.Fatal("original Node reservation", before, err)
 						}
+					}
+					if mode == "pending-at-return" || mode == "pending-at-refill" {
+						pending := filepath.Join(budgetRoot, "budget.pending")
+						marker := []byte("unfinished provider transaction")
+						if err := os.WriteFile(pending, marker, 0600); err != nil {
+							t.Fatal(err)
+						}
+						if mode == "pending-at-return" {
+							err = conn.Close()
+						} else {
+							err = ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, second...)})
+						}
+						if err != nil {
+							t.Fatal(err)
+						}
+						process.FailedJoin(t, "hosting")
+						retained, err := os.ReadFile(filepath.Join(spend, "closed-token-spends"))
+						if err != nil || !bytes.Equal(retained, firstSpend) {
+							t.Fatal("journal failure changed accepted spends", err)
+						}
+						retained, err = os.ReadFile(pending)
+						if err != nil || !bytes.Equal(retained, marker) {
+							t.Fatal("journal failure changed pending transaction", err)
+						}
+						return
 					}
 					if mode == "contended-original" {
 						stopAndRestartAfterLeaseWait(t, process, binary, planPath, budgetRoot, budget, end)

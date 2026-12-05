@@ -195,12 +195,15 @@ func (l *nodeLifetime) observeReceiving(binding receiving.Receiver) (receiving.O
 // supervise checks participation while the Route watcher
 // observes signed State.
 func (l *nodeLifetime) supervise() {
+	uncertainty := l.budget.Uncertainty()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-l.ctx.Done():
 			l.deny(l.caller.Err(), "caller")
+		case <-uncertainty.Done():
+			l.deny(context.Cause(uncertainty), "hosting")
 		case <-l.role.Done():
 			l.deny(nil, "route")
 		case <-ticker.C:
@@ -275,6 +278,16 @@ func (l *nodeLifetime) joinedStartupFailure(result error) error {
 	return &startupFailure{cause: result, fact: l.failure.snapshot(l.first)}
 }
 
+// checkJournals denies transport effects as soon as an original owner
+// reports lost continuity, including while the supervisor is waking up.
+func (l *nodeLifetime) checkJournals() error {
+	if cause := context.Cause(l.budget.Uncertainty()); cause != nil {
+		l.deny(cause, "hosting")
+		return l.retired
+	}
+	return nil
+}
+
 // serve acquires the listener effects after every required owner and original
 // participation precede them. A later listener/startup failure joins any acquired
 // physical users before cleanup removes this conservative live producer. The
@@ -285,7 +298,16 @@ func (l *nodeLifetime) serve() error {
 		return err
 	}
 	authority := l.authority
-	authority.Current = l.hooks.current
+	authority.Current = func() (network.RuntimeView, error) {
+		if err := l.checkJournals(); err != nil {
+			return network.RuntimeView{}, err
+		}
+		view, err := l.hooks.current()
+		if err == nil {
+			err = l.checkJournals()
+		}
+		return view, err
+	}
 	config := l.hooks.listenerConfig()
 	config.Authority = authority
 	config.Certificate = l.hooks.certificate()
@@ -347,7 +369,13 @@ func (l *nodeLifetime) openReceiving(retained bool, binding receiving.Receiver, 
 		open = receiving.OpenRetained
 	}
 	var err error
-	l.receiving, err = open(l.spendRoot, binding, observe)
+	l.receiving, err = open(l.spendRoot, binding, func() (receiving.Observation, error) {
+		view, err := observe()
+		if err == nil {
+			err = l.checkJournals()
+		}
+		return view, err
+	})
 	return err
 }
 

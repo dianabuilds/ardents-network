@@ -19,11 +19,13 @@ type Budget struct{ *budgetState }
 
 type budgetState struct {
 	periodJournal
-	gate     chan struct{}
-	measure  func([]string) (counters.Reading, error)
-	now      func() time.Time
-	closed   bool
-	closeErr error
+	uncertainty       context.Context
+	reportUncertainty context.CancelCauseFunc
+	gate              chan struct{}
+	measure           func([]string) (counters.Reading, error)
+	now               func() time.Time
+	closed            bool
+	closeErr          error
 }
 
 // Initialize explicitly creates a new local period from operator inputs.
@@ -72,7 +74,9 @@ func openHosting(path string, measure func([]string) (counters.Reading, error), 
 	if err != nil {
 		return nil, err
 	}
+	uncertainty, report := context.WithCancelCause(context.Background())
 	owner := &Budget{&budgetState{
+		uncertainty: uncertainty, reportUncertainty: report,
 		periodJournal: periodJournal{root: root, syncFile: (*os.File).Sync},
 		gate:          make(chan struct{}, 1),
 		measure:       measure,
@@ -101,6 +105,16 @@ func (owner *Budget) Observe(ctx context.Context) (Observation, error) {
 		return Observation{Protect: true, Drain: true}, err
 	}
 	return observation, nil
+}
+
+// Uncertainty signals the first ambiguous journal operation on this handle.
+// Its cause is retained while the original borrowers finish their returns.
+// An unmetered role has no Budget and hence no such signal.
+func (owner *Budget) Uncertainty() context.Context {
+	if owner == nil || owner.budgetState == nil {
+		return context.Background()
+	}
+	return owner.uncertainty
 }
 
 // Close releases this handle only. Unreleased work reservations remain durable.
@@ -139,7 +153,14 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 	if err := owner.enter(ctx); err != nil {
 		return empty, unavailable, err
 	}
-	defer owner.leave()
+	defer func() {
+		// Publish before another transaction can enter. The worker returns
+		// its own result and never waits for consumers of the signal.
+		if errors.Is(returnedErr, ErrUncertain) {
+			owner.reportUncertainty(returnedErr)
+		}
+		owner.leave()
+	}()
 	if owner.closed || ctx.Err() != nil {
 		if ctx.Err() != nil {
 			return empty, unavailable, ctx.Err()

@@ -897,6 +897,11 @@ Forward class allowance before spend. Refill keeps the original reservation,
 deadline and termination dependency. A smaller operator envelope refuses;
 neither a small test workload nor successful HELLO can certify full coverage.
 
+An ambiguous Hosting journal operation seals new Node admission. The original
+supervisor interrupts and joins Receiver workers before closing their owners.
+The first journal cause and independent return failures survive completion.
+Ordinary capacity exhaustion refuses only the request before Spend.
+
 Checks cross owners outside the Node state mutex and compare the signed
 State observation with the original profile and duty. Stop denies locally
 and cancels the original users; Receiver.Close interrupts before its actual

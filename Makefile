@@ -484,7 +484,7 @@ direct-network-check:
 	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
 	go test -c -race -tags node_process_native -o "$$dir/direct.test" ./tests/e2e/node; \
 	go test -c -race -tags node_process_native -o "$$dir/runtime.test" ./internal/domain/node/runtime; \
-	(cd internal/domain/node/runtime && sh ../../../../scripts/node/run-test-group.sh "$$dir/runtime.test" -timeout=3m TestDirectForwardingJoinedReturn); \
+	(cd internal/domain/node/runtime && sh ../../../../scripts/node/run-test-group.sh "$$dir/runtime.test" -timeout=3m TestDirectForwardingJoinedReturn TestDirectForwardingJournalRetirement); \
 	(cd tests/e2e/node && sh ../../../scripts/node/run-test-group.sh "$$dir/direct.test" -timeout=3m TestDirectForwardingCommands TestNativeSourceAuthenticatedDistributionAndJoinedRetirement)
 
 .PHONY: custody-check

@@ -61,6 +61,12 @@ func TestSampleConfirmsRenamedStateAfterUncertainRelease(t *testing.T) {
 		t.Errorf("independent Sample during directory sync failure = %+v, %v", sample, err)
 	}
 	writer.syncFile, reader.syncFile = (*os.File).Sync, (*os.File).Sync
+	if cause := context.Cause(writer.Uncertainty()); cause != releaseErr {
+		t.Fatalf("first uncertainty = %v, want original Release result %v", cause, releaseErr)
+	}
+	if held, err := writer.Reserve(t.Context(), confirmationRequest(*now, 20)); held != nil || !errors.Is(err, failure) {
+		t.Fatalf("new reservation after unconfirmed return = %v, %v", held, err)
+	}
 	if retry := held.ReleaseJoined(); retry != releaseErr {
 		t.Fatalf("second Release = %v, want original %v", retry, releaseErr)
 	}

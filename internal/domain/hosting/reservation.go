@@ -45,6 +45,9 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 	}
 	var reserved, workBytes uint64
 	state, _, err := owner.transact(ctx, 0, func(state *hostingState, now time.Time) error {
+		if cause := context.Cause(owner.uncertainty); cause != nil {
+			return cause
+		}
 		view := state.observation(now)
 		if view.Protect || view.Drain || !now.Before(request.WorkUntil) || request.HoldUntil.After(state.Policy.End) {
 			return ErrCapacity
