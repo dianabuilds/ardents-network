@@ -21,10 +21,8 @@ import (
 // resets or evicts a committed floor, never promotes staging into a committed
 // record and never deletes foreign entries. Staging is uncommitted (never a
 // committed proof, including a complete synced write), so its removal loses no
-// committed publication. With no staging present it is a validating no-op.
-// Open and OpenRetained behavior is unchanged: a fresh opening still
-// removes staging without a dead-unit proof, and a retained opening still
-// refuses it.
+// committed publication. Even with staging already absent, repair confirms
+// the records directory under the lease before reporting success.
 func RepairStage(config Config) (result error) {
 	if !storePlatformSupported || config.Root == "" || config.Network == [32]byte{} {
 		return errors.New("reachability Store configuration or platform unavailable")

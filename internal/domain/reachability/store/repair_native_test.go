@@ -78,7 +78,7 @@ func TestRepairRetainedStoreStageRemovesUncertainStageUnderLeaseAndPreservesFloo
 	}
 }
 
-func TestRepairRetainedStoreStageNoStageIsValidatingNoOp(t *testing.T) {
+func TestRepairRetainedStoreStageAbsentPreservesHistory(t *testing.T) {
 	raw, target, network, profile, at := descriptorfixture.Fixed(3, 0x11)
 	root := t.TempDir()
 	config := descriptorstore.Config{Root: root, Network: network}
@@ -98,7 +98,7 @@ func TestRepairRetainedStoreStageNoStageIsValidatingNoOp(t *testing.T) {
 	}
 	if after := storeRootBytesForTest(t, root); !bytes.Equal(before, after) {
 		// Compare the full byte inventory; map order is irrelevant.
-		t.Fatal("no-op repair changed retained bytes")
+		t.Fatal("repair with absent stage changed retained bytes")
 	}
 	retained, err := descriptorstore.OpenRetained(config)
 	if err != nil {
@@ -107,7 +107,7 @@ func TestRepairRetainedStoreStageNoStageIsValidatingNoOp(t *testing.T) {
 	got, outcome, lookupErr := retained.Lookup(target, profile, at)
 	closeErr := retained.Close()
 	if lookupErr != nil || closeErr != nil || outcome != reachability.Accepted || !bytes.Equal(raw, got) {
-		t.Fatal("no-op repair lost the committed floor", outcome, lookupErr, closeErr)
+		t.Fatal("repair with absent stage lost the committed floor", outcome, lookupErr, closeErr)
 	}
 }
 

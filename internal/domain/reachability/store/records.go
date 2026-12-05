@@ -37,6 +37,8 @@ const (
 	storeStageRefuse
 )
 
+var syncRecordsDirectory = (*os.File).Sync
+
 func (store *Store) restore(retained bool) error {
 	policy := storeStageRemove
 	if retained {
@@ -45,9 +47,8 @@ func (store *Store) restore(retained bool) error {
 	return restoreStoreFloors(store.custody, store.network, store.floors, policy)
 }
 
-// Read the same closed grammar for a live owner, an independently leased stopped
-// inspection or the bounded repair. Only the fresh opener and the bounded repair
-// may select existing stage removal; a retained opening refuses it.
+// Read the same closed grammar for a live owner or the bounded repair. Only
+// the fresh opener and repair may remove staging; a retained opening refuses it.
 func restoreStoreFloors(custody *storeCustody, network [32]byte, floors map[[32]byte]reachability.RetainedFloor, policy storeStagePolicy) error {
 	root := custody.records
 	directory, err := root.Open(".")
@@ -100,7 +101,7 @@ func restoreStoreFloors(custody *storeCustody, network [32]byte, floors map[[32]
 	}
 	// Validate every committed floor before touching the interrupted transaction.
 	// Never rename/promote unacknowledged staging, reset the root or delete foreign
-	// entries. Sync its removal under the same exclusive lease before reopening.
+	// entries.
 	if stage {
 		if policy == storeStageRefuse {
 			return errors.New("reachability retained history has uncertain stage")
@@ -108,11 +109,11 @@ func restoreStoreFloors(custody *storeCustody, network [32]byte, floors map[[32]
 		if err := root.Remove(storeStage); err != nil {
 			return err
 		}
-		if err := custody.syncDirectory.Sync(); err != nil {
-			return err
-		}
 	}
-	return nil
+	// An absent stage can follow a rename or unlink whose directory sync
+	// failed in a previous owner. Confirm the visible names under this lease
+	// before a live Store can acknowledge a floor or repair can return success.
+	return syncRecordsDirectory(custody.syncDirectory)
 }
 
 func (store *Store) write(floor reachability.RetainedFloor) (result error) {
@@ -161,7 +162,7 @@ func (store *Store) write(floor reachability.RetainedFloor) (result error) {
 	if err = store.custody.records.Rename(storeStage, name); err != nil {
 		return err
 	}
-	if err := store.custody.syncDirectory.Sync(); err != nil {
+	if err := syncRecordsDirectory(store.custody.syncDirectory); err != nil {
 		return err
 	}
 	if err := store.custody.remember(name, raw); err != nil {

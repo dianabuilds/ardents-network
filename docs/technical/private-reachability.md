@@ -188,8 +188,13 @@ syncs directory links and creates the marker only after the records directory
 is durable. A marked root with missing records, or an unmarked root with
 retained records, refuses reopening. Any failed record persistence makes the
 current owner unavailable until closed and reopened; it retains its exclusive
-lease in the meantime. This does not claim that a storage device survives
-failures beyond its filesystem's sync guarantees.
+lease in the meantime. Both live opening paths validate the retained floors
+and sync the original records directory under their exclusive lease before
+returning a Store. This confirms an earlier rename before an exact replay can
+return `AlreadyCurrent`. Bounded stage repair also syncs that directory under
+its lease when staging is already absent, so a retry confirms the original
+unlink before State can remove the producer. Durability is bounded by the
+filesystem's sync guarantees.
 If restoring retained records fails during `OpenStore`, the returned error
 includes both the restore failure and any failure to release the exclusive
 lease. No Store handle is returned on that path.

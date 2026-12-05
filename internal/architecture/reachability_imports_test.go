@@ -27,6 +27,7 @@ func reachabilityImport(source, dependency string) importPermission {
 	case modulePath + "/tests/descriptorfixture":
 		switch source {
 		case "internal/domain/reachability/descriptor_draft_test.go", "internal/domain/reachability/descriptor_test.go",
+			"internal/domain/reachability/store/directory_sync_native_test.go",
 			"internal/domain/reachability/lookup_history_test.go", "internal/domain/reachability/store/persistence_crash_linux_amd64_test.go",
 			"internal/domain/reachability/store/lifetime_native_test.go",
 			"internal/domain/reachability/store/publication_native_test.go", "internal/domain/reachability/store/repair_native_test.go",
