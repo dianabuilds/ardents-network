@@ -26,7 +26,7 @@ own entry points. The [package map](package-map.md) records concrete imports.
 | `internal/domain/admission/issuance` | `platform_unix.go` | Serialize authority journals, constrain key or declaration reads, or identify the explicitly selected local console. These operations guard spend and issuance. |
 | `internal/domain/admission/issuerprofile/signing` | `platform_unix.go` | Serialize authority journals, constrain key or declaration reads, or identify the explicitly selected local console. These operations guard spend and issuance. |
 | `internal/domain/admission/quota` | `ledger_unix.go` | Serialize authority journals, constrain key or declaration reads, or identify the explicitly selected local console. These operations guard spend and issuance. |
-| `internal/domain/admission/spending` | `lease_unix.go`, `lease_windows.go`, `sync_windows.go` | Serialize authority journals, constrain key or declaration reads, or identify the explicitly selected local console. These operations guard spend and issuance. |
+| `internal/domain/admission/spending` | `lease_unix.go`, `lease_windows.go`, `sync_unix.go`, `sync_windows.go` | Hold the original spend lease, check native file ownership and link identity, and sync the retained journal directory. |
 | `internal/domain/custody/command` | `terminal_line_linux.go`, `terminal_line_windows.go` | Enforce custody of secret input, output and exclusive vault state. |
 | `internal/domain/custody/delivery` | `private_permission_linux.go`, `private_permission_windows.go` | Enforce custody of secret input, output and exclusive vault state. |
 | `internal/domain/custody` | `durability_windows.go`, `vault_lock_nonwindows.go`, `vault_lock_windows.go` | Enforce custody of secret input, output and exclusive vault state. |
