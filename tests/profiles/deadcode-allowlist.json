@@ -1340,6 +1340,7 @@
           "internal/domain/admission/receiving.Owner.TakeFreshRoot",
           "internal/domain/admission/spending.FreshRoot.Begin",
           "internal/domain/admission/spending.Ledger.TakeFreshRoot",
+          "internal/domain/admission/spending.Ledger.advanceFreshRoot",
           "internal/domain/admission/spending.RootInitialization.Check",
           "internal/domain/admission/spending.RootInitialization.Complete",
           "internal/domain/admission/spending.RootInitialization.check"
