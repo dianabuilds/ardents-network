@@ -2,6 +2,7 @@ package spending
 
 import (
 	"errors"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -239,5 +240,51 @@ func TestFailedFreshDurabilityCannotIssueFactOnReopen(t *testing.T) {
 	defer reopened.Close()
 	if _, err := reopened.TakeFreshRoot(); err == nil {
 		t.Fatal("reopened uncertain creation minted freshness")
+	}
+}
+
+func TestFreshRootRevocationReturnsDuringSpendAppend(t *testing.T) {
+	binding := Binding{NetworkID: [32]byte{1}, ProfileDigest: [32]byte{2}, ReceiverNodeID: [32]byte{3}, ReceiverDutyGeneration: 4}
+	ledger, err := Open(t.TempDir(), binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close()
+	fact, err := ledger.TakeFreshRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entered, resume := make(chan struct{}), make(chan struct{})
+	ledger.openAppendFile = func(path string) (closedSpendAppendFile, error) {
+		close(entered)
+		<-resume
+		return os.OpenFile(path, os.O_RDWR, 0)
+	}
+	done := make(chan error, 1)
+	window := time.Unix(1_800_000_000, 0).UTC().Truncate(time.Hour)
+	go func() { done <- ledger.Spend(make([]byte, 354), window, window) }()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatal("spend returned before append", err)
+	}
+	revoked := make(chan struct{})
+	go func() {
+		ledger.InvalidateFreshRoot()
+		close(revoked)
+	}()
+	select {
+	case <-revoked:
+	case <-time.After(time.Second):
+		t.Error("revocation waited for append")
+	}
+	close(resume)
+	if err := <-done; err != nil {
+		t.Fatal("original spend", err)
+	}
+	<-revoked
+	if _, err := fact.Begin(binding); err == nil {
+		t.Fatal("revoked fact began initialization")
 	}
 }

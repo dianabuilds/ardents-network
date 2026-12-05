@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
@@ -49,7 +50,7 @@ type Ledger struct {
 	lease          closedSpendLease
 	custody        *spendCustody
 	openAppendFile func(string) (closedSpendAppendFile, error)
-	freshRootPhase uint8
+	freshRootPhase atomic.Uint32
 }
 
 func newSpendLedger(path string, binding Binding) *Ledger {
@@ -165,7 +166,7 @@ func openSpendHistory(root string, binding Binding, syncRoot func(string) error,
 		return fail(err)
 	}
 	if fresh {
-		ledger.freshRootPhase = freshRootAvailable
+		ledger.freshRootPhase.Store(freshRootAvailable)
 	}
 	return ledger, nil
 }

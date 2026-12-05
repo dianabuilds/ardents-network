@@ -3,7 +3,7 @@ package spending
 import "errors"
 
 const (
-	freshRootAvailable uint8 = iota + 1
+	freshRootAvailable uint32 = iota + 1
 	freshRootTaken
 	freshRootInitializing
 	freshRootFinished
@@ -22,18 +22,9 @@ type RootInitialization struct{ owner *Ledger }
 
 // TakeFreshRoot transfers the creation fact once, before any admission attempt.
 func (ledger *Ledger) TakeFreshRoot() (*FreshRoot, error) {
-	if ledger == nil {
-		return nil, errors.New("fresh receiving root unavailable")
-	}
-	ledger.mu.Lock()
-	defer ledger.mu.Unlock()
-	if ledger.closed || ledger.Failure().Err() != nil || ledger.freshRootPhase != freshRootAvailable {
-		return nil, errors.New("fresh receiving root unavailable")
-	}
-	if err := ledger.checkOriginal(); err != nil {
+	if err := ledger.advanceFreshRoot(freshRootAvailable, freshRootTaken); err != nil {
 		return nil, err
 	}
-	ledger.freshRootPhase = freshRootTaken
 	return &FreshRoot{owner: ledger}, nil
 }
 
@@ -43,9 +34,7 @@ func (ledger *Ledger) InvalidateFreshRoot() {
 	if ledger == nil {
 		return
 	}
-	ledger.mu.Lock()
-	defer ledger.mu.Unlock()
-	ledger.freshRootPhase = 0
+	ledger.freshRootPhase.Store(0)
 }
 
 // Begin consumes the fact for exactly the original public receiving binding.
@@ -55,19 +44,16 @@ func (fact *FreshRoot) Begin(binding Binding) (*RootInitialization, error) {
 		return nil, errors.New("fresh receiving root unavailable")
 	}
 	ledger := fact.owner
-	ledger.mu.Lock()
-	defer ledger.mu.Unlock()
-	if ledger.closed || ledger.Failure().Err() != nil || ledger.freshRootPhase != freshRootTaken {
-		return nil, errors.New("fresh receiving root unavailable")
+	next := freshRootInitializing
+	if binding != ledger.binding {
+		next = freshRootFinished
 	}
-	if err := ledger.checkOriginal(); err != nil {
+	if err := ledger.advanceFreshRoot(freshRootTaken, next); err != nil {
 		return nil, err
 	}
-	ledger.freshRootPhase = freshRootFinished
-	if binding != ledger.binding {
+	if next == freshRootFinished {
 		return nil, errors.New("fresh receiving root binding differs")
 	}
-	ledger.freshRootPhase = freshRootInitializing
 	return &RootInitialization{owner: ledger}, nil
 }
 
@@ -87,17 +73,30 @@ func (initialization *RootInitialization) check(complete bool) error {
 	if initialization == nil || initialization.owner == nil {
 		return errors.New("receiving root initialization unavailable")
 	}
-	ledger := initialization.owner
+	next := freshRootInitializing
+	if complete {
+		next = freshRootFinished
+	}
+	return initialization.owner.advanceFreshRoot(freshRootInitializing, next)
+}
+
+// The mutex protects the original journal handles through the custody check.
+// Revocation can race that I/O: commit even a read-only Check against the
+// expected phase afterwards. No transition can restore the revoked phase.
+func (ledger *Ledger) advanceFreshRoot(from, to uint32) error {
+	if ledger == nil {
+		return errors.New("fresh receiving root unavailable")
+	}
 	ledger.mu.Lock()
 	defer ledger.mu.Unlock()
-	if ledger.closed || ledger.Failure().Err() != nil || ledger.freshRootPhase != freshRootInitializing {
-		return errors.New("receiving root initialization unavailable")
+	if ledger.closed || ledger.Failure().Err() != nil || ledger.freshRootPhase.Load() != from {
+		return errors.New("fresh receiving root unavailable")
 	}
 	if err := ledger.checkOriginal(); err != nil {
 		return err
 	}
-	if complete {
-		ledger.freshRootPhase = freshRootFinished
+	if !ledger.freshRootPhase.CompareAndSwap(from, to) {
+		return errors.New("fresh receiving root unavailable")
 	}
 	return nil
 }
