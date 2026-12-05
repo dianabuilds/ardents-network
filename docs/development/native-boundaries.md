@@ -49,7 +49,7 @@ own entry points. The [package map](package-map.md) records concrete imports.
 | `internal/domain/publication/durable` | `lease_unix.go`, `lease_windows.go` | Pin original publication and instance state through commit and retirement. |
 | `internal/domain/publication/instance` | `custody_unix.go` | Pin original publication and instance state through commit and retirement. |
 | `internal/domain/reachability/store` | `lease_unix.go`, `lease_windows.go` | Fence replacement of the descriptor history and synchronize durable effects. |
-| `internal/domain/release` | `history_binding_linux.go`, `history_native_unix.go`, `history_native_windows.go` | Bind signed release files, journal identity or repair evidence to the original generation. |
+| `internal/domain/release` | `history_native_unix.go`, `history_native_windows.go` | Bind signed release files, journal identity or repair evidence to the original generation. |
 | `internal/domain/release/infrastructure/launch` | `node_repair_linux.go`, `repair_linux.go`, `source_repair_linux.go` | Bind signed release files, journal identity or repair evidence to the original generation. |
 | `internal/domain/release/infrastructure/signing` | `node_release_arguments_linux.go`, `node_release_linux.go`, `release_key_command_linux.go`, `source_release_linux.go` | Bind signed release files, journal identity or repair evidence to the original generation. |
 | `internal/domain/route/introduction` | `slot_history_unix.go`, `slot_history_watch_darwin.go`, `slot_history_watch_linux.go` | Pin and monitor original Introduction slot history to prevent reuse. |

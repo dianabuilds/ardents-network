@@ -3,7 +3,6 @@ package release
 import (
 	"bytes"
 	"errors"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -15,7 +14,7 @@ var archiveRootName = regexp.MustCompile(`^[1-9][0-9]{0,18}\.root\.json$`)
 // been validated under the exclusive lease. Residue never authorizes a target
 // or becomes a candidate current pointer. Every form is checked before removal.
 func (s *floorStore) recoverWriterResidue() error {
-	rootEntries, err := readFloorStoreDirectory(s.path, 70)
+	rootEntries, err := s.readFloorStoreDirectory(s.path, 70)
 	if err != nil {
 		return err
 	}
@@ -25,7 +24,7 @@ func (s *floorStore) recoverWriterResidue() error {
 			continue
 		}
 		path := filepath.Join(s.path, entry.Name())
-		raw, err := readBoundedFloorFile(path, 65)
+		raw, err := s.readBoundedFloorFile(path, 65)
 		if err != nil {
 			return err
 		}
@@ -35,7 +34,7 @@ func (s *floorStore) recoverWriterResidue() error {
 		pointers = append(pointers, path)
 	}
 	genRoot := filepath.Join(s.path, "generations")
-	entries, err := readFloorStoreDirectory(genRoot, 64)
+	entries, err := s.readFloorStoreDirectory(genRoot, 64)
 	if err != nil {
 		return err
 	}
@@ -45,7 +44,7 @@ func (s *floorStore) recoverWriterResidue() error {
 			continue
 		}
 		path := filepath.Join(genRoot, entry.Name())
-		if err = inspectWriterStage(path); err != nil {
+		if err = s.inspectWriterStage(path); err != nil {
 			return err
 		}
 		stages = append(stages, path)
@@ -53,22 +52,22 @@ func (s *floorStore) recoverWriterResidue() error {
 	// There are no unvalidated recursive paths in this list: every entry is a
 	// direct child of this held root and its complete bounded tree was inspected.
 	for _, path := range stages {
-		if err = os.RemoveAll(path); err != nil {
+		if err = s.removeAll(path); err != nil {
 			return err
 		}
 	}
 	for _, path := range pointers {
-		if err = os.Remove(path); err != nil {
+		if err = s.remove(path); err != nil {
 			return err
 		}
 	}
 	if len(stages) > 0 {
-		if err = syncDirectory(genRoot); err != nil {
+		if err = s.syncDirectory(genRoot); err != nil {
 			return err
 		}
 	}
 	if len(pointers) > 0 {
-		return syncDirectory(s.path)
+		return s.syncDirectory(s.path)
 	}
 	return nil
 }
@@ -86,15 +85,15 @@ func pointerPrefix(raw []byte) bool {
 	}
 	return true
 }
-func inspectWriterStage(path string) error {
-	entries, err := readFloorStoreDirectory(path, 2)
+func (s *floorStore) inspectWriterStage(path string) error {
+	entries, err := s.readFloorStoreDirectory(path, 2)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
 		switch entry.Name() {
 		case "state.bin":
-			raw, err := readBoundedFloorFile(filepath.Join(path, "state.bin"), floorFileSizeLimit)
+			raw, err := s.readBoundedFloorFile(filepath.Join(path, "state.bin"), floorFileSizeLimit)
 			if err != nil {
 				return err
 			}
@@ -102,7 +101,7 @@ func inspectWriterStage(path string) error {
 				return errors.New("release: invalid staged state prefix")
 			}
 		case "roots":
-			roots, err := readFloorStoreDirectory(filepath.Join(path, "roots"), int(maximumRootRotations)+1)
+			roots, err := s.readFloorStoreDirectory(filepath.Join(path, "roots"), int(maximumRootRotations)+1)
 			if err != nil {
 				return err
 			}
@@ -110,7 +109,7 @@ func inspectWriterStage(path string) error {
 				if !archiveRootName.MatchString(root.Name()) {
 					return errors.New("release: foreign staged root name")
 				}
-				if _, err = readBoundedFloorFile(filepath.Join(path, "roots", root.Name()), maximumMetadataFileBytes); err != nil {
+				if _, err = s.readBoundedFloorFile(filepath.Join(path, "roots", root.Name()), maximumMetadataFileBytes); err != nil {
 					return err
 				}
 			}

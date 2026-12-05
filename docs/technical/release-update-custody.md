@@ -253,6 +253,14 @@ opaque authorization. It does not download artifacts, run a repository,
 maintain an ambient cache, sign metadata, select a mirror, or expose its floor
 storage.
 
+Each floor observation and publication retains the original root and native
+lease. Unix history I/O, staging, recovery and flush resolve through the held
+directory rather than reopening its pathname. Windows retains its existing
+parent/root handles, exclusive lease, creation descriptors and write-through
+publication. Lost custody permanently retires that verifier. A commit reads
+back its successor floors, and the verifier rechecks custody before the final
+cancellation/Close handoff barrier can expose an authorization.
+
 On Windows the history owner requires a volume with persistent ACLs. A new
 root is born with an owner-only protected DACL; an existing root is checked
 without changing its security descriptor. The original parent and root handles
