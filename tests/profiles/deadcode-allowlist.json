@@ -989,11 +989,13 @@
           "internal/domain/network/duty.NodeProducer.Close",
           "internal/domain/network/duty.NodeProducer.Live",
           "internal/domain/network/duty.OpenNodeProducer",
+          "internal/domain/network/duty.OpenRetainedNodeProducer",
           "internal/domain/network/duty.Store.RetainNode",
           "internal/domain/network/duty.Store.retainOriginalNode",
           "internal/domain/network/duty.nodeParticipationRestriction",
           "internal/domain/network/duty.nodeProducer.match",
           "internal/domain/network/duty.nodeProducer.permit",
+          "internal/domain/network/duty.openNodeProducer",
           "internal/domain/network/duty.originalNodeRestriction"
         ],
         "classification": "Linux Forwarding native composition with portable rule tests",
@@ -2687,6 +2689,7 @@
       },
       {
         "symbols": [
+          "internal/domain/network/duty.OpenRetainedNodeProducer",
           "internal/domain/network/duty.OpenRetainedOperation"
         ],
         "classification": "Linux-native composition covered by native-tagged Linux tests, no Windows test path (internal/domain/network/duty)",
