@@ -104,8 +104,11 @@ func (storage *vaultFilesystem) pin(path string, create bool) error {
 	// Existing ancestors can be shared for traversal. The actual Vault root and
 	// its subdirectories are marked private below, before any record is opened.
 	actual, err := held.Stat()
-	if err != nil || !os.SameFile(before, actual) || vaultDirectoryAccess(held, actual, false) != nil {
-		return fmt.Errorf("Vault directory access or identity %q: %w", path, errors.Join(ErrInvalid, err, held.Close()))
+	if err != nil || !os.SameFile(before, actual) {
+		return fmt.Errorf("Vault directory identity %q: %w", path, errors.Join(ErrInvalid, err, held.Close()))
+	}
+	if err := vaultDirectoryAccess(held, actual, false); err != nil {
+		return fmt.Errorf("Vault directory access %q: %w", path, errors.Join(err, held.Close()))
 	}
 	storage.anchors = append(storage.anchors, vaultDirectoryAnchor{path: path, file: held, info: actual})
 	return nil
@@ -119,8 +122,12 @@ func (storage *vaultFilesystem) check() error {
 		linked, linkErr := os.Lstat(original.path)
 		opened, openErr := original.file.Stat()
 		if linkErr != nil || openErr != nil || !os.SameFile(original.info, linked) || !os.SameFile(original.info, opened) ||
-			linked.Mode()&os.ModeSymlink != 0 || vaultDirectoryAccess(original.file, opened, original.private) != nil {
-			storage.failure = errors.Join(fmt.Errorf("Vault directory identity or access changed: %w", ErrInvalid), linkErr, openErr)
+			linked.Mode()&os.ModeSymlink != 0 {
+			storage.failure = fmt.Errorf("Vault directory identity changed: %w", errors.Join(ErrInvalid, linkErr, openErr))
+			return storage.failure
+		}
+		if err := vaultDirectoryAccess(original.file, opened, original.private); err != nil {
+			storage.failure = fmt.Errorf("Vault directory access changed: %w", err)
 			return storage.failure
 		}
 	}

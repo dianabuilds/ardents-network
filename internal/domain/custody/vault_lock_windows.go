@@ -22,6 +22,8 @@ func openVaultLockMetadata(directory *vaultDirectory) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Metadata access can coexist with the original no-share operation lease.
+	// The pinned directory chain keeps this native path on the Vault.
 	handle, err := windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
 		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
@@ -54,8 +56,11 @@ func acquireVaultOperationLock(directory *vaultDirectory, expected os.FileInfo) 
 	}
 	file := os.NewFile(uintptr(handle), path)
 	actual, err := file.Stat()
-	if err != nil || !os.SameFile(expected, actual) || vaultRegularAccess(file, actual) != nil {
+	if err != nil || !os.SameFile(expected, actual) {
 		return nil, errors.Join(ErrInvalid, err, file.Close())
+	}
+	if err := vaultRegularAccess(file, actual); err != nil {
+		return nil, errors.Join(err, file.Close())
 	}
 	return &vaultOperationLock{handle: handle, file: file}, nil
 }
@@ -126,10 +131,10 @@ func windowsLongPath(path string) (string, error) {
 // The exclusively opened file and pinned directory chain retain its name.
 func (lock *vaultOperationLock) check(_ *vaultDirectory, _ os.FileInfo) error {
 	info, err := lock.file.Stat()
-	if err != nil || info.Size() != 0 || vaultRegularAccess(lock.file, info) != nil {
+	if err != nil || info.Size() != 0 {
 		return errors.Join(ErrInvalid, err)
 	}
-	return nil
+	return vaultRegularAccess(lock.file, info)
 }
 
 func (lock *vaultOperationLock) release() error {

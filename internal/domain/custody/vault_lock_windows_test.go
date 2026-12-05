@@ -46,6 +46,67 @@ func TestVaultOperationLockRefusesConcurrentHolder(t *testing.T) {
 	}
 }
 
+func TestVaultOpensWhileOriginalOperationLeaseIsHeld(t *testing.T) {
+	root := testVaultPath(t)
+	first, err := Open(VaultConfig{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = first.Close() })
+	lease, err := acquireVaultOperationLock(first.storage.directory(first.root), first.storage.lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lease.release() }()
+
+	second, err := Open(VaultConfig{Root: root})
+	if err != nil {
+		t.Fatalf("open Vault while the operation lease is held: %v", err)
+	}
+	t.Cleanup(func() { _ = second.Close() })
+	if _, err := second.Execute(t.Context(), Operation{}, &sequenceSecrets{}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("concurrent operation = %v, want ErrBusy", err)
+	}
+}
+
+func TestVaultDirectoryAnchorsDenyDeleteAccessUntilClose(t *testing.T) {
+	parent := t.TempDir()
+	vault, err := Open(VaultConfig{Root: filepath.Join(parent, "vault")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vault.Close() })
+
+	paths := []string{parent, vault.root, vault.records, vault.quarantine}
+	openForDelete := func(path string) error {
+		t.Helper()
+		name, err := windows.UTF16PtrFromString(path)
+		if err != nil {
+			return err
+		}
+		handle, err := windows.CreateFile(name, windows.DELETE,
+			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+			nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+		if err != nil {
+			return err
+		}
+		return windows.CloseHandle(handle)
+	}
+	for _, path := range paths {
+		if err := openForDelete(path); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			t.Fatalf("open retained directory %q with delete access = %v", path, err)
+		}
+	}
+	if err := vault.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		if err := openForDelete(path); err != nil {
+			t.Fatalf("open joined directory %q with delete access: %v", path, err)
+		}
+	}
+}
+
 func TestVaultLockNamesPathAcceptsShortAndLongForms(t *testing.T) {
 	root := testVaultPath(t)
 	storage, err := openVaultFilesystem(root)

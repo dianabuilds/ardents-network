@@ -9,29 +9,27 @@ import (
 const vaultLockName = ".ardents-custody-vault.lock"
 
 func prepareVaultLock(directory *vaultDirectory) (os.FileInfo, error) {
-	if _, err := directory.root.Lstat(vaultLockName); errors.Is(err, os.ErrNotExist) {
-		file, err := directory.root.OpenFile(vaultLockName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			if err := errors.Join(file.Close(), directory.sync()); err != nil {
+	file, err := openVaultLockMetadata(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		created, createErr := directory.root.OpenFile(vaultLockName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if createErr == nil {
+			if err := errors.Join(created.Close(), directory.sync()); err != nil {
 				return nil, fmt.Errorf("flush custody Vault lock: %w", err)
 			}
-		} else if !errors.Is(err, os.ErrExist) {
-			return nil, fmt.Errorf("create custody Vault lock: %w", err)
+		} else if !errors.Is(createErr, os.ErrExist) {
+			return nil, fmt.Errorf("create custody Vault lock: %w", createErr)
 		}
-	} else if err != nil {
-		return nil, err
+		file, err = openVaultLockMetadata(directory)
 	}
-	named, err := directory.root.Lstat(vaultLockName)
-	if err != nil || !named.Mode().IsRegular() || named.Size() != 0 {
-		return nil, errors.Join(ErrInvalid, err)
-	}
-	file, err := openVaultLockMetadata(directory)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open custody Vault lock metadata: %w", errors.Join(ErrInvalid, err))
 	}
 	info, err := file.Stat()
-	if err != nil || !os.SameFile(named, info) || info.Size() != 0 || vaultRegularAccess(file, info) != nil {
+	if err != nil || info.Size() != 0 {
 		return nil, errors.Join(ErrInvalid, err, file.Close())
+	}
+	if err := vaultRegularAccess(file, info); err != nil {
+		return nil, fmt.Errorf("verify custody Vault lock metadata: %w", errors.Join(err, file.Close()))
 	}
 	return info, file.Close()
 }

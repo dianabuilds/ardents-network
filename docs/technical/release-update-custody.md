@@ -161,8 +161,11 @@ record and quarantine directories until Close joins the operation. Retained
 records, ledgers, floors and the birth marker stay within those directories.
 The Vault rechecks directory identity, access and its native lease around
 terminal input and before releasing a result. A failed identity or access
-check retires the open Vault. Windows retains the native write-through
-replacement for ledger and floor commits. Existing Vault roots already
+check retires the open Vault. On Windows, the native directory handles deny
+delete sharing along the configured path, including the directories of a
+standard user profile. The Vault checks its own directories and files for
+private DACLs and retains native write-through replacement for ledger and
+floor commits. Existing Vault roots already
 created by Custody can reopen if their owner and protection still satisfy
 these checks. For operator-prepared directories, use private, owner-controlled
 directories for the Vault, records, and quarantine. A refusal leaves existing
