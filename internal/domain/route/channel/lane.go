@@ -542,9 +542,15 @@ func (l *Lane) closeAfterJoin(status byte, returned func() error, cause error) e
 		// writer. Its original snapshot cannot authorize another frame.
 		peer, stopped := l.peerClosed, l.s.stopped
 		originalEnd := l.end
-		expired := l.cause == os.ErrDeadlineExceeded || !time.Now().Before(l.end) || callerExpired || sessionExpired
+		now := time.Now()
+		expired := l.cause == os.ErrDeadlineExceeded || !now.Before(originalEnd) || callerExpired || sessionExpired
 		if expired && l.cause == nil {
 			l.cause = os.ErrDeadlineExceeded
+		}
+		if returned != nil && status == 0 && !expired {
+			// The original writers have joined and Work has returned. Only
+			// CLOSE can use this interval; frameDeadline also caps it at s.end.
+			l.cleanupEnd = MinDeadline(originalEnd, now.Add(time.Second))
 		}
 		l.s.mu.Unlock()
 		// Expiry already denies this exact lane at both peers. No new frame
@@ -576,9 +582,9 @@ func (l *Lane) closeAfterJoin(status byte, returned func() error, cause error) e
 	return l.closeErr
 }
 
-// The first retirement fixes one cleanup bound. Selected CREDIT and directional
-// EOF join within that bound and their original deadlines; CLOSE already carries
-// the same finite bound. Payload is interrupted immediately. Called under mu.
+// The first retirement bounds selected CREDIT and directional EOF while they
+// join. Ordinary Close shares that bound. Payload is interrupted immediately.
+// Called under mu.
 func (l *Lane) interruptOutputLocked() *outputDeadline {
 	if l.cleanupEnd.IsZero() {
 		l.cleanupEnd = MinDeadline(l.end, time.Now().Add(time.Second))

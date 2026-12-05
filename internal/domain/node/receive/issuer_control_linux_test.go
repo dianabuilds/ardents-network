@@ -197,8 +197,11 @@ func openRouteIssuerFixture(t *testing.T, profile transport.CarrierProfile, afte
 						}
 						err := held.ReleaseJoined()
 						x.issuerReturns.Add(1)
+						if admissionPoint != nil && err == nil {
+							admissionPoint("work-returned")
+						}
 						return err
-					}, afterIssuerReturn)
+					}, admissionPoint, afterIssuerReturn)
 				})
 				if err == nil {
 					spent.Record(class, raw)
@@ -634,13 +637,16 @@ func releaseRouteCapacity(release func(context.Context) error) error {
 	return release(ctx)
 }
 
-func holdRouteIssuerReservation(c routereceiver.Channel, held *hosting.Reservation, work, afterTerminal func() error) (func() error, error) {
+func holdRouteIssuerReservation(c routereceiver.Channel, held *hosting.Reservation, work func() error, point func(string), afterTerminal func() error) (func() error, error) {
 	terminal, err := held.DetachTermination()
 	if err != nil {
 		release, holdErr := c.HoldReservation(work)
 		return release, errors.Join(err, holdErr)
 	}
 	return c.HoldIssuerReservation(work, func() error {
+		if point != nil {
+			point("before-terminal-return")
+		}
 		err := releaseRouteCapacity(terminal)
 		if afterTerminal != nil {
 			err = errors.Join(err, afterTerminal())
@@ -657,4 +663,114 @@ func issueRouteBatch(ctx context.Context, authority funding.AdmissionAuthority, 
 	return issuer.IssueCurrent(ctx, plan, batch, kind, func() (admission.AuthorityFacts, time.Time, error) {
 		return authority.Issuer(plan.KeyBinding.Signer)
 	}).BatchResponse(ctx)
+}
+
+// Hold the original Work return after the final TLS directions have joined.
+// Keep the separate termination share held until the remote Stock completes.
+func TestIssuerDelayedWorkReturnBothCarriers(t *testing.T) {
+	for _, carrier := range receivingFixtureCarriers {
+		t.Run(string(carrier), func(t *testing.T) {
+			workStarted, workReturned := make(chan time.Time, 1), make(chan time.Time, 1)
+			workGate, terminalGate := make(chan struct{}), make(chan struct{})
+			terminalStarted, terminalReturned := make(chan struct{}), make(chan struct{})
+			releaseWork := sync.OnceFunc(func() { close(workGate) })
+			releaseTerminal := sync.OnceFunc(func() { close(terminalGate) })
+			point := func(phase string) {
+				switch phase {
+				case "before-return":
+					workStarted <- time.Now()
+					<-workGate
+				case "work-returned":
+					workReturned <- time.Now()
+				case "before-terminal-return":
+					close(terminalStarted)
+					<-terminalGate
+				}
+			}
+			x := newRouteIssuerFixture(t, carrier, nil, func() error { close(terminalReturned); return nil }, point, nil)
+			f := x.network
+			holder := routePermissionStock(t, f, admission.AllocationUser, [3]uint32{2, 8, 0})
+			plan := funding.Plan{EntryRoot: filepath.Join(t.TempDir(), "entry"), InteriorRoot: filepath.Join(t.TempDir(), "interior"),
+				HostingRoot: processfixture.ProcessBudget(t), Domain: 1, Deadline: time.Now().Add(20 * time.Second).UTC().Truncate(time.Second),
+				Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
+			authority := fundingAuthority(f.authority)
+			boot, err := session.OpenBootstrap(t.Context(), plan, authority, holder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer boot.Close()
+			for _, class := range []uint8{2, 1} {
+				if err := boot.Issue(t.Context(), class, nil); err != nil {
+					t.Fatal("fund ordinary exchange", err)
+				}
+			}
+			if err := boot.Close(); err != nil {
+				t.Fatal(err)
+			}
+			route, err := session.OpenPrefix(t.Context(), plan, authority, holder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer route.Close()
+			defer releaseWork()
+			defer releaseTerminal()
+			ctx, cancel := context.WithDeadline(t.Context(), plan.Deadline)
+			defer cancel()
+			reserved := func(want uint64) {
+				t.Helper()
+				v, err := x.issuerBudget.Observe(t.Context())
+				if err != nil || v.ReservedBytes != want {
+					t.Fatalf("Issuer reserved=%d, want %d: %v", v.ReservedBytes, want, err)
+				}
+			}
+			done := make(chan error, 1)
+			go func() { done <- route.Issue(ctx, 2, nil) }()
+			var started time.Time
+			select {
+			case started = <-workStarted:
+			case err := <-done:
+				t.Fatal("Holder completed before Work return", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			const work, terminal = 4 << 20, 128 << 10
+			reserved(work + terminal)
+			<-time.After(time.Until(started.Add(1100 * time.Millisecond)))
+			select {
+			case err := <-done:
+				t.Fatal("Holder completed with Work still held", err)
+			default:
+			}
+			releaseWork()
+			select {
+			case at := <-workReturned:
+				t.Logf("successful Work return took %v; original deadline in %v", at.Sub(started), plan.Deadline.Sub(at))
+				if at.Sub(started) < 1100*time.Millisecond || !at.Before(plan.Deadline) {
+					t.Fatal("Work outside selected interval")
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			select {
+			case <-terminalStarted:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			reserved(terminal)
+			err = <-done
+			status := holder.Status()
+			t.Logf("Holder=%v pending=%t reserved at terminal=%d", err, status.Pending, terminal)
+			releaseTerminal()
+			select {
+			case <-terminalReturned:
+			case <-time.After(time.Second * 5):
+				t.Fatal("termination share not returned")
+			}
+			reserved(0)
+			if err != nil || status.Pending || status.Busy || x.issuerReturns.Load() != 1 {
+				t.Fatal("Holder lacks completed ordinary issuance after Work return", err, status)
+			}
+			t.Log("Holder finalized issued RESULT; Issuer Hosting reserved=0")
+		})
+	}
 }

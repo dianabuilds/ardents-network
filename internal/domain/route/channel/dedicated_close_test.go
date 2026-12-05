@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -163,6 +164,85 @@ func TestDedicatedLocalCloseStillRequiresPeerInnerClose(t *testing.T) {
 				}
 				if queues.children != 0 || queues.used != 0 {
 					t.Fatal("joined terminal retained framing capacity")
+				}
+			})
+		})
+	}
+}
+
+func TestCloseAfterJoinSendsTerminalAfterWorkReturn(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		lifetime time.Duration
+		refuse   bool
+		want     []byte
+	}{
+		{"live", 6 * time.Second, false, []byte{0}},
+		{"original-expired", time.Second, false, nil},
+		{"return-failed", 6 * time.Second, true, []byte{1}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newCreditCloseFixture(t, test.lifetime, nil)
+				defer f.close()
+				var workReturned atomic.Bool
+				started, resume := make(chan struct{}), make(chan struct{})
+				done := make(chan error, 1)
+				go func() {
+					done <- f.l.CloseAfterJoin(func() error {
+						close(started)
+						<-resume
+						workReturned.Store(true)
+						if test.refuse {
+							return errors.New("Work return refused")
+						}
+						return nil
+					})
+				}()
+				synctest.Wait()
+				select {
+				case <-started:
+					t.Error("Work return started before selected CREDIT joined")
+				default:
+				}
+				f.readCredit(t)
+				frames := make(chan []byte, 1)
+				go func() {
+					var statuses []byte
+					for {
+						frame, err := ardp.ReadFrame(f.peer)
+						if err != nil {
+							break
+						}
+						if frame.Kind != ardp.KindClose || frame.Lane != 1 || len(frame.Body) != 1 {
+							t.Errorf("unexpected terminal frame %+v", frame)
+							break
+						}
+						if !workReturned.Load() {
+							t.Error("terminal reached peer before Work returned")
+						}
+						statuses = append(statuses, frame.Body[0])
+					}
+					frames <- statuses
+				}()
+				<-started
+				if test.refuse {
+					// Exercise refusal while the original short cleanup bound is live.
+					// A failed return may never emit CLOSE(0).
+					time.Sleep(100 * time.Millisecond)
+				} else {
+					time.Sleep(1100 * time.Millisecond)
+				}
+				close(resume)
+				if err := <-done; err != nil {
+					t.Error("physical terminal", err)
+				}
+				if err := f.l.Close(); err != nil {
+					t.Error("repeated close", err)
+				}
+				_ = f.s.Close()
+				if got := <-frames; !bytes.Equal(got, test.want) {
+					t.Fatalf("CLOSE status bytes %v, want %v", got, test.want)
 				}
 			})
 		})

@@ -598,9 +598,10 @@ A full waiting position and busy restricted bootstrap refuse immediately.
 For ordinary
 admitted issuance, Route joins the original TLS exchange and all selected
 lower writes, then returns the Hosting work share and releases the exclusive
-slot before sending the existing clean lower CLOSE. The original Hosting
-termination share stays reserved until that write joins. No new allowance or
-deadline is acquired. The relay must see the exact downstream clean CLOSE
+slot before sending the existing clean lower CLOSE. After successful work
+return, CLOSE has at most one second to finish within the original lane and
+parent deadlines. The original Hosting termination share stays reserved until
+that write joins. The relay must see the exact downstream clean CLOSE
 before ending its reverse direction. If this clean CLOSE overtakes the
 relay's downstream EOF before physical output, the relay joins the original
 lane's retirement. A refused CLOSE or failed write still fails the exchange.
