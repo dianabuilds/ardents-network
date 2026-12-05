@@ -48,23 +48,23 @@ func validateRootArchive(chain [][]byte, floors FloorSet) ([]rootArchiveEntry, e
 	return entries, nil
 }
 
-func writeRootArchive(staging string, entries []rootArchiveEntry) error {
+func writeRootArchive(root *os.Root, staging string, entries []rootArchiveEntry) error {
 	directory := filepath.Join(staging, "roots")
-	if err := os.Mkdir(directory, 0o700); err != nil {
+	if err := root.Mkdir(directory, 0o700); err != nil {
 		return fmt.Errorf("release: create root archive: %w", err)
 	}
 	for _, entry := range entries {
 		name := strconv.FormatInt(entry.version, 10) + ".root.json"
-		if err := writeSyncedFile(filepath.Join(directory, name), entry.bytes); err != nil {
+		if err := writeSyncedFile(root, filepath.Join(directory, name), entry.bytes); err != nil {
 			return err
 		}
 	}
-	return syncDirectory(directory)
+	return syncDirectory(root, directory)
 }
 
-func validateStoredRootArchive(directory string, floors FloorSet) error {
+func validateStoredRootArchive(root *os.Root, directory string, floors FloorSet) error {
 	rootDirectory := filepath.Join(directory, "roots")
-	entries, err := readFloorStoreDirectory(rootDirectory, int(maximumRootRotations)+1)
+	entries, err := readFloorStoreDirectory(root, rootDirectory, int(maximumRootRotations)+1)
 	if err != nil {
 		return fmt.Errorf("release: read root archive: %w", err)
 	}
@@ -80,7 +80,7 @@ func validateStoredRootArchive(directory string, floors FloorSet) error {
 		if nameVersion == 1<<63-1 {
 			return errors.New("release: root archive filename is invalid")
 		}
-		data, err := readBoundedFloorFile(filepath.Join(rootDirectory, entry.Name()), maximumMetadataFileBytes)
+		data, err := readBoundedFloorFile(root, filepath.Join(rootDirectory, entry.Name()), maximumMetadataFileBytes)
 		if err != nil {
 			return err
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 )
@@ -47,17 +48,17 @@ func encodeFloorGeneration(floors FloorSet) ([]byte, error) {
 
 // readFloorGeneration reads the named generation under the state root
 // and returns its floor set.
-func readFloorGeneration(root, name string) (FloorSet, error) {
+func readFloorGeneration(root *os.Root, name string) (FloorSet, error) {
 	if !floorGenerationName.MatchString(name) {
 		return FloorSet{}, errors.New("release: generation name is invalid")
 	}
-	return readFloorGenerationFromPath(filepath.Join(root, "generations", name))
+	return readFloorGenerationFromPath(root, filepath.Join("generations", name))
 }
 
 // readFloorGenerationFromPath decodes the state.bin of an existing
 // generation directory into a floor set.
-func readFloorGenerationFromPath(directory string) (FloorSet, error) {
-	entries, err := readFloorStoreDirectory(directory, 2)
+func readFloorGenerationFromPath(root *os.Root, directory string) (FloorSet, error) {
+	entries, err := readFloorStoreDirectory(root, directory, 2)
 	if err != nil {
 		return FloorSet{}, err
 	}
@@ -71,7 +72,7 @@ func readFloorGenerationFromPath(directory string) (FloorSet, error) {
 	if !seen["state.bin"] || !seen["roots"] {
 		return FloorSet{}, errors.New("release: generation inventory contains an unknown entry")
 	}
-	payload, err := readBoundedFloorFile(filepath.Join(directory, "state.bin"), floorFileSizeLimit)
+	payload, err := readBoundedFloorFile(root, filepath.Join(directory, "state.bin"), floorFileSizeLimit)
 	if err != nil {
 		return FloorSet{}, fmt.Errorf("release: read generation state: %w", err)
 	}
@@ -86,7 +87,7 @@ func readFloorGenerationFromPath(directory string) (FloorSet, error) {
 	if err != nil || !bytes.Equal(payload, canonical) {
 		return FloorSet{}, errors.New("release: generation state is not canonical")
 	}
-	if err := validateStoredRootArchive(directory, floors); err != nil {
+	if err := validateStoredRootArchive(root, directory, floors); err != nil {
 		return FloorSet{}, err
 	}
 	return floors, nil
