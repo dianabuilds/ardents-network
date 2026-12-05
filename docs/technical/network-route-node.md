@@ -947,6 +947,10 @@ After original manager/process
 join, reopening Receiving preserves the successful initial/refill burns and
 permits the token refused before spend. Hosting retains measured use and has
 no original reservations after joined retirement.
+If a role refuses a request after reserving capacity and before handing it to
+the channel, Node returns that unused capacity immediately. A successful return
+leaves the refusal with the request. A failed return also reaches Receiver.Close
+and the Route step of Node cleanup, alongside any independent first failure.
 The native original-authority scenario in
 `cmd/ardents-next/node_authority_native_linux_test.go` opens genuine State and
 Node owners in one selected process, with signed inputs prepared outside its

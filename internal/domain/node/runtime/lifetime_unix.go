@@ -364,21 +364,35 @@ func receivingBinding(view network.RuntimeView, m network.Member) receiving.Rece
 // reservation through the Route borrower. Each role keeps its own purpose check.
 func (l *nodeLifetime) acceptWithReservation(ctx context.Context, class admission.Class, raw []byte, c receiver.Channel, work, termination hosting.Traffic) (receiving.Grant, error) {
 	return l.receiving.Accept(ctx, class, raw, c.Hello.Deadline, func() (func() error, error) {
-		if _, err := l.hooks.current(); err != nil {
-			return nil, err
-		}
-		held, err := l.reserveChannel(ctx, c, class, work, termination)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := l.hooks.current(); err != nil {
-			return nil, errors.Join(err, held.ReleaseJoined())
-		}
-		if c.Hello.Purpose == ardp.PurposeDataJoin {
-			return l.holdChannelReservation(c, held)
-		}
-		return c.HoldReservation(held.ReleaseJoined)
+		return l.reserveForAdmission(ctx, class, c, work, termination)
 	})
+}
+
+func (l *nodeLifetime) reserveForAdmission(ctx context.Context, class admission.Class, c receiver.Channel, work, termination hosting.Traffic) (func() error, error) {
+	if _, err := l.hooks.current(); err != nil {
+		return nil, err
+	}
+	held, err := l.reserveChannel(ctx, c, class, work, termination)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.confirmReservation(held); err != nil {
+		return nil, err
+	}
+	if c.Hello.Purpose == ardp.PurposeDataJoin {
+		return l.holdChannelReservation(c, held)
+	}
+	return c.HoldReservation(held.ReleaseJoined)
+}
+
+// confirmReservation rechecks the role after Reserve and before ownership
+// transfers to a channel or bootstrap lane. Only a failed return also belongs
+// to the physical Receiver's cleanup.
+func (l *nodeLifetime) confirmReservation(held *hosting.Reservation) error {
+	if _, err := l.hooks.current(); err != nil {
+		return receiver.RefuseReservation(err, held.ReleaseJoined())
+	}
+	return nil
 }
 
 func (l *nodeLifetime) reserveChannel(ctx context.Context, c receiver.Channel, class admission.Class, work, termination hosting.Traffic) (*hosting.Reservation, error) {
@@ -399,11 +413,13 @@ func (l *nodeLifetime) holdChannelReservation(c receiver.Channel, held *hosting.
 	}
 	if _, exists := l.refillReservations[c]; exists {
 		l.mu.Unlock()
-		return nil, errors.Join(errors.New("original Route reservation already held"), held.ReleaseJoined())
+		return nil, receiver.RefuseReservation(errors.New("original Route reservation already held"), held.ReleaseJoined())
 	}
 	l.refillReservations[c] = held
 	l.mu.Unlock()
 	return c.HoldReservation(func() error {
+		// Seal refill lookup before returning capacity. The channel's callback
+		// keeps the original handle through Hosting's bounded lease wait.
 		l.mu.Lock()
 		delete(l.refillReservations, c)
 		l.mu.Unlock()

@@ -304,3 +304,29 @@ func RequireStartupFailure(t testing.TB, raw string) {
 		t.Fatal("startup diagnostic contains trailing data", err)
 	}
 }
+
+// StartDirectRole starts the selected Node command in the direct Linux profile.
+func StartDirectRole(t testing.TB, role, binary, flag, plan string) *NativeProcess {
+	t.Helper()
+	p := &NativeProcess{Command: exec.CommandContext(t.Context(), binary, "node", role, flag, plan)}
+	p.Command.Stderr = &p.Diagnostic
+	out, err := p.Command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if !p.Joined {
+			_ = p.Command.Process.Kill()
+			_ = p.Wait()
+		}
+	})
+	p.PID = p.Command.Process.Pid
+	var event map[string]string
+	if err := json.NewDecoder(out).Decode(&event); err != nil || event["operation"] != "node."+role || event["phase"] != "listening" {
+		t.Fatal("direct role startup", event, err, p.Diagnostic.String())
+	}
+	return p
+}
