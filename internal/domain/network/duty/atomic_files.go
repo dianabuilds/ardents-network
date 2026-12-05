@@ -20,29 +20,7 @@ func writeGeneration(root, name string, raw []byte) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	temporary, err := durablefile.CreateOwnerOnlyTemp(root, ".stage-")
-	if err != nil {
-		return err
-	}
-	path := temporary.Name()
-	defer func() { _ = os.Remove(path) }()
-	if err = temporary.Chmod(0o600); err == nil {
-		_, err = temporary.Write(raw)
-	}
-	if err == nil {
-		err = temporary.Sync()
-	}
-	closeErr := temporary.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err := os.Rename(path, final); err != nil {
-		return err
-	}
-	return durablefile.SyncDirectory(root)
+	return durablefile.ReplaceFile(root, ".stage-", "state-"+name, raw)
 }
 
 func replaceFile(root, prefix, name, content string) error {

@@ -1,6 +1,7 @@
 package durablefile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,6 +64,47 @@ func TestReplaceFileCleansStagingWhenRenameFails(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Name() != "current" || !entries[0].IsDir() {
 		t.Fatalf("unexpected entries after failed replacement: %v", entries)
+	}
+}
+
+func TestReplaceFileReportsStagingCleanupAfterSyncFailure(t *testing.T) {
+	syncErr := errors.New("staging sync failed")
+	unlinkErr := errors.New("staging unlink failed")
+	for _, test := range []struct {
+		name   string
+		remove func(string) error
+		left   bool
+	}{
+		{"removed", os.Remove, false},
+		{"retained", func(string) error { return unlinkErr }, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			final := filepath.Join(root, "watermark")
+			if err := os.WriteFile(final, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var stage string
+			failSync := func(file *os.File) error {
+				stage = file.Name()
+				return syncErr
+			}
+			err := replaceFile(root, ".watermark-", "watermark", []byte("candidate"), failSync, test.remove)
+			if !errors.Is(err, syncErr) || errors.Is(err, unlinkErr) != test.left {
+				t.Fatalf("unexpected staging error: %v", err)
+			}
+			if raw, err := os.ReadFile(final); err != nil || string(raw) != "original" {
+				t.Fatalf("committed file after sync failure = %q, %v", raw, err)
+			}
+			raw, err := os.ReadFile(stage)
+			if test.left {
+				if err != nil || string(raw) != "candidate" {
+					t.Fatalf("retained staging = %q, %v", raw, err)
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("staging after successful unlink: %v", err)
+			}
+		})
 	}
 }
 
