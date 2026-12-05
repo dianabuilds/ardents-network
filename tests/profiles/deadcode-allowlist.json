@@ -2252,7 +2252,8 @@
       },
       {
         "symbols": [
-          "internal/domain/admission/stock.OpenRetained"
+          "internal/domain/admission/stock.OpenRetained",
+          "internal/domain/admission/stock.Owner.CheckPermission"
         ],
         "classification": "Linux-native successor composition, no Windows production path (internal/domain/admission/stock)",
         "rationale": "These exact internal/domain/admission/stock functions are reached by the genuine Linux native composition (platform unit/check, installed runtime, native manager observation) but Windows refuses the corresponding native operation before opening these owners. They are production-dead on windows-amd64 only; Linux production reachability is unchanged and required. Portable rule tests retain behavior coverage where applicable. No Windows native/runtime support is granted.",
@@ -2303,6 +2304,7 @@
           "internal/domain/endpoint/plan.decodeSource",
           "internal/domain/endpoint/plan.pathsOverlap",
           "internal/domain/endpoint/plan.sameSignerMap",
+          "internal/domain/endpoint/plan.validatePermissionParents",
           "internal/domain/endpoint/plan.validateTextFields"
         ],
         "classification": "Linux-native successor composition, no Windows production path (internal/domain/endpoint/plan)",
@@ -2556,6 +2558,7 @@
       {
         "symbols": [
           "internal/domain/endpoint.Declarations",
+          "internal/domain/endpoint.permissionParentsMatch",
           "internal/domain/endpoint/plan.WritableDirectories",
           "internal/domain/endpoint/plan.unitPath"
         ],
