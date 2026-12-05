@@ -620,6 +620,7 @@
           "tests/e2e/node/processfixture.RequireStartupFailure",
           "tests/e2e/node/processfixture.RoleCertificate",
           "tests/e2e/node/processfixture.SignedDescriptor",
+          "tests/e2e/node/processfixture.StartDirectRole",
           "tests/e2e/node/processfixture.StartFreshRole",
           "tests/e2e/node/processfixture.StartOperationProcess",
           "tests/e2e/node/processfixture.StartRetainedRole",
