@@ -3,6 +3,8 @@
 import hashlib
 import json
 import os
+import re
+import stat
 from pathlib import Path
 import struct
 import subprocess
@@ -25,9 +27,28 @@ def rooted(path):
                 raise RuntimeError("installation path is not root-controlled: " + str(item))
 
 
-def static_binary(path):
-    with path.open("rb") as source:
+def static_binary(path, expected_sha256):
+    if re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None:
+        raise RuntimeError("worker requires an independently pinned SHA-256")
+    if not path.is_absolute() or ".." in path.parts:
+        raise RuntimeError("worker input must use an absolute root-controlled path")
+    rooted(path)
+    descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as source:
+        before = os.fstat(source.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_mode & 0o022 or before.st_nlink != 1:
+            raise RuntimeError("worker input must be a root-controlled single-link regular file")
+        if not 64 <= before.st_size <= 64 << 20:
+            raise RuntimeError("worker input size is outside the qualification limit")
         body = source.read((64 << 20) + 1)
+        after = os.fstat(source.fileno())
+        named = path.lstat()
+        if (before.st_size != len(body) or before.st_size != after.st_size or
+                before.st_mtime_ns != after.st_mtime_ns or before.st_ctime_ns != after.st_ctime_ns or
+                (named.st_dev, named.st_ino) != (before.st_dev, before.st_ino)):
+            raise RuntimeError("worker input changed during the read")
+    if hashlib.sha256(body).hexdigest() != expected_sha256:
+        raise RuntimeError("worker does not match the independently pinned SHA-256")
     if len(body) < 64 or len(body) > 64 << 20 or body[:7] != b"\x7fELF\x02\x01\x01":
         raise RuntimeError("worker must be a bounded Linux amd64 ELF binary")
     machine = struct.unpack_from("<H", body, 18)[0]
@@ -65,9 +86,9 @@ def install_file(path, body, mode):
 
 
 def main():
-    if os.geteuid() != 0 or len(sys.argv) != 2:
-        raise RuntimeError("usage as root: install.py <prepared-static-worker>")
-    binary = static_binary(Path(sys.argv[1]))
+    if os.geteuid() != 0 or len(sys.argv) != 3:
+        raise RuntimeError("usage as root: install.py <prepared-static-worker> <expected-sha256>")
+    binary = static_binary(Path(sys.argv[1]), sys.argv[2])
     inventory = {ROOT / PREFIX: binary, RULE: (SOURCE / RULE.name).read_bytes()}
     for role in ("reader", "publisher"):
         for suffix in ("@.service", ".socket"):

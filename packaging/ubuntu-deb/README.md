@@ -14,7 +14,9 @@ and purge.
 - `ARDENTS_PACKAGE_VERSION`: the Debian package version, also used in the
   installed enrollment path; and
 - `ARDENTS_PACKAGE_OUTPUT`: an absolute path outside the repository for the
-  generated `.deb`.
+  generated `.deb`. Its immediate parent must exist, be owned by the builder,
+  and disallow group and other writes. The builder stages the package in that
+  directory and publishes it at an unused final name.
 
 The builder uses the repository Go toolchain and the reviewed Enrollment
 implementation to check the exact staged v6 inventory and executable digest

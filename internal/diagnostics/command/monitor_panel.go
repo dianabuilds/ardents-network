@@ -11,7 +11,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,27 +82,32 @@ func monitorHandler(delivery *monitorDelivery) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.Write(body)
 	})
+	return localPanelHandler(mux)
+}
+
+// localPanelHandler applies the same browser boundary to both loopback panels.
+func localPanelHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		host, _, err := net.SplitHostPort(r.Host)
+		host, port, err := net.SplitHostPort(r.Host)
 		ip := net.ParseIP(host)
-		if err != nil || (host != "localhost" && (ip == nil || !ip.IsLoopback())) {
+		portNumber, portErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || portErr != nil || portNumber == 0 || (host != "localhost" && (ip == nil || !ip.IsLoopback())) {
 			http.Error(w, "local panel host required", http.StatusForbidden)
 			return
 		}
-		if origin := r.Header.Get("Origin"); origin != "" {
-			parsed, err := url.Parse(origin)
-			if err != nil || parsed.Scheme != "http" || parsed.Host != r.Host || parsed.Path != "" {
-				http.Error(w, "same origin required", http.StatusForbidden)
-				return
-			}
-		}
-		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		origins := r.Header.Values("Origin")
+		if len(origins) > 1 || len(origins) == 1 && origins[0] != "http://"+r.Host {
 			http.Error(w, "same origin required", http.StatusForbidden)
 			return
 		}
-		mux.ServeHTTP(w, r)
+		site := r.Header.Get("Sec-Fetch-Site")
+		if site != "" && site != "same-origin" && site != "none" {
+			http.Error(w, "same origin required", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
