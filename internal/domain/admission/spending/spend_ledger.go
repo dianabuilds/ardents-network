@@ -45,6 +45,7 @@ type Ledger struct {
 	earliestWindow time.Time // minimum retained window; zero when spent is empty
 	pruningFloor   time.Time
 	lease          closedSpendLease
+	custody        *spendCustody
 	openAppendFile func(string) (closedSpendAppendFile, error)
 	freshRootPhase uint8
 }
@@ -59,14 +60,14 @@ type closedSpendAppendFile interface {
 
 // Open opens one exclusive receiving-duty spend journal.
 func Open(root string, binding Binding) (*Ledger, error) {
-	return openLedger(root, binding, syncClosedSpendRoot)
+	return openLedger(root, binding, nil)
 }
 
 // OpenRetained requires an existing exclusive lease and complete spend history.
 // It never initializes an empty directory, repairs a crash tail or issues a fresh
 // root fact. Missing or damaged history remains unavailable for explicit restart.
 func OpenRetained(root string, binding Binding) (*Ledger, error) {
-	return openSpendHistory(root, binding, syncClosedSpendRoot, retainedSpendHistory)
+	return openSpendHistory(root, binding, nil, retainedSpendHistory)
 }
 
 type spendOpening uint8
@@ -86,62 +87,79 @@ func openSpendHistory(root string, binding Binding, syncRoot func(string) error,
 	if !pathcheck.IsCleanAbsolute(root) || !validBinding(binding) {
 		return nil, errors.New("closed spend ledger binding is invalid")
 	}
-	acquire := acquireClosedSpendLease
-	if opening == retainedSpendHistory {
-		acquire = acquireRetainedClosedSpendLease
-	}
-	lease, err := acquire(filepath.Join(root, closedSpendLockName))
+	custody, err := openSpendCustody(root)
 	if err != nil {
 		return nil, err
 	}
-	fail := func(cause error) (*Ledger, error) { return nil, errors.Join(cause, lease.release()) }
+	file, created, err := openClosedSpendLeaseFile(custody.root, opening == retainedSpendHistory)
+	if err != nil {
+		return nil, errors.Join(err, custody.close())
+	}
+	lease, err := lockClosedSpendLease(file, created)
+	if err != nil {
+		return nil, errors.Join(err, custody.close())
+	}
+	fail := func(cause error) (*Ledger, error) { return nil, errors.Join(cause, custody.close(), lease.release()) }
 	path := filepath.Join(root, closedSpendLedgerName)
-	raw, err := readClosedSpendFile(path, closedSpendLedgerHeaderSize+(maximumClosedSpends+1)*closedSpendRecordSize)
+	ledger := &Ledger{path: path, binding: binding, spent: make(map[[32]byte]time.Time), custody: custody, lease: lease}
+	fresh := false
+	custody.journal, err = openSpendRegular(custody.root, closedSpendLedgerName)
 	if errors.Is(err, os.ErrNotExist) && lease.created {
-		ledger := &Ledger{path: path, binding: binding, spent: make(map[[32]byte]time.Time), lease: lease}
-		if err := writeClosedSpendExclusive(path, encodeClosedSpendHeader(binding)); err != nil {
+		custody.journal, err = custody.root.OpenFile(closedSpendLedgerName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
 			return fail(err)
 		}
-		if err := syncRoot(path); err != nil {
+		if err := ledger.checkOriginal(); err != nil {
 			return fail(err)
 		}
-		ledger.freshRootPhase = freshRootAvailable
-		return ledger, nil
-	}
-	if err != nil {
-		return fail(err)
-	}
-	decode := decodeLedger
-	if opening == retainedSpendHistory {
-		decode = func(path string, binding Binding, raw []byte) (*Ledger, error) {
-			return decodeLedgerWithRepair(path, binding, raw, func(string, int64) error {
+		if _, err := custody.journal.Write(encodeClosedSpendHeader(binding)); err != nil {
+			return fail(err)
+		}
+		fresh = true
+	} else {
+		if err != nil {
+			return fail(err)
+		}
+		if err := ledger.checkOriginal(); err != nil {
+			return fail(err)
+		}
+		raw, err := readSpendJournal(custody.journal, closedSpendLedgerHeaderSize+(maximumClosedSpends+1)*closedSpendRecordSize)
+		if err != nil {
+			return fail(err)
+		}
+		decoded, err := decodeLedgerWithRepair(path, binding, raw, func(_ string, limit int64) error {
+			if opening == retainedSpendHistory {
 				return errors.New("retained closed spend history is incomplete")
-			})
+			}
+			if err := ledger.checkOriginal(); err != nil {
+				return err
+			}
+			return custody.journal.Truncate(limit)
+		})
+		if err != nil {
+			return fail(err)
 		}
+		ledger.spent, ledger.earliestWindow, ledger.pruningFloor = decoded.spent, decoded.earliestWindow, decoded.pruningFloor
 	}
-	ledger, err := decode(path, binding, raw)
+	// Establish durability before publishing a fresh or reopened owner.
+	if err := custody.journal.Sync(); err != nil {
+		return fail(err)
+	}
+	if syncRoot != nil {
+		err = syncRoot(path)
+	} else {
+		err = custody.directory.Sync()
+	}
 	if err != nil {
 		return fail(err)
 	}
-	// A prior initialization can have left complete bytes but failed its sync.
-	// Reopen must establish durability before returning those bytes as an owner.
-	if err := syncRoot(path); err != nil {
+	if err := ledger.checkOriginal(); err != nil {
 		return fail(err)
 	}
-	ledger.lease = lease
+	if fresh {
+		ledger.freshRootPhase = freshRootAvailable
+	}
 	return ledger, nil
-}
-
-func syncClosedSpendRoot(path string) error {
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	err = errors.Join(file.Sync(), file.Close())
-	if err != nil {
-		return err
-	}
-	return syncClosedSpendDirectory(filepath.Dir(path))
 }
 
 // Close releases the process-held journal lease. It does not erase spent
@@ -156,7 +174,7 @@ func (ledger *Ledger) Close() error {
 		return ledger.closeErr
 	}
 	ledger.closed = true
-	err := ledger.lease.release()
+	err := errors.Join(ledger.custody.close(), ledger.lease.release())
 	ledger.lease = closedSpendLease{}
 	ledger.closeErr = errors.Join(ledger.failure, err)
 	return ledger.closeErr
@@ -180,8 +198,8 @@ func (ledger *Ledger) Spend(token []byte, window, now time.Time) error {
 	if ledger.closed {
 		return errors.New("closed spend owner released")
 	}
-	if ledger.failure != nil {
-		return ledger.failure
+	if err := ledger.checkOriginal(); err != nil {
+		return err
 	}
 	if err := ledger.prune(now); err != nil {
 		ledger.failure = err
@@ -193,7 +211,7 @@ func (ledger *Ledger) Spend(token []byte, window, now time.Time) error {
 	if len(ledger.spent) >= maximumClosedSpends {
 		return errors.New("closed token spend journal is exhausted")
 	}
-	if err := ledger.appendRecord(digest, window); err != nil {
+	if err := errors.Join(ledger.appendRecord(digest, window), ledger.checkOriginal()); err != nil {
 		ledger.failure = err
 		return err
 	}
@@ -227,7 +245,7 @@ func (ledger *Ledger) prune(now time.Time) error {
 	if len(retained) == len(ledger.spent) {
 		return nil
 	}
-	if err := replaceLedger(ledger.path, ledger.binding, retained, now.UTC().Truncate(time.Second)); err != nil {
+	if err := ledger.pruneJournal(retained, now.UTC().Truncate(time.Second)); err != nil {
 		return err
 	}
 	ledger.spent = retained
@@ -239,7 +257,18 @@ func (ledger *Ledger) prune(now time.Time) error {
 func (ledger *Ledger) appendRecord(digest [32]byte, window time.Time) error {
 	openFile := ledger.openAppendFile
 	if openFile == nil {
-		openFile = func(path string) (closedSpendAppendFile, error) { return os.OpenFile(path, os.O_RDWR, 0) }
+		openFile = func(string) (closedSpendAppendFile, error) {
+			file, err := openSpendRegular(ledger.custody.root, closedSpendLedgerName)
+			if err != nil {
+				return nil, err
+			}
+			current, err := file.Stat()
+			pinned, pinErr := ledger.custody.journal.Stat()
+			if err != nil || pinErr != nil || !os.SameFile(pinned, current) {
+				return nil, errors.Join(errors.New("closed spend append opened a different journal"), err, pinErr, file.Close())
+			}
+			return file, nil
+		}
 	}
 	return appendClosedSpendRecord(openFile, ledger.path, digest, window)
 }
@@ -260,10 +289,6 @@ func encodeClosedSpendHeader(binding Binding) []byte {
 		raw = append(raw, value[:]...)
 	}
 	return binary.BigEndian.AppendUint64(raw, binding.ReceiverDutyGeneration)
-}
-
-func decodeLedger(path string, binding Binding, raw []byte) (*Ledger, error) {
-	return decodeLedgerWithRepair(path, binding, raw, truncateLedger)
 }
 
 // decodeLedgerWithRepair accepts only one final crash tail. A
@@ -355,56 +380,7 @@ func appendClosedSpendRecord(openFile func(string) (closedSpendAppendFile, error
 	return closeErr
 }
 
-func writeClosedSpendExclusive(path string, raw []byte) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err = file.Write(raw); err == nil {
-		err = file.Sync()
-	}
-	closeErr := file.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
-}
-
-func readClosedSpendFile(path string, maximum int) ([]byte, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := io.ReadAll(io.LimitReader(file, int64(maximum)+1))
-	closeErr := file.Close()
-	if err != nil {
-		return nil, err
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	if len(raw) > maximum {
-		return nil, errors.New("closed spend ledger exceeds bound")
-	}
-	return raw, nil
-}
-
-func truncateLedger(path string, size int64) error {
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	if err = file.Truncate(size); err == nil {
-		err = file.Sync()
-	}
-	closeErr := file.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
-}
-
-func replaceLedger(path string, binding Binding, spends map[[32]byte]time.Time, floor time.Time) error {
+func (ledger *Ledger) pruneJournal(spends map[[32]byte]time.Time, floor time.Time) error {
 	if len(spends) > maximumClosedSpends {
 		return errors.New("closed spend ledger exceeds bound")
 	}
@@ -416,7 +392,7 @@ func replaceLedger(path string, binding Binding, spends map[[32]byte]time.Time, 
 	if floor.Unix() <= 0 {
 		return errors.New("closed spend pruning floor invalid")
 	}
-	raw := encodeClosedSpendHeader(binding)
+	raw := encodeClosedSpendHeader(ledger.binding)
 	// The leading marker-2 record is committed only by atomic replacement.
 	// Older readers refuse it; marker-1 spend records keep their exact grammar.
 	record := make([]byte, closedSpendRecordSize)
@@ -434,32 +410,5 @@ func replaceLedger(path string, binding Binding, spends map[[32]byte]time.Time, 
 		record[40] = 1
 		raw = append(raw, record...)
 	}
-	return replaceClosedReplayFile(path, raw)
-}
-
-func replaceClosedReplayFile(path string, raw []byte) error {
-	root := filepath.Dir(path)
-	temporary, err := os.CreateTemp(root, ".closed-spend-")
-	if err != nil {
-		return err
-	}
-	temporaryPath := temporary.Name()
-	defer func() { _ = os.Remove(temporaryPath) }()
-	if err = temporary.Chmod(0o600); err == nil {
-		_, err = temporary.Write(raw)
-	}
-	if err == nil {
-		err = temporary.Sync()
-	}
-	closeErr := temporary.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = os.Rename(temporaryPath, path); err != nil {
-		return err
-	}
-	return syncClosedSpendDirectory(root)
+	return ledger.replaceJournal(raw)
 }
