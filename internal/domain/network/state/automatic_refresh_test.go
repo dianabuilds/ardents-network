@@ -2,6 +2,7 @@ package state_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"sync"
@@ -12,6 +13,121 @@ import (
 )
 
 const automaticRefreshTestWait = 5 * time.Second
+
+func TestInitialRefreshPrecedesQueuedAutomaticTick(t *testing.T) {
+	genesis := newFixture(t)
+	successor := nextFixture(t, genesis)
+	config, closeSources := sourceEnvironment(t, genesis, successor, successor)
+	t.Cleanup(closeSources)
+	first := openGatedRelay(t, config.Source.Sources[0].Address)
+	second := openGatedRelay(t, config.Source.Sources[1].Address)
+	config.Source.Sources[0].Address = first.listener.Addr().String()
+	config.Source.Sources[1].Address = second.listener.Addr().String()
+	config.AutomaticRefreshInterval = 100 * time.Millisecond
+	config.InitialRefreshBeforeAutomatic = true
+	config.ObserveClock = config.Clock
+	ticks, results := make(chan time.Time, 1), make(chan error, 1)
+	ticks <- time.Now() // The scheduler has a tick before the initial call.
+	owner, err := state2.OpenWithAutomaticTicksForTest(config, ticks, results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := owner.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	initial := make(chan error, 1)
+	go func() { _, err := owner.Refresh(t.Context()); initial <- err }()
+	first.awaitAccepted(t)
+	second.awaitAccepted(t)
+	select {
+	case err := <-initial:
+		t.Fatalf("initial wave returned before its sources: %v", err)
+	default:
+	}
+	first.release()
+	second.release()
+	awaitRefresh(t, initial)
+	if err := awaitAutomaticResult(t, results); err != nil {
+		t.Fatalf("queued automatic refresh after initial wave: %v", err)
+	}
+	if _, err := owner.Refresh(t.Context()); err != nil {
+		t.Fatalf("subsequent explicit refresh: %v", err)
+	}
+	if current, err := owner.Current(); err != nil || current.Epoch != 2 {
+		t.Fatalf("current after refreshes = %+v, %v", current, err)
+	}
+}
+
+func TestCanceledInitialRefreshDoesNotStartAutomaticWork(t *testing.T) {
+	genesis := newFixture(t)
+	successor := nextFixture(t, genesis)
+	config, closeSources := sourceEnvironment(t, genesis, successor, successor)
+	t.Cleanup(closeSources)
+	first := openGatedRelay(t, config.Source.Sources[0].Address)
+	second := openGatedRelay(t, config.Source.Sources[1].Address)
+	config.Source.Sources[0].Address = first.listener.Addr().String()
+	config.Source.Sources[1].Address = second.listener.Addr().String()
+	config.AutomaticRefreshInterval = 100 * time.Millisecond
+	config.InitialRefreshBeforeAutomatic = true
+	config.ObserveClock = config.Clock
+	ticks, results := make(chan time.Time, 1), make(chan error, 1)
+	ticks <- time.Now()
+	owner, err := state2.OpenWithAutomaticTicksForTest(config, ticks, results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	initial := make(chan error, 1)
+	go func() { _, err := owner.Refresh(ctx); initial <- err }()
+	first.awaitAccepted(t)
+	second.awaitAccepted(t)
+	cancel()
+	select {
+	case err := <-initial:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("initial cancellation = %v", err)
+		}
+	case <-time.After(automaticRefreshTestWait):
+		t.Fatal("canceled initial wave did not join")
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatalf("close after cancellation: %v", err)
+	}
+	select {
+	case err := <-results:
+		t.Fatalf("automatic work ran after failed initial wave: %v", err)
+	default:
+	}
+}
+
+func TestFailedInitialRefreshDoesNotStartAutomaticWork(t *testing.T) {
+	genesis := newFixture(t)
+	successor := nextFixture(t, genesis)
+	config, closeSources := sourceEnvironment(t, genesis, successor, successor)
+	closeSources() // Both real Sources are unavailable before the initial wave.
+	config.AutomaticRefreshInterval = 100 * time.Millisecond
+	config.InitialRefreshBeforeAutomatic = true
+	config.ObserveClock = config.Clock
+	ticks, results := make(chan time.Time, 1), make(chan error, 1)
+	ticks <- time.Now()
+	owner, err := state2.OpenWithAutomaticTicksForTest(config, ticks, results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Refresh(t.Context()); err == nil {
+		t.Fatal("initial wave succeeded with both Sources unavailable")
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatalf("close after failed initial wave: %v", err)
+	}
+	select {
+	case err := <-results:
+		t.Fatalf("automatic work ran after failed initial wave: %v", err)
+	default:
+	}
+}
 
 func TestCloseJoinsActiveAutomaticWaveWithoutInventingFailure(t *testing.T) {
 	genesis := newFixture(t)

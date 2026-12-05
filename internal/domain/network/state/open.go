@@ -136,6 +136,9 @@ func (s *State) recover(workContext context.Context, automaticTicks <-chan time.
 		return err
 	}
 	if s.config.automatic > 0 {
+		if s.config.initialRefreshFirst {
+			s.initialRefreshDone = make(chan struct{})
+		}
 		s.automaticDone = make(chan struct{})
 		s.work.Add(1)
 		go func() {

@@ -39,8 +39,12 @@ type Config struct {
 	ClockObservationFile     string
 	ObserveClock             func() time.Time
 	AutomaticRefreshInterval time.Duration
-	LocalRoleStateRoot       string
-	PermitWork               func() error
+	// InitialRefreshBeforeAutomatic holds the automatic scheduler until a
+	// caller's Refresh succeeds. A failed or canceled Refresh remains the
+	// caller's result and does not start periodic work.
+	InitialRefreshBeforeAutomatic bool
+	LocalRoleStateRoot            string
+	PermitWork                    func() error
 }
 
 // Snapshot is the immutable current projection of one verified generation

@@ -4,8 +4,81 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	source2 "github.com/dianabuilds/ardents-network/internal/domain/network/source"
 )
+
+func TestInitialRefreshCancellationWithOneValidSource(t *testing.T) {
+	owner, decision := newControlCommitFixture(t, false)
+	owner.config.sourceInfo = source2.Details{Configured: true, OrderSeed: [32]byte{7},
+		Identities: [2][32]byte{{1}, {2}}, Exposures: [2][32]byte{{3}, {4}}, Families: [2]string{"source-one", "source-two"}}
+	clock := resumeObservationClock(owner.config.anchorWall)
+	owner.config.clock, owner.config.observe = clock, clock
+	owner.workContext, owner.workCancel = context.WithCancel(t.Context())
+	defer owner.workCancel()
+	material, err := decision.Materialization(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := source2.EncodeBundle(source2.Bundle{Epoch: decision.EpochBytes, Inputs: decision.Inputs, Materials: [][]byte{material}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid, blocked := make(chan struct{}), make(chan struct{})
+	owner.config.fetchSourceOperation = func(ctx context.Context, index int, _ source2.Message) (source2.Message, error) {
+		if index == 0 {
+			close(valid)
+			return source2.Message{Status: "ok", ObjectDigest: decision.Header.Digest, Payload: payload}, nil
+		}
+		close(blocked)
+		<-ctx.Done()
+		return source2.Message{}, ctx.Err()
+	}
+	owner.initialRefreshDone = make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	result := make(chan error, 1)
+	go func() { _, err := owner.Refresh(ctx); result <- err }()
+	<-valid
+	<-blocked
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("initial wave cancellation = %v", err)
+	}
+	select {
+	case <-owner.initialRefreshDone:
+		t.Fatal("partial wave enabled automatic refresh after cancellation")
+	default:
+	}
+}
+
+func TestAutomaticSchedulerDoesNotReceiveTickBeforeInitialRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		owner := &State{initialRefreshDone: make(chan struct{})}
+		ticks := make(chan time.Time)
+		sent := make(chan struct{})
+		owner.work.Add(1)
+		go owner.runAutomaticRefresh(ctx, ticks, nil)
+		go func() {
+			select {
+			case ticks <- time.Now():
+				close(sent)
+			case <-ctx.Done():
+			}
+		}()
+		synctest.Wait()
+		select {
+		case <-sent:
+			t.Fatal("scheduler received a tick before the initial wave succeeded")
+		default:
+		}
+		cancel()
+		owner.work.Wait()
+	})
+}
 
 func TestAutomaticRefreshRecordsTerminalFailure(t *testing.T) {
 	owner := &State{}

@@ -100,7 +100,7 @@ func validateConfig(input Config) (result config, returned error) {
 		root: root, networkID: input.NetworkID, authorities: authorities,
 		threshold: input.Threshold, closedProfileAuthority: closedProfileAuthority, acceptedProfile: acceptedProfile, now: initial, clock: clock,
 		source: sourcePlan, fetchSourceOperation: sourcePlan.Fetch, sourceInfo: sourceInfo, observation: input.ClockObservation.UTC(), observe: observe,
-		automatic: input.AutomaticRefreshInterval, permitWork: input.PermitWork,
+		automatic: input.AutomaticRefreshInterval, initialRefreshFirst: input.InitialRefreshBeforeAutomatic, permitWork: input.PermitWork,
 		localRoles: localRoles,
 		anchorWall: initial, anchorMono: time.Now(),
 	}

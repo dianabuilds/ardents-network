@@ -115,6 +115,7 @@ func Run(ctx context.Context, root string, report func(Progress) error) (phase s
 	// Source intake has its own State lifetime. Joined preparation provenance
 	// gates permission bootstrap only and cannot stand in for a live worker.
 	config.PermitWork = ctx.Err
+	config.InitialRefreshBeforeAutomatic = true
 	phase = "network-open"
 	network, err := state.OpenRetained(config)
 	clearSourceClientKey(config)

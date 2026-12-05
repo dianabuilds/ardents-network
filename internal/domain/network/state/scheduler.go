@@ -12,6 +12,13 @@ var errRefreshActive = errors.New("network state refresh is already active")
 
 func (s *State) runAutomaticRefresh(ctx context.Context, ticks <-chan time.Time, results chan<- error) {
 	defer s.work.Done()
+	if s.initialRefreshDone != nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.initialRefreshDone:
+		}
+	}
 	if ticks == nil {
 		ticker := time.NewTicker(s.config.automatic)
 		defer ticker.Stop()

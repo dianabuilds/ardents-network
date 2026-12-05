@@ -31,6 +31,8 @@ type State struct {
 	storage             *durable.Root
 	serverDone          chan struct{}
 	automaticDone       chan struct{}
+	initialRefreshDone  chan struct{}
+	initialRefreshOnce  sync.Once
 	serverErr           error
 	terminalErr         error
 	automaticErr        error
@@ -62,6 +64,7 @@ type config struct {
 	observation            time.Time
 	observe                func() time.Time
 	automatic              time.Duration
+	initialRefreshFirst    bool
 	permitWork             func() error
 	localRoles             string
 	retainedHistory        bool

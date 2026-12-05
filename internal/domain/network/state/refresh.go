@@ -104,7 +104,21 @@ func (s *State) Refresh(ctx context.Context) (Snapshot, error) {
 	for range launched {
 		observed = append(observed, <-results)
 	}
-	return s.completeSourceWave(now, current, observed)
+	snapshot, err := s.completeSourceWave(now, current, observed)
+	if err == nil && s.initialRefreshDone != nil {
+		select {
+		case <-s.initialRefreshDone:
+		default:
+			// A partial Source success can otherwise mask caller cancellation.
+			// The installed caller must receive that cancellation before the
+			// initial wave can enable periodic work.
+			if cancelErr := ctx.Err(); cancelErr != nil {
+				return Snapshot{}, cancelErr
+			}
+			s.initialRefreshOnce.Do(func() { close(s.initialRefreshDone) })
+		}
+	}
+	return snapshot, err
 }
 
 func (s *State) fetchAndVerify(ctx context.Context, index int, current *epoch.Decision) sourceResult {
