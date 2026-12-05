@@ -70,6 +70,52 @@ func TestInstallationRequestPortableAdmission(t *testing.T) {
 	}
 }
 
+func TestPermissionParentsAgreeBeforeProjection(t *testing.T) {
+	valid := requestFixture()
+	decl, err := DecodeDeclaration(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WritableDirectories(decl); err != nil {
+		t.Fatal(err)
+	}
+	split := strings.Replace(string(valid), `"response_path":"/permissions/response"`, `"response_path":"/other/response"`, 1)
+	if _, err := DecodeDeclaration([]byte(split)); err == nil || !strings.Contains(err.Error(), "permission request and response must share a parent") {
+		t.Fatalf("split Reader refusal: %v", err)
+	}
+	decl.Headless.ReaderPermission.ResponsePath = "/other/response"
+	if _, err := WritableDirectories(decl); err == nil {
+		t.Fatal("writable projection accepted a split Reader handover")
+	}
+	decl, err = DecodeDeclaration(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl.Headless.Role = ""
+	decl.Headless.PublisherPermission = Permission{RequestPath: "/publisher/request", ResponsePath: "/other/response", Maxima: [3]uint32{1}}
+	if _, err := WritableDirectories(decl); err == nil {
+		t.Fatal("writable projection accepted a split Publisher handover")
+	}
+	publisher := strings.NewReplacer(
+		`"role":"reader",`, "",
+		`"publisher_permission":{"request_path":"","response_path":"","maxima":[0,0,0]}`, `"publisher_permission":{"request_path":"/publisher/request","response_path":"/publisher/response","maxima":[128,0,0]}`,
+		`"administration_socket":""`, `"administration_socket":"/socket/administration"`,
+		`"publication_root":""`, `"publication_root":"/publication","service_instance_root":"/instance"`,
+		`"administration_principal":""`, `"administration_principal":"`+strings.Repeat("09", 32)+`"`,
+	).Replace(string(valid))
+	publisherDecl, err := DecodeDeclaration([]byte(publisher))
+	if err != nil {
+		t.Fatalf("same-parent Publisher refused: %v", err)
+	}
+	if _, err := WritableDirectories(publisherDecl); err != nil {
+		t.Fatalf("distinct role directories refused: %v", err)
+	}
+	splitPublisher := strings.Replace(publisher, `"response_path":"/publisher/response"`, `"response_path":"/other/publisher-response"`, 1)
+	if _, err := DecodeDeclaration([]byte(splitPublisher)); err == nil || !strings.Contains(err.Error(), "permission request and response must share a parent") {
+		t.Fatalf("split Publisher refusal: %v", err)
+	}
+}
+
 type requestHandoffCancellation struct {
 	context.Context
 	calls int

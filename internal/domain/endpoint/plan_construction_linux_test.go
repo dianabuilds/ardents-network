@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -277,6 +278,12 @@ func TestConstructPlansRefusesUnauthenticatedOrInvalidInput(t *testing.T) {
 		"empty permission allocation": func(_ *state.Config, declaration *PlanDeclaration, _ *SourcePlan) {
 			declaration.ReaderPermission.Maxima = [3]uint32{}
 		},
+		"Reader permission split parents": func(_ *state.Config, declaration *PlanDeclaration, _ *SourcePlan) {
+			declaration.ReaderPermission.ResponsePath = filepath.Join(base, "other", "reader-response")
+		},
+		"Publisher permission split parents": func(_ *state.Config, declaration *PlanDeclaration, _ *SourcePlan) {
+			declaration.PublisherPermission.ResponsePath = filepath.Join(base, "other", "publisher-response")
+		},
 		"invalid broker principal": func(_ *state.Config, declaration *PlanDeclaration, _ *SourcePlan) {
 			declaration.BrokerID = "zz"
 		},
@@ -305,6 +312,8 @@ func TestConstructPlansRefusesUnauthenticatedOrInvalidInput(t *testing.T) {
 			refuse(&network, &localDeclaration, &sourcePlan)
 			if _, _, rendered, err := ConstructPlans(context.Background(), network, localDeclaration, sourcePlan); err == nil || rendered != nil {
 				t.Fatalf("unauthenticated input rendered plans: %v", err)
+			} else if strings.Contains(name, "permission split parents") && !strings.Contains(err.Error(), "permission request and response must share a parent") {
+				t.Fatalf("wrong refusal for split handover: %v", err)
 			}
 		})
 	}

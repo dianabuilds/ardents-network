@@ -14,3 +14,15 @@ func TestBoundDeclarationsUsePortablePathsAndRequireBothSources(t *testing.T) {
 		t.Fatal("accepted a single Source")
 	}
 }
+
+func TestBoundDeclarationsRefuseSplitPermissionParents(t *testing.T) {
+	source := []byte(`{"schema":"ardents-source-plan-v1","sources":[{},{}]}`)
+	for _, raw := range []string{
+		`{"schema":"ardents-headless-runtime-v2","role":"reader","reader_permission":{"request_path":"/one/request","response_path":"/two/response"}}`,
+		`{"schema":"ardents-headless-runtime-v2","reader_permission":{"request_path":"/one/request","response_path":"/one/response"},"publisher_permission":{"request_path":"/one/request2","response_path":"/two/response2"}}`,
+	} {
+		if _, _, err := Declarations([]byte(raw), source); err == nil {
+			t.Fatal("bound declaration accepted split permission parents")
+		}
+	}
+}

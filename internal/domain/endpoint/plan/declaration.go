@@ -261,6 +261,9 @@ func validateTextFields(plan Headless) error {
 	if err := validateSnapshotStorage(plan); err != nil {
 		return err
 	}
+	if err := validatePermissionParents(plan); err != nil {
+		return err
+	}
 	if plan.TransitAcquisitionRoot != "" || plan.BytesEachDirection != 0 || plan.AlphaCorpusStateRoot != "" || plan.AlphaCorpusAuthority != "" || plan.AlphaCohort != "" {
 		return errors.New("endpoint runtime plan cannot select legacy acquisition or interfaces")
 	}
@@ -289,6 +292,22 @@ func validateTextFields(plan Headless) error {
 		total := uint64(permission.Maxima[0]) + uint64(permission.Maxima[1]) + uint64(permission.Maxima[2])
 		if total == 0 || total > maximum {
 			return errors.New("endpoint runtime allocation unavailable")
+		}
+	}
+	return nil
+}
+
+// The installed handover retires and publishes each role's two files under
+// one retained directory. Both declaration decoding and write projection
+// must refuse a layout that the handover cannot open.
+func validatePermissionParents(plan Headless) error {
+	permissions := []Permission{plan.ReaderPermission}
+	if plan.Role != "reader" {
+		permissions = append(permissions, plan.PublisherPermission)
+	}
+	for _, permission := range permissions {
+		if posixpath.Dir(permission.RequestPath) != posixpath.Dir(permission.ResponsePath) {
+			return errors.New("permission request and response must share a parent")
 		}
 	}
 	return nil

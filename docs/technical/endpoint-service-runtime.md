@@ -665,6 +665,9 @@ permissions and rechecks all selected original Stock owners against one fresh
 authority and hour immediately before each listener opens. An expired role,
 changed authority or hour crossing during those checks refuses startup; these
 checks do not replace the independent authority checks for later Stock effects.
+Each selected role's Permission request and response use distinct files in the
+same parent directory, checked during plan construction and declaration
+validation and rechecked by the file handover.
 Once Administration is
 listening, an authorized snapshot request starts the Publication. Bodyless
 Publish refuses.

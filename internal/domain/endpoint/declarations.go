@@ -3,6 +3,7 @@ package endpoint
 import (
 	"encoding/json"
 	"errors"
+	"path"
 )
 
 // PermissionPlan projects an already bound Endpoint declaration for its runtime.
@@ -59,8 +60,21 @@ type SourcePlan struct {
 func Declarations(headlessRaw, sourceRaw []byte) (HeadlessPlan, SourcePlan, error) {
 	var headless HeadlessPlan
 	var source SourcePlan
-	if len(headlessRaw) > 16<<10 || len(sourceRaw) > 32<<10 || json.Unmarshal(headlessRaw, &headless) != nil || json.Unmarshal(sourceRaw, &source) != nil || headless.Schema != "ardents-headless-runtime-v2" || source.Schema != "ardents-source-plan-v1" || len(source.Sources) != 2 {
+	if len(headlessRaw) > 16<<10 || len(sourceRaw) > 32<<10 || json.Unmarshal(headlessRaw, &headless) != nil || json.Unmarshal(sourceRaw, &source) != nil || headless.Schema != "ardents-headless-runtime-v2" || source.Schema != "ardents-source-plan-v1" || len(source.Sources) != 2 || !permissionParentsMatch(headless) {
 		return headless, source, errors.New("installed bound declarations are unavailable")
 	}
 	return headless, source, nil
+}
+
+func permissionParentsMatch(plan HeadlessPlan) bool {
+	permissions := []PermissionPlan{plan.ReaderPermission}
+	if plan.Role != "reader" {
+		permissions = append(permissions, plan.PublisherPermission)
+	}
+	for _, permission := range permissions {
+		if path.Dir(permission.RequestPath) != path.Dir(permission.ResponsePath) {
+			return false
+		}
+	}
+	return true
 }

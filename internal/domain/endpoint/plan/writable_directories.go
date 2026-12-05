@@ -12,6 +12,9 @@ import (
 // socket/permission parent directories, rather than checking only their leaves:
 // a writable parent must not enclose immutable artifacts or retained trust.
 func WritableDirectories(request Declaration) ([]string, error) {
+	if err := validatePermissionParents(request.Headless); err != nil {
+		return nil, err
+	}
 	if err := validateSnapshotStorage(request.Headless); err != nil {
 		return nil, err
 	}

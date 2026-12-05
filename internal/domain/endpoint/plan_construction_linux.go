@@ -158,6 +158,9 @@ func declaredPlan(network state.Config, declaration PlanDeclaration) (HeadlessPl
 // owns. An empty permission allocation is refused because no later owner
 // accepts one.
 func declaredLocalPaths(plan HeadlessPlan) error {
+	if !permissionParentsMatch(plan) {
+		return errors.New("permission request and response must share a parent")
+	}
 	paths := []string{plan.NetworkStateRoot, plan.LocalRoleStateRoot, plan.ApplicationTokenRoot, plan.EntryStateRoot,
 		plan.TimeConfidenceFile, plan.ApplicationSocket, plan.ReaderPermission.RequestPath, plan.ReaderPermission.ResponsePath}
 	permissions := []PermissionPlan{plan.ReaderPermission}
