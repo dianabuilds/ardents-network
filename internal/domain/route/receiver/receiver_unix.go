@@ -458,6 +458,7 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 			// refused reservation return remains owned until this handler joins.
 			work.release, err = r.config.ReserveBootstrap(ctx, l.Deadline())
 			if err != nil || work.release == nil {
+				r.recordReservationReturn(err)
 				return errors.Join(errors.New("bootstrap physical capacity unavailable"), err)
 			}
 			_, err = r.config.Authority.Hello(h, true)
@@ -597,6 +598,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	}
 	grant, err = receiveAdmission(ctx, r.config.Authority, r.config.Admit, start, first)
 	if err != nil {
+		r.recordReservationReturn(err)
 		return err
 	}
 	if h.Purpose == ardp.PurposeIssuer && capacity.issuerTerminal == nil {

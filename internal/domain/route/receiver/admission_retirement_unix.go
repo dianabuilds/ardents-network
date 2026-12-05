@@ -64,6 +64,26 @@ type reservationReturn struct {
 	err       error
 }
 
+// RefuseReservation keeps a request refusal local while identifying a failed
+// return of capacity that the request never transferred to its channel.
+func RefuseReservation(cause, returnErr error) error {
+	if returnErr == nil {
+		return cause
+	}
+	return errors.Join(cause, &reservationReturnFailure{returnErr})
+}
+
+type reservationReturnFailure struct{ error }
+
+func (e *reservationReturnFailure) Unwrap() error { return e.error }
+
+func (r *Receiver) recordReservationReturn(err error) {
+	var failed *reservationReturnFailure
+	if errors.As(err, &failed) {
+		r.record(failed.error)
+	}
+}
+
 // HoldReservation gives receiving Admission an exactly-once release callback
 // while retaining its physical capacity with this authenticated Route channel.
 // Composition must use it for every Hosting reservation returned to Accept.

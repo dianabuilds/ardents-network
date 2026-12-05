@@ -249,8 +249,8 @@ func (f *issuerInvocation) reserve(ctx context.Context, end time.Time, work host
 	if err != nil {
 		return nil, err
 	}
-	if _, err := f.current(); err != nil {
-		return nil, errors.Join(err, held.ReleaseJoined())
+	if err := f.confirmReservation(held); err != nil {
+		return nil, err
 	}
 	return held, nil
 }

@@ -4,6 +4,17 @@ import "strings"
 
 // Signed Network, Admission, Release and process fixtures have exact consumers.
 func networkFixtureImport(source, dependency, local string, localImport bool) importPermission {
+	if localImport && source == "internal/domain/node/runtime/reservation_return_unix_test.go" {
+		switch local {
+		case "internal/domain/admission", "internal/domain/admission/receiving", "internal/domain/hosting",
+			"internal/domain/network", "internal/domain/route/ardp", "internal/domain/route/receiver",
+			"internal/domain/route/role", "internal/domain/route/transport", "internal/domain/route/transport/tls",
+			"tests/epochfixture/network", "tests/networkfixture":
+			return importAllowed
+		default:
+			return importDenied
+		}
+	}
 	if (source == "internal/domain/endpoint/funding/intent_network_test.go" || source == "internal/domain/admission/receiving/registration_initialization_integration_test.go") && localImport && local == "tests/epochfixture/network" {
 		return importAllowed
 	}
