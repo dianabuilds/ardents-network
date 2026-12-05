@@ -130,16 +130,44 @@ func TestDashboardCannotServeRawFilesOrInjectMetricLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := httptest.NewRecorder()
-	captureViewHandler(dir, "", "").ServeHTTP(r, httptest.NewRequest("GET", "/metrics", nil))
+	captureViewHandler(dir, "", "").ServeHTTP(r, httptest.NewRequest("GET", "http://127.0.0.1:8090/metrics", nil))
 	if strings.Contains(r.Body.String(), "SECRET") {
 		t.Fatal("dynamic labels escaped allowlist")
 	}
 	r = httptest.NewRecorder()
-	captureViewHandler(dir, "", "").ServeHTTP(r, httptest.NewRequest("GET", "/stdout.log", nil))
+	captureViewHandler(dir, "", "").ServeHTTP(r, httptest.NewRequest("GET", "http://127.0.0.1:8090/stdout.log", nil))
 	if r.Code != 404 {
 		t.Fatal("raw file exposed")
 	}
 }
+func TestDashboardUsesLocalPanelBoundary(t *testing.T) {
+	handler := captureViewHandler(t.TempDir(), "", "")
+	for _, test := range []struct {
+		name, address, origin, site string
+		want                        int
+	}{
+		{"local", "http://127.0.0.1:8090/", "http://127.0.0.1:8090", "same-origin", 200},
+		{"different-port-origin", "http://127.0.0.1:8090/", "http://127.0.0.1:8091", "", 403},
+		{"other-host", "http://example.invalid:8090/", "", "", 403},
+		{"different-site", "http://127.0.0.1:8090/", "", "cross-site", 403},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest("GET", test.address, nil)
+			if test.origin != "" {
+				request.Header.Set("Origin", test.origin)
+			}
+			if test.site != "" {
+				request.Header.Set("Sec-Fetch-Site", test.site)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != test.want || response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("X-Content-Type-Options") != "nosniff" {
+				t.Fatalf("status %d, headers %v", response.Code, response.Header())
+			}
+		})
+	}
+}
+
 func TestEvidenceWithinSourceRefused(t *testing.T) {
 	cwd, err := os.Getwd()
 	if err != nil {
