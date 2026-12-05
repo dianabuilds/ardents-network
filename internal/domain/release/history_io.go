@@ -7,8 +7,8 @@ import (
 	"os"
 )
 
-func readBoundedFloorFile(path string, bound int64) ([]byte, error) {
-	before, err := os.Lstat(path)
+func (s *floorStore) readBoundedFloorFile(path string, bound int64) ([]byte, error) {
+	before, err := s.lstat(path)
 	if err != nil {
 		return nil, err
 	}
@@ -18,7 +18,7 @@ func readBoundedFloorFile(path string, bound int64) ([]byte, error) {
 	if before.Size() > bound {
 		return nil, fmt.Errorf("release: %s exceeds the bound", path)
 	}
-	file, err := os.Open(path)
+	file, err := s.open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +30,7 @@ func readBoundedFloorFile(path string, bound int64) ([]byte, error) {
 	limited := &io.LimitedReader{R: file, N: bound + 1}
 	buffer, readErr := io.ReadAll(limited)
 	finished, finishErr := file.Stat()
-	pathAfter, pathErr := os.Lstat(path)
+	pathAfter, pathErr := s.lstat(path)
 	if finishErr != nil || pathErr != nil || !os.SameFile(before, finished) || !os.SameFile(before, pathAfter) || before.Size() != finished.Size() || !before.ModTime().Equal(finished.ModTime()) {
 		readErr = errors.Join(readErr, finishErr, pathErr, errors.New("release: history file changed during read"))
 	}
@@ -44,15 +44,15 @@ func readBoundedFloorFile(path string, bound int64) ([]byte, error) {
 	return buffer, nil
 }
 
-func readFloorStoreDirectory(path string, bound int) (result []os.DirEntry, resultErr error) {
-	before, err := os.Lstat(path)
+func (s *floorStore) readFloorStoreDirectory(path string, bound int) (result []os.DirEntry, resultErr error) {
+	before, err := s.lstat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !before.IsDir() || before.Mode()&os.ModeSymlink != 0 {
 		return nil, errors.New("release: state directory is not a directory")
 	}
-	directory, err := os.Open(path)
+	directory, err := s.open(path)
 	if err != nil {
 		return nil, err
 	}

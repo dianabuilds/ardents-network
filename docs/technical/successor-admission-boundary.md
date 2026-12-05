@@ -252,14 +252,19 @@ never owns that Registry or its physical Close; composition joins Receiver and
 closes Registry before closing Receiving.
 Route retains slot policy and its own lease; Admission never stores new slots.
 
+The live spend owner binds its lease and journal to the original open directory.
+Append, repair of a final crash tail, pruning and final directory sync use those
+original handles. Losing the original namespace retires the live owner before it
+can transfer a fresh-root fact or acknowledge a spend.
+
 ## Evidence scope
 
 Linux Spending `OpenInspection` is a distinct root-only, finite read-only
 lifetime over complete existing receiving history, its exact public binding,
 numeric principal and original exclusive lease. It retains its own native
 file/ancestor identities and exact bytes, creates no files, repairs no crash
-tail, prunes/spends nothing and issues no fresh-root fact. Check permanently
-denies on real change; restoring files cannot revive the original observation.
+tail, prunes/spends nothing and issues no fresh-root fact. Check permanently denies
+on real change; restoring files cannot revive the original observation.
 Close denies new checks before joining original readers and physical closes,
 returns the spend lease last and preserves late errors/cancellation. This seam
 lends no Ledger, token, Network currentness or installation/recovery authority.

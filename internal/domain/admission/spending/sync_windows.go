@@ -2,21 +2,36 @@
 
 package spending
 
-import "syscall"
+import (
+	"errors"
+	"os"
 
-func syncClosedSpendDirectory(path string) error {
-	name, err := syscall.UTF16PtrFromString(path)
+	"golang.org/x/sys/windows"
+)
+
+const spendExistingFlags = 0
+
+func spendRootAdmitted(info os.FileInfo) bool { return info.IsDir() }
+
+func openSpendSyncDirectory(root *os.Root) (*os.File, error) {
+	name, err := windows.UTF16PtrFromString(root.Name())
 	if err != nil {
+		return nil, err
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(handle), root.Name()), nil
+}
+
+func checkSpendFileLinks(file *os.File) error {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &info); err != nil {
 		return err
 	}
-	handle, err := syscall.CreateFile(name, syscall.GENERIC_READ|syscall.GENERIC_WRITE, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE, nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_BACKUP_SEMANTICS, 0)
-	if err != nil {
-		return err
+	if info.NumberOfLinks != 1 || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return errors.New("closed spend file is indirect or has multiple links")
 	}
-	flushErr := syscall.FlushFileBuffers(handle)
-	closeErr := syscall.CloseHandle(handle)
-	if flushErr != nil {
-		return flushErr
-	}
-	return closeErr
+	return nil
 }

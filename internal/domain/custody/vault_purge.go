@@ -1,6 +1,7 @@
 package custody
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -59,26 +60,31 @@ func (vault *Vault) purgeRecord(ctx context.Context, operation Operation, secret
 	if err := vault.check(); err != nil {
 		return Receipt{}, err
 	}
-	infoPath, err := os.Lstat(path)
-	if err != nil || !infoPath.Mode().IsRegular() || infoPath.Mode()&os.ModeSymlink != 0 {
+	directory := vault.storage.directory(filepath.Dir(path))
+	name := filepath.Base(path)
+	retained, err := directory.read(name, maximumEnvelopeBytes)
+	if err != nil || !bytes.Equal(raw, retained) {
+		clear(retained)
 		return Receipt{}, fmt.Errorf("purge vault record: %w", ErrInvalid)
 	}
+	clear(retained)
 	if authority.Binding.Kind == AuthorityAdmission && state == RecordActive {
 		ledger, err := admissionLedgerPath(vault.root, operation.RecordID)
 		if err != nil {
 			return Receipt{}, err
 		}
-		if err := os.Remove(ledger); err != nil && !os.IsNotExist(err) {
+		root := vault.storage.directory(vault.root)
+		if err := root.root.Remove(filepath.Base(ledger)); err != nil && !os.IsNotExist(err) {
 			return Receipt{}, fmt.Errorf("purge admission ledger: %w", err)
 		}
-		if err := syncDirectory(vault.root); err != nil {
+		if err := root.sync(); err != nil {
 			return Receipt{}, fmt.Errorf("flush purged admission ledger: %w", err)
 		}
 	}
-	if err := os.Remove(path); err != nil {
+	if err := directory.root.Remove(name); err != nil {
 		return Receipt{}, fmt.Errorf("purge vault record: %w", err)
 	}
-	if err := syncDirectory(filepath.Dir(path)); err != nil {
+	if err := directory.sync(); err != nil {
 		return Receipt{}, fmt.Errorf("purge vault record: %w", err)
 	}
 	return Receipt{Operation: OperationPurgeVaultRecord, RecordID: operation.RecordID, Envelope: info,

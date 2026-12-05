@@ -596,6 +596,7 @@
           "tests/e2e/node/processfixture.DiagnosticBuffer.String",
           "tests/e2e/node/processfixture.DiagnosticBuffer.Write",
           "tests/e2e/node/processfixture.FixturePermission",
+          "tests/e2e/node/processfixture.HoldProducerObservation",
           "tests/e2e/node/processfixture.IntroductionRecordCount",
           "tests/e2e/node/processfixture.IntroductionStock",
           "tests/e2e/node/processfixture.IssuerStorageFault",

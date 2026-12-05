@@ -1,14 +1,11 @@
 package release
 
 import (
-	"crypto/rand"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 
 	"golang.org/x/sys/windows"
@@ -241,49 +238,6 @@ func createHistoryDirectory(path string) error {
 	return nil
 }
 
-// The persisted recovery grammar accepts decimal suffixes of at most ten
-// digits. Exclusive creation resolves collisions without exposing a file or
-// directory under a default-owner descriptor.
-func historyTempName(parent, prefix string) (string, error) {
-	var random [4]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return "", err
-	}
-	return filepath.Join(parent, prefix+strconv.FormatUint(uint64(binary.BigEndian.Uint32(random[:])), 10)), nil
-}
-
-func createHistoryTempDirectory(parent, prefix string) (string, error) {
-	for attempt := 0; attempt < 100; attempt++ {
-		path, err := historyTempName(parent, prefix)
-		if err != nil {
-			return "", err
-		}
-		if err = createHistoryDirectory(path); err == nil {
-			return path, nil
-		} else if !errors.Is(err, os.ErrExist) {
-			return "", err
-		}
-	}
-	return "", errors.New("release: cannot create unique staging directory")
-}
-
-func createHistoryTempFile(parent, prefix string) (*os.File, error) {
-	for attempt := 0; attempt < 100; attempt++ {
-		path, err := historyTempName(parent, prefix)
-		if err != nil {
-			return nil, err
-		}
-		file, err := createHistoryFile(path)
-		if err == nil {
-			return file, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return nil, err
-		}
-	}
-	return nil, errors.New("release: cannot create unique staged pointer")
-}
-
 // checkHistoryObject rechecks the opened file, not a path-derived mode bit.
 // Windows permits bypassing directory traversal checks, so each existing child
 // must independently retain the same owner-only floor before it is read.
@@ -379,7 +333,7 @@ func (root *historyRoot) check(named os.FileInfo) error {
 	return checkHistoryObjectHandle(windows.Handle(root.root.Fd()), true, true)
 }
 
-func acquireHistoryLease(root string) (historyLease, error) {
+func acquireHistoryLease(root string, files *os.Root) (historyLease, error) {
 	name, err := windows.UTF16PtrFromString(filepath.Join(root, floorStoreLockName))
 	if err != nil {
 		return historyLease{}, err
@@ -428,4 +382,53 @@ func syncDirectory(path string) error {
 		return errors.Join(err, windows.CloseHandle(h))
 	}
 	return errors.Join(windows.FlushFileBuffers(h), windows.CloseHandle(h))
+}
+
+// Native root and parent handles deny delete sharing; the existing creation
+// and write-through publication adapters retain that custody and their exact
+// Windows descriptors. Reads and removals use the retained os.Root.
+func (l *historyLease) checkIdentity(_ *os.Root) error {
+	if l.handle == 0 || l.handle == windows.InvalidHandle {
+		return ErrTrustUnavailable
+	}
+	return checkHistoryObjectHandle(l.handle, false, false)
+}
+func (s *floorStore) createFile(path string) (*os.File, error) {
+	if err := s.checkRootIdentity(); err != nil {
+		return nil, err
+	}
+	if _, err := s.relative(path); err != nil {
+		return nil, err
+	}
+	return createHistoryFile(path)
+}
+func (s *floorStore) createDirectory(path string) error {
+	if err := s.checkRootIdentity(); err != nil {
+		return err
+	}
+	if _, err := s.relative(path); err != nil {
+		return err
+	}
+	return createHistoryDirectory(path)
+}
+func (s *floorStore) rename(from, to string) error {
+	if err := s.checkRootIdentity(); err != nil {
+		return err
+	}
+	if _, err := s.relative(from); err != nil {
+		return err
+	}
+	if _, err := s.relative(to); err != nil {
+		return err
+	}
+	return durableRename(from, to)
+}
+func (s *floorStore) syncDirectory(path string) error {
+	if err := s.checkRootIdentity(); err != nil {
+		return err
+	}
+	if _, err := s.relative(path); err != nil {
+		return err
+	}
+	return syncDirectory(path)
 }

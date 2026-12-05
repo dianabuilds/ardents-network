@@ -30,6 +30,9 @@ func (ledger *Ledger) TakeFreshRoot() (*FreshRoot, error) {
 	if ledger.closed || ledger.Failure().Err() != nil || ledger.freshRootPhase != freshRootAvailable {
 		return nil, errors.New("fresh receiving root unavailable")
 	}
+	if err := ledger.checkOriginal(); err != nil {
+		return nil, err
+	}
 	ledger.freshRootPhase = freshRootTaken
 	return &FreshRoot{owner: ledger}, nil
 }
@@ -56,6 +59,9 @@ func (fact *FreshRoot) Begin(binding Binding) (*RootInitialization, error) {
 	defer ledger.mu.Unlock()
 	if ledger.closed || ledger.Failure().Err() != nil || ledger.freshRootPhase != freshRootTaken {
 		return nil, errors.New("fresh receiving root unavailable")
+	}
+	if err := ledger.checkOriginal(); err != nil {
+		return nil, err
 	}
 	ledger.freshRootPhase = freshRootFinished
 	if binding != ledger.binding {
@@ -86,6 +92,9 @@ func (initialization *RootInitialization) check(complete bool) error {
 	defer ledger.mu.Unlock()
 	if ledger.closed || ledger.Failure().Err() != nil || ledger.freshRootPhase != freshRootInitializing {
 		return errors.New("receiving root initialization unavailable")
+	}
+	if err := ledger.checkOriginal(); err != nil {
+		return err
 	}
 	if complete {
 		ledger.freshRootPhase = freshRootFinished

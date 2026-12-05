@@ -15,12 +15,12 @@ func (s *floorStore) confirmDurability() error {
 	if err != nil {
 		return err
 	}
-	if err = syncRetainedFile(filepath.Join(s.path, floorStoreMarkerName), maximumMetadataFileBytes); err != nil {
+	if err = s.syncRetainedFile(filepath.Join(s.path, floorStoreMarkerName), maximumMetadataFileBytes); err != nil {
 		return err
 	}
 	genRoot := filepath.Join(s.path, "generations")
 	if before.RootVersion > 0 {
-		pointer, err := readBoundedFloorFile(filepath.Join(s.path, "current"), 65)
+		pointer, err := s.readBoundedFloorFile(filepath.Join(s.path, "current"), 65)
 		if err != nil {
 			return err
 		}
@@ -28,16 +28,16 @@ func (s *floorStore) confirmDurability() error {
 			return errors.New("release: changed history pointer before flush")
 		}
 		directory := filepath.Join(genRoot, string(pointer[:64]))
-		if err = syncRetainedFile(filepath.Join(directory, "state.bin"), floorFileSizeLimit); err != nil {
+		if err = s.syncRetainedFile(filepath.Join(directory, "state.bin"), floorFileSizeLimit); err != nil {
 			return err
 		}
 		rootDirectory := filepath.Join(directory, "roots")
-		roots, err := readFloorStoreDirectory(rootDirectory, int(maximumRootRotations)+1)
+		roots, err := s.readFloorStoreDirectory(rootDirectory, int(maximumRootRotations)+1)
 		if err != nil {
 			return err
 		}
 		for _, entry := range roots {
-			if err = syncRetainedFile(filepath.Join(rootDirectory, entry.Name()), maximumMetadataFileBytes); err != nil {
+			if err = s.syncRetainedFile(filepath.Join(rootDirectory, entry.Name()), maximumMetadataFileBytes); err != nil {
 				return err
 			}
 		}
@@ -46,7 +46,7 @@ func (s *floorStore) confirmDurability() error {
 				return err
 			}
 		}
-		if err = syncRetainedFile(filepath.Join(s.path, "current"), 65); err != nil {
+		if err = s.syncRetainedFile(filepath.Join(s.path, "current"), 65); err != nil {
 			return err
 		}
 	}
@@ -65,8 +65,8 @@ func (s *floorStore) confirmDurability() error {
 	return nil
 }
 
-func syncRetainedFile(path string, bound int64) error {
-	before, err := os.Lstat(path)
+func (s *floorStore) syncRetainedFile(path string, bound int64) error {
+	before, err := s.lstat(path)
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func syncRetainedFile(path string, bound int64) error {
 	}
 	// Windows FlushFileBuffers requires a write-capable handle. This opens an
 	// existing owned file without creation, truncation or byte mutation.
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	file, err := s.openFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
@@ -86,7 +86,7 @@ func syncRetainedFile(path string, bound int64) error {
 	}
 	syncErr := file.Sync()
 	finished, finishErr := file.Stat()
-	pathAfter, pathErr := os.Lstat(path)
+	pathAfter, pathErr := s.lstat(path)
 	var changed error
 	if finishErr != nil || pathErr != nil || !os.SameFile(before, finished) || !os.SameFile(before, pathAfter) || before.Size() != finished.Size() || !before.ModTime().Equal(finished.ModTime()) {
 		changed = errors.New("release: retained file changed during flush")
@@ -94,8 +94,8 @@ func syncRetainedFile(path string, bound int64) error {
 	return errors.Join(syncErr, finishErr, pathErr, changed, file.Close())
 }
 
-func writeSyncedFile(path string, contents []byte) error {
-	file, err := createHistoryFile(path)
+func (s *floorStore) writeSyncedFile(path string, contents []byte) error {
+	file, err := s.createFile(path)
 	if err != nil {
 		return fmt.Errorf("release: create %s: %w", filepath.Base(path), err)
 	}

@@ -28,12 +28,14 @@ var stagedGenerationName = regexp.MustCompile(`^\.stage-[0-9]{1,10}$`)
 var stagedPointerName = regexp.MustCompile(`^\.current-[0-9]{1,10}$`)
 
 type floorStore struct {
-	path    string
-	lease   historyLease
-	root    *historyRoot
-	closed  bool
-	failure error
-	flush   func(string) error
+	path     string
+	lease    historyLease
+	root     *historyRoot
+	files    *os.Root
+	identity os.FileInfo
+	closed   bool
+	failure  error
+	flush    func(string) error
 }
 
 func openFloorStore(path string) (result *floorStore, resultErr error) {
@@ -71,7 +73,21 @@ func openFloorStoreMode(path string, retained bool) (result *floorStore, resultE
 	if err = pin.check(info); err != nil {
 		return nil, err
 	}
-	entries, err := readFloorStoreDirectory(root, 70)
+	files, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if owned {
+			resultErr = errors.Join(resultErr, files.Close())
+		}
+	}()
+	s := &floorStore{path: root, root: pin, files: files, identity: info}
+	s.flush = s.syncDirectory
+	if err := s.checkRootIdentity(); err != nil {
+		return nil, err
+	}
+	entries, err := s.readFloorStoreDirectory(root, 70)
 	if err != nil {
 		return nil, err
 	}
@@ -95,25 +111,25 @@ func openFloorStoreMode(path string, retained bool) (result *floorStore, resultE
 		return nil, errors.New("release: nonempty unowned history")
 	}
 	lockPath := filepath.Join(root, floorStoreLockName)
-	if _, err = os.Lstat(lockPath); errors.Is(err, os.ErrNotExist) {
+	if _, err = s.lstat(lockPath); errors.Is(err, os.ErrNotExist) {
 		if hasMarker {
 			return nil, errors.New("release: retained history lease file missing")
 		}
-		if err = writeSyncedFile(lockPath, []byte(floorStoreLeaseContents)); err != nil {
+		if err = s.writeSyncedFile(lockPath, []byte(floorStoreLeaseContents)); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
 		return nil, err
 	}
-	contents, err := readBoundedFloorFile(lockPath, int64(len(floorStoreLeaseContents)))
+	contents, err := s.readBoundedFloorFile(lockPath, int64(len(floorStoreLeaseContents)))
 	if err != nil || string(contents) != floorStoreLeaseContents {
 		return nil, errors.Join(errors.New("release: invalid history lease"), err)
 	}
-	lease, err := acquireHistoryLease(root)
+	lease, err := acquireHistoryLease(root, files)
 	if err != nil {
 		return nil, err
 	}
-	s := &floorStore{path: root, lease: lease, root: pin, flush: syncDirectory}
+	s.lease = lease
 	owned = false
 	defer func() {
 		if resultErr != nil {
@@ -121,18 +137,18 @@ func openFloorStoreMode(path string, retained bool) (result *floorStore, resultE
 		}
 	}()
 	if hasMarker {
-		marker, err := readBoundedFloorFile(filepath.Join(root, floorStoreMarkerName), int64(len(floorStoreMarker)))
+		marker, err := s.readBoundedFloorFile(filepath.Join(root, floorStoreMarkerName), int64(len(floorStoreMarker)))
 		if err != nil || string(marker) != floorStoreMarker {
 			return nil, errors.New("release: invalid history marker")
 		}
 	} else {
-		if err = writeSyncedFile(filepath.Join(root, floorStoreMarkerName), []byte(floorStoreMarker)); err != nil {
+		if err = s.writeSyncedFile(filepath.Join(root, floorStoreMarkerName), []byte(floorStoreMarker)); err != nil {
 			return nil, err
 		}
-		if err = createHistoryDirectory(filepath.Join(root, "generations")); err != nil {
+		if err = s.createDirectory(filepath.Join(root, "generations")); err != nil {
 			return nil, err
 		}
-		if err = syncDirectory(root); err != nil {
+		if err = s.syncDirectory(root); err != nil {
 			return nil, err
 		}
 	}
@@ -157,14 +173,16 @@ func (s *floorStore) ReadFloors() (FloorSet, error) {
 	return floors, err
 }
 
-func (s *floorStore) readFloors() (FloorSet, int, error) {
-	if s.closed {
-		return FloorSet{}, 0, ErrClosed
+func (s *floorStore) readFloors() (floors FloorSet, count int, resultErr error) {
+	if err := s.checkHistoryIdentity(); err != nil {
+		return FloorSet{}, 0, err
 	}
-	if s.failure != nil {
-		return FloorSet{}, 0, s.failure
-	}
-	entries, err := readFloorStoreDirectory(filepath.Join(s.path, "generations"), maxFloorGenerationEntries)
+	defer func() {
+		if err := s.checkHistoryIdentity(); err != nil {
+			floors, count, resultErr = FloorSet{}, 0, errors.Join(resultErr, err)
+		}
+	}()
+	entries, err := s.readFloorStoreDirectory(filepath.Join(s.path, "generations"), maxFloorGenerationEntries)
 	if err != nil {
 		return FloorSet{}, 0, err
 	}
@@ -173,7 +191,7 @@ func (s *floorStore) readFloors() (FloorSet, int, error) {
 			return FloorSet{}, 0, errors.New("release: invalid retained generation")
 		}
 	}
-	pointer, err := readBoundedFloorFile(filepath.Join(s.path, "current"), 65)
+	pointer, err := s.readBoundedFloorFile(filepath.Join(s.path, "current"), 65)
 	if errors.Is(err, os.ErrNotExist) {
 		if len(entries) != 0 {
 			return FloorSet{}, 0, errors.New("release: retained history pointer missing")
@@ -186,7 +204,7 @@ func (s *floorStore) readFloors() (FloorSet, int, error) {
 	if len(pointer) != 65 || pointer[64] != '\n' || !floorGenerationName.Match(pointer[:64]) {
 		return FloorSet{}, 0, errors.New("release: invalid history pointer")
 	}
-	floors, err := readFloorGeneration(s.path, string(pointer[:64]))
+	floors, err = s.readFloorGeneration(s.path, string(pointer[:64]))
 	return floors, len(entries), err
 }
 
@@ -221,7 +239,7 @@ func (s *floorStore) CommitFloors(next FloorSet, chain [][]byte) (resultErr erro
 	}
 	name := floorGenerationID(payload, roots)
 	directory := filepath.Join(s.path, "generations", name)
-	_, err = os.Lstat(directory)
+	_, err = s.lstat(directory)
 	if errors.Is(err, os.ErrNotExist) && generationEntries >= maxFloorGenerationEntries {
 		// Refuse before making the already readable history exceed its read bound.
 		return ErrHistoryCapacity
@@ -238,7 +256,7 @@ func (s *floorStore) CommitFloors(next FloorSet, chain [][]byte) (resultErr erro
 		return err
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		stage, err := createHistoryTempDirectory(filepath.Join(s.path, "generations"), ".stage-")
+		stage, err := s.createTempDirectory(filepath.Join(s.path, "generations"), ".stage-")
 		if err != nil {
 			return err
 		}
@@ -247,19 +265,19 @@ func (s *floorStore) CommitFloors(next FloorSet, chain [][]byte) (resultErr erro
 		published := false
 		defer func() {
 			if !published {
-				resultErr = errors.Join(resultErr, os.RemoveAll(stage))
+				resultErr = errors.Join(resultErr, s.removeAll(stage))
 			}
 		}()
-		if err = writeSyncedFile(filepath.Join(stage, "state.bin"), payload); err != nil {
+		if err = s.writeSyncedFile(filepath.Join(stage, "state.bin"), payload); err != nil {
 			return err
 		}
-		if err = writeRootArchive(stage, roots); err != nil {
+		if err = s.writeRootArchive(stage, roots); err != nil {
 			return err
 		}
 		if err = s.flush(stage); err != nil {
 			return err
 		}
-		if err = durableRename(stage, directory); err != nil {
+		if err = s.rename(stage, directory); err != nil {
 			return err
 		}
 		published = true
@@ -267,7 +285,7 @@ func (s *floorStore) CommitFloors(next FloorSet, chain [][]byte) (resultErr erro
 			return err
 		}
 	} else {
-		stored, err := readFloorGeneration(s.path, name)
+		stored, err := s.readFloorGeneration(s.path, name)
 		if err != nil {
 			return err
 		}
@@ -275,13 +293,13 @@ func (s *floorStore) CommitFloors(next FloorSet, chain [][]byte) (resultErr erro
 			return errors.New("release: generation conflict")
 		}
 	}
-	file, err := createHistoryTempFile(s.path, ".current-")
+	file, err := s.createTempFile(s.path, ".current-")
 	if err != nil {
 		return err
 	}
 	temporary := file.Name()
 	defer func() {
-		err := os.Remove(temporary)
+		err := s.remove(temporary)
 		if errors.Is(err, os.ErrNotExist) {
 			err = nil
 		}
@@ -301,10 +319,20 @@ func (s *floorStore) CommitFloors(next FloorSet, chain [][]byte) (resultErr erro
 	if err != nil {
 		return err
 	}
-	if err = durableRename(temporary, filepath.Join(s.path, "current")); err != nil {
+	if err = s.rename(temporary, filepath.Join(s.path, "current")); err != nil {
 		return err
 	}
-	return s.flush(s.path)
+	if err := s.flush(s.path); err != nil {
+		return err
+	}
+	committed, err := s.ReadFloors()
+	if err != nil {
+		return err
+	}
+	if !floorSetEqual(committed, next) {
+		return errors.New("release: committed history differs from successor")
+	}
+	return nil
 }
 
 func (s *floorStore) Close() error {
@@ -312,7 +340,7 @@ func (s *floorStore) Close() error {
 		return nil
 	}
 	s.closed = true
-	return errors.Join(s.failure, s.lease.release(), s.root.release())
+	return errors.Join(s.failure, s.lease.release(), s.files.Close(), s.root.release())
 }
 
 func floorGenerationID(payload []byte, roots []rootArchiveEntry) string {

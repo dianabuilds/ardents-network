@@ -69,7 +69,7 @@ func TestServiceIssuanceCancellationJoinsUnlockBeforeAnySuccessor(t *testing.T) 
 
 func checkCloseOriginalTerminal(t *testing.T, kind OperationKind, authority AuthorityKind) {
 	t.Helper()
-	vault, err := Open(VaultConfig{Root: t.TempDir()})
+	vault, err := Open(VaultConfig{Root: testVaultPath(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func checkCloseOriginalTerminal(t *testing.T, kind OperationKind, authority Auth
 		t.Fatalf("Close preceded original join: %v", err)
 	default:
 	}
-	if lock, err := acquireVaultOperationLock(vault.root); !errors.Is(err, ErrBusy) {
+	if lock, err := acquireVaultOperationLock(vault.storage.directory(vault.root), vault.storage.lock); !errors.Is(err, ErrBusy) {
 		if lock != nil {
 			_ = lock.release()
 		}
@@ -111,7 +111,12 @@ func checkCloseOriginalTerminal(t *testing.T, kind OperationKind, authority Auth
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("canceled creation wrote record: %v / %v", entries, err)
 	}
-	lock, err := acquireVaultOperationLock(vault.root)
+	reopened, err := Open(VaultConfig{Root: vault.root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	lock, err := acquireVaultOperationLock(reopened.storage.directory(reopened.root), reopened.storage.lock)
 	if err != nil {
 		t.Fatalf("joined lease not returned: %v", err)
 	}

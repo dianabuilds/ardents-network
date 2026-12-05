@@ -48,15 +48,15 @@ func encodeFloorGeneration(floors FloorSet) ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
-func readFloorGeneration(root, name string) (FloorSet, error) {
+func (s *floorStore) readFloorGeneration(root, name string) (FloorSet, error) {
 	if !floorGenerationName.MatchString(name) {
 		return FloorSet{}, errors.New("release: generation name is invalid")
 	}
-	return readFloorGenerationFromPath(filepath.Join(root, "generations", name))
+	return s.readFloorGenerationFromPath(filepath.Join(root, "generations", name))
 }
 
-func readFloorGenerationFromPath(directory string) (FloorSet, error) {
-	entries, err := readFloorStoreDirectory(directory, 2)
+func (s *floorStore) readFloorGenerationFromPath(directory string) (FloorSet, error) {
+	entries, err := s.readFloorStoreDirectory(directory, 2)
 	if err != nil {
 		return FloorSet{}, err
 	}
@@ -70,7 +70,7 @@ func readFloorGenerationFromPath(directory string) (FloorSet, error) {
 	if !seen["state.bin"] || !seen["roots"] {
 		return FloorSet{}, errors.New("release: generation inventory contains an unknown entry")
 	}
-	payload, err := readBoundedFloorFile(filepath.Join(directory, "state.bin"), floorFileSizeLimit)
+	payload, err := s.readBoundedFloorFile(filepath.Join(directory, "state.bin"), floorFileSizeLimit)
 	if err != nil {
 		return FloorSet{}, fmt.Errorf("release: read generation state: %w", err)
 	}
@@ -85,7 +85,7 @@ func readFloorGenerationFromPath(directory string) (FloorSet, error) {
 	if err != nil || !bytes.Equal(payload, canonical) {
 		return FloorSet{}, errors.New("release: generation state is not canonical")
 	}
-	roots, err := validateStoredRootArchive(directory, floors)
+	roots, err := s.validateStoredRootArchive(directory, floors)
 	if err != nil {
 		return FloorSet{}, err
 	}
@@ -216,23 +216,23 @@ func validateRootArchive(chain [][]byte, floors FloorSet) ([]rootArchiveEntry, e
 	return entries, nil
 }
 
-func writeRootArchive(staging string, entries []rootArchiveEntry) error {
+func (s *floorStore) writeRootArchive(staging string, entries []rootArchiveEntry) error {
 	directory := filepath.Join(staging, "roots")
-	if err := createHistoryDirectory(directory); err != nil {
+	if err := s.createDirectory(directory); err != nil {
 		return fmt.Errorf("release: create root archive: %w", err)
 	}
 	for _, entry := range entries {
 		name := strconv.FormatInt(entry.version, 10) + ".root.json"
-		if err := writeSyncedFile(filepath.Join(directory, name), entry.bytes); err != nil {
+		if err := s.writeSyncedFile(filepath.Join(directory, name), entry.bytes); err != nil {
 			return err
 		}
 	}
-	return syncDirectory(directory)
+	return s.syncDirectory(directory)
 }
 
-func validateStoredRootArchive(directory string, floors FloorSet) ([]rootArchiveEntry, error) {
+func (s *floorStore) validateStoredRootArchive(directory string, floors FloorSet) ([]rootArchiveEntry, error) {
 	rootDirectory := filepath.Join(directory, "roots")
-	entries, err := readFloorStoreDirectory(rootDirectory, int(maximumRootRotations)+1)
+	entries, err := s.readFloorStoreDirectory(rootDirectory, int(maximumRootRotations)+1)
 	if err != nil {
 		return nil, fmt.Errorf("release: read root archive: %w", err)
 	}
@@ -248,7 +248,7 @@ func validateStoredRootArchive(directory string, floors FloorSet) ([]rootArchive
 		if nameVersion == 1<<63-1 {
 			return nil, errors.New("release: root archive filename is invalid")
 		}
-		data, err := readBoundedFloorFile(filepath.Join(rootDirectory, entry.Name()), maximumMetadataFileBytes)
+		data, err := s.readBoundedFloorFile(filepath.Join(rootDirectory, entry.Name()), maximumMetadataFileBytes)
 		if err != nil {
 			return nil, err
 		}

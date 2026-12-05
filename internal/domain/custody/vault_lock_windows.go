@@ -4,21 +4,42 @@ package custody
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/windows"
 )
 
-type vaultOperationLock struct{ handle windows.Handle }
+type vaultOperationLock struct {
+	handle windows.Handle
+	file   *os.File
+}
 
-func acquireVaultOperationLock(root string) (*vaultOperationLock, error) {
-	path := filepath.Join(root, vaultLockName)
+func openVaultLockMetadata(directory *vaultDirectory) (*os.File, error) {
+	path := filepath.Join(directory.path, vaultLockName)
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	// Metadata access can coexist with the original no-share operation lease.
+	// The pinned directory chain keeps this native path on the Vault.
+	handle, err := windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(handle), path), nil
+}
+
+func acquireVaultOperationLock(directory *vaultDirectory, expected os.FileInfo) (*vaultOperationLock, error) {
+	path := filepath.Join(directory.path, vaultLockName)
 	encoded, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, ErrInvalid
 	}
-	handle, err := windows.CreateFile(encoded, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil,
+	handle, err := windows.CreateFile(encoded, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.READ_CONTROL, 0, nil,
 		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
@@ -33,7 +54,15 @@ func acquireVaultOperationLock(root string) (*vaultOperationLock, error) {
 		_ = windows.CloseHandle(handle)
 		return nil, ErrInvalid
 	}
-	return &vaultOperationLock{handle: handle}, nil
+	file := os.NewFile(uintptr(handle), path)
+	actual, err := file.Stat()
+	if err != nil || !os.SameFile(expected, actual) {
+		return nil, errors.Join(ErrInvalid, err, file.Close())
+	}
+	if err := vaultRegularAccess(file, actual); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return &vaultOperationLock{handle: handle, file: file}, nil
 }
 
 func vaultLockNamesPath(handle windows.Handle, expected string) bool {
@@ -99,11 +128,20 @@ func windowsLongPath(path string) (string, error) {
 	}
 }
 
+// The exclusively opened file and pinned directory chain retain its name.
+func (lock *vaultOperationLock) check(_ *vaultDirectory, _ os.FileInfo) error {
+	info, err := lock.file.Stat()
+	if err != nil || info.Size() != 0 {
+		return errors.Join(ErrInvalid, err)
+	}
+	return vaultRegularAccess(lock.file, info)
+}
+
 func (lock *vaultOperationLock) release() error {
 	if lock == nil || lock.handle == windows.InvalidHandle {
 		return nil
 	}
-	err := windows.CloseHandle(lock.handle)
+	err := lock.file.Close()
 	lock.handle = windows.InvalidHandle
 	return err
 }

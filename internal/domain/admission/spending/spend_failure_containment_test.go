@@ -1,6 +1,7 @@
 package spending
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -19,15 +20,15 @@ func TestLedgerFailedAppendTerminalizesOpenOwner(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ledger.Close() })
 
-	path := ledger.path
-	ledger.path = t.TempDir()
+	openErr := errors.New("journal append open failed")
+	ledger.openAppendFile = func(string) (closedSpendAppendFile, error) { return nil, openErr }
 	first := make([]byte, 354)
 	first[0] = 1
 	firstErr := ledger.Spend(first, window, window.Add(time.Minute))
-	if firstErr == nil {
-		t.Fatal("failed append admitted a token")
+	if !errors.Is(firstErr, openErr) {
+		t.Fatalf("append error = %v, want %v", firstErr, openErr)
 	}
-	ledger.path = path
+	ledger.openAppendFile = nil
 
 	second := make([]byte, 354)
 	second[0] = 2
@@ -120,17 +121,18 @@ func TestLedgerFailedPruneTerminalizesOpenOwnerAndReleasesLease(t *testing.T) {
 	if err := ledger.Spend(committed, window, window.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	path := ledger.path
-	ledger.path = t.TempDir()
+	// The retained directory handle supplies the final durable prune sync.
+	if err := ledger.custody.directory.Close(); err != nil {
+		t.Fatal(err)
+	}
 	now := window.Add(time.Hour + time.Minute)
 	pruneErr := ledger.Spend(closedSpendFailureToken(2), window.Add(time.Hour), now)
-	if pruneErr == nil {
-		t.Fatal("failed modifying prune admitted a token")
+	if !errors.Is(pruneErr, os.ErrClosed) {
+		t.Fatalf("prune error = %v, want the closed sync descriptor", pruneErr)
 	}
 	if err := ledger.Spend(closedSpendFailureToken(3), window.Add(time.Hour), now); !errors.Is(err, pruneErr) {
 		t.Fatalf("Spend after failed prune = %v, want first failure %v", err, pruneErr)
 	}
-	ledger.path = path
 	root, binding := ledger.path, ledger.binding
 	if err := ledger.Close(); !errors.Is(err, pruneErr) {
 		t.Fatalf("Close = %v, want retained failure %v", err, pruneErr)
@@ -142,6 +144,48 @@ func TestLedgerFailedPruneTerminalizesOpenOwnerAndReleasesLease(t *testing.T) {
 	defer reopened.Close()
 	if err := reopened.Spend(committed, window, window.Add(time.Minute)); err == nil {
 		t.Fatal("safe reopen admitted a committed spend")
+	}
+}
+
+func TestSpendRequiresTheOriginalJournalHandle(t *testing.T) {
+	ledger, window := closedSpendFailureFixture(t)
+	if err := ledger.custody.journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	first := ledger.Spend(closedSpendFailureToken(1), window, window.Add(time.Minute))
+	if !errors.Is(first, errOriginalSpendFile) {
+		t.Fatalf("lost original journal result = %v", first)
+	}
+	if _, err := ledger.TakeFreshRoot(); err == nil {
+		t.Fatal("owner without its original journal issued fresh-root evidence")
+	}
+	if err := ledger.Spend(closedSpendFailureToken(2), window, window.Add(time.Minute)); !errors.Is(err, first) {
+		t.Fatalf("later Spend lost the original error: %v", err)
+	}
+}
+
+func TestSpendRetainsAppendAndCustodyFailures(t *testing.T) {
+	ledger, window := closedSpendFailureFixture(t)
+	syncErr := errors.New("append sync failed")
+	ledger.openAppendFile = func(string) (closedSpendAppendFile, error) {
+		if err := ledger.custody.journal.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return &closedSpendAppendFailure{syncAt: 1, syncErr: syncErr}, nil
+	}
+	now := window.Add(time.Minute)
+	first := ledger.Spend(closedSpendFailureToken(1), window, now)
+	if !errors.Is(first, syncErr) || !errors.Is(first, errOriginalSpendFile) {
+		t.Fatalf("first Spend = %v, want both append and custody failures", first)
+	}
+	if cause := context.Cause(ledger.Failure()); cause != first {
+		t.Fatalf("Failure cause = %v, want first Spend error %v", cause, first)
+	}
+	if err := ledger.Spend(closedSpendFailureToken(2), window, now); err != first {
+		t.Fatalf("later Spend = %v, want first Spend error %v", err, first)
+	}
+	if err := ledger.Close(); !errors.Is(err, first) {
+		t.Fatalf("Close lost the first Spend error: %v", err)
 	}
 }
 

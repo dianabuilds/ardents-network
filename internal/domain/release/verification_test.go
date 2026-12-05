@@ -361,3 +361,12 @@ func TestWaitingCallerCancellationAndZeroVerifier(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func writeHistoryFixture(path string, contents []byte) error {
+	file, err := createHistoryFile(path)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(contents)
+	return errors.Join(err, file.Sync(), file.Close())
+}

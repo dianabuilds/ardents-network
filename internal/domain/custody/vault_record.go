@@ -37,17 +37,17 @@ func (vault *Vault) publishRecord(directory, recordID string, body []byte) (resu
 	if err := vault.check(); err != nil {
 		return err
 	}
-	path := recordPath(directory, recordID)
+	dir := vault.storage.directory(directory)
+	name := filepath.Base(recordPath(directory, recordID))
 	if err := vault.reserveRecordSpace(int64(len(body))); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(directory, ".record-")
+	file, temporary, err := dir.temporary(".record-")
 	if err != nil {
 		return fmt.Errorf("create encrypted vault temporary: %w", err)
 	}
-	temporary := file.Name()
 	defer func() {
-		if err := os.Remove(temporary); err != nil && !os.IsNotExist(err) {
+		if err := dir.root.Remove(temporary); err != nil && !os.IsNotExist(err) {
 			resultErr = errors.Join(resultErr, err)
 		}
 	}()
@@ -66,7 +66,7 @@ func (vault *Vault) publishRecord(directory, recordID string, body []byte) (resu
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("close vault record: %w", err)
 	}
-	if _, err := os.Lstat(path); err == nil {
+	if _, err := dir.root.Lstat(name); err == nil {
 		return fmt.Errorf("vault record collision: %w", ErrInvalid)
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("inspect vault record destination: %w", err)
@@ -74,13 +74,16 @@ func (vault *Vault) publishRecord(directory, recordID string, body []byte) (resu
 	if err := vault.check(); err != nil {
 		return err
 	}
-	if err := os.Link(temporary, path); err != nil {
+	if err := dir.root.Link(temporary, name); err != nil {
 		return fmt.Errorf("publish vault record: %w", err)
 	}
-	if err := syncDirectory(directory); err != nil {
+	if err := dir.root.Remove(temporary); err != nil {
+		return fmt.Errorf("remove vault record temporary: %w", err)
+	}
+	if err := dir.sync(); err != nil {
 		return fmt.Errorf("flush vault record directory: %w", err)
 	}
-	if err := verifyPersistedEnvelope(path, body); err != nil {
+	if err := verifyPersistedEnvelope(dir, name, body); err != nil {
 		return err
 	}
 	return nil
@@ -89,8 +92,8 @@ func (vault *Vault) publishRecord(directory, recordID string, body []byte) (resu
 // verifyPersistedEnvelope confirms that the completed encrypted bytes were
 // published unchanged and still meet the canonical envelope profile. It does
 // not run another KDF: one custody operation has one explicit password attempt.
-func verifyPersistedEnvelope(path string, expected []byte) error {
-	persisted, err := readEnvelopeFile(path)
+func verifyPersistedEnvelope(directory *vaultDirectory, name string, expected []byte) error {
+	persisted, err := directory.read(name, maximumEnvelopeBytes)
 	if err != nil {
 		return fmt.Errorf("reopen encrypted vault record: %w", err)
 	}
@@ -108,7 +111,8 @@ func (vault *Vault) reserveRecordSpace(incoming int64) error {
 	var count int
 	var total int64
 	for _, directory := range []string{vault.records, vault.quarantine} {
-		entries, err := os.ReadDir(directory)
+		dir := vault.storage.directory(directory)
+		entries, err := dir.list()
 		if err != nil {
 			return fmt.Errorf("list vault records: %w", err)
 		}
@@ -116,9 +120,9 @@ func (vault *Vault) reserveRecordSpace(incoming int64) error {
 			if entry.IsDir() || !validRecordFilename(entry.Name()) {
 				return fmt.Errorf("vault record root: %w", ErrInvalid)
 			}
-			info, err := entry.Info()
-			if err != nil {
-				return fmt.Errorf("inspect vault record: %w", err)
+			info, err := dir.root.Lstat(entry.Name())
+			if err != nil || !info.Mode().IsRegular() {
+				return fmt.Errorf("inspect vault record: %w", errors.Join(ErrInvalid, err))
 			}
 			count++
 			total += info.Size()
@@ -143,8 +147,8 @@ func readEnvelopeFile(path string) ([]byte, error) {
 
 // readRegularFile excludes directories, symlinks, devices, and other special
 // objects before bounded reading. Platform handle/reparse resistance remains a
-// separate qualification obligation; this is the portable lexical admission
-// guard used by every custody file reader.
+// separate qualification obligation for external paths. Vault-owned files use
+// the retained directory owner.
 func readRegularFile(path string, maximum uint64) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {

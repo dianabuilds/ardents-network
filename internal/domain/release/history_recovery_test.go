@@ -93,11 +93,11 @@ func TestRecoverExactWriterResidueRetainsCommittedHistory(t *testing.T) {
 	if err = createHistoryDirectory(stage); err != nil {
 		t.Fatal(err)
 	}
-	if err = writeSyncedFile(filepath.Join(stage, "state.bin"), []byte("role=root version=1 digest=abc")); err != nil {
+	if err = writeHistoryFixture(filepath.Join(stage, "state.bin"), []byte("role=root version=1 digest=abc")); err != nil {
 		t.Fatal(err)
 	}
 	pointer := filepath.Join(root, ".current-67890")
-	if err = writeSyncedFile(pointer, []byte("012345abcdef")); err != nil {
+	if err = writeHistoryFixture(pointer, []byte("012345abcdef")); err != nil {
 		t.Fatal(err)
 	}
 	v, err = Open(root)
@@ -129,10 +129,10 @@ func TestMalformedResidueRefusesWithoutDeletingOtherResidue(t *testing.T) {
 	}
 	valid := filepath.Join(root, ".current-1")
 	bad := filepath.Join(root, ".current-2")
-	if err = writeSyncedFile(valid, []byte("abc")); err != nil {
+	if err = writeHistoryFixture(valid, []byte("abc")); err != nil {
 		t.Fatal(err)
 	}
-	if err = writeSyncedFile(bad, []byte("foreign-pointer")); err != nil {
+	if err = writeHistoryFixture(bad, []byte("foreign-pointer")); err != nil {
 		t.Fatal(err)
 	}
 	if reopened, err := Open(root); err == nil {
