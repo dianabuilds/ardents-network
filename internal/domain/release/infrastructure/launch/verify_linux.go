@@ -73,7 +73,13 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 	if operation == CheckStart && expectedPin != pin {
 		return ErrInput
 	}
-	plan, err := files.Read(decl.Configuration, 64<<10, false)
+	planLimit, credentialLimit := int64(64<<10), int64(64<<10)
+	if decl.Role != "source" {
+		// Node's role command and credential owner enforce these exact bounds.
+		// Source has a separately owned declaration and credential profile.
+		planLimit, credentialLimit = 16<<10, 8<<10
+	}
+	plan, err := files.Read(decl.Configuration, planLimit, false)
 	if err != nil || digest(plan) != decl.ConfigSHA256 {
 		return ErrInput
 	}
@@ -86,7 +92,7 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 		return ErrInput
 	}
 	for index, name := range names {
-		raw, err := files.ReadRuntime(name, 64<<10, index == 1, systemd.InfrastructureAccount(decl.Role))
+		raw, err := files.ReadRuntime(name, credentialLimit, index == 1, systemd.InfrastructureAccount(decl.Role))
 		if err != nil || digest(raw) != decl.Inputs[name] {
 			return ErrInput
 		}

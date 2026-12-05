@@ -207,6 +207,76 @@ func TestNativeForwardingPlatformInstalledLifecycle(t *testing.T) {
 	invocation.stop(t, "restored launch")
 }
 
+// Each input remains valid and pinned at its exact runtime byte limit. The
+// same root-controlled declaration with one oversized input must fail in the
+// actual platform unit command before a unit can be rendered.
+func TestNativeForwardingPreflightRejectsOversizedInputs(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Fatal("Forwarding installed qualification requires a root driver")
+	}
+	stand := provisionForwardingPlatformStand(t, false)
+	enrolled := filepath.Join(stand.distribution, infrastructure.ProgramName)
+	if out, err := exec.CommandContext(t.Context(), enrolled, "platform", "unit", stand.launchPath).CombinedOutput(); err != nil {
+		t.Fatalf("ordinary pinned inputs refused: %v: %s", err, out)
+	}
+	for _, input := range []struct {
+		name  string
+		path  string
+		limit int
+		plan  bool
+	}{
+		{"plan", stand.planPath, 16 << 10, true},
+		{"certificate", stand.certPath, 8 << 10, false},
+		{"key", stand.keyPath, 8 << 10, false},
+	} {
+		t.Run(input.name, func(t *testing.T) {
+			original, err := os.ReadFile(input.path)
+			if err != nil || len(original) > input.limit {
+				t.Fatalf("invalid input fixture: size=%d err=%v", len(original), err)
+			}
+			defer func() {
+				if err := os.WriteFile(input.path, original, 0); err != nil {
+					t.Error(err)
+				}
+			}()
+			decl := stand.launch
+			decl.Inputs = make(map[string]string, len(stand.launch.Inputs))
+			for name, digest := range stand.launch.Inputs {
+				decl.Inputs[name] = digest
+			}
+			sizes := []int{input.limit, input.limit + 1}
+			if input.plan {
+				sizes = append(sizes, 20<<10)
+			}
+			for _, size := range sizes {
+				body := append(bytes.Clone(original), bytes.Repeat([]byte(" "), size-len(original))...)
+				if err := os.WriteFile(input.path, body, 0); err != nil {
+					t.Fatal(err)
+				}
+				if input.plan {
+					decl.ConfigSHA256 = releasefixture.FixtureDigest(body)
+				} else {
+					decl.Inputs[input.path] = releasefixture.FixtureDigest(body)
+				}
+				declaration, err := json.Marshal(decl)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(stand.launchPath, append(declaration, '\n'), 0); err != nil {
+					t.Fatal(err)
+				}
+				out, err := exec.CommandContext(t.Context(), enrolled, "platform", "unit", stand.launchPath).CombinedOutput()
+				if size == input.limit && err != nil {
+					t.Fatalf("%d-byte %s refused: %v: %s", size, input.name, err, out)
+				}
+				if size > input.limit && err == nil {
+					t.Errorf("%d-byte %s accepted", size, input.name)
+				}
+			}
+		})
+	}
+}
+
 // A stopped invocation must be recoverable with only GetUnit and its typed
 // GetAll observations. Restrict the disposable service account on the real bus.
 func denyRepairVersionQuery(t *testing.T) {

@@ -823,6 +823,10 @@ protocol to admit work. Local CPU, memory and pressure samples no longer gate
 startup or network effects. The existing profile values remain part of the
 persisted declaration format.
 
+The privileged Node pre-start check enforces the role process's 16 KiB plan
+bound and 8 KiB bounds for each certificate and private-key file. Source keeps
+its independently selected input bounds.
+
 Node observes signed authority and its retained participation at the existing
 effect boundaries. The State observation deadline bounds fresh authority reads. The watchdog can detect participation loss during a blocked
 State read. Denial cancels work and physical join precedes release of role

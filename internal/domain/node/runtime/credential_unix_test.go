@@ -3,11 +3,39 @@
 package runtime
 
 import (
+	"bytes"
 	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
 )
+
+func TestNodeCredentialReaderEnforcesExactSize(t *testing.T) {
+	for _, private := range []bool{false, true} {
+		name := "certificate"
+		if private {
+			name = "key"
+		}
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), name)
+			atLimit := bytes.Repeat([]byte("x"), 8<<10)
+			if err := os.WriteFile(path, atLimit, 0600); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := readCredentialFile(path, private)
+			if err != nil || !bytes.Equal(raw, atLimit) {
+				t.Fatalf("exact limit: size=%d err=%v", len(raw), err)
+			}
+			if err := os.WriteFile(path, append(atLimit, 'x'), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if raw, err := readCredentialFile(path, private); err == nil {
+				t.Fatalf("oversized %s accepted: %d bytes", name, len(raw))
+			}
+		})
+	}
+}
 
 // Detached native metadata tests only the finite file-access grammar. It is
 // never passed to the real reader or used as account, Startup or Node authority.
