@@ -87,6 +87,11 @@ type routeIssuerFixture struct {
 
 func newRouteIssuerFixture(t *testing.T, profile transport.CarrierProfile, afterIssue func(context.Context, bool, []byte, []byte) error, afterIssuerReturn func() error, admissionPoint func(string), issuerObservation func(int), resolution ...bool) *routeIssuerFixture {
 	t.Helper()
+	return openRouteIssuerFixture(t, profile, afterIssue, afterIssuerReturn, admissionPoint, issuerObservation, nil, resolution...)
+}
+
+func openRouteIssuerFixture(t *testing.T, profile transport.CarrierProfile, afterIssue func(context.Context, bool, []byte, []byte) error, afterIssuerReturn func() error, admissionPoint func(string), issuerObservation func(int), startIssuer func(*issuerReceivingNetwork, role.Authority, tls.Certificate), resolution ...bool) *routeIssuerFixture {
+	t.Helper()
 	sockets := make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
 	signed, authority, clockUnavailable := openReceivingFixtureState(t, func(spec *networkfixture.ClosedSpec) {
@@ -123,6 +128,12 @@ func newRouteIssuerFixture(t *testing.T, profile transport.CarrierProfile, after
 		if err != nil {
 			t.Fatal(err)
 		}
+		a := role.Authority{Current: f.current, Duty: duty, Profile: view.ProfileBinding()}
+		if id == f.profile.IssuerNodeID && startIssuer != nil {
+			sockets[id]()
+			startIssuer(f, a, certificates[id])
+			continue
+		}
 		binding := receiving.Receiver{NetworkID: f.profile.NetworkID, StateGeneration: f.profile.StateGeneration, StateDigest: f.profile.StateDigest, ProfileDigest: f.profile.Digest, NodeID: id, DutyGeneration: member.DutyGeneration}
 		root := t.TempDir()
 		if err := os.Chmod(root, 0700); err != nil {
@@ -146,7 +157,7 @@ func newRouteIssuerFixture(t *testing.T, profile transport.CarrierProfile, after
 		if isIssuer {
 			x.issuerBudget = budget
 		}
-		config := routereceiver.ReceiverConfig{Authority: role.Authority{Current: f.current, Duty: duty, Profile: view.Profile().ProfileBinding}, Certificate: certificates[id],
+		config := routereceiver.ReceiverConfig{Authority: a, Certificate: certificates[id],
 			ReserveBootstrap: func(ctx context.Context, end time.Time) (func() error, error) {
 				release, err := reserveReceivingFixtureWork(ctx, budget, end)
 				if err != nil {

@@ -276,14 +276,15 @@ func (f *issuerInvocation) issue(ctx context.Context, raw []byte, bootstrap bool
 	if err := f.issuing.Err(); err != nil {
 		_ = f.failedObservation(err, "issuance")
 	}
-	if r.Response == nil {
+	_, outcome := r.Status()
+	if r.Response == nil && outcome != string(quota.Exhausted) {
 		return nil, errors.New("original Issuer request refused")
 	}
 	if _, err := f.current(); err != nil {
 		clear(r.Response)
 		return nil, err
 	}
-	return r.Response, nil
+	return r.BatchResponse(ctx)
 }
 
 func startIssuer(ctx context.Context, authority role.Authority, plan nodeplan.IssuerPlan, retained bool, issuancePlan issuing.Plan) (RuntimeInvocation, error) {
