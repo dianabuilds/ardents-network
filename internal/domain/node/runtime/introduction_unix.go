@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/receiving"
@@ -36,6 +37,12 @@ func (handle *Introduction) Stop() {
 	if handle != nil && handle.original != nil {
 		handle.original.stop()
 	}
+}
+func (handle *Introduction) Retirement() (context.Context, time.Time) {
+	if handle == nil || handle.original == nil {
+		return context.Background(), time.Time{}
+	}
+	return handle.original.retirement()
 }
 func (handle *Introduction) Done() <-chan struct{} {
 	if handle == nil || handle.original == nil {

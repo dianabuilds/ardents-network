@@ -42,6 +42,12 @@ func (handle *Issuer) Stop() {
 		handle.original.stop()
 	}
 }
+func (handle *Issuer) Retirement() (context.Context, time.Time) {
+	if handle == nil || handle.original == nil {
+		return context.Background(), time.Time{}
+	}
+	return handle.original.retirement()
+}
 func (handle *Issuer) Done() <-chan struct{} {
 	if handle == nil || handle.original == nil {
 		return nil

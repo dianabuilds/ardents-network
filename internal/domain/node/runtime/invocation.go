@@ -27,7 +27,9 @@ func awaitNodeCompletion(joined <-chan InvocationCompletion, timeout <-chan time
 // InvocationRole is the termination contract of an already running Node role.
 type InvocationRole interface {
 	Stop()
-	Done() <-chan struct{}
+	// Retirement returns the serving context and the time admission was first denied.
+	// The time is zero while admission is open.
+	Retirement() (context.Context, time.Time)
 	Close() error
 	JoinedOutcome() string
 	JoinedFailureOwners() (string, string)
@@ -36,6 +38,7 @@ type InvocationRole interface {
 // RuntimeInvocation is the original process handle with its first failure report.
 type RuntimeInvocation interface {
 	InvocationRole
+	Done() <-chan struct{}
 	FirstFailure() *FailureDiagnostic
 }
 
@@ -57,47 +60,49 @@ type InvocationCompletion struct {
 // retirement, and joins it before releasing its borrowed authority. The timeout
 // callback reports slow retirement without releasing the authority early.
 func SuperviseInvocation(ctx context.Context, original InvocationRole, wait time.Duration, announce func(context.Context) error, unavailable func(context.Context), releaseAuthority func() error) InvocationCompletion {
-	announcementContext, cancelAnnouncement := context.WithCancel(ctx)
-	watchDone := make(chan struct{})
+	serving, _ := original.Retirement()
+	announcement, cancelAnnouncement := context.WithCancel(serving)
+	failed := make(chan struct{})
+	completion := make(chan InvocationCompletion, 1)
 	go func() {
-		defer close(watchDone)
-		select {
-		case <-original.Done():
-			cancelAnnouncement()
-		case <-announcementContext.Done():
-		}
-	}()
-	announcementErr := announce(announcementContext)
-	cancelAnnouncement()
-	<-watchDone
-	if announcementErr == context.Canceled && ctx.Err() != context.DeadlineExceeded {
-		select {
-		case <-original.Done():
-			announcementErr = nil
-		default:
-			if ctx.Err() == context.Canceled {
-				announcementErr = nil
-			}
-		}
-	}
-	if announcementErr == nil {
 		select {
 		case <-ctx.Done():
-		case <-original.Done():
+		case <-serving.Done():
+		case <-failed:
 		}
+		cancelAnnouncement()
+		completion <- awaitInvocationRetirement(original, wait, unavailable, releaseAuthority)
+	}()
+
+	err := announce(announcement)
+	if err == context.Canceled && announcement.Err() == context.Canceled && ctx.Err() != context.DeadlineExceeded {
+		err = nil
 	}
-	original.Stop()
+	if err != nil {
+		close(failed)
+	}
+	result := <-completion
+	result.AnnouncementError = err
+	return result
+}
+
+func awaitInvocationRetirement(original InvocationRole, wait time.Duration, unavailable func(context.Context), releaseAuthority func() error) InvocationCompletion {
+	_, started := original.Retirement()
+	if !started.IsZero() {
+		wait = time.Until(started.Add(wait))
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
 	joined := make(chan InvocationCompletion, 1)
 	go func() {
+		original.Stop()
 		_ = original.Close()
 		first, cleanup := original.JoinedFailureOwners()
 		joined <- InvocationCompletion{
 			Outcome: original.JoinedOutcome(), FirstOwner: first, CleanupOwner: cleanup,
-			AuthorityReleaseError: releaseAuthority(), AnnouncementError: announcementErr,
+			AuthorityReleaseError: releaseAuthority(),
 		}
 	}()
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
 	result, timedOut := awaitNodeCompletion(joined, timer.C, unavailable)
 	result.TimedOut = timedOut
 	return result

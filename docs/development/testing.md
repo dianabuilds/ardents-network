@@ -14,7 +14,10 @@ return attempt, observes that attempt close its descriptor, then checks the
 foreign reserve, retained Forwarding restart and both original spends.
 On both Carriers a pending Hosting write at return or refill, or a failed open
 for Spend at refill, must end the original process without an external Stop.
-The driver checks the primary owner and the retained journal contents.
+The driver checks the primary owner and the retained journal contents. With the
+participation lease held across autonomous refusal, it observes the retirement
+notice while State and the producer are still held, then releases the lease and
+checks the joined failure, State reopen and return of channel capacity.
 The installed Ubuntu tests separately exercise service configuration, worker
 isolation, replacement and explicit repair.
 

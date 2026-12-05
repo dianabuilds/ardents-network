@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -37,6 +38,26 @@ func OriginalListenerOccupied(t *testing.T, member network.Member) bool {
 		t.Fatal("original native endpoint observation unavailable", err)
 	}
 	return true
+}
+
+// HoldProducerObservation verifies the original participation conflict under an
+// exclusive lease. The conflict cannot change until the caller releases it.
+func HoldProducerObservation(t *testing.T, root string, node, family [32]byte, wantConflict bool) func() {
+	t.Helper()
+	journal, err := duty.OpenOperation(t.Context(), duty.Config{Root: root, Clock: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(func() {
+		if err := journal.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(release)
+	if conflict, err := journal.Conflict(node, family); err != nil || conflict != wantConflict {
+		t.Fatalf("original producer conflict = %v, want %v: %v", conflict, wantConflict, err)
+	}
+	return release
 }
 
 // RequireFailedStartupCleanup verifies that a refused start joined its real owners.

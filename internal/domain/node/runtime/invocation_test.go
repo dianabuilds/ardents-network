@@ -77,7 +77,7 @@ func TestNodeTimeoutNoticeSurvivesImmediatePhysicalJoin(t *testing.T) {
 func TestNodeAnnouncementDeadlineRemainsFailure(t *testing.T) {
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
-	role := invocationTestRole{stopped: make(chan struct{}), joined: make(chan struct{})}
+	role := invocationTestRole{serving: ctx, stopped: make(chan struct{}), joined: make(chan struct{})}
 	close(role.joined)
 	result := SuperviseInvocation(ctx, role, time.Second, func(context.Context) error { return ctx.Err() }, func(context.Context) {}, func() error { return nil })
 	if !errors.Is(result.AnnouncementError, context.DeadlineExceeded) {
@@ -86,19 +86,20 @@ func TestNodeAnnouncementDeadlineRemainsFailure(t *testing.T) {
 }
 
 type invocationTestRole struct {
+	serving context.Context
 	stopped chan struct{}
 	joined  chan struct{}
 }
 
-func (r invocationTestRole) Stop()                                 { close(r.stopped) }
-func (r invocationTestRole) Done() <-chan struct{}                 { return r.joined }
-func (r invocationTestRole) Close() error                          { <-r.joined; return nil }
-func (r invocationTestRole) JoinedOutcome() string                 { return "canceled" }
-func (r invocationTestRole) JoinedFailureOwners() (string, string) { return "", "" }
+func (r invocationTestRole) Stop()                                    { close(r.stopped) }
+func (r invocationTestRole) Retirement() (context.Context, time.Time) { return r.serving, time.Time{} }
+func (r invocationTestRole) Close() error                             { <-r.joined; return nil }
+func (r invocationTestRole) JoinedOutcome() string                    { return "canceled" }
+func (r invocationTestRole) JoinedFailureOwners() (string, string)    { return "", "" }
 
 func TestInvocationRetainsAuthorityUntilPhysicalJoin(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	role := invocationTestRole{stopped: make(chan struct{}), joined: make(chan struct{})}
+	role := invocationTestRole{serving: ctx, stopped: make(chan struct{}), joined: make(chan struct{})}
 	join := sync.OnceFunc(func() { close(role.joined) })
 	defer join()
 	unavailable := make(chan struct{})

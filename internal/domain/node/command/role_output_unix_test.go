@@ -18,12 +18,13 @@ import (
 )
 
 type blockedOutputRole struct {
+	serving         context.Context
 	stopped, joined chan struct{}
 	closeResult     error
 }
 
-func (r *blockedOutputRole) Stop()                 { close(r.stopped) }
-func (r *blockedOutputRole) Done() <-chan struct{} { return r.joined }
+func (r *blockedOutputRole) Stop()                                    { close(r.stopped) }
+func (r *blockedOutputRole) Retirement() (context.Context, time.Time) { return r.serving, time.Time{} }
 func (r *blockedOutputRole) Close() error {
 	<-r.joined
 	r.closeResult = errors.New("late role close")
@@ -71,7 +72,7 @@ func TestBlockedNodeOutputDoesNotDelayStopOrJoinedFailure(t *testing.T) {
 	_, diagnostic := fullOutputPipe(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	role := &blockedOutputRole{stopped: make(chan struct{}), joined: make(chan struct{})}
+	role := &blockedOutputRole{serving: ctx, stopped: make(chan struct{}), joined: make(chan struct{})}
 	entered, notice, released := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	late := errors.New("late State close")
 	result := make(chan noderuntime.InvocationCompletion, 1)
@@ -125,7 +126,9 @@ func TestBlockedNodeOutputDoesNotDelayStopOrJoinedFailure(t *testing.T) {
 
 func TestBlockedNodeOutputDoesNotHoldAlreadyRetiredRole(t *testing.T) {
 	_, out := fullOutputPipe(t)
-	role := &blockedOutputRole{stopped: make(chan struct{}), joined: make(chan struct{})}
+	ctx, retire := context.WithCancel(t.Context())
+	defer retire()
+	role := &blockedOutputRole{serving: ctx, stopped: make(chan struct{}), joined: make(chan struct{})}
 	entered, released := make(chan struct{}), make(chan struct{})
 	result := make(chan noderuntime.InvocationCompletion, 1)
 	go func() {
@@ -136,6 +139,7 @@ func TestBlockedNodeOutputDoesNotHoldAlreadyRetiredRole(t *testing.T) {
 	}()
 	<-entered
 	time.Sleep(20 * time.Millisecond)
+	retire()
 	close(role.joined)
 	select {
 	case <-released:
@@ -180,13 +184,14 @@ func TestNodeReportWritesOrdinaryPipe(t *testing.T) {
 }
 
 type signalOutputRole struct {
+	serving      context.Context
 	joined       chan struct{}
 	marker, gate *os.File
 	closeResult  error
 }
 
-func (r *signalOutputRole) Stop()                 { _, _ = r.marker.Write([]byte{'S'}) }
-func (r *signalOutputRole) Done() <-chan struct{} { return r.joined }
+func (r *signalOutputRole) Stop()                                    { _, _ = r.marker.Write([]byte{'S'}) }
+func (r *signalOutputRole) Retirement() (context.Context, time.Time) { return r.serving, time.Time{} }
 func (r *signalOutputRole) Close() error {
 	var token [1]byte
 	_, _ = io.ReadFull(r.gate, token[:])
@@ -212,7 +217,7 @@ func TestNodeBlockedOutputReceivesSIGTERM(t *testing.T) {
 		marker, gate := os.NewFile(3, "marker"), os.NewFile(4, "gate")
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 		defer cancel()
-		role := &signalOutputRole{joined: make(chan struct{}), marker: marker, gate: gate}
+		role := &signalOutputRole{serving: ctx, joined: make(chan struct{}), marker: marker, gate: gate}
 		late := errors.New("late State close")
 		result := noderuntime.SuperviseInvocation(ctx, role, 50*time.Millisecond, func(announcement context.Context) error {
 			_, _ = marker.Write([]byte{'R'})

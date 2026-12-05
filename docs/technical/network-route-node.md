@@ -919,8 +919,11 @@ Route may return this exact invocation's unwrapped local retirement notice from
 its authority watcher while cancellation joins. That notice is distinct from
 a physical cleanup failure. All foreign causes and physical wrappers remain
 failures, including a wrapper around cancellation or the local notice. First
-failure and actual cleanup failures remain in the retained result; a bounded
-command wait can report completion-unavailable but cannot publish joined success.
+failure and actual cleanup failures remain in the retained result. When the
+original Node denies admission, the command cancels pending listening output.
+It measures the notification deadline from that first denial, including when the
+role begins retiring before the command can announce it. After reporting
+completion-unavailable the command waits for physical join and releases State last.
 An exact bare context error returned by the original producer
 while its own caller is already canceled is retained as the first failure and
 translated to that private notice for the Route watcher. Joined or wrapped
@@ -1631,7 +1634,7 @@ recorded source; source inspection alone is not execution.
 | Composition / exact consumer | Inputs, genuine verification and effect | Resource and terminal owners / current limit |
 |---|---|---|
 | Source: `internal/domain/network/source/serving` | Startup verifies the plan, server certificate/key and client CA. Source opens a prepared State with accepted authority, TLS client pins and a clock source. | State owns authenticated responses, exposure and transport join. Serving joins State before clearing the loaded key. |
-| Forwarding: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.ForwardingPlan` | Common Node inputs below; `work`, `termination`, finite retirement wait. CurrentRuntime → RetainDuty → exact role.Authority; the participation producer precedes receiver work; full Forward allowance reserve precedes irreversible Receiving spend | Route owns listener/parents/children/refill/physical joins; Node owns original lifetime and purpose roots/Hosting/producer/key; command owns State last. Its bounded command wait can return completion-unavailable before its retained cleanup goroutine finishes; process exit is not proof of producer release |
+| Forwarding: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.ForwardingPlan` | Common Node inputs below; `work`, `termination`, finite retirement wait. CurrentRuntime → RetainDuty → exact role.Authority; the participation producer precedes receiver work; full Forward allowance reserve precedes irreversible Receiving spend | Route owns listener/parents/children/refill/physical joins; Node owns original lifetime and purpose roots/Hosting/producer/key; command owns State last. On timeout the command reports completion-unavailable and waits for the original cleanup and State release before exit |
 | Issuer: `internal/domain/node/command/role_command.go` → `runtime.StartIssuingRole` with `plan.IssuerPlan` | Common inputs plus `issuance` plan with separate Admission quota, private key and result roots/bindings; Control work, bootstrap work and termination. Admission issuer application opens exact prepared material; signed current State binds its issuer reference | Admission owns quotas/key/results and durable debit before response; Route owns Credential listener and physical users; Hosting owns separate Control/Bootstrap coverage. Node retains all until join. No Forward refill, generic signer or key export |
 | Descriptor: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.DescriptorPlan` | Common inputs plus independent Descriptor root, Control/termination coverage. Genuine `reachability/store.Open` verifies proof/history, Receiver owns transport/admission | Store owns proof/conflict/floors and ACK; Node joins Receiver before Store/Receiving/Hosting/producer/key; State last. Store ACK is not Publication readiness |
 | Introduction: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.IntroductionPlan` | Common inputs plus independent Introduction root. `introduction.OpenReceivingRegistry` consumes the genuine Receiving fresh-root fact before listening; Registry checks native/history binding | Route owns slots/non-reclaim floors/capsule delivery, not Admission. Join Receiver/children before Registry/Receiving/Hosting and producer/key; State last. REGISTER ACK is not installed or Service readiness |

@@ -664,7 +664,7 @@ role or silently rebind that lifetime to a successor.
 | Prepare original invocation | Validate declared roots/credentials/resource profile; obtain genuine current Network binding and producer-scoped participation admission before accepting role work |
 | Acquire role | Retain the original startup caller; open genuine collaborating owners; recheck after native I/O and before publishing the accepting lifetime; creator joins rejected partial acquisitions |
 | Serve | Route rechecks authority at its effects. The original runtime controls new work and Hosting enforces its admitted byte budget |
-| Protect or retire | Local denial is synchronous. A pressure observation, diagnostic event or polling tick cannot substitute for denial; interrupt original dependents before waiting |
+| Protect or retire | Local denial is synchronous. Node records the first denial time and cancels the serving context. The command uses that time for its retirement notice. A pressure observation, diagnostic event or polling tick cannot substitute for denial; interrupt original dependents before waiting |
 | Join and finish | Route joins physical users first; then composition closes purpose roots/Hosting borrows, updates only its own participation producer and releases remaining owners. Preserve first failure and all cleanup causes |
 
 For the selected Forwarding, Issuer, Descriptor, Introduction and JOIN compositions, Network retains `node-duty/live`

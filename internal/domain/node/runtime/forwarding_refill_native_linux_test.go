@@ -11,8 +11,10 @@ import (
 	"encoding/json"
 	"errors"
 	nodeplanschema "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -55,6 +57,10 @@ func TestDirectForwardingJoinedReturn(t *testing.T) {
 
 func TestDirectForwardingJournalRetirement(t *testing.T) {
 	testParentRefillAndReopen(t, true, []string{"pending-at-return", "pending-at-refill", "spend-at-refill"})
+}
+
+func TestDirectForwardingRetirementNotice(t *testing.T) {
+	testParentRefillAndReopen(t, true, []string{"participation-timeout"})
 }
 
 func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
@@ -129,9 +135,13 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 					root, spend := filepath.Join(t.TempDir(), "participation"), t.TempDir()
 					var budgetRoot string
 					work, termination := hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}
-					plan := map[string]any{"network": seed(), "node_id": id, "process_profile": nodeplanschema.ForwardingProfile,
+					nodeNetwork := seed()
+					plan := map[string]any{"network": nodeNetwork, "node_id": id, "process_profile": nodeplanschema.ForwardingProfile,
 						"participation_root": root, "spend_root": spend, "certificate": certPath,
 						"private_key": keyPath, "retirement_wait_ms": 5000}
+					if mode == "participation-timeout" {
+						plan["retirement_wait_ms"] = 20
+					}
 					if mode != "unmetered" {
 						budgetRoot = processfixture.ProcessBudget(t)
 						plan["hosting_root"], plan["work"], plan["termination"] = budgetRoot, work, termination
@@ -222,6 +232,14 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 						if err != nil || before.ReservedBytes != (64<<20)+(128<<10) {
 							t.Fatal("original Node reservation", before, err)
 						}
+					}
+					if mode == "participation-timeout" {
+						checkRetirementNotice(t, process, nodeNetwork, root, member.NodeID, member.FamilyID)
+						final, err := budget.Observe(t.Context())
+						if err != nil || final.ReservedBytes != 0 {
+							t.Fatal("joined Forwarding retained its channel reservation", final, err)
+						}
+						return
 					}
 					if mode == "spend-at-refill" {
 						path := filepath.Join(spend, "closed-token-spends")
@@ -412,6 +430,55 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 			}
 		})
 	}
+}
+
+// Holding the participation lease first denies a live producer's periodic Check,
+// then blocks that same producer's removal until the test releases the lease.
+func checkRetirementNotice(t *testing.T, process *processfixture.NativeProcess, network state.AuthorityDeclaration, root string, node, family [32]byte) {
+	t.Helper()
+	config, err := network.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.LocalRoleStateRoot = root
+	release := processfixture.HoldProducerObservation(t, root, node, family, true)
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(process.Diagnostic.String(), "\n") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	var notice map[string]string
+	if err := json.Unmarshal([]byte(process.Diagnostic.String()), &notice); err != nil || notice["phase"] != "retiring" || notice["outcome"] != "completion-unavailable" {
+		t.Fatal("expected one timeout notice during original producer cleanup", notice, err, process.Diagnostic.String())
+	}
+	if duplicate, err := state.OpenRetained(config); err == nil {
+		t.Fatal("State released during cleanup", duplicate.Close())
+	} else if !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatal("State reopen failed for another reason", err)
+	}
+	release()
+	var exit *exec.ExitError
+	if err := process.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatal("retirement lost the original failure", err)
+	}
+	var terminal map[string]string
+	decoder := json.NewDecoder(strings.NewReader(process.Diagnostic.String()))
+	if err := decoder.Decode(&notice); err != nil {
+		t.Fatal(err)
+	}
+	if err := decoder.Decode(&terminal); err != nil || terminal["phase"] != "joined" || terminal["outcome"] != "failed" || terminal["first_owner"] != "participation" || notice["first_failure"] == "" || terminal["first_failure"] != notice["first_failure"] {
+		t.Fatal("late join lost original participation failure", terminal, err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		t.Fatal("unexpected additional retirement report", err)
+	}
+	reopened, err := state.OpenRetained(config)
+	if err != nil {
+		t.Fatal("State still held after process exit", err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	processfixture.HoldProducerObservation(t, root, node, family, false)()
 }
 
 // The first writer close on the locked lease file proves the Node exhausted

@@ -643,8 +643,10 @@ report grants no completion, Service authentication or installed qualification.
 
 The command emits bounded `node.forwarding` listening/refusal and joined/retiring
 outcomes. Joined cancellation exits 130, failure or unavailable completion exits
-1, and malformed input/output failure exits 2. A retirement timeout is not
-physical completion. Unsupported platforms refuse before reading configuration.
+1, and malformed input/output failure exits 2. The wait starts when the original
+Node begins stopping, including autonomous refusal. Pending listening output is
+canceled. After a retirement notice the command waits for physical join and
+State release before exit. Unsupported platforms refuse before reading configuration.
 Joined failures may include fixed `first_owner` and `cleanup_owner` categories;
 they expose neither raw errors nor paths. Refused exchanges can retain an actual
 Route cleanup failure, which remains failed despite known physical join.

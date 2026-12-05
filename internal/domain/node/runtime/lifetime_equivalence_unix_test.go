@@ -75,7 +75,7 @@ func TestNodeLifetimeFailedObservationNoticePolicy(t *testing.T) {
 			if core.first != foreign || core.firstOwner != "process" {
 				t.Fatal("original cause/owner not retained", core.first, core.firstOwner)
 			}
-			if !core.denied || ctx.Err() == nil {
+			if core.retirementStarted.IsZero() || ctx.Err() == nil {
 				t.Fatal("failed observation did not deny and cancel")
 			}
 		})
@@ -156,7 +156,7 @@ func TestNodeLifetimeDenialOwnerAttributionDivergence(t *testing.T) {
 		core, cancel := newCore()
 		defer cancel()
 		core.deny(core.retired, "startup")
-		if core.first != nil || !core.denied {
+		if core.first != nil || core.retirementStarted.IsZero() {
 			t.Fatal("shared latch retained the retired notice as a first cause", core.first)
 		}
 	})

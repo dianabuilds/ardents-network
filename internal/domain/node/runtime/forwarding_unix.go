@@ -38,6 +38,12 @@ func (handle *Forwarding) Stop() {
 		handle.original.stop()
 	}
 }
+func (handle *Forwarding) Retirement() (context.Context, time.Time) {
+	if handle == nil || handle.original == nil {
+		return context.Background(), time.Time{}
+	}
+	return handle.original.retirement()
+}
 func (handle *Forwarding) Done() <-chan struct{} {
 	if handle == nil || handle.original == nil {
 		return nil
@@ -155,7 +161,7 @@ func listenForwarding(ctx context.Context, config ForwardingConfig, opening forw
 // successful observation for a retired invocation.
 func (f *forwarding) current() (network.RuntimeView, error) {
 	f.mu.Lock()
-	denied := f.denied
+	denied := !f.retirementStarted.IsZero()
 	f.mu.Unlock()
 	if denied || f.ctx.Err() != nil {
 		return network.RuntimeView{}, f.retired
@@ -171,7 +177,7 @@ func (f *forwarding) current() (network.RuntimeView, error) {
 		err = view.MatchDuty(f.config.Authority.Duty, time.Now())
 	}
 	f.mu.Lock()
-	denied = f.denied
+	denied = !f.retirementStarted.IsZero()
 	f.mu.Unlock()
 	if err == nil && (denied || f.ctx.Err() != nil) {
 		err = f.retired
@@ -201,7 +207,7 @@ func (f *forwarding) deny(cause error, owners ...string) {
 		cause = f.ctx.Err()
 	}
 	f.mu.Lock()
-	f.denied = true
+	f.beginRetirementLocked()
 	if f.first == nil && cause != nil {
 		f.first = cause
 		f.firstOwner = "runtime"

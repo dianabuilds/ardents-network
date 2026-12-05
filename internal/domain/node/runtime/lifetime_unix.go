@@ -38,7 +38,9 @@ type nodeLifetime struct {
 	roleName                 string
 	participationRoot        string
 	spendRoot, hostingRoot   string
-	denied                   bool
+	retirementStarted        time.Time
+	serving                  context.Context
+	endServing               context.CancelFunc
 	first, result            error
 	cleanupResult            error
 	retired                  error
@@ -73,9 +75,14 @@ type nodeRole interface {
 // authority is the original command-owned observer and is never rebound here.
 func newNodeLifetime(ctx context.Context, authority role.Authority, roleName, participationRoot, spendRoot, hostingRoot string) nodeLifetime {
 	child, cancel := context.WithCancel(ctx)
+	// Denial cancels listening at the latch. Work cancellation follows the
+	// role-specific owner notification and physical cleanup runs independently.
+	serving, endServing := context.WithCancel(ctx)
 	return nodeLifetime{
 		failure:           failureRecord{started: time.Now()},
 		caller:            ctx,
+		serving:           serving,
+		endServing:        endServing,
 		ctx:               child,
 		cancel:            cancel,
 		authority:         authority,
@@ -93,7 +100,7 @@ func newNodeLifetime(ctx context.Context, authority role.Authority, roleName, pa
 // lag, so the original caller itself is checked first.
 func (l *nodeLifetime) admission() error {
 	l.mu.Lock()
-	denied := l.denied
+	denied := !l.retirementStarted.IsZero()
 	l.mu.Unlock()
 	if err := l.caller.Err(); err != nil {
 		l.deny(err, "caller")
@@ -152,12 +159,29 @@ func (l *nodeLifetime) retiredObservation(err error, owner string) error {
 	return l.retired
 }
 
+// retirement observes the original admission lifetime without waiting for cleanup.
+func (l *nodeLifetime) retirement() (context.Context, time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.serving, l.retirementStarted
+}
+
+// Publish denial once, before notifying another owner or joining physical users.
+func (l *nodeLifetime) beginRetirementLocked() {
+	if l.retirementStarted.IsZero() {
+		l.retirementStarted = time.Now()
+		if l.endServing != nil {
+			l.endServing()
+		}
+	}
+}
+
 // deny is the denial latch shared by Issuer, Descriptor, Introduction and JOIN.
 // Forwarding keeps its own latch (bare-cause notice policy and runtime owner
 // default). The role owner is notified only after the state lock is released.
 func (l *nodeLifetime) deny(cause error, owner string) {
 	l.mu.Lock()
-	l.denied = true
+	l.beginRetirementLocked()
 	if l.first == nil && cause != nil && cause != l.retired {
 		l.first, l.firstOwner = cause, owner
 		l.failure.retain(cause, l.caller, owner)

@@ -36,6 +36,12 @@ func (handle *Join) Stop() {
 		handle.original.stop()
 	}
 }
+func (handle *Join) Retirement() (context.Context, time.Time) {
+	if handle == nil || handle.original == nil {
+		return context.Background(), time.Time{}
+	}
+	return handle.original.retirement()
+}
 func (handle *Join) Done() <-chan struct{} {
 	if handle == nil || handle.original == nil {
 		return nil
