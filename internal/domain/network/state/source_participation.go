@@ -57,16 +57,16 @@ func epochDecisionCollides(decision *epoch.Decision, identity [32]byte, family, 
 	return false
 }
 
-func (s *State) retainSourceExposures(notAfter time.Time) error {
-	return s.replaceSourceExposures(notAfter, "exposed")
-}
-
 func (s *State) holdSourceExposures(notAfter time.Time) error {
 	return s.replaceSourceExposures(notAfter, "live")
 }
 
 func (s *State) replaceSourceExposures(notAfter time.Time, state string) error {
-	roles, err := duty.OpenOperation(context.Background(), duty.Config{Root: s.config.localRoles, Clock: s.config.clock, Create: !s.config.retainedHistory})
+	return s.replaceSourceExposuresAt(notAfter, state, s.config.clock)
+}
+
+func (s *State) replaceSourceExposuresAt(notAfter time.Time, state string, clock func() time.Time) error {
+	roles, err := duty.OpenOperation(context.Background(), duty.Config{Root: s.config.localRoles, Clock: clock, Create: !s.config.retainedHistory})
 	if err != nil {
 		return err
 	}
@@ -106,20 +106,40 @@ func (s *State) releaseJoinedSourceWave() error {
 	if !s.config.sourceInfo.Configured || s.distribution.CycleID == 0 {
 		return nil
 	}
+	now, err := trustedNow(s.config, s.distribution)
+	if err != nil {
+		// Keep the existing live producer until a later trusted observation.
+		return nil
+	}
+	return s.releaseJoinedSourceWaveAt(now)
+}
+
+func (s *State) releaseJoinedSourceWaveAt(now time.Time) error {
+	clock := func() time.Time { return now }
+	bound := s.sourceExposureBound()
+	if bound.After(now) {
+		return s.replaceSourceExposuresAt(bound, "exposed", clock)
+	}
+	roles, err := duty.OpenOperation(context.Background(), duty.Config{Root: s.config.localRoles, Clock: clock, Create: !s.config.retainedHistory})
+	if err != nil {
+		return err
+	}
+	return errors.Join(roles.Remove(sourceProducer("exposure", s.config.root)), roles.Close())
+}
+
+func (s *State) sourceExposureBound() time.Time {
 	bound := time.Unix(s.distribution.CycleDeadline, 0)
+	if s.distribution.CycleActive && s.distribution.Attempts == [4]byte{} {
+		// A crash between the new cycle commit and its guard write has not
+		// exposed either Source under the new deadline.
+		bound = time.Unix(1, 0)
+	}
 	for _, decision := range []*epoch.Decision{s.current, s.pendingDecision} {
 		if decision != nil && decision.Header.ValidUntil.After(bound) {
 			bound = decision.Header.ValidUntil
 		}
 	}
-	if bound.After(s.config.clock()) {
-		return s.retainSourceExposures(bound)
-	}
-	roles, err := duty.OpenOperation(context.Background(), duty.Config{Root: s.config.localRoles, Clock: s.config.clock, Create: !s.config.retainedHistory})
-	if err != nil {
-		return err
-	}
-	return errors.Join(roles.Remove(sourceProducer("exposure", s.config.root)), roles.Close())
+	return bound
 }
 
 // A reopened root owns no old contacts. Only the durable exposure history can
@@ -142,7 +162,34 @@ func (s *State) recoverSourceWaveGuard() error {
 			return &RecoveryRequiredError{Reason: "Source exposure history does not match the configured Source plan"}
 		}
 	}
-	return s.releaseJoinedSourceWave()
+	now, err := trustedNow(s.config, s.distribution)
+	if err != nil {
+		if len(s.distribution.History) == 0 && !s.config.retainedHistory {
+			// No contact has been recorded; an optional pre-contact live guard
+			// stays untouched until ordinary recovery can observe time.
+			return nil
+		}
+		// Verify the original retained producer without expiring, replacing or
+		// creating any Duty while time is uncertain.
+		clock := func() time.Time { return time.Unix(max(1, s.distribution.TrustedTimeFloor), 0) }
+		roles, openErr := duty.OpenRetainedOperation(context.Background(), duty.Config{Root: s.config.localRoles, Clock: clock})
+		if openErr != nil {
+			return errors.Join(&RecoveryRequiredError{Reason: "retained Source guard is unavailable"}, err, openErr)
+		}
+		if len(s.distribution.History) == 0 {
+			return roles.Close()
+		}
+		var expected [2]duty.Duty
+		for index, identity := range s.config.sourceInfo.Identities {
+			expected[index] = duty.Duty{Identity: identity, Family: sha256.Sum256([]byte(s.config.sourceInfo.Families[index]))}
+		}
+		checkErr := roles.CheckSourceExposures(sourceProducer("exposure", s.config.root), expected, s.sourceExposureBound())
+		if checkErr != nil {
+			checkErr = errors.Join(&RecoveryRequiredError{Reason: "retained Source guard is invalid"}, err, checkErr)
+		}
+		return errors.Join(checkErr, roles.Close())
+	}
+	return s.releaseJoinedSourceWaveAt(now)
 }
 
 func (s *State) retainSourceServer() error {

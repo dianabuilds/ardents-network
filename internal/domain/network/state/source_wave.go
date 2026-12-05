@@ -70,8 +70,18 @@ func (s *State) completeSourceWaveWithConflictCommit(started time.Time, base *ep
 			if err := s.recordSourceConflictWithControl(started, summary.outcomes, summary.observedEpochs, summary.observedDigests, commit); err != nil {
 				return Snapshot{}, err
 			}
+			return Snapshot{}, selectionErr
 		}
-		return Snapshot{}, selectionErr
+		// An authenticated but unselectable chain is a failed wave, not an
+		// interrupted contact. Retain each observation and the ordinary retry
+		// backoff before returning the original selection error.
+		now, clockErr := trustedNow(s.config, s.distribution)
+		state := s.distribution
+		state.ObservedEpochs, state.ObservedDigests = summary.observedEpochs, summary.observedDigests
+		if err := finishWaveStateWithRejection(&state, now, summary.outcomes, true, clockErr != nil); err != nil {
+			return Snapshot{}, errors.Join(errRejectedSourceWave, selectionErr, clockErr, err)
+		}
+		return Snapshot{}, errors.Join(errRejectedSourceWave, selectionErr, clockErr, s.commitDistributionWithControl(state, commit))
 	}
 	now, err := trustedNow(s.config, s.distribution)
 	if err != nil {

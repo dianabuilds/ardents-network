@@ -11,6 +11,50 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/duty"
 )
 
+func TestCheckSourceExposuresRequiresOriginalProducerAndBounds(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	producer := [32]byte{7}
+	expected := [2]duty.Duty{{Identity: [32]byte{1}, Family: [32]byte{3}}, {Identity: [32]byte{2}, Family: [32]byte{4}}}
+	for _, test := range []struct {
+		name     string
+		producer [32]byte
+		state    string
+		until    time.Time
+		count    int
+		wantOK   bool
+	}{
+		{"live past deadline", producer, "live", now.Add(time.Second), 2, true},
+		{"exposed through bound", producer, "exposed", now.Add(time.Hour), 2, true},
+		{"exposed too short", producer, "exposed", now.Add(time.Minute), 2, false},
+		{"missing source", producer, "live", now.Add(time.Hour), 1, false},
+		{"foreign producer", [32]byte{8}, "live", now.Add(time.Hour), 2, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store, err := duty.Open(duty.Config{Root: filepath.Join(t.TempDir(), "roles"), Clock: func() time.Time { return now }, Create: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := store.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			entries := make([]duty.Duty, test.count)
+			for index := range entries {
+				entries[index] = expected[index]
+				entries[index].Class, entries[index].State, entries[index].NotAfter = "direct-source", test.state, test.until
+			}
+			if err := store.Replace(test.producer, entries); err != nil {
+				t.Fatal(err)
+			}
+			err = store.CheckSourceExposures(producer, expected, now.Add(time.Hour))
+			if (err == nil) != test.wantOK {
+				t.Fatalf("inspection error = %v, want success %t", err, test.wantOK)
+			}
+		})
+	}
+}
+
 func TestOpenDoesNotClaimAnUnrelatedDirectory(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "local-roles")

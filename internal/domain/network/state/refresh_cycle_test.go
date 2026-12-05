@@ -18,8 +18,9 @@ func TestSourceCycleInterruptedAttemptRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer storage.Close()
+	now := time.Unix(1_800_000_100, 0).UTC()
 	config := config{root: root, sourceInfo: source.Details{Configured: true, OrderSeed: sha256.Sum256([]byte("resume-order"))},
-		localRoles: root + "-local-roles", clock: func() time.Time { return time.Unix(1_800_000_100, 0).UTC() }}
+		localRoles: root + "-local-roles", clock: func() time.Time { return now }, observe: func() time.Time { return now }, anchorWall: now, anchorMono: time.Now()}
 	config.sourceInfo.Identities = [2][32]byte{{1}, {2}}
 	config.sourceInfo.Exposures = [2][32]byte{{3}, {4}}
 	config.sourceInfo.Families = [2]string{"source-family-one", "source-family-two"}
@@ -27,7 +28,6 @@ func TestSourceCycleInterruptedAttemptRecovery(t *testing.T) {
 	if err := initial.reconcileDistributionJournal(); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Unix(1_800_000_100, 0).UTC()
 	order, deadline, err := initial.startSourceWave(now)
 	if err != nil {
 		t.Fatal(err)

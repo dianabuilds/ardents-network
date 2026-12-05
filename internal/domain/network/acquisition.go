@@ -24,6 +24,11 @@ const (
 
 var ErrAcquisitionBackoff = errors.New("acquisition is in durable backoff")
 
+// AcquisitionBackoffAwaitingTime is a persisted, fail-closed marker. Ordinary
+// backoff arithmetic cannot produce MaxInt64: its maximum jitter is below
+// 1800 seconds, and acquisitionTimeValid reserves at least 1800 seconds.
+const AcquisitionBackoffAwaitingTime int64 = math.MaxInt64
+
 // AcquisitionFacts is a copied persistence projection, not permission to
 // contact a Source. The four attempt slots are two Latest and two exact-digest
 // selectors. Their retained status/outcome numbers cannot be renumbered.
@@ -207,6 +212,41 @@ func interruptAttempt(facts *AcquisitionFacts, slot int) bool {
 // Finish preserves consumed attempts, records terminal outcomes and updates
 // bounded durable backoff. It does not select or accept any observed Epoch.
 func (acquisition Acquisition) Finish(now time.Time, outcomes [4]uint8) (Acquisition, error) {
+	return acquisition.finish(now, outcomes, false)
+}
+
+// Reject closes a wave whose authenticated observations cannot be accepted,
+// retaining their individual outcomes while applying the ordinary backoff.
+func (acquisition Acquisition) Reject(now time.Time, outcomes [4]uint8) (Acquisition, error) {
+	return acquisition.finish(now, outcomes, true)
+}
+
+// RejectAwaitingTime records a rejected wave without inventing a completion
+// time. A later trusted observation must establish its full original backoff.
+func (acquisition Acquisition) RejectAwaitingTime(outcomes [4]uint8) (Acquisition, error) {
+	if !acquisition.facts.Active {
+		return Acquisition{}, errors.New("no active acquisition to reject")
+	}
+	next, err := acquisition.finish(time.Unix(acquisition.facts.Started, 0), outcomes, true)
+	if err != nil {
+		return Acquisition{}, err
+	}
+	next.facts.NextAttempt = AcquisitionBackoffAwaitingTime
+	return next, nil
+}
+
+// StartDeferredBackoff starts the already-recorded failure's ordinary delay
+// without counting a second failure or authorizing another contact.
+func (acquisition Acquisition) StartDeferredBackoff(now time.Time) (Acquisition, error) {
+	facts := acquisition.Facts()
+	if facts.Active || facts.NextAttempt != AcquisitionBackoffAwaitingTime || facts.Failures == 0 || !acquisitionTimeValid(now) {
+		return Acquisition{}, errors.New("deferred acquisition backoff is invalid")
+	}
+	setAcquisitionBackoff(&facts, now)
+	return RestoreAcquisition(facts)
+}
+
+func (acquisition Acquisition) finish(now time.Time, outcomes [4]uint8, rejected bool) (Acquisition, error) {
 	facts := acquisition.Facts()
 	if !acquisitionTimeValid(now) || now.Unix() < facts.Started {
 		return Acquisition{}, errors.New("acquisition completion time is invalid")
@@ -237,7 +277,7 @@ func (acquisition Acquisition) Finish(now time.Time, outcomes [4]uint8) (Acquisi
 		}
 		anyValid = anyValid || outcome == acquisitionValid
 	}
-	if !anyValid {
+	if rejected || !anyValid {
 		applyAcquisitionBackoff(&facts, now)
 		return RestoreAcquisition(facts)
 	}
@@ -253,6 +293,10 @@ func applyAcquisitionBackoff(facts *AcquisitionFacts, now time.Time) {
 	if facts.Failures < math.MaxInt64 {
 		facts.Failures++
 	}
+	setAcquisitionBackoff(facts, now)
+}
+
+func setAcquisitionBackoff(facts *AcquisitionFacts, now time.Time) {
 	level := min(facts.Failures-1, 5)
 	facts.Backoff = uint8(level)
 	bases := [...]int64{60, 120, 240, 480, 960, 1800}

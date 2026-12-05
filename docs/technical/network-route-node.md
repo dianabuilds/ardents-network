@@ -353,6 +353,21 @@ replace their corresponding slots. A new cycle clears this evidence. At the dead
 interrupted and the cycle enters durable backoff. The journal keeps the same purpose/status
 byte values and exact encoding across implementation refactors.
 
+When authenticated observations fail Epoch history selection without a signed
+conflict, State closes the wave before returning the selection error. It retains
+the actual per-Source outcomes and observed Epochs/digests and applies the
+ordinary failure backoff. If completion time cannot be trusted, the terminal
+journal uses the maximum signed 64-bit retry time as a fail-closed marker. It
+cannot arise from ordinary backoff arithmetic; older readers therefore refuse
+new contacts. At the first later trusted time State durably starts the original
+backoff and refuses that attempt without contact. The live Source guard remains
+until a trusted time can bound its release. Recovery with uncertain time verifies
+the original participation history and, when contacts were recorded, the exact
+Source producer without changing it. It refuses missing or insufficient
+retained protection until time is trustworthy, including an already-expired
+producer whose safe absence cannot be established from the retained history.
+Neither case accepts a gap.
+
 Source marks transport unavailability, TLS authentication, and response or
 bundle framing failures at the operation that detects them. State gives caller
 cancellation and deadlines precedence, preserves the four distinct protocol

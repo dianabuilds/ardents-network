@@ -19,7 +19,7 @@ func TestSourceExposureRetentionWaitsForConflictReader(t *testing.T) {
 	state := &State{config: config{root: t.TempDir(), localRoles: root, clock: time.Now,
 		sourceInfo: source.Details{Identities: [2][32]byte{{1}, {2}}, Families: [2]string{"source-a", "source-b"}}}}
 	done := make(chan error, 1)
-	go func() { done <- state.retainSourceExposures(time.Now().Add(time.Hour)) }()
+	go func() { done <- state.replaceSourceExposures(time.Now().Add(time.Hour), "exposed") }()
 	select {
 	case err := <-done:
 		t.Fatalf("source write failed on concurrent reader: %v", err)

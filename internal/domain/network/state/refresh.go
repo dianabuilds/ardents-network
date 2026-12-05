@@ -7,6 +7,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
+	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	source2 "github.com/dianabuilds/ardents-network/internal/domain/network/source"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/journal"
@@ -54,6 +55,14 @@ func (s *State) Refresh(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		s.mu.Unlock()
 		return Snapshot{}, err
+	}
+	if s.distribution.NextAutomatic == networkdomain.AcquisitionBackoffAwaitingTime {
+		if err := s.startDeferredSourceBackoff(now); err != nil {
+			s.mu.Unlock()
+			return Snapshot{}, err
+		}
+		s.mu.Unlock()
+		return Snapshot{}, fmt.Errorf("%w: retry is in durable backoff", errRefreshUnavailable)
 	}
 	if s.distribution.NextAutomatic > now.Unix() {
 		s.mu.Unlock()

@@ -103,6 +103,74 @@ func TestAcquisitionClosureRetainsConsumedResults(t *testing.T) {
 	}
 }
 
+func TestRejectedAcquisitionKeepsObservationsAndOrdinaryBackoff(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	history, err := RestoreAcquisition(AcquisitionFacts{Failures: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, _, _, err = history.Start(now, [32]byte{1, 127})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for source := 0; source < 2; source++ {
+		history, _, err = history.BeginLatest(source, [32]byte{byte(source + 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rejected, err := history.Reject(now.Add(time.Second), [4]uint8{1, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinaryFailure, err := history.Finish(now.Add(time.Second), [4]uint8{8, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, want := rejected.Facts(), ordinaryFailure.Facts()
+	if got.Active || got.Attempts != [4]uint8{2, 2} || got.Outcomes != [4]uint8{1, 1} || got.Failures != want.Failures || got.Backoff != want.Backoff || got.NextAttempt != want.NextAttempt {
+		t.Fatalf("rejected wave = %+v, ordinary failure backoff = %+v", got, want)
+	}
+	if _, _, _, err := rejected.Start(time.Unix(got.NextAttempt-1, 0), [32]byte{}); !errors.Is(err, ErrAcquisitionBackoff) {
+		t.Fatalf("premature acquisition = %v", err)
+	}
+}
+
+func TestRejectedAcquisitionDefersBackoffUntilTrustedTime(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	history, err := RestoreAcquisition(AcquisitionFacts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, _, _, err = history.Start(now, [32]byte{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, _, err = history.BeginLatest(0, [32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected, err := history.RejectAwaitingTime([4]uint8{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rejected.Facts(); got.Active || got.NextAttempt != AcquisitionBackoffAwaitingTime || got.Failures != 1 || got.Outcomes[0] != 1 {
+		t.Fatalf("deferred rejection = %+v", got)
+	}
+	// The original Start rule used by older readers treats the marker as a
+	// future retry time, so it cannot authorize a contact after rollback.
+	if _, _, _, err := rejected.Start(now.Add(365*24*time.Hour), [32]byte{}); !errors.Is(err, ErrAcquisitionBackoff) {
+		t.Fatalf("deferred backoff allowed old Start: %v", err)
+	}
+	resolved, err := rejected.StartDeferredBackoff(now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resolved.Facts(); got.Failures != 1 || got.Backoff != 0 || got.NextAttempt != now.Add(time.Hour+30*time.Second).Unix() || got.Outcomes[0] != 1 {
+		t.Fatalf("resolved backoff = %+v", got)
+	}
+}
+
 func TestAcquisitionHistoryOwnsCopiesAndExposureCap(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	facts := AcquisitionFacts{Exposures: [][32]byte{{10}, {11}}}

@@ -20,8 +20,9 @@ func TestFailedSourceGuardReleaseRetiresState(t *testing.T) {
 	if err := os.WriteFile(blockedRoot, []byte("blocked"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now()
 	state := &State{config: config{
-		root: t.TempDir(), localRoles: blockedRoot, clock: time.Now,
+		root: t.TempDir(), localRoles: blockedRoot, clock: func() time.Time { return now }, observe: func() time.Time { return now }, anchorWall: now, anchorMono: time.Now(),
 		sourceInfo: source.Details{Configured: true, Identities: [2][32]byte{{1}, {2}}, Families: [2]string{"first", "second"}},
 	}}
 	state.distribution.CycleID = 1

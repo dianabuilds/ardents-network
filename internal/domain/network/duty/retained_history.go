@@ -80,6 +80,38 @@ func (store *Store) CheckSourceProducer(producer [32]byte, expected Duty) error 
 	return nil
 }
 
+// CheckSourceExposures verifies the exact retained outbound Source producer
+// without changing it or relying on the current clock. A live record retains
+// its conflict until explicit release; an exposed record must cover the bound.
+func (store *Store) CheckSourceExposures(producer [32]byte, expected [2]Duty, bound time.Time) error {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.closed || store.failed != nil || producer == ([32]byte{}) || bound.IsZero() {
+		return errors.New("source exposure inspection is unavailable")
+	}
+	var found [2]bool
+	for _, record := range store.state.Duties {
+		if record.Producer != producer {
+			continue
+		}
+		matched := false
+		for index, want := range expected {
+			if record.Identity == want.Identity && record.Family == want.Family && !found[index] && record.Class == "direct-source" &&
+				(record.State == "live" || record.State == "exposed" && record.NotAfter >= bound.Unix()) {
+				found[index], matched = true, true
+				break
+			}
+		}
+		if !matched {
+			return errors.New("retained Source exposure differs")
+		}
+	}
+	if !found[0] || !found[1] {
+		return errors.New("retained Source exposures are incomplete")
+	}
+	return nil
+}
+
 // CheckNodeProducer discovers the exact retained live node-duty participation
 // fence without a Claim probe or write. Unlike the deterministic Source serving
 // producer, the original Node producer identity is random, so the repair finds it

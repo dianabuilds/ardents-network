@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
 )
 
 // ErrNoCurrentGeneration identifies an owned State root which has not yet
@@ -60,7 +62,7 @@ func (s *State) snapshotWithDistribution(now time.Time) Snapshot {
 	if s.distribution.TrustedTimeFloor != 0 {
 		snapshot.TrustedTime = time.Unix(s.distribution.TrustedTimeFloor, 0).UTC()
 	}
-	if s.distribution.NextAutomatic != 0 {
+	if s.distribution.NextAutomatic != 0 && s.distribution.NextAutomatic != networkdomain.AcquisitionBackoffAwaitingTime {
 		snapshot.NextAutomatic = time.Unix(s.distribution.NextAutomatic, 0).UTC()
 	}
 	if s.pendingDecision != nil {

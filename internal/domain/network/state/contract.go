@@ -70,10 +70,12 @@ type Snapshot struct {
 	ObservedEpochs     [4]uint64
 	ObservedDigests    [4][32]byte
 	TrustedTime        time.Time
-	NextAutomatic      time.Time
-	PendingEpoch       uint64
-	PendingDigest      [32]byte
-	PendingAt          time.Time
+	// NextAutomatic is zero when no retry instant is known, including while
+	// a rejected wave waits for trusted time to establish its backoff.
+	NextAutomatic time.Time
+	PendingEpoch  uint64
+	PendingDigest [32]byte
+	PendingAt     time.Time
 	// Source identity describes the local serving exclusion, not member authority.
 	SourceNodeID [32]byte
 	SourceFamily string

@@ -9,6 +9,7 @@ import (
 var errRefreshUnavailable = errors.New("finite sources are temporarily unavailable")
 var errClockUncertain = errors.New("clock confidence is outside the two-second bound")
 var errRefreshActive = errors.New("network state refresh is already active")
+var errRejectedSourceWave = errors.New("authenticated Source wave was rejected")
 
 func (s *State) runAutomaticRefresh(ctx context.Context, ticks <-chan time.Time, results chan<- error) {
 	defer s.work.Done()
@@ -42,8 +43,7 @@ func (s *State) runAutomaticRefresh(ctx context.Context, ticks <-chan time.Time,
 					return
 				}
 			}
-			if err != nil && !errors.Is(err, errRefreshUnavailable) &&
-				!errors.Is(err, errClockUncertain) && !errors.Is(err, errRefreshActive) && !errors.Is(err, context.Canceled) {
+			if terminalAutomaticRefresh(err) {
 				s.mu.Lock()
 				s.automaticErr = err
 				s.invalidateRuntime()
@@ -52,4 +52,9 @@ func (s *State) runAutomaticRefresh(ctx context.Context, ticks <-chan time.Time,
 			}
 		}
 	}
+}
+
+func terminalAutomaticRefresh(err error) bool {
+	return err != nil && (errors.Is(err, errRejectedSourceWave) || (!errors.Is(err, errRefreshUnavailable) &&
+		!errors.Is(err, errClockUncertain) && !errors.Is(err, errRefreshActive) && !errors.Is(err, context.Canceled)))
 }

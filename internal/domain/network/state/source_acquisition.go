@@ -152,15 +152,45 @@ func proposeSourceCycle(state journal.Record, now time.Time, seed [32]byte) (jou
 // finishWaveState translates a Network transition into the same copied journal.
 // No outcome becomes visible until the application commits it.
 func finishWaveState(state *journal.Record, now time.Time, outcomes [4]byte) error {
+	return finishWaveStateWithRejection(state, now, outcomes, false, false)
+}
+
+func finishWaveStateWithRejection(state *journal.Record, now time.Time, outcomes [4]byte, rejected, awaitingTime bool) error {
 	history, err := acquisitionHistory(*state)
 	if err != nil {
 		return err
 	}
-	next, err := history.Finish(now, outcomes)
+	var next networkdomain.Acquisition
+	if awaitingTime {
+		next, err = history.RejectAwaitingTime(outcomes)
+	} else if rejected {
+		next, err = history.Reject(now, outcomes)
+	} else {
+		next, err = history.Finish(now, outcomes)
+	}
 	if err != nil {
 		return err
 	}
 	applyAcquisition(state, next)
 	state.Sequence++
 	return nil
+}
+
+func (s *State) startDeferredSourceBackoff(now time.Time) error {
+	return s.startDeferredSourceBackoffWithCommit(now, s.storage.CommitControl)
+}
+
+func (s *State) startDeferredSourceBackoffWithCommit(now time.Time, commit func(string, []byte) error) error {
+	history, err := acquisitionHistory(s.distribution)
+	if err != nil {
+		return err
+	}
+	next, err := history.StartDeferredBackoff(now)
+	if err != nil {
+		return err
+	}
+	state := s.distribution
+	applyAcquisition(&state, next)
+	state.Sequence++
+	return s.commitDistributionWithControl(state, commit)
 }

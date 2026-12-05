@@ -95,6 +95,15 @@ func TestAutomaticRefreshRecordsTerminalFailure(t *testing.T) {
 	}
 }
 
+func TestRejectedAutomaticWaveRemainsTerminalWhenClockIsUncertain(t *testing.T) {
+	if !terminalAutomaticRefresh(errors.Join(errRejectedSourceWave, errClockUncertain)) {
+		t.Fatal("clock uncertainty hid the rejected Source wave")
+	}
+	if terminalAutomaticRefresh(errClockUncertain) {
+		t.Fatal("clock uncertainty alone became a terminal failure")
+	}
+}
+
 func TestWaitReportsTerminalAutomaticFailureAlongsideSourceServer(t *testing.T) {
 	owner := &State{config: config{automatic: time.Second}, serverDone: make(chan struct{}), automaticDone: make(chan struct{})}
 	ticks := make(chan time.Time)
