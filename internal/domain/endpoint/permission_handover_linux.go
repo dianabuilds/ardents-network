@@ -17,6 +17,10 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
+// This exact result denotes an absent response under the still-linked private
+// parent. Other missing paths and cleanup errors must never become retries.
+var errPermissionResponsePending = errors.New("permission response is not yet present")
+
 // publishPermissionRequest publishes once or resynchronizes an exact retry. A partial or foreign request
 // is retained as a refusal; it is never replaced with a new holder's request.
 func publishPermissionRequest(path string, raw []byte, check func() error) (err error) {
@@ -208,7 +212,9 @@ func readPermissionResponse(path string) (raw []byte, err error) {
 		return nil, err
 	}
 	defer func() {
-		err = errors.Join(err, root.Close())
+		if closeErr := root.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
 		if err != nil {
 			clear(raw)
 			raw = nil
@@ -216,6 +222,14 @@ func readPermissionResponse(path string) (raw []byte, err error) {
 	}()
 	name := filepath.Base(path)
 	linked, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		parentAfter, parentErr := os.Lstat(parent)
+		rootAfter, rootErr := root.Stat(".")
+		if parentErr != nil || rootErr != nil || !os.SameFile(before, parentAfter) || !os.SameFile(before, rootAfter) || !ownsPrivatePermissionPath(parentAfter, true) {
+			return nil, errors.Join(errors.New("permission parent changed"), parentErr, rootErr)
+		}
+		return nil, errPermissionResponsePending
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +296,7 @@ func awaitPermissionResponse(ctx context.Context, path string, digest [32]byte, 
 			clear(raw)
 			return errors.Join(err, check())
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		if err != errPermissionResponsePending {
 			return err
 		}
 		select {

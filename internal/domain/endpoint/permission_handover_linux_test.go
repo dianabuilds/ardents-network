@@ -8,8 +8,50 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
+
+func TestInstalledPermissionWaitDistinguishesMissingParent(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "handover")
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	request, response := filepath.Join(parent, "request"), filepath.Join(parent, "response")
+	if err := publishPermissionRequest(request, []byte("public request"), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	checks := 0
+	err := awaitPermissionResponse(ctx, response, [32]byte{}, time.Now().Add(time.Minute), nil, func() error {
+		checks++
+		if checks == 2 {
+			cancel()
+		}
+		return nil
+	})
+	cancel()
+	if !errors.Is(err, context.Canceled) || checks != 2 {
+		t.Fatalf("absent response did not remain pending: checks=%d err=%v", checks, err)
+	}
+	if err := os.Rename(parent, parent+"-retired"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithCancel(t.Context())
+	checks = 0
+	err = awaitPermissionResponse(ctx, response, [32]byte{}, time.Now().Add(time.Minute), nil, func() error {
+		checks++
+		if checks == 2 {
+			cancel()
+		}
+		return nil
+	})
+	cancel()
+	if checks != 1 || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "permission parent unavailable") {
+		t.Fatalf("missing parent was retried: checks=%d err=%v", checks, err)
+	}
+}
 
 func TestInstalledPermissionHandover(t *testing.T) {
 	directory := t.TempDir()
