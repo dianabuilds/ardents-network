@@ -2,6 +2,16 @@
   "common": [
     {
       "symbols": [
+        "internal/domain/connection/wire.ReadContinuousStream",
+        "internal/domain/connection/wire.ReadStream"
+      ],
+      "classification": "Owning Service Connection Stream decoders",
+      "rationale": "The physical Stream reader borrows its private record body. The owning Stream decoders still provide independent Data bodies for the wire and authentication fixtures on each checked platform.",
+      "owner": "Service Connection wire",
+      "retirement": "Remove each entry when its owning decoder gains a product caller or its last caller retires."
+    },
+    {
+      "symbols": [
         "tests/descriptorfixture.Fixed",
         "tests/descriptorfixture.ResignFixed",
         "tests/descriptorfixture.Signed"
@@ -700,7 +710,7 @@
           "internal/application/document.serveWorkerConnections",
           "internal/domain/connection.Stream.sealRetirementLocked",
           "internal/domain/connection/recordio.NewContinuousStreamReader",
-          "internal/domain/connection/wire.ReadContinuousStream",
+          "internal/domain/connection/wire.ReadBorrowedStream",
           "internal/domain/connection/wire.readStream",
           "internal/domain/endpoint/plan.validateSnapshotStorage",
           "internal/domain/execution/runtime.Owner.LaunchSnapshotPublisher",
@@ -2014,7 +2024,6 @@
           "internal/domain/connection/wire.NewReplacementResponse",
           "internal/domain/connection/wire.PeerInitialReceipt.Consume",
           "internal/domain/connection/wire.Read",
-          "internal/domain/connection/wire.ReadStream",
           "internal/domain/connection/wire.ReplacementReceipt.Consume",
           "internal/domain/connection/wire.ReplacementResponse.Consume",
           "internal/domain/connection/wire.TLSBinding.Erase",

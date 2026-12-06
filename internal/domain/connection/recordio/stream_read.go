@@ -7,13 +7,13 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 )
 
-// One reader actor owns this fixed framing scratch space. Prefetched bytes are
-// unaccepted: every decoded record still crosses the Stream's original-owner
-// commit barrier. The receive/replay ledger keeps its separate 256 KiB bound.
-// No background read, timer, generation transfer or accepting result is stored.
+// One reader actor owns the prefetch and lazily acquired body scratch.
+// Every prefetched record still crosses the Stream's original-owner commit
+// barrier. The receive/replay ledger keeps its separate 256 KiB bound.
 type StreamReader struct {
 	reader     io.Reader
 	buffer     [16 << 10]byte // One full TLS plaintext record.
+	body       []byte
 	start, end int
 	failure    error
 	continuous bool
@@ -58,13 +58,10 @@ func (input *StreamReader) consume(body []byte) int {
 }
 
 // ReadRecord reads one Stream record and reports the plaintext bytes consumed.
+// Data.Payload belongs to this reader until the next ReadRecord or Discard.
 func (input *StreamReader) ReadRecord() (wire.StreamRecord, int, error) {
 	observed := observedRecordRead{reader: input}
-	decode := wire.ReadStream
-	if input.continuous {
-		decode = wire.ReadContinuousStream
-	}
-	record, err := decode(&observed)
+	record, err := wire.ReadBorrowedStream(&observed, &input.body, input.continuous)
 	if input.failure != nil {
 		// ReadFull can hide an error accompanying enough bytes. A complete
 		// buffered record must not hide that original transport/owner failure.
@@ -75,6 +72,8 @@ func (input *StreamReader) ReadRecord() (wire.StreamRecord, int, error) {
 
 // Discard clears the reader scratch space and drops its transport reference.
 func (input *StreamReader) Discard() {
+	clear(input.body)
+	input.body = nil
 	clear(input.buffer[:])
 	input.start, input.end = 0, 0
 	input.reader = nil

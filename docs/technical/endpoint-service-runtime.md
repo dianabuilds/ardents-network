@@ -1109,7 +1109,14 @@ read effect; contradictory overlap, a forward gap or an unverifiable discarded
 prefix refuses before fresh-byte admission. Full unread capacity applies
 backpressure without evicting bytes. Authenticated replacement retains both
 the received and consumed cursors and the original directional byte limit.
-Each Attachment reader additionally owns 16 KiB of private framing scratch.
+Each Attachment reader additionally owns 16 KiB of private prefetch scratch and
+lazily allocates one separate record body after the envelope length passes its
+original bound. The body holds up to 16 KiB or 48 KiB of Data plus its 59-byte
+body header, for 32,827 or 65,595 bytes of usable scratch in total. The Go
+allocator can round the allocations up. A complete Data record borrows the
+body until the synchronous receive commit copies its fresh bytes into the
+ledger or the actor exits. Backpressure retries that same record before the
+next decode.
 An established TLS read can fill one whole plaintext record, so decoding the
 Stream envelope and its body can share that verified read. There are no
 background reads. Buffered records remain unaccepted until each one's

@@ -33,8 +33,8 @@ func (records *attachmentRecords) join() error {
 	return nil
 }
 
-// One parser retains the current Attachment. Application backpressure cannot
-// move its record to another generation or discard unread logical bytes.
+// One parser retains the current Attachment. The inner loop keeps the borrowed
+// body across backpressure until commit copies the bytes or the actor exits.
 func (stream *Stream) readRecords(records *attachmentRecords) {
 	var result error
 	defer func() { records.readerResult = result; close(records.readerDone) }()

@@ -54,3 +54,47 @@ func TestRecordHeaderRetainsFailureWithCompleteHeaderBeforeBodyRead(t *testing.T
 		t.Fatal("failed header acquired body bytes", reader.reads, reader.Len())
 	}
 }
+
+func TestBorrowedStreamKeepsHeaderChecksBeforeBodyAcquisition(t *testing.T) {
+	cause := errors.New("complete header carried a physical failure")
+	for _, continuous := range []bool{false, true} {
+		limit, owning := MaximumDataBytes, ReadStream
+		if continuous {
+			limit, owning = MaximumContinuousDataBytes, ReadContinuousStream
+		}
+		frame := independentEnvelope(4, append(independentOffsets(1, 0), 0, 1, 42))
+		headerSize := len(connectionPrefix) + 2
+		oversized := bytes.Clone(frame)
+		size := dataHeaderSize + limit + 1
+		oversized[headerSize-2], oversized[headerSize-1] = byte(size>>8), byte(size)
+		malformed := bytes.Clone(frame)
+		malformed[0] ^= 1
+		invalidBody := bytes.Clone(frame)
+		invalidBody[headerSize+2] = 0xff
+		for _, test := range []struct {
+			frame          []byte
+			failure        error
+			wantAllocation bool
+			wantInvalid    bool
+		}{
+			{oversized, nil, false, true},
+			{malformed, nil, false, true},
+			{frame, cause, false, false},
+			{invalidBody, nil, true, true},
+		} {
+			open := func() *recordHeaderTransport {
+				return &recordHeaderTransport{Reader: bytes.NewReader(test.frame), failure: test.failure}
+			}
+			before, after := open(), open()
+			_, baselineErr := owning(before)
+			var scratch []byte
+			record, err := ReadBorrowedStream(after, &scratch, continuous)
+			if err == nil || baselineErr == nil || err.Error() != baselineErr.Error() ||
+				errors.Is(err, ErrInvalidRecord) != test.wantInvalid || test.failure != nil && !errors.Is(err, test.failure) ||
+				record != (StreamRecord{}) || before.reads != after.reads || before.Len() != after.Len() ||
+				(scratch != nil) != test.wantAllocation {
+				t.Fatal("borrowed decoder changed header order or refusal", continuous, err, after.reads, after.Len(), len(scratch))
+			}
+		}
+	}
+}

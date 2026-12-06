@@ -71,10 +71,10 @@ func writeRecord(writer io.Writer, record Record, dataLimit int, buffer *[]byte)
 // Read consumes one complete closed native record and rejects every malformed,
 // oversized, unknown-kind, version, profile, or trailing-body encoding.
 func Read(reader io.Reader) (Record, error) {
-	return readRecord(reader, MaximumDataBytes)
+	return readRecord(reader, MaximumDataBytes, nil)
 }
 
-func readRecord(reader io.Reader, dataLimit int) (Record, error) {
+func readRecord(reader io.Reader, dataLimit int, scratch *[]byte) (Record, error) {
 	if reader == nil {
 		return Record{}, errors.New("native connection record reader is absent")
 	}
@@ -82,7 +82,15 @@ func readRecord(reader io.Reader, dataLimit int) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	body := make([]byte, size)
+	var body []byte
+	if scratch == nil {
+		body = make([]byte, size)
+	} else {
+		if len(*scratch) != dataHeaderSize+dataLimit {
+			*scratch = make([]byte, dataHeaderSize+dataLimit)
+		}
+		body = (*scratch)[:size:size]
+	}
 	if _, err := io.ReadFull(reader, body); err != nil {
 		return Record{}, err
 	}
@@ -95,16 +103,27 @@ func readRecord(reader io.Reader, dataLimit int) (Record, error) {
 
 // ReadStream consumes one bounded stream record.
 func ReadStream(reader io.Reader) (StreamRecord, error) {
-	return readStream(reader, MaximumDataBytes)
+	return readStream(reader, MaximumDataBytes, nil)
 }
 
 // ReadContinuousStream consumes one record on the ordinary byte stream.
 func ReadContinuousStream(reader io.Reader) (StreamRecord, error) {
-	return readStream(reader, MaximumContinuousDataBytes)
+	return readStream(reader, MaximumContinuousDataBytes, nil)
 }
 
-func readStream(reader io.Reader, dataLimit int) (StreamRecord, error) {
-	record, err := readRecord(reader, dataLimit)
+// ReadBorrowedStream consumes one Stream record using a physical reader's
+// private body scratch. The caller may use Data.Payload only until the next
+// read using the same scratch, or until the scratch is cleared.
+func ReadBorrowedStream(reader io.Reader, scratch *[]byte, continuous bool) (StreamRecord, error) {
+	dataLimit := MaximumDataBytes
+	if continuous {
+		dataLimit = MaximumContinuousDataBytes
+	}
+	return readStream(reader, dataLimit, scratch)
+}
+
+func readStream(reader io.Reader, dataLimit int, scratch *[]byte) (StreamRecord, error) {
+	record, err := readRecord(reader, dataLimit, scratch)
 	if err != nil {
 		return StreamRecord{}, err
 	}
@@ -348,9 +367,8 @@ func decodeRecord(body []byte, dataLimit int) (Record, error) {
 		if length == 0 || length > dataLimit || len(payload) != 18+length {
 			return Record{}, errors.New("native Data length is invalid")
 		}
-		// The body is a fresh per-Read allocation owned only by this record, so the
-		// payload can reference it directly instead of copying it again (audit SW-1).
-		// The consumer retains accepted bytes in its own bounded ledger buffer.
+		// Data views the original body. The owning readers allocate that body,
+		// while the borrowed reader keeps it valid only for the current record.
 		value := &Data{AttachmentGeneration: binary.BigEndian.Uint64(payload[:8]), Offset: binary.BigEndian.Uint64(payload[8:16]), Payload: payload[18:]}
 		// Validate the decoded fields directly rather than re-encoding the whole
 		// payload only to discard it (audit SW-1). The length bounds are checked
