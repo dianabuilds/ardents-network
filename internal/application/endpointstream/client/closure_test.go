@@ -3,7 +3,9 @@ package client
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -190,34 +192,145 @@ func TestClientConcurrentCloseInterruptsWriteAndCloseInput(t *testing.T) {
 }
 
 func TestClientVerifiedRemoteOutcomePrecedesLaterClose(t *testing.T) {
-	path := shortClientSocketPath(t)
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
+	application, peer := dialConnectedPeer(t, t.Context())
+	if err := application.CloseInput(); err != nil {
 		t.Fatal(err)
 	}
-	peerReady := startConnectedPeer(t, listener)
-	application, err := Dial(context.Background(), path, endpointstream.Request{Destination: endpointstream.TargetLink, Value: "ardents-target:v1:test"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cleanupClient(t, application)
-	peer := awaitPeerSetup(t, peerReady)
-	cleanupUnixConnection(t, peer)
 	if _, err := peer.Write(make([]byte, 4)); err != nil {
 		t.Fatal(err)
 	}
 	want := endpointstream.Outcome{Class: endpointstream.CleanClose, Reason: "remote terminal verified"}
-	if err := writeClientPeerTerminal(peer, want); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-application.Done(); got != want {
-		t.Fatalf("Done = %+v, want %+v", got, want)
+	receivePeerOutcome(t, application, peer, want)
+	if err := application.CloseInput(); err != nil {
+		t.Fatalf("repeated CloseInput after Done = %v", err)
 	}
 	if err := application.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if _, open := <-application.Done(); open {
 		t.Fatal("later Close replaced the verified remote outcome")
+	}
+}
+
+func TestClientRemoteTerminalRefusesNewOutput(t *testing.T) {
+	application, peer := dialConnectedPeer(t, t.Context())
+	want := endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: "remote transfer ended"}
+	receivePeerOutcome(t, application, peer, want)
+
+	checkNewOutputAfterDone(t, application)
+	if err := peer.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(peer)
+	if len(data) != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("peer read %x, %v; expected an open, idle socket", data, err)
+	}
+}
+
+func TestClientDialCancelAfterRemoteTerminalInterruptsBlockedWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	application, peer := dialConnectedPeer(t, ctx)
+	if err := peer.SetReadBuffer(4 << 10); err != nil {
+		t.Fatal(err)
+	}
+	payload := make([]byte, 8<<20)
+	result := make(chan writeCallResult, 1)
+	go func() {
+		n, err := application.Write(payload)
+		result <- writeCallResult{written: n, err: err}
+	}()
+
+	// Only this goroutine reads the peer. Receive one complete frame, then
+	// leave the remaining write under backpressure through cancellation.
+	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var header [4]byte
+	if _, err := io.ReadFull(peer, header[:]); err != nil {
+		t.Fatal(err)
+	}
+	if length := binary.BigEndian.Uint32(header[:]); length != endpointstream.MaximumFrame {
+		t.Fatalf("first data frame length = %d", length)
+	}
+	if _, err := io.CopyN(io.Discard, peer, endpointstream.MaximumFrame); err != nil {
+		t.Fatal(err)
+	}
+	assertWriteRemainsBlocked(t, result)
+	want := endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: "peer stopped reading"}
+	receivePeerOutcome(t, application, peer, want)
+
+	checkNewOutputAfterDone(t, application)
+	assertWriteRemainsBlocked(t, result)
+	cancel()
+	select {
+	case call := <-result:
+		if call.err == nil || call.written < endpointstream.MaximumFrame || call.written >= len(payload) || call.written%endpointstream.MaximumFrame != 0 {
+			t.Fatalf("interrupted Write = %d, %v; want completed frame prefix", call.written, call.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Dial cancellation after Done did not release the earlier Write")
+	}
+	if err := application.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, open := <-application.Done(); open {
+		t.Fatal("cancellation published a second terminal outcome")
+	}
+}
+
+func dialConnectedPeer(t *testing.T, ctx context.Context) (endpointstream.Stream, *net.UnixConn) {
+	t.Helper()
+	path := shortClientSocketPath(t)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerReady := startConnectedPeer(t, listener)
+	application, err := Dial(ctx, path, endpointstream.Request{Destination: endpointstream.TargetLink, Value: "ardents-target:v1:test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupClient(t, application)
+	peer := awaitPeerSetup(t, peerReady)
+	cleanupUnixConnection(t, peer)
+	return application, peer
+}
+
+func receivePeerOutcome(t *testing.T, application endpointstream.Stream, peer *net.UnixConn, want endpointstream.Outcome) {
+	t.Helper()
+	if err := writeClientPeerTerminal(peer, want); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-application.Done():
+		if got != want {
+			t.Fatalf("Done = %+v, want %+v", got, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("peer terminal was not published")
+	}
+}
+
+func checkNewOutputAfterDone(t *testing.T, application endpointstream.Stream) {
+	t.Helper()
+	write := make(chan writeCallResult, 1)
+	closeInput := make(chan error, 1)
+	go func() {
+		n, err := application.Write([]byte("X"))
+		write <- writeCallResult{written: n, err: err}
+		closeInput <- application.CloseInput()
+	}()
+	select {
+	case err := <-closeInput:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Errorf("first CloseInput after Done = %v", err)
+		}
+		if call := <-write; call.written != 0 || !errors.Is(call.err, net.ErrClosed) {
+			t.Errorf("Write after Done = %d, %v", call.written, call.err)
+		}
+	case <-time.After(time.Second):
+		t.Error("new output after Done waited for the earlier write")
 	}
 }
 

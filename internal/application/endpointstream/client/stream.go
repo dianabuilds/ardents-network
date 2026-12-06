@@ -29,9 +29,9 @@ type client struct {
 	stateMu          sync.Mutex
 	outputOperations sync.WaitGroup
 	closing          bool
+	terminal         bool
 	done             chan endpointstream.Outcome
 	receiveDone      chan struct{}
-	doneOnce         sync.Once
 	closeOnce        sync.Once
 	inputOnce        sync.Once
 	inputClosed      bool
@@ -114,7 +114,7 @@ func (connection *client) CloseInput() error {
 func (connection *client) beginOperation() bool {
 	connection.stateMu.Lock()
 	defer connection.stateMu.Unlock()
-	if connection.closing {
+	if connection.closing || connection.terminal {
 		return false
 	}
 	connection.outputOperations.Add(1)
@@ -127,20 +127,17 @@ func (connection *client) isClosing() bool {
 	return connection.closing
 }
 
-func (connection *client) stopContextWatch() {
-	connection.stateMu.Lock()
-	stopContext := connection.stopContext
-	connection.stateMu.Unlock()
-	if stopContext != nil {
-		stopContext()
-	}
-}
-
 func (connection *client) publishDone(outcome endpointstream.Outcome) {
-	connection.doneOnce.Do(func() {
-		connection.done <- outcome
-		close(connection.done)
-	})
+	connection.stateMu.Lock()
+	defer connection.stateMu.Unlock()
+	if connection.terminal {
+		return
+	}
+	// Refuse new output before Done is observable. Already admitted writers
+	// remain interruptible by the Dial context until the attachment closes.
+	connection.terminal = true
+	connection.done <- outcome
+	close(connection.done)
 }
 
 // Close withdraws only this local Adapter attachment.
@@ -151,10 +148,9 @@ func (connection *client) Close() error {
 	connection.closeOnce.Do(func() {
 		connection.stateMu.Lock()
 		connection.closing = true
-		stopContext := connection.stopContext
 		connection.stateMu.Unlock()
-		if stopContext != nil {
-			stopContext()
+		if connection.stopContext != nil {
+			connection.stopContext()
 		}
 		connection.closeErr = connection.connection.Close()
 		_ = connection.stream.Close()

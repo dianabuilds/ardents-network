@@ -55,7 +55,6 @@ func (connection *client) receive() {
 }
 
 func (connection *client) finishReceive(outcome endpointstream.Outcome, err error) {
-	connection.stopContextWatch()
 	if err != nil {
 		if !connection.isClosing() {
 			if outcome.Class == "" {
