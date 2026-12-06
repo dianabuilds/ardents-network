@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,15 +14,18 @@ import (
 
 type observedSnapshotSource struct {
 	*bytes.Reader
+	mu          sync.Mutex
 	maximumRead int
 	starts      int
 }
 
 func (source *observedSnapshotSource) ReadAt(body []byte, offset int64) (int, error) {
+	source.mu.Lock()
 	source.maximumRead = max(source.maximumRead, len(body))
 	if offset == 0 {
 		source.starts++
 	}
+	source.mu.Unlock()
 	return source.Reader.ReadAt(body, offset)
 }
 

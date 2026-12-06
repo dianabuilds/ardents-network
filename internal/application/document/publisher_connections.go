@@ -42,6 +42,11 @@ func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, 
 	}
 	owner := newPublisherConnections(ctx, attachment)
 	owner.source, owner.sourceSize = source, size
+	if source != nil {
+		// Each active stream reserves at most one result. Readers can always
+		// finish, including after cancellation stops the receiving loop.
+		owner.sourceReads = make(chan snapshotRead, publisherActiveLimit)
+	}
 	callbackDone := make(chan struct{})
 	stop := context.AfterFunc(owner.ctx, func() { defer close(callbackDone); _ = owner.closeAttachment() })
 	defer func() {
@@ -64,6 +69,10 @@ func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, 
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case read := <-owner.sourceReads:
+			if err := owner.finishSnapshotRead(read); err != nil {
+				return err
+			}
 		case stream, ok := <-admissions:
 			if !ok {
 				incoming = nil
@@ -105,6 +114,7 @@ type publisherStream struct {
 	sendCredit    uint32
 	responseBytes uint32
 	sourceOffset  int64
+	sourceReading bool
 	sourcePending []byte
 	sourceEOF     bool
 	queue         []byte
@@ -122,7 +132,7 @@ func (owner *publisherConnections) advance() error {
 	}
 	for index := 0; index < len(owner.streams); {
 		stream := owner.streams[index]
-		if stream.ioClosed && (stream.id == 0 || stream.workerClosed) {
+		if stream.ioClosed && !stream.sourceReading && (stream.id == 0 || stream.workerClosed) {
 			if stream.id != 0 {
 				delete(owner.byID, stream.id)
 				owner.active--

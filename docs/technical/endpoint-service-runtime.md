@@ -331,7 +331,10 @@ validation. Publication binds the same open Instance and checks the history
 again before acquiring Route resources. The Publication retains the read-only source and its
 reservation until its worker and stream borrowers join. Initialization of a
 file-backed Publisher sends no snapshot payload. The original attachment
-supplies verified blocks of up to 16 KiB for each admitted stream. The
+supplies verified blocks of up to 16 KiB for each admitted stream. Each of
+the 64 active streams can have one physical read in progress. A slow read
+keeps its own slot until it returns. On cancellation the Publisher interrupts
+the attachment and Services and joins all reads before releasing the source. The
 Publisher groups them into Service writes of up to 48 KiB and flushes the
 remaining bytes after worker EOF. The Service writer borrows its bytes from
 the existing 64 KiB queue until write completion or joined cancellation.

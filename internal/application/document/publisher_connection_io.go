@@ -39,6 +39,8 @@ type publisherConnections struct {
 	cleanupErr     error
 	source         io.ReaderAt
 	sourceSize     int64
+	sourceReads    chan snapshotRead
+	sourceReaders  sync.WaitGroup
 	closers        sync.WaitGroup
 }
 
@@ -83,6 +85,16 @@ func (owner *publisherConnections) close() error {
 	}
 	owner.closers.Wait()
 	<-owner.workerDone
+	if owner.sourceReads != nil {
+		owner.sourceReaders.Wait()
+		close(owner.sourceReads)
+		for read := range owner.sourceReads {
+			clear(read.block)
+			if read.err != nil {
+				owner.cleanupErr = errors.Join(owner.cleanupErr, read.err)
+			}
+		}
+	}
 	return errors.Join(attachmentErr, owner.cleanupErr)
 }
 

@@ -694,6 +694,8 @@
           "internal/application/document.InitializeSnapshotWorker",
           "internal/application/document.ServeWorkerSnapshot",
           "internal/application/document.initializeWorker",
+          "internal/application/document.publisherConnections.endSnapshot",
+          "internal/application/document.publisherConnections.finishSnapshotRead",
           "internal/application/document.publisherConnections.supplySnapshotBlock",
           "internal/application/document.serveWorkerConnections",
           "internal/domain/connection.Stream.sealRetirementLocked",
