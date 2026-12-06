@@ -886,6 +886,11 @@ capacity, privacy, independent-security or whole-Route qualification.
 
 ### Original Forwarding composition
 
+On Linux, `node forwarding` reads the plan and checks the invocation and
+Network declaration. A rejection at this stage returns 2. If the caller is
+already canceled after these checks, the command returns 130 before opening
+retained State or creating its durability probe.
+
 `internal/successor/node` and `ardents-next node forwarding` compose one exact
 new-domain Forwarding duty. The original State owner remains command-owned;
 the invocation retains its private producer,

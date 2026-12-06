@@ -23,6 +23,9 @@ func RunRole(ctx context.Context, operation string, args []string, out, diagnost
 		}
 		return 1
 	}
+	if ctx == nil {
+		return 2
+	}
 	switch operation {
 	case "forwarding":
 		return runNodeReceiving(ctx, forwardingOperation, args, out, diagnostic, false, nodeplan.DecodeForwardingPlan)
@@ -64,7 +67,7 @@ func runNodeReceiving[P nodeplan.Receiving](ctx context.Context, operation strin
 	if err != nil {
 		return 2
 	}
-	if cancelableRead && ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return 130
 	}
 	return runNodeWithState(ctx, out, diagnostic, operation, config, waitMS, func(owner *state.State) (noderuntime.RuntimeInvocation, error) {
@@ -73,9 +76,6 @@ func runNodeReceiving[P nodeplan.Receiving](ctx context.Context, operation strin
 }
 
 func runNodeIssuer(ctx context.Context, args []string, out, diagnostic io.Writer) int {
-	if ctx == nil {
-		return 2
-	}
 	raw, retained, err := readRolePlan(args)
 	if err != nil {
 		return 2
