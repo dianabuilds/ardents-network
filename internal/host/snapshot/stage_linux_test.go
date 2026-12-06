@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"testing"
@@ -69,5 +70,28 @@ func TestSnapshotStageRefusesIncompleteAndExcessInput(t *testing.T) {
 		if err := stage.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestSnapshotStageCloseRetainsWriterFailure(t *testing.T) {
+	directory, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer directory.Close()
+
+	stage, err := OpenStage(directory, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stage.writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	first := stage.Close()
+	if !errors.Is(first, os.ErrClosed) {
+		t.Fatalf("close of the already closed staging writer = %v", first)
+	}
+	if repeated := stage.Close(); repeated != first {
+		t.Fatalf("repeated close = %v, want retained result %v", repeated, first)
 	}
 }

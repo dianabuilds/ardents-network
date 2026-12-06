@@ -130,6 +130,25 @@ func TestStageSnapshotReconcilesSpentAcceptedInstanceBeforeReceive(t *testing.T)
 	}
 }
 
+func TestSnapshotStorageReusesSlotAfterIncompleteStage(t *testing.T) {
+	owner, storage := newSnapshotPublisher(t)
+	acceptSnapshotInstance(t, owner.plan)
+
+	err := owner.StageSnapshot(t.Context(), storage, 2, func(_ context.Context, output io.Writer) error {
+		_, err := output.Write([]byte{0x01})
+		return err
+	})
+	if !errors.Is(err, errSnapshotStage) {
+		t.Fatalf("incomplete stage = %v, want snapshot refusal", err)
+	}
+
+	reachedReceive := errors.New("second receive reached")
+	err = owner.StageSnapshot(t.Context(), storage, 2, func(context.Context, io.Writer) error { return reachedReceive })
+	if !errors.Is(err, reachedReceive) {
+		t.Fatalf("staging slot not reusable after joined refusal: %v", err)
+	}
+}
+
 func newSnapshotPublisher(t *testing.T) (*Publisher, *SnapshotStorage) {
 	t.Helper()
 	root := t.TempDir()

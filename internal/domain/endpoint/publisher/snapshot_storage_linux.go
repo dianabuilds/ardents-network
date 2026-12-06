@@ -94,9 +94,9 @@ func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStor
 		return errSnapshotStage
 	}
 	var cleanupErr error
-	canRelease := true
+	handedOff := false
 	defer func() {
-		if canRelease && cleanupErr == nil {
+		if !handedOff && cleanupErr == nil {
 			storage.busy.Store(false)
 		}
 		result = withSetupCleanup(result, cleanupErr)
@@ -141,12 +141,10 @@ func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStor
 	}
 	source, err := stage.Finish()
 	if err != nil {
-		// A failed descriptor handoff can leave cleanup uncertain.
-		canRelease = false
 		return setupFailure{errSnapshotStage, err}
 	}
 	// publish consumes the finished source even when handoff fails.
-	canRelease = false
+	handedOff = true
 	owned := &snapshotSource{file: source, size: size, staging: staging, release: func() { storage.busy.Store(false) }}
 	prepared := private
 	private = nil

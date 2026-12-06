@@ -15,9 +15,10 @@ var errStage = errors.New("private snapshot stage is unavailable")
 // Stage owns the only writable descriptor. Its caller owns the
 // previously admitted directory and the storage reservation.
 type Stage struct {
-	writer    *os.File
-	remaining int64
-	failed    bool
+	writer     *os.File
+	remaining  int64
+	failed     bool
+	cleanupErr error
 }
 
 // OpenStage reserves size bytes in an anonymous file in the borrowed directory.
@@ -55,11 +56,11 @@ func (stage *Stage) Write(block []byte) (int, error) {
 	return n, err
 }
 
-// Finish hands off the same inode through a read-only descriptor. The stage
-// continues to own the writer on failure, so its caller must always close it.
+// Finish hands off the same inode through a read-only descriptor. Close joins
+// any remaining writer and retains the cleanup result from a failed handoff.
 func (stage *Stage) Finish() (*os.File, error) {
-	if stage.writer == nil || stage.failed || stage.remaining != 0 {
-		return nil, errStage
+	if stage.writer == nil || stage.failed || stage.remaining != 0 || stage.cleanupErr != nil {
+		return nil, errors.Join(errStage, stage.cleanupErr)
 	}
 	writer := stage.writer
 	original, err := writer.Stat()
@@ -74,19 +75,24 @@ func (stage *Stage) Finish() (*os.File, error) {
 	reader := os.NewFile(uintptr(fd), "private snapshot source")
 	observed, err := reader.Stat()
 	if err != nil || !observed.Mode().IsRegular() || !os.SameFile(original, observed) {
-		return nil, errors.Join(errStage, err, reader.Close())
+		err = errors.Join(errStage, err)
+	} else if err = stage.Close(); err == nil {
+		return reader, nil
 	}
-	if err := stage.Close(); err != nil {
-		return nil, errors.Join(err, reader.Close())
+	if closeErr := reader.Close(); closeErr != nil {
+		stage.cleanupErr = errors.Join(stage.cleanupErr, closeErr)
+		err = errors.Join(err, closeErr)
 	}
-	return reader, nil
+	return nil, err
 }
 
+// Close returns the retained result of closing the stage's own descriptors.
 func (stage *Stage) Close() error {
-	if stage.writer == nil {
-		return nil
+	if writer := stage.writer; writer != nil {
+		stage.writer = nil
+		if err := writer.Close(); err != nil {
+			stage.cleanupErr = errors.Join(stage.cleanupErr, err)
+		}
 	}
-	writer := stage.writer
-	stage.writer = nil
-	return writer.Close()
+	return stage.cleanupErr
 }
