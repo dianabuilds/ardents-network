@@ -17,7 +17,7 @@ import (
 // across its remaining data, directional EOF and terminal frame.
 const localOutcomeWriteTimeout = time.Second
 
-// ServeStream owns the established local framing and joins its reader.
+// ServeStream owns the established local framing and joins its workers.
 // Local callers must authorize the stream before passing it here.
 func ServeStream(ctx context.Context, local *net.UnixConn, application endpointstream.Stream, directionalEOF bool) (result error) {
 	stop := context.AfterFunc(ctx, func() { _ = application.Close() })
@@ -30,27 +30,31 @@ func ServeStream(ctx context.Context, local *net.UnixConn, application endpoints
 		defer close(observed)
 		outcome = observeStreamOutcome(serving, local, application.Done())
 	}()
-	var input sync.WaitGroup
+	var workers sync.WaitGroup
 	defer func() {
 		cancel()
 		// An incomplete frame ends at socket EOF, even while physical Stream
 		// cleanup is joining. No further marker can follow that prefix.
 		_ = local.Close()
 		_ = application.Close()
-		input.Wait()
+		workers.Wait()
 		<-observed
 	}()
 	if _, err := local.Write([]byte{1}); err != nil {
 		return
 	}
-	input.Go(func() {
-		if readFrames(local, application) == nil {
-			waitForPeerHangup(serving, local)
-			if serving.Err() != nil {
-				return
-			}
+	// The sole frame reader can block in Application.Write. Observe full
+	// disconnect independently, including after a successful directional EOF.
+	workers.Go(func() {
+		waitForPeerHangup(serving, local)
+		if serving.Err() == nil {
+			_ = application.Close()
 		}
-		_ = application.Close()
+	})
+	workers.Go(func() {
+		if readFrames(local, application) != nil {
+			_ = application.Close()
+		}
 	})
 	buffer := make([]byte, endpointstream.MaximumFrame)
 	for {

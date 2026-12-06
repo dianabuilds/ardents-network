@@ -167,6 +167,8 @@ func TestListenerReportsAcceptFailureAndRetainsItThroughClose(t *testing.T) {
 // Its output, CloseInput return and physical Close each have an independent gate.
 type halfClosedReader struct {
 	output                                       *io.PipeReader
+	request                                      *io.PipeReader
+	inputWriter                                  *io.PipeWriter
 	reading, input, returnInput, closing, retire chan struct{}
 	readOnce, closeOnce, terminalOnce            sync.Once
 	done                                         chan endpointstream.Outcome
@@ -175,9 +177,12 @@ type halfClosedReader struct {
 func newHalfClosedReader(t *testing.T) (*halfClosedReader, *io.PipeWriter) {
 	t.Helper()
 	reader, writer := io.Pipe()
+	request, input := io.Pipe()
 	t.Cleanup(func() { _ = writer.Close() })
+	t.Cleanup(func() { _ = request.Close() })
 	return &halfClosedReader{
-		output: reader, reading: make(chan struct{}), input: make(chan struct{}), returnInput: make(chan struct{}),
+		output: reader, request: request, inputWriter: input,
+		reading: make(chan struct{}), input: make(chan struct{}), returnInput: make(chan struct{}),
 		closing: make(chan struct{}), retire: make(chan struct{}), done: make(chan endpointstream.Outcome, 1),
 	}, writer
 }
@@ -189,12 +194,12 @@ func (s *halfClosedReader) Read(b []byte) (int, error) {
 	s.readOnce.Do(func() { close(s.reading) })
 	return s.output.Read(b)
 }
-func (*halfClosedReader) Write(b []byte) (int, error)           { return len(b), nil }
+func (s *halfClosedReader) Write(b []byte) (int, error)         { return s.inputWriter.Write(b) }
 func (s *halfClosedReader) Done() <-chan endpointstream.Outcome { return s.done }
 func (s *halfClosedReader) CloseInput() error {
 	close(s.input)
 	<-s.returnInput
-	return nil
+	return s.inputWriter.Close()
 }
 func (s *halfClosedReader) finish(outcome endpointstream.Outcome) {
 	s.terminalOnce.Do(func() {
@@ -206,14 +211,85 @@ func (s *halfClosedReader) Close() error {
 	s.closeOnce.Do(func() {
 		close(s.closing)
 		_ = s.output.Close()
+		_ = s.inputWriter.CloseWithError(context.Canceled)
 		s.finish(endpointstream.Outcome{Class: endpointstream.LocalCancellation})
 	})
 	<-s.retire
 	return nil
 }
 
+func TestPeerLifetimeDuringApplicationWrite(t *testing.T) {
+	for _, action := range []string{"close", "cancel", "live"} {
+		t.Run(action, func(t *testing.T) {
+			app, output := newHalfClosedReader(t)
+			close(app.returnInput)
+			path := shortClientSocketPath(t)
+			public, err := Listen(path, app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := public.(*server)
+			defer srv.Close()
+			release := sync.OnceFunc(func() { close(app.retire) })
+			defer release()
+			caller, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			client, err := endpointclient.Dial(caller, path, endpointstream.Request{Destination: endpointstream.TargetLink, Value: "explicit"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			if _, err := client.Write([]byte{0xf0, 0}); err != nil {
+				t.Fatal(err)
+			}
+			// The same synchronous pipe write still owns the second byte.
+			var first [1]byte
+			if _, err := io.ReadFull(app.request, first[:]); err != nil || first[0] != 0xf0 {
+				t.Fatal("first input byte", first, err)
+			}
+			if action == "live" {
+				if err := client.CloseInput(); err != nil {
+					t.Fatal(err)
+				}
+				awaitHangupRegistration(t, srv)
+				if rest, err := io.ReadAll(app.request); err != nil || !bytes.Equal(rest, []byte{0}) {
+					t.Fatal("remaining input and EOF", rest, err)
+				}
+				if _, err := output.Write([]byte{0xfc}); err != nil {
+					t.Fatal(err)
+				}
+				app.finish(endpointstream.Outcome{Class: endpointstream.CleanClose})
+				_ = output.Close()
+				release()
+				if reply, err := io.ReadAll(client); err != nil || !bytes.Equal(reply, []byte{0xfc}) {
+					t.Fatal("reply and EOF", reply, err)
+				}
+				if outcome := <-client.Done(); outcome.Class != endpointstream.CleanClose {
+					t.Fatal("live outcome", outcome)
+				}
+				awaitClientRelease(t, srv)
+				return
+			}
+			if action == "cancel" {
+				cancel()
+			} else if err := client.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if outcome := <-client.Done(); outcome.Class != endpointstream.LocalCancellation {
+				t.Fatal("local outcome", outcome)
+			}
+			awaitStreamEvent(t, app.closing, "cancellation while input write is blocked")
+			if srv.ctx.Err() != nil || clientCount(srv) != 1 {
+				t.Fatal("expected a live server holding the original cleanup")
+			}
+			release()
+			awaitClientRelease(t, srv)
+		})
+	}
+}
+
 func TestReaderPeerLifetimeAfterCloseInput(t *testing.T) {
-	for _, scenario := range []string{"disconnect-before-registration", "disconnect-after-registration", "reverse", "server-close"} {
+	for _, scenario := range []string{"disconnect-during-close-input", "disconnect-after-registration", "reverse", "server-close"} {
 		t.Run(scenario, func(t *testing.T) {
 			app, writer := newHalfClosedReader(t)
 			path := shortClientSocketPath(t)
@@ -238,14 +314,15 @@ func TestReaderPeerLifetimeAfterCloseInput(t *testing.T) {
 			awaitStreamEvent(t, app.input, "original CloseInput")
 			awaitStreamEvent(t, app.reading, "blocked reverse read")
 
-			if scenario == "disconnect-before-registration" {
+			if scenario == "disconnect-during-close-input" {
 				// The sole framing reader is still inside the original CloseInput.
 				if err := client.Close(); err != nil {
 					t.Fatal(err)
 				}
+				awaitStreamEvent(t, app.closing, "peer loss during CloseInput")
 			}
 			returnInput()
-			if scenario != "disconnect-before-registration" {
+			if scenario != "disconnect-during-close-input" {
 				awaitHangupRegistration(t, srv)
 			}
 
@@ -554,23 +631,42 @@ func TestTruncatedLocalWriteReportsLocalFailure(t *testing.T) {
 	awaitClientRelease(t, srv)
 }
 
-func TestStreamOutcomeRespectsOriginalWriteDeadline(t *testing.T) {
+func connectedLocalSockets(t *testing.T) (*net.UnixConn, *net.UnixConn) {
+	t.Helper()
 	addr := &net.UnixAddr{Net: "unix", Name: shortClientSocketPath(t)}
 	listener, err := net.ListenUnix("unix", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { _ = listener.Close() })
 	peer, err := net.DialUnix("unix", nil, addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer peer.Close()
+	t.Cleanup(func() { _ = peer.Close() })
 	local, err := listener.AcceptUnix()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer local.Close()
+	t.Cleanup(func() { _ = local.Close() })
+	return local, peer
+}
+
+func TestPeerLossBeforeHangupRegistration(t *testing.T) {
+	local, peer := connectedLocalSockets(t)
+	if err := peer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	waitForPeerHangup(ctx, local)
+	if ctx.Err() != nil {
+		t.Fatal("watch missed the existing full hangup")
+	}
+}
+
+func TestStreamOutcomeRespectsOriginalWriteDeadline(t *testing.T) {
+	local, _ := connectedLocalSockets(t)
 	// Both are ready. The original outcome remains observable, but the
 	// healthy socket cannot acquire a new write window past caller expiry.
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))

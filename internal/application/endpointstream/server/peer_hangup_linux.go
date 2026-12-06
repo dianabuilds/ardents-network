@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// After CloseInput the sole framing reader waits for full peer loss. A socket
-// error or failure to observe the original peer also ends the input worker.
+// Wait for full peer loss, observation failure or the end of local serving.
+// Level-triggered registration also reports a hangup that preceded EpollCtl.
 func waitForPeerHangup(ctx context.Context, local *net.UnixConn) {
 	socket, err := local.SyscallConn()
 	if err != nil {
