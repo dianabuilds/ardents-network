@@ -2,8 +2,10 @@ package channel
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,13 +66,17 @@ func TestJoinNegotiatedReceiveMemoryStaysHeldThroughJoinedClose(t *testing.T) {
 	defer receive.Release()
 	foreignConn, foreignPeer := net.Pipe()
 	defer foreignPeer.Close()
-	foreign := Prepare(t.Context(), foreignConn, end, 2<<20, nil, false, budget, Handlers{})
+	otherBudget := NewBudget(receiveWindow + joinBatchMemory + joinOutputHeadroom)
+	foreign := Prepare(t.Context(), foreignConn, end, 2<<20, nil, false, otherBudget, Handlers{})
 	defer foreign.Close()
 	if _, _, err := foreign.PrepareNegotiatedJoined(t.Context(), foreignConn, end, 1<<20, nil, receive, Window); err == nil {
 		t.Fatal("another parent consumed the reserved receive window")
 	}
-	input, peer := net.Pipe()
+	raw, peer := net.Pipe()
 	defer peer.Close()
+	returnOutput := make(chan struct{})
+	resumeOutput := sync.OnceFunc(func() { close(returnOutput) })
+	input := &heldJoinOutput{Conn: raw, started: make(chan struct{}), interrupted: make(chan struct{}), returnOutput: returnOutput}
 	session, lane, err := parent.PrepareNegotiatedJoined(t.Context(), input, end, 1<<20, nil, receive, 128<<10)
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +88,9 @@ func TestJoinNegotiatedReceiveMemoryStaysHeldThroughJoinedClose(t *testing.T) {
 	}
 	if lane.credit != 128<<10 || lane.receive != receiveWindow || len(lane.input.storage) != receiveWindow {
 		t.Fatal("directional grant or exact receive allocation differs")
+	}
+	if session.joinBatchBuffer != nil {
+		t.Fatal("the negotiated JOIN allocated outgoing storage before borrowing")
 	}
 	session.Start()
 	body := bytes.Repeat([]byte{42}, ardp.MaximumJoinBytes)
@@ -102,33 +111,124 @@ func TestJoinNegotiatedReceiveMemoryStaysHeldThroughJoinedClose(t *testing.T) {
 	if held != receiveWindow+joinBatchMemory {
 		t.Fatal("received bytes double-charged or returned the live reservation", held)
 	}
-	release, err := lane.RetainJoinBatch()
+	first, releaseFirst, err := lane.RetainJoinBatch()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lane.RetainJoinBatch(); err == nil {
-		release()
+	defer releaseFirst()
+	if len(first) != ardp.MaximumJoinBytes || cap(first) != ardp.MaximumJoinBytes {
+		t.Fatalf("wrong outgoing buffer size: %d/%d", len(first), cap(first))
+	}
+	if _, _, err := lane.RetainJoinBatch(); err == nil {
 		t.Fatal("a second batch acquired the same reservation")
+	}
+	if _, _, err := (&Lane{s: session}).RetainJoinBatch(); !errors.Is(err, net.ErrClosed) {
+		t.Fatal("another lane borrowed from the negotiated JOIN", err)
+	}
+	releaseFirst()
+	batch, release, err := lane.RetainJoinBatch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if len(batch) != len(first) || &batch[0] != &first[0] {
+		t.Fatal("the original Session did not lend the same buffer")
+	}
+	releaseFirst()
+	if _, _, err := lane.RetainJoinBatch(); err == nil {
+		t.Fatal("a stale release ended a later borrow")
+	}
+	otherReceive, err := foreign.ReserveJoinReceive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otherReceive.Release()
+	otherConn, otherPeer := net.Pipe()
+	defer otherPeer.Close()
+	other, otherLane, err := foreign.PrepareNegotiatedJoined(t.Context(), otherConn, end, 1<<20, nil, otherReceive, Window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	otherBatch, otherRelease, err := otherLane.RetainJoinBatch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otherRelease()
+	if len(otherBatch) != len(batch) || &otherBatch[0] == &batch[0] {
+		t.Fatal("two Sessions shared outgoing storage")
+	}
+	otherRelease()
+
+	// This isolates the actual Session, its writer turn and original Budget.
+	// The fixture holds physical Write after Close has interrupted the stream.
+	copy(batch, body)
+	written := make(chan error, 1)
+	defer resumeOutput()
+	go func() {
+		_, err := lane.Write(batch[:48<<10])
+		written <- err
+	}()
+	select {
+	case <-input.started:
+	case err := <-written:
+		t.Fatal("physical output never started", err)
 	}
 	closed := make(chan error, 1)
 	go func() { closed <- session.Close() }()
+	<-input.interrupted
 	<-session.Done()
-	if _, err := lane.RetainJoinBatch(); err == nil {
-		release()
-		t.Fatal("retirement permitted a new batch")
+	if _, _, err := lane.RetainJoinBatch(); !errors.Is(err, net.ErrClosed) {
+		t.Fatal("retirement permitted a new batch", err)
 	}
 	budget.mu.Lock()
 	held = budget.used
 	budget.mu.Unlock()
-	release()
-	release()
-	if held != receiveWindow+joinBatchMemory {
-		t.Fatal("the live batch lost its memory before it joined", held)
+	if held <= receiveWindow+joinBatchMemory || !bytes.Equal(batch, body) {
+		t.Fatal("physical output lost its reserved memory or ciphertext before join", held)
 	}
-	if err := <-closed; err != nil {
-		t.Fatal(err)
+	select {
+	case err := <-closed:
+		t.Fatal("Close returned before the original writer joined", err)
+	default:
 	}
-	if budget.used != 0 || lane.input.storage != nil || lane.input.buffer != nil {
+	resumeOutput()
+	if err := <-written; !errors.Is(err, net.ErrClosed) {
+		t.Fatal("interrupted writer lost the physical cause", err)
+	}
+	budget.mu.Lock()
+	held = budget.used
+	budget.mu.Unlock()
+	if held != receiveWindow+joinBatchMemory || !bytes.Equal(batch, body) {
+		t.Fatal("physical return freed the still-borrowed TLS storage", held)
+	}
+	// Model the TLS borrower's cleanup. The untouched tail proves that the
+	// final owner clears the whole buffer even outside the last batch extent.
+	clear(batch[:48<<10])
+	release()
+	if err := <-closed; !errors.Is(err, net.ErrClosed) {
+		t.Fatal("Close lost the joined physical error", err)
+	}
+	if budget.used != 0 || lane.input.storage != nil || lane.input.buffer != nil || session.joinBatchBuffer != nil || !bytes.Equal(batch, make([]byte, len(batch))) {
 		t.Fatal("retirement leaked the original held receive memory", budget.used)
 	}
+}
+
+type heldJoinOutput struct {
+	net.Conn
+	started, interrupted chan struct{}
+	returnOutput         <-chan struct{}
+}
+
+func (c *heldJoinOutput) Write([]byte) (int, error) {
+	close(c.started)
+	<-c.interrupted
+	<-c.returnOutput
+	return 0, net.ErrClosed
+}
+
+func (c *heldJoinOutput) Close() error {
+	err := c.Conn.Close()
+	close(c.interrupted)
+	return err
 }

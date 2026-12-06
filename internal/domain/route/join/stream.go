@@ -222,9 +222,9 @@ func (j *Joined) RecordWriteLimit() int {
 }
 
 // RetainTLSBatch borrows the buffer already reserved by this exact JOIN.
-func (j *Joined) RetainTLSBatch() (func(), error) {
+func (j *Joined) RetainTLSBatch() ([]byte, func(), error) {
 	if j == nil {
-		return nil, net.ErrClosed
+		return nil, nil, net.ErrClosed
 	}
 	return j.lane.RetainJoinBatch()
 }

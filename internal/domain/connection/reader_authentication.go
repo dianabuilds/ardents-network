@@ -261,7 +261,7 @@ func newInstanceTLSClient(conn net.Conn, expected [32]byte) *tls.Conn {
 	})
 }
 
-func newInstanceTLSBatchClient(conn net.Conn, expected [32]byte, limit int, retain func() (func(), error)) *tls.Conn {
+func newInstanceTLSBatchClient(conn net.Conn, expected [32]byte, limit int, retain func() ([]byte, func(), error)) *tls.Conn {
 	return newInstanceTLSClient(transport.BatchTLSRecords(conn, limit, retain), expected)
 }
 

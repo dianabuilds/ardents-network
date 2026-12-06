@@ -211,7 +211,12 @@ reservation ([ADR-0121](../adr/0121-bound-installed-connection-setup.md)). Paire
 most 64 KiB and the original shared queue budget. Each holder prefers the
 largest offer it can reserve with its existing staging while leaving room
 for a maximum nested output. It holds that
-reservation through joined cleanup. [ADR-0139](../adr/0139-expand-the-funded-data-join-receive-window.md)
+reservation through joined cleanup. The negotiated framing Session allocates
+its reserved 64 KiB outgoing Service TLS buffer on the first admitted batch.
+The original lane lends it to one writer at a time for one bounded TLS write.
+TLS clears the used bytes before returning the borrow. The Session interrupts
+and joins its writers, then clears and drops the whole buffer before returning
+the original reservation. [ADR-0139](../adr/0139-expand-the-funded-data-join-receive-window.md)
 pins the version 2 data JOIN ALPN before presenting JOIN admission. The version 2
 JOIN and RESULT bind the exact offers. Setup, control,
 headers, data and terminal traffic count toward paid allowance. CREDIT returns

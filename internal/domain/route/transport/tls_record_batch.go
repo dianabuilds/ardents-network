@@ -10,11 +10,11 @@ import (
 
 // tlsRecordBatch collects the ciphertext emitted by one explicit application
 // write. TLS still owns record construction and sequence numbers. The caller
-// retains the capacity for this buffer through joined transport retirement.
+// lends the buffer for this write and owns its joined retirement.
 type tlsRecordBatch struct {
 	net.Conn
 	limit   int
-	retain  func() (func(), error)
+	retain  func() ([]byte, func(), error)
 	writer  sync.Mutex
 	mu      sync.Mutex
 	staged  []byte
@@ -23,7 +23,8 @@ type tlsRecordBatch struct {
 
 // BatchTLSRecords wraps an original lower stream with a fixed reserved limit.
 // Handshake and ordinary TLS output pass directly through the original owner.
-func BatchTLSRecords(raw net.Conn, limit int, retain func() (func(), error)) net.Conn {
+// Retain lends at least limit bytes of capacity until the returned release.
+func BatchTLSRecords(raw net.Conn, limit int, retain func() ([]byte, func(), error)) net.Conn {
 	return &tlsRecordBatch{Conn: raw, limit: min(limit, 64<<10), retain: retain}
 }
 
@@ -73,18 +74,21 @@ func WriteTLSBatch(secured *tls.Conn, body []byte) (int, error) {
 	if len(body) >= batch.limit {
 		return 0, errors.New("TLS plaintext exceeds its reserved frame capacity")
 	}
-	release, err := batch.retain()
+	buffer, release, err := batch.retain()
 	if err != nil {
 		return 0, err
 	}
 	defer release()
+	if cap(buffer) < batch.limit {
+		return 0, errors.New("TLS ciphertext exceeds its reserved frame capacity")
+	}
 	batch.mu.Lock()
 	if batch.failure != nil {
 		err := batch.failure
 		batch.mu.Unlock()
 		return 0, err
 	}
-	batch.staged = make([]byte, 0, batch.limit)
+	batch.staged = buffer[:0:batch.limit]
 	batch.mu.Unlock()
 	accepted, err := secured.Write(body)
 	batch.mu.Lock()

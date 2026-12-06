@@ -30,24 +30,28 @@ const joinBatchMemory = 2 * ardp.MaximumJoinBytes
 // for that simultaneous output when choosing the long-lived receive offer.
 const joinOutputHeadroom = ardp.MaximumJoinBytes + ardp.HeaderSize + 2*(ardp.MaximumBodySize+ardp.HeaderSize)
 
-// RetainJoinBatch holds the original JOIN reservation through one outer TLS
-// writer, including staging before it enters the scheduled lane writer.
-func (l *Lane) RetainJoinBatch() (func(), error) {
+// RetainJoinBatch lends the original JOIN's outgoing buffer through one outer
+// TLS write. The writer clears its used bytes and relinquishes the buffer
+// before releasing the borrow.
+func (l *Lane) RetainJoinBatch() ([]byte, func(), error) {
 	if l == nil || l.s == nil {
-		return nil, net.ErrClosed
+		return nil, nil, net.ErrClosed
 	}
 	s := l.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.joinReceiveLane != l || l.closed || l.outputEOF || s.stopped || s.finishingRole || s.ctx.Err() != nil {
-		return nil, net.ErrClosed
+		return nil, nil, net.ErrClosed
 	}
 	if s.joinBatchActive {
-		return nil, errors.New("route JOIN batch is already retained")
+		return nil, nil, errors.New("route JOIN batch is already retained")
+	}
+	if s.joinBatchBuffer == nil {
+		s.joinBatchBuffer = make([]byte, ardp.MaximumJoinBytes)
 	}
 	s.joinBatchActive = true
 	s.writes.Add(1)
-	return sync.OnceFunc(func() {
+	return s.joinBatchBuffer, sync.OnceFunc(func() {
 		s.mu.Lock()
 		s.joinBatchActive = false
 		s.mu.Unlock()

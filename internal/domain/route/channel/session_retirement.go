@@ -56,6 +56,8 @@ func (s *Session) Close() error {
 		s.mu.Lock()
 		s.closeErr = errors.Join(s.failure, s.closeOutcome, s.physicalErr, s.writeErr)
 		if l := s.joinReceiveLane; l != nil {
+			clear(s.joinBatchBuffer)
+			s.joinBatchBuffer = nil
 			s.queues.release(uint64(l.receiveWindow) + joinBatchMemory)
 		}
 		var returns []func()

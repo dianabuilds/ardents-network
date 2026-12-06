@@ -57,6 +57,7 @@ type Session struct {
 	pending                 bool
 	dedicated               bool
 	joinReceiveLane         *Lane
+	joinBatchBuffer         []byte
 	joinBatchActive         bool
 	queues                  *Budget
 	readerDone              chan struct{}

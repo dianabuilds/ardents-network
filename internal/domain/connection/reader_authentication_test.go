@@ -151,9 +151,19 @@ func TestRealTLSExporterBindsExactAttachmentContext(t *testing.T) {
 	var expectedInstance [32]byte
 	copy(expectedInstance[:], public)
 	counted := &tlsRecordCounter{Conn: rawClient}
-	const reservedFrame = 64 << 10
-	client := newInstanceTLSBatchClient(counted, expectedInstance, reservedFrame, func() (func(), error) { return func() {}, nil })
-	if n, err := writeInstanceTLS(client, make([]byte, wire.MaximumContinuousDataBytes)); n != 0 || err == nil || counted.writes != 0 {
+	const reservedFrame = 60 << 10
+	buffer, zero := make([]byte, 64<<10), make([]byte, 64<<10)
+	borrows, releases := 0, 0
+	client := newInstanceTLSBatchClient(counted, expectedInstance, reservedFrame, func() ([]byte, func(), error) {
+		borrows++
+		return buffer, func() {
+			releases++
+			if !bytes.Equal(buffer, zero) {
+				t.Error("TLS released the borrow with used ciphertext still present")
+			}
+		}, nil
+	})
+	if n, err := writeInstanceTLS(client, make([]byte, wire.MaximumContinuousDataBytes)); n != 0 || err == nil || counted.writes != 0 || borrows != 0 {
 		t.Fatal("a batch started before the original TLS handshake")
 	}
 	publisher := tls.Server(rawPublisher, &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, SessionTicketsDisabled: true, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519}, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}})
@@ -239,14 +249,18 @@ func TestRealTLSExporterBindsExactAttachmentContext(t *testing.T) {
 		}
 		received <- err
 	}()
-	writeErr := wire.Write(client, data)
+	var initial bytes.Buffer
+	if err := wire.Write(&initial, data); err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := writeInstanceTLS(client, initial.Bytes())
 	if writeErr != nil {
 		_ = rawClient.Close()
 	}
 	if err := errors.Join(writeErr, <-received); err != nil {
 		t.Fatal(err)
 	}
-	if want := len(payload) + wire.DataEnvelopeOverhead + 22; counted.writes != 1 || counted.bytes != want {
+	if want := len(payload) + wire.DataEnvelopeOverhead + 22; counted.writes != 1 || counted.bytes != want || borrows != 0 {
 		t.Fatalf("first Data used %d TLS writes, %d bytes, want one write of %d bytes", counted.writes, counted.bytes, want)
 	}
 	bulk := bytes.Repeat([]byte{67}, wire.MaximumContinuousDataBytes)
@@ -261,6 +275,7 @@ func TestRealTLSExporterBindsExactAttachmentContext(t *testing.T) {
 	}{
 		{"one-by-one TLS", client.Write, 4},
 		{"batched JOIN output", func(p []byte) (int, error) { return writeInstanceTLS(client, p) }, 1},
+		{"reused JOIN output", func(p []byte) (int, error) { return writeInstanceTLS(client, p) }, 1},
 	} {
 		counted.writes, counted.bytes = 0, 0
 		go func() {
@@ -281,14 +296,41 @@ func TestRealTLSExporterBindsExactAttachmentContext(t *testing.T) {
 		if counted.writes != profile.writes || counted.bytes != wantBytes || counted.bytes > reservedFrame {
 			t.Fatalf("%s used %d writes and %d bytes", profile.name, counted.writes, counted.bytes)
 		}
+		if profile.writes == 1 && (counted.last != &buffer[0] || counted.lastCapacity != reservedFrame) {
+			t.Fatalf("%s passed different storage or capacity to the physical writer", profile.name)
+		}
+	}
+	if borrows != 2 || releases != borrows {
+		t.Fatalf("two large writes used %d borrows and %d releases", borrows, releases)
 	}
 	counted.fail = errors.New("original lower writer failed after partial output")
+	go func() {
+		n, err := publisher.Read(make([]byte, 1))
+		if n != 0 || !errors.Is(err, io.ErrUnexpectedEOF) {
+			err = errors.New("partial TLS record yielded plaintext or lost its incomplete-record error")
+		} else {
+			err = nil
+		}
+		received <- err
+	}()
 	writes := counted.writes
 	if n, err := writeInstanceTLS(client, envelope.Bytes()); n != 0 || !errors.Is(err, counted.fail) || counted.writes != writes+1 {
 		t.Fatal("a partial lower write supplied plaintext progress", n, err)
 	}
+	if borrows != 3 || releases != borrows || counted.last != &buffer[0] {
+		t.Fatal("failed batch did not return the original buffer")
+	}
 	if n, err := writeInstanceTLS(client, []byte{0}); n != 0 || !errors.Is(err, counted.fail) || counted.writes != writes+1 {
 		t.Fatal("a failed batch allowed later lower output", n, err)
+	}
+	if n, err := writeInstanceTLS(client, envelope.Bytes()); n != 0 || !errors.Is(err, counted.fail) || counted.writes != writes+1 || releases != borrows {
+		t.Fatal("a failed batch allowed a later batch or retained its borrow", n, err)
+	}
+	if err := rawClient.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-received; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -296,12 +338,22 @@ type tlsRecordCounter struct {
 	net.Conn
 	writes, bytes int
 	fail          error
+	last          *byte
+	lastCapacity  int
 }
 
 func (counter *tlsRecordCounter) Write(body []byte) (int, error) {
 	counter.writes++
+	if len(body) != 0 {
+		counter.last = &body[0]
+	}
+	counter.lastCapacity = cap(body)
 	if counter.fail != nil {
-		return len(body) / 2, counter.fail
+		n, err := counter.Conn.Write(body[:128]) // Stop before the first full record.
+		if err != nil {
+			return n, err
+		}
+		return n, counter.fail
 	}
 	n, err := counter.Conn.Write(body)
 	counter.bytes += n
