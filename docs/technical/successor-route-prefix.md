@@ -84,6 +84,15 @@ Controls use ordinary slots first; the original reserved/ordinary classification
 lasts until joined child Finish or joined parent Close. Child CLOSE alone does
 not return its claim. Both Endpoint and Node envelopes retain the same limits,
 within the unchanged shared-principal 1024-child, memory and parent-byte bounds.
+If only the shared child budget is full, the receiver charges the incoming
+OPEN and consumes its ID. Existing children keep their credit and continue.
+The refused ID receives no lane, credit or handler. The reader attempts to
+reserve one control turn for CLOSE(1) on that ID. The reply uses the parent's byte
+allowance and current authority within the earliest of the OPEN deadline,
+parent deadline and one-second cleanup bound. A full control queue leaves the
+request refused locally and the peer's original opening deadline in force.
+A repeated ID or an OPEN above the session's own child limit retires the
+session. The session joins its refusal writers and retains any physical failure.
 Nested framing retains successful lower output counts separately from the
 lower lane's actual physical failure. Successful lower bytes followed by a
 retirement refusal leave the upper frame incomplete and its full work result

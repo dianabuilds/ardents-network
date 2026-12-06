@@ -300,13 +300,18 @@ func (s *Session) read() {
 				s.Retire(errors.New("route child unavailable"))
 				return
 			}
-			l = s.newChildLocked(f.Lane, f.Body)
-			if l == nil {
+			l, err = s.newChildLocked(f.Lane, f.Body)
+			if err != nil && err != errSharedChildCapacity {
 				s.mu.Unlock()
-				s.Retire(errors.New("route child unavailable"))
+				s.Retire(err)
 				return
 			}
 			s.last = f.Lane
+			if err == errSharedChildCapacity {
+				s.mu.Unlock()
+				s.refuseChild(f.Lane, f.Body)
+				continue
+			}
 			if s.nodeCarrier {
 				l.carrierSetup = cost // The OPEN was debited before this lane existed.
 			}

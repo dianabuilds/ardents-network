@@ -163,7 +163,14 @@ func TestFinishedForwardingChildKeepsWindowUntilPhysicalInputJoins(t *testing.T)
 			t.Fatal(err)
 		}
 		body := ardp.EncodeOpen(ardp.Open{RecipientNodeID: [32]byte{1}, RecipientDutyGeneration: 1, Purpose: uint8(ardp.PurposeDataJoin), Deadline: end}, false)
-		original, sibling := session.newChildLocked(1, body), session.newChildLocked(3, body)
+		original, err := session.newChildLocked(1, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sibling, err := session.newChildLocked(3, body)
+		if err != nil {
+			t.Fatal(err)
+		}
 		session.next = 5
 		if original == nil || sibling == nil || session.forwardingLane != original {
 			t.Fatal("original funded lane was not prepared")

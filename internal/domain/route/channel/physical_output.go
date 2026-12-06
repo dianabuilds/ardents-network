@@ -241,10 +241,10 @@ func (s *Session) write(l *Lane, f ardp.Frame, terminal bool) error {
 }
 
 func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte, funded bool, funding ReadFunding) error {
-	valid, encode := ardp.ValidFrame, ardp.EncodeFrame
+	valid := ardp.ValidFrame
 	joined := s.joinReceiveLane == l
 	if joined {
-		valid, encode = ardp.ValidJoinFrame, ardp.EncodeJoinFrame
+		valid = ardp.ValidJoinFrame
 	}
 	if raw != nil {
 		if err := ardp.EncodeBytesInPlace(raw, f.Lane, joined); err != nil {
@@ -258,7 +258,17 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte, f
 		return err
 	}
 	defer release()
+	return s.writeReserved(turn, f, terminal, raw, funded, funding)
+}
+
+func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, raw []byte, funded bool, funding ReadFunding) error {
+	l := turn.lane
+	var err error
 	if raw == nil {
+		encode := ardp.EncodeFrame
+		if s.joinReceiveLane == l {
+			encode = ardp.EncodeJoinFrame
+		}
 		raw, err = encode(f)
 		if err != nil {
 			return err

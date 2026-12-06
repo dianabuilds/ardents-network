@@ -1,9 +1,14 @@
 package channel
 
 import (
+	"errors"
+	"time"
+
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
+
+var errSharedChildCapacity = errors.New("route shared child capacity unavailable")
 
 const (
 	workChildren    = uint32(256)
@@ -14,13 +19,13 @@ const (
 // principal bounds. Controls use ordinary capacity first; only the four named
 // purposes may borrow the extra reserve. The claim is fixed until physical
 // Finish, even if an ordinary slot becomes available in the meantime.
-func (s *Session) newChildLocked(id uint32, body []byte) *Lane {
+func (s *Session) newChildLocked(id uint32, body []byte) (*Lane, error) {
 	reserved := s.live-s.reservedControls >= workChildren
 	if reserved && (s.reservedControls >= controlChildren || !reservedControlOpen(body)) {
-		return nil
+		return nil, errors.New("route child unavailable")
 	}
 	if !s.queues.child() {
-		return nil
+		return nil, errSharedChildCapacity
 	}
 	l := s.newLaneLocked(id)
 	s.prepareForwardingChildLocked(l, body)
@@ -28,27 +33,39 @@ func (s *Session) newChildLocked(id uint32, body []byte) *Lane {
 	if reserved {
 		s.reservedControls++
 	}
-	return l
+	return l, nil
+}
+
+// refuseChild sends a terminal for an already consumed incoming ID. Only
+// the bounded control reservation owns work here, through the session's
+// writer join. The reader never waits for a turn or a physical write.
+func (s *Session) refuseChild(id uint32, body []byte) {
+	opened, err := decodeChildOpen(body)
+	if err != nil {
+		return
+	}
+	end := MinDeadline(MinDeadline(s.end, opened.Deadline), time.Now().Add(time.Second))
+	control := &Lane{s: s, id: id, ctx: s.ctx, cleanupEnd: end}
+	f := ardp.Frame{Kind: ardp.KindClose, Lane: id, Body: []byte{1}}
+	turn, release, err := s.reserveOutput(control, f, true, ardp.HeaderSize+1)
+	if err != nil {
+		return
+	}
+	go func() {
+		defer release()
+		// An unemitted refusal grants nothing. The writer itself retires
+		// the session on authority loss or a failed physical write.
+		_ = s.writeReserved(turn, f, true, nil, false, nil)
+	}()
 }
 
 // The framing reader delegates ordinary OPEN semantic checks to its handler.
 // An extra control claim additionally requires canonical recipient grammar;
 // neither its public purpose nor this capacity claim grants role authority.
 func reservedControlOpen(body []byte) bool {
-	var opened ardp.Open
-	var err error
-	if len(body) == 50 {
-		var envelope ardp.NodeOpen
-		envelope, err = ardp.DecodeNodeOpen(body)
-		if err != nil {
-			return false
-		}
-		opened = envelope.Recipient
-	} else {
-		opened, err = ardp.DecodeOpen(body)
-		if err != nil {
-			return false
-		}
+	opened, err := decodeChildOpen(body)
+	if err != nil {
+		return false
 	}
 	switch ardp.Purpose(opened.Purpose) {
 	case ardp.PurposeIssuer, ardp.PurposeReachability, ardp.PurposeIntroduction, ardp.PurposeSubmission:

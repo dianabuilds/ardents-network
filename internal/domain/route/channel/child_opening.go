@@ -10,20 +10,20 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
 
+func decodeChildOpen(body []byte) (ardp.Open, error) {
+	if len(body) == 50 {
+		envelope, err := ardp.DecodeNodeOpen(body)
+		return envelope.Recipient, err
+	}
+	return ardp.DecodeOpen(body)
+}
+
 // Open claims one child and emits its exact OPEN before giving it to the caller.
 func (s *Session) Open(ctx, caller context.Context, body []byte) (*Lane, error) {
 	if ctx == nil || caller == nil || len(body) != 49 && len(body) != 50 {
 		return nil, errors.New("route OPEN shape invalid")
 	}
-	var opened ardp.Open
-	var err error
-	if len(body) == 50 {
-		var envelope ardp.NodeOpen
-		envelope, err = ardp.DecodeNodeOpen(body)
-		opened = envelope.Recipient
-	} else {
-		opened, err = ardp.DecodeOpen(body)
-	}
+	opened, err := decodeChildOpen(body)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +66,8 @@ func (s *Session) Open(ctx, caller context.Context, body []byte) (*Lane, error) 
 		return nil, errors.New("route child capacity unavailable")
 	}
 	id := s.next
-	l := s.newChildLocked(id, body)
-	if l == nil {
+	l, err := s.newChildLocked(id, body)
+	if err != nil {
 		s.mu.Unlock()
 		return nil, errors.New("route child capacity unavailable")
 	}
