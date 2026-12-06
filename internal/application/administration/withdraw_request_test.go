@@ -14,8 +14,17 @@ import (
 // The Administration socket and handler are real. The owner waits for a
 // fixture ACK, then closes its file only when the separate cleanup gate opens.
 func TestWithdrawRequestJoinsCleanup(t *testing.T) {
-	for _, expire := range []bool{false, true} {
-		t.Run(map[bool]string{false: "ack", true: "deadline"}[expire], func(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		expire       bool
+		ownerErr     error
+		wantResponse string
+	}{
+		{name: "ack", wantResponse: "withdrawn\n"},
+		{name: "refusal", ownerErr: errors.New("withdrawal refused"), wantResponse: "unavailable\n"},
+		{name: "deadline", expire: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			input, err := os.CreateTemp(t.TempDir(), "withdraw")
 			if err != nil {
 				t.Fatal(err)
@@ -27,6 +36,8 @@ func TestWithdrawRequestJoinsCleanup(t *testing.T) {
 			entered := make(chan context.Context, 1)
 			cleaning := make(chan error, 1)
 			closeResult := make(chan error, 1)
+			allowReturn := make(chan struct{})
+			finishCleanup := sync.OnceFunc(func() { close(allowReturn) })
 			path, listener := snapshotTestServer(t, testInterface{withdraw: func(ctx context.Context) error {
 				entered <- ctx
 				select {
@@ -37,10 +48,12 @@ func TestWithdrawRequestJoinsCleanup(t *testing.T) {
 				<-release
 				closeErr := input.Close()
 				closeResult <- closeErr
-				return errors.Join(ctx.Err(), closeErr)
+				<-allowReturn
+				return errors.Join(ctx.Err(), tc.ownerErr, closeErr)
 			}})
 			defer acknowledge()
 			defer releaseCleanup()
+			defer finishCleanup()
 			srv := listener.(*server)
 			beforeDial := time.Now()
 			peer, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
@@ -48,7 +61,8 @@ func TestWithdrawRequestJoinsCleanup(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer peer.Close()
-			if err := peer.SetDeadline(beforeDial.Add(25 * time.Second)); err != nil {
+			peerDeadline := beforeDial.Add(25 * time.Second)
+			if err := peer.SetDeadline(peerDeadline); err != nil {
 				t.Fatal(err)
 			}
 			// Withhold the request until after the server owns the socket.
@@ -67,10 +81,8 @@ func TestWithdrawRequestJoinsCleanup(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("Withdraw did not reach its ACK wait")
 			}
-			wantResponse := "withdrawn\n"
 			var wantCause error
-			if expire {
-				wantResponse = ""
+			if tc.expire {
 				wantCause = context.DeadlineExceeded
 			} else {
 				acknowledge()
@@ -84,7 +96,7 @@ func TestWithdrawRequestJoinsCleanup(t *testing.T) {
 				d, bounded := ctx.Deadline()
 				t.Fatalf("Withdraw still waiting for ACK after the socket deadline: deadline %v, bounded %t, err %v", d, bounded, ctx.Err())
 			}
-			if expire {
+			if tc.expire {
 				d, ok := ctx.Deadline()
 				if !ok || d.Before(beforeDial.Add(15*time.Second)) || d.After(latestDeadline) {
 					t.Fatal("Withdraw deadline outside socket acceptance bounds", d)
@@ -92,24 +104,43 @@ func TestWithdrawRequestJoinsCleanup(t *testing.T) {
 			}
 			srv.mu.Lock()
 			clients := len(srv.clients)
+			var accepted *net.UnixConn
+			for conn := range srv.clients {
+				accepted = conn
+			}
 			srv.mu.Unlock()
 			if _, err := input.Stat(); clients != 1 || err != nil {
 				t.Fatal("lost original client or file before cleanup", clients, err)
 			}
-			releaseCleanup()
-			response, err := io.ReadAll(peer)
-			if err != nil || string(response) != wantResponse {
-				t.Fatalf("Withdraw response %q, %v", response, err)
+			if tc.expire {
+				// The owner has observed DeadlineExceeded and still holds cleanup.
+				// Extend only the accepted test socket's write deadline so a late
+				// response is observable independently of the kernel timer.
+				if err := accepted.SetWriteDeadline(peerDeadline); err != nil {
+					t.Fatal(err)
+				}
 			}
-			waitForWithdrawClients(t, srv, 0)
+			releaseCleanup()
 			select {
 			case closeErr := <-closeResult:
 				if closeErr != nil {
 					t.Fatal("original file close failed", closeErr)
 				}
-			default:
-				t.Fatal("client released before original file closed")
+			case <-time.After(3 * time.Second):
+				t.Fatal("original file close did not complete")
 			}
+			srv.mu.Lock()
+			_, retained := srv.clients[accepted]
+			srv.mu.Unlock()
+			if !retained {
+				t.Fatal("client released before owner returned from cleanup")
+			}
+			finishCleanup()
+			response, err := io.ReadAll(peer)
+			if err != nil || string(response) != tc.wantResponse {
+				t.Fatalf("Withdraw response %q, %v; want %q and EOF", response, err, tc.wantResponse)
+			}
+			waitForWithdrawClients(t, srv, 0)
 		})
 	}
 }

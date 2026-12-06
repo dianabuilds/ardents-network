@@ -79,6 +79,11 @@ func (server *server) handle(connection *net.UnixConn, started time.Time) {
 		ctx, cancel := context.WithDeadline(server.ctx, deadline)
 		defer cancel()
 		err = server.owner.Withdraw(ctx)
+		// Cleanup may finish after the response budget even if the socket
+		// write deadline has not yet interrupted I/O.
+		if !time.Now().Before(deadline) {
+			return
+		}
 		response = "withdrawn\n"
 	default:
 		writeResponse(connection, "unavailable\n")

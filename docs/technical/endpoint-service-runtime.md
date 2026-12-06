@@ -352,9 +352,11 @@ the owner checks authority before committing. Every installed file publication u
 `Withdraw` cancels and joins the retained publication. Its network attempt
 shares the socket's absolute 15-second deadline from acceptance
 through request input and the original registrations' WITHDRAW/ACK waits.
-After expiry or cancellation the handler retains its client until the
-Publication owner joins physical cleanup, even if the socket can no longer
-deliver the result. The Connection Interface cannot invoke either operation.
+The handler retains its client until the Publication owner joins physical
+cleanup, including after expiry or cancellation. After the join it checks
+the original deadline before writing either `withdrawn` or `unavailable`.
+At or past that deadline it closes the socket without a response.
+The Connection Interface cannot invoke either operation.
 The Endpoint service log records bounded publication failure stages for a
 pending Instance response, required successor, unavailable Instance or storage,
 setup, and registration/Descriptor acknowledgement. The local Administration
