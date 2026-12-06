@@ -64,13 +64,28 @@ func startSnapshotExchange(t *testing.T, source io.ReaderAt, size int64, runWork
 
 func TestPublisherSnapshotBlockedReadAllowsIndependentTransfer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		body := []byte{0, 0xff, 'A', 'B'}
-		source, reading, resume := holdFirstSnapshotRead(bytes.NewReader(body))
+		const frameSize = 16 << 10
+		body := bytes.Repeat([]byte{0x80, 0xff, 0x4d, 0x01}, frameSize/4)
+		body = append(body, 0x00, 0x81, 0xfe)
+		type readCall struct {
+			storage  *byte
+			length   int
+			capacity int
+			offset   int64
+			cleared  bool
+		}
+		calls := make(chan readCall, 8)
+		held, reading, resume := holdFirstSnapshotRead(bytes.NewReader(body))
+		source := snapshotReaderFunc(func(p []byte, offset int64) (int, error) {
+			calls <- readCall{&p[0], len(p), cap(p), offset, bytes.Count(p, []byte{0}) == len(p)}
+			return held.ReadAt(p, offset)
+		})
 		h, _ := startSnapshotExchange(t, source, int64(len(body)), true)
 		defer resume()
 		a, b := newPublisherFixture(nil, nil), newPublisherFixture(nil, nil)
 		h.admit(t, a)
 		<-reading
+		firstA := <-calls
 		attempt, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()
 		select {
@@ -84,9 +99,30 @@ func TestPublisherSnapshotBlockedReadAllowsIndependentTransfer(t *testing.T) {
 		case <-attempt.Done():
 			t.Fatal("second response timed out while the first read was held")
 		}
+		if got := len(calls); got != 2 {
+			t.Fatalf("neighbor performed %d reads, want 2", got)
+		}
+		firstB, tailB := <-calls, <-calls
 		resume()
 		h.drain(t)
 		a.assertResponse(t, body)
+		if got := len(calls); got != 1 {
+			t.Fatalf("original stream performed %d reads after its first, want 1", got)
+		}
+		tailA := <-calls
+		if firstA.storage == firstB.storage {
+			t.Fatal("neighboring snapshot streams share storage")
+		}
+		for _, pair := range [][2]readCall{{firstA, tailA}, {firstB, tailB}} {
+			first, tail := pair[0], pair[1]
+			if first.storage != tail.storage {
+				t.Fatal("snapshot stream allocated new storage for its tail")
+			}
+			if first.offset != 0 || first.length != frameSize || first.capacity != frameSize ||
+				tail.offset != frameSize || tail.length != 3 || tail.capacity != 3 || !tail.cleared {
+				t.Fatalf("snapshot reads = %+v, %+v", first, tail)
+			}
+		}
 	})
 }
 
@@ -106,6 +142,21 @@ func requestSnapshot(t *testing.T, h *publisherHarness, peer net.Conn, id uint32
 	expectSnapshotFrame(t, peer, 4, id, nil)
 	writeWorkerWire(t, peer, 7, id, nil)
 	return stream
+}
+
+func TestPublisherSnapshotMismatchedEchoClosesExchange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		body := []byte{0xff, 0x00}
+		h, peer := startSnapshotExchange(t, bytes.NewReader(body), int64(len(body)), false)
+		stream := requestSnapshot(t, h, peer, 1)
+		expectSnapshotFrame(t, peer, 8, 1, body)
+		writeWorkerWire(t, peer, 2, 1, []byte{0xff, 0x01})
+		<-h.finished
+		if h.err == nil || h.err.Error() != "publisher worker output differs from the selected source block" {
+			t.Fatalf("Publisher result = %v", h.err)
+		}
+		stream.assertResponse(t, nil)
+	})
 }
 
 func TestPublisherSnapshotCancelledServiceEndsPendingRequest(t *testing.T) {
@@ -183,17 +234,22 @@ func TestPublisherSnapshotCancellationInterruptsAndJoinsRead(t *testing.T) {
 	for _, failRead := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "physical failure"}[failRead], func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				read := snapshotReaderFunc(func(p []byte, _ int64) (int, error) {
+				held := make(chan []byte, 1)
+				release := make(chan struct{})
+				resume := sync.OnceFunc(func() { close(release) })
+				source := snapshotReaderFunc(func(p []byte, _ int64) (int, error) {
+					p[0] = 'A'
+					held <- p
+					<-release
 					if failRead {
 						return 0, io.ErrClosedPipe
 					}
-					return copy(p, "A"), nil
+					return 1, nil
 				})
-				source, reading, resume := holdFirstSnapshotRead(read)
 				h, peer := startSnapshotExchange(t, source, 1, false)
 				defer resume()
 				stream := requestSnapshot(t, h, peer, 1)
-				<-reading
+				borrowed := <-held
 				h.cancel()
 				<-stream.closed
 				var b [1]byte
@@ -206,10 +262,16 @@ func TestPublisherSnapshotCancellationInterruptsAndJoinsRead(t *testing.T) {
 					t.Fatal("Publisher returned before physical read finished")
 				default:
 				}
+				if borrowed[0] != 'A' {
+					t.Fatal("cancellation cleared the buffer while ReadAt still held it")
+				}
 				resume()
 				<-h.finished
 				if !errors.Is(h.err, context.Canceled) || strings.Contains(h.err.Error(), "retained Publisher snapshot read failed") != failRead {
 					t.Fatalf("Publisher result = %v", h.err)
+				}
+				if borrowed[0] != 0 {
+					t.Fatal("Publisher returned without clearing the joined read buffer")
 				}
 				stream.assertResponse(t, nil)
 			})

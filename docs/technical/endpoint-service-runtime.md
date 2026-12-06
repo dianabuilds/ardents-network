@@ -332,8 +332,12 @@ again before acquiring Route resources. The Publication retains the read-only so
 reservation until its worker and stream borrowers join. Initialization of a
 file-backed Publisher sends no snapshot payload. The original attachment
 supplies verified blocks of up to 16 KiB for each admitted stream. Each of
-the 64 active streams can have one physical read in progress. A slow read
-keeps its own slot until it returns. On cancellation the Publisher interrupts
+the 64 active streams can have one physical read in progress. The first read
+allocates a private buffer bounded by the source length and 16 KiB, for up to
+1 MiB of retained source buffers across 64 streams. The Publisher clears each
+block after verifying its worker echo and clears the whole buffer at stream
+retirement or after joining all physical reads on shutdown. A slow read keeps
+its own slot until it returns. On cancellation the Publisher interrupts
 the attachment and Services and joins all reads before releasing the source. The
 Publisher groups them into Service writes of up to 48 KiB and flushes the
 remaining bytes after worker EOF. The Service writer borrows its bytes from

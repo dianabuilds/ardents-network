@@ -81,18 +81,21 @@ func (owner *publisherConnections) close() error {
 		<-stream.io.closed
 		owner.cleanupErr = errors.Join(owner.cleanupErr, stream.io.cleanupErr)
 		clear(stream.queue)
-		clear(stream.sourcePending)
 	}
 	owner.closers.Wait()
 	<-owner.workerDone
 	if owner.sourceReads != nil {
+		// A read may still be writing into its stream's buffer.
 		owner.sourceReaders.Wait()
 		close(owner.sourceReads)
 		for read := range owner.sourceReads {
-			clear(read.block)
 			if read.err != nil {
 				owner.cleanupErr = errors.Join(owner.cleanupErr, read.err)
 			}
+		}
+		for _, stream := range owner.streams {
+			clear(stream.sourceBuffer)
+			stream.sourceBuffer, stream.sourcePending = nil, nil
 		}
 	}
 	return errors.Join(attachmentErr, owner.cleanupErr)

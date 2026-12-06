@@ -19,8 +19,11 @@ func (owner *publisherConnections) supplySnapshotBlock(stream *publisherStream) 
 	if stream.failed || remaining == 0 {
 		return owner.endSnapshot(stream)
 	}
+	if stream.sourceBuffer == nil {
+		stream.sourceBuffer = make([]byte, min(owner.sourceSize, workerFrameLimit))
+	}
 	size := min(remaining, workerFrameLimit, int64(stream.receiveCredit))
-	block := make([]byte, size)
+	block := stream.sourceBuffer[:size:size]
 	id, offset := stream.id, stream.sourceOffset
 	source, completed := owner.source, owner.sourceReads
 	stream.sourceReading = true

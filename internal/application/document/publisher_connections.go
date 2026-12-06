@@ -116,6 +116,7 @@ type publisherStream struct {
 	responseBytes uint32
 	sourceOffset  int64
 	sourceReading bool
+	sourceBuffer  []byte
 	sourcePending []byte
 	sourceEOF     bool
 	queue         []byte
@@ -139,7 +140,8 @@ func (owner *publisherConnections) advance() error {
 				owner.active--
 			}
 			clear(stream.queue)
-			clear(stream.sourcePending)
+			clear(stream.sourceBuffer)
+			stream.sourceBuffer, stream.sourcePending = nil, nil
 			owner.streams = slices.Delete(owner.streams, index, index+1)
 			continue
 		}
