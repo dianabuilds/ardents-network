@@ -18,6 +18,7 @@ own entry points. The [package map](package-map.md) records concrete imports.
 | `internal/application/console` | `descriptors_linux.go` | Interrupt terminal input and verify owned descriptors. |
 | `internal/application/document/localread` | `presentation_stage_linux.go` | Stage local output until authenticated completion; terminal presentation must not expose provisional bytes. |
 | `internal/application/document/worker` | `worker_process_linux.go` | Identify the fixed worker process and its local attachment. |
+| `internal/application/endpointstream/server` | `admission_linux.go` | After joining the AAI4 setup reader, peek at one byte on the original local socket without blocking or consuming it. Queued input, EOF or a socket error refuses handoff before ready. |
 | `internal/application/endpointstream/targetlink` | `private_file_unix.go` | Admit only the selected private Target Link file. |
 | `internal/diagnostics/command` | `capture.go`, `evidence.go`, `main.go`, `monitor.go`, `monitor_metrics.go`, `report.go`, `view.go` | Run explicitly requested local diagnostics, join the child and collect selected host counters. |
 | `internal/diagnostics/logstore` | `inventory_linux.go`, `store_linux.go` | Keep diagnostic files within the selected private directory. |

@@ -127,14 +127,81 @@ func TestEstablishedPublicationOutlivesSetupWindow(t *testing.T) {
 // returns a late Stream whose physical Close is gated independently.
 type latePublicationStream struct {
 	waitingStream
-	closing, release chan struct{}
-	failure          error
+	closing, release, joined chan struct{}
+	failure                  error
 }
 
 func (s *latePublicationStream) Close() error {
 	close(s.closing)
 	<-s.release
-	return s.failure
+	close(s.joined)
+	return errors.Join(context.Canceled, s.failure)
+}
+
+func (s *latePublicationStream) JoinedCleanup() error {
+	select {
+	case <-s.joined:
+		return s.failure
+	default:
+		return errors.New("late Stream physical receipt read before join")
+	}
+}
+
+// The successful Open stands in for an acknowledged Publication waiting for
+// its first Reader. Peer loss interrupts the original Stream and ends that wait.
+type idlePublicationStream struct {
+	waitingStream
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (s *idlePublicationStream) Read(b []byte) (int, error) {
+	close(s.waiting)
+	return s.PipeReader.Read(b)
+}
+
+func (s *idlePublicationStream) Close() error {
+	s.once.Do(func() {
+		_ = s.PipeReader.Close()
+		s.terminal <- endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: "Publisher stream admission failed"}
+		close(s.terminal)
+	})
+	return context.Canceled
+}
+
+func (*idlePublicationStream) JoinedCleanup() error { return nil }
+
+func disconnectIdlePublication(t *testing.T, srv *server, stream *idlePublicationStream) {
+	t.Helper()
+	local, peer := publicationSocketPair(t)
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		srv.handleByteStream(local, []byte(endpointstream.PublishByteStreamRequest), time.Now())
+	}()
+	if err := peer.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var status [1]byte
+	if _, err := io.ReadFull(peer, status[:]); err != nil || status[0] != 1 {
+		t.Fatal("Publication not ready", status, err)
+	}
+	select {
+	case <-stream.waiting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Publisher never waited for a Reader")
+	}
+	if err := peer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-joined:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Publisher did not join after disconnect")
+	}
+	if srv.streamCleanup != nil {
+		t.Error("idle Publication outcome occupied listener cleanup", srv.streamCleanup)
+	}
 }
 
 func TestPublicationSetupJoinsLostClient(t *testing.T) {
@@ -144,9 +211,21 @@ func TestPublicationSetupJoinsLostClient(t *testing.T) {
 			resume := make(chan struct{})
 			releaseOpen := sync.OnceFunc(func() { close(resume) })
 			failure := errors.Join(errors.New("late Publisher cleanup"), context.DeadlineExceeded)
-			stream := &latePublicationStream{closing: make(chan struct{}), release: make(chan struct{}), failure: failure}
+			stream := &latePublicationStream{closing: make(chan struct{}), release: make(chan struct{}), joined: make(chan struct{}), failure: failure}
 			releaseClose := sync.OnceFunc(func() { close(stream.release) })
+			reader, writer := io.Pipe()
+			defer writer.Close()
+			idle := &idlePublicationStream{waitingStream: waitingStream{reader, io.Discard, make(chan endpointstream.Outcome, 1)}, waiting: make(chan struct{})}
+			first := make(chan *idlePublicationStream, 1)
+			if disconnect {
+				first <- idle
+			}
 			path, listener := snapshotTestServer(t, waitingPublisher{open: func(ctx context.Context) (endpointstream.Stream, error) {
+				select {
+				case original := <-first:
+					return original, nil
+				default:
+				}
 				opened <- ctx
 				<-resume
 				if ctx.Err() == nil {
@@ -156,6 +235,9 @@ func TestPublicationSetupJoinsLostClient(t *testing.T) {
 			}})
 			defer releaseClose()
 			defer releaseOpen()
+			if disconnect {
+				disconnectIdlePublication(t, listener.(*server), idle)
+			}
 			peer, err := net.Dial("unix", path)
 			if err != nil {
 				t.Fatal(err)
@@ -197,10 +279,10 @@ func TestPublicationSetupJoinsLostClient(t *testing.T) {
 			}
 			srv := listener.(*server)
 			srv.mu.Lock()
-			retained := len(srv.clients)
+			retained, cleanup := len(srv.clients), srv.streamCleanup
 			srv.mu.Unlock()
-			if retained != 1 {
-				t.Fatal("client released before Stream cleanup joined", retained)
+			if retained != 1 || cleanup != nil {
+				t.Error("client or receipt before late Stream joined", retained, cleanup)
 			}
 			if disconnect {
 				// Shutdown also has to join this late Stream before it returns.
@@ -213,7 +295,7 @@ func TestPublicationSetupJoinsLostClient(t *testing.T) {
 				default:
 				}
 				releaseClose()
-				if err := <-stopped; !errors.Is(err, failure) {
+				if err := <-stopped; !errors.Is(err, failure) || errors.Is(err, context.Canceled) {
 					t.Fatal("shutdown lost late Stream cleanup", err)
 				}
 			} else {
@@ -227,7 +309,7 @@ func TestPublicationSetupJoinsLostClient(t *testing.T) {
 					t.Fatal("cleanup changed early-input refusal", outcome, err)
 				}
 			}
-			if err := listener.Close(); !errors.Is(err, failure) {
+			if err := listener.Close(); !errors.Is(err, failure) || errors.Is(err, context.Canceled) {
 				t.Fatal("listener lost Stream cleanup error", err)
 			}
 			srv.mu.Lock()

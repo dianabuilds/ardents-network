@@ -64,16 +64,9 @@ func serveByteStream(ctx context.Context, publisher *publicationruntime.Publishe
 // OpenByteStream retains the operator's local byte attachment only after the
 // Service's ordinary publication acknowledgement.
 func (owner *Publisher) OpenByteStream(ctx context.Context) (endpointstream.Stream, error) {
-	lifetime, cancel := context.WithCancel(ctx)
-	in, write := io.Pipe()
-	read, out := io.Pipe()
-	port := &publishedBytePort{
-		ctx: lifetime, cancel: cancel, in: in, out: out,
-		done: make(chan endpointstream.Outcome, 1), joined: make(chan struct{}),
-	}
-	stream := &publishedByteStream{read: read, write: write, port: port}
-	if err := owner.PublishByteStream(ctx, port); err != nil {
-		port.finish(err)
+	stream := newPublishedByteStream(ctx)
+	if err := owner.PublishByteStream(ctx, stream.port); err != nil {
+		stream.port.finish(err, nil)
 		_ = stream.Close()
 		return nil, err
 	}
@@ -81,14 +74,15 @@ func (owner *Publisher) OpenByteStream(ctx context.Context) (endpointstream.Stre
 }
 
 type publishedBytePort struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	in     *io.PipeReader
-	out    *io.PipeWriter
-	done   chan endpointstream.Outcome
-	joined chan struct{}
-	once   sync.Once
-	err    error
+	ctx     context.Context
+	cancel  context.CancelFunc
+	in      *io.PipeReader
+	out     *io.PipeWriter
+	done    chan endpointstream.Outcome
+	joined  chan struct{}
+	once    sync.Once
+	err     error
+	cleanup error
 }
 
 func (port *publishedBytePort) Read(body []byte) (int, error)  { return port.in.Read(body) }
@@ -97,10 +91,10 @@ func (port *publishedBytePort) CloseInput() error              { return port.out
 func (port *publishedBytePort) Close() error {
 	return errors.Join(port.in.Close(), port.out.Close())
 }
-func (port *publishedBytePort) finish(err error) {
+func (port *publishedBytePort) finish(err, cleanup error) {
 	port.once.Do(func() {
 		defer close(port.joined)
-		port.err = err
+		port.err, port.cleanup = err, cleanup
 		_ = port.Close()
 		outcome := endpointstream.Outcome{Class: endpointstream.CleanClose}
 		if err != nil {
@@ -118,6 +112,17 @@ type publishedByteStream struct {
 	port  *publishedBytePort
 }
 
+func newPublishedByteStream(ctx context.Context) *publishedByteStream {
+	lifetime, cancel := context.WithCancel(ctx)
+	in, write := io.Pipe()
+	read, out := io.Pipe()
+	port := &publishedBytePort{
+		ctx: lifetime, cancel: cancel, in: in, out: out,
+		done: make(chan endpointstream.Outcome, 1), joined: make(chan struct{}),
+	}
+	return &publishedByteStream{read: read, write: write, port: port}
+}
+
 func (stream *publishedByteStream) Read(body []byte) (int, error)       { return stream.read.Read(body) }
 func (stream *publishedByteStream) Write(body []byte) (int, error)      { return stream.write.Write(body) }
 func (stream *publishedByteStream) CloseInput() error                   { return stream.write.Close() }
@@ -128,6 +133,12 @@ func (stream *publishedByteStream) Close() error {
 	_ = stream.write.Close()
 	<-stream.port.joined
 	return stream.port.err
+}
+
+// JoinedCleanup observes the physical receipt of the original joined Invocation.
+func (stream *publishedByteStream) JoinedCleanup() error {
+	<-stream.port.joined
+	return stream.port.cleanup
 }
 
 type bytePublicationFailure struct {

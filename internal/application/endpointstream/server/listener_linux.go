@@ -104,9 +104,10 @@ func (server *server) handle(local *net.UnixConn, acceptedAt time.Time) {
 		_ = WriteSetupRefusal(local, err)
 		return
 	}
-	server.retainCleanupFailure(ServeAttachment(server.ctx, local, deadline, func(ctx context.Context) (endpointstream.Stream, error) {
+	_, result := ServeAttachment(server.ctx, local, deadline, func(ctx context.Context) (endpointstream.Stream, error) {
 		return server.owner.Open(ctx, targetLink)
-	}))
+	})
+	server.retainCleanupFailure(result)
 }
 
 // retainCleanupFailure keeps one local failure across attachment turnover.

@@ -355,7 +355,7 @@ pending Instance response, required successor, unavailable Instance or storage,
 setup, and registration/Descriptor acknowledgement. The local Administration
 response retains its existing grammar.
 
-Before attachment handoff, the AAI4 server closes any Stream returned after
+Before attachment handoff, the AAI4 Reader server closes any Stream returned after
 setup cancellation or failure, including a deadline-reset failure. It joins
 that cleanup error with the local setup error and retains the first non-nil
 Stream cleanup failure across client turnover for its joined `Server.Close`
@@ -369,8 +369,12 @@ The publishing CLI and Administration bound initial byte-stream publication setu
 ten minutes from socket acceptance. During setup one reader watches the original
 Administration socket. Disconnect or input before the opening status cancels
 the pending Publisher. Administration joins the opener and closes any refused
-Stream before releasing the client. A live handoff joins the setup reader
-before AAI4 framing reads from that socket. Once admitted, both directions retain the original local caller
+Stream before releasing the client. The local Publisher Stream keeps its full
+Publication result for AAI4. Administration retains only the original joined
+worker's separate physical receipt across clients. The AAI4 server joins the
+setup reader, then makes a nonblocking one-byte peek on that socket. Queued
+input, EOF or an observation error refuses the handoff before ready. Once
+admitted, both directions retain the original local caller
 lifetime and the independent limits of each authenticated Connection. Endpoint separates the setup deadline from the authenticated lifetime. The latter
 is bounded by local authority, the Route and the signed peer bounds. Bootstrap remains
 bounded to 10 seconds, and new recovery remains forbidden in the final five

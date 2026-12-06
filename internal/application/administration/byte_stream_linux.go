@@ -27,7 +27,14 @@ func (server *server) handleByteStream(local *net.UnixConn, raw []byte, started 
 		return true
 	}
 	deadline := started.Add(endpointstream.PublisherSetupTimeout)
-	if cleanup := endpointserver.ServeAttachment(server.ctx, local, deadline, publisher.OpenByteStream); cleanup != nil {
+	closed, _ := endpointserver.ServeAttachment(server.ctx, local, deadline, publisher.OpenByteStream)
+	// The full Publisher Close result includes the outcome of waiting for a
+	// Reader. Only the original Stream knows its joined physical result.
+	original, ok := closed.(interface{ JoinedCleanup() error })
+	if !ok {
+		return true
+	}
+	if cleanup := original.JoinedCleanup(); cleanup != nil {
 		server.mu.Lock()
 		if server.streamCleanup == nil {
 			server.streamCleanup = cleanup

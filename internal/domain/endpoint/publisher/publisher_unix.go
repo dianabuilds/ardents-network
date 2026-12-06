@@ -212,7 +212,7 @@ func (owner *Publisher) publish(caller context.Context, port document.ByteStream
 				owner.active = nil
 			}
 			owner.mu.Unlock()
-			stream.finish(result)
+			stream.finish(result, cleanup)
 			if (!complete || cleanup != nil) && owner.failed != nil {
 				owner.failed()
 			}

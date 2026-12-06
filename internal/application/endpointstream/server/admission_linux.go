@@ -14,16 +14,18 @@ import (
 )
 
 // ServeAttachment admits one Reader or Publisher on the original local socket.
-// The opener owns authorization. On refusal the caller receives joined cleanup
-// failures, while the peer receives only its bounded AAI4 setup outcome.
-func ServeAttachment(parent context.Context, local *net.UnixConn, deadline time.Time, open func(context.Context) (endpointstream.Stream, error)) (cleanup error) {
-	stream, cancel, err := openAttachment(parent, setupSocket{local}, deadline, open, func(err error) { cleanup = err })
+// The opener owns authorization. ServeAttachment returns the original closed
+// Stream and its full Close result, including a late Stream refused during setup.
+func ServeAttachment(parent context.Context, local *net.UnixConn, deadline time.Time, open func(context.Context) (endpointstream.Stream, error)) (closed endpointstream.Stream, result error) {
+	stream, cancel, err := openAttachment(parent, setupSocket{local}, deadline, open, func(original endpointstream.Stream, err error) {
+		closed, result = original, err
+	})
 	if err != nil {
 		_ = WriteSetupRefusal(local, err)
-		return cleanup
+		return closed, result
 	}
 	defer cancel()
-	return ServeStream(parent, local, stream, true)
+	return stream, ServeStream(parent, local, stream, true)
 }
 
 type setupPeer interface {
@@ -75,7 +77,7 @@ func (peer setupSocket) prepareTransfer(deadline time.Time) error {
 	return err
 }
 
-func openAttachment(parent context.Context, local setupPeer, deadline time.Time, open func(context.Context) (endpointstream.Stream, error), retainCleanup func(error)) (endpointstream.Stream, context.CancelFunc, error) {
+func openAttachment(parent context.Context, local setupPeer, deadline time.Time, open func(context.Context) (endpointstream.Stream, error), joined func(endpointstream.Stream, error)) (endpointstream.Stream, context.CancelFunc, error) {
 	if !time.Now().Before(deadline) {
 		return nil, nil, context.DeadlineExceeded
 	}
@@ -137,7 +139,7 @@ func openAttachment(parent context.Context, local setupPeer, deadline time.Time,
 			setupErr = errors.New("local Application setup did not return a stream")
 		}
 		cancel()
-		return nil, nil, closeRefusedAttachment(stream, setupErr, retainCleanup)
+		return nil, nil, closeRefusedAttachment(stream, setupErr, joined)
 	}
 	return stream, cancel, nil
 }
@@ -152,12 +154,12 @@ type setupCleanupError struct {
 func (failure setupCleanupError) Error() string { return failure.cause.Error() }
 func (failure setupCleanupError) Unwrap() error { return failure.cause }
 
-func closeRefusedAttachment(stream endpointstream.Stream, setupErr error, retainCleanup func(error)) error {
+func closeRefusedAttachment(stream endpointstream.Stream, setupErr error, joined func(endpointstream.Stream, error)) error {
 	if stream == nil {
 		return setupErr
 	}
 	cleanupErr := stream.Close()
-	retainCleanup(cleanupErr)
+	joined(stream, cleanupErr)
 	if cleanupErr == nil {
 		return setupErr
 	}

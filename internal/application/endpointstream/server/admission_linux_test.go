@@ -146,7 +146,7 @@ func TestSetupRetainsParentLifetimeWithoutRenewingIt(t *testing.T) {
 			peer := &deadlineResetPeer{wake: make(chan struct{})}
 			stream, cancel, err := openAttachment(parent, peer, deadline, func(ctx context.Context) (endpointstream.Stream, error) {
 				return owner.Open(ctx, endpointstream.Request{})
-			}, server.retainCleanupFailure)
+			}, func(_ endpointstream.Stream, err error) { server.retainCleanupFailure(err) })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -174,7 +174,7 @@ func TestSetupDeadlineResetRetainsAndJoinsCleanup(t *testing.T) {
 	// This seam injects a deadline reset failure; it is not a real socket failure.
 	attachment, cancel, err := openAttachment(server.ctx, &deadlineResetPeer{wake: make(chan struct{}), failure: setupErr}, time.Now().Add(endpointstream.ReaderTimeout), func(ctx context.Context) (endpointstream.Stream, error) {
 		return owner.Open(ctx, endpointstream.Request{})
-	}, server.retainCleanupFailure)
+	}, func(_ endpointstream.Stream, err error) { server.retainCleanupFailure(err) })
 	if attachment != nil || cancel != nil || !errors.Is(err, setupErr) || !errors.Is(err, cleanupErr) {
 		t.Fatalf("reset failure lost ownership/error: %v", err)
 	}
@@ -249,7 +249,7 @@ func TestSetupCleanupCannotReclassifyRefusal(t *testing.T) {
 	for _, setupErr := range []error{context.Canceled, endpointstream.Refuse(endpointstream.Outcome{Class: endpointstream.CapacityUnavailable, Reason: "bounded refusal"}), errors.New("setup sentinel")} {
 		for _, cleanupErr := range []error{context.DeadlineExceeded, context.Canceled, errors.New("raw private cleanup")} {
 			server := &server{}
-			err := closeRefusedAttachment(&cleanupSequenceStream{failure: cleanupErr}, setupErr, server.retainCleanupFailure)
+			err := closeRefusedAttachment(&cleanupSequenceStream{failure: cleanupErr}, setupErr, func(_ endpointstream.Stream, err error) { server.retainCleanupFailure(err) })
 			if !errors.Is(err, setupErr) || !errors.Is(err, cleanupErr) {
 				t.Fatalf("local errors lost: %v", err)
 			}
@@ -330,7 +330,7 @@ func TestInterruptedSetupReadChecksQueuedPeerAtHandoff(t *testing.T) {
 					_, err = peer.Write([]byte{0xff})
 				}
 				return &cleanupSequenceStream{failure: failure}, err
-			}, func(err error) { retained = err })
+			}, func(_ endpointstream.Stream, err error) { retained = err })
 			if cancel != nil {
 				cancel()
 			}

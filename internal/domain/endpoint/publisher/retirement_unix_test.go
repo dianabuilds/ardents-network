@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	publicationruntime "github.com/dianabuilds/ardents-network/internal/domain/publication/runtime"
 )
 
@@ -78,4 +79,34 @@ func TestWithdrawKeepsPhysicalCancellationAndSetupDiagnostics(t *testing.T) {
 			t.Fatal("withdrawal changed physical receipt", got, physical)
 		}
 	}
+}
+
+// The Publication and worker provide their two results at finish. Exercise the
+// real local Stream and require both observations to wait for the original join.
+func TestPublishedByteStreamKeepsFullCloseAndJoinedCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stream := newPublishedByteStream(t.Context())
+		closed, cleanup := make(chan error, 1), make(chan error, 1)
+		go func() { closed <- stream.Close() }()
+		go func() { cleanup <- stream.JoinedCleanup() }()
+		<-stream.port.ctx.Done()
+		synctest.Wait()
+		select {
+		case err := <-closed:
+			t.Fatal("Close preceded the Publication join", err)
+		case err := <-cleanup:
+			t.Fatal("receipt preceded the Publication join", err)
+		default:
+		}
+		refusal := bytePublicationFailure{phase: "Publisher stream admission failed", cause: context.Canceled}
+		physical := errors.New("original worker cleanup")
+		full := errors.Join(refusal, physical)
+		stream.port.finish(full, physical)
+		if <-closed != full || stream.Close() != full || <-cleanup != physical || stream.JoinedCleanup() != physical {
+			t.Fatal("lost the original Publication result or joined physical receipt")
+		}
+		if outcome := <-stream.Done(); outcome.Class != endpointstream.IndeterminateFailure || outcome.Reason != refusal.phase {
+			t.Fatal("joined cleanup changed the wire outcome", outcome)
+		}
+	})
 }
