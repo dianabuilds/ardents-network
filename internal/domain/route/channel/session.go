@@ -59,6 +59,7 @@ type Session struct {
 	joinReceiveLane         *Lane
 	joinBatchBuffer         []byte
 	joinBatchActive         bool
+	completedJoinOutput     []byte // cleared envelope held by the selected turn until release
 	queues                  *Budget
 	readerDone              chan struct{}
 	readerOnce              sync.Once

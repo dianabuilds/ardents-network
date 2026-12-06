@@ -241,6 +241,13 @@ use the 16 KiB of paid allowance left by payload on each level. The existing
 control queue and actual wire debits still apply. A frame that cannot fit
 returns its output turn before waiting. It can retry when the limiting account
 changes, including on that parent's ACK while another refill is still pending.
+Negotiated BYTES reserves the exact ARDP header and body size in the queue.
+Only after the selected writer is admitted to physical output does it encode
+the envelope for payload without a caller-owned header. It clears the envelope
+after the whole write returns. The original queue budget can keep one cleared
+envelope under an exact, evictable idle charge for the same Session. That charge
+returns on reuse, competing capacity demand, or after the owning Session's
+writers join on close.
 Close cancels and joins the original funding attempt before returning the
 parent and retains an independent funding failure in the joined work result.
 After the initiator completes its Service Terminal exchange, it seals new

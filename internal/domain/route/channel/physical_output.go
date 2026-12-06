@@ -265,10 +265,12 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte, f
 
 func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, raw []byte, funded bool, funding ReadFunding) error {
 	l := turn.lane
+	joined := s.joinReceiveLane == l
+	encodeOnWrite := raw == nil && joined && f.Kind == ardp.KindBytes
 	var err error
-	if raw == nil {
+	if raw == nil && !encodeOnWrite {
 		encode := ardp.EncodeFrame
-		if s.joinReceiveLane == l {
+		if joined {
 			encode = ardp.EncodeJoinFrame
 		}
 		raw, err = encode(f)
@@ -276,9 +278,13 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 			return err
 		}
 	}
+	size := len(raw)
+	if encodeOnWrite {
+		size = ardp.HeaderSize + len(f.Body)
+	}
 	var lowerPaid *paidFrameBudget
 	if funded {
-		lowerPaid, err = s.paidOutputPath.frame(s.conn, len(raw))
+		lowerPaid, err = s.paidOutputPath.frame(s.conn, size)
 		if err != nil {
 			return err
 		}
@@ -301,7 +307,7 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 			return err
 		}
 	}
-	cost := uint64(len(raw))
+	cost := uint64(size)
 	charge := s.sessionChargeLocked(l, f.Kind, cost)
 	available := s.availableLocked()
 	var paid *paidFrameBudget
@@ -463,12 +469,24 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 		s.mu.Unlock()
 	}
 	if performed && !refused {
+		if encodeOnWrite && err == nil {
+			raw = s.queues.takeJoinOutput(s, size)
+			if raw == nil {
+				raw = make([]byte, size)
+			}
+			// The negotiated BYTES frame passed this shape check before queueing.
+			err = ardp.EncodeBytesInPlace(raw, f.Lane, true)
+			copy(raw[ardp.HeaderSize:], f.Body)
+		}
 		if lowerPaid != nil {
 			lowerPaid.lane.s.mu.Lock()
 			lowerPaid.lane.paidOutput = lowerPaid
 			lowerPaid.lane.s.mu.Unlock()
 		}
 		output = writePhysicalOutput(s.conn, f.Kind, raw, err, control)
+		if encodeOnWrite {
+			clear(raw)
+		}
 		if lowerPaid != nil {
 			lowerPaid.lane.s.mu.Lock()
 			lowerPaid.lane.paidOutput = nil
@@ -480,6 +498,9 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 	}
 	err = output.err
 	s.mu.Lock()
+	if encodeOnWrite && err == nil {
+		s.completedJoinOutput = raw
+	}
 	// The selected writer stays active until native provenance and failure are
 	// published together. An adapter refusal cannot mint a lower-lane attempt;
 	// nested TLS still retains every preceding physical record from this write.

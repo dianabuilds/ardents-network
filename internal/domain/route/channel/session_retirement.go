@@ -58,6 +58,7 @@ func (s *Session) Close() error {
 		if l := s.joinReceiveLane; l != nil {
 			clear(s.joinBatchBuffer)
 			s.joinBatchBuffer = nil
+			s.queues.dropJoinOutput(s)
 			s.queues.release(uint64(l.receiveWindow) + joinBatchMemory)
 		}
 		var returns []func()

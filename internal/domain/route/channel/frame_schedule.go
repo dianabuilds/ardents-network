@@ -151,7 +151,12 @@ func (s *Session) reserveOutputLocked(l *Lane, f ardp.Frame, terminal bool) (*fr
 			s.controlQueued -= bytes
 		} else {
 			s.outbound -= bytes
-			s.queues.release(bytes)
+			if t.selected && s.completedJoinOutput != nil {
+				s.queues.finishJoinOutput(s, bytes, s.completedJoinOutput)
+				s.completedJoinOutput = nil
+			} else {
+				s.queues.release(bytes)
+			}
 		}
 		s.scheduleLocked()
 		s.mu.Unlock()
