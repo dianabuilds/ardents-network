@@ -1,6 +1,7 @@
 package selection
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -45,22 +46,28 @@ type Installation struct {
 }
 
 func OpenInstallation(config InstallationConfig) (*Installation, error) {
-	return openInstallation(config, openClosedSets)
+	return OpenInstallationContext(context.Background(), config)
+}
+
+// OpenInstallationContext bounds opening and recovery without binding the
+// returned installation or its Network observer to the opening caller.
+func OpenInstallationContext(ctx context.Context, config InstallationConfig) (*Installation, error) {
+	return openInstallation(ctx, config, openClosedSets)
 }
 
 // InitializeInstallation explicitly creates the first empty Entry history in
 // an existing vacant directory. It selects no members and grants no transport,
 // installation or runtime authority. Complete and partial prior attempts refuse.
 func InitializeInstallation(config InstallationConfig, roles ...RoleConfig) (result error) {
-	owner, err := openInstallation(config, func(input ClosedSetConfig) (*ClosedSets, error) {
-		return openClosedSetsMode(input, closedSetFresh, acquireFreshRootLease)
+	owner, err := openInstallation(context.Background(), config, func(ctx context.Context, input ClosedSetConfig) (*ClosedSets, error) {
+		return openClosedSetsMode(ctx, input, closedSetFresh, acquireFreshRootLease)
 	})
 	if err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, owner.Close()) }()
 	for _, role := range roles {
-		borrower, err := owner.borrow(role, closedSetFresh)
+		borrower, err := owner.borrow(context.Background(), role, closedSetFresh)
 		if err != nil {
 			return err
 		}
@@ -74,8 +81,8 @@ func InitializeInstallation(config InstallationConfig, roles ...RoleConfig) (res
 // OpenRetainedInstallation requires the original Entry history and lease. An
 // absent or emptied root cannot cause initialization or another selection draw.
 func OpenRetainedInstallation(config InstallationConfig) (*Installation, error) {
-	owner, err := openInstallation(config, func(input ClosedSetConfig) (*ClosedSets, error) {
-		return openClosedSetsMode(input, closedSetRetained, acquireRetainedRootLease)
+	owner, err := openInstallation(context.Background(), config, func(ctx context.Context, input ClosedSetConfig) (*ClosedSets, error) {
+		return openClosedSetsMode(ctx, input, closedSetRetained, acquireRetainedRootLease)
 	})
 	if err != nil {
 		return nil, err
@@ -84,15 +91,21 @@ func OpenRetainedInstallation(config InstallationConfig) (*Installation, error) 
 	return owner, nil
 }
 
-func openInstallation(config InstallationConfig, openEntries func(ClosedSetConfig) (*ClosedSets, error)) (*Installation, error) {
-	if config.Current == nil || config.EntryRoot == "" {
+func openInstallation(ctx context.Context, config InstallationConfig, openEntries func(context.Context, ClosedSetConfig) (*ClosedSets, error)) (*Installation, error) {
+	if ctx == nil || config.Current == nil || config.EntryRoot == "" {
 		return nil, errors.New("route installation selection unavailable")
 	}
 	root, err := selectionRoot(config.EntryRoot)
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	initial, err := config.Current()
+	if canceled := ctx.Err(); canceled != nil {
+		return nil, errors.Join(canceled, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +114,7 @@ func openInstallation(config InstallationConfig, openEntries func(ClosedSetConfi
 	}
 	i := &Installation{root: root, network: initial.ProfileBinding().Network, current: config.Current, exclusions: append([]route.Member(nil), config.Exclusions...), borrowers: make(map[string]bool), done: make(chan struct{})}
 	i.changed = sync.NewCond(&i.mu)
-	i.entries, err = openEntries(ClosedSetConfig{Root: root, NetworkID: i.network, Current: func() (ClosedSetView, error) {
+	i.entries, err = openEntries(ctx, ClosedSetConfig{Root: root, NetworkID: i.network, Current: func() (ClosedSetView, error) {
 		view, err := i.observe()
 		if err != nil {
 			return ClosedSetView{}, err
@@ -111,6 +124,9 @@ func openInstallation(config InstallationConfig, openEntries func(ClosedSetConfi
 	}})
 	if err != nil {
 		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(err, i.Close())
 	}
 	return i, nil
 }
@@ -145,15 +161,21 @@ func (i *Installation) observe() (network.RuntimeView, error) {
 }
 
 func (i *Installation) Borrow(config RoleConfig) (_ *Owner, result error) {
+	return i.BorrowContext(context.Background(), config)
+}
+
+// BorrowContext bounds Interior opening and pointer recovery for this caller.
+// Later selections retain their own lifetime on the shared installation.
+func (i *Installation) BorrowContext(ctx context.Context, config RoleConfig) (*Owner, error) {
 	opening := closedSetEither
 	if i != nil && i.retained {
 		opening = closedSetRetained
 	}
-	return i.borrow(config, opening)
+	return i.borrow(ctx, config, opening)
 }
 
-func (i *Installation) borrow(config RoleConfig, opening closedSetOpening) (_ *Owner, result error) {
-	if i == nil || config.InteriorRoot == "" || closedAdjacentIndex(config.Domain) < 0 {
+func (i *Installation) borrow(ctx context.Context, config RoleConfig, opening closedSetOpening) (_ *Owner, result error) {
+	if ctx == nil || i == nil || config.InteriorRoot == "" || closedAdjacentIndex(config.Domain) < 0 {
 		return nil, errors.New("route role selection unavailable")
 	}
 	root, err := selectionRoot(config.InteriorRoot)
@@ -184,15 +206,27 @@ func (i *Installation) borrow(config RoleConfig, opening closedSetOpening) (_ *O
 			i.returnBorrow(root, cleanup)
 		}
 	}()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	before, err := i.observe()
+	if canceled := ctx.Err(); canceled != nil {
+		return nil, errors.Join(canceled, err)
+	}
 	if err != nil {
 		return nil, err
 	}
-	interior, err = openInteriorStoreMode(root, i.network, config.Domain, opening)
+	interior, err = openInteriorStoreMode(ctx, root, i.network, config.Domain, opening)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	after, err := i.observe()
+	if canceled := ctx.Err(); canceled != nil {
+		return nil, errors.Join(canceled, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -203,6 +237,9 @@ func (i *Installation) borrow(config RoleConfig, opening closedSetOpening) (_ *O
 	// Publication and seal share this lock: a late opening is never returned.
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if i.closing {
 		return nil, errors.New("route installation selection closed")
 	}

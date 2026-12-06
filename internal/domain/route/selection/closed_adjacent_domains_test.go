@@ -21,7 +21,7 @@ func TestClosedEntryDomainsRemainSeparateAcrossRestart(t *testing.T) {
 			view.Candidates = append(view.Candidates, member)
 		}
 	}
-	owner, err := openClosedSets(config)
+	owner, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,14 +40,14 @@ func TestClosedEntryDomainsRemainSeparateAcrossRestart(t *testing.T) {
 	if err := owner.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := openClosedSets(config)
+	reopened, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
 	for domain, pair := range selected {
 		for slot, member := range pair {
-			current, _, err := reopened.currentMember(domain, uint8(slot))
+			current, _, err := reopened.currentMember(t.Context(), domain, uint8(slot))
 			if err != nil || current != member {
 				t.Fatalf("domain %d changed selected member on reopen: %v", domain, err)
 			}
@@ -57,7 +57,7 @@ func TestClosedEntryDomainsRemainSeparateAcrossRestart(t *testing.T) {
 
 func TestClosedEntryLegacyRendezvousSetRefusesWithoutReinterpretation(t *testing.T) {
 	config, view := closedEntryFixture(t)
-	owner, err := openClosedSets(config)
+	owner, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestClosedEntryLegacyRendezvousSetRefusesWithoutReinterpretation(t *testing
 	if err := replaceCurrent(config.Root, name); err != nil {
 		t.Fatal(err)
 	}
-	if reopened, err := openClosedSets(config); err == nil {
+	if reopened, err := openClosedSets(t.Context(), config); err == nil {
 		_ = reopened.Close()
 		t.Fatal("reopened forbidden old Rendezvous adjacency")
 	}

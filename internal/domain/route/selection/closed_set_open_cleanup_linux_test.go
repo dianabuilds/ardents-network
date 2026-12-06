@@ -17,7 +17,7 @@ import (
 
 func TestOpenClosedSetsJoinsReleaseFailure(t *testing.T) {
 	config, _ := closedEntryFixture(t)
-	owner, err := openClosedSets(config)
+	owner, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestOpenClosedSetsJoinsReleaseFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.NetworkID = [32]byte{99}
-	result, err := openClosedSetsWithLease(config, func(path string) (rootLease, error) {
+	result, err := openClosedSetsWithLease(t.Context(), config, func(path string) (rootLease, error) {
 		lease, err := acquireRootLease(path)
 		if err != nil {
 			return lease, err

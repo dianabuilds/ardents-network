@@ -74,13 +74,13 @@ func (read *readerOperation) prepare(plan funding.Plan, authority funding.Author
 			result = errors.Join(result, pending.close())
 		}
 	}()
-	route, err := openReaderRoute(plan, authority, shared)
+	setup, cancel := context.WithTimeout(read.operation.Context(), endpointstream.ReaderTimeout)
+	defer cancel()
+	route, err := openReaderRoute(setup, plan, authority, shared)
 	if err != nil {
 		return nil, err
 	}
 	pending.route = route
-	setup, cancel := context.WithTimeout(read.operation.Context(), endpointstream.ReaderTimeout)
-	defer cancel()
 	source, release, err := route.openSource(setup, read.operation, plan, authority, holder, target, replay)
 	if err != nil {
 		return nil, err

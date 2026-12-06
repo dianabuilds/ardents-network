@@ -1,6 +1,7 @@
 package selection
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -9,7 +10,7 @@ import (
 )
 
 func selectEntryPair(owner *ClosedSets, domain uint8) ([2]ClosedSetMember, error) {
-	selected, _, err := owner.selectMembers(domain, nil)
+	selected, _, err := owner.selectMembers(context.Background(), domain, nil)
 	return selected.Members, err
 }
 
@@ -30,7 +31,7 @@ func closedEntryFixture(t *testing.T) (ClosedSetConfig, *ClosedSetView) {
 
 func TestClosedEntrySetPersistsChoicesAndNeverRefillsOnFailure(t *testing.T) {
 	config, view := closedEntryFixture(t)
-	owner, err := openClosedSets(config)
+	owner, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,14 +42,14 @@ func TestClosedEntrySetPersistsChoicesAndNeverRefillsOnFailure(t *testing.T) {
 	if selected[0].NodeID == selected[1].NodeID || selected[0].FamilyID == selected[1].FamilyID {
 		t.Fatal("conflicting selected pair")
 	}
-	if second, err := openClosedSets(config); err == nil {
+	if second, err := openClosedSets(t.Context(), config); err == nil {
 		_ = second.Close()
 		t.Fatal("two owners claimed Entry root")
 	}
 	if err := owner.Close(); err != nil {
 		t.Fatal(err)
 	}
-	owner, err = openClosedSets(config)
+	owner, err = openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,10 +65,10 @@ func TestClosedEntrySetPersistsChoicesAndNeverRefillsOnFailure(t *testing.T) {
 		}
 	}
 	view.Candidates = current
-	if _, _, err := owner.currentMember(1, 0); err == nil {
+	if _, _, err := owner.currentMember(t.Context(), 1, 0); err == nil {
 		t.Fatal("withdrawn member still current")
 	}
-	if alternative, _, err := owner.currentMember(1, 1); err != nil || alternative != selected[1] {
+	if alternative, _, err := owner.currentMember(t.Context(), 1, 1); err != nil || alternative != selected[1] {
 		t.Fatalf("retained alternative lost: %v", err)
 	}
 	repeated, err = selectEntryPair(owner, 1)
@@ -78,7 +79,7 @@ func TestClosedEntrySetPersistsChoicesAndNeverRefillsOnFailure(t *testing.T) {
 
 func TestClosedEntrySetConcurrentActivationCommitsOnePair(t *testing.T) {
 	config, _ := closedEntryFixture(t)
-	owner, err := openClosedSets(config)
+	owner, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +111,7 @@ func TestClosedEntrySetConcurrentActivationCommitsOnePair(t *testing.T) {
 
 func TestClosedEntrySetHonorsLifetimeAndTimeRegression(t *testing.T) {
 	config, view := closedEntryFixture(t)
-	owner, err := openClosedSets(config)
+	owner, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +125,7 @@ func TestClosedEntrySetHonorsLifetimeAndTimeRegression(t *testing.T) {
 		t.Fatal("regressed clock accepted")
 	}
 	view.Now = original.NotAfter
-	if _, _, err := owner.currentMember(1, 0); err == nil {
+	if _, _, err := owner.currentMember(t.Context(), 1, 0); err == nil {
 		t.Fatal("expired set still current")
 	}
 	if _, err := selectEntryPair(owner, 1); err != nil {
@@ -139,7 +140,7 @@ func TestClosedEntrySetReconcilesPointerWithoutResettingFloor(t *testing.T) {
 	for _, fault := range []string{"old-pointer", "missing-pointer", "missing-floor", "foreign-network"} {
 		t.Run(fault, func(t *testing.T) {
 			config, _ := closedEntryFixture(t)
-			owner, err := openClosedSets(config)
+			owner, err := openClosedSets(t.Context(), config)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,7 +168,7 @@ func TestClosedEntrySetReconcilesPointerWithoutResettingFloor(t *testing.T) {
 			case "foreign-network":
 				config.NetworkID[0]++
 			}
-			owner, err = openClosedSets(config)
+			owner, err = openClosedSets(t.Context(), config)
 			if fault == "missing-floor" || fault == "foreign-network" {
 				if err == nil {
 					_ = owner.Close()
@@ -191,7 +192,7 @@ func TestClosedEntrySetRefusesConflictsAndIncompleteCreation(t *testing.T) {
 	config, view := closedEntryFixture(t)
 	view.Candidates = view.Candidates[:2]
 	view.Candidates[1].FamilyID = view.Candidates[0].FamilyID
-	owner, err := openClosedSets(config)
+	owner, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +212,7 @@ func TestClosedEntrySetRefusesConflictsAndIncompleteCreation(t *testing.T) {
 	if err := writeExclusive(filepath.Join(config.Root, closedSetMarker), []byte("ardents-entry-set-v1\n")); err != nil {
 		t.Fatal(err)
 	}
-	if owner, err := openClosedSets(config); err == nil {
+	if owner, err := openClosedSets(t.Context(), config); err == nil {
 		_ = owner.Close()
 		t.Fatal("interrupted initial claim silently reset")
 	}

@@ -1,6 +1,7 @@
 package selection
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -49,7 +50,7 @@ func (owner *ClosedSets) retainsLocked(domain uint8, selected closedDomainSet, n
 // selectMembers fixes both alternatives before effects. Call currentMember
 // immediately before using a slot. A missing member or transport failure
 // cannot rotate the retained set.
-func (owner *ClosedSets) selectMembers(domain uint8, role *Owner) (closedDomainSet, ClosedSetView, error) {
+func (owner *ClosedSets) selectMembers(ctx context.Context, domain uint8, role *Owner) (closedDomainSet, ClosedSetView, error) {
 	index := closedAdjacentIndex(domain)
 	owner.operations.Lock()
 	defer owner.operations.Unlock()
@@ -60,7 +61,7 @@ func (owner *ClosedSets) selectMembers(domain uint8, role *Owner) (closedDomainS
 		return closedDomainSet{}, ClosedSetView{}, errors.New("closed Entry set unavailable")
 	}
 	if role != nil {
-		if err := role.available(); err != nil {
+		if err := role.available(ctx); err != nil {
 			return closedDomainSet{}, ClosedSetView{}, err
 		}
 	}
@@ -68,7 +69,7 @@ func (owner *ClosedSets) selectMembers(domain uint8, role *Owner) (closedDomainS
 	if role != nil {
 		role.mu.Lock()
 		defer role.mu.Unlock()
-		if err := role.availableLocked(); err != nil {
+		if err := role.availableLocked(ctx); err != nil {
 			return closedDomainSet{}, ClosedSetView{}, err
 		}
 	}
@@ -92,12 +93,14 @@ func (owner *ClosedSets) selectMembers(domain uint8, role *Owner) (closedDomainS
 		next := owner.state
 		next.Sets[index] = selected
 		if role != nil {
-			if err := role.availableLocked(); err != nil {
+			if err := role.availableLocked(ctx); err != nil {
 				return closedDomainSet{}, ClosedSetView{}, err
 			}
 		}
-		if err := owner.commitClosedSet(next); err != nil {
-			owner.failure = err
+		if err := owner.commitClosedSet(ctx, next); err != nil {
+			if err != ctx.Err() {
+				owner.failure = err
+			}
 			return closedDomainSet{}, ClosedSetView{}, err
 		}
 	}
@@ -106,7 +109,7 @@ func (owner *ClosedSets) selectMembers(domain uint8, role *Owner) (closedDomainS
 
 // currentMember validates one already selected slot. It never activates a
 // domain, draws randomness, rotates an expired set, or selects an alternative.
-func (owner *ClosedSets) currentMember(domain, slot uint8) (ClosedSetMember, ClosedSetView, error) {
+func (owner *ClosedSets) currentMember(ctx context.Context, domain, slot uint8) (ClosedSetMember, ClosedSetView, error) {
 	owner.operations.Lock()
 	defer owner.operations.Unlock()
 	owner.mu.Lock()
@@ -116,7 +119,13 @@ func (owner *ClosedSets) currentMember(domain, slot uint8) (ClosedSetMember, Clo
 	if unavailable {
 		return ClosedSetMember{}, ClosedSetView{}, errors.New("closed Entry member unavailable")
 	}
+	if err := ctx.Err(); err != nil {
+		return ClosedSetMember{}, ClosedSetView{}, err
+	}
 	view, err := owner.current()
+	if canceled := ctx.Err(); canceled != nil {
+		return ClosedSetMember{}, ClosedSetView{}, errors.Join(canceled, err)
+	}
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
 	if owner.closed || owner.failure != nil {

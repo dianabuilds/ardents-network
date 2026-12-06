@@ -1,6 +1,8 @@
 package selection
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -132,6 +134,62 @@ func TestRetainedInstallationRefusesForeignNetworkBeforePointerRecovery(t *testi
 	}
 }
 
+// Exercise the two Reader openings that can repair a retained pointer. The
+// observer supplies a stable view and cancels only the caller being opened.
+func TestCanceledOpeningPreservesMissingSelectionPointer(t *testing.T) {
+	for _, target := range []string{"entry", "interior"} {
+		t.Run(target, func(t *testing.T) {
+			view := installationView(t, 1)
+			entry, interior := ownedRootFixture(t), ownedRootFixture(t)
+			setup, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var cancelAtObservation bool
+			config := InstallationConfig{EntryRoot: entry, Current: func() (network.RuntimeView, error) {
+				if cancelAtObservation {
+					cancel()
+				}
+				return view, nil
+			}}
+			role := RoleConfig{InteriorRoot: interior, Domain: 3}
+			if err := InitializeInstallation(config, role); err != nil {
+				t.Fatal(err)
+			}
+			root := entry
+			var shared *Installation
+			if target == "interior" {
+				root = interior
+				var err error
+				shared, err = OpenRetainedInstallation(config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer shared.Close()
+			}
+			open := func(ctx context.Context) error {
+				if shared != nil {
+					owner, err := shared.BorrowContext(ctx, role)
+					return errors.Join(err, owner.Close())
+				}
+				owner, err := OpenInstallationContext(ctx, config)
+				return errors.Join(err, owner.Close())
+			}
+			original := entryHistoryFiles(t, root)
+			if err := os.Remove(filepath.Join(root, "current")); err != nil {
+				t.Fatal(err)
+			}
+			missing := entryHistoryFiles(t, root)
+			cancelAtObservation = true
+			if err := open(setup); !errors.Is(err, context.Canceled) || !maps.Equal(missing, entryHistoryFiles(t, root)) {
+				t.Fatal("canceled opening changed retained history or lost cancellation", err)
+			}
+			cancelAtObservation = false
+			if err := open(t.Context()); err != nil || !maps.Equal(original, entryHistoryFiles(t, root)) {
+				t.Fatal("independent opening did not recover exactly the original pointer", err)
+			}
+		})
+	}
+}
+
 func entryHistoryFiles(t *testing.T, root string) map[string]string {
 	t.Helper()
 	entries, err := os.ReadDir(root)
@@ -206,7 +264,7 @@ func TestRetainedInstallationRefusesLostHistoryWithoutMutation(t *testing.T) {
 
 func TestRetainedEntryContentsLossCannotResampleBeforeExpiry(t *testing.T) {
 	config, view := closedEntryFixture(t)
-	owner, err := openClosedSets(config)
+	owner, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +283,7 @@ func TestRetainedEntryContentsLossCannotResampleBeforeExpiry(t *testing.T) {
 	}
 	view.Candidates = remaining
 	openRetained := func() (*ClosedSets, error) {
-		return openClosedSetsMode(config, closedSetRetained, acquireRetainedRootLease)
+		return openClosedSetsMode(t.Context(), config, closedSetRetained, acquireRetainedRootLease)
 	}
 	owner, err = openRetained()
 	if err != nil {

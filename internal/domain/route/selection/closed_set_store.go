@@ -1,6 +1,7 @@
 package selection
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -23,20 +24,23 @@ const (
 // OpenClosedSets opens a fresh or previously committed closed Entry selection
 // owner. Initial creation and subsequent commits precede every returned set;
 // ambiguous interrupted creation refuses instead of drawing replacement peers.
-func openClosedSets(config ClosedSetConfig) (*ClosedSets, error) {
-	return openClosedSetsWithLease(config, acquireRootLease)
+func openClosedSets(ctx context.Context, config ClosedSetConfig) (*ClosedSets, error) {
+	return openClosedSetsWithLease(ctx, config, acquireRootLease)
 }
 
-func openClosedSetsWithLease(config ClosedSetConfig, acquire func(string) (rootLease, error)) (_ *ClosedSets, resultErr error) {
-	return openClosedSetsMode(config, closedSetEither, acquire)
+func openClosedSetsWithLease(ctx context.Context, config ClosedSetConfig, acquire func(string) (rootLease, error)) (_ *ClosedSets, resultErr error) {
+	return openClosedSetsMode(ctx, config, closedSetEither, acquire)
 }
 
-func openClosedSetsMode(config ClosedSetConfig, opening closedSetOpening, acquire func(string) (rootLease, error)) (_ *ClosedSets, resultErr error) {
+func openClosedSetsMode(ctx context.Context, config ClosedSetConfig, opening closedSetOpening, acquire func(string) (rootLease, error)) (_ *ClosedSets, resultErr error) {
 	if config.Root == "" || config.NetworkID == [32]byte{} || config.Current == nil {
 		return nil, errors.New("closed Entry setup incomplete")
 	}
 	root, err := filepath.Abs(config.Root)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if opening == closedSetEither {
@@ -65,6 +69,9 @@ func openClosedSetsMode(config ClosedSetConfig, opening closedSetOpening, acquir
 	if err := validateRootPermissions(root); err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	lease, err := acquire(root)
 	if err != nil {
 		return nil, err
@@ -77,6 +84,8 @@ func openClosedSetsMode(config ClosedSetConfig, opening closedSetOpening, acquir
 	}()
 	owner := &ClosedSets{root: root, lease: lease, current: config.Current, state: closedSetState{Version: 1, NetworkID: config.NetworkID}}
 	if fresh {
+		// The creating lease claimed this vacant root. Finish initialization
+		// so caller cancellation cannot strand an ambiguous partial history.
 		entries, err := os.ReadDir(root)
 		if err != nil || len(entries) != 1 || entries[0].Name() != rootLockName {
 			return nil, errors.New("closed Entry root changed before claim")
@@ -84,15 +93,18 @@ func openClosedSetsMode(config ClosedSetConfig, opening closedSetOpening, acquir
 		if err := writeExclusive(filepath.Join(root, closedSetMarker), []byte("ardents-entry-set-v1\n")); err != nil {
 			return nil, err
 		}
-		if err := owner.commitClosedSet(owner.state); err != nil {
+		if err := owner.commitClosedSet(context.Background(), owner.state); err != nil {
 			return nil, err
 		}
 	} else {
 		if err := inspectClosedSetRoot(root); err != nil {
 			return nil, err
 		}
-		retained, name, err := loadClosedSets(root, config.NetworkID)
+		retained, name, err := loadClosedSets(ctx, root, config.NetworkID)
 		if err != nil {
+			if err == ctx.Err() {
+				return nil, err
+			}
 			return nil, errors.New("closed Entry retained authority unavailable")
 		}
 		owner.state, owner.name = retained, name
@@ -111,7 +123,7 @@ func inspectClosedSetRoot(root string) error {
 	return inspectStoreRoot(root, closedSetGrammar())
 }
 
-func loadClosedSets(root string, network [32]byte) (closedSetState, string, error) {
+func loadClosedSets(ctx context.Context, root string, network [32]byte) (closedSetState, string, error) {
 	floor, exists, err := loadWatermark(root)
 	if err != nil || !exists {
 		return closedSetState{}, "", errors.New("closed Entry floor unavailable")
@@ -139,6 +151,9 @@ func loadClosedSets(root string, network [32]byte) (closedSetState, string, erro
 		if err != nil || prior.Generation+1 != retained.Generation || prior.NetworkID != retained.NetworkID {
 			return closedSetState{}, "", errors.New("closed Entry predecessor unavailable")
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return closedSetState{}, "", err
 	}
 	if name != floor.name {
 		if err := replaceCurrent(root, floor.name); err != nil {
@@ -177,8 +192,8 @@ func validClosedSetState(retained closedSetState) bool {
 	return true
 }
 
-func (owner *ClosedSets) commitClosedSet(next closedSetState) error {
-	next, name, err := commitStoreGeneration(owner.root, owner.state, owner.name, next, closedSetGrammar())
+func (owner *ClosedSets) commitClosedSet(ctx context.Context, next closedSetState) error {
+	next, name, err := commitStoreGeneration(ctx, owner.root, owner.state, owner.name, next, closedSetGrammar())
 	if err != nil {
 		return err
 	}

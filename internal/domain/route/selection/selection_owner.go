@@ -1,6 +1,7 @@
 package selection
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"time"
@@ -68,20 +69,32 @@ func (o *Owner) candidates(view network.RuntimeView, subrole uint8) []ClosedSetM
 }
 
 func (o *Owner) Select() (Leg, error) {
+	return o.SelectContext(context.Background())
+}
+
+// SelectContext binds selection effects to this caller while retaining the
+// installation's original Network observer and serialized Entry/Interior order.
+func (o *Owner) SelectContext(ctx context.Context) (Leg, error) {
+	if ctx == nil {
+		return Leg{}, errors.New("route selection context unavailable")
+	}
 	o.selection.Lock()
 	defer o.selection.Unlock()
-	if err := o.available(); err != nil {
+	if err := o.available(ctx); err != nil {
 		return Leg{}, err
 	}
-	entrySet, initial, err := o.entries.selectMembers(o.domain, o)
+	entrySet, initial, err := o.entries.selectMembers(ctx, o.domain, o)
 	if err != nil {
 		return Leg{}, err
 	}
 	entries := entrySet.Members
-	if err := o.available(); err != nil {
+	if err := o.available(ctx); err != nil {
 		return Leg{}, err
 	}
 	view, err := o.current()
+	if canceled := ctx.Err(); canceled != nil {
+		return Leg{}, errors.Join(canceled, err)
+	}
 	if err != nil {
 		return Leg{}, err
 	}
@@ -102,16 +115,19 @@ func (o *Owner) Select() (Leg, error) {
 			}
 		}
 	}
-	set, err := o.selectInterior(peers, pair, now, entrySet)
+	set, err := o.selectInterior(ctx, peers, pair, now, entrySet)
 	if err != nil {
 		return Leg{}, err
 	}
 	// Reobserve after both durable selection effects; retain from this same
 	// observation only after comparing every selected binding.
-	if err := o.available(); err != nil {
+	if err := o.available(ctx); err != nil {
 		return Leg{}, err
 	}
 	view, err = o.current()
+	if canceled := ctx.Err(); canceled != nil {
+		return Leg{}, errors.Join(canceled, err)
+	}
 	if err != nil {
 		return Leg{}, err
 	}
@@ -119,10 +135,10 @@ func (o *Owner) Select() (Leg, error) {
 		return Leg{}, errors.New("route selection observation changed")
 	}
 	now = view.ObservedAt()
-	if err := o.available(); err != nil {
+	if err := o.available(ctx); err != nil {
 		return Leg{}, err
 	}
-	currentEntry, latest, err := o.entries.currentMember(o.domain, 0)
+	currentEntry, latest, err := o.entries.currentMember(ctx, o.domain, 0)
 	if err != nil || currentEntry != entries[0] {
 		return Leg{}, errors.Join(errors.New("selected Entry unavailable"), err)
 	}
@@ -163,7 +179,7 @@ func (o *Owner) Select() (Leg, error) {
 	defer o.mu.Unlock()
 	o.entries.mu.Lock()
 	defer o.entries.mu.Unlock()
-	if err := o.availableLocked(); err != nil {
+	if err := o.availableLocked(ctx); err != nil {
 		return Leg{}, err
 	}
 	if !o.entries.retainsLocked(o.domain, entrySet, now) {
@@ -172,7 +188,7 @@ func (o *Owner) Select() (Leg, error) {
 	return Leg{Entry: entry, Interior: interior, EntryMember: entryMember, InteriorMember: interiorMember, Profile: view.ProfileBinding(), NotAfter: end, known: known}, nil
 }
 
-func (o *Owner) selectInterior(peers []route.Member, pair [2]route.Member, now time.Time, entrySet closedDomainSet) (route.InteriorSet, error) {
+func (o *Owner) selectInterior(ctx context.Context, peers []route.Member, pair [2]route.Member, now time.Time, entrySet closedDomainSet) (route.InteriorSet, error) {
 	// Hold the same Entry generation across the dependent local write. Neither
 	// this phase nor the final handoff performs a Network observation.
 	o.mu.Lock()
@@ -182,23 +198,26 @@ func (o *Owner) selectInterior(peers []route.Member, pair [2]route.Member, now t
 	if !o.entries.retainsLocked(o.domain, entrySet, now) {
 		return route.InteriorSet{}, errors.New("selected Entry set changed")
 	}
-	if err := o.availableLocked(); err != nil {
+	if err := o.availableLocked(ctx); err != nil {
 		return route.InteriorSet{}, err
 	}
-	return o.interior.selectPair(peers, pair, now)
+	return o.interior.selectPair(ctx, peers, pair, now)
 }
 
-func (o *Owner) availableLocked() error {
+func (o *Owner) availableLocked(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if o.closed || o.failure != nil {
 		return errors.Join(errors.New("route selection closed"), o.failure)
 	}
 	return o.installation.available()
 }
 
-func (o *Owner) available() error {
+func (o *Owner) available(ctx context.Context) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.availableLocked()
+	return o.availableLocked(ctx)
 }
 
 func (o *Owner) Close() error {

@@ -1,6 +1,7 @@
 package selection
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -28,12 +29,15 @@ type interiorStore struct {
 	failure    error
 }
 
-func openInteriorStoreMode(root string, network [32]byte, domain uint8, opening closedSetOpening) (_ *interiorStore, result error) {
+func openInteriorStoreMode(ctx context.Context, root string, network [32]byte, domain uint8, opening closedSetOpening) (_ *interiorStore, result error) {
 	absolute, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
 	root = absolute
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if opening == closedSetEither {
 		if err := inspectRoot(root); err != nil {
 			return nil, err
@@ -68,6 +72,9 @@ func openInteriorStoreMode(root string, network [32]byte, domain uint8, opening 
 		}
 		acquire = acquireRetainedRootLease
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	lease, err := acquire(root)
 	if err != nil {
 		return nil, err
@@ -79,6 +86,8 @@ func openInteriorStoreMode(root string, network [32]byte, domain uint8, opening 
 		}
 	}()
 	if fresh {
+		// The creating lease claimed this vacant root. Finish initialization
+		// so caller cancellation cannot strand an ambiguous partial history.
 		entries, err = os.ReadDir(root)
 		if err != nil || len(entries) != 1 || entries[0].Name() != rootLockName {
 			return nil, errors.New("interior root changed")
@@ -86,7 +95,7 @@ func openInteriorStoreMode(root string, network [32]byte, domain uint8, opening 
 		if err := writeExclusive(filepath.Join(root, interiorMarker), []byte("ardents-interior-set-v1\n")); err != nil {
 			return nil, err
 		}
-		if err := s.commit(s.record); err != nil {
+		if err := s.commit(context.Background(), s.record); err != nil {
 			return nil, err
 		}
 	} else {
@@ -120,6 +129,9 @@ func openInteriorStoreMode(root string, network [32]byte, domain uint8, opening 
 			if err != nil || prior.Generation+1 != record.Generation || prior.Network != network || prior.Domain != domain {
 				return nil, errors.New("interior predecessor unavailable")
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		if name != floor.name {
 			if err := replaceCurrent(root, floor.name); err != nil {
@@ -158,15 +170,15 @@ func validInteriorRecord(record interiorRecord) bool {
 	}
 	return record.Set.Check(candidates, record.Entries, record.Set.Chosen, record.Domain) == nil
 }
-func (s *interiorStore) commit(next interiorRecord) error {
-	next, name, err := commitStoreGeneration(s.root, s.record, s.name, next, interiorGrammar())
+func (s *interiorStore) commit(ctx context.Context, next interiorRecord) error {
+	next, name, err := commitStoreGeneration(ctx, s.root, s.record, s.name, next, interiorGrammar())
 	if err != nil {
 		return err
 	}
 	s.record, s.name = next, name
 	return nil
 }
-func (s *interiorStore) selectPair(candidates []route.Member, entries [2]route.Member, now time.Time) (route.InteriorSet, error) {
+func (s *interiorStore) selectPair(ctx context.Context, candidates []route.Member, entries [2]route.Member, now time.Time) (route.InteriorSet, error) {
 	if s.failure != nil {
 		return route.InteriorSet{}, s.failure
 	}
@@ -187,8 +199,10 @@ func (s *interiorStore) selectPair(candidates []route.Member, entries [2]route.M
 	next := s.record
 	next.Set = selected
 	next.Entries = entries
-	if err := s.commit(next); err != nil {
-		s.failure = err
+	if err := s.commit(ctx, next); err != nil {
+		if err != ctx.Err() {
+			s.failure = err
+		}
 		return route.InteriorSet{}, err
 	}
 	return selected, nil

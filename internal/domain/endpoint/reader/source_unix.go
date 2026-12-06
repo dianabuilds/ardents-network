@@ -27,7 +27,7 @@ type readerRoute struct {
 	borrowed     bool
 }
 
-func openReaderRoute(plan funding.Plan, authority funding.Authority, shared *funding.Parents) (_ *readerRoute, result error) {
+func openReaderRoute(ctx context.Context, plan funding.Plan, authority funding.Authority, shared *funding.Parents) (_ *readerRoute, result error) {
 	if shared != nil && !shared.Matches(plan) {
 		return nil, errors.New("shared Reader Route owners do not match")
 	}
@@ -39,18 +39,21 @@ func openReaderRoute(plan funding.Plan, authority funding.Authority, shared *fun
 	}()
 	var err error
 	if shared == nil {
-		route.installation, err = selection.OpenInstallation(selection.InstallationConfig{EntryRoot: plan.EntryRoot, Current: authority.Current, Exclusions: plan.Exclusions})
+		route.installation, err = selection.OpenInstallationContext(ctx, selection.InstallationConfig{EntryRoot: plan.EntryRoot, Current: authority.Current, Exclusions: plan.Exclusions})
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		route.installation, route.budget = shared.Entry(), shared.Budget()
 	}
-	route.selected, err = route.installation.Borrow(selection.RoleConfig{InteriorRoot: plan.InteriorRoot, Domain: 1})
+	route.selected, err = route.installation.BorrowContext(ctx, selection.RoleConfig{InteriorRoot: plan.InteriorRoot, Domain: 1})
 	if err != nil {
 		return nil, err
 	}
 	if shared == nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		route.budget, err = plan.OpenBudget()
 		if err != nil {
 			return nil, err

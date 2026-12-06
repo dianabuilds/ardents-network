@@ -2,6 +2,7 @@ package selection
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -117,7 +118,7 @@ func readStoreGeneration[T any](root, name string, g storeGrammar[T]) (T, error)
 // commitStoreGeneration durably commits the next generation. The exhaustion
 // guard observes the RETAINED generation (the value about to be incremented),
 // not the caller's next value which is immediately overwritten (G2).
-func commitStoreGeneration[T any](root string, retained T, retainedName string, next T, g storeGrammar[T]) (T, string, error) {
+func commitStoreGeneration[T any](ctx context.Context, root string, retained T, retainedName string, next T, g storeGrammar[T]) (T, string, error) {
 	var zero T
 	if g.generation(retained) == ^uint64(0) {
 		return zero, "", errors.New(g.exhausted)
@@ -131,6 +132,11 @@ func commitStoreGeneration[T any](root string, retained T, retainedName string, 
 		return zero, "", errors.New(g.bound)
 	}
 	name := sha256Hex(raw)
+	// The first staged write admits the whole transaction, including its
+	// watermark, pointer and pruning. Finish it even if the caller leaves.
+	if err := ctx.Err(); err != nil {
+		return zero, "", err
+	}
 	if err := writeGeneration(root, filepath.Join(root, "state-"+name), raw); err != nil {
 		return zero, "", err
 	}

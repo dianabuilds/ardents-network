@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/token"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
+	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
@@ -566,4 +569,157 @@ func TestColdSourceRetiresJoinedBootstrapBatchBothCarriers(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Start at the Reader's Funding handoff with separate operation and setup
+// contexts. Only the return of the shared signed State observation is held.
+func TestSourceSetupCancellationFencesRetainedSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		held    int
+		cancel  bool
+		carrier transport.CarrierProfile
+	}{
+		{"before-entry", 1, true, transport.ClosedCarrierTCP},
+		{"before-interior", 2, true, transport.ClosedCarrierTCP},
+		{"live", 1, false, transport.ClosedCarrierTCP},
+		{"live-quic", 1, false, transport.ClosedCarrierQUIC},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newRouteIssuerFixture(t, tc.carrier, nil, nil, nil, nil, true)
+			f := x.network
+			holder := routePermissionStock(t, f, admission.AllocationUser, [3]uint32{6, 4, 0})
+			plan := funding.Plan{EntryRoot: t.TempDir(), InteriorRoot: t.TempDir(), HostingRoot: processfixture.ProcessBudget(t),
+				Domain: 1, Deadline: time.Now().Add(25 * time.Second).UTC().Truncate(time.Second),
+				Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
+			for _, root := range []string{plan.EntryRoot, plan.InteriorRoot} {
+				if err := os.Chmod(root, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			role := selection.RoleConfig{InteriorRoot: plan.InteriorRoot, Domain: 1}
+			if err := selection.InitializeInstallation(selection.InstallationConfig{EntryRoot: plan.EntryRoot, Current: f.current}, role); err != nil {
+				t.Fatal(err)
+			}
+			operation, end := context.WithTimeout(t.Context(), 30*time.Second)
+			defer end()
+			setup, cancel := context.WithCancel(operation)
+			defer cancel()
+			reached, resume := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(resume) })
+			var active bool
+			var calls int
+			current := func() (network.RuntimeView, error) {
+				view, err := f.current()
+				if active {
+					calls++
+					if calls == tc.held {
+						close(reached)
+						<-resume
+					}
+				}
+				return view, err
+			}
+			shared, err := funding.OpenParents(plan, funding.Observe(current, f.authority.Witness, f.authority.Presentation))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer shared.Close()
+			owner, err := shared.Entry().Borrow(role)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer owner.Close()
+			beforeEntry, beforeInterior := retainedFiles(t, plan.EntryRoot), retainedFiles(t, plan.InteriorRoot)
+			beforeBudget, beforeStock := retainedFiles(t, plan.HostingRoot), holder.Status()
+			// Reserve and release each replace the journal. Pin its inode so
+			// even a fully refunded reservation is visible to this check.
+			journal, err := os.Open(filepath.Join(plan.HostingRoot, "budget.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer journal.Close()
+			originalJournal, err := journal.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			active = true
+			finished := make(chan struct{})
+			var source *prefix.Prefix
+			var openErr error
+			go func() {
+				defer close(finished)
+				source, _, _, openErr = funding.OpenSourceDuringSetup(operation, setup, plan, owner, shared.Budget(), fundingAuthority(f.authority), holder, 1, true, func(err error) {
+					if err != nil {
+						t.Error(err)
+					}
+				})
+			}()
+			defer func() {
+				unblock()
+				<-finished
+				if source != nil {
+					if err := source.Close(); err != nil {
+						t.Error(err)
+					}
+				}
+			}()
+			select {
+			case <-reached:
+			case <-finished:
+				t.Fatal("source returned before the held observation", openErr)
+			case <-operation.Done():
+				t.Fatal("shared observation not reached")
+			}
+			atEntry, atInterior := retainedFiles(t, plan.EntryRoot), retainedFiles(t, plan.InteriorRoot)
+			if tc.held == 1 && !maps.Equal(atEntry, beforeEntry) {
+				t.Fatal("first observation already changed Entry history")
+			}
+			if tc.held == 2 && atEntry["current"] == beforeEntry["current"] || !maps.Equal(atInterior, beforeInterior) {
+				t.Fatal("wrong retained generation at barrier")
+			}
+			if tc.cancel {
+				cancel()
+			}
+			unblock()
+			<-finished
+			entry, interior := retainedFiles(t, plan.EntryRoot), retainedFiles(t, plan.InteriorRoot)
+			if !tc.cancel {
+				if openErr != nil || source == nil || entry["current"] == beforeEntry["current"] || interior["current"] == beforeInterior["current"] || x.admissions.Load() == 0 {
+					t.Fatal("live setup did not commit both selections and open the admitted Source", openErr)
+				}
+				return
+			}
+			if !errors.Is(openErr, context.Canceled) || operation.Err() != nil || source != nil || !maps.Equal(entry, atEntry) || !maps.Equal(interior, atInterior) {
+				t.Fatalf("after canceled setup: Entry changed=%t Interior changed=%t Source=%v err=%v", !maps.Equal(entry, atEntry), !maps.Equal(interior, atInterior), source != nil, openErr)
+			}
+			currentJournal, err := os.Stat(journal.Name())
+			if err != nil || !os.SameFile(originalJournal, currentJournal) || !maps.Equal(beforeBudget, retainedFiles(t, plan.HostingRoot)) {
+				t.Fatal("canceled selection changed the Hosting journal", err)
+			}
+			if holder.Status() != beforeStock || x.admissions.Load() != 0 || x.bootstrapHolds.Load() != 0 || x.issuerAdmissionCalls.Load() != 0 {
+				t.Fatal("canceled selection reached Stock or receiving admission")
+			}
+			if _, err := owner.Select(); err != nil {
+				t.Fatal("independent selection lost its shared owner", err)
+			}
+		})
+	}
+}
+
+func retainedFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	names, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string]string, len(names))
+	for _, name := range names {
+		raw, err := os.ReadFile(filepath.Join(root, name.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name.Name()] = string(raw)
+	}
+	return files
 }

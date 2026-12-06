@@ -100,7 +100,7 @@ func TestSelectionStoresOpenOnWindowsOwnerOnlyRoots(t *testing.T) {
 	networkID := [32]byte{1}
 	view := ClosedSetView{NetworkID: networkID, Now: time.Unix(1_800_000_000, 0).UTC()}
 	entryRoot := ownedRootFixture(t)
-	entries, err := openClosedSets(ClosedSetConfig{Root: entryRoot, NetworkID: networkID,
+	entries, err := openClosedSets(t.Context(), ClosedSetConfig{Root: entryRoot, NetworkID: networkID,
 		Current: func() (ClosedSetView, error) { return view, nil }})
 	if err != nil {
 		t.Fatalf("open closed Entry store on Windows: %v", err)
@@ -119,7 +119,7 @@ func TestSelectionStoresOpenOnWindowsOwnerOnlyRoots(t *testing.T) {
 		requireOwnerOnlyDACL(t, filepath.Join(entryRoot, closedSetMarker), false, false)
 		requireOwnerOnlyDACL(t, filepath.Join(entryRoot, "current"), false, false)
 	}()
-	reopened, err := openClosedSets(ClosedSetConfig{Root: entryRoot, NetworkID: networkID,
+	reopened, err := openClosedSets(t.Context(), ClosedSetConfig{Root: entryRoot, NetworkID: networkID,
 		Current: func() (ClosedSetView, error) { return view, nil }})
 	if err != nil {
 		t.Fatalf("reopen retained closed Entry store on Windows: %v", err)
@@ -129,7 +129,7 @@ func TestSelectionStoresOpenOnWindowsOwnerOnlyRoots(t *testing.T) {
 	}
 
 	interiorRoot := ownedRootFixture(t)
-	interior, err := openInteriorStoreMode(interiorRoot, networkID, 1, closedSetFresh)
+	interior, err := openInteriorStoreMode(t.Context(), interiorRoot, networkID, 1, closedSetFresh)
 	if err != nil {
 		t.Fatalf("open Interior store on Windows: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestSelectionStoresOpenOnWindowsOwnerOnlyRoots(t *testing.T) {
 		requireOwnerOnlyDACL(t, interiorRoot, true, true)
 		requireOwnerOnlyDACL(t, filepath.Join(interiorRoot, interiorMarker), false, false)
 	}()
-	reopenedInterior, err := openInteriorStoreMode(interiorRoot, networkID, 1, closedSetEither)
+	reopenedInterior, err := openInteriorStoreMode(t.Context(), interiorRoot, networkID, 1, closedSetEither)
 	if err != nil {
 		t.Fatalf("reopen retained Interior store on Windows: %v", err)
 	}

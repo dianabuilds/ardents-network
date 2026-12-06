@@ -16,7 +16,7 @@ import (
 // only by the validator ("commit invalid"); the exhaustion guard was dead.
 func TestClosedSetCommitGuardsRetainedGenerationExhaustion(t *testing.T) {
 	config, _ := closedEntryFixture(t)
-	owner, err := openClosedSets(config)
+	owner, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestClosedSetCommitGuardsRetainedGenerationExhaustion(t *testing.T) {
 	}
 	next := owner.state
 	next.Generation = 0 // immediately overwritten; must not mask the retained guard
-	err = owner.commitClosedSet(next)
+	err = owner.commitClosedSet(t.Context(), next)
 	if err == nil || !strings.Contains(err.Error(), "closed Entry generation exhausted") {
 		t.Fatalf("exhausted commit = %v; want retained-generation exhaustion refusal", err)
 	}
@@ -40,7 +40,7 @@ func TestClosedSetCommitGuardsRetainedGenerationExhaustion(t *testing.T) {
 
 func TestInteriorCommitGuardsRetainedGenerationExhaustion(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "interior")
-	owner, err := openInteriorStoreMode(root, [32]byte{1}, 1, closedSetEither)
+	owner, err := openInteriorStoreMode(t.Context(), root, [32]byte{1}, 1, closedSetEither)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestInteriorCommitGuardsRetainedGenerationExhaustion(t *testing.T) {
 	owner.record.Generation = ^uint64(0)
 	next := owner.record
 	next.Generation = 0
-	if err := owner.commit(next); err == nil || !strings.Contains(err.Error(), "interior generation exhausted") {
+	if err := owner.commit(t.Context(), next); err == nil || !strings.Contains(err.Error(), "interior generation exhausted") {
 		t.Fatalf("exhausted commit = %v; want retained-generation exhaustion refusal", err)
 	}
 }
@@ -93,7 +93,7 @@ func TestGenerationReadRefusesTrailingDataUniformly(t *testing.T) {
 // retains the identical bytes without rewrite drift.
 func TestClosedSetCanonicalBytesUnchanged(t *testing.T) {
 	config, _ := closedEntryFixture(t)
-	owner, err := openClosedSets(config)
+	owner, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestClosedSetCanonicalBytesUnchanged(t *testing.T) {
 	if err != nil || sha256Hex(raw) != floor.name {
 		t.Fatalf("generation bytes do not match content address: %v", err)
 	}
-	reopened, err := openClosedSets(config)
+	reopened, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}

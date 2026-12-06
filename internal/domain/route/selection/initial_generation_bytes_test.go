@@ -23,7 +23,7 @@ func TestInitialGenerationMatchesIndependentBytes(t *testing.T) {
 	digest := sha256.Sum256(want)
 	name := hex.EncodeToString(digest[:])
 	config, _ := closedEntryFixture(t)
-	owner, err := openClosedSets(config)
+	owner, err := openClosedSets(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}

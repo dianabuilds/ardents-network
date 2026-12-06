@@ -21,7 +21,12 @@ before writing Interior and before issuing the Leg. The selection attempt
 requires the same Network profile binding across its observations and uses
 the latest observed time for its final checks. Closing an owner seals new
 effects and waits for its original observation before releasing its lease.
-A refusal after a completed write preserves the committed floor.
+Reader setup bounds its own selection on the participant's shared installation.
+Selection rechecks the calling setup after Network observation and before each
+Entry or Interior generation write or retained pointer repair. Once a write
+starts, Selection finishes that transaction. Cancellation between the two
+writes preserves the committed Entry and leaves Interior at its original floor.
+The installation keeps its participant-scoped Network observer for other callers.
 
 `selection.InitializeInstallation` explicitly prepares empty Entry and declared
 role Interior histories in existing vacant roots under a current Network

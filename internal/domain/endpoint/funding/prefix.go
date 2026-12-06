@@ -23,7 +23,7 @@ func PreparePrefix(ctx context.Context, plan Plan, selected *selection.Owner, bu
 	if err := ctx.Err(); err != nil {
 		return prefix.Config{}, err
 	}
-	leg, err := selected.Select()
+	leg, err := selected.SelectContext(ctx)
 	if err != nil {
 		return prefix.Config{}, err
 	}

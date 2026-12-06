@@ -38,7 +38,7 @@ func TestInteriorBorrowRefusesWithoutChangingRetainedRoot(t *testing.T) {
 				if scenario == "wrong-domain" {
 					domain = 4
 				}
-				owner, err := openInteriorStoreMode(root, [32]byte{networkID}, domain, closedSetEither)
+				owner, err := openInteriorStoreMode(t.Context(), root, [32]byte{networkID}, domain, closedSetEither)
 				if err != nil {
 					t.Fatal(err)
 				}
