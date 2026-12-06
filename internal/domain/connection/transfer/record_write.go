@@ -14,6 +14,40 @@ type RecordWrite struct {
 	consumed   bool
 }
 
+// DataSnapshot belongs to one physical writer. Its borrowed Data is valid
+// until that writer begins another Data record or discards the snapshot.
+// State and the write tickets never retain the snapshot.
+type DataSnapshot struct {
+	record wire.Data
+	buffer []byte
+}
+
+// Discard clears the complete buffer after the last original write returns.
+func (snapshot *DataSnapshot) Discard() {
+	clear(snapshot.buffer)
+	*snapshot = DataSnapshot{}
+}
+
+func (snapshot *DataSnapshot) copyData(generation, offset uint64, dataLimit int, first, second []byte) *wire.Data {
+	size := len(first) + len(second)
+	var record *wire.Data
+	var payload []byte
+	if snapshot == nil {
+		record = new(wire.Data)
+		payload = make([]byte, size)
+	} else {
+		if len(snapshot.buffer) != dataLimit {
+			snapshot.buffer = make([]byte, dataLimit)
+		}
+		record = &snapshot.record
+		payload = snapshot.buffer[:size:size]
+	}
+	copy(payload, first)
+	copy(payload[len(first):], second)
+	*record = wire.Data{AttachmentGeneration: generation, Offset: offset, Payload: payload}
+	return record
+}
+
 // RecordWritePending reports work for the original writer without acquiring a
 // ticket or exposing bytes. Terminal readiness may conservatively wake it.
 func (s *State) RecordWritePending() bool {
@@ -30,9 +64,26 @@ func (s *State) dataAcknowledgementDue() bool {
 }
 
 // BeginRecordWrite chooses the next ACK, Data or Terminal control record.
+// The returned Data owns its payload.
+func (s *State) BeginRecordWrite(dataLimit int) (wire.Record, *RecordWrite, error) {
+	return s.beginRecordWrite(dataLimit, nil)
+}
+
+// BeginRecordWriteInto copies Data into the writer's snapshot under the
+// caller's Stream lock. The caller finishes the original write before reusing
+// the snapshot and discards it when the actor exits. A nil snapshot gives Data
+// its own payload.
+//
 // An ACK cannot take two consecutive turns ahead of queued Data or Terminal.
 // A continuously receiving direction must still let the other direction send.
-func (s *State) BeginRecordWrite(dataLimit int) (wire.Record, *RecordWrite, error) {
+func (s *State) BeginRecordWriteInto(dataLimit int, snapshot *DataSnapshot) (wire.Record, *RecordWrite, error) {
+	if s.send.next == s.send.end {
+		return s.BeginRecordWrite(dataLimit)
+	}
+	return s.beginRecordWrite(dataLimit, snapshot)
+}
+
+func (s *State) beginRecordWrite(dataLimit int, snapshot *DataSnapshot) (wire.Record, *RecordWrite, error) {
 	ticket := &RecordWrite{owner: s, generation: s.Generation()}
 	ticket.self = ticket
 	if s.installationACKPending {
@@ -47,12 +98,12 @@ func (s *State) BeginRecordWrite(dataLimit int) (wire.Record, *RecordWrite, erro
 		return s.beginAcknowledgement(ticket), ticket, nil
 	}
 	if s.send.next != s.send.end {
-		data, err := s.send.beginWrite(dataLimit)
+		record, data, err := s.send.beginWrite(dataLimit, snapshot)
 		if data == nil || err != nil {
 			return wire.Record{}, nil, err
 		}
 		ticket.data = data
-		return wire.Record{Data: &data.record}, ticket, nil
+		return wire.Record{Data: record}, ticket, nil
 	}
 	control, err := s.terminal.beginWrite(s.send.next)
 	if err != nil {

@@ -2,6 +2,7 @@ package connection
 
 import (
 	"errors"
+	"io"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/recordio"
@@ -150,16 +151,42 @@ func (stream *Stream) acceptRecordLocked(record wire.Record) error {
 	return nil
 }
 
+// attachmentRecordWriter owns the two private Data buffers for one physical
+// actor. The buffers never follow the logical Stream to a replacement.
+type attachmentRecordWriter struct {
+	snapshot   transfer.DataSnapshot
+	envelope   []byte
+	dataLimit  int
+	continuous bool
+}
+
+func (writer *attachmentRecordWriter) write(physical io.Writer, record wire.Record) error {
+	if record.Data != nil {
+		return wire.WriteDataRecord(physical, record, writer.dataLimit, &writer.envelope)
+	}
+	if writer.continuous {
+		return wire.WriteContinuousRecord(physical, record)
+	}
+	return wire.Write(physical, record)
+}
+
+func (writer *attachmentRecordWriter) finish(records *attachmentRecords, result error) {
+	writer.snapshot.Discard()
+	clear(writer.envelope)
+	writer.envelope = nil
+	records.writerResult = result
+	close(records.writerDone)
+}
+
 // One serialized writer sends accepted Data before its Terminal. ACK serials
 // retain acknowledgements queued while another physical write is in flight.
 func (stream *Stream) writeRecords(records *attachmentRecords) {
 	var result error
-	defer func() { records.writerResult = result; close(records.writerDone) }()
-	dataLimit := records.physical.dataWriteLimit()
-	writeRecord := wire.Write
+	writer := attachmentRecordWriter{continuous: stream.continuous}
+	defer func() { writer.finish(records, result) }()
+	writer.dataLimit = records.physical.dataWriteLimit()
 	if stream.continuous {
-		dataLimit = wire.MaximumContinuousDataBytes
-		writeRecord = wire.WriteContinuousRecord
+		writer.dataLimit = wire.MaximumContinuousDataBytes
 	}
 	for {
 		if changed := stream.idleWriterChange(records); changed != nil {
@@ -179,7 +206,7 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 				return errIntegrity
 			}
 			var err error
-			record, ticket, err = stream.transfer.BeginRecordWrite(dataLimit)
+			record, ticket, err = stream.transfer.BeginRecordWriteInto(writer.dataLimit, &writer.snapshot)
 			if ticket == nil && err == nil {
 				changed = stream.changeLocked(recordWriteReady)
 			}
@@ -197,7 +224,7 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 			stream.waitChange(changed)
 			continue
 		}
-		writeErr := writeRecord(records.physical, record)
+		writeErr := writer.write(records.physical, record)
 		result = writeErr
 		err = stream.commit(func() error {
 			var finishErr error

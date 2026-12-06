@@ -31,7 +31,8 @@ type dataWrite struct {
 	self       *dataWrite
 	owner      *sendLedger
 	generation uint64
-	record     wire.Data
+	offset     uint64
+	end        uint64
 	consumed   bool
 }
 
@@ -101,29 +102,24 @@ func (ledger *sendLedger) closeInput() uint64 {
 
 // beginWrite replays retained bytes before admitting a later physical write.
 // Copying the record prevents a concurrent ACK from changing its payload.
-func (ledger *sendLedger) beginWrite(dataLimit int) (*dataWrite, error) {
+func (ledger *sendLedger) beginWrite(dataLimit int, snapshot *DataSnapshot) (*wire.Data, *dataWrite, error) {
 	if ledger.active != nil {
-		return nil, errors.New("data writer already retained")
+		return nil, nil, errors.New("data writer already retained")
 	}
 	if ledger.next == ledger.end {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if ledger.next < ledger.base || ledger.next > ledger.end || dataLimit <= 0 || dataLimit > ledger.dataLimit {
-		return nil, ErrIntegrity
+		return nil, nil, ErrIntegrity
 	}
 	size := min(ledger.end-ledger.next, uint64(dataLimit))
 	first, second := windowSpans(ledger.data, ledger.next, int(size))
-	payload := make([]byte, int(size))
-	copy(payload, first)
-	copy(payload[len(first):], second)
-	ticket := &dataWrite{owner: ledger, generation: ledger.generation, record: wire.Data{
-		AttachmentGeneration: ledger.generation, Offset: ledger.next,
-		Payload: payload,
-	}}
+	ticket := &dataWrite{owner: ledger, generation: ledger.generation, offset: ledger.next, end: ledger.next + size}
+	record := snapshot.copyData(ticket.generation, ticket.offset, dataLimit, first, second)
 	ticket.self = ticket
 	ledger.active = ticket
-	ledger.exposedEnd = max(ledger.exposedEnd, ledger.next+size)
-	return ticket, nil
+	ledger.exposedEnd = max(ledger.exposedEnd, ticket.end)
+	return record, ticket, nil
 }
 
 func (ledger *sendLedger) finishWrite(ticket *dataWrite, physicalErr error) (current bool, err error) {
@@ -140,7 +136,7 @@ func (ledger *sendLedger) finishWrite(ticket *dataWrite, physicalErr error) (cur
 	ticket.consumed = true
 	ledger.active = nil
 	if physicalErr == nil {
-		ledger.next = max(ledger.next, ticket.record.Offset+uint64(len(ticket.record.Payload)))
+		ledger.next = max(ledger.next, ticket.end)
 		ledger.markSent(ledger.next)
 	}
 	return true, physicalErr

@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
@@ -142,5 +143,77 @@ func TestContinuousReceiveLeavesTurnsForOutboundDataAndEOF(t *testing.T) {
 		if err := state.FinishRecordWrite(ticket, nil); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestBorrowedDataUsesExactLimitAndFinishesWithOriginalOffsets(t *testing.T) {
+	const limit = wire.MaximumDataBytes - 257
+	state, err := New(1, 64<<10, 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot DataSnapshot
+	if record, ticket, err := state.BeginRecordWriteInto(0, &snapshot); record.Data != nil || ticket != nil || err != nil || snapshot.buffer != nil {
+		t.Fatal("idle writer selected Data or allocated", err)
+	}
+	if err := state.AcceptRecord(wire.Record{Data: &wire.Data{AttachmentGeneration: 1, Payload: []byte{1}}}); err != nil {
+		t.Fatal(err)
+	}
+	ack, ticket, err := state.BeginRecordWriteInto(0, &snapshot)
+	if err != nil || ack.Acknowledgement == nil || ack.Acknowledgement.Offset != 1 || snapshot.buffer != nil {
+		t.Fatal("control record touched Data storage", err)
+	}
+	if err := state.FinishRecordWrite(ticket, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	payload := make([]byte, limit+13)
+	for i := range payload {
+		payload[i] = byte(i + 1)
+	}
+	if err := state.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []int{0, -1, wire.MaximumDataBytes + 1} {
+		if _, ticket, err := state.BeginRecordWriteInto(invalid, &snapshot); err != ErrIntegrity || ticket != nil || snapshot.buffer != nil {
+			t.Fatal("invalid Data limit allocated or selected Data", invalid, err)
+		}
+	}
+	first, ticket, err := state.BeginRecordWriteInto(limit, &snapshot)
+	if err != nil || first.Data == nil || len(first.Data.Payload) != limit ||
+		len(snapshot.buffer) != limit || cap(snapshot.buffer) != limit || !bytes.Equal(first.Data.Payload, payload[:limit]) {
+		t.Fatal("snapshot did not use the exact original limit", err)
+	}
+	buffer := snapshot.buffer
+	// The physical writer has returned. Discarding its borrowed record view
+	// cannot change the offsets committed by the ticket.
+	first.Data.Offset = 1
+	first.Data.Payload = nil
+	if err := state.FinishRecordWrite(ticket, nil); err != nil {
+		t.Fatal(err)
+	}
+	tail, ticket, err := state.BeginRecordWriteInto(limit, &snapshot)
+	if err != nil || tail.Data == nil || tail.Data.Offset != limit || tail.Data.AttachmentGeneration != 1 ||
+		!bytes.Equal(tail.Data.Payload, payload[limit:]) || &tail.Data.Payload[0] != &buffer[0] || cap(tail.Data.Payload) != 13 {
+		t.Fatal("partial tail used the wrong snapshot or physical offset", err)
+	}
+	if err := state.FinishRecordWrite(ticket, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := state.Write([]byte("owned")); err != nil {
+		t.Fatal(err)
+	}
+	owned, ticket, err := state.BeginRecordWrite(limit)
+	if err != nil || owned.Data == nil || owned.Data.Offset != uint64(len(payload)) {
+		t.Fatal("owning API lost the next offset", err)
+	}
+	if err := state.FinishRecordWrite(ticket, nil); err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Discard()
+	if snapshot.buffer != nil || snapshot.record.Payload != nil || !bytes.Equal(buffer, make([]byte, limit)) ||
+		string(owned.Data.Payload) != "owned" {
+		t.Fatal("discard retained the snapshot or changed the independently owned Data")
 	}
 }

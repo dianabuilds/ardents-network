@@ -32,16 +32,26 @@ const (
 // Write emits exactly one closed native record. It accepts no generic type,
 // unknown kind, profile, optional field, or caller-selected version.
 func Write(writer io.Writer, record Record) error {
-	return writeRecord(writer, record, MaximumDataBytes)
+	return writeRecord(writer, record, MaximumDataBytes, nil)
 }
 
 // WriteContinuousRecord emits one record on the ordinary byte stream.
 func WriteContinuousRecord(writer io.Writer, record Record) error {
-	return writeRecord(writer, record, MaximumContinuousDataBytes)
+	return writeRecord(writer, record, MaximumContinuousDataBytes, nil)
 }
 
-func writeRecord(writer io.Writer, record Record, dataLimit int) error {
-	envelope, err := encodeEnvelope(record, dataLimit)
+// WriteDataRecord emits canonical Data using the original writer's private
+// envelope buffer. The payload must be independent of the envelope. The
+// buffer is used through the synchronous Write and can then be reused.
+func WriteDataRecord(writer io.Writer, record Record, dataLimit int, envelope *[]byte) error {
+	if record.Data == nil || dataLimit <= 0 || dataLimit > MaximumContinuousDataBytes {
+		return errors.New("native Data is invalid")
+	}
+	return writeRecord(writer, record, dataLimit, envelope)
+}
+
+func writeRecord(writer io.Writer, record Record, dataLimit int, buffer *[]byte) error {
+	envelope, err := encodeEnvelope(record, dataLimit, buffer)
 	if err != nil {
 		return err
 	}
@@ -113,27 +123,36 @@ func readStream(reader io.Reader, dataLimit int) (StreamRecord, error) {
 // ChallengeDigest hashes the exact canonical Challenge envelope used by the
 // matching InstanceProof. It has no predecessor interpretation.
 func ChallengeDigest(challenge Challenge) ([32]byte, error) {
-	envelope, err := encodeEnvelope(Record{Challenge: &challenge}, MaximumDataBytes)
+	envelope, err := encodeEnvelope(Record{Challenge: &challenge}, MaximumDataBytes, nil)
 	if err != nil {
 		return [32]byte{}, err
 	}
 	return sha256.Sum256(envelope), nil
 }
 
-// encodeEnvelope builds the complete canonical envelope in one allocation:
-// prefix, length, common header and payload are written directly into the final
-// buffer, so the payload is copied once rather than through a separate body and
-// envelope (audit SW-1). The refused grammar and canonical bytes are unchanged.
-func encodeEnvelope(record Record, dataLimit int) ([]byte, error) {
-	kind, size, err := recordKindSize(record, dataLimit)
+// encodeEnvelope writes the prefix, length, common header and payload
+// directly into the final buffer. Only a physical Data writer supplies a
+// buffer sized for its Attachment's data limit.
+func encodeEnvelope(record Record, dataLimit int, buffer *[]byte) ([]byte, error) {
+	kind, payloadSize, err := recordKindSize(record, dataLimit)
 	if err != nil {
 		return nil, err
 	}
-	bodySize := commonHeaderSize + size
+	bodySize := commonHeaderSize + payloadSize
 	if bodySize > dataHeaderSize+dataLimit {
 		return nil, errors.New("native connection record body is oversized")
 	}
-	envelope := make([]byte, len(connectionPrefix)+2+bodySize)
+	envelopeSize := len(connectionPrefix) + 2 + bodySize
+	var envelope []byte
+	if buffer == nil {
+		envelope = make([]byte, envelopeSize)
+	} else {
+		bufferSize := dataLimit + DataEnvelopeOverhead
+		if len(*buffer) != bufferSize {
+			*buffer = make([]byte, bufferSize)
+		}
+		envelope = (*buffer)[:envelopeSize]
+	}
 	copy(envelope, connectionPrefix)
 	envelope[len(connectionPrefix)] = byte(bodySize >> 8)
 	envelope[len(connectionPrefix)+1] = byte(bodySize)

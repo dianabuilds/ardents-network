@@ -43,7 +43,7 @@ func TestMeasuredReplayAndUnreadQueuesPreserveBytesAcrossReplacement(t *testing.
 	if current(runtimeevent.ConnectionUnsentBytes) != 6 {
 		t.Fatal("accepted bytes did not enter the Application queue")
 	}
-	ticket, err := sender.beginWrite(wire.MaximumDataBytes)
+	_, ticket, err := sender.beginWrite(wire.MaximumDataBytes, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

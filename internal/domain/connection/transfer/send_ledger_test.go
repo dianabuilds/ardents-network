@@ -19,8 +19,8 @@ func TestSendRecoveryImmediatelyReplaysRetainedSuffix(t *testing.T) {
 		t.Fatal(err)
 	}
 	input[0] = 'X'
-	first, err := ledger.beginWrite(wire.MaximumDataBytes)
-	if err != nil || first == nil || string(first.record.Payload) != "request" {
+	firstRecord, first, err := ledger.beginWrite(wire.MaximumDataBytes, nil)
+	if err != nil || first == nil || string(firstRecord.Payload) != "request" {
 		t.Fatal("accepted bytes were not owned")
 	}
 	if err := ledger.acknowledge(1, 3); err != nil {
@@ -34,8 +34,8 @@ func TestSendRecoveryImmediatelyReplaysRetainedSuffix(t *testing.T) {
 		t.Fatal("stale writer changed replacement or erased error")
 	}
 	// No new Application input/EOF triggers this replay.
-	replay, err := ledger.beginWrite(wire.MaximumDataBytes)
-	if err != nil || replay == nil || replay.record.Offset != 3 || replay.record.AttachmentGeneration != 2 || string(replay.record.Payload) != "uest" {
+	replayRecord, replay, err := ledger.beginWrite(wire.MaximumDataBytes, nil)
+	if err != nil || replay == nil || replayRecord.Offset != 3 || replayRecord.AttachmentGeneration != 2 || string(replayRecord.Payload) != "uest" {
 		t.Fatal("immediate ordered suffix replay differs")
 	}
 	if current, err := ledger.finishWrite(replay, nil); !current || err != nil {
@@ -44,8 +44,8 @@ func TestSendRecoveryImmediatelyReplaysRetainedSuffix(t *testing.T) {
 	if err := ledger.accept([]byte("ok")); err != nil {
 		t.Fatal(err)
 	}
-	next, err := ledger.beginWrite(wire.MaximumDataBytes)
-	if err != nil || next == nil || next.record.Offset != 7 || string(next.record.Payload) != "ok" {
+	nextRecord, next, err := ledger.beginWrite(wire.MaximumDataBytes, nil)
+	if err != nil || next == nil || nextRecord.Offset != 7 || string(nextRecord.Payload) != "ok" {
 		t.Fatal("later bytes overtook replay")
 	}
 	if err := ledger.accept([]byte("!")); !errors.Is(err, ErrIntegrity) {
@@ -67,7 +67,7 @@ func TestSendQueueBoundAppliesBackpressureButAllowsReplay(t *testing.T) {
 		if err := ledger.accept(payload); err != nil {
 			t.Fatal(err)
 		}
-		ticket, err := ledger.beginWrite(wire.MaximumDataBytes)
+		_, ticket, err := ledger.beginWrite(wire.MaximumDataBytes, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,11 +84,11 @@ func TestSendQueueBoundAppliesBackpressureButAllowsReplay(t *testing.T) {
 	if err := ledger.replace(2, 0); err != nil {
 		t.Fatal(err)
 	}
-	replay, err := ledger.beginWrite(wire.MaximumDataBytes)
-	if err != nil || replay == nil || replay.record.Offset != 0 || !bytes.HasPrefix(payload, replay.record.Payload) || len(replay.record.Payload) == 0 {
+	replayRecord, replay, err := ledger.beginWrite(wire.MaximumDataBytes, nil)
+	if err != nil || replay == nil || replayRecord.Offset != 0 || !bytes.HasPrefix(payload, replayRecord.Payload) || len(replayRecord.Payload) == 0 {
 		t.Fatal("full queue blocked required replay")
 	}
-	exposed := uint64(len(replay.record.Payload))
+	exposed := uint64(len(replayRecord.Payload))
 	if err := ledger.acknowledge(2, exposed+1); !errors.Is(err, ErrIntegrity) {
 		t.Fatal("repacked record exposed a byte its writer never received", err)
 	}
@@ -111,7 +111,7 @@ func TestSendAcknowledgementRequiresExposedCurrentRange(t *testing.T) {
 	if err := ledger.acknowledge(1, 5); !errors.Is(err, ErrIntegrity) {
 		t.Fatal("unsent queued range acknowledged")
 	}
-	ticket, _ := ledger.beginWrite(wire.MaximumDataBytes)
+	_, ticket, _ := ledger.beginWrite(wire.MaximumDataBytes, nil)
 	if err := ledger.acknowledge(1, 5); err != nil {
 		t.Fatal("peer-observed in-flight range refused")
 	}
@@ -139,8 +139,8 @@ func TestSendWriterTicketsAndOffsetOverflow(t *testing.T) {
 	if err := ledger.accept([]byte("bytes")); err != nil {
 		t.Fatal(err)
 	}
-	ticket, _ := ledger.beginWrite(wire.MaximumDataBytes)
-	if _, err := ledger.beginWrite(wire.MaximumDataBytes); err == nil {
+	_, ticket, _ := ledger.beginWrite(wire.MaximumDataBytes, nil)
+	if _, _, err := ledger.beginWrite(wire.MaximumDataBytes, nil); err == nil {
 		t.Fatal("second physical writer admitted")
 	}
 	copyTicket := *ticket
@@ -178,8 +178,8 @@ func TestSendReplacementRefusesCopiedAndForeignWriteTickets(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			ticket, _ := ledger.beginWrite(wire.MaximumDataBytes)
-			foreignTicket, _ := foreign.beginWrite(wire.MaximumDataBytes)
+			_, ticket, _ := ledger.beginWrite(wire.MaximumDataBytes, nil)
+			_, foreignTicket, _ := foreign.beginWrite(wire.MaximumDataBytes, nil)
 			copied := *ticket
 			if replacement {
 				if err := ledger.replace(2, 0); err != nil {
@@ -202,8 +202,8 @@ func TestSendReplacementRefusesCopiedAndForeignWriteTickets(t *testing.T) {
 				t.Fatal("rejected foreign ticket lost original completion", current, err)
 			}
 			if replacement {
-				replay, err := ledger.beginWrite(wire.MaximumDataBytes)
-				if err != nil || replay.record.AttachmentGeneration != 2 || replay.record.Offset != 0 || string(replay.record.Payload) != "bytes" {
+				replayRecord, _, err := ledger.beginWrite(wire.MaximumDataBytes, nil)
+				if err != nil || replayRecord.AttachmentGeneration != 2 || replayRecord.Offset != 0 || string(replayRecord.Payload) != "bytes" {
 					t.Fatal("rejected writer damaged immediate replay", err)
 				}
 			}
@@ -217,7 +217,7 @@ func TestSendReplacementCannotAcknowledgeUnreplayedOldExposure(t *testing.T) {
 		if err := ledger.accept(bytes.Repeat([]byte{42}, size)); err != nil {
 			t.Fatal(err)
 		}
-		ticket, err := ledger.beginWrite(wire.MaximumDataBytes)
+		_, ticket, err := ledger.beginWrite(wire.MaximumDataBytes, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -238,14 +238,14 @@ func TestSendReplacementCannotAcknowledgeUnreplayedOldExposure(t *testing.T) {
 		t.Fatal("exact Continuity-committed ACK refused")
 	}
 	const replacementDataLimit = wire.MaximumDataBytes - 128
-	replay, err := ledger.beginWrite(replacementDataLimit)
-	if err != nil || replay == nil || replay.record.Offset != 100 || len(replay.record.Payload) != replacementDataLimit {
+	replayRecord, replay, err := ledger.beginWrite(replacementDataLimit, nil)
+	if err != nil || replay == nil || replayRecord.Offset != 100 || len(replayRecord.Payload) != replacementDataLimit {
 		t.Fatal("replacement did not immediately expose first ordered suffix")
 	}
 	if err := ledger.acknowledge(2, 20000); !errors.Is(err, ErrIntegrity) {
 		t.Fatal("new Attachment acknowledged beyond its current replay writer")
 	}
-	exposed := replay.record.Offset + uint64(len(replay.record.Payload))
+	exposed := replayRecord.Offset + uint64(len(replayRecord.Payload))
 	if err := ledger.acknowledge(2, exposed+1); !errors.Is(err, ErrIntegrity) {
 		t.Fatal("unwritten byte crossed the replacement's in-flight range")
 	}
@@ -277,11 +277,11 @@ func TestSendReplayKeepsOneWindowAcrossWraps(t *testing.T) {
 		if &ledger.data[0] != storage || cap(ledger.data) != logicalQueueLimit {
 			t.Fatal("writer changed its original bounded allocation")
 		}
-		ticket, err := ledger.beginWrite(wire.MaximumDataBytes)
+		record, ticket, err := ledger.beginWrite(wire.MaximumDataBytes, nil)
 		if err != nil || ticket == nil {
 			t.Fatal("writer unavailable", err)
 		}
-		if !bytes.Equal(ticket.record.Payload, payload) {
+		if !bytes.Equal(record.Payload, payload) {
 			t.Fatal("exposed payload differs")
 		}
 		if _, err := ledger.finishWrite(ticket, nil); err != nil {
@@ -298,8 +298,8 @@ func TestSendReplayKeepsOneWindowAcrossWraps(t *testing.T) {
 	if err := ledger.accept(suffix); err != nil {
 		t.Fatal(err)
 	}
-	ticket, err := ledger.beginWrite(wire.MaximumDataBytes)
-	if err != nil || ticket == nil || !bytes.Equal(ticket.record.Payload, suffix) {
+	record, ticket, err := ledger.beginWrite(wire.MaximumDataBytes, nil)
+	if err != nil || ticket == nil || !bytes.Equal(record.Payload, suffix) {
 		t.Fatal("replay after wrapping differs")
 	}
 }

@@ -455,3 +455,53 @@ func TestRecordDirectValidationPreservesRefusalGrammar(t *testing.T) {
 		})
 	}
 }
+
+func TestBorrowedDataEnvelopeIsCanonicalAtOriginalLimits(t *testing.T) {
+	for _, limit := range []int{MaximumDataBytes, MaximumDataBytes - 257, MaximumContinuousDataBytes} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			var envelope []byte
+			for _, size := range []int{limit, 13} {
+				payload := make([]byte, size)
+				for i := range payload {
+					payload[i] = byte(i*19 + 7)
+				}
+				record := Record{Data: &Data{7, 18, payload}}
+				data := binary.BigEndian.AppendUint16(independentOffsets(7, 18), uint16(size))
+				want := independentEnvelope(4, append(data, payload...))
+				var physical bytes.Buffer
+				old := envelope
+				if err := WriteDataRecord(&physical, record, limit, &envelope); err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(physical.Bytes(), want) || len(envelope) != limit+DataEnvelopeOverhead ||
+					cap(envelope) != limit+DataEnvelopeOverhead || len(old) != 0 && &envelope[0] != &old[0] {
+					t.Fatal("borrowed envelope changed canonical bytes, capacity or reuse")
+				}
+			}
+		})
+	}
+
+	var envelope []byte
+	output := &shortRecordWriter{}
+	valid := Record{Data: &Data{1, 9, []byte{3}}}
+	for _, invalid := range []struct {
+		record Record
+		limit  int
+	}{
+		{Record{Data: &Data{1, 0, nil}}, MaximumDataBytes},
+		{Record{Data: valid.Data, Terminal: &Terminal{1, 10}}, MaximumDataBytes},
+		{Record{Data: &Data{1, 0, []byte{1, 2}}}, 1},
+		{valid, 0},
+		{valid, MaximumContinuousDataBytes + 1},
+	} {
+		if err := WriteDataRecord(output, invalid.record, invalid.limit, &envelope); err == nil {
+			t.Fatal("invalid borrowed record accepted")
+		}
+	}
+	if envelope != nil || output.calls != 0 {
+		t.Fatal("invalid Data allocated or reached physical Write")
+	}
+	if err := WriteDataRecord(output, valid, MaximumDataBytes, &envelope); err != io.ErrShortWrite || output.calls != 1 {
+		t.Fatal("short borrowed record write changed outcome", err)
+	}
+}

@@ -14,7 +14,7 @@ func TestReplacementPreflightPreservesPendingByteState(t *testing.T) {
 	if err := send.accept([]byte("request")); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := send.beginWrite(wire.MaximumDataBytes)
+	_, pending, err := send.beginWrite(wire.MaximumDataBytes, nil)
 	if err != nil || pending == nil {
 		t.Fatal("pending writer unavailable", err)
 	}

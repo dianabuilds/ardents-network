@@ -851,6 +851,12 @@ reserved, that stream uses its base window. A new Attachment stages cursor
 updates after the former record actors join and reuses both original
 buffers and the same reservation. Final retirement joins the original
 actors, drops the payload buffers and then returns the reservation.
+Each physical writer lazily allocates its own Data snapshot and encoded
+envelope, bounded by that Attachment's Data limit and the same limit plus
+the wire envelope overhead. The snapshot copies the replay range under the
+Stream lock so an authenticated ACK can release and refill those slots during
+the physical write. Both buffers are cleared before the writer publishes its
+completion. The replay window reservation continues to belong to the Stream.
 Diagnostics report unsent Application bytes and retained unconfirmed bytes
 independently.
 Read planning observes the available count. The sole copy into caller memory follows the final original-owner fences under
