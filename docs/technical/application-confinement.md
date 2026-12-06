@@ -362,7 +362,10 @@ If manager properties are unavailable or identify another invocation, cleanup
 keeps observing the original pinned cgroup through that deadline without
 stopping the replacement. A changed invocation remains a cleanup failure even
 after the original cgroup empties; manager unavailability can be accepted only
-when the original pinned cgroup itself is observed removed.
+when the original pinned cgroup itself is observed removed before the deadline
+and the original observation had no error. In that branch, `populated=0` is
+intermediate. Cleanup polls the same descriptor every 20 ms within the
+independent eight-second join deadline.
 The [kernel populated field](https://docs.kernel.org/admin-guide/cgroup-v2.html#un-populated-notification)
 includes descendants. Removal is recognized only by `ENODEV` on that already
 verified core events file, including its seek operation; a missing pathname,

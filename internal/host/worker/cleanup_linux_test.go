@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -159,29 +160,89 @@ func TestDocumentWorkerCleanupJoinsOriginalCgroupAfterInvocationChange(t *testin
 	}
 }
 
-func TestDocumentWorkerCleanupJoinsOriginalCgroupWhenManagerUnavailable(t *testing.T) {
-	instance, _, _ := cleanupObservation(t)
-	owner := &Cleanup{instance: instance}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	reads, stops := 0, 0
-	err := owner.joinObserved(ctx,
-		func(*os.File) (bool, bool, error) {
-			reads++
-			return false, reads < 3, nil
-		},
-		func(context.Context, string, string) (properties, properties, error) {
-			return nil, nil, errors.New("manager unavailable")
-		},
-		func(context.Context, string, string) error {
-			stops++
-			return nil
+func TestDocumentWorkerCleanupWaitsForRemovalWithoutManager(t *testing.T) {
+	const timeout = 8 * time.Second
+	readErr := errors.New("pinned events read failed")
+	for _, tc := range []struct {
+		name         string
+		removedAt    time.Duration
+		readErrorAt  time.Duration
+		wantReturn   time.Duration
+		initialError bool
+		wantTimeout  bool
+	}{
+		{name: "empty then removed", removedAt: 110 * time.Millisecond, wantReturn: 120 * time.Millisecond},
+		{name: "stays empty", wantReturn: timeout, wantTimeout: true},
+		{name: "empty then read fails", readErrorAt: 70 * time.Millisecond, wantReturn: 80 * time.Millisecond},
+		{name: "read returns removal after deadline", removedAt: timeout + time.Millisecond, wantReturn: timeout + time.Millisecond, wantTimeout: true},
+		{name: "initial read fails before removal", initialError: true, removedAt: 110 * time.Millisecond, wantReturn: 120 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				ctx, cancel := context.WithTimeout(t.Context(), timeout)
+				defer cancel()
+				pin := new(os.File)
+				var first error
+				var reports int
+				owner := &Cleanup{events: pin, firstFailure: func(err error) {
+					first = err
+					reports++
+				}}
+				emptySeen := false
+				err := owner.joinObserved(ctx, func(file *os.File) (bool, bool, error) {
+					if file != pin {
+						t.Fatal("cleanup changed the pinned events descriptor")
+					}
+					elapsed := time.Since(start)
+					if tc.initialError && elapsed == 0 && first == nil {
+						return false, false, readErr
+					}
+					// A read begun before expiry can return after the deadline.
+					if tc.removedAt > timeout && elapsed == timeout-20*time.Millisecond {
+						time.Sleep(tc.removedAt - elapsed)
+						elapsed = time.Since(start)
+					}
+					switch {
+					case tc.readErrorAt > 0 && elapsed >= tc.readErrorAt:
+						return false, false, readErr
+					case tc.removedAt > 0 && elapsed >= tc.removedAt:
+						return true, false, nil
+					case elapsed < 20*time.Millisecond:
+						return false, true, nil
+					default:
+						emptySeen = true
+						return false, false, nil
+					}
+				}, func(context.Context, string, string) (properties, properties, error) {
+					return nil, nil, errors.New("manager unavailable")
+				}, func(context.Context, string, string) error {
+					t.Fatal("requested Stop without the original invocation")
+					return nil
+				})
+				if elapsed := time.Since(start); elapsed != tc.wantReturn || !emptySeen {
+					t.Fatalf("join returned at %v, want %v after observing empty: %v", elapsed, tc.wantReturn, err)
+				}
+				switch {
+				case tc.initialError:
+					if first != readErr || !errors.Is(err, readErr) || reports != 1 {
+						t.Fatalf("initial error lost: reports=%d first=%v result=%v", reports, first, err)
+					}
+				case tc.readErrorAt > 0:
+					if !errors.Is(first, readErr) || !errors.Is(err, readErr) || reports != 1 {
+						t.Fatalf("read error lost: reports=%d first=%v result=%v", reports, first, err)
+					}
+				case tc.wantTimeout:
+					if err == nil || first != err || reports != 1 || !strings.Contains(err.Error(), "cgroup cleanup did not complete") {
+						t.Fatalf("deadline failure: reports=%d first=%v result=%v", reports, first, err)
+					}
+				default:
+					if err != nil || reports != 0 {
+						t.Fatalf("verified removal: reports=%d result=%v", reports, err)
+					}
+				}
+			})
 		})
-	if err == nil || err.Error() != "document worker cleanup invocation is unavailable" {
-		t.Fatalf("unavailable manager result: %v", err)
-	}
-	if reads < 3 || stops != 0 {
-		t.Fatalf("original cgroup observations=%d, replacement stops=%d", reads, stops)
 	}
 }
 

@@ -122,8 +122,9 @@ func (owner *Cleanup) waitOriginalCgroup(
 	ctx context.Context,
 	read func(*os.File) (bool, bool, error),
 	initialErr, identityErr error,
-	acceptRemoval bool,
+	requireRemoval bool,
 ) error {
+	deadline, bounded := ctx.Deadline()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -133,8 +134,10 @@ func (owner *Cleanup) waitOriginalCgroup(
 			owner.reportFailure(result)
 			return result
 		}
-		if (gone || !populated) && ctx.Err() == nil {
-			if gone && acceptRemoval && initialErr == nil {
+		// An empty subtree can still exist after the manager loses the unit.
+		joined := gone || (!requireRemoval && !populated)
+		if joined && ctx.Err() == nil && (!bounded || time.Now().Before(deadline)) {
+			if requireRemoval && initialErr == nil {
 				return nil
 			}
 			result := errors.Join(initialErr, identityErr)
