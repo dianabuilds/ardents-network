@@ -1,12 +1,15 @@
 package client
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"sync"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 )
+
+var errOutputAfterTerminal = fmt.Errorf("application stream completed: %w", net.ErrClosed)
 
 type clientTransport interface {
 	io.ReadWriteCloser
@@ -58,8 +61,8 @@ func (connection *client) Write(source []byte) (int, error) {
 	if connection == nil || connection.connection == nil {
 		return 0, net.ErrClosed
 	}
-	if !connection.beginOperation() {
-		return 0, net.ErrClosed
+	if err := connection.beginOperation(); err != nil {
+		return 0, err
 	}
 	defer connection.outputOperations.Done()
 	connection.writeMu.Lock()
@@ -93,8 +96,8 @@ func (connection *client) CloseInput() error {
 		return nil
 	}
 	connection.inputOnce.Do(func() {
-		if !connection.beginOperation() {
-			connection.inputErr = net.ErrClosed
+		if err := connection.beginOperation(); err != nil {
+			connection.inputErr = err
 			return
 		}
 		defer connection.outputOperations.Done()
@@ -111,14 +114,17 @@ func (connection *client) CloseInput() error {
 	return connection.inputErr
 }
 
-func (connection *client) beginOperation() bool {
+func (connection *client) beginOperation() error {
 	connection.stateMu.Lock()
 	defer connection.stateMu.Unlock()
-	if connection.closing || connection.terminal {
-		return false
+	if connection.closing {
+		return net.ErrClosed
+	}
+	if connection.terminal {
+		return errOutputAfterTerminal
 	}
 	connection.outputOperations.Add(1)
-	return true
+	return nil
 }
 
 func (connection *client) isClosing() bool {

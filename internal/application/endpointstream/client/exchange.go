@@ -45,7 +45,9 @@ func exchangeStream(ctx context.Context, stream endpointstream.Stream, input io.
 				// A verified terminal can interrupt an otherwise idle stdin.
 				interrupted := inputInterrupted && (errors.Is(err, os.ErrClosed) ||
 					errors.Is(err, io.ErrClosedPipe) || errors.Is(err, net.ErrClosed))
-				if err != nil && !interrupted {
+				// Output admission can observe the terminal before this select
+				// receives Done. Let stdout drain and use the original outcome.
+				if err != nil && !interrupted && !errors.Is(err, errOutputAfterTerminal) {
 					sendErr = err
 					cancel()
 				}
