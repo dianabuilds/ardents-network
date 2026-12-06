@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,6 +172,16 @@ type halfClosedReader struct {
 	done                                         chan endpointstream.Outcome
 }
 
+func newHalfClosedReader(t *testing.T) (*halfClosedReader, *io.PipeWriter) {
+	t.Helper()
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = writer.Close() })
+	return &halfClosedReader{
+		output: reader, reading: make(chan struct{}), input: make(chan struct{}), returnInput: make(chan struct{}),
+		closing: make(chan struct{}), retire: make(chan struct{}), done: make(chan endpointstream.Outcome, 1),
+	}, writer
+}
+
 func (s *halfClosedReader) Open(context.Context, endpointstream.Request) (endpointstream.Stream, error) {
 	return s, nil
 }
@@ -185,9 +196,9 @@ func (s *halfClosedReader) CloseInput() error {
 	<-s.returnInput
 	return nil
 }
-func (s *halfClosedReader) finish(class endpointstream.OutcomeClass) {
+func (s *halfClosedReader) finish(outcome endpointstream.Outcome) {
 	s.terminalOnce.Do(func() {
-		s.done <- endpointstream.Outcome{Class: class}
+		s.done <- outcome
 		close(s.done)
 	})
 }
@@ -195,7 +206,7 @@ func (s *halfClosedReader) Close() error {
 	s.closeOnce.Do(func() {
 		close(s.closing)
 		_ = s.output.Close()
-		s.finish(endpointstream.LocalCancellation)
+		s.finish(endpointstream.Outcome{Class: endpointstream.LocalCancellation})
 	})
 	<-s.retire
 	return nil
@@ -204,12 +215,7 @@ func (s *halfClosedReader) Close() error {
 func TestReaderPeerLifetimeAfterCloseInput(t *testing.T) {
 	for _, scenario := range []string{"disconnect-before-registration", "disconnect-after-registration", "reverse", "server-close"} {
 		t.Run(scenario, func(t *testing.T) {
-			reader, writer := io.Pipe()
-			defer writer.Close()
-			app := &halfClosedReader{
-				output: reader, reading: make(chan struct{}), input: make(chan struct{}), returnInput: make(chan struct{}),
-				closing: make(chan struct{}), retire: make(chan struct{}), done: make(chan endpointstream.Outcome, 1),
-			}
+			app, writer := newHalfClosedReader(t)
 			path := shortClientSocketPath(t)
 			public, err := Listen(path, app)
 			if err != nil {
@@ -229,8 +235,8 @@ func TestReaderPeerLifetimeAfterCloseInput(t *testing.T) {
 			if err := client.CloseInput(); err != nil {
 				t.Fatal(err)
 			}
-			awaitHalfClose(t, app.input, "original CloseInput")
-			awaitHalfClose(t, app.reading, "blocked reverse read")
+			awaitStreamEvent(t, app.input, "original CloseInput")
+			awaitStreamEvent(t, app.reading, "blocked reverse read")
 
 			if scenario == "disconnect-before-registration" {
 				// The sole framing reader is still inside the original CloseInput.
@@ -251,7 +257,7 @@ func TestReaderPeerLifetimeAfterCloseInput(t *testing.T) {
 				if _, err := writer.Write(want); err != nil {
 					t.Fatal(err)
 				}
-				app.finish(endpointstream.CleanClose)
+				app.finish(endpointstream.Outcome{Class: endpointstream.CleanClose})
 				if err := writer.Close(); err != nil {
 					t.Fatal(err)
 				}
@@ -270,12 +276,12 @@ func TestReaderPeerLifetimeAfterCloseInput(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			awaitHalfClose(t, app.closing, "original Reader cancellation or retirement")
+			awaitStreamEvent(t, app.closing, "original Reader cancellation or retirement")
 			if scenario != "server-close" && srv.ctx.Err() != nil {
 				t.Fatal("server stopped before the Stream joined")
 			}
 			if scenario != "reverse" {
-				if halfClosedClients(srv) != 1 {
+				if clientCount(srv) != 1 {
 					t.Fatal("slot released before cleanup joined")
 				}
 				select {
@@ -295,18 +301,12 @@ func TestReaderPeerLifetimeAfterCloseInput(t *testing.T) {
 					t.Fatal("shutdown did not join hangup observation")
 				}
 			}
-			deadline := time.Now().Add(3 * time.Second)
-			for halfClosedClients(srv) != 0 {
-				if time.Now().After(deadline) {
-					t.Fatal("slot retained after original cleanup")
-				}
-				time.Sleep(time.Millisecond)
-			}
+			awaitClientRelease(t, srv)
 		})
 	}
 }
 
-func awaitHalfClose(t *testing.T, ch <-chan struct{}, event string) {
+func awaitStreamEvent(t *testing.T, ch <-chan struct{}, event string) {
 	t.Helper()
 	select {
 	case <-ch:
@@ -315,10 +315,21 @@ func awaitHalfClose(t *testing.T, ch <-chan struct{}, event string) {
 	}
 }
 
-func halfClosedClients(srv *server) int {
+func clientCount(srv *server) int {
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
 	return len(srv.clients)
+}
+
+func awaitClientRelease(t *testing.T, srv *server) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for clientCount(srv) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("physical join did not release the client slot")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // Observe the actual registration without inserting a scheduling hook in the
@@ -363,4 +374,214 @@ func awaitHangupRegistration(t *testing.T, srv *server) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("original socket did not acquire the hangup watch")
+}
+
+// Shrink only the accepted socket's send queue. A full Application frame is
+// larger than the kernel's actual buffer, even after its minimum and doubling.
+func limitLocalSendQueue(t *testing.T, srv *server) {
+	t.Helper()
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if len(srv.clients) != 1 {
+		t.Fatal("expected one original client")
+	}
+	for local := range srv.clients {
+		if err := local.SetWriteBuffer(1024); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := local.SyscallConn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var size int
+		var queryErr error
+		if err := raw.Control(func(fd uintptr) {
+			size, queryErr = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_SNDBUF)
+		}); err != nil || queryErr != nil || size <= 0 || size >= endpointstream.MaximumFrame-1 {
+			t.Fatal("cannot hold a partial local frame", size, err, queryErr)
+		}
+	}
+}
+
+func TestCompletedStreamBoundsBlockedLocalWrite(t *testing.T) {
+	for _, scenario := range []string{"stalled", "resumed", "server-stop"} {
+		t.Run(scenario, func(t *testing.T) {
+			app, output := newHalfClosedReader(t)
+			close(app.returnInput)
+			path := shortClientSocketPath(t)
+			public, err := Listen(path, app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := public.(*server)
+			defer srv.Close()
+			release := sync.OnceFunc(func() { close(app.retire) })
+			defer release()
+			peer, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			if err := peer.SetReadDeadline(time.Now().Add(8 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			req, err := endpointstream.EncodeRequest(endpointstream.Request{Destination: endpointstream.TargetLink, Value: "explicit"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := peer.Write(req); err != nil {
+				t.Fatal(err)
+			}
+			var status [1]byte
+			if _, err := io.ReadFull(peer, status[:]); err != nil || status[0] != 1 {
+				t.Fatal("ready", status, err)
+			}
+			limitLocalSendQueue(t, srv)
+			payload := bytes.Repeat([]byte{0, 7, 0xf0, 9}, endpointstream.MaximumFrame/4)
+			var expected bytes.Buffer
+			if err := endpointstream.WriteData(&expected, payload); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := output.Write(payload); err != nil {
+				t.Fatal(err)
+			}
+			if err := output.Close(); err != nil {
+				t.Fatal(err)
+			}
+			var prefix [5]byte // The real writer has emitted the length and entered the payload write.
+			if _, err := io.ReadFull(peer, prefix[:]); err != nil || !bytes.Equal(prefix[:], expected.Bytes()[:5]) {
+				t.Fatal("partial frame", prefix, err)
+			}
+
+			outcome := endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: "original Service outcome"}
+			var stopped chan error
+			switch scenario {
+			case "server-stop":
+				stopped = make(chan error, 1)
+				go func() { stopped <- srv.Close() }()
+			case "stalled":
+				// Keep an unfinished Application backpressured past the terminal write window.
+				select {
+				case <-app.closing:
+					t.Fatal("live Application write expired before Done")
+				case <-time.After(localOutcomeWriteTimeout + 100*time.Millisecond):
+				}
+				app.finish(outcome)
+			case "resumed":
+				app.finish(outcome)
+				end := time.Now().Add(3 * time.Second)
+				for len(app.done) != 0 {
+					if time.Now().After(end) {
+						t.Fatal("blocked write hid the original outcome")
+					}
+					time.Sleep(time.Millisecond)
+				}
+				release()
+				expected.Write([]byte{0, 0, 0, 0})
+				if err := endpointstream.WriteTerminal(&expected, outcome); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario != "resumed" {
+				awaitStreamEvent(t, app.closing, "physical Close while the local writer is blocked")
+				if clientCount(srv) != 1 || (srv.ctx.Err() != nil) != (stopped != nil) {
+					t.Fatal("client slot or original server lifetime changed before join")
+				}
+			}
+			tail, err := io.ReadAll(peer) // EOF must already be visible even with physical cleanup held.
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := append(prefix[:], tail...)
+			if scenario == "resumed" {
+				if !bytes.Equal(got, expected.Bytes()) {
+					t.Fatal("resumed peer lost original data, EOF or terminal", len(got))
+				}
+			} else if len(got) >= expected.Len() || !bytes.Equal(got, expected.Bytes()[:len(got)]) {
+				t.Fatal("broken frame did not end at an exact payload prefix", len(got))
+			}
+			release()
+			if stopped != nil {
+				if err := <-stopped; err != nil {
+					t.Fatal(err)
+				}
+			}
+			awaitClientRelease(t, srv)
+		})
+	}
+}
+
+// The production client holds the first decoded frame until its caller reads.
+// Its next frame is still a partial AF_UNIX write when the Service completes.
+func TestTruncatedLocalWriteReportsLocalFailure(t *testing.T) {
+	app, output := newHalfClosedReader(t)
+	close(app.returnInput)
+	path := shortClientSocketPath(t)
+	public, err := Listen(path, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := public.(*server)
+	defer srv.Close()
+	release := sync.OnceFunc(func() { close(app.retire) })
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	client, err := endpointclient.Dial(ctx, path, endpointstream.Request{Destination: endpointstream.TargetLink, Value: "explicit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	limitLocalSendQueue(t, srv)
+	first := bytes.Repeat([]byte{0x41}, endpointstream.MaximumFrame)
+	second := bytes.Repeat([]byte{0x42}, endpointstream.MaximumFrame)
+	for _, frame := range [][]byte{first, second} {
+		if _, err := output.Write(frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := output.Close(); err != nil {
+		t.Fatal(err)
+	}
+	app.finish(endpointstream.Outcome{Class: endpointstream.CleanClose})
+	awaitStreamEvent(t, app.closing, "blocked write retirement")
+	got, readErr := io.ReadAll(client)
+	outcome := <-client.Done()
+	if ctx.Err() != nil || !errors.Is(readErr, io.ErrUnexpectedEOF) || !bytes.Equal(got, first) || outcome.Class != endpointstream.LocalFailure {
+		t.Fatal("truncated frame reached the caller or lost its local failure", len(got), readErr, outcome)
+	}
+	release()
+	awaitClientRelease(t, srv)
+}
+
+func TestStreamOutcomeRespectsOriginalWriteDeadline(t *testing.T) {
+	addr := &net.UnixAddr{Net: "unix", Name: shortClientSocketPath(t)}
+	listener, err := net.ListenUnix("unix", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	peer, err := net.DialUnix("unix", nil, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	local, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	// Both are ready. The original outcome remains observable, but the
+	// healthy socket cannot acquire a new write window past caller expiry.
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	want := endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: "original result"}
+	done := make(chan endpointstream.Outcome, 1)
+	done <- want
+	if got := observeStreamOutcome(ctx, local, done); got != want {
+		t.Fatal("expired caller replaced original outcome", got)
+	}
+	if n, err := local.Write([]byte{1}); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal("original write deadline extended", n, err)
+	}
 }

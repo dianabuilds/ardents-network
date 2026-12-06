@@ -659,6 +659,15 @@ or error while the Service can still send its response. A write-half shutdown
 keeps that response open. Loss of the peer or failure to establish the watch
 interrupts the original Stream. When local serving ends or the server stops,
 the handler wakes and joins the watch before releasing the client slot.
+
+While the Application is live, local writes retain ordinary backpressure.
+When its first terminal result is available, AAI4 allows one second to finish
+writing to the original socket, capped by the original context deadline. This
+matches the local capacity-refusal delivery budget. One writer delivers the
+remaining data, directional EOF and terminal in order within that single
+window. An expired or failed write closes the socket at the last emitted byte.
+A partial frame reaches the client as local attachment loss. The handler joins
+the Stream and terminal observer before releasing the slot.
 Caller or original-context loss interrupts setup and I/O; shutdown joins
 the original operation.
 

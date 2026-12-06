@@ -6,9 +6,16 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 )
+
+// Local outcome delivery gets one second, the same budget used for an AAI4
+// capacity refusal. A ready Stream shares that one absolute write deadline
+// across its remaining data, directional EOF and terminal frame.
+const localOutcomeWriteTimeout = time.Second
 
 // ServeStream owns the established local framing and joins its reader.
 // Local callers must authorize the stream before passing it here.
@@ -16,27 +23,35 @@ func ServeStream(ctx context.Context, local *net.UnixConn, application endpoints
 	stop := context.AfterFunc(ctx, func() { _ = application.Close() })
 	defer stop()
 	defer func() { result = errors.Join(result, application.Close()) }()
+	serving, cancel := context.WithCancel(ctx)
+	var outcome endpointstream.Outcome
+	observed := make(chan struct{})
+	go func() {
+		defer close(observed)
+		outcome = observeStreamOutcome(serving, local, application.Done())
+	}()
+	var input sync.WaitGroup
+	defer func() {
+		cancel()
+		// An incomplete frame ends at socket EOF, even while physical Stream
+		// cleanup is joining. No further marker can follow that prefix.
+		_ = local.Close()
+		_ = application.Close()
+		input.Wait()
+		<-observed
+	}()
 	if _, err := local.Write([]byte{1}); err != nil {
 		return
 	}
-	inputCtx, stopInput := context.WithCancel(ctx)
-	inputDone := make(chan struct{})
-	go func() {
-		defer close(inputDone)
+	input.Go(func() {
 		if readFrames(local, application) == nil {
-			waitForPeerHangup(inputCtx, local)
-			if inputCtx.Err() != nil {
+			waitForPeerHangup(serving, local)
+			if serving.Err() != nil {
 				return
 			}
 		}
 		_ = application.Close()
-	}()
-	defer func() {
-		stopInput()
-		_ = application.Close()
-		_ = local.Close()
-		<-inputDone
-	}()
+	})
 	buffer := make([]byte, endpointstream.MaximumFrame)
 	for {
 		read, readErr := application.Read(buffer)
@@ -52,15 +67,7 @@ func ServeStream(ctx context.Context, local *net.UnixConn, application endpoints
 			break
 		}
 	}
-	var outcome endpointstream.Outcome
-	select {
-	case value, open := <-application.Done():
-		if open {
-			outcome = value
-		}
-	case <-ctx.Done():
-		outcome = endpointstream.Outcome{Class: endpointstream.LocalTimeout, Reason: "Endpoint stopped"}
-	}
+	<-observed
 	if outcome.Class == "" {
 		outcome = endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: "Application Connection ended without an outcome"}
 	}
@@ -69,6 +76,29 @@ func ServeStream(ctx context.Context, local *net.UnixConn, application endpoints
 	}
 	_ = endpointstream.WriteTerminal(local, outcome)
 	return result
+}
+
+// This observer is the sole receiver of the original terminal result.
+// Its deadline interrupts pending writes. ServeStream owns all bytes.
+func observeStreamOutcome(ctx context.Context, local *net.UnixConn, done <-chan endpointstream.Outcome) endpointstream.Outcome {
+	var outcome endpointstream.Outcome
+	select {
+	case outcome = <-done:
+	case <-ctx.Done():
+		select {
+		case outcome = <-done:
+		default:
+			return endpointstream.Outcome{Class: endpointstream.LocalTimeout, Reason: "Endpoint stopped"}
+		}
+	}
+	deadline := time.Now().Add(localOutcomeWriteTimeout)
+	if original, ok := ctx.Deadline(); ok && original.Before(deadline) {
+		deadline = original
+	}
+	if err := local.SetWriteDeadline(deadline); err != nil {
+		_ = local.Close()
+	}
+	return outcome
 }
 
 func readFrames(reader io.Reader, application interface {

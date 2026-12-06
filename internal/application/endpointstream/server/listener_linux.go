@@ -73,7 +73,7 @@ func (server *server) serve() {
 		server.mu.Lock()
 		if server.ctx.Err() != nil || len(server.clients) >= 64 {
 			server.mu.Unlock()
-			_ = connection.SetDeadline(time.Now().Add(time.Second))
+			_ = connection.SetDeadline(time.Now().Add(localOutcomeWriteTimeout))
 			_ = WriteSetupRefusal(connection, endpointstream.Refuse(endpointstream.Outcome{Class: endpointstream.CapacityUnavailable, Reason: "local Application capacity exhausted"}))
 			_ = connection.Close()
 			continue
