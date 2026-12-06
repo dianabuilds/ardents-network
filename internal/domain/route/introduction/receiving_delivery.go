@@ -151,9 +151,11 @@ func (d *registrationDispatch) receive(frame ardp.Frame) error {
 	return nil
 }
 
+var errDeliveryDispatchRate = errors.New("introduction delivery dispatch rate unavailable")
+
 // deliver never decodes recipient plaintext or accepts Connection facts. The
 // holder's exact RESULT and completed matching CLOSE determine only transport.
-func (d *registrationDispatch) deliver(caller context.Context, envelope capsule.Envelope, nonce [32]byte) (uint8, error) {
+func (d *registrationDispatch) deliver(caller context.Context, envelope capsule.Envelope, nonce [32]byte) (status uint8, result error) {
 	ctx, cancel := context.WithDeadline(caller, envelope.Header().Expiry)
 	defer cancel()
 	if err := d.reserve(ctx, envelope, nonce, time.Now()); err != nil {
@@ -166,20 +168,15 @@ func (d *registrationDispatch) deliver(caller context.Context, envelope capsule.
 		d.inFlight-- // Nonces and irreversible byte debit remain until retirement.
 		r.mu.Unlock()
 	}()
-	status, err := d.dispatch(ctx, envelope, nonce)
-	if err == errDeliveryDispatchRate {
-		return 1, err
-	}
-	err = errors.Join(err, deliveryContextCurrent(ctx), deliveryContextCurrent(d.ctx))
-	if err != nil {
-		d.stop(err)
-	}
-	return status, err
-}
-
-var errDeliveryDispatchRate = errors.New("introduction delivery dispatch rate unavailable")
-
-func (d *registrationDispatch) dispatch(ctx context.Context, envelope capsule.Envelope, nonce [32]byte) (uint8, error) {
+	defer func() {
+		if result == errDeliveryDispatchRate {
+			return
+		}
+		result = errors.Join(result, deliveryContextCurrent(ctx), deliveryContextCurrent(d.ctx))
+		if result != nil {
+			d.stop(result)
+		}
+	}()
 	body, err := EncodeDelivery(nonce, envelope)
 	if err != nil {
 		return 1, err
@@ -241,7 +238,6 @@ func (d *registrationDispatch) dispatch(ctx context.Context, envelope capsule.En
 	if err != nil {
 		return 1, err
 	}
-	var status uint8
 	select {
 	case status = <-pending.ready:
 	case <-ctx.Done():
