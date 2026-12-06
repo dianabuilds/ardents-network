@@ -76,6 +76,43 @@ func openReceivingFixtureState(t *testing.T, configure func(*networkfixture.Clos
 	return fixture, authority, clockUnavailable
 }
 
+// One of the two signed Entry duties expires first. Only the clock inputs
+// are controlled across the boundary; both Epochs and profiles go through State.
+func shortEntryState(t *testing.T) (*issuerReceivingNetwork, time.Time, func()) {
+	t.Helper()
+	var end time.Time
+	signed := networkinputs.OpenSignedAdmission(t, func(spec *networkfixture.ClosedSpec) {
+		processfixture.AddRouteFixtureNodes(t, spec, make(map[[32]byte]func()), make(map[[32]byte]tls.Certificate),
+			"127.0.0.1", string(transport.ClosedCarrierTCP), true, 1, false, false)
+		end = time.Now().UTC().Truncate(time.Second).Add(time.Minute)
+		spec.Nodes[1].ValidUntil = end
+	})
+	if err := signed.State.Close(); err != nil {
+		t.Fatal(err)
+	}
+	signed.StopClock()
+	var atBoundary atomic.Bool
+	config := signed.Config
+	config.ClockObservationFile = ""
+	config.Clock = func() time.Time {
+		if atBoundary.Load() {
+			return end
+		}
+		return time.Now()
+	}
+	config.ObserveClock = config.Clock
+	owner, err := state.OpenRetained(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed.State = owner
+	facts, _, err := signed.ObserveIssuer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &issuerReceivingNetwork{SignedAdmission: signed, profile: facts}, end, func() { atBoundary.Store(true) }
+}
+
 func receivingFixtureStock(t *testing.T, fixture *networkinputs.SignedAdmission, authority funding.AdmissionAuthority, perMember uint32, introduction bool) *stock.Owner {
 	t.Helper()
 	facts, now, err := authority.ObserveFacts()

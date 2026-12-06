@@ -28,6 +28,17 @@ starts, Selection finishes that transaction. Cancellation between the two
 writes preserves the committed Entry and leaves Interior at its original floor.
 The installation keeps its participant-scoped Network observer for other callers.
 
+A newly selected Interior expires at the earliest of its thirty-minute limit,
+its members' duty expiries and the retained Entry Set's absolute deadline.
+The Leg also ends by that Entry Set deadline. At scheduled rotation the role
+derives Interior from the installation's newly committed ordered pair.
+The v1 Interior record stores that ordered pair with the individual duty
+expiries, and the Interior's own selection time and deadline. It omits the
+source Entry Set's selection time, deadline and generation. An older record
+can therefore outlive its source set. While its pair matches, the current
+Entry Set bounds the issued Leg. A pair mismatch refuses until the recorded
+Interior deadline, including after reopening the roots.
+
 `selection.InitializeInstallation` explicitly prepares empty Entry and declared
 role Interior histories in existing vacant roots under a current Network
 observation. It selects no members and refuses complete or partial prior

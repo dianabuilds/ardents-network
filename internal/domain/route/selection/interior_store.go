@@ -178,7 +178,7 @@ func (s *interiorStore) commit(ctx context.Context, next interiorRecord) error {
 	s.record, s.name = next, name
 	return nil
 }
-func (s *interiorStore) selectPair(ctx context.Context, candidates []route.Member, entries [2]route.Member, now time.Time) (route.InteriorSet, error) {
+func (s *interiorStore) selectPair(ctx context.Context, candidates []route.Member, entries [2]route.Member, now, entryNotAfter time.Time) (route.InteriorSet, error) {
 	if s.failure != nil {
 		return route.InteriorSet{}, s.failure
 	}
@@ -196,6 +196,7 @@ func (s *interiorStore) selectPair(ctx context.Context, candidates []route.Membe
 	if err != nil {
 		return route.InteriorSet{}, err
 	}
+	selected.NotAfter = minTime(selected.NotAfter, entryNotAfter)
 	next := s.record
 	next.Set = selected
 	next.Entries = entries

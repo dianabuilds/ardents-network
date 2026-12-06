@@ -735,6 +735,46 @@ func retainedFiles(t *testing.T, root string) map[string]string {
 	return files
 }
 
+func TestSignedEntryRotationAfterRetainedReopen(t *testing.T) {
+	f, end, advance := shortEntryState(t)
+	root := t.TempDir()
+	config := selection.Config{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), Domain: 1, Current: f.current}
+	owner, err := selection.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leg, err := owner.Select()
+	if err := errors.Join(err, owner.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if leg.NotAfter != end || !leg.InteriorMember.NotAfter().After(end) {
+		t.Errorf("Leg did not end with the short signed Entry duty: %v, want %v", leg.NotAfter, end)
+	}
+	entry, interior := retainedFiles(t, config.EntryRoot), retainedFiles(t, config.InteriorRoot)
+	// Replace both original Entry IDs in the signed successor. Its acceptance
+	// changes current membership but grants no early redraw to this role.
+	for i, node := range f.Spec.Nodes {
+		if node.RoleDomain == 1 && node.Subrole == 1 {
+			f.Spec.Nodes[i].NodeID[0] += 20
+			f.Spec.Nodes[i].ValidUntil = f.Spec.NotAfter
+		}
+	}
+	f.successor(t)
+	owner, err = selection.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	if _, err := owner.Select(); err == nil || !maps.Equal(entry, retainedFiles(t, config.EntryRoot)) || !maps.Equal(interior, retainedFiles(t, config.InteriorRoot)) {
+		t.Fatal("loss of original duties allowed early reselection or changed history", err)
+	}
+	advance()
+	next, err := owner.Select()
+	if err != nil || next.Entry.NodeID == leg.Entry.NodeID || next.Profile == leg.Profile || !next.NotAfter.After(end) {
+		t.Fatal("first selection after signed Entry expiry failed to use the successor", err)
+	}
+}
+
 // Freshly observed Members carry the time of each observation. Compare the
 // signed duties, records and persisted horizon across distinct selections.
 func sameRetainedReaderPair(a, b selection.Leg) bool {

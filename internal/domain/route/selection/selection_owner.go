@@ -172,7 +172,7 @@ func (o *Owner) SelectContext(ctx context.Context) (Leg, error) {
 	if err != nil {
 		return Leg{}, err
 	}
-	end := minTime(entries[0].NotAfter, set.NotAfter, view.ProfileBinding().NotAfter)
+	end := minTime(entrySet.NotAfter, entries[0].NotAfter, set.NotAfter, view.ProfileBinding().NotAfter)
 	known := []route.Member{route.Member(entries[0]), route.Member(entries[1]), set.Members[0], set.Members[1]}
 	known = append(known, o.exclusions...)
 	o.mu.Lock()
@@ -201,7 +201,7 @@ func (o *Owner) selectInterior(ctx context.Context, peers []route.Member, pair [
 	if err := o.availableLocked(ctx); err != nil {
 		return route.InteriorSet{}, err
 	}
-	return o.interior.selectPair(ctx, peers, pair, now)
+	return o.interior.selectPair(ctx, peers, pair, now, entrySet.NotAfter)
 }
 
 func (o *Owner) availableLocked(ctx context.Context) error {
