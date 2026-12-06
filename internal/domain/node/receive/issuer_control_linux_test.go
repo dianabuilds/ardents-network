@@ -87,16 +87,19 @@ type routeIssuerFixture struct {
 
 func newRouteIssuerFixture(t *testing.T, profile transport.CarrierProfile, afterIssue func(context.Context, bool, []byte, []byte) error, afterIssuerReturn func() error, admissionPoint func(string), issuerObservation func(int), resolution ...bool) *routeIssuerFixture {
 	t.Helper()
-	return openRouteIssuerFixture(t, profile, afterIssue, afterIssuerReturn, admissionPoint, issuerObservation, nil, resolution...)
+	return openRouteIssuerFixture(t, profile, afterIssue, afterIssuerReturn, admissionPoint, issuerObservation, nil, len(resolution) != 0 && resolution[0])
 }
 
-func openRouteIssuerFixture(t *testing.T, profile transport.CarrierProfile, afterIssue func(context.Context, bool, []byte, []byte) error, afterIssuerReturn func() error, admissionPoint func(string), issuerObservation func(int), startIssuer func(*issuerReceivingNetwork, role.Authority, tls.Certificate), resolution ...bool) *routeIssuerFixture {
+func openRouteIssuerFixture(t *testing.T, profile transport.CarrierProfile, afterIssue func(context.Context, bool, []byte, []byte) error, afterIssuerReturn func() error, admissionPoint func(string), issuerObservation func(int), startIssuer func(*issuerReceivingNetwork, role.Authority, tls.Certificate), resolution bool, configure ...func(*networkfixture.ClosedSpec)) *routeIssuerFixture {
 	t.Helper()
 	sockets := make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
 	signed, authority, clockUnavailable := openReceivingFixtureState(t, func(spec *networkfixture.ClosedSpec) {
 		processfixture.AddRouteFixtureNodes(t, spec, sockets, certificates, "127.0.0.1", string(profile), profile == transport.ClosedCarrierTCP, 1, false, true)
-		if len(resolution) != 0 && resolution[0] {
+		for _, apply := range configure {
+			apply(spec)
+		}
+		if resolution {
 			// Signed recipient for a Stock-only oracle; no live Store is claimed.
 			node := spec.Nodes[0]
 			node.NodeID = [32]byte{77}
@@ -773,4 +776,16 @@ func TestIssuerDelayedWorkReturnBothCarriers(t *testing.T) {
 			t.Log("Holder finalized issued RESULT; Issuer Hosting reserved=0")
 		})
 	}
+}
+
+func readerIssuerWithShortInterior(t *testing.T, carrier transport.CarrierProfile) *routeIssuerFixture {
+	t.Helper()
+	return openRouteIssuerFixture(t, carrier, nil, nil, nil, nil, nil, true, func(spec *networkfixture.ClosedSpec) {
+		until := time.Now().UTC().Truncate(time.Second).Add(40 * time.Second)
+		for i, node := range spec.Nodes {
+			if node.RoleDomain == 1 && node.Subrole == 2 {
+				spec.Nodes[i].ValidUntil = until
+			}
+		}
+	})
 }

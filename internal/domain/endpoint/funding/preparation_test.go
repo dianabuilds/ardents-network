@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
@@ -97,4 +98,37 @@ func TestOpeningPresentationChecksRetainedInteriorOnLaterEntryRefill(t *testing.
 	if raw, err := present(t.Context(), unrelated); raw != nil || !errors.Is(err, presentationRefused) {
 		t.Fatalf("unrelated presentation did not use its original gate: %v", err)
 	}
+}
+
+func TestReaderWorkUntil(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now().UTC()
+		long := now.Add(time.Hour)
+		early := now.Add(time.Minute + time.Millisecond).In(time.FixedZone("caller", 3600))
+		for _, tc := range []struct {
+			name                      string
+			requested, leg, operation time.Time
+		}{
+			{"plan", early, long, long},
+			{"leg", long, early, long},
+			{"operation", long, long, early},
+		} {
+			ctx, cancel := context.WithDeadline(t.Context(), tc.operation)
+			end, err := readerWorkUntil(ctx, tc.requested, tc.leg)
+			cancel()
+			if err != nil || end != now.Add(time.Minute) {
+				t.Errorf("%s: got %v, %v", tc.name, end, err)
+			}
+		}
+		for _, remaining := range []time.Duration{5*time.Second + time.Nanosecond, 6 * time.Second} {
+			end, err := readerWorkUntil(t.Context(), long, now.Add(remaining))
+			if remaining < 6*time.Second {
+				if err == nil {
+					t.Fatal("rounding left no time before the recovery cutoff")
+				}
+			} else if err != nil || end != now.Add(remaining) {
+				t.Fatal("first admissible whole second refused", end, err)
+			}
+		}
+	})
 }

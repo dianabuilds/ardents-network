@@ -736,6 +736,13 @@ An installed continuation refusal emits only its fixed owning stage and
 paths, authority bytes, Target, error strings or accepting readiness. The
 unchanged nonzero process result remains the refusal.
 
+Before reserving Hosting or obtaining cold Stock, Reader bounds its requested
+work interval by the selected Source Leg and the original Operation deadline.
+It rounds the earliest bound down to a whole UTC second and requires time
+remaining before the five-second recovery cutoff. Funding, the admitted
+Prefix, Connection Work Safety and physical reopen of that same pair share
+this bound. The shorter setup caller governs the unfinished opening.
+
 The genuine Reader and Publisher Source composition obtains missing cold
 Entry/Interior Forward stock through the original finite issuer-only Bootstrap.
 The second batch funds that profile's issuer Control token. It joins Bootstrap

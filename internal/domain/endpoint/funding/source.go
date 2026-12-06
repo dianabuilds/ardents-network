@@ -236,13 +236,61 @@ func (flow *Flow) beginPresentation(ctx context.Context) (func(), error) {
 
 func OpenSource(ctx context.Context, plan Plan, selected *selection.Owner, budget *hosting.Budget,
 	authority Authority, holder *stock.Owner, controls int, resolution bool, retain func(error)) (*prefix.Prefix, selection.Leg, *Flow, error) {
-	return OpenSourceDuringSetup(ctx, ctx, plan, selected, budget, authority, holder, controls, resolution, retain)
+	return openSource(ctx, ctx, plan, selected, budget, authority, holder, sourceOpening{controls: controls, resolution: resolution}, retain)
 }
 
-// OpenSourceDuringSetup keeps funding and physical opening cancellable without
-// shortening the successfully opened Source's original operation lifetime.
-func OpenSourceDuringSetup(caller, ctx context.Context, plan Plan, selected *selection.Owner, budget *hosting.Budget,
-	authority Authority, holder *stock.Owner, controls int, resolution bool, retain func(error)) (_ *prefix.Prefix, _ selection.Leg, _ *Flow, result error) {
+// ReaderSource retains the original Reader pair and its work bounds for Connection.
+// PrepareSource obtains a fresh reservation for that same pair on physical reopen.
+type ReaderSource struct {
+	Physical                      *prefix.Prefix
+	Leg                           selection.Leg
+	Flow                          *Flow
+	WorkUntil, NoNewRecoveryAfter time.Time
+	PrepareSource                 func(context.Context) (prefix.Config, error)
+}
+
+const readerRecoveryMargin = 5 * time.Second
+
+// OpenReaderSource binds the original Operation and selected Leg before Hosting
+// or issuance. The independent setup caller can interrupt the unfinished opening.
+func OpenReaderSource(operation, setup context.Context, plan Plan, selected *selection.Owner, budget *hosting.Budget,
+	authority Authority, holder *stock.Owner, retain func(error)) (ReaderSource, error) {
+	physical, leg, flow, err := openSource(operation, setup, plan, selected, budget, authority, holder,
+		sourceOpening{reader: true, controls: 1, resolution: true}, retain)
+	if err != nil {
+		// The caller joins any physical Source if closing its Stock preparation failed.
+		return ReaderSource{Physical: physical}, err
+	}
+	return ReaderSource{Physical: physical, Leg: leg, Flow: flow,
+		WorkUntil: flow.plan.Deadline, NoNewRecoveryAfter: flow.plan.Deadline.Add(-readerRecoveryMargin),
+		PrepareSource: func(ctx context.Context) (prefix.Config, error) {
+			return PrepareSelectedPrefix(ctx, flow.plan, leg, budget, authority, holder)
+		}}, nil
+}
+
+func readerWorkUntil(operation context.Context, requested, legEnd time.Time) (time.Time, error) {
+	if operation == nil {
+		return time.Time{}, errors.New("original Reader Operation absent")
+	}
+	end := minRouteDeadline(requested, legEnd)
+	if deadline, ok := operation.Deadline(); ok {
+		end = minRouteDeadline(end, deadline)
+	}
+	end = end.UTC().Truncate(time.Second)
+	if !time.Now().Before(end.Add(-readerRecoveryMargin)) {
+		return time.Time{}, errors.New("original Reader Work Safety interval exhausted")
+	}
+	return end, operation.Err()
+}
+
+type sourceOpening struct {
+	controls   int
+	resolution bool
+	reader     bool
+}
+
+func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owner, budget *hosting.Budget, authority Authority, holder *stock.Owner,
+	opening sourceOpening, retain func(error)) (_ *prefix.Prefix, _ selection.Leg, _ *Flow, result error) {
 	if retain == nil {
 		return nil, selection.Leg{}, nil, errors.New("original Source cleanup owner absent")
 	}
@@ -251,7 +299,17 @@ func OpenSourceDuringSetup(caller, ctx context.Context, plan Plan, selected *sel
 		return nil, selection.Leg{}, nil, err
 	}
 	defer func() { result = errors.Join(result, preparation.Close()) }()
-	config, err := PreparePrefix(ctx, plan, selected, budget, authority, holder)
+	leg, err := selectPrefixLeg(ctx, selected, authority, holder)
+	if err != nil {
+		return nil, selection.Leg{}, nil, err
+	}
+	if opening.reader {
+		plan.Deadline, err = readerWorkUntil(caller, plan.Deadline, leg.NotAfter)
+		if err != nil {
+			return nil, selection.Leg{}, nil, err
+		}
+	}
+	config, err := PrepareSelectedPrefix(ctx, plan, leg, budget, authority, holder)
 	if err != nil {
 		return nil, selection.Leg{}, nil, err
 	}
@@ -265,14 +323,14 @@ func OpenSourceDuringSetup(caller, ctx context.Context, plan Plan, selected *sel
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 	}
 	flow.issuer = issuer.NodeID
-	if controls < 1 || controls > admission.MaximumBatchTokens {
+	if opening.controls < 1 || opening.controls > admission.MaximumBatchTokens {
 		return nil, selection.Leg{}, nil, errors.Join(errors.New("initial issuer Control stock count invalid"), config.Release())
 	}
-	controlReceivers := make([][32]byte, controls)
+	controlReceivers := make([][32]byte, opening.controls)
 	for index := range controlReceivers {
 		controlReceivers[index] = flow.issuer
 	}
-	if resolution {
+	if opening.resolution {
 		// The signed inventory determines this recipient before bootstrap.
 		// Its actual role operation still reselects and verifies it afresh.
 		duty, err := config.Leg.ResolutionDuty(view, plan.Exclusions)

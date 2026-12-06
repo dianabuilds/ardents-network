@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"sync"
-	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/connection"
@@ -113,22 +112,23 @@ func (route *readerRoute) openSource(ctx context.Context, operation *executionru
 			result = errors.Join(result, closeAll())
 		}
 	}()
-	physical, leg, flow, err := funding.OpenSourceDuringSetup(operation.Context(), ctx, plan, route.selected, route.budget, authority, holder, 1, true, operation.RetainCleanup)
+	opening, err := funding.OpenReaderSource(operation.Context(), ctx, plan, route.selected, route.budget, authority, holder, operation.RetainCleanup)
+	physical = opening.Physical
 	if err != nil {
 		return nil, nil, err
 	}
-	choice, err := selection.NewRendezvous(leg, authority.Current, plan.Exclusions)
+	choice, err := selection.NewRendezvous(opening.Leg, authority.Current, plan.Exclusions)
 	if err != nil {
 		return nil, nil, err
 	}
-	config := connection.InitiatorSourceConfig{Operation: operation, Source: physical,
-		PrepareRoute: flow.PrepareRoute,
-		ReplayBudget: replay,
-		PrepareSource: func(caller context.Context) (prefix.Config, error) {
-			return funding.PrepareSelectedPrefix(caller, plan, leg, route.budget, authority, holder)
-		},
-		History: history, Rendezvous: choice, TargetLink: target, Network: leg.Profile.Network, Profile: leg.Profile.Digest,
-		WorkSafetyNotAfter: plan.Deadline, WorkSafetyMaximum: plan.Deadline, NoNewRecoveryAfter: plan.Deadline.Add(-5 * time.Second), Exclusions: plan.Exclusions}
+	config := connection.InitiatorSourceConfig{
+		Operation: operation, Source: physical, History: history, Rendezvous: choice, TargetLink: target,
+		Network: opening.Leg.Profile.Network, Profile: opening.Leg.Profile.Digest, Exclusions: plan.Exclusions,
+		PrepareRoute:       opening.Flow.PrepareRoute,
+		ReplayBudget:       replay,
+		PrepareSource:      opening.PrepareSource,
+		WorkSafetyNotAfter: opening.WorkUntil, WorkSafetyMaximum: opening.WorkUntil, NoNewRecoveryAfter: opening.NoNewRecoveryAfter,
+	}
 	source, err = connection.NewInitiatorSource(config)
 	if err != nil {
 		return nil, nil, err

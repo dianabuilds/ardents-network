@@ -17,17 +17,21 @@ import (
 // PreparePrefix retains a genuine independent role selection and any configured
 // Hosting reservation. It performs no dial and grants no ready physical prefix.
 func PreparePrefix(ctx context.Context, plan Plan, selected *selection.Owner, budget *hosting.Budget, authority Authority, holder *stock.Owner) (prefix.Config, error) {
-	if ctx == nil || selected == nil || !authority.Available() || authority.presentation == nil || holder == nil {
-		return prefix.Config{}, errors.New("publisher prefix preparation unavailable")
-	}
-	if err := ctx.Err(); err != nil {
-		return prefix.Config{}, err
-	}
-	leg, err := selected.SelectContext(ctx)
+	leg, err := selectPrefixLeg(ctx, selected, authority, holder)
 	if err != nil {
 		return prefix.Config{}, err
 	}
 	return PrepareSelectedPrefix(ctx, plan, leg, budget, authority, holder)
+}
+
+func selectPrefixLeg(ctx context.Context, selected *selection.Owner, authority Authority, holder *stock.Owner) (selection.Leg, error) {
+	if ctx == nil || selected == nil || !authority.Available() || authority.presentation == nil || holder == nil {
+		return selection.Leg{}, errors.New("prefix preparation unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return selection.Leg{}, err
+	}
+	return selected.SelectContext(ctx)
 }
 
 // PrepareSelectedPrefix reserves resources for an already retained leg. This grants no selection

@@ -144,7 +144,7 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			defer cancel()
 			root := t.TempDir()
 			plan := funding.Declaration{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"),
-				HostingRoot: processfixture.ProcessBudget(t), Domain: 1, Deadline: time.Now().Add(25 * time.Second).UTC().Truncate(time.Second),
+				HostingRoot: processfixture.ProcessBudget(t), Domain: 1, Deadline: f.profile.NotAfter,
 				Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()}}
 			installation, err := selection.OpenInstallation(selection.InstallationConfig{EntryRoot: plan.EntryRoot, Current: f.current})
 			if err != nil {
@@ -163,11 +163,17 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			defer budget.Close()
 			var physicalFailure error
 			retain := func(err error) { physicalFailure = errors.Join(physicalFailure, err) }
-			source, leg, flow, err := funding.OpenSource(ctx, plan.Plan(), selected, budget, fundingAuthority(f.authority), holder, 3, true, retain)
+			opening, err := funding.OpenReaderSource(ctx, ctx, plan.Plan(), selected, budget, fundingAuthority(f.authority), holder, retain)
 			if err != nil {
 				t.Fatal(err)
 			}
-			scope, err := prefix.NewSourceScope(ctx, source, nil)
+			defer opening.Physical.Close()
+			operationEnd, _ := ctx.Deadline()
+			workUntil := operationEnd.UTC().Truncate(time.Second)
+			if !workUntil.Before(opening.Leg.NotAfter) || opening.WorkUntil != workUntil {
+				t.Fatal("earlier Operation deadline did not bound the Reader Source")
+			}
+			scope, err := prefix.NewSourceScope(ctx, opening.Physical, opening.PrepareSource)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -176,7 +182,7 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := flow.PrepareRoute(ctx, handle, leg.Interior, leg.Entry); err != nil {
+			if err := opening.Flow.PrepareRoute(ctx, handle, opening.Leg.Interior, opening.Leg.Entry); err != nil {
 				t.Fatal(err)
 			}
 			handle.Close()
@@ -190,12 +196,15 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			// A distinct caller opens from retained genuine unpresented Stock.
 			nextCaller, stop := context.WithCancel(ctx)
 			defer stop()
-			next, _, _, err := funding.OpenSource(nextCaller, plan.Plan(), selected, budget, fundingAuthority(f.authority), holder, 1, true, retain)
+			next, err := funding.OpenReaderSource(nextCaller, nextCaller, plan.Plan(), selected, budget, fundingAuthority(f.authority), holder, retain)
 			if err != nil {
 				t.Fatal("next Source attempted exhausted cold bootstrap", err)
 			}
-			if err := next.Close(); err != nil {
+			if err := next.Physical.Close(); err != nil {
 				t.Fatal(err)
+			}
+			if next.WorkUntil != workUntil || !sameRetainedReaderPair(next.Leg, opening.Leg) {
+				t.Fatal("funded Reader changed its bounds or retained pair")
 			}
 			if physicalFailure != nil {
 				t.Fatal("original physical cleanup failed", physicalFailure)
@@ -649,11 +658,13 @@ func TestSourceSetupCancellationFencesRetainedSelection(t *testing.T) {
 			var openErr error
 			go func() {
 				defer close(finished)
-				source, _, _, openErr = funding.OpenSourceDuringSetup(operation, setup, plan, owner, shared.Budget(), fundingAuthority(f.authority), holder, 1, true, func(err error) {
+				var opening funding.ReaderSource
+				opening, openErr = funding.OpenReaderSource(operation, setup, plan, owner, shared.Budget(), fundingAuthority(f.authority), holder, func(err error) {
 					if err != nil {
 						t.Error(err)
 					}
 				})
+				source = opening.Physical
 			}()
 			defer func() {
 				unblock()
@@ -722,4 +733,153 @@ func retainedFiles(t *testing.T, root string) map[string]string {
 		files[name.Name()] = string(raw)
 	}
 	return files
+}
+
+// Freshly observed Members carry the time of each observation. Compare the
+// signed duties, records and persisted horizon across distinct selections.
+func sameRetainedReaderPair(a, b selection.Leg) bool {
+	return a.Entry == b.Entry && a.Interior == b.Interior && a.Profile == b.Profile && a.NotAfter.Equal(b.NotAfter) &&
+		a.EntryMember.RecordDigest == b.EntryMember.RecordDigest && a.InteriorMember.RecordDigest == b.InteriorMember.RecordDigest
+}
+
+func reopenReaderSelection(t *testing.T, f *issuerReceivingNetwork, plan funding.Plan) (*selection.Owner, selection.Leg) {
+	t.Helper()
+	config := selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current}
+	owner, err := selection.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leg, err := owner.SelectContext(t.Context())
+	if err := errors.Join(err, owner.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if !leg.NotAfter.Equal(leg.InteriorMember.NotAfter()) || !leg.NotAfter.Before(plan.Deadline) || !time.Now().Before(leg.NotAfter) {
+		t.Fatal("fixture needs a live retained Interior shorter than the Reader request")
+	}
+	owner, err = selection.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := owner.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return owner, leg
+}
+
+func TestReaderSourceRetainedInteriorBoundsFundingAndReopen(t *testing.T) {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
+		t.Run(string(carrier), func(t *testing.T) {
+			x := readerIssuerWithShortInterior(t, carrier)
+			f := x.network
+			holder := routePermissionStock(t, f, admission.AllocationUser, [3]uint32{12, 12, 0})
+			authority := fundingAuthority(f.authority)
+			root := t.TempDir()
+			now := time.Now().UTC().Truncate(time.Second)
+			requested := now.Add(admission.ForwardClass.Lifetime())
+			if f.profile.NotAfter.Before(requested) {
+				requested = f.profile.NotAfter
+			}
+			plan := funding.Plan{Domain: 1, EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"),
+				HostingRoot: filepath.Join(root, "budget"), Deadline: requested,
+				Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
+			selected, original := reopenReaderSelection(t, f, plan)
+			end := original.NotAfter
+			if err := hosting.Initialize(plan.HostingRoot, hosting.Policy{Provider: "Reader", Start: now, End: end.Add(5 * time.Second),
+				Unit: "MiB", Quantity: 100, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
+				t.Fatal(err)
+			}
+			budget, err := plan.OpenBudget()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer budget.Close()
+			operation := t.Context()
+			retain := func(err error) {
+				if err != nil {
+					t.Error(err)
+				}
+			}
+			// The same domain-1 Source under Publisher ownership keeps its requested bound.
+			if _, _, _, err := funding.OpenSource(operation, plan, selected, budget, authority, holder, 4, true, retain); !errors.Is(err, hosting.ErrCapacity) {
+				t.Fatal("Publisher did not require coverage of its requested period", err)
+			}
+
+			// Pin the journal to detect even a fully released early reservation.
+			journal, err := os.Open(filepath.Join(plan.HostingRoot, "budget.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer journal.Close()
+			before, err := journal.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stockBefore := holder.Status()
+			short, cancelShort := context.WithTimeout(operation, 5*time.Second)
+			defer cancelShort()
+			if opening, err := funding.OpenReaderSource(short, short, plan, selected, budget, authority, holder, retain); err == nil || opening.Physical != nil {
+				t.Fatal("Reader admitted work in its final five seconds", err)
+			}
+			after, err := os.Stat(journal.Name())
+			if err != nil || !os.SameFile(before, after) || holder.Status() != stockBefore || x.bootstrapHolds.Load() != 0 || x.admissions.Load() != 0 {
+				t.Fatal("refused Reader reached reservation or issuance", err)
+			}
+
+			setup, stopSetup := context.WithTimeout(operation, 20*time.Second)
+			defer stopSetup()
+			opening, err := funding.OpenReaderSource(operation, setup, plan, selected, budget, authority, holder, retain)
+			if err != nil {
+				t.Fatal("cold Reader opening", err)
+			}
+			stopSetup()
+			defer opening.Physical.Close()
+			if !sameRetainedReaderPair(opening.Leg, original) || opening.WorkUntil != end || opening.NoNewRecoveryAfter != end.Add(-5*time.Second) {
+				t.Fatal("Reader changed its retained pair or Work Safety bounds")
+			}
+			if err := opening.Physical.CheckSourceCaller(operation, original.Profile.Network, original.Profile.Digest, end); err != nil {
+				t.Fatal("successful Source lost its original lifetime", err)
+			}
+			if x.bootstrapIssues.Load() != 2 || x.admissions.Load() != 2 {
+				t.Fatal("cold Reader did not admit both selected roles", x.bootstrapIssues.Load(), x.admissions.Load())
+			}
+
+			scope, err := prefix.NewSourceScope(operation, opening.Physical, opening.PrepareSource)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer scope.Close()
+			handle, err := scope.Acquire(operation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = opening.Flow.PrepareRoute(operation, handle, original.Interior, original.Entry)
+			handle.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// SourceScope compares the complete Leg and exact deadline before it
+			// opens a new physical generation with the Reader's real preparer.
+			beforeReopen := holder.Status()
+			admitted := x.admissions.Load()
+			opening.Physical.Seal()
+			next, err := scope.Acquire(operation)
+			if err != nil {
+				t.Fatal("funded reopen of the original pair", err)
+			}
+			next.Close()
+			if x.admissions.Load() != admitted+2 || x.bootstrapIssues.Load() != 2 || holder.Status().Remaining != beforeReopen.Remaining {
+				t.Fatal("funded reopen changed allocation or failed to open both roles")
+			}
+			if err := scope.Close(); err != nil {
+				t.Fatal(err)
+			}
+			sample, err := budget.Sample(operation, time.Second)
+			if err != nil || sample.Observation().ReservedBytes != 0 {
+				t.Fatal("Reader retained a reservation after join", err)
+			}
+		})
+	}
 }
