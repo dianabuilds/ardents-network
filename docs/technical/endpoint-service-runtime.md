@@ -366,7 +366,11 @@ worker work before returning its retained result.
 AAI4 Reader setup has an absolute 60-second bound from socket acceptance.
 Request input remains limited to 15 seconds from that same acceptance.
 The publishing CLI and Administration bound initial byte-stream publication setup to
-ten minutes. Once admitted, both directions retain the original local caller
+ten minutes from socket acceptance. During setup one reader watches the original
+Administration socket. Disconnect or input before the opening status cancels
+the pending Publisher. Administration joins the opener and closes any refused
+Stream before releasing the client. A live handoff joins the setup reader
+before AAI4 framing reads from that socket. Once admitted, both directions retain the original local caller
 lifetime and the independent limits of each authenticated Connection. Endpoint separates the setup deadline from the authenticated lifetime. The latter
 is bounded by local authority, the Route and the signed peer bounds. Bootstrap remains
 bounded to 10 seconds, and new recovery remains forbidden in the final five

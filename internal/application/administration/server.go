@@ -32,6 +32,7 @@ type server struct {
 	clients       map[*net.UnixConn]struct{}
 	once          sync.Once
 	err           error
+	streamCleanup error // first byte-stream cleanup failure, read after work.Wait
 	owner         Interface
 	snapshots     chan struct{}
 	stageSnapshot func(context.Context, int64, func(context.Context, io.Writer) error) error
@@ -83,12 +84,10 @@ func (server *server) serve() {
 		server.work.Go(func() {
 			defer func() {
 				server.mu.Lock()
-				if _, owned := server.clients[connection]; owned {
-					if err := connection.Close(); !errors.Is(err, net.ErrClosed) {
-						server.err = errors.Join(server.err, err)
-					}
-					delete(server.clients, connection)
+				if err := connection.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+					server.err = errors.Join(server.err, err)
 				}
+				delete(server.clients, connection)
 				server.mu.Unlock()
 			}()
 			server.handle(connection, accepted)
@@ -105,13 +104,16 @@ func (server *server) Close() error {
 		listenerErr := server.listener.Close()
 		server.mu.Lock()
 		server.err = errors.Join(server.err, listenerErr)
+		// Interrupt the sockets now. Each handler retires its client after
+		// its opener and any late Stream have joined.
 		for client := range server.clients {
-			server.err = errors.Join(server.err, client.Close())
-			delete(server.clients, client)
+			if err := client.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				server.err = errors.Join(server.err, err)
+			}
 		}
 		server.mu.Unlock()
 		server.work.Wait()
-		server.err = errors.Join(server.err, server.acceptErr, server.entry.Retire())
+		server.err = errors.Join(server.err, server.acceptErr, server.streamCleanup, server.entry.Retire())
 	})
 	return server.err
 }

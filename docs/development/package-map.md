@@ -1098,8 +1098,9 @@ The installed Publisher uses the fixed byte-stream port in
 and `byte_stream_unix.go`. Only the last consumes Application Connection
 limits and terminal classes from `internal/application/endpointstream`.
 
-The Linux Administration upgrade in `byte_stream_linux.go` reuses the local
-framing in `internal/application/endpointstream` after Publisher admission.
+The Linux Administration upgrade in `byte_stream_linux.go` uses
+`internal/application/endpointstream/server` to observe the local socket during
+Publisher admission and to serve the admitted AAI4 stream.
 
 
 ### Internal measurement edges

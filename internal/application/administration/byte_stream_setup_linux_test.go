@@ -1,13 +1,16 @@
 package administration
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,45 +29,53 @@ func (p waitingPublisher) OpenByteStream(ctx context.Context) (endpointstream.St
 
 type waitingStream struct {
 	*io.PipeReader
+	input    io.Writer
 	terminal chan endpointstream.Outcome
 }
 
-func (s waitingStream) Write(b []byte) (int, error)         { return len(b), nil }
+func (s waitingStream) Write(b []byte) (int, error)         { return s.input.Write(b) }
 func (s waitingStream) CloseInput() error                   { return nil }
 func (s waitingStream) Done() <-chan endpointstream.Outcome { return s.terminal }
 
-func TestEstablishedPublicationOutlivesSetupWindow(t *testing.T) {
+func publicationSocketPair(t *testing.T) (*net.UnixConn, *net.UnixConn) {
+	t.Helper()
 	path := filepath.Join(os.TempDir(), fmt.Sprintf("ps-%d.sock", time.Now().UnixNano()))
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer listener.Close()
+	peer, err := net.DialUnix("unix", nil, listener.Addr().(*net.UnixAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+	local, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = local.Close() })
+	return local, peer
+}
+
+func TestEstablishedPublicationOutlivesSetupWindow(t *testing.T) {
+	local, conn := publicationSocketPair(t)
 	input, output := io.Pipe()
 	defer input.Close()
 	defer output.Close()
 	outcome := make(chan endpointstream.Outcome, 1)
 	opened := make(chan context.Context, 1)
+	var received bytes.Buffer
 	owner := waitingPublisher{open: func(ctx context.Context) (endpointstream.Stream, error) {
 		opened <- ctx
-		return waitingStream{input, outcome}, nil
+		return waitingStream{input, &received, outcome}, nil
 	}}
 	srv := server{ctx: t.Context(), owner: owner}
-	joined := make(chan error, 1)
+	joined := make(chan struct{})
 	go func() {
-		conn, err := listener.AcceptUnix()
-		if err == nil {
-			srv.handleByteStream(conn, []byte(endpointstream.PublishByteStreamRequest), time.Now().Add(-endpointstream.PublisherSetupTimeout+300*time.Millisecond))
-			// ServeStream owns and joins the accepted socket.
-			_ = conn.Close()
-		}
-		joined <- err
+		defer close(joined)
+		srv.handleByteStream(local, []byte(endpointstream.PublishByteStreamRequest), time.Now().Add(-endpointstream.PublisherSetupTimeout+300*time.Millisecond))
 	}()
-	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
 	if err := conn.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +85,10 @@ func TestEstablishedPublicationOutlivesSetupWindow(t *testing.T) {
 	}
 	ctx := <-opened
 	var frame [4]byte
+	toPublisher := []byte{0xff, 0, 0x81, 1}
+	if err := endpointstream.WriteData(conn, toPublisher); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := conn.Write(frame[:]); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +117,151 @@ func TestEstablishedPublicationOutlivesSetupWindow(t *testing.T) {
 	if err != nil || result.Class != endpointstream.CleanClose {
 		t.Fatalf("terminal outcome: %v %v", result, err)
 	}
-	if err := <-joined; err != nil {
-		t.Fatal(err)
+	<-joined
+	if !bytes.Equal(received.Bytes(), toPublisher) {
+		t.Fatalf("Publisher received %x", received.Bytes())
+	}
+}
+
+// The listener and socket are real. The Publisher boundary holds Open and
+// returns a late Stream whose physical Close is gated independently.
+type latePublicationStream struct {
+	waitingStream
+	closing, release chan struct{}
+	failure          error
+}
+
+func (s *latePublicationStream) Close() error {
+	close(s.closing)
+	<-s.release
+	return s.failure
+}
+
+func TestPublicationSetupJoinsLostClient(t *testing.T) {
+	for _, disconnect := range []bool{true, false} {
+		t.Run(map[bool]string{true: "disconnect", false: "unexpected-byte"}[disconnect], func(t *testing.T) {
+			opened := make(chan context.Context, 1)
+			resume := make(chan struct{})
+			releaseOpen := sync.OnceFunc(func() { close(resume) })
+			failure := errors.Join(errors.New("late Publisher cleanup"), context.DeadlineExceeded)
+			stream := &latePublicationStream{closing: make(chan struct{}), release: make(chan struct{}), failure: failure}
+			releaseClose := sync.OnceFunc(func() { close(stream.release) })
+			path, listener := snapshotTestServer(t, waitingPublisher{open: func(ctx context.Context) (endpointstream.Stream, error) {
+				opened <- ctx
+				<-resume
+				if ctx.Err() == nil {
+					return nil, errors.New("fixture released before cancellation")
+				}
+				return stream, nil
+			}})
+			defer releaseClose()
+			defer releaseOpen()
+			peer, err := net.Dial("unix", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			if err := peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(peer, endpointstream.PublishByteStreamRequest); err != nil {
+				t.Fatal(err)
+			}
+			var ctx context.Context
+			select {
+			case ctx = <-opened:
+			case <-time.After(3 * time.Second):
+				t.Fatal("Publisher setup not entered")
+			}
+			if disconnect {
+				err = peer.Close()
+			} else {
+				_, err = peer.Write([]byte{0xff})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-ctx.Done():
+				if !errors.Is(ctx.Err(), context.Canceled) {
+					t.Fatal("wrong cancellation", ctx.Err())
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("original socket did not cancel held Publisher setup")
+			}
+			releaseOpen()
+			select {
+			case <-stream.closing:
+			case <-time.After(3 * time.Second):
+				t.Fatal("late Stream was not closed")
+			}
+			srv := listener.(*server)
+			srv.mu.Lock()
+			retained := len(srv.clients)
+			srv.mu.Unlock()
+			if retained != 1 {
+				t.Fatal("client released before Stream cleanup joined", retained)
+			}
+			if disconnect {
+				// Shutdown also has to join this late Stream before it returns.
+				stopped := make(chan error, 1)
+				go func() { stopped <- listener.Close() }()
+				<-srv.ctx.Done()
+				select {
+				case err := <-stopped:
+					t.Fatal("shutdown returned before late Stream joined", err)
+				default:
+				}
+				releaseClose()
+				if err := <-stopped; !errors.Is(err, failure) {
+					t.Fatal("shutdown lost late Stream cleanup", err)
+				}
+			} else {
+				releaseClose()
+				var marker [1]byte
+				if _, err := io.ReadFull(peer, marker[:]); err != nil || marker[0] != 0 {
+					t.Fatal("expected setup refusal", marker, err)
+				}
+				outcome, err := endpointstream.ReadRefusal(peer)
+				if err != nil || outcome.Class != endpointstream.LocalCancellation {
+					t.Fatal("cleanup changed early-input refusal", outcome, err)
+				}
+			}
+			if err := listener.Close(); !errors.Is(err, failure) {
+				t.Fatal("listener lost Stream cleanup error", err)
+			}
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			if len(srv.clients) != 0 {
+				t.Fatal("joined handler retained client")
+			}
+		})
+	}
+}
+
+func TestPublicationSetupUsesOriginalAcceptanceDeadline(t *testing.T) {
+	local, _ := publicationSocketPair(t)
+	parent, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cause := make(chan error, 1)
+	srv := server{ctx: parent, owner: waitingPublisher{open: func(ctx context.Context) (endpointstream.Stream, error) {
+		<-ctx.Done()
+		cause <- context.Cause(ctx)
+		return nil, ctx.Err()
+	}}}
+	joined := make(chan struct{})
+	start := time.Now().Add(-endpointstream.PublisherSetupTimeout + 200*time.Millisecond)
+	go func() {
+		defer close(joined)
+		srv.handleByteStream(local, []byte(endpointstream.PublishByteStreamRequest), start)
+	}()
+	defer func() { cancel(); <-joined }()
+	select {
+	case err := <-cause:
+		if !errors.Is(err, context.DeadlineExceeded) || parent.Err() != nil || time.Now().Before(start.Add(endpointstream.PublisherSetupTimeout)) {
+			t.Fatal("original setup deadline", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Publisher setup renewed its original deadline")
 	}
 }

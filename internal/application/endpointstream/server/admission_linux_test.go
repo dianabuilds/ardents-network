@@ -110,13 +110,14 @@ func (peer *deadlineResetPeer) Read([]byte) (int, error) {
 	<-peer.wake
 	return 0, &net.DNSError{IsTimeout: true}
 }
-func (peer *deadlineResetPeer) SetReadDeadline(deadline time.Time) error {
-	if deadline.IsZero() || deadline.After(time.Now()) {
-		peer.restored = deadline
-		return peer.failure
-	}
+func (*deadlineResetPeer) SetDeadline(time.Time) error { return nil }
+func (peer *deadlineResetPeer) SetReadDeadline(time.Time) error {
 	close(peer.wake)
 	return nil
+}
+func (peer *deadlineResetPeer) prepareTransfer(deadline time.Time) error {
+	peer.restored = deadline
+	return peer.failure
 }
 func (*deadlineResetPeer) Close() error { return nil }
 
@@ -143,7 +144,9 @@ func TestSetupRetainsParentLifetimeWithoutRenewingIt(t *testing.T) {
 			owner := &deadlineSetupOwner{}
 			server := &server{ctx: parent, owner: owner}
 			peer := &deadlineResetPeer{wake: make(chan struct{})}
-			stream, cancel, err := server.openAuthorizedAttachment(peer, endpointstream.Request{}, deadline)
+			stream, cancel, err := openAttachment(parent, peer, deadline, func(ctx context.Context) (endpointstream.Stream, error) {
+				return owner.Open(ctx, endpointstream.Request{})
+			}, server.retainCleanupFailure)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -169,7 +172,9 @@ func TestSetupDeadlineResetRetainsAndJoinsCleanup(t *testing.T) {
 	owner := &cleanupSequenceOwner{failure: cleanupErr}
 	server := &server{ctx: t.Context(), owner: owner}
 	// This seam injects a deadline reset failure; it is not a real socket failure.
-	attachment, cancel, err := server.openAuthorizedAttachment(&deadlineResetPeer{wake: make(chan struct{}), failure: setupErr}, endpointstream.Request{}, time.Now().Add(endpointstream.ReaderTimeout))
+	attachment, cancel, err := openAttachment(server.ctx, &deadlineResetPeer{wake: make(chan struct{}), failure: setupErr}, time.Now().Add(endpointstream.ReaderTimeout), func(ctx context.Context) (endpointstream.Stream, error) {
+		return owner.Open(ctx, endpointstream.Request{})
+	}, server.retainCleanupFailure)
 	if attachment != nil || cancel != nil || !errors.Is(err, setupErr) || !errors.Is(err, cleanupErr) {
 		t.Fatalf("reset failure lost ownership/error: %v", err)
 	}
@@ -244,7 +249,7 @@ func TestSetupCleanupCannotReclassifyRefusal(t *testing.T) {
 	for _, setupErr := range []error{context.Canceled, endpointstream.Refuse(endpointstream.Outcome{Class: endpointstream.CapacityUnavailable, Reason: "bounded refusal"}), errors.New("setup sentinel")} {
 		for _, cleanupErr := range []error{context.DeadlineExceeded, context.Canceled, errors.New("raw private cleanup")} {
 			server := &server{}
-			err := server.closeRefusedAttachment(&cleanupSequenceStream{failure: cleanupErr}, setupErr)
+			err := closeRefusedAttachment(&cleanupSequenceStream{failure: cleanupErr}, setupErr, server.retainCleanupFailure)
 			if !errors.Is(err, setupErr) || !errors.Is(err, cleanupErr) {
 				t.Fatalf("local errors lost: %v", err)
 			}
@@ -271,6 +276,66 @@ func TestRefusalPrioritizesSetupCancellation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if got := classifySetupRefusal(test.err); got.Class != test.want {
 				t.Fatalf("setup refusal = %+v, want class %q", got, test.want)
+			}
+		})
+	}
+}
+
+// Delay the real socket read until its interrupt is armed. Data or EOF queued
+// by the peer must still refuse the handoff if the deadline wins the read.
+type interruptedSetupSocket struct {
+	setupSocket
+	wake chan struct{}
+}
+
+func (peer interruptedSetupSocket) Read(data []byte) (int, error) {
+	<-peer.wake
+	return peer.UnixConn.Read(data)
+}
+func (peer interruptedSetupSocket) SetReadDeadline(deadline time.Time) error {
+	err := peer.UnixConn.SetReadDeadline(deadline)
+	close(peer.wake)
+	return err
+}
+
+func TestInterruptedSetupReadChecksQueuedPeerAtHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+	}{{"closed", io.EOF}, {"early-input", errEarlyInput}} {
+		t.Run(tc.name, func(t *testing.T) {
+			addr := &net.UnixAddr{Net: "unix", Name: shortClientSocketPath(t)}
+			listener, err := net.ListenUnix("unix", addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			peer, err := net.DialUnix("unix", nil, addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			local, err := listener.AcceptUnix()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer local.Close()
+			setup := interruptedSetupSocket{setupSocket{local}, make(chan struct{})}
+			failure := errors.New("late Stream cleanup")
+			var retained error
+			stream, cancel, err := openAttachment(t.Context(), setup, time.Now().Add(3*time.Second), func(ctx context.Context) (endpointstream.Stream, error) {
+				if tc.cause == io.EOF {
+					err = peer.Close()
+				} else {
+					_, err = peer.Write([]byte{0xff})
+				}
+				return &cleanupSequenceStream{failure: failure}, err
+			}, func(err error) { retained = err })
+			if cancel != nil {
+				cancel()
+			}
+			if stream != nil || !errors.Is(err, tc.cause) || !errors.Is(err, context.Canceled) || !errors.Is(err, failure) || retained != failure {
+				t.Fatal("handoff did not retain the original peer and cleanup errors", err, retained)
 			}
 		})
 	}

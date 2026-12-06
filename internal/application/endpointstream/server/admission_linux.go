@@ -5,72 +5,139 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
-	"sync"
+	"syscall"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 )
 
-// setupPeer is the deadline/read seam used during attachment admission.
+// ServeAttachment admits one Reader or Publisher on the original local socket.
+// The opener owns authorization. On refusal the caller receives joined cleanup
+// failures, while the peer receives only its bounded AAI4 setup outcome.
+func ServeAttachment(parent context.Context, local *net.UnixConn, deadline time.Time, open func(context.Context) (endpointstream.Stream, error)) (cleanup error) {
+	stream, cancel, err := openAttachment(parent, setupSocket{local}, deadline, open, func(err error) { cleanup = err })
+	if err != nil {
+		_ = WriteSetupRefusal(local, err)
+		return cleanup
+	}
+	defer cancel()
+	return ServeStream(parent, local, stream, true)
+}
+
 type setupPeer interface {
-	Read([]byte) (int, error)
+	io.Reader
+	SetDeadline(time.Time) error
 	SetReadDeadline(time.Time) error
+	prepareTransfer(time.Time) error
 	Close() error
 }
 
-// openAuthorizedAttachment ties setup cancellation to the local peer. An early
-// byte or disconnect refuses setup before accepting Application input.
-func (server *server) openAuthorizedAttachment(local setupPeer, request endpointstream.Request, deadline time.Time) (endpointstream.Stream, context.CancelFunc, error) {
+type setupSocket struct{ *net.UnixConn }
+
+var errEarlyInput = errors.New("unexpected local Application input before setup")
+
+// An interrupted read can time out even with data or EOF already queued.
+// Check once with the monitor joined, before handing the socket to ServeStream.
+func (peer setupSocket) prepareTransfer(deadline time.Time) error {
+	if err := peer.SetDeadline(deadline); err != nil {
+		return err
+	}
+	raw, err := peer.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var readErr error
+	err = raw.Control(func(fd uintptr) {
+		var b [1]byte
+		for {
+			n, _, err := syscall.Recvfrom(int(fd), b[:], syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+			switch err {
+			case syscall.EINTR:
+				continue
+			case syscall.EAGAIN:
+				return
+			case nil:
+				readErr = io.EOF
+				if n > 0 {
+					readErr = errEarlyInput
+				}
+			default:
+				readErr = err
+			}
+			return
+		}
+	})
+	if readErr != nil {
+		return errors.Join(context.Canceled, readErr, err)
+	}
+	return err
+}
+
+func openAttachment(parent context.Context, local setupPeer, deadline time.Time, open func(context.Context) (endpointstream.Stream, error), retainCleanup func(error)) (endpointstream.Stream, context.CancelFunc, error) {
 	if !time.Now().Before(deadline) {
 		return nil, nil, context.DeadlineExceeded
 	}
-	ctx, cancelWithCause := context.WithCancelCause(server.ctx)
+	if err := local.SetDeadline(deadline); err != nil {
+		return nil, nil, err
+	}
+	ctx, cancelWithCause := context.WithCancelCause(parent)
 	cancel := func() { cancelWithCause(context.Canceled) }
 	setupDone := make(chan struct{})
 	setupTimer := time.AfterFunc(time.Until(deadline), func() {
 		cancelWithCause(context.DeadlineExceeded)
 		close(setupDone)
 	})
-	var mu sync.Mutex
-	finished := false
+	interrupt := make(chan struct{})
 	monitorDone := make(chan struct{})
 	go func() {
 		defer close(monitorDone)
 		var unexpected [1]byte
 		n, err := local.Read(unexpected[:])
-		mu.Lock()
-		ready := finished
-		mu.Unlock()
-		var networkErr net.Error
-		if n != 0 || !ready || !errors.As(err, &networkErr) || !networkErr.Timeout() {
-			cancel()
+		if n != 0 {
+			cancelWithCause(errors.Join(context.Canceled, errEarlyInput, err))
+			return
 		}
+		var networkErr net.Error
+		if errors.As(err, &networkErr) && networkErr.Timeout() {
+			if !time.Now().Before(deadline) {
+				cancelWithCause(context.DeadlineExceeded)
+				return
+			}
+			select {
+			case <-interrupt:
+				return
+			default:
+			}
+		}
+		cancelWithCause(errors.Join(context.Canceled, err))
 	}()
-	stream, openErr := server.owner.Open(ctx, request)
+	stream, openErr := open(ctx)
+	close(interrupt)
+	interruptErr := local.SetReadDeadline(time.Now())
+	if interruptErr != nil {
+		cancelWithCause(interruptErr)
+		interruptErr = errors.Join(interruptErr, local.Close())
+	}
+	<-monitorDone
+	var transferErr error
+	if openErr == nil && stream != nil && ctx.Err() == nil {
+		originalDeadline, _ := parent.Deadline()
+		transferErr = local.prepareTransfer(originalDeadline)
+	}
 	if !setupTimer.Stop() {
 		<-setupDone
 	} else if !time.Now().Before(deadline) {
 		cancelWithCause(context.DeadlineExceeded)
 	}
-	mu.Lock()
-	finished = true
-	mu.Unlock()
-	if err := local.SetReadDeadline(time.Now()); err != nil {
+	if openErr != nil || stream == nil || ctx.Err() != nil || transferErr != nil {
+		setupErr := errors.Join(openErr, context.Cause(ctx), interruptErr, transferErr)
+		if setupErr == nil {
+			setupErr = errors.New("local Application setup did not return a stream")
+		}
 		cancel()
-		_ = local.Close()
-	}
-	<-monitorDone
-	if openErr != nil || stream == nil || ctx.Err() != nil {
-		contextErr := context.Cause(ctx)
-		cancel()
-		setupErr := errors.Join(openErr, contextErr, errors.New("local Application setup did not complete"))
-		return nil, nil, server.closeRefusedAttachment(stream, setupErr)
-	}
-	transferDeadline, _ := ctx.Deadline()
-	if err := local.SetReadDeadline(transferDeadline); err != nil {
-		cancel()
-		return nil, nil, server.closeRefusedAttachment(stream, err)
+		return nil, nil, closeRefusedAttachment(stream, setupErr, retainCleanup)
 	}
 	return stream, cancel, nil
 }
@@ -85,12 +152,12 @@ type setupCleanupError struct {
 func (failure setupCleanupError) Error() string { return failure.cause.Error() }
 func (failure setupCleanupError) Unwrap() error { return failure.cause }
 
-func (server *server) closeRefusedAttachment(stream endpointstream.Stream, setupErr error) error {
+func closeRefusedAttachment(stream endpointstream.Stream, setupErr error, retainCleanup func(error)) error {
 	if stream == nil {
 		return setupErr
 	}
 	cleanupErr := stream.Close()
-	server.retainCleanupFailure(cleanupErr)
+	retainCleanup(cleanupErr)
 	if cleanupErr == nil {
 		return setupErr
 	}

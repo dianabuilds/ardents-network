@@ -27,37 +27,12 @@ func (server *server) handleByteStream(local *net.UnixConn, raw []byte, started 
 		return true
 	}
 	deadline := started.Add(endpointstream.PublisherSetupTimeout)
-	if !time.Now().Before(deadline) {
-		_ = endpointserver.WriteSetupRefusal(local, context.DeadlineExceeded)
-		return true
-	}
-	ctx, cancel := context.WithCancel(server.ctx)
-	defer cancel()
-	if err := local.SetDeadline(deadline); err != nil {
-		return true
-	}
-	timer := time.AfterFunc(time.Until(deadline), cancel)
-	stream, err := publisher.OpenByteStream(ctx)
-	if !timer.Stop() || !time.Now().Before(deadline) {
-		cancel()
-		err = context.DeadlineExceeded
-	}
-	if err != nil || stream == nil || ctx.Err() != nil {
-		if err == nil {
-			err = ctx.Err()
+	if cleanup := endpointserver.ServeAttachment(server.ctx, local, deadline, publisher.OpenByteStream); cleanup != nil {
+		server.mu.Lock()
+		if server.streamCleanup == nil {
+			server.streamCleanup = cleanup
 		}
-		cancel()
-		if stream != nil {
-			_ = stream.Close()
-		}
-		_ = endpointserver.WriteSetupRefusal(local, err)
-		return true
+		server.mu.Unlock()
 	}
-	if err := local.SetDeadline(time.Time{}); err != nil {
-		cancel()
-		_ = stream.Close()
-		return true
-	}
-	_ = endpointserver.ServeStream(ctx, local, stream, true)
 	return true
 }

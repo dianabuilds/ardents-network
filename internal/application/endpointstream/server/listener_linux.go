@@ -104,20 +104,9 @@ func (server *server) handle(local *net.UnixConn, acceptedAt time.Time) {
 		_ = WriteSetupRefusal(local, err)
 		return
 	}
-	if err := local.SetDeadline(deadline); err != nil {
-		return
-	}
-	application, cancel, err := server.openAuthorizedAttachment(local, targetLink, deadline)
-	if err != nil || application == nil {
-		_ = WriteSetupRefusal(local, err)
-		return
-	}
-	defer cancel()
-	if err := local.SetWriteDeadline(time.Time{}); err != nil {
-		server.retainCleanupFailure(application.Close())
-		return
-	}
-	server.retainCleanupFailure(ServeStream(server.ctx, local, application, true))
+	server.retainCleanupFailure(ServeAttachment(server.ctx, local, deadline, func(ctx context.Context) (endpointstream.Stream, error) {
+		return server.owner.Open(ctx, targetLink)
+	}))
 }
 
 // retainCleanupFailure keeps one local failure across attachment turnover.
