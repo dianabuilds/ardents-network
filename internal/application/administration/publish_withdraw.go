@@ -24,9 +24,10 @@ type Outcome string
 // Network, Route, credential, key, or transport facts from a caller. Each call
 // is one non-retrying operation; nil means the requested transition committed,
 // while any error is rendered as unavailable by the server Adapter. The
-// context remains live for the operation and is cancelled when the local
-// server closes. Implementations must serialize or reject conflicting
-// transitions. A repeated withdrawal must either complete harmlessly or return
+// local server cancels both operations on shutdown. Withdraw shares the
+// socket's absolute request deadline and joins owned cleanup after cancellation.
+// Implementations must serialize or reject conflicting transitions.
+// A repeated withdrawal must either complete harmlessly or return
 // an error; this Interface has no second success outcome in which to hide it.
 type Interface interface {
 	Publish(context.Context) error

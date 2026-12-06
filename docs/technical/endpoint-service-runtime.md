@@ -349,7 +349,12 @@ admission the installed path allows up to 45 seconds without progress, including
 the wait for the final result. Each chunk renews that idle bound. Caller
 cancellation closes the local socket. Server shutdown cancels and joins staging;
 the owner checks authority before committing. Every installed file publication uses the reserved sink.
-`Withdraw` cancels and joins the retained publication. The Connection Interface cannot invoke either operation.
+`Withdraw` cancels and joins the retained publication. Its network attempt
+shares the socket's absolute 15-second deadline from acceptance
+through request input and the original registrations' WITHDRAW/ACK waits.
+After expiry or cancellation the handler retains its client until the
+Publication owner joins physical cleanup, even if the socket can no longer
+deliver the result. The Connection Interface cannot invoke either operation.
 The Endpoint service log records bounded publication failure stages for a
 pending Instance response, required successor, unavailable Instance or storage,
 setup, and registration/Descriptor acknowledgement. The local Administration

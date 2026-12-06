@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -221,17 +222,28 @@ func acceptSnapshotInstance(t *testing.T, plan Plan) publication.Credential {
 }
 
 func TestWithdrawJoinsOriginalSnapshotReceive(t *testing.T) {
-	for _, failed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "clean", true: "cleanup-error"}[failed], func(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		failClose      bool
+		cancelWithdraw bool
+	}{
+		{name: "clean"},
+		{name: "cleanup-error", failClose: true},
+		{name: "clean-after-cancellation", cancelWithdraw: true},
+		{name: "cleanup-error-after-cancellation", failClose: true, cancelWithdraw: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			owner, storage := newSnapshotPublisher(t)
 			acceptSnapshotInstance(t, owner.plan)
 			entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			releaseCleanup := sync.OnceFunc(func() { close(release) })
+			defer releaseCleanup()
 			staged, withdrawn := make(chan error, 1), make(chan error, 1)
 			input, err := os.CreateTemp(t.TempDir(), "input")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if failed {
+			if tc.failClose {
 				// Original input is already closed when receive goes to release it.
 				if err := input.Close(); err != nil {
 					t.Fatal(err)
@@ -251,11 +263,16 @@ func TestWithdrawJoinsOriginalSnapshotReceive(t *testing.T) {
 			case err := <-staged:
 				t.Fatal("staging did not reach receive", err)
 			}
-			go func() { withdrawn <- owner.Withdraw(t.Context()) }()
+			caller, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() { withdrawn <- owner.Withdraw(caller) }()
 			select {
 			case <-canceled:
 			case err := <-withdrawn:
 				t.Fatal("withdraw did not cancel receive", err)
+			}
+			if tc.cancelWithdraw {
+				cancel()
 			}
 			if !storage.busy.Load() {
 				t.Error("quota returned before receive joined")
@@ -265,11 +282,17 @@ func TestWithdrawJoinsOriginalSnapshotReceive(t *testing.T) {
 				t.Fatal("withdraw preceded cleanup", err)
 			default:
 			}
-			close(release)
+			releaseCleanup()
 			original, result := <-staged, <-withdrawn
-			if !errors.Is(original, context.Canceled) || errors.Is(original, os.ErrClosed) != failed ||
-				(result != nil) != failed || errors.Is(result, os.ErrClosed) != failed || storage.busy.Load() {
-				t.Fatal("staging and withdrawal results after physical join", original, result, storage.busy.Load())
+			if tc.cancelWithdraw && !errors.Is(result, context.Canceled) {
+				t.Fatal("withdraw lost caller cancellation", result)
+			}
+			if !errors.Is(original, context.Canceled) || errors.Is(original, os.ErrClosed) != tc.failClose {
+				t.Fatal("staging result after physical join", original)
+			}
+			wantFailure := tc.failClose || tc.cancelWithdraw
+			if (result != nil) != wantFailure || errors.Is(result, os.ErrClosed) != tc.failClose || storage.busy.Load() {
+				t.Fatal("withdrawal result or storage reservation after physical join", result, storage.busy.Load())
 			}
 		})
 	}

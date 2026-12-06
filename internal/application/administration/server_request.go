@@ -70,18 +70,21 @@ func (server *server) handle(connection *net.UnixConn, started time.Time) {
 		server.handlePublishedLink(connection)
 		return
 	}
-	var operation func(context.Context) error
 	var response string
 	switch string(raw) {
 	case "publish\n":
-		operation, response = server.owner.Publish, "published\n"
+		err = server.owner.Publish(server.ctx)
+		response = "published\n"
 	case "withdraw\n":
-		operation, response = server.owner.Withdraw, "withdrawn\n"
+		ctx, cancel := context.WithDeadline(server.ctx, deadline)
+		defer cancel()
+		err = server.owner.Withdraw(ctx)
+		response = "withdrawn\n"
 	default:
 		writeResponse(connection, "unavailable\n")
 		return
 	}
-	if err := operation(server.ctx); err != nil {
+	if err != nil {
 		writeResponse(connection, "unavailable\n")
 		return
 	}
