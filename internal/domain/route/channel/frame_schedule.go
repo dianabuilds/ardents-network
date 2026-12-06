@@ -90,16 +90,15 @@ func (s *Session) scheduleLocked() {
 	}
 }
 
-func (s *Session) reserveOutput(l *Lane, f ardp.Frame, terminal bool, bytes uint64) (*frameTurn, func(), error) {
+// The caller holds mu for admission. The returned release takes mu itself.
+func (s *Session) reserveOutputLocked(l *Lane, f ardp.Frame, terminal bool) (*frameTurn, func(), error) {
 	t := &frameTurn{lane: l, control: f.Kind != ardp.KindBytes}
-	s.mu.Lock()
+	bytes := uint64(ardp.HeaderSize + len(f.Body))
 	if err := s.checkOutputLocked(l, f, terminal); err != nil {
-		s.mu.Unlock()
 		return nil, nil, err
 	}
 	if l.queueBound != nil && !(terminal && f.Kind == ardp.KindClose && l.queueTermination) {
 		if !l.queueBound.reserve(bytes) {
-			s.mu.Unlock()
 			return nil, nil, errors.New("route child output queue exhausted")
 		}
 		t.bounded = true
@@ -109,7 +108,6 @@ func (s *Session) reserveOutput(l *Lane, f ardp.Frame, terminal bool, bytes uint
 			if t.bounded {
 				l.queueBound.release(bytes)
 			}
-			s.mu.Unlock()
 			return nil, nil, errors.New("route control queue exhausted")
 		}
 		s.controlQueued += bytes
@@ -118,7 +116,6 @@ func (s *Session) reserveOutput(l *Lane, f ardp.Frame, terminal bool, bytes uint
 			if t.bounded {
 				l.queueBound.release(bytes)
 			}
-			s.mu.Unlock()
 			return nil, nil, errors.New("route output queue exhausted")
 		}
 		s.outbound += bytes
@@ -130,7 +127,6 @@ func (s *Session) reserveOutput(l *Lane, f ardp.Frame, terminal bool, bytes uint
 	t.queuedMetric.Add(1)
 	s.writes.Add(1)
 	l.writes.Add(1)
-	s.mu.Unlock()
 	finish := func() {
 		s.mu.Lock()
 		l.queuedOutput -= bytes

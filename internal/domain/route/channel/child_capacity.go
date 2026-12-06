@@ -45,9 +45,18 @@ func (s *Session) refuseChild(id uint32, body []byte) {
 		return
 	}
 	end := MinDeadline(MinDeadline(s.end, opened.Deadline), time.Now().Add(time.Second))
+	s.mu.Lock()
+	// This optional reply can take only the first 17 bytes of an empty
+	// control queue. Its charge lasts through preparation and physical
+	// output, so no second refusal can contend for the remaining space.
+	if s.controlQueued != 0 {
+		s.mu.Unlock()
+		return
+	}
 	control := &Lane{s: s, id: id, ctx: s.ctx, cleanupEnd: end}
 	f := ardp.Frame{Kind: ardp.KindClose, Lane: id, Body: []byte{1}}
-	turn, release, err := s.reserveOutput(control, f, true, ardp.HeaderSize+1)
+	turn, release, err := s.reserveOutputLocked(control, f, true)
+	s.mu.Unlock()
 	if err != nil {
 		return
 	}

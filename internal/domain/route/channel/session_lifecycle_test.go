@@ -23,7 +23,9 @@ func New(ctx context.Context, conn net.Conn, end time.Time, limit uint64, check 
 
 func holdOutput(t *testing.T, l *Lane, f ardp.Frame) func() {
 	t.Helper()
-	turn, release, err := l.s.reserveOutput(l, f, false, uint64(ardp.HeaderSize+len(f.Body)))
+	l.s.mu.Lock()
+	turn, release, err := l.s.reserveOutputLocked(l, f, false)
+	l.s.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}

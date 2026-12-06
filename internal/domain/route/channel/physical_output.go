@@ -253,7 +253,9 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte, f
 	} else if !valid(f) {
 		return errors.New("closed lane frame is invalid")
 	}
-	turn, release, err := s.reserveOutput(l, f, terminal, uint64(ardp.HeaderSize+len(f.Body)))
+	s.mu.Lock()
+	turn, release, err := s.reserveOutputLocked(l, f, terminal)
+	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
