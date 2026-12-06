@@ -1073,6 +1073,7 @@
           "internal/domain/publication/runtime.Publisher.queueInitial",
           "internal/domain/publication/runtime.Publisher.readyForInitialAuthentication",
           "internal/domain/publication/runtime.Publisher.receiveIntroductions",
+          "internal/domain/publication/runtime.Publisher.refusePreparation",
           "internal/domain/publication/runtime.Publisher.retirePredecessor",
           "internal/domain/publication/runtime.Publisher.schedule",
           "internal/domain/publication/runtime.Publisher.stop",

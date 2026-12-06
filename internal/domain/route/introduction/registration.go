@@ -169,6 +169,10 @@ type Receipt struct {
 	facts RegistrationFacts
 }
 
+// ErrRegistrationRetired means the receipt check observed the original
+// registration's stop. Failure to observe its duty or caller is returned separately.
+var ErrRegistrationRetired = errors.New("route registration unavailable")
+
 func (receipt Receipt) Facts() RegistrationFacts { return receipt.facts }
 
 // CommitReceipt fences a short local handoff after a fresh CheckReceipt. Stop
@@ -207,9 +211,12 @@ func (r *HolderRegistration) CheckReceipt(receipt Receipt) error {
 		return errors.New("route registration receipt differs")
 	}
 	r.mu.Lock()
-	unavailable := r.stopped || r.withdrawing
+	stopped, withdrawing := r.stopped, r.withdrawing
 	r.mu.Unlock()
-	if unavailable {
+	if stopped {
+		return ErrRegistrationRetired
+	}
+	if withdrawing {
 		return errors.New("route registration unavailable")
 	}
 	if err := r.checkOriginal(); err != nil {
@@ -221,7 +228,10 @@ func (r *HolderRegistration) CheckReceipt(receipt Receipt) error {
 }
 
 func (r *HolderRegistration) receiptCurrentLocked() error {
-	if r.stopped || r.withdrawing || !time.Now().Before(r.receipt.facts.Expiry) {
+	if r.stopped {
+		return ErrRegistrationRetired
+	}
+	if r.withdrawing || !time.Now().Before(r.receipt.facts.Expiry) {
 		return errors.New("route registration unavailable")
 	}
 	return errors.Join(r.caller.Err(), r.ctx.Err())

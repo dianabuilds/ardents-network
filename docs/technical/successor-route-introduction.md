@@ -21,6 +21,9 @@ Its acknowledgement is SHA-256 of the complete verified REGISTER RESULT body,
 preserving the current public Publication's transport-commitment provenance.
 `CheckReceipt` reobserves the actual Prefix/duty/caller outside its lifecycle
 lock, then checks retirement, withdrawal and expiry synchronously.
+An observed registration stop returns `ErrRegistrationRetired`. An error from
+the original authority observation retains its own cause even if the registration
+stops during that observation.
 Recipient reobservation retains its original unavailable, cancellation or
 physical error before checking the observed member's role, exclusions and bounds;
 failed observation does not manufacture a second duty-mismatch cause. Detached

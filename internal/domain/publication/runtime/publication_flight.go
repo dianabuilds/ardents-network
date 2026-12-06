@@ -53,7 +53,7 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 	}
 	p.flight = true
 	p.flights.Add(1)
-	revision, initial := p.revision, p.current == nil
+	revision, current := p.revision, p.current
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
@@ -66,9 +66,8 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 		}
 	}()
 	if pair.registration == nil {
-		if err := p.preparePair(pair, revision, initial); err != nil {
-			p.stop() // No successful slot/proof may be silently regenerated.
-			return "", err
+		if retiredBeforeReceipt, err := p.preparePair(pair, revision, current == nil); err != nil {
+			return "", p.refusePreparation(ctx, pair, current, retiredBeforeReceipt, err)
 		}
 	}
 	if err := pair.check(p, ctx); err != nil {
@@ -163,7 +162,9 @@ func (p *Publisher) switchPairLocked(pair *registrationPair) error {
 	return nil
 }
 
-func (p *Publisher) preparePair(pair *registrationPair, revision uint64, initial bool) error {
+// Only the first Receipt can establish that the candidate retired at this
+// boundary. An observation failure may race with a later registration stop.
+func (p *Publisher) preparePair(pair *registrationPair, revision uint64, initial bool) (retiredBeforeReceipt bool, err error) {
 	value := p.credential.Delegation()
 	end := time.Now().Add(600 * time.Second).UTC().Truncate(time.Second)
 	for _, bound := range []time.Time{p.config.Deadline, value.NotAfter, p.config.Duty.RecordValidUntil, p.config.Duty.Epoch.ValidUntil} {
@@ -176,7 +177,7 @@ func (p *Publisher) preparePair(pair *registrationPair, revision uint64, initial
 	}
 	registration, err := introduction.Register(pair.ctx, p.config.Introduction, introduction.RegistrationConfig{Duty: p.config.Duty, Revision: revision, Deadline: end})
 	if err != nil {
-		return err
+		return false, err
 	}
 	// Retirement can interrupt a flight while REGISTER is completing. Publish
 	// the returned physical owner under the same barrier used by Stop; a late
@@ -189,16 +190,16 @@ func (p *Publisher) preparePair(pair *registrationPair, revision uint64, initial
 	p.mu.Unlock()
 	pair.receipt, err = registration.Receipt()
 	if err != nil {
-		return err
+		return err == introduction.ErrRegistrationRetired, err
 	}
 	if initial {
 		if _, err = p.config.Binding.Publication(pair.ctx, registration); err != nil {
-			return err
+			return false, err
 		}
 	}
 	pair.recipient, err = p.config.Binding.NewRecipient(pair.ctx, registration)
 	if err != nil {
-		return err
+		return false, err
 	}
 	pair.descriptor, err = pair.recipient.Descriptor(pair.ctx)
 	if err == nil {
@@ -209,5 +210,27 @@ func (p *Publisher) preparePair(pair *registrationPair, revision uint64, initial
 		}
 		p.mu.Unlock()
 	}
-	return err
+	return false, err
+}
+
+func (p *Publisher) refusePreparation(ctx context.Context, pair, current *registrationPair, retiredBeforeReceipt bool, cause error) error {
+	p.mu.Lock()
+	if !retiredBeforeReceipt || p.pending != pair || p.current != current || !p.acceptingPair(current, time.Now()) || pair.ctx.Err() != nil || ctx.Err() != nil {
+		p.stopLocked()
+		p.mu.Unlock()
+		return cause
+	}
+	// Keep this spent revision in pending even after its physical join.
+	pair.retired = true
+	p.mu.Unlock()
+
+	_, err := p.closeRegistration(pair)
+	if err == nil {
+		err = current.check(p, ctx)
+	}
+	if err != nil {
+		p.stop()
+		return errors.Join(cause, err)
+	}
+	return cause
 }

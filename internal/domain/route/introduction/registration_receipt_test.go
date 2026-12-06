@@ -11,7 +11,7 @@ import (
 // checker supplies no successful REGISTER authority. Both-Carrier command
 // scenarios independently verify genuine positive receipt production.
 func TestReceiptRefusesLossDuringObservation(t *testing.T) {
-	for _, loss := range []string{"stop", "withdraw", "caller", "expiry"} {
+	for _, loss := range []string{"stop", "observation and stop", "withdraw", "caller", "expiry"} {
 		t.Run(loss, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -20,12 +20,16 @@ func TestReceiptRefusesLossDuringObservation(t *testing.T) {
 			if loss == "expiry" {
 				r.receipt.facts.Expiry = time.Now().Add(20 * time.Millisecond)
 			}
+			observation := errors.New("original duty unavailable")
 			r.check = func() error {
 				r.mu.Lock()
 				defer r.mu.Unlock()
 				switch loss {
 				case "stop":
 					r.stopped = true
+				case "observation and stop":
+					r.stopped = true
+					return observation
 				case "withdraw":
 					r.withdrawing = true
 				case "caller":
@@ -38,6 +42,9 @@ func TestReceiptRefusesLossDuringObservation(t *testing.T) {
 			receipt, err := r.Receipt()
 			if err == nil || receipt != (Receipt{}) {
 				t.Fatal("late observation created receipt", receipt, err)
+			}
+			if (err == ErrRegistrationRetired) != (loss == "stop") || loss == "observation and stop" && err != observation {
+				t.Fatal("receipt refusal changed its cause", err)
 			}
 		})
 	}
@@ -91,6 +98,9 @@ func TestReceiptCommitSerializesWithRegistrationStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Stop()
+	if _, err := r.Receipt(); err != ErrRegistrationRetired {
+		t.Fatal("first receipt missed the original registration's completed stop", err)
+	}
 	if caller.Err() != nil {
 		t.Fatal("stopping the registration canceled its caller")
 	}
