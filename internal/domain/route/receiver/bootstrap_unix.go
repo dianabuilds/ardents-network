@@ -16,11 +16,11 @@ import (
 // serveBootstrap owns one finite incoming bootstrap lifetime, independently of
 // receiving Admission. The concrete Receiver composition has native root owners;
 // its channel, queue and output mechanisms remain the portable implementations.
-func (r *Receiver) serveBootstrap(ctx context.Context, conn net.Conn, outer *framing.Lane, h ardp.Hello, claim *bootstrap.Claim) (result error) {
+func (r *Receiver) serveBootstrap(ctx, wait context.Context, conn net.Conn, outer *framing.Lane, h ardp.Hello, claim *bootstrap.Claim) (result error) {
 	m, err := r.config.Authority.Hello(h, false)
 	issuerDuty := m.RoleDomain == 2 && m.Subrole == 6 && h.Purpose == ardp.PurposeIssuer
 	forwardingDuty := h.Purpose == ardp.PurposeForwarding && m.RoleDomain == 1 && (m.Subrole == 1 || m.Subrole == 2)
-	if err != nil || (!issuerDuty && !forwardingDuty) {
+	if err = errors.Join(err, admissionWaitErr(wait)); err != nil || (!issuerDuty && !forwardingDuty) {
 		return errors.Join(errors.New("bootstrap forwarding duty unavailable"), err)
 	}
 	ctx, cancel := context.WithDeadline(ctx, h.Deadline)
@@ -60,8 +60,8 @@ func (r *Receiver) serveBootstrap(ctx context.Context, conn net.Conn, outer *fra
 		if h.Deadline.After(claim.Deadline()) {
 			return errors.New("bootstrap original horizon exceeds reserved work")
 		}
-		release, err = r.config.ReserveBootstrap(ctx, claim.Deadline())
-		if err != nil || release == nil {
+		release, err = r.config.ReserveBootstrap(wait, claim.Deadline())
+		if err = errors.Join(err, admissionWaitErr(wait)); err != nil || release == nil {
 			return errors.Join(errors.New("bootstrap Entry physical capacity unavailable"), err)
 		}
 	} else if (!issuerDuty && m.Subrole != 2) || claim == nil {
@@ -79,7 +79,7 @@ func (r *Receiver) serveBootstrap(ctx context.Context, conn net.Conn, outer *fra
 		_, restrictionErr := claim.Restriction()
 		return errors.Join(err, restrictionErr, ctx.Err())
 	}
-	if err := check(); err != nil {
+	if err := errors.Join(check(), admissionWaitErr(wait)); err != nil {
 		return err
 	}
 	const setupBytes = 3*ardp.HeaderSize + 209 + 1 + 5

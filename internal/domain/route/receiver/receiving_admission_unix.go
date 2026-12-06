@@ -30,60 +30,89 @@ type Admit func(context.Context, Channel, []byte) (receiving.Grant, error)
 // for the exact original admitted forwarding parent. remaining excludes ADMIT.
 type Refill func(context.Context, Channel, receiving.Grant, uint64, []byte) (receiving.Grant, error)
 
+// An observation may return after the absolute bound, even before the
+// context's timer callback has run. Check both before starting another effect.
+func admissionWaitErr(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if end, ok := ctx.Deadline(); ok && !time.Now().Before(end) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func observeAdmissionHello(ctx context.Context, a role.Authority, h ardp.Hello) error {
+	if err := admissionWaitErr(ctx); err != nil {
+		return err
+	}
+	_, err := a.Hello(h, false)
+	return errors.Join(err, admissionWaitErr(ctx))
+}
+
 // readChannelStart authenticates the common channel binding before selecting
 // ordinary Admission or narrowly bounded bootstrap. It grants neither mode.
-func readChannelStart(ctx context.Context, conn net.Conn, a role.Authority, opened *ardp.Open, restricted bool, capacity *admissionRetirement) (Channel, ardp.Frame, error) {
+func readChannelStart(ctx context.Context, conn net.Conn, a role.Authority, opened *ardp.Open, capacity *admissionRetirement) (Channel, error) {
+	if err := admissionWaitErr(ctx); err != nil {
+		return Channel{}, err
+	}
 	h, err := framing.ReadHello(conn)
 	if err != nil {
-		return Channel{}, ardp.Frame{}, err
+		return Channel{}, err
 	}
-	if _, err := a.Hello(h, false); err != nil || ctx.Err() != nil {
-		return Channel{}, ardp.Frame{}, errors.Join(err, ctx.Err())
+	if err := observeAdmissionHello(ctx, a, h); err != nil {
+		return Channel{}, err
 	}
 	if opened != nil && (h.RecipientNodeID != opened.RecipientNodeID || h.RecipientDutyGeneration != opened.RecipientDutyGeneration || uint8(h.Purpose) != opened.Purpose || h.Deadline.After(opened.Deadline)) {
-		return Channel{}, ardp.Frame{}, errors.New("route inner HELLO differs from OPEN")
+		return Channel{}, errors.New("route inner HELLO differs from OPEN")
 	}
 	hash, err := role.Binding(conn, h)
 	if err != nil {
-		return Channel{}, ardp.Frame{}, err
+		return Channel{}, err
 	}
-	binding := Channel{Hello: h, Binding: hash, capacity: capacity}
-	if err := conn.SetReadDeadline(h.Deadline); err != nil {
-		return Channel{}, ardp.Frame{}, err
+	return Channel{Hello: h, Binding: hash, capacity: capacity}, nil
+}
+
+func readPendingFrame(ctx context.Context, conn net.Conn) (ardp.Frame, error) {
+	if err := admissionWaitErr(ctx); err != nil {
+		return ardp.Frame{}, err
 	}
 	f, err := ardp.ReadFrame(conn)
-	if err != nil || ctx.Err() != nil {
+	if err = errors.Join(err, admissionWaitErr(ctx)); err != nil {
 		clear(f.Body)
-		return Channel{}, ardp.Frame{}, errors.Join(err, ctx.Err())
+		return ardp.Frame{}, err
 	}
+	return f, nil
+}
+
+func readAdmissionFrame(ctx context.Context, conn net.Conn, a role.Authority, binding Channel, restricted bool) (ardp.Frame, error) {
+	f, err := readPendingFrame(ctx, conn)
+	if err != nil {
+		return ardp.Frame{}, err
+	}
+	h := binding.Hello
 	if h.Purpose == ardp.PurposeForwarding && f.Kind != ardp.KindBootstrap {
 		if restricted || f.Kind != ardp.KindForwardingCredit || f.Lane != 0 {
 			clear(f.Body)
-			return binding, ardp.Frame{}, errors.New("route forwarding window offer required")
+			return ardp.Frame{}, errors.New("route forwarding window offer required")
 		}
-		if _, err := a.Hello(h, false); err != nil || ctx.Err() != nil {
-			return binding, ardp.Frame{}, errors.Join(err, ctx.Err())
+		if err := observeAdmissionHello(ctx, a, h); err != nil {
+			return ardp.Frame{}, err
 		}
-		if err := conn.SetDeadline(framing.MinDeadline(h.Deadline, time.Now().Add(10*time.Second))); err != nil {
-			return binding, ardp.Frame{}, err
-		}
+		capacity := binding.capacity
 		capacity.forwarding, err = capacity.joinQueues.ReserveForwardingReceive()
 		if err != nil {
-			return binding, ardp.Frame{}, err
+			return ardp.Frame{}, err
 		}
-		if _, err := a.Hello(h, false); err != nil || ctx.Err() != nil {
-			return binding, ardp.Frame{}, errors.Join(err, ctx.Err())
+		if err := observeAdmissionHello(ctx, a, h); err != nil {
+			return ardp.Frame{}, err
 		}
 		if err := ardp.WriteFrame(conn, ardp.ForwardingCredit(0)); err != nil {
-			return binding, ardp.Frame{}, err
+			return ardp.Frame{}, err
 		}
-		f, err = ardp.ReadFrame(conn)
-		if err != nil || ctx.Err() != nil {
-			clear(f.Body)
-			return binding, ardp.Frame{}, errors.Join(err, ctx.Err())
-		}
+		return readPendingFrame(ctx, conn)
 	}
-	return binding, f, nil
+	return f, nil
 }
 
 func receiveAdmission(ctx context.Context, a role.Authority, admit Admit, binding Channel, f ardp.Frame) (receiving.Grant, error) {
@@ -97,9 +126,12 @@ func receiveAdmission(ctx context.Context, a role.Authority, admit Admit, bindin
 		if binding.capacity == nil || !binding.capacity.forwarding.Available() {
 			return receiving.Grant{}, errors.New("route forwarding reservation absent before spend")
 		}
-		if _, err := a.Hello(h, false); err != nil || ctx.Err() != nil {
-			return receiving.Grant{}, errors.Join(err, ctx.Err())
+		if err := observeAdmissionHello(ctx, a, h); err != nil {
+			return receiving.Grant{}, err
 		}
+	}
+	if err := admissionWaitErr(ctx); err != nil {
+		return receiving.Grant{}, err
 	}
 	grant, err := admit(ctx, binding, f.Body[1:])
 	if err != nil {
@@ -110,6 +142,5 @@ func receiveAdmission(ctx context.Context, a role.Authority, admit Admit, bindin
 	if grant.Allowance().Deadline() != h.Deadline {
 		return grant, errors.New("route admitted horizon differs")
 	}
-	_, err = a.Hello(h, false)
-	return grant, errors.Join(err, ctx.Err())
+	return grant, observeAdmissionHello(ctx, a, h)
 }

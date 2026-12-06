@@ -77,6 +77,7 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 					end := time.Now().Add(20 * time.Second).UTC().Truncate(time.Second)
 					request := hosting.ReservationRequest{Work: hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, WorkUntil: end, HoldUntil: end.Add(time.Second)}
 					var original *hosting.Reservation
+					var admitted routereceiver.Channel
 					var conn net.Conn
 					type result struct {
 						remaining uint64
@@ -98,6 +99,11 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 					joinedFailure := func(err error) bool { return err == nil || refillAuthorityRetirementOnly(err, lossErr) }
 					server, err := routereceiver.Listen(t.Context(), routereceiver.ReceiverConfig{Authority: role.Authority{Current: current, Duty: duty, Profile: view.Profile().ProfileBinding}, Certificate: certificates[member.NodeID],
 						Admit: func(ctx context.Context, channel routereceiver.Channel, raw []byte) (receiving.Grant, error) {
+							waitEnd, ok := ctx.Deadline()
+							if !ok || !waitEnd.Before(end) || channel.Hello.Deadline != end {
+								t.Errorf("initial wait %v, HELLO %v, original lease %v", waitEnd, channel.Hello.Deadline, end)
+							}
+							admitted = channel
 							return owner.Accept(ctx, admission.ForwardClass, raw, channel.Hello.Deadline, func() (func() error, error) {
 								var err error
 								original, err = budget.Reserve(ctx, request)
@@ -108,6 +114,9 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 							})
 						},
 						Refill: func(ctx context.Context, channel routereceiver.Channel, prior receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
+							if roleEnd, ok := ctx.Deadline(); !ok || roleEnd != end || prior.Allowance().Deadline() != end || channel != admitted {
+								t.Errorf("refill lost the original admitted binding or lease: context %v, grant %v, want %v", roleEnd, prior.Allowance().Deadline(), end)
+							}
 							next, err := owner.Refill(ctx, prior, remaining, raw, func() (func() error, error) {
 								limit := admission.ForwardClass.ByteLimit()
 								delta := limit - remaining

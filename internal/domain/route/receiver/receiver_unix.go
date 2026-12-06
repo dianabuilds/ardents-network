@@ -500,23 +500,32 @@ func introductionChildPermitted(parentDomain, purpose uint8) bool {
 }
 
 func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.Lane, opened *ardp.Open, bootstrapClaim *bootstrap.Claim) (result error) {
+	end := time.Now().Add(10 * time.Second)
+	if callerEnd, ok := ctx.Deadline(); ok {
+		end = framing.MinDeadline(callerEnd, end)
+	}
+	if outer != nil {
+		end = framing.MinDeadline(outer.Deadline(), end)
+	}
 	releaseControl, err := r.queues.HoldControl()
 	if err != nil {
 		return err
 	}
 	defer releaseControl()
-	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	if err := conn.SetDeadline(end); err != nil {
 		return err
 	}
+	wait, finishWait := context.WithDeadline(ctx, end)
+	defer finishWait()
 	capacity := &admissionRetirement{registry: r.registrations, joinQueues: r.queues}
-	start, first, err := readChannelStart(ctx, conn, r.config.Authority, opened, bootstrapClaim != nil, capacity)
+	start, err := readChannelStart(wait, conn, r.config.Authority, opened, capacity)
 	h := start.Hello
 	var grant receiving.Grant
 	var s *framing.Session
 	var additions []receiving.Grant
 	var releaseIssuer func()
 	var releaseDescriptor func()
-	var issuerComplete bool
+	var ordinaryIssuer, issuerComplete bool
 	defer func() {
 		defer func() {
 			if capacity.issuerTerminal != nil {
@@ -543,7 +552,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		// finite reservation. A retained token spend is never refunded here.
 		if s != nil {
 			result = errors.Join(result, r.finishSession(s))
-		} else if outer != nil && h.Purpose == ardp.PurposeIssuer && bootstrapClaim == nil {
+		} else if outer != nil && ordinaryIssuer {
 			result = errors.Join(result, outer.CloseRefused())
 		} else {
 			result = errors.Join(result, conn.Close())
@@ -565,13 +574,23 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	if err != nil {
 		return err
 	}
+	if h.Deadline.Before(end) {
+		var cancel context.CancelFunc
+		wait, cancel = context.WithDeadline(wait, h.Deadline)
+		defer cancel()
+		if err := conn.SetDeadline(h.Deadline); err != nil {
+			return err
+		}
+	}
+	first, err := readAdmissionFrame(wait, conn, r.config.Authority, start, bootstrapClaim != nil)
+	if err != nil {
+		return err
+	}
 	if h.Purpose == ardp.PurposeIssuer {
-		wait, cancel := context.WithDeadline(ctx, h.Deadline)
+		ordinaryIssuer = bootstrapClaim == nil
 		releaseIssuer, err = r.holdIssuer(wait, bootstrapClaim != nil)
-		cancel()
 		if err == nil {
-			_, current := r.config.Authority.Hello(h, false)
-			err = errors.Join(current, ctx.Err())
+			err = observeAdmissionHello(wait, r.config.Authority, h)
 		}
 		if err != nil {
 			clear(first.Body)
@@ -590,17 +609,18 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		if first.Body[0] != 2 {
 			return errors.New("public evidence bootstrap unavailable")
 		}
-		return r.serveBootstrap(ctx, conn, outer, h, bootstrapClaim)
+		return r.serveBootstrap(ctx, wait, conn, outer, h, bootstrapClaim)
 	}
 	if bootstrapClaim != nil {
 		clear(first.Body)
 		return errors.New("restricted child refuses private Admission")
 	}
-	grant, err = receiveAdmission(ctx, r.config.Authority, r.config.Admit, start, first)
+	grant, err = receiveAdmission(wait, r.config.Authority, r.config.Admit, start, first)
 	if err != nil {
 		r.recordReservationReturn(err)
 		return err
 	}
+	finishWait()
 	if h.Purpose == ardp.PurposeIssuer && capacity.issuerTerminal == nil {
 		return errors.New("route Issuer termination reservation absent")
 	}

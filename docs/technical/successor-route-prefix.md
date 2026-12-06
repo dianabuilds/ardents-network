@@ -209,6 +209,12 @@ opens fresh exact-recipient role TLS and validates its HELLO, Purpose and local
 TLS exporter before genuine class-2 receiving admission. Inner HELLO must match
 the exact OPEN before spending. Reobservation follows durable presentation and
 receiving I/O and precedes acceptance, output and publication of the prefix.
+The receiving role sets one ten-second admission deadline at entry, shortened
+by the original caller, pending outer lane and verified HELLO. Reading HELLO,
+exchanging Forwarding credit, waiting for an Issuer slot and receiving Admission
+share this interval. The original HELLO and exporter bind the Grant to its role
+lease. After admission, ACCEPT and the role exchange use that lease under the
+original caller. Restricted bootstrap continues under its original claim.
 Neither a supplied profile nor a diagnostic snapshot authorizes this operation.
 
 ## Physical ownership
@@ -621,7 +627,7 @@ establish successful blocked RESULT output through a complete admitted Carrier.
 Receiving issuer work is exclusive before private Admission and is retained
 through joined payload retirement and work reservation return. One ordinary
 channel may wait for that slot before receiving Admission, under its original
-caller and HELLO deadline. It reobserves current authority before Admission.
+receiving admission deadline. It reobserves current authority before Admission.
 A full waiting position and busy restricted bootstrap refuse immediately.
 For ordinary
 admitted issuance, Route joins the original TLS exchange and all selected

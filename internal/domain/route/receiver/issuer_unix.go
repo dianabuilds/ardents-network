@@ -11,8 +11,8 @@ import (
 )
 
 // holdIssuer retains one active operation and at most one waiting ordinary
-// channel. Waiting begins before Admission spend and ends at the original
-// caller or HELLO bound. The active slot survives until physical join.
+// channel. Waiting consumes the original admission interval. The active
+// slot survives until physical join.
 func (r *Receiver) holdIssuer(ctx context.Context, bootstrap bool) (func(), error) {
 	if ctx == nil || r.config.Issue == nil || r.issuerWork == nil {
 		return nil, errors.New("route issuer composition absent")
