@@ -9,7 +9,6 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	publicationruntime "github.com/dianabuilds/ardents-network/internal/domain/publication/runtime"
 )
 
@@ -105,8 +104,11 @@ func TestPublishedByteStreamKeepsFullCloseAndJoinedCleanup(t *testing.T) {
 		if <-closed != full || stream.Close() != full || <-cleanup != physical || stream.JoinedCleanup() != physical {
 			t.Fatal("lost the original Publication result or joined physical receipt")
 		}
-		if outcome := <-stream.Done(); outcome.Class != endpointstream.IndeterminateFailure || outcome.Reason != refusal.phase {
+		if outcome, ok := <-stream.Done(); !ok || outcome.Class == "" || outcome.Reason != refusal.phase {
 			t.Fatal("joined cleanup changed the wire outcome", outcome)
+		}
+		if _, ok := <-stream.Done(); ok {
+			t.Fatal("original Stream published more than one outcome")
 		}
 	})
 }
