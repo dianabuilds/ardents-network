@@ -1776,6 +1776,7 @@
           "internal/domain/admission/stock.Owner.Prepare",
           "internal/domain/admission/stock.Preparation.Begin",
           "internal/domain/admission/stock.Preparation.Close",
+          "internal/domain/admission/stock.Preparation.DiscardJoinedBootstrapBatch",
           "internal/domain/admission/stock.Preparation.Missing",
           "internal/domain/connection.AuthenticateInitiator",
           "internal/domain/connection.AuthenticatePublisher",

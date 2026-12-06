@@ -3,9 +3,12 @@
 package receive_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -461,4 +464,106 @@ func fundingChallenges(t *testing.T, f *issuerReceivingNetwork, class uint8, rec
 			ReceiverDutyGeneration: member.DutyGeneration, Class: class, WindowStart: view.ObservedAt().UTC().Truncate(time.Hour)})
 	}
 	return challenges, nil
+}
+
+func TestColdSourceRetiresJoinedBootstrapBatchBothCarriers(t *testing.T) {
+	for _, carrier := range receivingFixtureCarriers {
+		for _, tc := range []struct {
+			name      string
+			intercept int32
+			remaining [3]uint32
+		}{
+			{"first-forward", 1, [3]uint32{4, 2, 0}},
+			{"second-control", 2, [3]uint32{2, 2, 0}},
+		} {
+			t.Run(string(carrier)+"/"+tc.name, func(t *testing.T) {
+				var issued, interrupted atomic.Int32
+				x := newRouteIssuerFixture(t, carrier, func(_ context.Context, bootstrap bool, _, payload []byte) error {
+					if !bootstrap || issued.Add(1) != tc.intercept {
+						return nil
+					}
+					decoded, err := admission.DecodeClosedTokenBatchResult(payload)
+					if err != nil || decoded.Status != admission.ClosedTokenIssued {
+						return errors.Join(errors.New("fixture did not reach genuine committed bootstrap output"), err)
+					}
+					for _, signature := range decoded.Signatures {
+						clear(signature)
+					}
+					interrupted.Add(1)
+					return errors.New("interrupt bootstrap after issuer commit")
+				}, nil, nil, nil)
+				f := x.network
+				holder := routePermissionStock(t, f, admission.AllocationUser, [3]uint32{4, 4, 0})
+				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+				defer cancel()
+				root := t.TempDir()
+				plan := funding.Plan{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"),
+					HostingRoot: processfixture.ProcessBudget(t), Domain: 1, Deadline: time.Now().Add(25 * time.Second).UTC().Truncate(time.Second),
+					Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
+				selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer selected.Close()
+				budget, err := plan.OpenBudget()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer budget.Close()
+				readQuota := func() []byte {
+					t.Helper()
+					raw, err := os.ReadFile(filepath.Join(f.Plan.AdmissionRoot, "admission.journal"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					return raw
+				}
+				before := readQuota()
+				var cleanup error
+				var joined int
+				retain := func(err error) { joined++; cleanup = errors.Join(cleanup, err) }
+				open := func() (func() error, error) {
+					source, _, _, err := funding.OpenSource(ctx, plan, selected, budget, fundingAuthority(f.authority), holder, 2, false, retain)
+					if source == nil {
+						return nil, err
+					}
+					return source.Close, err
+				}
+				closeSource, err := open()
+				if closeSource != nil {
+					defer closeSource()
+				}
+				if err == nil || interrupted.Load() != 1 || issued.Load() != tc.intercept || cleanup != nil || joined != 1 {
+					t.Fatal("expected interrupted output and joined original Bootstrap", err, interrupted.Load(), issued.Load(), cleanup, joined)
+				}
+				debited := readQuota()
+				if len(debited) <= len(before) || !bytes.HasPrefix(debited, before) {
+					t.Fatal("interrupted Bootstrap lost its committed Issuer debit")
+				}
+				stock := holder.Status()
+				if stock.Pending || stock.Busy || stock.Remaining != tc.remaining || stock.BootstrapRemaining != uint8(2-tc.intercept) {
+					t.Fatalf("after original Bootstrap joined, Stock = %+v", stock)
+				}
+				closeSource, err = open()
+				if tc.intercept == 1 {
+					if err == nil || !strings.Contains(err.Error(), "original cold Source bootstrap allowance unavailable") || closeSource != nil {
+						t.Fatal("cold retry did not retain consumed Bootstrap allowance", err)
+					}
+				} else {
+					if err != nil || closeSource == nil {
+						t.Fatal("successful Forward stock did not open an admitted Source", err)
+					}
+					if err := closeSource(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if !bytes.Equal(debited, readQuota()) || holder.Status() != stock || x.bootstrapIssues.Load() != tc.intercept || x.ordinaryIssues.Load() != 0 {
+					t.Fatal("later opening changed issuance rights or replayed the old batch", holder.Status())
+				}
+				if observation, err := budget.Observe(t.Context()); err != nil || observation.ReservedBytes != 0 {
+					t.Fatal("joined opening retained caller Hosting", observation.ReservedBytes, err)
+				}
+			})
+		}
+	}
 }

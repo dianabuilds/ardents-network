@@ -223,6 +223,10 @@ once. A pending internal stock refill is resumed as the same batch before the
 original requested work continues. Neither a retry nor a refill creates another
 permission, refunds its allocation, or converts a bootstrap child into an
 ordinary child. Refill is driven only by current requested work.
+When cold Source preparation joins its Bootstrap Prefix, it discards any
+remaining pending batch for that exact opening. The consumed class allocation
+and bootstrap batch allowance stay consumed. Current stock from completed
+batches remains usable within its original bounds.
 Finalization verifies the
 whole result before grouping tokens into the corresponding private stocks.
 Each attempt rechecks the opened State projections and local duty conflicts;

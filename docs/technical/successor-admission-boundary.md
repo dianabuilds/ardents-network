@@ -53,10 +53,12 @@ permission replacement refuse while it is retained. Its ordered deficit query
 counts duplicate requested receiver challenges against actual retained stock;
 it grants no token or transport authority and consumes/refunds no rights.
 Each batch still uses normal current-authority verification and irreversible
-reservation. Copied/canceled preparation cannot issue or retire the original;
-its Close refuses while an original exchange remains active. Composition joins
-that exchange before returning coordination. Failed pending batches and the
-two-batch allowance retain their existing retry and no-refund rules.
+reservation. Copied preparation cannot act for the original. Cancellation
+denies further issuance, and Close refuses while an original exchange remains
+active. After joining the cold Bootstrap Prefix, composition retires only its
+exact pending bootstrap batch before returning coordination. Live original
+openings retain exact retry. The class allocation and two-batch allowance keep
+their no-refund rules.
 
 A permanent Spend error stays with the original receiving journal through
 Close. Receiving checks it after admission serialization and before reserving

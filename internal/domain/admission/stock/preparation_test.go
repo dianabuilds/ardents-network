@@ -25,6 +25,9 @@ func TestPreparationRetainsOriginalReservationAndRejectsCopiedRetirement(t *test
 	if copyOfPreparation.Close() == nil {
 		t.Fatal("copied preparation retired original coordination")
 	}
+	if copyOfPreparation.DiscardJoinedBootstrapBatch(ExchangeBinding{ID: [32]byte{1}, ProfileDigest: [32]byte{2}}) == nil {
+		t.Fatal("copied preparation could discard the original batch")
+	}
 	if other, err := o.Prepare(t.Context()); err == nil || other != nil {
 		t.Fatal("copied Close released the original opening")
 	}

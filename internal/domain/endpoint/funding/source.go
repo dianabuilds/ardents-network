@@ -88,26 +88,34 @@ func (flow *Flow) bootstrap(ctx context.Context, budget *hosting.Budget, prepara
 	if err != nil {
 		return errors.Join(err, reservation.ReleaseJoined())
 	}
+	var binding stock.ExchangeBinding
 	defer func() {
 		result = errors.Join(result, physical.Close())
 		cleanup, joined := physical.CleanupResult()
 		if !joined {
 			cleanup = errors.Join(cleanup, errors.New("original issuer bootstrap did not join"))
+		} else if binding != (stock.ExchangeBinding{}) {
+			result = errors.Join(result, preparation.DiscardJoinedBootstrapBatch(binding))
 		}
 		flow.retain(cleanup)
 	}()
+	issue := func(class admission.Class, receivers [][32]byte) error {
+		prepare := IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg, uint8(class), receivers, preparation)
+		return physical.Issue(ctx, end, func(original prefix.IssuerBinding) (prefix.IssuerBatch, error) {
+			binding = stock.ExchangeBinding{ID: original.ID, ProfileDigest: original.ProfileDigest}
+			return prepare(original)
+		})
+	}
 	var receivers [][32]byte
 	for _, challenge := range missing {
 		receivers = append(receivers, challenge.ReceiverNodeID)
 	}
-	if err := physical.Issue(ctx, end, IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg,
-		uint8(admission.ForwardClass), receivers, preparation)); err != nil {
+	if err := issue(admission.ForwardClass, receivers); err != nil {
 		return err
 	}
 	// The second finite batch funds only the requested Control stock. It
 	// reaches the issuer, never the private recipients or an upgraded child.
-	return physical.Issue(ctx, end, IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg,
-		uint8(admission.ControlClass), controlReceivers, preparation))
+	return issue(admission.ControlClass, controlReceivers)
 }
 
 func (flow *Flow) Present(ctx context.Context, hello ardp.Hello) (_ []byte, result error) {

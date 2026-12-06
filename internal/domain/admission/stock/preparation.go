@@ -38,6 +38,27 @@ func (p *Preparation) Begin(intent IssuanceIntent) (Attempt, error) {
 	return p.owner.begin(intent, p)
 }
 
+// DiscardJoinedBootstrapBatch erases a pending batch for the exact Bootstrap
+// opening that composition has already joined. It does not return any rights.
+func (p *Preparation) DiscardJoinedBootstrapBatch(binding ExchangeBinding) error {
+	if p == nil || p.self != p || p.owner == nil || binding.ID == [32]byte{} || binding.ProfileDigest == [32]byte{} {
+		return errors.New("original stock bootstrap retirement unavailable")
+	}
+	o := p.owner
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.preparing != p || o.permission == nil {
+		return nil
+	}
+	if o.active != nil {
+		return errors.New("original stock exchange has not joined")
+	}
+	if pending := o.permission.pending; pending != nil && pending.Bootstrap && pending.Selection == binding {
+		o.permission.discardPendingBatch(pending)
+	}
+	return nil
+}
+
 // Missing returns only the ordered deficit for these requested challenges.
 // The fresh observation is outside stock state; Begin/Take still independently
 // validate current authority and irreversible effects.
