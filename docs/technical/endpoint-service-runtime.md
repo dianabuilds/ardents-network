@@ -653,7 +653,12 @@ terminal completion. A snapshot receiver closes its unused sending direction.
 The local relay allows up to four ordered 16 KiB frames in flight per
 direction within the existing 64 KiB credit. Each acknowledgement matches
 the oldest forwarded block after destination consumption. Directional EOF
-waits for the final acknowledgement of that direction.
+waits for the final acknowledgement of that direction. After AAI4 CloseInput
+succeeds, the input worker watches the original local socket for full hangup
+or error while the Service can still send its response. A write-half shutdown
+keeps that response open. Loss of the peer or failure to establish the watch
+interrupts the original Stream. When local serving ends or the server stops,
+the handler wakes and joins the watch before releasing the client slot.
 Caller or original-context loss interrupts setup and I/O; shutdown joins
 the original operation.
 

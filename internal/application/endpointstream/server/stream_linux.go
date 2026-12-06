@@ -19,14 +19,24 @@ func ServeStream(ctx context.Context, local *net.UnixConn, application endpoints
 	if _, err := local.Write([]byte{1}); err != nil {
 		return
 	}
+	inputCtx, stopInput := context.WithCancel(ctx)
 	inputDone := make(chan struct{})
 	go func() {
 		defer close(inputDone)
-		if readFrames(local, application) != nil {
-			_ = application.Close()
+		if readFrames(local, application) == nil {
+			waitForPeerHangup(inputCtx, local)
+			if inputCtx.Err() != nil {
+				return
+			}
 		}
+		_ = application.Close()
 	}()
-	defer func() { _ = application.Close(); _ = local.Close(); <-inputDone }()
+	defer func() {
+		stopInput()
+		_ = application.Close()
+		_ = local.Close()
+		<-inputDone
+	}()
 	buffer := make([]byte, endpointstream.MaximumFrame)
 	for {
 		read, readErr := application.Read(buffer)
