@@ -37,7 +37,7 @@ type Flow struct {
 // A supplied observation is local to the current preparation effect.
 func (flow *Flow) challenges(view *network.RuntimeView, class uint8, receivers [][32]byte) ([]token.ClosedTokenContext, error) {
 	if view == nil {
-		current, err := flow.authority.current()
+		current, err := flow.authority.Current()
 		if err != nil {
 			return nil, err
 		}
@@ -83,7 +83,7 @@ func (flow *Flow) bootstrap(ctx context.Context, budget *hosting.Budget, prepara
 	if err != nil {
 		return err
 	}
-	physical, err := prefix.OpenBootstrap(ctx, prefix.BootstrapConfig{Leg: flow.leg, Current: flow.authority.current,
+	physical, err := prefix.OpenBootstrap(ctx, prefix.BootstrapConfig{Leg: flow.leg, Current: flow.authority.Current,
 		Deadline: end, Release: reservation.ReleaseJoined})
 	if err != nil {
 		return errors.Join(err, reservation.ReleaseJoined())
@@ -131,7 +131,7 @@ func (flow *Flow) OpeningPresentation(leg selection.Leg) role.Presentation {
 		if hello.Purpose != ardp.PurposeForwarding || hello.RecipientNodeID != leg.Entry.NodeID {
 			return flow.Present(ctx, hello)
 		}
-		interior := role.Authority{Current: flow.authority.current, Duty: leg.Interior, Profile: leg.Profile}
+		interior := role.Authority{Current: flow.authority.Current, Duty: leg.Interior, Profile: leg.Profile}
 		if _, err := interior.Member(); err != nil {
 			return nil, err
 		}
@@ -256,7 +256,7 @@ func OpenSourceDuringSetup(caller, ctx context.Context, plan Plan, selected *sel
 		return nil, selection.Leg{}, nil, err
 	}
 	flow := &Flow{authority: authority, holder: holder, plan: plan, leg: config.Leg, initial: preparation, retain: retain}
-	view, err := authority.current()
+	view, err := authority.Current()
 	if err != nil {
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 	}

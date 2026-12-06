@@ -17,7 +17,7 @@ import (
 // PreparePrefix retains a genuine independent role selection and any configured
 // Hosting reservation. It performs no dial and grants no ready physical prefix.
 func PreparePrefix(ctx context.Context, plan Plan, selected *selection.Owner, budget *hosting.Budget, authority Authority, holder *stock.Owner) (prefix.Config, error) {
-	if ctx == nil || selected == nil || authority.current == nil || authority.presentation == nil || holder == nil {
+	if ctx == nil || selected == nil || !authority.Available() || authority.presentation == nil || holder == nil {
 		return prefix.Config{}, errors.New("publisher prefix preparation unavailable")
 	}
 	if err := ctx.Err(); err != nil {
@@ -34,7 +34,7 @@ func PreparePrefix(ctx context.Context, plan Plan, selected *selection.Owner, bu
 // or accepting observation. Prefix reobserves the original genuine authority
 // before every opening/effect and at its final handoff.
 func PrepareSelectedPrefix(ctx context.Context, plan Plan, leg selection.Leg, budget *hosting.Budget, authority Authority, holder *stock.Owner) (prefix.Config, error) {
-	if ctx == nil || authority.current == nil || authority.witness == nil || authority.presentation == nil || holder == nil {
+	if ctx == nil || !authority.Available() || authority.witness == nil || authority.presentation == nil || holder == nil {
 		return prefix.Config{}, errors.New("retained Publisher leg preparation unavailable")
 	}
 	if err := ctx.Err(); err != nil {
@@ -57,7 +57,7 @@ func PrepareSelectedPrefix(ctx context.Context, plan Plan, leg selection.Leg, bu
 	if err := ctx.Err(); err != nil {
 		return prefix.Config{}, errors.Join(err, release())
 	}
-	return prefix.Config{Leg: leg, Current: authority.current, Observer: authority.observer, NetworkWitness: witness, Deadline: plan.Deadline, Release: release,
+	return prefix.Config{Leg: leg, Current: authority.Current, Observer: authority.observer, NetworkWitness: witness, Deadline: plan.Deadline, Release: release,
 		HoldRefill: reservation.HoldRefill, Present: func(caller context.Context, hello ardp.Hello) ([]byte, error) {
 			presentation := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration, StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID, RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
 			if err := authority.presentation(presentation); err != nil {

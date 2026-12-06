@@ -43,7 +43,7 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 		return err
 	}
 	defer func() { result = errors.Join(result, preparation.Close()) }()
-	view, err := flow.authority.current()
+	view, err := flow.authority.Current()
 	if err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 	if err := flow.fundMissing(ctx, preparation, source, admission.ForwardClass, missing, end); err != nil {
 		return err
 	}
-	view, err = flow.authority.current()
+	view, err = flow.authority.Current()
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 		return err
 	}
 	defer func() { result = errors.Join(result, preparation.Close()) }()
-	view, err := flow.authority.current()
+	view, err := flow.authority.Current()
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 	if err := flow.fundMissing(ctx, preparation, source, admission.ForwardClass, missing, end); err != nil {
 		return err
 	}
-	view, err = flow.authority.current()
+	view, err = flow.authority.Current()
 	if err != nil {
 		return err
 	}
@@ -199,7 +199,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 		return err
 	}
 	defer func() { result = errors.Join(result, preparation.Close()) }()
-	view, err := flow.authority.current()
+	view, err := flow.authority.Current()
 	if err != nil {
 		return err
 	}
@@ -252,7 +252,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 			return err
 		}
 	}
-	view, err = flow.authority.current()
+	view, err = flow.authority.Current()
 	if err != nil {
 		return err
 	}

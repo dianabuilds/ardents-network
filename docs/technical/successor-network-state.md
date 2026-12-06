@@ -467,8 +467,11 @@ returns an opaque original-State refusal witness. Concurrent requests already
 waiting for physical I/O may share one observation. State closes that set of
 requests before opening either original file and samples trusted time after
 the reads. A request arriving during a read requires a subsequent read.
-Every caller checks its own work permission and retains the State read lock
-until its result. An uncontended caller reads directly. During contention one
+Every caller checks its own work permission. A caller of
+`CurrentRuntimeContext` can withdraw while its round is queued. State
+serializes withdrawal and admission under the queue lock and drops a round
+when its last waiter withdraws. Once admitted, each caller retains its State
+read lock until the physical read completes. An uncontended caller reads directly. During contention one
 State worker drains successive queued rounds and exits when the queue is empty.
 Sequential observations always reread disk. The immutable `RuntimeView`
 is unchanged. State compares the verified digest of the exact bytes with the

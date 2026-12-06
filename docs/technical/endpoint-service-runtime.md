@@ -372,6 +372,10 @@ worker work before returning its retained result.
 
 AAI4 Reader setup has an absolute 60-second bound from socket acceptance.
 Request input remains limited to 15 seconds from that same acceptance.
+Reader passes the socket caller to its live State observation. If that caller
+cancels while queued, Reader can return the cancellation and release the
+client slot while the independent observation continues. Once its own round
+starts reading, Reader joins it and checks the caller again before worker launch.
 The publishing CLI and Administration bound initial byte-stream publication setup to
 ten minutes from socket acceptance. During setup one reader watches the original
 Administration socket. Disconnect or input before the opening status cancels

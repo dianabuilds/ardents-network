@@ -37,7 +37,7 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 	if err := errors.Join(ctx.Err(), owner.check()); err != nil {
 		return nil, err
 	}
-	view, err := owner.authority.Current()
+	view, err := owner.authority.CurrentContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -49,17 +49,20 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 	if end, bounded := ctx.Deadline(); bounded && end.Before(plan.Deadline) {
 		plan.Deadline = end.UTC().Truncate(time.Second)
 	}
-	read, err := beginRead(ctx, owner.local, owner.principal)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	read, err := beginRead(ctx, owner.local, owner.principal)
+	if err != nil {
+		return nil, errors.Join(err, ctx.Err())
+	}
 	authority := owner.authority
-	originalCurrent := authority.Current
+	originalCurrent := authority.CurrentContext
 	current := func() (network.RuntimeView, error) {
 		if err := errors.Join(ctx.Err(), read.check()); err != nil {
 			return network.RuntimeView{}, err
 		}
-		view, err := originalCurrent()
+		view, err := originalCurrent(ctx)
 		return view, errors.Join(err, ctx.Err(), read.check())
 	}
 	authority = funding.Observe(current, authority.Witness, authority.Presentation)

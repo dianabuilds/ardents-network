@@ -19,7 +19,7 @@ func IssuerPreparation(ctx context.Context, authority Authority, holder *stock.O
 		if class < 1 || class > 3 || ctx.Err() != nil {
 			return prefix.IssuerBatch{}, errors.New("route issuance intent invalid")
 		}
-		view, err := authority.current()
+		view, err := authority.Current()
 		if err != nil || view.ProfileBinding().Digest != binding.ProfileDigest {
 			return prefix.IssuerBatch{}, errors.Join(errors.New("route issuance profile differs"), err)
 		}

@@ -130,11 +130,12 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		return phase, errors.Join(ErrUnavailable, err)
 	}
 	// State checks the participant context before reading its live authority.
-	current := func() (networkdomain.RuntimeView, error) {
-		view, err := network.CurrentRuntime()
+	current := func(caller context.Context) (networkdomain.RuntimeView, error) {
+		view, err := network.CurrentRuntimeContext(caller)
 		return view, errors.Join(err, ctx.Err())
 	}
-	authority := funding.Observe(current, network.CurrentRuntimeWitness, funding.PresentationGuard(current))
+	present := funding.PresentationGuard(func() (networkdomain.RuntimeView, error) { return current(ctx) })
+	authority := funding.ObserveContext(current, network.CurrentRuntimeWitness, present)
 	observe := func() (admission.AuthorityFacts, time.Time, error) {
 		view, err := authority.Current()
 		if err != nil {

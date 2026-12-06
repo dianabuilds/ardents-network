@@ -76,7 +76,7 @@ func TestOpeningPresentationChecksRetainedInteriorOnLaterEntryRefill(t *testing.
 	interiorRefused := errors.New("original Interior observation refused")
 	presentationRefused := errors.New("original presentation refused")
 	flow := &Flow{authority: Authority{
-		current: func() (network.RuntimeView, error) {
+		current: func(context.Context) (network.RuntimeView, error) {
 			return network.RuntimeView{}, interiorRefused
 		},
 		presentation: func(stock.Presentation) error {

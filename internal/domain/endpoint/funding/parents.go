@@ -20,10 +20,10 @@ type Parents struct {
 }
 
 func OpenParents(plan Plan, authority Authority) (*Parents, error) {
-	if authority.current == nil || !plan.DisjointRoots(plan.EntryRoot) {
+	if !authority.Available() || !plan.DisjointRoots(plan.EntryRoot) {
 		return nil, errors.New("installed Route owners are unavailable")
 	}
-	entry, err := selection.OpenRetainedInstallation(selection.InstallationConfig{EntryRoot: plan.EntryRoot, Current: authority.current, Exclusions: plan.Exclusions})
+	entry, err := selection.OpenRetainedInstallation(selection.InstallationConfig{EntryRoot: plan.EntryRoot, Current: authority.Current, Exclusions: plan.Exclusions})
 	if err != nil {
 		return nil, err
 	}

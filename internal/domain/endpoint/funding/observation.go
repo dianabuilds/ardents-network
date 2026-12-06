@@ -1,6 +1,7 @@
 package funding
 
 import (
+	"context"
 	"errors"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
@@ -13,10 +14,15 @@ func (a Authority) Available() bool { return a.current != nil }
 
 // Current reobserves the original owner on every call.
 func (a Authority) Current() (network.RuntimeView, error) {
-	if a.current == nil {
+	return a.CurrentContext(context.Background())
+}
+
+// CurrentContext passes the caller's lifetime to the original observer.
+func (a Authority) CurrentContext(ctx context.Context) (network.RuntimeView, error) {
+	if a.current == nil || ctx == nil {
 		return network.RuntimeView{}, errors.New("network observation unavailable")
 	}
-	return a.current()
+	return a.current(ctx)
 }
 
 // Presentation checks the caller's original presentation guard.

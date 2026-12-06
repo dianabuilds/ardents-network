@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"errors"
 
 	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
@@ -15,7 +16,13 @@ import (
 // on future State, no token authority and no reservation. The caller reobserves
 // at its operation's admission points, outside every State lock.
 func (s *State) CurrentRuntime() (networkdomain.RuntimeView, error) {
-	witness, err := s.CurrentRuntimeWitness()
+	return s.CurrentRuntimeContext(context.Background())
+}
+
+// CurrentRuntimeContext lets a caller withdraw from a queued observation.
+// Once admitted to a physical read, it joins that read and receives its result.
+func (s *State) CurrentRuntimeContext(ctx context.Context) (networkdomain.RuntimeView, error) {
+	witness, err := s.currentRuntimeWitness(ctx)
 	if err != nil {
 		return networkdomain.RuntimeView{}, err
 	}
@@ -26,65 +33,92 @@ func (s *State) CurrentRuntime() (networkdomain.RuntimeView, error) {
 // retains its original local refusal projection for a later bounded handoff.
 // Fresh observations remain mandatory; this does not lend authority or storage.
 func (s *State) CurrentRuntimeWitness() (RuntimeWitness, error) {
+	return s.currentRuntimeWitness(context.Background())
+}
+
+func (s *State) currentRuntimeWitness(ctx context.Context) (RuntimeWitness, error) {
+	if ctx == nil {
+		return RuntimeWitness{}, errors.New("missing Network observation context")
+	}
 	if s.config.permitWork != nil {
 		if err := s.config.permitWork(); err != nil {
 			s.invalidateRuntime()
 			return RuntimeWitness{}, err
 		}
 	}
+	done := ctx.Done()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	// The uncontended caller owns its read directly. Contended callers
-	// retain their State read locks until their common result is ready.
+	// The uncontended caller owns its read directly. Every admitted caller
+	// holds this read lock through the physical observation.
 	s.runtimeMu.Lock()
+	select {
+	case <-done:
+		s.runtimeMu.Unlock()
+		return RuntimeWitness{}, ctx.Err()
+	default:
+	}
 	if s.readingProfile {
 		round := s.pendingRead
 		if round == nil {
 			round = &runtimeRound{done: make(chan struct{})}
 			s.pendingRead = round
 		}
+		round.waiters++
 		s.runtimeMu.Unlock()
-		<-round.done
+		select {
+		case <-done:
+			s.runtimeMu.Lock()
+			if s.pendingRead == round {
+				round.waiters--
+				if round.waiters == 0 {
+					s.pendingRead = nil
+				}
+				s.runtimeMu.Unlock()
+				return RuntimeWitness{}, ctx.Err()
+			}
+			s.runtimeMu.Unlock()
+			// Admission won. Our State read lock still protects the worker.
+			<-round.done
+		case <-round.done:
+		}
 		return round.witness, round.err
 	}
 	s.readingProfile = true
 	s.runtimeMu.Unlock()
 
 	witness, err := s.readRuntimeLocked()
-	s.runtimeMu.Lock()
-	if s.pendingRead == nil {
-		s.readingProfile = false
-	} else {
-		go s.readPendingRuntime()
+	if round := s.nextRuntimeRound(); round != nil {
+		go s.readPendingRuntime(round)
 	}
-	s.runtimeMu.Unlock()
 	return witness, err
 }
 
 type runtimeRound struct {
+	waiters int // runtimeMu, while pending
 	done    chan struct{}
 	witness RuntimeWitness
 	err     error
 }
 
-// Each queued caller keeps the State read-locked while this worker observes
-// the original files. Detaching a round before I/O keeps later arrivals out of
-// its observation. The worker exits when there are no more callers to serve.
-func (s *State) readPendingRuntime() {
+// Detachment admits exactly the remaining waiters and seals their round to
+// later arrivals. Withdrawal compares the same pointer under the same lock.
+func (s *State) nextRuntimeRound() *runtimeRound {
 	s.runtimeMu.Lock()
-	for {
-		round := s.pendingRead
-		s.pendingRead = nil
-		s.runtimeMu.Unlock()
+	defer s.runtimeMu.Unlock()
+	next := s.pendingRead
+	s.pendingRead = nil
+	s.readingProfile = next != nil
+	return next
+}
+
+// The admitted callers' State read locks protect each successive observation.
+func (s *State) readPendingRuntime(round *runtimeRound) {
+	for round != nil {
 		round.witness, round.err = s.readRuntimeLocked()
-		s.runtimeMu.Lock()
-		if s.pendingRead == nil {
-			s.readingProfile = false
-			s.runtimeMu.Unlock()
-			close(round.done)
-			return
-		}
+		next := s.nextRuntimeRound()
 		close(round.done)
+		round = next
 	}
 }
 
