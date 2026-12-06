@@ -12,8 +12,10 @@ inventory and retains ambiguous activation obligations. It pins original cleanup
 before destination-free document INIT and rechecks original artifact/invocation after
 READY before constructing a fresh private byte Grant. Empty preparation joins
 that Grant and worker before returning a distinct completed-current provenance.
-That provenance grants no live worker operation. Failed original cleanup retains
-the shared activation gate, so a different owner cannot consume its baseline.
+That provenance grants no live worker operation. Failed cleanup before handoff
+keeps the shared activation slot for the process lifetime. When cleanup returns,
+the slot owner wakes waiting launches and retains the physical cause for later
+attempts. Each refused launch joins its own Job cleanly.
 After a qualified handoff, a live invocation releases activation serialization
 while retaining its original cleanup pin. Its sealed Operation checks the exact
 Job, byte lease and original caller. Retirement interrupts before waiting for

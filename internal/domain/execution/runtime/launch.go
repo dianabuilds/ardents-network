@@ -25,14 +25,11 @@ type workerProtocol interface {
 	startObservation(*Invocation)
 }
 
-// One process-wide inventory gate covers every local owner. Per-Job locks
-// cannot prevent a sibling's activation from entering the wrong baseline.
-var launchGate = make(chan struct{}, 1)
-
 // Owner owns one local authority generation and separate cleanup supervision.
 type Owner struct {
 	authority  *execution.Authority
 	supervisor *execution.Supervisor
+	gate       *workerLaunchGate
 	pinCleanup func(worker.Instance, func(error)) (func() error, error)
 }
 
@@ -46,7 +43,7 @@ func New(config execution.Config) (*Owner, error) {
 		authority.Close()
 		return nil, err
 	}
-	return &Owner{authority: authority, supervisor: supervisor, pinCleanup: pinWorkerCleanup}, nil
+	return &Owner{authority: authority, supervisor: supervisor, gate: launchGate, pinCleanup: pinWorkerCleanup}, nil
 }
 
 func pinWorkerCleanup(instance worker.Instance, firstFailure func(error)) (func() error, error) {
@@ -163,12 +160,17 @@ func (owner *Owner) launchInitializedJob(job *execution.Job, surface execution.S
 
 	bounded, cancel := context.WithTimeout(job.Context(), 15*time.Second)
 	defer cancel()
+	if err := owner.gate.acquire(bounded); err != nil {
+		// This Job has no original worker to clean up. A terminal gate
+		// refusal belongs to the launch attempt, and its cleanup is clean.
+		job.Retire()
+		return nil, errors.Join(err, job.Finish(nil))
+	}
 	var activation *worker.Activation
 	var joinWorker func() error
 	var grant *execution.Authority
 	var lease *execution.ActiveSession
 	var stop func() bool
-	gateHeld := false
 	transferred := false
 	callbackDone := make(chan struct{})
 	defer func() {
@@ -196,18 +198,8 @@ func (owner *Owner) launchInitializedJob(job *execution.Job, surface execution.S
 			physical = errors.Join(physical, errors.New("original activation cleanup is unverified"))
 		}
 		result = errors.Join(result, job.Finish(physical))
-		// An ambiguous or failed cleanup retains the global inventory slot;
-		// a second owner cannot activate against an unjoined original baseline.
-		if gateHeld && physical == nil {
-			<-launchGate
-		}
+		owner.gate.complete(physical)
 	}()
-	select {
-	case launchGate <- struct{}{}:
-		gateHeld = true
-	case <-bounded.Done():
-		return nil, bounded.Err()
-	}
 	if err := job.Check(); err != nil {
 		return nil, err
 	}
@@ -279,6 +271,6 @@ func (owner *Owner) launchInitializedJob(job *execution.Job, surface execution.S
 	transferred = true
 	// The exact candidate is pinned and privately bound. Sibling activations
 	// may now use a new baseline including this live original invocation.
-	<-launchGate
+	owner.gate.complete(nil)
 	return invocation, nil
 }

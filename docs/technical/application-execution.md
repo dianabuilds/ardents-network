@@ -133,8 +133,13 @@ late replacement current. An exported event API requires a real consumer.
    capacity before activation or destination-dependent effects. Pending
    capability TTL is not an active-session or Job deadline.
 2. Serialize activation against the shared installed worker inventory. The
-   current process-wide gate cannot become a per-Job lock that permits two
-   baselines to consume each other's candidate.
+   same process-wide slot covers every launch profile and local owner. A
+   qualified handoff or clean pre-handoff cleanup releases it. Failed
+   pre-handoff cleanup retains the slot for the process lifetime and publishes
+   its physical result after the original join returns. Waiting and future
+   attempts receive that cause without activation or INIT. A refused attempt
+   finishes its own Job with clean cleanup. Cleanup of an already handed-off
+   invocation remains with its Job and generation.
 3. Observe authorized fixed artifact/inventory, active Endpoint parent and one
    exact candidate. Retain ambiguous/queued-start cleanup obligations even if
    dial fails. Do not select an arbitrary executable or replacement candidate.

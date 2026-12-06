@@ -15,7 +15,7 @@ func TestPublisherSnapshotRefusesBeforeNativeActivation(t *testing.T) {
 		if invocation, err := owner.LaunchPublisher(t.Context(), [32]byte{1}, body); invocation != nil || err == nil {
 			t.Fatal("invalid snapshot reached a qualified launch")
 		}
-		if len(launchGate) != 0 {
+		if len(launchGate.slot) != 0 {
 			t.Fatal("invalid snapshot retained native activation")
 		}
 	}

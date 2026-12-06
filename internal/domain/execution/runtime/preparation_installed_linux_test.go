@@ -44,7 +44,7 @@ func TestInstalledExecutionLifecycle(t *testing.T) {
 					t.Errorf("original Session cleanup failed: %v", err)
 				}
 			})
-			if err := prepared.Check(); err != nil || prepared.job.Check() == nil || len(launchGate) != 0 {
+			if err := prepared.Check(); err != nil || prepared.job.Check() == nil || len(launchGate.slot) != 0 {
 				t.Fatal("joined preparation retained live worker permission or unjoined inventory")
 			}
 			if err := prepared.Close(); err != nil {
@@ -69,7 +69,7 @@ func TestInstalledExecutionLifecycle(t *testing.T) {
 						t.Errorf("original invocation cleanup: %v", err)
 					}
 				})
-				if operation.Check() != nil || invocation.CompletedCurrent() || len(launchGate) != 0 {
+				if operation.Check() != nil || invocation.CompletedCurrent() || len(launchGate.slot) != 0 {
 					t.Fatal("qualified original invocation is unavailable or prematurely completed")
 				}
 				if operation.CheckReader() == nil {

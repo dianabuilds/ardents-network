@@ -31,7 +31,7 @@ func TestUnsupportedNativeLaunchJoinsRefusedLocalJobWithoutPoisoningGeneration(t
 		if invocation != nil || err == nil || !strings.Contains(err.Error(), "native platform is unavailable") {
 			t.Fatal("unsupported native worker supplied a qualified invocation")
 		}
-		if len(launchGate) != 0 {
+		if len(launchGate.slot) != 0 {
 			t.Fatal("refused original launch retained fixed activation serialization")
 		}
 	}
