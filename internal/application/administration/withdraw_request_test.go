@@ -26,6 +26,7 @@ func TestWithdrawRequestJoinsCleanup(t *testing.T) {
 			releaseCleanup := sync.OnceFunc(func() { close(release) })
 			entered := make(chan context.Context, 1)
 			cleaning := make(chan error, 1)
+			closeResult := make(chan error, 1)
 			path, listener := snapshotTestServer(t, testInterface{withdraw: func(ctx context.Context) error {
 				entered <- ctx
 				select {
@@ -34,7 +35,9 @@ func TestWithdrawRequestJoinsCleanup(t *testing.T) {
 				}
 				cleaning <- ctx.Err()
 				<-release
-				return errors.Join(ctx.Err(), input.Close())
+				closeErr := input.Close()
+				closeResult <- closeErr
+				return errors.Join(ctx.Err(), closeErr)
 			}})
 			defer acknowledge()
 			defer releaseCleanup()
@@ -99,8 +102,13 @@ func TestWithdrawRequestJoinsCleanup(t *testing.T) {
 				t.Fatalf("Withdraw response %q, %v", response, err)
 			}
 			waitForWithdrawClients(t, srv, 0)
-			if _, err := input.Stat(); !errors.Is(err, os.ErrClosed) {
-				t.Fatal("client released before original file closed", err)
+			select {
+			case closeErr := <-closeResult:
+				if closeErr != nil {
+					t.Fatal("original file close failed", closeErr)
+				}
+			default:
+				t.Fatal("client released before original file closed")
 			}
 		})
 	}
