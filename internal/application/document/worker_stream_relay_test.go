@@ -21,22 +21,37 @@ func TestByteStreamWorkerRelaysBothDirectionsAndHalfClose(t *testing.T) {
 		{kind: 4, id: 1}, {kind: 2, id: 3, body: []byte{129, 0}},
 		{kind: 4, id: 3}, {kind: 5, id: 1, body: []byte{0}},
 	}
-	for _, frame := range frames {
+	var firstDataEnd int
+	for i, frame := range frames {
 		if err := writeWorkerFrame(&input, frame); err != nil {
 			t.Fatal(err)
 		}
+		if i == 2 {
+			firstDataEnd = input.Len()
+		}
 	}
+	remaining := input.Len() - firstDataEnd
+	firstDataWireSize := 9 + len(frames[2].body)
+	partialOutput := relayTestWriter(func(body []byte) (int, error) {
+		if output.Len() < firstDataWireSize && input.Len() != remaining {
+			t.Error("relay read ahead before finishing the first frame's partial writes")
+		}
+		return output.Write(body[:1])
+	})
 	if err := relayWorkerStreams(struct {
 		io.Reader
 		io.Writer
-	}{&input, &output}); err != nil {
+	}{&input, partialOutput}); err != nil {
 		t.Fatal(err)
 	}
-	for _, sent := range frames[2:7] {
+	sentFrames := frames[2:7]
+	forwarded := make([]workerFrame, len(sentFrames))
+	for i := range forwarded {
 		got, err := readWorkerFrame(&output)
-		if err != nil || got.kind != sent.kind || got.id != 4-sent.id || !bytes.Equal(got.body, sent.body) {
-			t.Fatalf("frame %+v did not cross to the other attachment: %+v, %v", sent, got, err)
+		if err != nil {
+			t.Fatal(err)
 		}
+		forwarded[i] = got
 	}
 	receipt, err := readWorkerFrame(&output)
 	if err != nil || receipt.kind != 5 || receipt.id != 1 || !bytes.Equal(receipt.body, []byte{0}) {
@@ -45,7 +60,18 @@ func TestByteStreamWorkerRelaysBothDirectionsAndHalfClose(t *testing.T) {
 	if output.Len() != 0 {
 		t.Fatal("unexpected additional worker output")
 	}
+	// The bridge can keep frames while its decoder reads subsequent bodies.
+	for i, sent := range sentFrames {
+		got := forwarded[i]
+		if got.kind != sent.kind || got.id != 4-sent.id || !bytes.Equal(got.body, sent.body) {
+			t.Fatalf("retained frame %+v differs from the sent frame %+v", got, sent)
+		}
+	}
 }
+
+type relayTestWriter func([]byte) (int, error)
+
+func (write relayTestWriter) Write(body []byte) (int, error) { return write(body) }
 
 func TestInstalledRoleWorkerSelectsStreamByExplicitInitialization(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)

@@ -17,8 +17,11 @@ type relayDirection struct {
 // Explicit credit from the receiver is propagated back to the original sender.
 func relayWorkerStreams(attachment io.ReadWriter) error {
 	directions := [2]relayDirection{{credit: workerCredit}, {credit: workerCredit}}
+	var body [workerFrameLimit]byte
+	defer clear(body[:])
 	for {
-		frame, err := readWorkerFrame(attachment)
+		// The frame borrows body through the last synchronous write or refusal.
+		frame, err := readWorkerFrame(attachment, &body)
 		if err != nil {
 			return err
 		}

@@ -82,7 +82,9 @@ type workerFrame struct {
 	body    []byte
 }
 
-func readWorkerFrame(input io.Reader) (workerFrame, error) {
+// A supplied scratch buffer backs the body only until it is used again.
+// Without scratch, the returned frame owns its body.
+func readWorkerFrame(input io.Reader, scratch ...*[workerFrameLimit]byte) (workerFrame, error) {
 	var header [9]byte
 	if _, err := io.ReadFull(input, header[:]); err != nil {
 		return workerFrame{}, err
@@ -92,11 +94,16 @@ func readWorkerFrame(input io.Reader) (workerFrame, error) {
 	if !valid {
 		return workerFrame{}, errors.New("document worker frame is invalid")
 	}
-	frame := workerFrame{kind: kind, id: id, body: make([]byte, size)}
-	if _, err := io.ReadFull(input, frame.body); err != nil {
+	var body []byte
+	if len(scratch) == 0 {
+		body = make([]byte, size)
+	} else {
+		body = scratch[0][:size:size]
+	}
+	if _, err := io.ReadFull(input, body); err != nil {
 		return workerFrame{}, err
 	}
-	return frame, nil
+	return workerFrame{kind: kind, id: id, body: body}, nil
 }
 
 func writeWorkerFrame(output io.Writer, frame workerFrame) error {
