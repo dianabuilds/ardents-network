@@ -67,7 +67,11 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 	}()
 	if pair.registration == nil {
 		if retiredBeforeReceipt, err := p.preparePair(pair, revision, current == nil); err != nil {
-			return "", p.refusePreparation(ctx, pair, current, retiredBeforeReceipt, err)
+			err = p.refusePreparation(pair, current, retiredBeforeReceipt, err)
+			if callerErr := ctx.Err(); retiredBeforeReceipt && callerErr != nil {
+				err = errors.Join(err, callerErr)
+			}
+			return "", err
 		}
 	}
 	if err := pair.check(p, ctx); err != nil {
@@ -213,23 +217,33 @@ func (p *Publisher) preparePair(pair *registrationPair, revision uint64, initial
 	return false, err
 }
 
-func (p *Publisher) refusePreparation(ctx context.Context, pair, current *registrationPair, retiredBeforeReceipt bool, cause error) error {
+func (p *Publisher) refusePreparation(pair, current *registrationPair, retiredBeforeReceipt bool, cause error) error {
 	p.mu.Lock()
-	if !retiredBeforeReceipt || p.pending != pair || p.current != current || !p.acceptingPair(current, time.Now()) || pair.ctx.Err() != nil || ctx.Err() != nil {
+	if !retiredBeforeReceipt || p.pending != pair || p.current != current || !p.acceptingPair(current, time.Now()) || p.ctx.Err() != nil {
 		p.stopLocked()
 		p.mu.Unlock()
 		return cause
 	}
 	// Keep this spent revision in pending even after its physical join.
 	pair.retired = true
+	cutoff := current.cutoff
 	p.mu.Unlock()
 
 	_, err := p.closeRegistration(pair)
 	if err == nil {
-		err = current.check(p, ctx)
+		// The acknowledged pair outlives the refresh caller and its candidate.
+		err = current.check(p, p.ctx)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err == nil {
+		err = p.ctx.Err()
+	}
+	if err == nil && (p.pending != pair || p.current != current || !p.acceptingPair(current, time.Now()) || current.cutoff != cutoff) {
+		err = errors.New("publisher accepting pair changed during registration cleanup")
 	}
 	if err != nil {
-		p.stop()
+		p.stopLocked()
 		return errors.Join(cause, err)
 	}
 	return cause

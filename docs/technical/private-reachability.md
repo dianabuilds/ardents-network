@@ -127,6 +127,8 @@ the switch under the exact replacement registration's retirement and withdrawal
 barrier. If that registration ends first, including before its first Receipt,
 Publication joins its cleanup and rechecks the prior live pair and shared
 authority. A clean join and successful recheck preserve the prior cutoff.
+Cancellation of the individual Refresh is reported to its caller. The
+Publisher uses its own lifetime to recheck the retained pair after the join.
 The replacement revision stays spent and no further REGISTER is attempted.
 Failed physical cleanup or loss of shared Publication authority stops the Publisher.
 The registration retains the time of its first verified publication acknowledgement;
