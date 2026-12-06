@@ -12,7 +12,10 @@ worker, artifact and Job verification. The Document Reader and Publisher own
 their document exchange, Byte Stream owns one port transfer, and Stream
 Qualification owns the separately admitted qualification transfer. Every
 observer joins through the same original Invocation before it reports the
-retained result. The [runtime source guide](../../internal/domain/execution/runtime/doc.go)
+retained result. After READY, a closed Byte Stream attachment or unsolicited
+worker input retires the Job even while port setup is pending. Port transfer
+interrupts and joins that read and checks for pending input or EOF before
+the bridge takes over the attachment. The [runtime source guide](../../internal/domain/execution/runtime/doc.go)
 names the profile entry points and handoff files.
 
 ## Responsibility and DDD posture

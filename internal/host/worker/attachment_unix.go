@@ -46,12 +46,19 @@ func (attachment *Attachment) Read(body []byte) (int, error) {
 	if len(body) == 0 {
 		return 0, nil
 	}
-	// Linux permits at most 253 SCM_RIGHTS descriptors in one message; size the
-	// control buffer for all of them so a rejected message can release each
-	// received descriptor, plus the platform's per-frame credential message.
-	control := make([]byte, syscall.CmsgSpace(253*4)+peerCredentialControlSpace())
+	control := attachmentControlBuffer()
 	n, controlN, flags, _, err := attachment.connection.ReadMsgUnix(body, control)
-	controlErr := checkControl(control[:controlN], flags, attachment.pid, attachment.uid, n > 0)
+	return attachment.checkedRead(n, control[:controlN], flags, err)
+}
+
+func attachmentControlBuffer() []byte {
+	// Allow the Linux maximum of 253 SCM_RIGHTS descriptors plus credentials
+	// so every received descriptor can be released on refusal.
+	return make([]byte, syscall.CmsgSpace(253*4)+peerCredentialControlSpace())
+}
+
+func (attachment *Attachment) checkedRead(n int, control []byte, flags int, err error) (int, error) {
+	controlErr := checkControl(control, flags, attachment.pid, attachment.uid, n > 0)
 	if controlErr != nil {
 		return 0, controlErr
 	}
@@ -81,7 +88,7 @@ func checkControl(control []byte, flags int, pid, uid uint32, hasBytes bool) err
 			invalid = true
 			continue
 		}
-		if authenticatePeerCredential(&message, pid, uid) {
+		if validPeerCredential(&message, pid, uid, hasBytes) {
 			credentials++
 		} else {
 			invalid = true

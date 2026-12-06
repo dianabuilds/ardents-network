@@ -34,10 +34,10 @@ func peerCredentialControlSpace() int {
 	return 0
 }
 
-// authenticatePeerCredential authenticates no frame: macOS AF_UNIX has no
+// validPeerCredential authenticates no frame: macOS AF_UNIX has no
 // per-message peer credential, so no control message can bind the worker
 // identity. The Unix-family transport therefore rejects every frame that must
 // present a credential and admits no unauthenticated bytes.
-func authenticatePeerCredential(message *syscall.SocketControlMessage, pid, uid uint32) bool {
+func validPeerCredential(message *syscall.SocketControlMessage, pid, uid uint32, hasBytes bool) bool {
 	return false
 }

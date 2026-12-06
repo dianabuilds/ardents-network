@@ -43,11 +43,15 @@ func peerCredentialControlSpace() int {
 	return syscall.CmsgSpace(syscall.SizeofUcred)
 }
 
-// authenticatePeerCredential reports whether one received control message
-// authenticates the bound worker identity through Linux SCM_CREDENTIALS. The
-// credential PID must be positive and match the bound PID, and both UID and GID
-// must equal the bound UID (the selected worker runs with uid==gid).
-func authenticatePeerCredential(message *syscall.SocketControlMessage, pid, uid uint32) bool {
+// Linux can attach a senderless (PID zero) SCM_CREDENTIALS to stream EOF.
+// Any actual byte still requires the exact bound PID and both UID and GID.
+func validPeerCredential(message *syscall.SocketControlMessage, pid, uid uint32, hasBytes bool) bool {
 	credential, err := syscall.ParseUnixCredentials(message)
-	return err == nil && credential.Pid > 0 && uint32(credential.Pid) == pid && credential.Uid == uid && credential.Gid == uid
+	if err != nil {
+		return false
+	}
+	if credential.Pid == 0 {
+		return !hasBytes
+	}
+	return credential.Pid > 0 && uint32(credential.Pid) == pid && credential.Uid == uid && credential.Gid == uid
 }
