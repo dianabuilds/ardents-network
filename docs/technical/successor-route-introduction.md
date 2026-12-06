@@ -49,7 +49,11 @@ one RESULT reader and a shared frame writer. It reserves the full 20529-byte
 delivery exchange before output, separately from the 41024-byte registration and
 owning-withdrawal reserve. At most 16 users, including writer waiters, remain
 pending; admission and dispatch each permit at most four starts per rolling
-second. Even lane allocation and OPERATION emission share the writer. Fresh
+second. A full dispatch window refuses only the current Submit with RESULT(1).
+The registration retains the byte debit and nonce. The request releases its
+pending position and writer without allocating a lane or emitting registration bytes.
+Already assigned children continue on the original registration.
+Even lane allocation and OPERATION emission share the writer. Fresh
 registration-local request nonces never copy source or sealed delivery nonces
 and remain recorded after user join. Exact fixed RESULT precedes matching CLOSE;
 invalid, expired or incomplete protocol retires the original channel without

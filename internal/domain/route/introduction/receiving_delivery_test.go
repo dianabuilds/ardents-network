@@ -1,11 +1,13 @@
 package introduction
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -28,6 +30,132 @@ func receivingDispatchState(t *testing.T, conn net.Conn) *registrationDispatch {
 	registration.dispatch = d
 	t.Cleanup(cancel)
 	return d
+}
+
+type deliveryFrameOutput struct {
+	net.Conn
+	wire bytes.Buffer
+}
+
+func (c *deliveryFrameOutput) Write(raw []byte) (int, error) { return c.wire.Write(raw) }
+
+func TestReceivingDispatchRatePreservesRegistration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		output := &deliveryFrameOutput{}
+		d := receivingDispatchState(t, output)
+		interrupts := 0
+		d.interrupt = func() error { interrupts++; return nil }
+		t.Cleanup(func() { d.stop(nil); d.users.Wait() })
+		envelope := deliveryEnvelope(t)
+		type outcome struct {
+			status uint8
+			err    error
+		}
+		start := func(nonce [32]byte, lane uint32) <-chan outcome {
+			t.Helper()
+			done := make(chan outcome, 1)
+			go func() {
+				status, err := d.deliver(t.Context(), envelope, nonce)
+				done <- outcome{status, err}
+			}()
+			synctest.Wait()
+			frame, err := ardp.ReadFrame(&output.wire)
+			if err != nil || frame.Kind != ardp.KindOperation || frame.Lane != lane {
+				t.Fatal("expected OPERATION", lane, frame.Kind, frame.Lane, err)
+			}
+			got, sealed, err := decodeDelivery(frame.Body)
+			if err != nil || got != nonce || sealed != envelope {
+				t.Fatal("OPERATION changed the nonce or sealed capsule", err)
+			}
+			return done
+		}
+		finish := func(nonce [32]byte, lane uint32, done <-chan outcome) {
+			t.Helper()
+			body, err := EncodeResult(nonce, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.receive(ardp.Frame{Kind: ardp.KindResult, Lane: lane, Body: body}); err != nil {
+				t.Fatal("RESULT", err)
+			}
+			if got := <-done; got.status != 0 || got.err != nil {
+				t.Fatal("delivery completion", got.status, got.err)
+			}
+			frame, err := ardp.ReadFrame(&output.wire)
+			if err != nil || frame.Kind != ardp.KindClose || frame.Lane != lane || !bytes.Equal(frame.Body, []byte{0}) || output.wire.Len() != 0 {
+				t.Fatal("expected matching CLOSE", lane, frame.Kind, frame.Lane, err)
+			}
+		}
+
+		first, refused, next := [32]byte{9}, [32]byte{10}, [32]byte{11}
+		active := start(first, 2)
+		// Only the dispatch window is full. The pending child and the new
+		// request's irreversible reserve both use the regular delivery path.
+		now := time.Now()
+		d.registration.registry.mu.Lock()
+		d.dispatched = append(d.dispatched, now, now, now)
+		d.registration.registry.mu.Unlock()
+		caller, cancel := context.WithCancel(t.Context())
+		status, err := d.deliver(caller, envelope, refused)
+		cancel()
+		synctest.Wait()
+		if status != 1 || err != errDeliveryDispatchRate {
+			t.Fatal("expected local dispatch refusal", status, err)
+		}
+		if interrupts != 0 || d.failure != nil || d.sealed || d.registration.retired || d.ctx.Err() != nil {
+			t.Fatal("refusal interrupted original registration", interrupts, d.failure)
+		}
+		if d.lane != 2 || len(d.pending) != 1 || d.inFlight != 1 || len(d.writer) != 0 || output.wire.Len() != 0 {
+			t.Fatal("refusal changed lane, pending child, writer or output", d.lane, d.inFlight, output.wire.Len())
+		}
+		if d.registration.used != 41024+2*20529 || !d.nonces[refused] || len(d.dispatched) != 4 {
+			t.Fatal("refusal changed debit, nonce or dispatch window", d.registration.used, len(d.dispatched))
+		}
+		finish(first, 2, active)
+		d.users.Wait()
+		time.Sleep(time.Second) // Advance the virtual rolling window.
+		finish(next, 4, start(next, 4))
+		d.users.Wait()
+		if d.inFlight != 0 || len(d.pending) != 0 || d.registration.used != 41024+3*20529 || !d.nonces[refused] || d.registration.retired {
+			t.Fatal("joined deliveries lost original accounting or registration", d.registration.used, d.inFlight)
+		}
+	})
+}
+
+func TestReceivingDispatchRatePreservesTerminalFailures(t *testing.T) {
+	for _, reason := range []string{"authority", "clock regression", "lane exhaustion"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				conn := &unadmittedRegistrationConn{}
+				d := receivingDispatchState(t, conn)
+				d.interrupt = conn.interrupt
+				now := time.Now()
+				d.dispatched = []time.Time{now, now, now, now}
+				authorityErr := errors.New("original authority lost")
+				switch reason {
+				case "authority":
+					d.check = func() error { return authorityErr }
+				case "clock regression":
+					d.check = func() error {
+						d.registration.registry.mu.Lock()
+						d.lastTime = now.Add(time.Second)
+						d.registration.registry.mu.Unlock()
+						return nil
+					}
+				case "lane exhaustion":
+					d.lane = ^uint32(0) - 1
+				}
+				status, err := d.deliver(t.Context(), deliveryEnvelope(t), [32]byte{9})
+				d.users.Wait()
+				if status != 1 || err == nil || errors.Is(err, errDeliveryDispatchRate) || !d.registration.retired || conn.interrupts != 1 || conn.writes != 0 {
+					t.Fatal("dispatch limit masked terminal failure", status, err, d.registration.retired, conn.interrupts, conn.writes)
+				}
+				if !errors.Is(d.failure, err) || reason == "authority" && !errors.Is(d.failure, authorityErr) {
+					t.Fatal("registration lost original cause", d.failure)
+				}
+			})
+		})
+	}
 }
 
 func TestReceivingDeliveryReservesWriterWaitersWithoutByteRefund(t *testing.T) {
@@ -112,16 +240,17 @@ func (c *heldDeliveryClose) Write(raw []byte) (int, error) {
 
 func TestReceivingDeliveryRetainsLateCloseFailureUntilWriterJoins(t *testing.T) {
 	for _, trial := range []struct {
-		name   string
-		status uint8
-	}{{"accepted", 0}, {"refused", 1}} {
+		name         string
+		status       uint8
+		cancelCaller bool
+	}{{"accepted", 0, true}, {"refused", 1, true}, {"physical failure alone", 0, false}} {
 		t.Run(trial.name, func(t *testing.T) {
-			receivingDeliveryLateCloseFailure(t, trial.status)
+			receivingDeliveryLateCloseFailure(t, trial.status, trial.cancelCaller)
 		})
 	}
 }
 
-func receivingDeliveryLateCloseFailure(t *testing.T, status uint8) {
+func receivingDeliveryLateCloseFailure(t *testing.T, status uint8, cancelCaller bool) {
 	holder, peer := deliveryTransportFixture(t)
 	failure := errors.New("original CLOSE physical return failure")
 	physical := &heldDeliveryClose{Conn: peer, entered: make(chan struct{}), joined: make(chan struct{}), failure: failure}
@@ -144,7 +273,9 @@ func receivingDeliveryLateCloseFailure(t *testing.T, status uint8) {
 	t.Cleanup(func() { release(); d.stop(nil); d.users.Wait(); _ = peer.Close(); <-readerDone })
 	result := make(chan error, 1)
 	envelope := deliveryEnvelope(t)
-	go func() { _, err := d.deliver(t.Context(), envelope, [32]byte{9}); result <- err }()
+	caller, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _, err := d.deliver(caller, envelope, [32]byte{9}); result <- err }()
 	child, err := holder.NextDelivery(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +292,10 @@ func receivingDeliveryLateCloseFailure(t *testing.T, status uint8) {
 		t.Fatal("delivery returned before CLOSE writer joined", err)
 	default:
 	}
-	d.stop(context.Canceled)
+	if cancelCaller {
+		cancel()
+		<-d.ctx.Done() // The assigned child's callback interrupts the registration.
+	}
 	joined := make(chan struct{})
 	go func() { d.users.Wait(); close(joined) }()
 	select {
@@ -171,15 +305,16 @@ func receivingDeliveryLateCloseFailure(t *testing.T, status uint8) {
 	}
 	release()
 	err = <-result
-	if !errors.Is(err, failure) {
-		t.Fatal("late physical cause lost after earlier stop", err)
+	if !errors.Is(err, failure) || cancelCaller && !errors.Is(err, context.Canceled) {
+		t.Fatal("delivery lost its terminal cause", err)
 	}
 	<-joined
 	d.registration.registry.mu.Lock()
 	retained := d.failure
+	retired := d.sealed && d.registration.retired
 	used, inFlight, nonces := d.registration.used, d.inFlight, len(d.nonces)
 	d.registration.registry.mu.Unlock()
-	if !errors.Is(retained, failure) || !errors.Is(recorded, failure) || errors.Is(recorded, context.Canceled) || used != 61553 || inFlight != 0 || nonces != 1 {
+	if !retired || !errors.Is(retained, failure) || !errors.Is(recorded, failure) || errors.Is(recorded, context.Canceled) || used != 61553 || inFlight != 0 || nonces != 1 {
 		t.Fatal("failure/debit/nonce or physical join lost", retained, used, inFlight, nonces)
 	}
 }
