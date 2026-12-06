@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 )
@@ -139,7 +140,7 @@ func (owner *publisherConnections) advance() error {
 			}
 			clear(stream.queue)
 			clear(stream.sourcePending)
-			owner.streams = append(owner.streams[:index], owner.streams[index+1:]...)
+			owner.streams = slices.Delete(owner.streams, index, index+1)
 			continue
 		}
 		if stream.id == 0 && stream.requestReady && !stream.failed && owner.active < publisherActiveLimit {
