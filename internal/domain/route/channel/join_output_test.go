@@ -161,6 +161,63 @@ func TestJoinOutputReusesExactClearedEnvelope(t *testing.T) {
 	}
 }
 
+func TestJoinOutputPromotesLargerEnvelopeAfterShortWrite(t *testing.T) {
+	q := NewBudget(4 << 20)
+	lane, conn := newJoinOutputLane(t, q)
+	neighbor, neighborConn := newJoinOutputLane(t, q)
+	floor, _, _ := outputBudgetState(q)
+	const short, large = 256, 48 << 10
+	widths := [...]int{short, large, large, short, large}
+	var envelopes [len(widths)][]byte
+	distinctLarge := make(map[*byte]bool)
+	for i, width := range widths {
+		body := bytes.Repeat([]byte{byte(i + 1)}, width)
+		conn.write = func(p []byte) (int, error) {
+			if len(p) != ardp.HeaderSize+width || !bytes.Equal(p[ardp.HeaderSize:], body) {
+				t.Fatal("wire size or body changed", len(p), width)
+			}
+			envelopes[i] = p
+			return len(p), nil
+		}
+		writeJoinOutput(t, lane, body)
+		requireClearedOutput(t, envelopes[i])
+		if width == large {
+			distinctLarge[&envelopes[i][0]] = true
+		}
+		want := envelopes[0]
+		if i > 0 {
+			want = envelopes[1]
+		}
+		if used, owner, idle := outputBudgetState(q); used != floor+uint64(len(want)) ||
+			owner != lane.s || len(idle) != len(want) || &idle[0] != &want[0] {
+			t.Errorf("frame %d retained %d bytes, want %d at the promoted address", i, used-floor, len(want))
+		}
+	}
+	if len(distinctLarge) != 1 {
+		t.Errorf("three equal large writes used %d envelope allocations, want one", len(distinctLarge))
+	}
+	requireClearedOutput(t, envelopes[0])
+
+	usedBefore, ownerBefore, idleBefore := outputBudgetState(q)
+	neighborConn.write = func(p []byte) (int, error) {
+		if &p[0] == &idleBefore[0] {
+			t.Fatal("a neighboring Session acquired the original envelope")
+		}
+		return len(p), nil
+	}
+	writeJoinOutput(t, neighbor, make([]byte, ardp.MaximumJoinBytes))
+	if used, owner, idle := outputBudgetState(q); used != usedBefore ||
+		owner != ownerBefore || len(idle) != len(idleBefore) || &idle[0] != &idleBefore[0] {
+		t.Error("a larger frame from a neighboring Session replaced the original block")
+	}
+	_ = neighbor.s.Close()
+	_ = lane.s.Close()
+	if used, owner, idle := outputBudgetState(q); used != 0 || owner != nil || idle != nil {
+		t.Fatal("Close retained an envelope charge", used, owner)
+	}
+	requireClearedOutput(t, envelopes[1])
+}
+
 func TestJoinOutputQueuedRefusalKeepsPaidStateAndIdleBlock(t *testing.T) {
 	for _, expiry := range []bool{false, true} {
 		name, want := "cancel", net.ErrClosed

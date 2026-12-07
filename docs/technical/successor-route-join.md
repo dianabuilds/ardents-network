@@ -245,9 +245,11 @@ Negotiated BYTES reserves the exact ARDP header and body size in the queue.
 Only after the selected writer is admitted to physical output does it encode
 the envelope for payload without a caller-owned header. It clears the envelope
 after the whole write returns. The original queue budget can keep one cleared
-envelope under an exact, evictable idle charge for the same Session. That charge
-returns on reuse, competing capacity demand, or after the owning Session's
-writers join on close.
+envelope under an exact, evictable idle charge for the same Session. A successful
+larger envelope can replace the same Session's smaller idle block, for example
+when bulk traffic follows TLS handshake records. The charge returns on reuse,
+replacement, competing capacity demand, or after the owning Session's writers
+join on close.
 Close cancels and joins the original funding attempt before returning the
 parent and retains an independent funding failure in the joined work result.
 After the initiator completes its Service Terminal exchange, it seals new

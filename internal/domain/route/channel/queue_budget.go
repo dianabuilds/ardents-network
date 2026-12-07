@@ -112,10 +112,14 @@ func (q *Budget) takeJoinOutput(owner *Session, size int) []byte {
 }
 
 // finishJoinOutput consumes the frame charge. The cleared envelope may keep that
-// exact charge as the budget's one evictable idle block.
+// exact charge as the budget's one evictable idle block. A larger envelope
+// from the same writer can replace its smaller idle block after a write.
 func (q *Budget) finishJoinOutput(owner *Session, size uint64, output []byte) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.idleJoinOwner == owner && len(output) > len(q.idleJoinOutput) {
+		q.dropIdleJoinOutputLocked()
+	}
 	if q.idleJoinOutput == nil {
 		q.idleJoinOwner, q.idleJoinOutput = owner, output
 		return
