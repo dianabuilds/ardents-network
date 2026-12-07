@@ -20,11 +20,7 @@ func requireHostilePublisherSnapshot(t *testing.T, parent context.Context, opera
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	var request [0]byte
-	stream := &hostileSnapshotStream{
-		Reader: bytes.NewReader(request[:]), limit: len(document),
-		terminal: make(chan endpointstream.Outcome, 1), closedSignal: make(chan struct{}),
-	}
+	stream := newInstalledSnapshotStream(len(document))
 	t.Cleanup(func() { _ = stream.Close() })
 	contract, err := operation.BindStreamContract(endpointstream.BoundedByteStreamDirectionalLimit, endpointstream.BoundedByteStreamDirectionalLimit)
 	if err != nil {
@@ -47,7 +43,14 @@ func requireHostilePublisherSnapshot(t *testing.T, parent context.Context, opera
 	}
 }
 
-type hostileSnapshotStream struct {
+func newInstalledSnapshotStream(limit int) *installedSnapshotStream {
+	return &installedSnapshotStream{
+		Reader: bytes.NewReader(nil), limit: limit,
+		terminal: make(chan endpointstream.Outcome, 1), closedSignal: make(chan struct{}),
+	}
+}
+
+type installedSnapshotStream struct {
 	*bytes.Reader
 	mu           sync.Mutex
 	response     bytes.Buffer
@@ -58,7 +61,7 @@ type hostileSnapshotStream struct {
 	closedSignal chan struct{}
 }
 
-func (stream *hostileSnapshotStream) Write(body []byte) (int, error) {
+func (stream *installedSnapshotStream) Write(body []byte) (int, error) {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 	if stream.completed || stream.closed {
@@ -70,7 +73,7 @@ func (stream *hostileSnapshotStream) Write(body []byte) (int, error) {
 	return stream.response.Write(body)
 }
 
-func (stream *hostileSnapshotStream) CloseInput() error {
+func (stream *installedSnapshotStream) CloseInput() error {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 	if stream.completed || stream.closed {
@@ -82,9 +85,9 @@ func (stream *hostileSnapshotStream) CloseInput() error {
 	return nil
 }
 
-func (stream *hostileSnapshotStream) Done() <-chan endpointstream.Outcome { return stream.terminal }
+func (stream *installedSnapshotStream) Done() <-chan endpointstream.Outcome { return stream.terminal }
 
-func (stream *hostileSnapshotStream) Close() error {
+func (stream *installedSnapshotStream) Close() error {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 	if !stream.closed {

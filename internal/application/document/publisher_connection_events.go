@@ -38,7 +38,6 @@ func (owner *publisherConnections) fromService(event publisherEvent) error {
 	case 4:
 		stream.ioClosed = true
 		if event.err != nil {
-			owner.cleanupErr = errors.Join(owner.cleanupErr, event.err)
 			return errors.New("document Publisher Service cleanup failed")
 		}
 		if stream.writePending {

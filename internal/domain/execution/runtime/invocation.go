@@ -40,6 +40,8 @@ type Invocation struct {
 	readerInput      *readerConnectionInput
 	surface          execution.Surface
 	qualification    *streamQualificationInput
+
+	observationCleanup error // Joined physical Service result from the Publisher observer.
 }
 
 var errUnexpectedWorkerEnd = errors.New("qualified worker attachment ended unexpectedly")
@@ -71,6 +73,7 @@ func (invocation *Invocation) beginJoin() {
 		physical := invocation.activation.Attachment.Close()
 		invocation.job.FailCleanup(physical)
 		<-invocation.observationDone
+		physical = errors.Join(physical, invocation.observationCleanup)
 		invocation.useMu.Lock()
 		invocation.closing = true
 		operationDone := invocation.operationDone

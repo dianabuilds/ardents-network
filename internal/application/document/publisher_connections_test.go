@@ -51,7 +51,8 @@ func startPublisherHarnessWithWorker(t *testing.T, body []byte, decorate, decora
 	harness := &publisherHarness{incoming: make(chan endpointstream.Stream), finished: make(chan struct{}), cancel: cancel}
 	go func() {
 		defer close(harness.finished)
-		harness.err = document.ServeWorkerConnections(ctx, attachment, harness.incoming)
+		result := document.ServeWorkerConnections(ctx, attachment, harness.incoming)
+		harness.err = errors.Join(result.Exchange, result.ServiceCleanup)
 	}()
 	t.Cleanup(func() { cancel(); <-harness.finished })
 	return harness

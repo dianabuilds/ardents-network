@@ -56,7 +56,8 @@ func startSnapshotExchange(t *testing.T, source io.ReaderAt, size int64, runWork
 	h := &publisherHarness{incoming: make(chan endpointstream.Stream), finished: make(chan struct{}), cancel: cancel}
 	go func() {
 		defer close(h.finished)
-		h.err = document.ServeWorkerSnapshot(ctx, host, h.incoming, source, size)
+		result := document.ServeWorkerSnapshot(ctx, host, h.incoming, source, size)
+		h.err = errors.Join(result.Exchange, result.ServiceCleanup)
 	}()
 	t.Cleanup(func() { cancel(); <-h.finished })
 	return h, peer

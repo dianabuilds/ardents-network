@@ -3,6 +3,7 @@ package document_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"testing"
@@ -72,7 +73,8 @@ func TestPublisherSnapshotSourceStreamsIndependentBoundedReads(t *testing.T) {
 		serving = true
 		go func() {
 			defer close(harness.finished)
-			harness.err = document.ServeWorkerSnapshot(ctx, endpoint, harness.incoming, source, int64(size))
+			result := document.ServeWorkerSnapshot(ctx, endpoint, harness.incoming, source, int64(size))
+			harness.err = errors.Join(result.Exchange, result.ServiceCleanup)
 		}()
 		first := &snapshotPublisherFixture{publisherFixture: newPublisherFixture(nil, nil)}
 		second := &snapshotPublisherFixture{publisherFixture: newPublisherFixture(nil, nil)}
