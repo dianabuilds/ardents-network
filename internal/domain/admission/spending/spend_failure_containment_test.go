@@ -1,7 +1,9 @@
 package spending
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
@@ -65,6 +67,107 @@ func TestLedgerAppendFailuresTerminalizeOpenOwner(t *testing.T) {
 			}
 			if file.openMutationCalls() != mutations {
 				t.Fatal("terminal owner attempted another append")
+			}
+		})
+	}
+}
+
+func TestLedgerRetainsAppendSyncAndCloseFailures(t *testing.T) {
+	for _, stage := range []struct {
+		name   string
+		syncAt int
+		marker byte
+	}{
+		{name: "before commit marker", syncAt: 1, marker: 0},
+		{name: "after commit marker", syncAt: 2, marker: 1},
+	} {
+		t.Run(stage.name, func(t *testing.T) {
+			ledger, window := closedSpendFailureFixture(t)
+			now := window.Add(time.Minute)
+			committed, uncertain, next := closedSpendFailureToken(1), closedSpendFailureToken(2), closedSpendFailureToken(3)
+			if err := ledger.Spend(committed, window, now); err != nil {
+				t.Fatal(err)
+			}
+			readJournal := func() []byte {
+				t.Helper()
+				raw, err := os.ReadFile(ledger.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return raw
+			}
+			before := readJournal()
+			syncErr := errors.New("original append sync failed")
+			closeErr := errors.New("original append close failed")
+			var appendFile *closedSpendAppendOSFile
+			var appendOpens int
+			ledger.openAppendFile = func(string) (closedSpendAppendFile, error) {
+				appendOpens++
+				file, err := openSpendRegular(ledger.custody.root, closedSpendLedgerName)
+				if err != nil {
+					return nil, err
+				}
+				appendFile = &closedSpendAppendOSFile{File: file, syncAt: stage.syncAt, syncErr: syncErr, closeErr: closeErr}
+				return appendFile, nil
+			}
+			checkCauses := func(operation string, err error) {
+				t.Helper()
+				if !errors.Is(err, syncErr) || !errors.Is(err, closeErr) {
+					t.Errorf("%s = %v, want both Sync and Close failures", operation, err)
+				}
+			}
+			checkCauses("original Spend", ledger.Spend(uncertain, window, now))
+			if appendFile == nil || appendFile.syncCalls != stage.syncAt {
+				t.Fatalf("append did not reach Sync %d, file = %v", stage.syncAt, appendFile)
+			}
+			if err := appendFile.File.Sync(); !errors.Is(err, os.ErrClosed) {
+				t.Fatalf("append descriptor still usable: %v", err)
+			}
+			tail := readJournal()
+			if len(tail) != len(before)+closedSpendRecordSize || !bytes.HasPrefix(tail, before) {
+				t.Fatal("failed append did not leave the original history and one full record")
+			}
+			digest, retainedWindow, _ := decodeClosedSpendRecord(tail[len(before):])
+			if digest != sha256.Sum256(uncertain) || !retainedWindow.Equal(window) || tail[len(tail)-1] != stage.marker {
+				t.Fatalf("unexpected tail marker or record after Sync %d: marker = %d", stage.syncAt, tail[len(tail)-1])
+			}
+			checkCauses("next Spend", ledger.Spend(next, window, now))
+			checkCauses("Ledger.Close", ledger.Close())
+			if appendOpens != 1 || !bytes.Equal(readJournal(), tail) {
+				t.Fatalf("failed owner changed the tail or reopened the append descriptor: %d opens", appendOpens)
+			}
+
+			root := filepath.Dir(ledger.path)
+			reopened, err := OpenRetained(root, ledger.binding)
+			if stage.marker == 0 {
+				if err == nil {
+					_ = reopened.Close()
+					t.Fatal("retained open admitted an uncommitted tail")
+				}
+				if !bytes.Equal(readJournal(), tail) {
+					t.Fatal("retained refusal changed the journal")
+				}
+				reopened, err = Open(root, ledger.binding)
+				tail = before
+				next = uncertain
+			}
+			if err != nil {
+				t.Fatalf("reopen failed after Close: %v", err)
+			}
+			t.Cleanup(func() { _ = reopened.Close() })
+			if err := reopened.Spend(committed, window, now); err == nil {
+				t.Fatal("reopened owner admitted a previously committed token")
+			}
+			if stage.marker == 1 {
+				if err := reopened.Spend(uncertain, window, now); err == nil {
+					t.Fatal("retained open admitted the token with a visible commit marker")
+				}
+			}
+			if !bytes.Equal(readJournal(), tail) {
+				t.Fatal("safe reopen or duplicate refusal changed the confirmed history")
+			}
+			if err := reopened.Spend(next, window, now); err != nil {
+				t.Fatalf("normal Spend after reopen failed: %v", err)
 			}
 		})
 	}

@@ -391,11 +391,7 @@ func appendClosedSpendRecord(openFile func(string) (closedSpendAppendFile, error
 	if err == nil {
 		err = file.Sync()
 	}
-	closeErr := file.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
+	return errors.Join(err, file.Close())
 }
 
 func (ledger *Ledger) pruneJournal(spends map[[32]byte]time.Time, floor time.Time) error {
