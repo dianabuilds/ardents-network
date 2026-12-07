@@ -9,7 +9,10 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +28,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
+	"github.com/dianabuilds/ardents-network/internal/domain/publication"
 	"github.com/dianabuilds/ardents-network/internal/domain/reachability"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
@@ -180,7 +184,63 @@ func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []b
 			})
 		}
 	}
+	var activations uint64
+	if binary {
+		link, err := publication.TargetLink(f.profile.NetworkID, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		activations = verifyInstalledBusyReader(t, ctx, reader, routes, roles[0], link)
+	}
 	endpointfixture.VerifyInstalledDocumentCommands(t, ctx, readSocket, publishSocket, snapshot, f.profile.NetworkID, target, binary, awaitRefresh)
+	if binary {
+		next := installedReaderActivations(t, ctx)
+		if next != activations+1 {
+			t.Fatalf("released Interior and exact CLI transfer: reader activations %d -> %d, want one", activations, next)
+		}
+		t.Logf("released Interior and exact CLI transfer: reader activations %d -> %d", activations, next)
+	}
+}
+
+func verifyInstalledBusyReader(t *testing.T, ctx context.Context, reader *endpointreader.Reader, routes *funding.Parents, role selection.RoleConfig, link string) uint64 {
+	t.Helper()
+	held, err := routes.Entry().BorrowContext(ctx, role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := held.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	before := installedReaderActivations(t, ctx)
+	stream, err := reader.Open(ctx, endpointstream.Request{Destination: endpointstream.TargetLink, Value: link})
+	if stream != nil {
+		t.Fatalf("occupied Interior admitted a Reader: %v", stream.Close())
+	}
+	if err == nil {
+		t.Fatal("occupied Interior did not refuse")
+	}
+	after := installedReaderActivations(t, ctx)
+	t.Logf("occupied Interior: reader activations %d -> %d, refusal %v", before, after, err)
+	if before != after {
+		t.Fatal("occupied Interior activated a worker")
+	}
+	return after
+}
+
+func installedReaderActivations(t *testing.T, ctx context.Context) uint64 {
+	t.Helper()
+	output, err := exec.CommandContext(ctx, "systemctl", "show", "ardents-text-reader.socket", "--property=NAccepted", "--value").Output()
+	if err != nil {
+		t.Fatalf("read socket activation count: %v", err)
+	}
+	accepted, err := strconv.ParseUint(strings.TrimSpace(string(output)), 10, 64)
+	if err != nil {
+		t.Fatalf("invalid socket activation count: %q", output)
+	}
+	return accepted
 }
 
 // Hold the actual automatic owning request after authenticated terminal. The

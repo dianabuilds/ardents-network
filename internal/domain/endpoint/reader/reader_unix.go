@@ -5,6 +5,7 @@ package reader
 import (
 	"context"
 	"errors"
+	"runtime"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
@@ -60,9 +61,20 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var route *readerRoute
+	if runtime.GOOS == "linux" && owner.route != nil {
+		// The native participant already retains Entry and Hosting. Claim
+		// its local Interior before activating a worker for this request.
+		setup, cancel := context.WithTimeout(ctx, endpointstream.ReaderTimeout)
+		route, err = openReaderRoute(setup, plan, owner.authority, owner.route)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+	}
 	read, err := beginRead(ctx, owner.local, owner.principal)
 	if err != nil {
-		return nil, errors.Join(err, ctx.Err())
+		return nil, errors.Join(err, ctx.Err(), route.close())
 	}
 	authority := owner.authority
 	originalCurrent := authority.CurrentContext
@@ -74,7 +86,7 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 		return view, errors.Join(err, ctx.Err(), read.check())
 	}
 	authority = funding.Observe(current, authority.Witness, authority.Presentation)
-	pending, err := read.prepare(plan, authority, owner.holder, request.Value, owner.route, &owner.replay)
+	pending, err := read.prepare(plan, authority, owner.holder, request.Value, owner.route, route, &owner.replay)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +112,8 @@ type Config struct {
 }
 
 // New binds the participant. Every Open independently rechecks its original
-// admission and launches one qualified Reader; construction is not acceptance.
+// admission. A request that can take its local Interior qualifies a Reader
+// worker before opening its Source.
 func New(c Config) *Reader {
 	return &Reader{local: c.Local, principal: c.Principal, networkID: c.NetworkID, plan: c.Plan,
 		authority: c.Authority, holder: c.Holder, check: c.Check, route: c.Parents}

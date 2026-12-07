@@ -67,8 +67,8 @@ type preparedRead struct {
 	result        error
 }
 
-func (read *readerOperation) prepare(plan funding.Plan, authority funding.Authority, holder *stock.Owner, target string, shared *funding.Parents, replay *connection.ReplayBudget) (_ *preparedRead, result error) {
-	pending := &preparedRead{read: read}
+func (read *readerOperation) prepare(plan funding.Plan, authority funding.Authority, holder *stock.Owner, target string, shared *funding.Parents, route *readerRoute, replay *connection.ReplayBudget) (_ *preparedRead, result error) {
+	pending := &preparedRead{read: read, route: route}
 	defer func() {
 		if result != nil {
 			result = errors.Join(result, pending.close())
@@ -76,12 +76,14 @@ func (read *readerOperation) prepare(plan funding.Plan, authority funding.Author
 	}()
 	setup, cancel := context.WithTimeout(read.operation.Context(), endpointstream.ReaderTimeout)
 	defer cancel()
-	route, err := openReaderRoute(setup, plan, authority, shared)
-	if err != nil {
-		return nil, err
+	if pending.route == nil {
+		var err error
+		pending.route, err = openReaderRoute(setup, plan, authority, shared)
+		if err != nil {
+			return nil, err
+		}
 	}
-	pending.route = route
-	source, release, err := route.openSource(setup, read.operation, plan, authority, holder, target, replay)
+	source, release, err := pending.route.openSource(setup, read.operation, plan, authority, holder, target, replay)
 	if err != nil {
 		return nil, err
 	}
