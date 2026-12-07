@@ -12,10 +12,7 @@ import (
 // Open claims one initialized local-role root, or creates it only when Create
 // is explicit. Every retained generation is verified before return.
 func Open(input Config) (*Store, error) {
-	return open(input, nil)
-}
-func open(input Config, ctx context.Context) (openedStore *Store, resultErr error) {
-	return openMode(input, ctx, false)
+	return openStoreMode(input, nil, false, false, "")
 }
 
 // Initialize creates only an empty first participation history in an existing
@@ -26,15 +23,11 @@ func Initialize(ctx context.Context, input Config) error {
 		return errors.New("local role initialization context is absent")
 	}
 	input.Create = true
-	owner, err := openMode(input, ctx, true)
+	owner, err := openStoreMode(input, ctx, true, false, "")
 	if err != nil {
 		return err
 	}
 	return errors.Join(owner.Close(), ctx.Err())
-}
-
-func openMode(input Config, ctx context.Context, fresh bool) (openedStore *Store, resultErr error) {
-	return openStoreMode(input, ctx, fresh, false, "")
 }
 
 // OpenRetainedOperation holds an existing participation lease without cleaning
