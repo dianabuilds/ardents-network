@@ -152,6 +152,36 @@ func TestHolderCapacityRefusalStartsNoAdmitAndKeepsParent(t *testing.T) {
 	}
 }
 
+func TestHolderRefillRechecksAuthorityAfterCapacityHold(t *testing.T) {
+	conn := newLifecycleConn(false)
+	var held atomic.Bool
+	refused := errors.New("original authority refused after Hosting")
+	check := func() error {
+		if held.Load() {
+			return refused
+		}
+		return nil
+	}
+	end := time.Now().Add(time.Second)
+	s := New(t.Context(), conn, end, 400, check, false, NewBudget(64<<20), nil)
+	defer s.Close()
+	err := probeParentExchange(s, t.Context(), t.Context(), ardp.Hello{Purpose: ardp.PurposeForwarding, Deadline: end},
+		func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil },
+		func(context.Context, uint64) error { held.Store(true); return nil })
+	if !held.Load() || !errors.Is(err, refused) {
+		t.Fatalf("refill did not retain authority loss after capacity hold: %v", err)
+	}
+	s.mu.Lock()
+	used := s.used
+	s.mu.Unlock()
+	conn.mu.Lock()
+	emitted := len(conn.output)
+	conn.mu.Unlock()
+	if used != 0 || emitted != 0 {
+		t.Fatalf("late authority loss started ADMIT: used=%d emitted=%d", used, emitted)
+	}
+}
+
 func TestHolderRefillReservationAllowsChildControlAndTopsUpDelta(t *testing.T) {
 	local, peer := net.Pipe()
 	defer peer.Close()
