@@ -142,7 +142,9 @@ late replacement current. An exported event API requires a real consumer.
    invocation remains with its Job and generation.
 3. Observe authorized fixed artifact/inventory, active Endpoint parent and one
    exact candidate. Retain ambiguous/queued-start cleanup obligations even if
-   dial fails. Do not select an arbitrary executable or replacement candidate.
+   dial fails. If the original worker cannot be observed or its scope pinned,
+   retain the safe launch cause and unverified cleanup together in the local
+   stop result. Do not select an arbitrary executable or replacement candidate.
 4. Claim the lifetime once and pin original cgroup cleanup before INIT. Validate
    attachment credentials on each read, reject/close SCM_RIGHTS and audit
    inherited descriptors. READY alone is not confinement proof.

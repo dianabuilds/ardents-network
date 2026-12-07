@@ -2804,15 +2804,6 @@
         "rationale": "These non-Linux refusal stubs close the compile gap flagged by the Cohort 2b endpoint boundary review (PR #860). Their only consumers and tests are the Linux endpoint byte-stream composition; Windows excludes that Linux-only composition and refuses native byte-stream launch, so the stubs are fully-dead in the windows-amd64 native-tag analysis only. This is reviewed platform-native coverage, not unreviewed test-only dead; Linux native-tag test analysis remains empty.",
         "owner": "Product Owner and Codex; Execution worker capability port (#866)",
         "retirement": "Remove each exact Windows entry when the endpoint byte-stream composition is de-tagged onto a selected genuine native test or production path, or when the owning operation is retired. The Linux native-tag test analysis must remain empty."
-      },
-      {
-        "symbols": [
-          "internal/domain/execution/runtime.Owner.Failed"
-        ],
-        "classification": "Linux-native Execution failure consumer covered by installed Endpoint tests",
-        "rationale": "The Linux installed Participant selects the supervisor failure channel through Owner.Failed. Its native installed tests exercise the original lifecycle. Windows compiles the portable projection and excludes the Linux Participant.",
-        "owner": "Execution runtime and installed Endpoint lifecycle owners",
-        "retirement": "Remove this entry when a genuine Windows participant or native test reaches that failure edge, or when the projection is retired."
       }
     ]
   }

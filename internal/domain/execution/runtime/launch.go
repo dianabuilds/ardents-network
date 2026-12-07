@@ -25,6 +25,8 @@ type workerProtocol interface {
 	startObservation(*Invocation)
 }
 
+var errOriginalActivationCleanupUnverified = errors.New("original activation cleanup is unverified")
+
 // Owner owns one local authority generation and separate cleanup supervision.
 type Owner struct {
 	authority  *execution.Authority
@@ -188,14 +190,20 @@ func (owner *Owner) launchInitializedJob(job *execution.Job, surface execution.S
 			<-callbackDone
 		}
 		var physical error
+		if joinWorker == nil && activation != nil && activation.Queued {
+			// The queued worker has no verified cleanup scope. Keep the launch
+			// cause in the first physical failure even if attachment close fails.
+			physical = errors.Join(result, errOriginalActivationCleanupUnverified)
+			result = nil
+		}
 		if activation != nil && activation.Attachment != nil {
-			physical = activation.Attachment.Close()
-			job.FailCleanup(physical)
+			if err := activation.Attachment.Close(); err != nil {
+				physical = errors.Join(physical, err)
+				job.FailCleanup(physical)
+			}
 		}
 		if joinWorker != nil {
 			physical = errors.Join(physical, joinWorker())
-		} else if activation != nil && activation.Queued {
-			physical = errors.Join(physical, errors.New("original activation cleanup is unverified"))
 		}
 		result = errors.Join(result, job.Finish(physical))
 		owner.gate.complete(physical)

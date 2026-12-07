@@ -95,6 +95,82 @@ func launchTestReader(t *testing.T, owner *Owner, ctx context.Context, protocol 
 	return err
 }
 
+type queuedReaderActivation struct {
+	readerActivationBoundary
+	instance worker.Instance
+	err      error
+}
+
+func (protocol *queuedReaderActivation) activate(context.Context, string) (*worker.Activation, error) {
+	protocol.activations++
+	return &worker.Activation{Queued: true, Instance: protocol.instance}, protocol.err
+}
+
+type launchHostError struct{ error }
+
+func TestQueuedReaderLaunchRetainsUnverifiedCleanupCause(t *testing.T) {
+	for _, failure := range []string{"observe-worker", "pin-cgroup"} {
+		t.Run(failure, func(t *testing.T) {
+			owner := newReaderLaunchOwner(t, 1)
+			owner.gate = newWorkerLaunchGate()
+			cause := &launchHostError{errors.New("document worker activation did not become verifiable")}
+			protocol := &queuedReaderActivation{err: cause}
+			pins := 0
+			owner.pinCleanup = func(instance worker.Instance, _ func(error)) (func() error, error) {
+				pins++
+				if instance != protocol.instance || instance.Invocation == [16]byte{} {
+					t.Errorf("cleanup tried to pin an unobserved or different worker: %+v", instance)
+				}
+				return nil, cause
+			}
+			wantPins := 0
+			if failure == "pin-cgroup" {
+				cause.error = errors.New("document worker cgroup could not be pinned")
+				protocol.err = nil
+				protocol.instance = worker.Instance{Name: "reader-1", Role: "reader", PID: 17, UID: 23, Invocation: [16]byte{4}}
+				wantPins = 1
+			}
+			check := func(stage string, err error) {
+				t.Helper()
+				var original *launchHostError
+				exact := errors.Is(err, cause) && errors.As(err, &original) && original == cause
+				unverified := errors.Is(err, errOriginalActivationCleanupUnverified)
+				t.Logf("%s: exact cause=%t, unverified cleanup=%t", stage, exact, unverified)
+				if !exact || !unverified {
+					t.Errorf("%s lost the original cause or cleanup status: %v", stage, err)
+				}
+			}
+
+			check("Launch", launchTestReader(t, owner, t.Context(), protocol))
+			select {
+			case err := <-owner.Failed():
+				check("Owner.Failed", err)
+			default:
+				t.Error("Owner.Failed did not report unverified cleanup")
+			}
+			if _, err := owner.authority.Admit(readerLaunchPrincipal, execution.Connection); err == nil {
+				t.Error("failed generation still admits work")
+			}
+			check("Owner.Close", owner.Close())
+			check("repeated Owner.Close", owner.Close())
+			if pins != wantPins || protocol.activations != 1 || protocol.inits != 0 || len(owner.gate.slot) != 1 {
+				t.Errorf("ambiguous activation escaped its reservation: pins=%d, activations=%d, INIT=%d, slots=%d", pins, protocol.activations, protocol.inits, len(owner.gate.slot))
+			}
+
+			next := newReaderLaunchOwner(t, 2)
+			next.gate = owner.gate
+			boundary := &readerActivationBoundary{}
+			check("next Owner launch", launchTestReader(t, next, t.Context(), boundary))
+			if boundary.activations != 0 || boundary.inits != 0 {
+				t.Error("next Owner reached worker activation despite unresolved cleanup")
+			}
+			if err := next.Close(); err != nil {
+				t.Errorf("blocked attempt recorded its own cleanup failure: %v", err)
+			}
+		})
+	}
+}
+
 func TestCanceledReaderLaunchJoinsActivatedWorker(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -116,14 +192,19 @@ func TestCanceledReaderLaunchJoinsActivatedWorker(t *testing.T) {
 				}}
 				allowJoin := make(chan struct{})
 				var joining bool
-				owner.pinCleanup = func(instance worker.Instance, firstFailure func(error)) (func() error, error) {
+				var first error
+				if test.joinErr != nil {
+					first = syscall.EIO
+				}
+				owner.pinCleanup = func(instance worker.Instance, reportFailure func(error)) (func() error, error) {
 					if instance != protocol.instance {
 						t.Errorf("pinned a different worker: %+v", instance)
 					}
 					return func() error {
-						firstFailure(test.joinErr)
+						reportFailure(first)
 						joining = true
 						<-allowJoin
+						reportFailure(test.joinErr)
 						return test.joinErr
 					}, nil
 				}
@@ -137,8 +218,32 @@ func TestCanceledReaderLaunchJoinsActivatedWorker(t *testing.T) {
 				if !joining || returned || len(gate.slot) != 1 {
 					t.Errorf("before original scope joined: joining=%t returned=%t slot=%d", joining, returned, len(gate.slot))
 				}
+				select {
+				case err := <-owner.Failed():
+					if err != first || first == nil {
+						t.Errorf("first owner failure before join: %v, want %v", err, first)
+					}
+				default:
+					if first != nil {
+						t.Error("owner failure waited for the original join")
+					}
+				}
+				var ownerClose chan error
+				if first != nil {
+					ownerClose = make(chan error, 1)
+					go func() { ownerClose <- owner.Close() }()
+					synctest.Wait()
+					if len(ownerClose) != 0 {
+						t.Error("Owner.Close completed while the original join was held")
+					}
+				}
 
 				checkReaderGateWaiters(t, gate, allowJoin, test.joinErr)
+				if ownerClose != nil {
+					if err := <-ownerClose; err != first {
+						t.Errorf("joined Owner.Close lost first failure: %v, want %v", err, first)
+					}
+				}
 				if !returned || launchErr == nil || !strings.Contains(launchErr.Error(), "execution lifetime is unavailable or claimed") || protocol.initSent {
 					t.Errorf("original Reader: returned=%t err=%v INIT=%t", returned, launchErr, protocol.initSent)
 				}
@@ -154,8 +259,16 @@ func TestCanceledReaderLaunchJoinsActivatedWorker(t *testing.T) {
 						t.Errorf("next Reader session close failed: %v", err)
 					}
 				}
-				if err := owner.Close(); !errors.Is(err, test.joinErr) || (test.joinErr != nil && !errors.Is(launchErr, test.joinErr)) {
-					t.Errorf("original Owner did not retain its cleanup result: launch=%v close=%v", launchErr, err)
+				if err := owner.Close(); err != first {
+					t.Errorf("original Owner.Close = %v, want %v", err, first)
+				}
+				if (test.joinErr != nil && !errors.Is(launchErr, test.joinErr)) || errors.Is(launchErr, errOriginalActivationCleanupUnverified) {
+					t.Errorf("pinned original launch lost its cleanup result or reported unverified scope: %v", launchErr)
+				}
+				select {
+				case err := <-owner.Failed():
+					t.Errorf("unexpected generation failure after join: %v", err)
+				default:
 				}
 			})
 		})
