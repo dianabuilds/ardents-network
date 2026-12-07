@@ -67,6 +67,7 @@ type Receiver struct {
 	workers       sync.WaitGroup
 	done          chan struct{}
 	once          sync.Once
+	interruptOnce sync.Once
 	listenerOnce  sync.Once
 	listenerErr   error
 	queues        *framing.Budget
@@ -287,16 +288,27 @@ func (r *Receiver) interrupt() {
 	// borrower. Interrupt accepted connections while the shared transport still
 	// exists: QUIC Transport.Close otherwise destroys them without sending their
 	// connection-close packet, leaving peers to discover retirement by timeout.
-	r.pool.interrupt()
-	r.mu.Lock()
-	for conn := range r.connections {
-		_ = conn.SetDeadline(time.Now())
-		_ = conn.Close()
-	}
-	r.mu.Unlock()
-	// Listener close now interrupts unaccepted handshakes and releases its shared
-	// socket. Worker/resource join remains the responsibility of run and Close.
-	_ = r.closeListener()
+	r.interruptOnce.Do(func() {
+		r.pool.interrupt()
+		r.mu.Lock()
+		connections := make([]net.Conn, 0, len(r.connections))
+		for conn := range r.connections {
+			connections = append(connections, conn)
+		}
+		r.mu.Unlock()
+
+		var interrupted sync.WaitGroup
+		for _, conn := range connections {
+			interrupted.Go(func() {
+				_ = conn.SetDeadline(time.Now())
+				_ = conn.Close()
+			})
+		}
+		interrupted.Wait()
+		// Listener close interrupts unaccepted handshakes and releases its shared
+		// socket. Worker/resource join remains the responsibility of run and Close.
+		_ = r.closeListener()
+	})
 }
 
 // Done signals joined listener retirement. Close retains the terminal result.
