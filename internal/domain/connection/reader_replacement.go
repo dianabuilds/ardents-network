@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/recordio"
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/transfer"
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 	"github.com/dianabuilds/ardents-network/internal/domain/reachability"
@@ -158,7 +159,7 @@ func (stream *Stream) prepareInitiatorReplacement(records *attachmentRecords) (_
 	if err := wire.Write(attachment, wire.Record{Continuity: &local}); err != nil {
 		return nil, err
 	}
-	record, err := wire.Read(attachment)
+	record, err := recordio.ReadSingleRecord(attachment)
 	if err != nil {
 		if errors.Is(err, wire.ErrInvalidRecord) {
 			proposal.failIntegrity(err)

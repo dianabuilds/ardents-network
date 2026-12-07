@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"reflect"
 	"testing"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
@@ -86,4 +87,78 @@ func TestInitialFlightReaderPreservesFollowingApplicationBytes(t *testing.T) {
 			t.Fatal("buffering hid the failed original read", err)
 		}
 	}
+}
+
+// One grammar-only record per replacement read site: the Reader reads its
+// peer Publisher Continuity, the Publisher reads its peer Initiator Continuity
+// and then the installation ACK. A complete record accompanied by an original
+// read failure must stay refused, and the next stage keeps its own bytes.
+func TestSingleRecordRetainsOriginalReadFailureAndFollowingBytes(t *testing.T) {
+	readerPeer, err := wire.NewContinuity([32]byte{1}, wire.RolePublisher, 2, 0, 0, 0, [32]byte{2}, [32]byte{3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisherPeer, err := wire.NewContinuity([32]byte{1}, wire.RoleInitiator, 2, 0, 0, 0, [32]byte{2}, [32]byte{3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, site := range []struct {
+		name    string
+		record  wire.Record
+		payload int
+	}{
+		{"Reader peer Continuity", wire.Record{Continuity: &readerPeer}, 1 + 8*4 + 32*4},
+		{"Publisher peer Continuity", wire.Record{Continuity: &publisherPeer}, 1 + 8*4 + 32*4},
+		{"Publisher installation ACK", wire.Record{Acknowledgement: &wire.Acknowledgement{AttachmentGeneration: 2, Offset: 5}}, 16},
+	} {
+		var encoded bytes.Buffer
+		if err := wire.Write(&encoded, site.record); err != nil {
+			t.Fatal(err)
+		}
+		payload := encoded.Bytes()
+		tail := []byte("following record")
+		data := append(bytes.Clone(payload), tail...)
+		cause := errors.New("original read with bytes")
+		for _, test := range []struct {
+			name    string
+			failure error
+			limit   int
+		}{
+			{name: "clean"},
+			{name: "complete body with error", failure: cause, limit: len(payload)},
+			{name: "complete header with error", failure: cause, limit: len(payload) - site.payload - 4 - len(wire.Profile)},
+		} {
+			t.Run(site.name+"/"+test.name, func(t *testing.T) {
+				input := &singleRecordTransport{Reader: bytes.NewReader(data), failure: test.failure, untilFailure: test.limit}
+				record, err := ReadSingleRecord(input)
+				consumed := len(payload)
+				if test.failure != nil {
+					consumed = test.limit
+					if record != (wire.Record{}) || !errors.Is(err, cause) || errors.Is(err, wire.ErrInvalidRecord) {
+						t.Fatalf("failed original read returned %+v, %v", record, err)
+					}
+				} else if err != nil || !reflect.DeepEqual(record, site.record) {
+					t.Fatalf("clean record returned %+v, %v", record, err)
+				}
+				if input.Len() != len(data)-consumed {
+					t.Fatalf("consumed %d bytes, want %d", len(data)-input.Len(), consumed)
+				}
+			})
+		}
+	}
+}
+
+type singleRecordTransport struct {
+	*bytes.Reader
+	failure      error
+	untilFailure int
+}
+
+func (input *singleRecordTransport) Read(body []byte) (int, error) {
+	n, err := input.Reader.Read(body)
+	input.untilFailure -= n
+	if input.untilFailure == 0 && input.failure != nil {
+		return n, input.failure
+	}
+	return n, err
 }

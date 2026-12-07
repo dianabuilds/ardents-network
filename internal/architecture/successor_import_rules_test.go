@@ -214,6 +214,7 @@ func successorImportAllowed(source, dependency string) bool {
 		switch source {
 		case "internal/domain/connection/reader_authentication.go", "internal/domain/connection/reader_authentication_test.go",
 			"internal/domain/connection/publisher_authentication.go", "internal/domain/connection/stream_records.go",
+			"internal/domain/connection/reader_replacement.go", "internal/domain/connection/publisher_replacement.go",
 			"internal/domain/connection/stream_retirement_test.go":
 			return true
 		default:

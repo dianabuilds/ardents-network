@@ -202,6 +202,8 @@ func TestSuccessorIsolationPolicy(t *testing.T) {
 		{"Reader initial factory verifies independent Descriptor", "internal/domain/connection/reader_source.go", modulePath + "/internal/domain/reachability", true},
 		{"Connection wire cannot borrow Source", "internal/domain/connection/wire/continuity.go", modulePath + "/internal/domain/route/prefix", false},
 		{"Stream record actor uses bounded framing", "internal/domain/connection/stream_records.go", modulePath + "/internal/domain/connection/recordio", true},
+		{"Reader replacement reads one bounded record", "internal/domain/connection/reader_replacement.go", modulePath + "/internal/domain/connection/recordio", true},
+		{"Publisher replacement reads one bounded record", "internal/domain/connection/publisher_replacement.go", modulePath + "/internal/domain/connection/recordio", true},
 		{"Connection framing cannot borrow Source", "internal/domain/connection/recordio/stream_read.go", modulePath + "/internal/domain/route/prefix", false},
 		{"Publication scheduler cannot read Connection framing directly", "internal/domain/publication/runtime/scheduler.go", modulePath + "/internal/domain/connection/recordio", false},
 		{"Stream retains ordered transfer state", "internal/domain/connection/stream.go", modulePath + "/internal/domain/connection/transfer", true},

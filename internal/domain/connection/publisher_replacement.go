@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/recordio"
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/transfer"
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
@@ -202,7 +203,7 @@ func (stream *Stream) PreparePublisherReplacement(ctx context.Context, opening *
 	if err != nil {
 		return nil, err
 	}
-	record, err := wire.Read(service)
+	record, err := recordio.ReadSingleRecord(service)
 	if err := errors.Join(err, check()); err != nil {
 		if errors.Is(err, wire.ErrInvalidRecord) {
 			return nil, violation(err)
@@ -272,7 +273,7 @@ func (stream *Stream) PreparePublisherReplacement(ctx context.Context, opening *
 	}
 	// The Reader sends this ACK only from its installed record writer. Keep
 	// this read inside the original setup deadline, before Publisher commit.
-	record, err = wire.Read(service)
+	record, err = recordio.ReadSingleRecord(service)
 	if err := errors.Join(err, check()); err != nil {
 		if errors.Is(err, wire.ErrInvalidRecord) {
 			return nil, violation(err)

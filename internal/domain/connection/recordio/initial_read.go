@@ -23,36 +23,50 @@ func NewInitialResponseReader(reader io.Reader) *InitialReader {
 // with the authenticated Attachment. Record parsing and owner checks still
 // run separately, and fragmented transport retains ordinary Read semantics.
 func newInitialReader(reader io.Reader, size int) *InitialReader {
-	input := &initialFlightInput{reader: reader}
+	input := &originalRead{reader: reader}
 	return &InitialReader{input: input, buffered: bufio.NewReaderSize(io.LimitReader(input, int64(size)), size)}
 }
 
 // InitialReader consumes only a fixed initial request or response flight.
 type InitialReader struct {
-	input    *initialFlightInput
+	input    *originalRead
 	buffered *bufio.Reader
 }
 
 // ReadRecord reads the next record and retains any accompanying transport error.
 func (flight *InitialReader) ReadRecord() (wire.Record, error) {
 	record, err := wire.Read(flight.buffered)
-	if flight.input.failure != nil {
-		return wire.Record{}, errors.Join(err, flight.input.failure)
-	}
-	return record, err
+	return flight.input.result(record, err)
 }
 
-// Buffered parsing must not hide a failed original read that returned bytes.
-// Both records remain private and refuse even if those bytes form a full flight.
-type initialFlightInput struct {
+// ReadSingleRecord preserves the original read failure without prefetching
+// any plaintext beyond this record. Replacement hands the same reader to the
+// next setup stage or to the Stream after commit.
+func ReadSingleRecord(reader io.Reader) (wire.Record, error) {
+	input := originalRead{reader: reader}
+	record, err := wire.Read(&input)
+	return input.result(record, err)
+}
+
+// ReadFull can discard a failure that arrived with enough bytes. Keep that
+// first failure and avoid further physical reads after observing it.
+type originalRead struct {
 	reader  io.Reader
 	failure error
 }
 
-func (input *initialFlightInput) Read(body []byte) (int, error) {
-	n, err := input.reader.Read(body)
-	if err != nil && input.failure == nil {
-		input.failure = err
+func (input *originalRead) Read(body []byte) (int, error) {
+	if input.failure != nil {
+		return 0, input.failure
 	}
+	n, err := input.reader.Read(body)
+	input.failure = err
 	return n, err
+}
+
+func (input *originalRead) result(record wire.Record, err error) (wire.Record, error) {
+	if input.failure != nil {
+		return wire.Record{}, errors.Join(err, input.failure)
+	}
+	return record, err
 }
