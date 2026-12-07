@@ -5,6 +5,7 @@ package endpointstream
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -33,7 +34,7 @@ func DecodeRequest(raw []byte) (Request, error) {
 func ReadRequest(reader io.Reader) (Request, error) {
 	var header [7]byte
 	if _, err := io.ReadFull(reader, header[:]); err != nil {
-		return Request{}, errors.New("local Application request is invalid")
+		return Request{}, fmt.Errorf("local Application request is invalid: %w", err)
 	}
 	if magic := string(header[:4]); magic != localMagic {
 		return Request{}, errors.New("local Application request is invalid")

@@ -142,8 +142,12 @@ func readFrames(reader io.Reader, application interface {
 
 // WriteSetupRefusal writes the refused setup marker and terminal outcome.
 func WriteSetupRefusal(writer io.Writer, cause error) error {
+	return writeSetupOutcome(writer, classifySetupRefusal(cause))
+}
+
+func writeSetupOutcome(writer io.Writer, outcome endpointstream.Outcome) error {
 	if _, err := writer.Write([]byte{0}); err != nil {
 		return err
 	}
-	return endpointstream.WriteTerminal(writer, classifySetupRefusal(cause))
+	return endpointstream.WriteTerminal(writer, outcome)
 }

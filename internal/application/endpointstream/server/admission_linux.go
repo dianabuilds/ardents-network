@@ -16,16 +16,23 @@ import (
 // ServeAttachment admits one Reader or Publisher on the original local socket.
 // The opener owns authorization. ServeAttachment returns the original closed
 // Stream and its full Close result, including a late Stream refused during setup.
-func ServeAttachment(parent context.Context, local *net.UnixConn, deadline time.Time, open func(context.Context) (endpointstream.Stream, error)) (closed endpointstream.Stream, result error) {
+func ServeAttachment(parent context.Context, local *net.UnixConn, deadline time.Time, open func(context.Context) (endpointstream.Stream, error)) (endpointstream.Stream, error) {
+	closed, result, refusal := serveAttachment(parent, local, deadline, open)
+	if refusal != nil {
+		_ = WriteSetupRefusal(local, refusal)
+	}
+	return closed, result
+}
+
+func serveAttachment(parent context.Context, local *net.UnixConn, deadline time.Time, open func(context.Context) (endpointstream.Stream, error)) (closed endpointstream.Stream, result, refusal error) {
 	stream, cancel, err := openAttachment(parent, setupSocket{local}, deadline, open, func(original endpointstream.Stream, err error) {
 		closed, result = original, err
 	})
 	if err != nil {
-		_ = WriteSetupRefusal(local, err)
-		return closed, result
+		return closed, result, err
 	}
 	defer cancel()
-	return stream, ServeStream(parent, local, stream, true)
+	return stream, ServeStream(parent, local, stream, true), nil
 }
 
 type setupPeer interface {

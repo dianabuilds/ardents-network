@@ -385,6 +385,10 @@ worker work before returning its retained result.
 
 AAI4 Reader setup has an absolute 60-second bound from socket acceptance.
 Request input remains limited to 15 seconds from that same acceptance.
+After either Reader deadline expires, the server can use one additional second
+of socket write time to deliver the terminal `LocalTimeout` refusal. It first
+ends request input or cancels and joins the pending setup and any refused
+Stream. The write window grants no further input or admission.
 Reader checks the canonical Target Link against the Network ID from the
 configuration used to open its retained State. It returns the same bounded
 ServiceUnavailable for malformed and foreign-Network links before observing

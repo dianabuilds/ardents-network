@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -96,18 +97,36 @@ func (server *server) serve() {
 func (server *server) handle(local *net.UnixConn, acceptedAt time.Time) {
 	defer local.Close()
 	deadline := acceptedAt.Add(endpointstream.ReaderTimeout)
-	if err := local.SetDeadline(acceptedAt.Add(15 * time.Second)); err != nil {
+	requestDeadline := acceptedAt.Add(15 * time.Second)
+	if err := local.SetDeadline(requestDeadline); err != nil {
 		return
 	}
 	targetLink, err := endpointstream.ReadRequest(local)
 	if err != nil {
-		_ = WriteSetupRefusal(local, err)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			err = errors.Join(context.DeadlineExceeded, err)
+		}
+		writeReaderRefusal(local, requestDeadline, err)
 		return
 	}
-	_, result := ServeAttachment(server.ctx, local, deadline, func(ctx context.Context) (endpointstream.Stream, error) {
+	_, result, refusal := serveAttachment(server.ctx, local, deadline, func(ctx context.Context) (endpointstream.Stream, error) {
 		return server.owner.Open(ctx, targetLink)
 	})
+	if refusal != nil {
+		writeReaderRefusal(local, deadline, refusal)
+	}
 	server.retainCleanupFailure(result)
+}
+
+func writeReaderRefusal(local *net.UnixConn, deadline time.Time, cause error) {
+	outcome := classifySetupRefusal(cause)
+	if outcome.Class == endpointstream.LocalTimeout && !time.Now().Before(deadline) {
+		// Setup has ended. Only the terminal refusal can use this write window.
+		if err := local.SetWriteDeadline(time.Now().Add(localOutcomeWriteTimeout)); err != nil {
+			return
+		}
+	}
+	_ = writeSetupOutcome(local, outcome)
 }
 
 // retainCleanupFailure keeps one local failure across attachment turnover.

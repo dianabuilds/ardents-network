@@ -159,8 +159,8 @@ func TestSetupPeerLossCancelsOwnerAndJoinsServer(t *testing.T) {
 	}
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Fatal("canceled setup accepted")
+		if err != context.Canceled {
+			t.Fatalf("Dial after caller cancellation = %v, want context.Canceled", err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Dial failed to join")

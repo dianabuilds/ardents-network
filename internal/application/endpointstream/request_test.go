@@ -2,7 +2,14 @@
 
 package endpointstream
 
-import "testing"
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"testing"
+	"testing/iotest"
+)
 
 func TestRequestRetainsReservedNameWithoutSelectingIt(t *testing.T) {
 	for _, request := range []Request{{Destination: TargetLink, Value: "ardents-target:v1:abc"}, {Destination: Name, Value: "reserved"}} {
@@ -54,5 +61,22 @@ func TestRequestUsesOneByteStreamGrammar(t *testing.T) {
 	}
 	if _, err := DecodeRequest([]byte("AAI3\x02\x00\x01x")); err == nil {
 		t.Fatal("retired request magic was accepted")
+	}
+}
+
+func TestReadRequestKeepsInputDeadlineCause(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "header", raw: "AAI4\x02\x00"},
+		{name: "body", raw: "AAI4\x02\x00\x02x"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := io.MultiReader(bytes.NewBufferString(test.raw), iotest.ErrReader(os.ErrDeadlineExceeded))
+			if _, err := ReadRequest(input); !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("ReadRequest lost its input error: %v", err)
+			}
+		})
 	}
 }

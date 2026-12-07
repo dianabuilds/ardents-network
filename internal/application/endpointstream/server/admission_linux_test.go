@@ -3,10 +3,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -338,5 +340,80 @@ func TestInterruptedSetupReadChecksQueuedPeerAtHandoff(t *testing.T) {
 				t.Fatal("handoff did not retain the original peer and cleanup errors", err, retained)
 			}
 		})
+	}
+}
+
+func TestReaderRequestDeadlineRefusals(t *testing.T) {
+	raw, err := endpointstream.EncodeRequest(endpointstream.Request{Destination: endpointstream.TargetLink, Value: "explicit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name  string
+		input []byte
+	}{
+		{name: "header", input: raw[:6]},
+		{name: "body", input: raw[:8]},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			local, peer := connectedLocalSockets(t)
+			if err := peer.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := peer.Write(test.input); err != nil {
+				t.Fatal(err)
+			}
+			owner := &cleanupSequenceOwner{}
+			srv := &server{ctx: t.Context(), owner: owner}
+			// Only the acceptance timestamp is synthetic. The handler and both
+			// deadline-sensitive socket operations are the production ones.
+			deadline := time.Now().Add(200 * time.Millisecond)
+			srv.handle(local, deadline.Add(-15*time.Second))
+			if time.Now().Before(deadline) {
+				t.Fatal("handler stopped before the original deadline")
+			}
+			if owner.calls.Load() != 0 {
+				t.Fatal("incomplete request reached the owner")
+			}
+			var status [1]byte
+			if _, err := io.ReadFull(peer, status[:]); err != nil || status[0] != 0 {
+				t.Fatalf("refusal status = %v, %v", status, err)
+			}
+			outcome, err := endpointstream.ReadRefusal(peer)
+			if err != nil || outcome.Class != endpointstream.LocalTimeout {
+				t.Fatalf("refusal = %+v, %v", outcome, err)
+			}
+			if n, err := peer.Read(status[:]); n != 0 || err != io.EOF {
+				t.Fatalf("terminal refusal did not end the socket: %d, %v", n, err)
+			}
+		})
+	}
+}
+
+func TestReaderRefusalBoundsBlockedWrite(t *testing.T) {
+	local, _ := connectedLocalSockets(t)
+	// Fill the AF_UNIX send queue while the peer remains connected and idle.
+	if err := local.SetWriteBuffer(1024); err != nil {
+		t.Fatal(err)
+	}
+	if err := local.SetWriteDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.Write(bytes.Repeat([]byte{1}, endpointstream.MaximumFrame)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("could not block the sender: %v", err)
+	}
+	started := time.Now()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		writeReaderRefusal(local, started.Add(-time.Second), context.DeadlineExceeded)
+	}()
+	select {
+	case <-done:
+		if time.Since(started) < localOutcomeWriteTimeout {
+			t.Fatal("late refusal did not get its write window")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("late refusal did not bound the blocked write")
 	}
 }
