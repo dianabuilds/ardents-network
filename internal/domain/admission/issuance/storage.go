@@ -172,12 +172,20 @@ func initializeStorage(ctx context.Context, path string, b Binding, raw []byte, 
 	return syncParent(path)
 }
 
+func openOwnedFile(root *os.Root, name string) (*os.File, error) {
+	// The installed Issuer mounts immutable key material read-only.
+	if name == "issuer.keys" || name == "issuer.pin" {
+		return root.Open(name)
+	}
+	return root.OpenFile(name, os.O_RDWR, 0)
+}
+
 func readOwned(root *os.Root, name string, limit int64) (_ []byte, _ os.FileInfo, err error) {
 	before, err := root.Lstat(name)
 	if err != nil || !privateFile(before, false) || before.Size() > limit {
 		return nil, nil, ErrUnavailable
 	}
-	f, err := root.OpenFile(name, os.O_RDWR, 0)
+	f, err := openOwnedFile(root, name)
 	if err != nil {
 		return nil, nil, ErrUnavailable
 	}
@@ -284,7 +292,7 @@ func openStorage(ctx context.Context, path string, b Binding, fault func(string)
 		return Store{}, ctx.Err()
 	}
 	for _, name := range retainedFiles {
-		f, e := root.OpenFile(name, os.O_RDWR, 0)
+		f, e := openOwnedFile(root, name)
 		if e != nil {
 			return Store{}, ErrUnavailable
 		}

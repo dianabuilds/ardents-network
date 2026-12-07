@@ -443,6 +443,15 @@ func nativeIssuerOperationParent(t *testing.T, carrier string, mode string) {
 	go func() { completed <- prefixes[0].Issue(caller, 2, nil) }()
 	processfixture.WaitOperationMarker(t, plan.Signals, "entered", 3*time.Second)
 	processfixture.RequireIssuerRootsHeld(t, fixture.plan)
+	budget, err := hosting.Open(plan.Original.Hosting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer budget.Close()
+	held, err := budget.Observe(t.Context())
+	if err != nil || held.ReservedBytes == 0 {
+		t.Fatal("original issuing operation did not retain Hosting", err, held.ReservedBytes)
+	}
 	before, err := os.ReadFile(filepath.Join(fixture.plan.AdmissionRoot, "admission.journal"))
 	if err != nil {
 		t.Fatal(err)
@@ -464,7 +473,13 @@ func nativeIssuerOperationParent(t *testing.T, carrier string, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := prefixes[1].Issue(t.Context(), 2, nil); err == nil {
+	// One ordinary Issue may wait for the original slot. Its wire deadline
+	// must elapse before the driver times out waiting for the release marker.
+	competitorDeadline := time.Now().Add(3 * time.Second).UTC().Truncate(time.Second)
+	competitor, cancelCompetitor := context.WithDeadline(t.Context(), competitorDeadline)
+	competitorErr := prefixes[1].Issue(competitor, 2, nil)
+	cancelCompetitor()
+	if competitorErr == nil {
 		t.Fatal("concurrent private issuing operation accepted")
 	}
 	after, err := os.ReadFile(filepath.Join(fixture.plan.AdmissionRoot, "admission.journal"))
@@ -475,22 +490,17 @@ func nativeIssuerOperationParent(t *testing.T, carrier string, mode string) {
 	if err != nil || !bytes.Equal(spendBefore, spendAfter) {
 		t.Fatal("busy operation burned a second receiving token", err)
 	}
-	budget, err := hosting.Open(plan.Original.Hosting)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer budget.Close()
 	observed, err := budget.Observe(t.Context())
-	if err != nil || observed.ReservedBytes == 0 {
-		t.Fatal("held signing result returned physical Hosting", err, observed.ReservedBytes)
+	if err != nil || observed.ReservedBytes != held.ReservedBytes {
+		t.Fatal("competing issuing operation changed original Hosting reserve", err, observed.ReservedBytes, held.ReservedBytes)
 	}
 	if mode != "retry" && !processfixture.IssuerStorageFault(mode) {
 		processfixture.WriteOperationMarker(t, plan.Signals, "stop")
 		processfixture.WaitOperationMarker(t, plan.Signals, "denied", time.Second)
 		processfixture.RequireIssuerRootsHeld(t, fixture.plan)
 		observed, err = budget.Observe(t.Context())
-		if err != nil || observed.ReservedBytes == 0 {
-			t.Fatal("original denial returned unjoined work", err, observed.ReservedBytes)
+		if err != nil || observed.ReservedBytes != held.ReservedBytes {
+			t.Fatal("original denial changed unjoined Hosting reserve", err, observed.ReservedBytes, held.ReservedBytes)
 		}
 	}
 	if processfixture.IssuerStorageFault(mode) {
