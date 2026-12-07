@@ -207,29 +207,19 @@ func Launch(t testing.TB, unit, diagnosticLabel, stopErrorLabel string, args ...
 }
 
 // LaunchFreshRole starts the original role in its dedicated native unit.
-func LaunchFreshRole(t testing.TB, role, binary, plan string, index byte) *NativeProcess {
+func LaunchFreshRole(t testing.TB, role, binary, plan string, index byte, properties ...string) *NativeProcess {
 	t.Helper()
 	unit := fmt.Sprintf("ardents-%s-%d-%d.service", role, os.Getpid(), index)
 	if role == "issuer" {
 		unit = fmt.Sprintf("ardents-issuer-%d.service", os.Getpid())
 	}
-	return launchRole(t, unit, "original "+role+" diagnostic", binary, role, "--config", plan)
+	return launchRole(t, unit, "original "+role+" diagnostic", binary, role, "--config", plan, properties...)
 }
 
 // StartFreshRole starts a fresh role and waits for its listening report.
-func StartFreshRole(t testing.TB, role, binary, plan string, index byte) *NativeProcess {
+func StartFreshRole(t testing.TB, role, binary, plan string, index byte, properties ...string) *NativeProcess {
 	t.Helper()
-	return waitForRole(t, LaunchFreshRole(t, role, binary, plan, index), role)
-}
-
-// StartIssuerWithReadOnlyKeys applies the installed Issuer's key mount policy.
-func StartIssuerWithReadOnlyKeys(t testing.TB, binary, plan, keyRoot string) *NativeProcess {
-	t.Helper()
-	unit := fmt.Sprintf("ardents-issuer-%d.service", os.Getpid())
-	process := launchRole(t, unit, "original issuer diagnostic", binary, "issuer", "--config", plan,
-		"--property=ReadOnlyPaths="+keyRoot,
-		"--property=ReadWritePaths="+filepath.Join(keyRoot, "issuer.lock"))
-	return waitForRole(t, process, "issuer")
+	return waitForRole(t, LaunchFreshRole(t, role, binary, plan, index, properties...), role)
 }
 
 // LaunchRetainedRole starts an original Node process with the retained profile.

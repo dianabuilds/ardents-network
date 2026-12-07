@@ -87,12 +87,15 @@ func testNativeIssuerWorkload(t *testing.T, fault string) {
 					plan["issuance"] = IssuerDeclaration(issuerPlan)
 					plan["process_profile"], plan["participation_root"], plan["retirement_wait_ms"] = nodeplanschema.IssuerProfile, filepath.Join(t.TempDir(), "participation"), 5000
 					plan["work"], plan["bootstrap_work"] = hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, hosting.Traffic{Tx: 128 << 10, Rx: 128 << 10}
-					planPath := writeNodePlan(t, plan)
+					var properties []string
 					if fault == "cancel" {
-						original = processfixture.StartIssuerWithReadOnlyKeys(t, binary, planPath, issuerPlan.KeyRoot)
-					} else {
-						original = processfixture.StartFreshRole(t, "issuer", binary, planPath, 0)
+						// Match the installed Issuer's mounts during the ordinary exchange.
+						properties = []string{
+							"--property=ReadOnlyPaths=" + issuerPlan.KeyRoot,
+							"--property=ReadWritePaths=" + filepath.Join(issuerPlan.KeyRoot, "issuer.lock"),
+						}
 					}
+					original = processfixture.StartFreshRole(t, "issuer", binary, writeNodePlan(t, plan), 0, properties...)
 					continue
 				}
 				p := startBootstrapPeer(t, binary, writeNodePlan(t, plan))
