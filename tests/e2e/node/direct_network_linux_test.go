@@ -20,7 +20,7 @@ func TestDirectForwardingCommands(t *testing.T) {
 	}
 	for _, retirement := range []string{"cancel", "undercoverage"} {
 		t.Run("forwarding-"+retirement, func(t *testing.T) {
-			testNativeNodeForwarding(t, retirement, func(t testing.TB, role, binary, plan string, _ byte) *processfixture.NativeProcess {
+			testNativeNodeForwarding(t, retirement, func(t testing.TB, role, binary, plan string, _ byte, _ ...string) *processfixture.NativeProcess {
 				return processfixture.StartDirectRole(t, role, binary, "--config", plan)
 			})
 		})

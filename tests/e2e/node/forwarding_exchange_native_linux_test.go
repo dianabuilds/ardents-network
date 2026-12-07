@@ -38,7 +38,7 @@ func TestNativeNodeForwardingBothCarriers(t *testing.T) {
 	}
 }
 
-func testNativeNodeForwarding(t *testing.T, retirement string, start func(testing.TB, string, string, string, byte) *processfixture.NativeProcess) {
+func testNativeNodeForwarding(t *testing.T, retirement string, start func(testing.TB, string, string, string, byte, ...string) *processfixture.NativeProcess) {
 	binary := processfixture.PinnedCommand(t)
 	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
