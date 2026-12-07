@@ -26,10 +26,11 @@ type Artifact struct {
 // loadArtifact reads only the root-installed local artifact
 // reference. Application input can neither select an inventory nor supply a digest.
 func loadArtifact(inv inventory) (*Artifact, error) {
-	body, err := readInstalledFile(inv.manifest, 16<<10)
-	if err != nil {
+	var manifestBody bytes.Buffer
+	if err := readInstalledFile(inv.manifest, 16<<10, &manifestBody, nil); err != nil {
 		return nil, err
 	}
+	body := manifestBody.Bytes()
 	var manifest struct {
 		Schema string            `json:"schema"`
 		Files  map[string]string `json:"files"`
@@ -90,13 +91,17 @@ func (artifact *Artifact) Verify() error {
 	if err := verifyRootInventory(artifact.inv); err != nil {
 		return err
 	}
+	hasher := sha256.New()
+	var buffer [32 << 10]byte
+	var observed [sha256.Size]byte
 	for path, digest := range artifact.files {
 		limit := int64(64 << 10)
 		if path == artifact.inv.root+"/"+artifact.inv.prefix {
 			limit = 64 << 20
 		}
-		body, err := readInstalledFile(path, limit)
-		if err != nil || sha256.Sum256(body) != digest {
+		hasher.Reset()
+		err := readInstalledFile(path, limit, hasher, buffer[:])
+		if err != nil || !bytes.Equal(hasher.Sum(observed[:0]), digest[:]) {
 			return errors.New("document worker installed artifact was substituted")
 		}
 	}
@@ -129,29 +134,29 @@ func installedPath(path string, directory bool) (os.FileInfo, error) {
 	return os.Lstat(path)
 }
 
-func readInstalledFile(path string, maximum int64) ([]byte, error) {
+func readInstalledFile(path string, maximum int64, destination io.Writer, buffer []byte) error {
 	before, err := installedPath(path, false)
 	if err != nil || !before.Mode().IsRegular() || before.Size() < 0 || before.Size() > maximum {
-		return nil, errors.New("document worker installed file is invalid")
+		return errors.New("document worker installed file is invalid")
 	}
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, errors.New("document worker installed file is unavailable")
+		return errors.New("document worker installed file is unavailable")
 	}
 	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(before, opened) || !opened.Mode().IsRegular() {
-		return nil, errors.New("document worker installed file changed")
+		return errors.New("document worker installed file changed")
 	}
-	body, readErr := io.ReadAll(io.LimitReader(file, maximum+1))
+	read, readErr := io.CopyBuffer(destination, io.LimitReader(file, maximum+1), buffer)
 	after, statErr := file.Stat()
 	closeErr := file.Close()
-	if readErr != nil || statErr != nil || closeErr != nil || int64(len(body)) != before.Size() ||
+	if readErr != nil || statErr != nil || closeErr != nil || read != before.Size() ||
 		!os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) || before.Size() != after.Size() {
-		return nil, errors.New("document worker installed file changed or could not be read")
+		return errors.New("document worker installed file changed or could not be read")
 	}
-	return body, nil
+	return nil
 }
 
 // These are empty base mount points required by the selected systemd
