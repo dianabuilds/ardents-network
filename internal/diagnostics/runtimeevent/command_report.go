@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 )
 
 // CommandReportSchema identifies the collector's normalized projection of
@@ -28,6 +29,7 @@ var nodeTransitions = []commandTransition{
 	{"joined", "failed"},
 	{"joined", "canceled"},
 }
+var nodeRepairTransitions = slices.Concat(nodeTransitions, []commandTransition{{"repair", "failed"}})
 var sourceTransitions = []commandTransition{
 	{"refused", "failed"},
 	{"listening", "original-source"},
@@ -60,11 +62,11 @@ var endpointUnavailable = []commandTransition{
 	{"refused", "unsupported-platform"},
 }
 var commandReports = []commandReport{
-	{"node.forwarding", "node", nodeTransitions},
+	{"node.forwarding", "node", nodeRepairTransitions},
 	{"node.issuer", "node", nodeTransitions},
-	{"node.descriptor", "node", nodeTransitions},
-	{"node.introduction", "node", nodeTransitions},
-	{"node.join", "node", nodeTransitions},
+	{"node.descriptor", "node", nodeRepairTransitions},
+	{"node.introduction", "node", nodeRepairTransitions},
+	{"node.join", "node", nodeRepairTransitions},
 	{"source.serve", "source", sourceTransitions},
 	// Non-Linux dispatch retains this exact operation spelling. Linux serving
 	// reports both fresh and retained invocations as source.serve.

@@ -98,6 +98,10 @@ func TestCurrentCommandReportTransitionAndPrivacyBoundary(t *testing.T) {
 		{"node.issuer", "joined", "failed", "node"},
 		{"node.descriptor", "joined", "canceled", "node"},
 		{"node.introduction", "refused", "startup-unavailable", "node"},
+		{"node.forwarding", "repair", "failed", "node"},
+		{"node.join", "repair", "failed", "node"},
+		{"node.descriptor", "repair", "failed", "node"},
+		{"node.introduction", "repair", "failed", "node"},
 		{"source.serve", "listening", "original-source", "source"},
 		{"source.serve", "completion", "failed", "source"},
 		{"source.serve", "repair", "failed", "source"},
@@ -121,6 +125,7 @@ func TestCommandReportsRejectUnknownPairsWithoutEcho(t *testing.T) {
 	for _, raw := range []string{
 		`{"operation":"node.forwarding","phase":"listening","outcome":"canceled"}`,
 		`{"operation":"node.join","phase":"joined","outcome":"original-duty"}`,
+		`{"operation":"node.issuer","phase":"repair","outcome":"failed"}`,
 		`{"operation":"source.serve","phase":"retiring","outcome":"canceled"}`,
 		`{"operation":"source","phase":"listening","outcome":"original-source"}`,
 		`{"operation":"node.issuer","phase":"PRIVATE","outcome":"failed"}`,

@@ -471,6 +471,11 @@ one command exercises all domains or every method is traced.
 | Process diagnostics heap-report tests | Offline analysis of receipt-bound heap captures | The source archive must match the receipt. The reports describe the selected point-in-time observations. |
 | test/process/race/fuzz owners | Go JSON, timeout stacks, race reports and bounded mutation scenarios | Separate checked profiles; a passing subset is not a full gate. |
 
+Linux retained repair failures use `repair/failed` under the operation of the
+selected Node role (`node.forwarding`, `node.join`, `node.descriptor` or
+`node.introduction`). Source retained repair failures use `source.serve`.
+Both reports use the bounded `first_owner=state` field.
+
 The local collector joins currently available event and numeric resource
 observations with independent process-group RSS, threads, FDs, CPU jiffies and
 TCP/UDP namespace counters, container cgroup memory/CPU/throttle/OOM and PSI

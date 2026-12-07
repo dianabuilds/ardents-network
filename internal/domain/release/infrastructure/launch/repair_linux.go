@@ -2,6 +2,7 @@ package launch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -90,7 +91,7 @@ func RunRepair(ctx context.Context, role string, args []string, out, diagnostic 
 		return 2
 	}
 	if err := repair(ctx, role, args[0]); err != nil {
-		if serving.WriteFailureReport(diagnostic, "repair", &serving.Terminal{FirstOwner: "state", First: err}) != nil {
+		if writeRepairFailure(diagnostic, role, err) != nil {
 			return 2
 		}
 		return 1
@@ -99,4 +100,24 @@ func RunRepair(ctx context.Context, role string, args []string, out, diagnostic 
 		return 2
 	}
 	return 0
+}
+
+func writeRepairFailure(out io.Writer, role string, cause error) error {
+	if role == "source" {
+		return serving.WriteFailureReport(out, "repair", &serving.Terminal{FirstOwner: "state", First: cause})
+	}
+	node := nodeRepairRole(role)
+	if node.name == "" {
+		return node.unavailable
+	}
+	raw, err := json.Marshal(struct {
+		Operation  string `json:"operation"`
+		Phase      string `json:"phase"`
+		Outcome    string `json:"outcome"`
+		FirstOwner string `json:"first_owner"`
+	}{"node." + node.name, "repair", "failed", "state"})
+	if err != nil {
+		return err
+	}
+	return artifacts.WriteReport(context.Background(), out, append(raw, '\n'))
 }
