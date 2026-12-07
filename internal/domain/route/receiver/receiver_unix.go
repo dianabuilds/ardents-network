@@ -323,7 +323,7 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 	}
 	defer releaseControl()
 	conn := accepted.Connection
-	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	if err := r.setOuterDeadline(conn, time.Now().Add(10*time.Second)); err != nil {
 		return err
 	}
 	h, err := framing.ReadHello(conn)
@@ -341,7 +341,7 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 	if err := framing.Accept(conn); err != nil {
 		return err
 	}
-	if err := conn.SetDeadline(h.Deadline); err != nil {
+	if err := r.setOuterDeadline(conn, h.Deadline); err != nil {
 		return err
 	}
 	check := func() error { return r.checkOuterPeer(h, peer, accepted.NodeKey) }
@@ -482,6 +482,23 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 	s.Start()
 	<-s.Done()
 	return r.finishSession(s)
+}
+
+// Before framing takes ownership, the Receiver retains deadline failures on
+// the accepted Carrier. A closed socket from our own interruption is expected.
+func (r *Receiver) setOuterDeadline(conn net.Conn, deadline time.Time) error {
+	err := conn.SetDeadline(deadline)
+	if err == nil {
+		return nil
+	}
+	closed := err == net.ErrClosed || err == io.ErrClosedPipe
+	if op, ok := err.(*net.OpError); ok {
+		closed = op.Err == net.ErrClosed
+	}
+	if r.ctx.Err() == nil || !closed {
+		r.record(fmt.Errorf("route receiving Carrier setup deadline: %w", err))
+	}
+	return err
 }
 
 func (r *Receiver) finishSession(s *framing.Session) error {

@@ -1013,3 +1013,8 @@ the receiving spend root; a bounded Drain timeout reports failure while the
 terminal owner retains the root. Physical-close and invalidation failures are
 retained through repeated Drain. Closing a descriptor alone is not evidence
 that its reader or final registry cleanup has completed.
+
+Before an accepted outer Carrier enters framing, Receiver owns the physical
+result of installing its deadlines. Joined Close retains that result alongside
+any independent socket-close failure. Ordinary request refusals stay local to
+their connection.
