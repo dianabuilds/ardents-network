@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -106,10 +107,18 @@ func TestSnapshotAdministrationRefusesMalformedWireBeforeOwner(t *testing.T) {
 		t.Fatal("malformed snapshot reached publication owner")
 	}
 }
+
+type snapshotCleanupTestError struct{ error }
+
+func (failure snapshotCleanupTestError) Unwrap() error                { return failure.error }
+func (failure snapshotCleanupTestError) JoinedSnapshotCleanup() error { return failure.error }
+
 func TestSnapshotRefusalWaitsForStagingCleanup(t *testing.T) {
 	path := filepath.Join(os.TempDir(), fmt.Sprintf("as-%d.sock", time.Now().UnixNano()))
 	rejected := make(chan error, 1)
 	release := make(chan struct{})
+	physical := errors.New("original stage close failed")
+	diagnostic := errors.New("Endpoint report failed")
 	server, err := Listen(path, testInterface{}, func(ctx context.Context, _ int64, receive func(context.Context, io.Writer) error) error {
 		err := receive(ctx, io.Discard)
 		rejected <- err
@@ -117,7 +126,7 @@ func TestSnapshotRefusalWaitsForStagingCleanup(t *testing.T) {
 		case <-release:
 		case <-ctx.Done():
 		}
-		return err
+		return errors.Join(errors.Join(err, snapshotCleanupTestError{physical}), diagnostic)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -140,9 +149,10 @@ func TestSnapshotRefusalWaitsForStagingCleanup(t *testing.T) {
 	if err := socket.CloseWrite(); err != nil {
 		t.Fatal(err)
 	}
+	var logical error
 	select {
-	case err := <-rejected:
-		if err == nil {
+	case logical = <-rejected:
+		if logical == nil {
 			t.Fatal("bad commit marker reached the staging commit")
 		}
 	case <-time.After(2 * time.Second):
@@ -161,6 +171,121 @@ func TestSnapshotRefusalWaitsForStagingCleanup(t *testing.T) {
 	}
 	if response, err := io.ReadAll(socket); err != nil || string(response) != "unavailable\n" {
 		t.Fatalf("joined refusal = %q, %v", response, err)
+	}
+	if err := server.Close(); !errors.Is(err, physical) || errors.Is(err, logical) || errors.Is(err, diagnostic) {
+		t.Fatalf("Close = %v, want only the original stage failure", err)
+	}
+}
+
+func TestSnapshotCloseJoinsOriginalStaging(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		physical error
+	}{
+		{name: "plain cancellation"},
+		{name: "close failure", physical: errors.New("original stage close failed")},
+		{name: "physical cancellation", physical: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logical := errors.New("publication refused")
+			entered, cleaning, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			releaseCleanup := sync.OnceFunc(func() { close(release) })
+			defer releaseCleanup()
+			path, server := snapshotTestServer(t, snapshotTestOwner{snapshot: func(ctx context.Context, _ []byte) error {
+				close(entered)
+				<-ctx.Done()
+				close(cleaning)
+				<-release
+				if tc.physical != nil {
+					return errors.Join(logical, snapshotCleanupTestError{tc.physical})
+				}
+				return ctx.Err()
+			}})
+			request := make(chan error, 1)
+			go func() {
+				_, err := requestSnapshotBytes(t.Context(), path, []byte("provisional"))
+				request <- err
+			}()
+			select {
+			case <-entered:
+			case err := <-request:
+				t.Fatal("request ended before staging", err)
+			case <-time.After(3 * time.Second):
+				t.Fatal("request did not enter staging")
+			}
+			closed := make(chan error, 2)
+			go func() { closed <- server.Close() }()
+			select {
+			case <-cleaning:
+			case err := <-closed:
+				t.Fatal("Close returned before staging began cleanup", err)
+			case <-time.After(3 * time.Second):
+				t.Fatal("Close did not interrupt staging")
+			}
+			parallel := make(chan struct{})
+			go func() {
+				close(parallel)
+				closed <- server.Close()
+			}()
+			<-parallel
+			select {
+			case err := <-closed:
+				t.Fatal("Close returned with staging cleanup held", err)
+			case <-time.After(30 * time.Millisecond):
+			}
+			releaseCleanup()
+			var first error
+			select {
+			case first = <-closed:
+			case <-time.After(3 * time.Second):
+				t.Fatal("Close did not return after staging joined")
+			}
+			if !errors.Is(first, tc.physical) || errors.Is(first, logical) {
+				t.Fatalf("Close = %v, want only %v", first, tc.physical)
+			}
+			if other, repeated := <-closed, server.Close(); other != first || repeated != first {
+				t.Fatal("Close did not retain one result", first, other, repeated)
+			}
+			if err := <-request; err == nil {
+				t.Fatal("interrupted request published")
+			}
+		})
+	}
+}
+
+func TestSnapshotCloseRetainsFirstPhysicalFailure(t *testing.T) {
+	logical := errors.New("publication refused")
+	first := errors.New("first physical failure")
+	second := errors.New("second physical failure")
+	path, listener := snapshotTestServer(t, snapshotTestOwner{snapshot: func(_ context.Context, body []byte) error {
+		switch string(body) {
+		case "success":
+			return nil
+		case "first":
+			return errors.Join(logical, snapshotCleanupTestError{first})
+		case "second":
+			return errors.Join(logical, snapshotCleanupTestError{second})
+		default:
+			return logical
+		}
+	}})
+	for _, body := range []string{"success", "logical", "first", "second"} {
+		outcome, err := requestSnapshotBytes(t.Context(), path, []byte(body))
+		if body == "success" && (outcome != Published || err != nil) || body != "success" && err == nil {
+			t.Fatalf("request %q = %q, %v", body, outcome, err)
+		}
+		if body == "logical" {
+			srv := listener.(*server)
+			srv.mu.Lock()
+			retained := srv.snapshotCleanup
+			srv.mu.Unlock()
+			if retained != nil {
+				t.Fatal("successful publication or logical refusal occupied cleanup", retained)
+			}
+		}
+	}
+	if err := listener.Close(); !errors.Is(err, first) || errors.Is(err, second) || errors.Is(err, logical) {
+		t.Fatalf("Close = %v, want only the first physical failure", err)
 	}
 }
 

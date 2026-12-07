@@ -147,6 +147,64 @@ func (s *latePublicationStream) JoinedCleanup() error {
 	}
 }
 
+func TestAdministrationCloseRetainsBothPhysicalFailures(t *testing.T) {
+	streamErr := errors.New("byte-stream close failed")
+	snapshotErr := errors.New("snapshot stage close failed")
+	logical := errors.New("publication refused")
+	stream := &latePublicationStream{
+		closing: make(chan struct{}), release: make(chan struct{}), joined: make(chan struct{}), failure: streamErr,
+	}
+	releaseStream := sync.OnceFunc(func() { close(stream.release) })
+	opened := make(chan struct{})
+	owner := waitingPublisher{open: func(ctx context.Context) (endpointstream.Stream, error) {
+		close(opened)
+		<-ctx.Done()
+		return stream, nil
+	}}
+	path := filepath.Join(os.TempDir(), fmt.Sprintf("as-%d.sock", time.Now().UnixNano()))
+	listener, err := Listen(path, owner, func(ctx context.Context, _ int64, receive func(context.Context, io.Writer) error) error {
+		if err := receive(ctx, io.Discard); err != nil {
+			return err
+		}
+		return errors.Join(logical, snapshotCleanupTestError{snapshotErr})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	defer releaseStream()
+	peer, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if _, err := io.WriteString(peer, endpointstream.PublishByteStreamRequest); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("byte-stream setup did not start")
+	}
+	if _, err := requestSnapshotBytes(t.Context(), path, []byte("snapshot")); err == nil {
+		t.Fatal("refused snapshot published")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- listener.Close() }()
+	select {
+	case <-stream.closing:
+	case err := <-closed:
+		t.Fatal("Close returned before joining the byte stream", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not retire the byte stream")
+	}
+	releaseStream()
+	if err := <-closed; !errors.Is(err, snapshotErr) || !errors.Is(err, streamErr) ||
+		errors.Is(err, logical) || errors.Is(err, context.Canceled) {
+		t.Fatal("Close did not retain both independent physical failures", err)
+	}
+}
+
 // The successful Open stands in for an acknowledged Publication waiting for
 // its first Reader. Peer loss interrupts the original Stream and ends that wait.
 type idlePublicationStream struct {

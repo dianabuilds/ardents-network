@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -148,6 +150,84 @@ func TestSnapshotStorageReusesSlotAfterIncompleteStage(t *testing.T) {
 	if !errors.Is(err, reachedReceive) {
 		t.Fatalf("staging slot not reusable after joined refusal: %v", err)
 	}
+}
+
+func TestStageSnapshotReportsOriginalStageCloseFailure(t *testing.T) {
+	owner, storage := newSnapshotPublisher(t)
+	acceptSnapshotInstance(t, owner.plan)
+	logical := errors.New("receive refused the provisional snapshot")
+	root, err := os.Readlink(filepath.Join("/proc/self/fd", strconv.FormatUint(uint64(storage.root.Descriptor().Fd()), 10)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Invalidate only the real stage writer immediately before StageSnapshot
+	// closes it. The private directory identifies this test's anonymous inode.
+	err = owner.StageSnapshot(t.Context(), storage, 2, func(_ context.Context, stage io.Writer) error {
+		if _, err := io.WriteString(stage, "ab"); err != nil {
+			t.Fatal(err)
+		}
+		if !storage.busy.Load() {
+			t.Fatal("original staging slot was not reserved")
+		}
+		staged := snapshotDescriptors(t, root)
+		if len(staged) != 1 {
+			t.Fatalf("staging descriptors = %v, want exactly one writer", staged)
+		}
+		path := filepath.Join("/proc/self/fd", staged[0])
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 0 {
+			t.Fatalf("stage descriptor does not own an anonymous regular file: %v", info)
+		}
+		if body, err := os.ReadFile(path); err != nil || string(body) != "ab" {
+			t.Fatalf("original staging bytes = %q, %v", body, err)
+		}
+		fd, err := strconv.Atoi(staged[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Close(fd); err != nil {
+			t.Fatal(err)
+		}
+		return logical
+	})
+	var original interface{ JoinedSnapshotCleanup() error }
+	if !errors.Is(err, logical) || !errors.Is(err, syscall.EBADF) || !errors.As(err, &original) {
+		t.Fatalf("StageSnapshot = %v, want logical refusal and typed stage close failure", err)
+	}
+	cleanup := original.JoinedSnapshotCleanup()
+	var physical *os.PathError
+	if !errors.As(cleanup, &physical) || physical.Op != "close" || physical.Path != "private snapshot stage" || physical.Err != syscall.EBADF || errors.Is(cleanup, logical) {
+		t.Fatalf("joined staging failure = %v, want original writer close error", cleanup)
+	}
+	if staged := snapshotDescriptors(t, root); len(staged) != 0 || owner.active != nil || owner.staging != nil || !storage.busy.Load() {
+		t.Fatal("failed physical close changed publication or staging ownership", staged, storage.busy.Load())
+	}
+	if err := owner.StageSnapshot(t.Context(), storage, 2, func(context.Context, io.Writer) error {
+		t.Fatal("snapshot reused the slot after failed physical cleanup")
+		return nil
+	}); !errors.Is(err, errSnapshotStage) {
+		t.Fatal("later snapshot did not refuse the retained slot", err)
+	}
+}
+
+func snapshotDescriptors(t *testing.T, root string) []string {
+	t.Helper()
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, entry := range entries {
+		target, err := os.Readlink(filepath.Join("/proc/self/fd", entry.Name()))
+		if err == nil && filepath.Dir(target) == root {
+			found = append(found, entry.Name())
+		}
+	}
+	return found
 }
 
 func newSnapshotPublisher(t *testing.T) (*Publisher, *SnapshotStorage) {

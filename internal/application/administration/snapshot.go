@@ -90,6 +90,16 @@ func (server *server) handleSnapshot(connection *net.UnixConn, input io.Reader) 
 		return
 	}
 	if err := server.publishSnapshot(ctx, connection, input, int64(length)); err != nil {
+		var original interface{ JoinedSnapshotCleanup() error }
+		if errors.As(err, &original) {
+			if cleanup := original.JoinedSnapshotCleanup(); cleanup != nil {
+				server.mu.Lock()
+				if server.snapshotCleanup == nil {
+					server.snapshotCleanup = cleanup
+				}
+				server.mu.Unlock()
+			}
+		}
 		if errors.Is(err, errSnapshotUnreadTail) {
 			response = ""
 		}

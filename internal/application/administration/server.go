@@ -32,14 +32,19 @@ type server struct {
 	clients       map[*net.UnixConn]struct{}
 	once          sync.Once
 	err           error
-	streamCleanup error // first byte-stream cleanup failure, read after work.Wait
 	owner         Interface
 	snapshots     chan struct{}
 	stageSnapshot func(context.Context, int64, func(context.Context, io.Writer) error) error
+
+	// First physical failure from each owner, read after work.Wait.
+	streamCleanup   error
+	snapshotCleanup error
 }
 
 // Listen serves local Administration. Only an owner with an explicit staging
 // sink can accept file input. The sink reserves storage before calling receive.
+// Its error may carry a JoinedSnapshotCleanup() error for the physical staging
+// failure. Close retains that cause independently of the request outcome.
 func Listen(path string, owner Interface, stage func(context.Context, int64, func(context.Context, io.Writer) error) error) (Server, error) {
 	if path == "" || !filepath.IsAbs(path) || owner == nil {
 		return nil, errors.New("local Service Administration configuration is invalid")
@@ -113,7 +118,7 @@ func (server *server) Close() error {
 		}
 		server.mu.Unlock()
 		server.work.Wait()
-		server.err = errors.Join(server.err, server.acceptErr, server.streamCleanup, server.entry.Retire())
+		server.err = errors.Join(server.err, server.acceptErr, server.streamCleanup, server.snapshotCleanup, server.entry.Retire())
 	})
 	return server.err
 }

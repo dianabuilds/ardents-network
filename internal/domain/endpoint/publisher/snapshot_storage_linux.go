@@ -17,6 +17,13 @@ import (
 
 var errSnapshotStage = errors.New("private snapshot storage is unavailable")
 
+// snapshotCleanupFailure carries the joined stage result through the original
+// request error, independently of setup and Publication failures.
+type snapshotCleanupFailure struct{ error }
+
+func (failure snapshotCleanupFailure) Unwrap() error                { return failure.error }
+func (failure snapshotCleanupFailure) JoinedSnapshotCleanup() error { return failure.error }
+
 // SnapshotStorage retains the installed Endpoint's checked private directory.
 type SnapshotStorage struct {
 	root  *artifacts.DirectoryChain
@@ -132,7 +139,11 @@ func (owner *Publisher) StageSnapshot(ctx context.Context, storage *SnapshotStor
 	if err != nil {
 		return setupFailure{errSnapshotStage, err}
 	}
-	defer func() { cleanupErr = errors.Join(cleanupErr, stage.Close()) }()
+	defer func() {
+		if err := stage.Close(); err != nil {
+			cleanupErr = snapshotCleanupFailure{err}
+		}
+	}()
 	if err := receive(ctx, stage); err != nil {
 		return err
 	}
