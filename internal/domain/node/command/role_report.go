@@ -51,10 +51,11 @@ func reportCompletion(diagnostic io.Writer, operation string, result noderuntime
 	// on a timed-out but otherwise clean retirement. The other roles report
 	// the retained wait failure even when the original close later succeeds.
 	if result.Outcome != "canceled" || result.AuthorityReleaseError != nil || result.TimedOut && !forwarding {
-		if result.AuthorityReleaseError != nil {
-			result.CleanupOwner = "network"
+		cleanupOwner := result.CleanupOwner
+		if cleanupOwner == "" && result.AuthorityReleaseError != nil {
+			cleanupOwner = "network"
 		}
-		_ = writeEvent(diagnostic, operation, "joined", "failed", result.FirstOwner, result.CleanupOwner,
+		_ = writeEvent(diagnostic, operation, "joined", "failed", result.FirstOwner, cleanupOwner,
 			failureDiagnostic(firstFailure()))
 		if result.AnnouncementError != nil && (!forwarding || !result.TimedOut) {
 			return 2

@@ -648,8 +648,11 @@ Node begins stopping, including autonomous refusal. Pending listening output is
 canceled. After a retirement notice the command waits for physical join and
 State release before exit. Unsupported platforms refuse before reading configuration.
 Joined failures may include fixed `first_owner` and `cleanup_owner` categories;
-they expose neither raw errors nor paths. Refused exchanges can retain an actual
-Route cleanup failure, which remains failed despite known physical join.
+they expose neither raw errors nor paths. `cleanup_owner` identifies the first
+cleanup failure. State release contributes a failure to the exit status and
+reports `network` as `cleanup_owner` when role cleanup succeeded. Refused
+exchanges can retain an actual Route cleanup failure, which remains failed
+despite known physical join.
 
 The generic Node, issuer and Hosting commands are retired; with the
 `ardents-node` binary removed these selectors are refusal-by-absence. The former
