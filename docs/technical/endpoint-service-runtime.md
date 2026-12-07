@@ -367,8 +367,11 @@ the owner checks authority before committing. Every installed file publication u
 shares the socket's absolute 15-second deadline from acceptance
 through request input and the original registrations' WITHDRAW/ACK waits.
 The handler retains its client until the Publication owner joins physical
-cleanup, including after expiry or cancellation. After the join it checks
-the original deadline before writing either `withdrawn` or `unavailable`.
+cleanup, including after expiry or cancellation. A withdrawn snapshot's
+physical file-close failure remains with the Publisher through concurrent or
+later shutdown. The storage slot is released only after successful file close.
+After the join the handler checks the original deadline before writing either
+`withdrawn` or `unavailable`.
 At or past that deadline it closes the socket without a response.
 The Connection Interface cannot invoke either operation.
 The Endpoint service log records bounded publication failure stages for a
