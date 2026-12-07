@@ -302,7 +302,7 @@ func (l *nodeLifetime) joinedStartupFailure(result error) error {
 	first := l.first
 	l.mu.Unlock()
 	result = errors.Join(first, originalRetirementResult(result, l.retired), l.cleanup())
-	return &startupFailure{cause: result, fact: l.failure.snapshot(l.first)}
+	return &startupFailure{cause: result, fact: l.failure.snapshot(first), cleanupOwner: l.cleanupOwner}
 }
 
 // checkJournals denies transport effects as soon as an original owner

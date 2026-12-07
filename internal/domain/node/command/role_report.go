@@ -78,12 +78,12 @@ func reportCompletion(diagnostic io.Writer, operation string, result noderuntime
 
 // startupRefusal reports the original startup and State release outcomes.
 func startupRefusal(out io.Writer, operation string, cause, cleanup error) int {
-	cleanupOwner := ""
-	if cleanup != nil {
+	fact, cleanupOwner := noderuntime.StartupFailure(cause)
+	if cleanupOwner == "" && cleanup != nil {
 		cleanupOwner = "network"
 	}
 	if err := writeEvent(out, operation, "refused", "startup-unavailable", "", cleanupOwner,
-		failureDiagnostic(noderuntime.StartupFailure(cause))); err != nil {
+		failureDiagnostic(fact)); err != nil {
 		return 2
 	}
 	return 1

@@ -647,10 +647,11 @@ outcomes. Joined cancellation exits 130, failure or unavailable completion exits
 Node begins stopping, including autonomous refusal. Pending listening output is
 canceled. After a retirement notice the command waits for physical join and
 State release before exit. Unsupported platforms refuse before reading configuration.
-Joined failures may include fixed `first_owner` and `cleanup_owner` categories;
-they expose neither raw errors nor paths. `cleanup_owner` identifies the first
-cleanup failure. State release contributes a failure to the exit status and
-reports `network` as `cleanup_owner` when role cleanup succeeded. Refused
+Joined failures may include fixed `first_owner` and `cleanup_owner` categories.
+Startup refusals may include the first startup cause and the first cleanup
+owner as separate bounded fields. `cleanup_owner` identifies the first cleanup
+failure and reports `network` for a failed State release when role cleanup
+succeeded. These fields omit raw errors, identifiers and paths. Refused
 exchanges can retain an actual Route cleanup failure, which remains failed
 despite known physical join.
 

@@ -17,25 +17,30 @@ type FailureDiagnostic struct {
 }
 
 type startupFailure struct {
-	cause error
-	fact  *FailureDiagnostic
+	cause        error
+	fact         *FailureDiagnostic
+	cleanupOwner string
 }
 
 func (failure *startupFailure) Error() string { return "original Node startup failed" }
 func (failure *startupFailure) Unwrap() error { return failure.cause }
 
-// StartupFailure returns detached facts from a physically joined rejected start.
-func StartupFailure(err error) *FailureDiagnostic {
+// StartupFailure returns the detached first failure and first cleanup owner
+// from a physically joined rejected start.
+func StartupFailure(err error) (*FailureDiagnostic, string) {
 	var failure *startupFailure
-	if !errors.As(err, &failure) || failure.fact == nil {
-		return nil
+	if !errors.As(err, &failure) {
+		return nil, ""
+	}
+	if failure.fact == nil {
+		return nil, failure.cleanupOwner
 	}
 	copy := *failure.fact
 	if copy.DeadlineRemainingMS != nil {
 		remaining := *copy.DeadlineRemainingMS
 		copy.DeadlineRemainingMS = &remaining
 	}
-	return &copy
+	return &copy, failure.cleanupOwner
 }
 
 type failureRecord struct {

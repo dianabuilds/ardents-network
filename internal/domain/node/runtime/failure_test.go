@@ -28,13 +28,13 @@ func TestOriginalFirstFailureProjectionSurvivesCleanupAndCopies(t *testing.T) {
 		t.Fatal("copy mutated retained terminal facts", later)
 	}
 	wrapped := &startupFailure{cause: errors.Join(first, errors.New("cleanup")), fact: later}
-	projected := StartupFailure(wrapped)
+	projected, _ := StartupFailure(wrapped)
 	if !errors.Is(wrapped, first) || projected == nil || projected.Cause != "authority-refusal" || projected.DeadlineRemainingMS == nil {
 		t.Fatal("cleanup erased first logical cause or its deadline")
 	}
 	projected.Cause = "mutated"
 	*projected.DeadlineRemainingMS = 0
-	again := StartupFailure(wrapped)
+	again, _ := StartupFailure(wrapped)
 	if again == nil || again.Cause != "authority-refusal" || again.DeadlineRemainingMS == nil || *again.DeadlineRemainingMS <= 0 {
 		t.Fatal("public failure changed the original terminal facts", again)
 	}
