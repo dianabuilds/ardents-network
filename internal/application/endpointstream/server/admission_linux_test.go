@@ -265,6 +265,47 @@ func TestSetupCleanupCannotReclassifyRefusal(t *testing.T) {
 	}
 }
 
+type joinedSetupTestError struct {
+	error
+	cause error
+}
+
+func (failure joinedSetupTestError) SetupFailureCause() error { return failure.cause }
+func (failure joinedSetupTestError) Unwrap() error            { return failure.error }
+
+func TestOpenedSetupFailureKeepsCleanupSeparateFromRefusal(t *testing.T) {
+	refusal := endpointstream.Outcome{Class: endpointstream.CapacityUnavailable, Reason: "bounded refusal"}
+	cause := endpointstream.Refuse(refusal)
+	for _, test := range []struct {
+		name            string
+		cleanup, caller error
+		want            endpointstream.OutcomeClass
+	}{
+		{name: "cleanup canceled", cleanup: context.Canceled, want: refusal.Class},
+		{name: "cleanup timed out", cleanup: context.DeadlineExceeded, want: refusal.Class},
+		{name: "caller canceled", cleanup: context.DeadlineExceeded, caller: context.Canceled, want: endpointstream.LocalCancellation},
+		{name: "caller timed out", cleanup: context.Canceled, caller: context.DeadlineExceeded, want: endpointstream.LocalTimeout},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			parent, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			peer := &deadlineResetPeer{wake: make(chan struct{})}
+			_, _, err := openAttachment(parent, peer, time.Now().Add(time.Minute), func(context.Context) (endpointstream.Stream, error) {
+				if test.caller != nil {
+					cancel(test.caller)
+				}
+				return nil, joinedSetupTestError{error: errors.Join(cause, test.cleanup), cause: cause}
+			}, func(endpointstream.Stream, error) { t.Error("opener returned no stream to join") })
+			if !errors.Is(err, cause) || !errors.Is(err, test.cleanup) || test.caller != nil && !errors.Is(err, test.caller) {
+				t.Fatalf("lost local setup or cleanup cause: %v", err)
+			}
+			if got := classifySetupRefusal(err); got.Class != test.want || test.caller == nil && got != refusal {
+				t.Fatalf("refusal = %+v, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestRefusalPrioritizesSetupCancellation(t *testing.T) {
 	classified := endpointstream.Refuse(endpointstream.Outcome{Class: endpointstream.ServiceUnavailable, Reason: "selected service is unavailable"})
 	for _, test := range []struct {

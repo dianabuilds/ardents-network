@@ -141,9 +141,15 @@ func openAttachment(parent context.Context, local setupPeer, deadline time.Time,
 		cancelWithCause(context.DeadlineExceeded)
 	}
 	if openErr != nil || stream == nil || ctx.Err() != nil || transferErr != nil {
-		setupErr := errors.Join(openErr, context.Cause(ctx), interruptErr, transferErr)
+		callerCause := context.Cause(ctx)
+		setupErr := errors.Join(openErr, callerCause, interruptErr, transferErr)
 		if setupErr == nil {
 			setupErr = errors.New("local Application setup did not return a stream")
+		}
+		var joinedSetup interface{ SetupFailureCause() error }
+		if errors.As(openErr, &joinedSetup) {
+			refusal := errors.Join(joinedSetup.SetupFailureCause(), callerCause)
+			setupErr = setupCleanupError{cause: setupErr, outcome: classifySetupRefusal(refusal)}
 		}
 		cancel()
 		return nil, nil, closeRefusedAttachment(stream, setupErr, joined)

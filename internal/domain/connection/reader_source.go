@@ -256,39 +256,76 @@ func attachmentSetupDeadline(ctx context.Context, now time.Time, bounds ...time.
 	return end.UTC().Truncate(time.Second)
 }
 
+// initiatorSetupFailure retains cleanup for local diagnostics and gives the
+// setup boundary the refusal cause independently of that cleanup.
+type initiatorSetupFailure struct {
+	cause, cleanup, stopped error
+}
+
+func (failure initiatorSetupFailure) SetupFailureCause() error { return failure.cause }
+
+func (failure initiatorSetupFailure) Unwrap() error {
+	return errors.Join(failure.SetupFailureCause(), failure.cleanup)
+}
+
+func (failure initiatorSetupFailure) Error() string {
+	result := failure.Unwrap().Error()
+	if failure.stopped != nil {
+		result += "\nstopped setup flight: " + failure.stopped.Error()
+	}
+	return result
+}
+
 // runInitiatorSetupFlights joins the two independent setup exchanges. The
 // callers above alone construct genuine Submission/JOIN operations and retain
 // their authority checks and durable presentations before operation bytes.
 // JOIN keeps its original physical caller: canceling this setup must interrupt
 // the exact acquisition, not shorten a successfully transferred stream.
 func runInitiatorSetupFlights(setup context.Context, interrupt func() error, submit func(context.Context) error, openJoin func() error) error {
-	ctx, cancel := context.WithCancel(setup)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(setup)
+	defer cancel(nil)
 	interrupted := make(chan struct{})
 	var interruption error
 	stop := context.AfterFunc(ctx, func() {
 		defer close(interrupted)
 		interruption = interrupt()
 	})
+	// Give each flight an identifiable error even when both return the
+	// same underlying cause.
 	submitted := make(chan error, 1)
 	go func() {
-		err := submit(ctx)
+		err := errors.Join(submit(ctx))
 		if err != nil {
-			cancel()
+			cancel(err)
 		}
 		submitted <- err
 	}()
-	joined := openJoin()
+	joined := errors.Join(openJoin())
 	if joined != nil {
-		cancel()
+		cancel(joined)
 	}
 	submission := <-submitted
-	// Disarm and join before canceling our private setup context on return.
-	// Any already-started physical retirement and its error remain retained.
-	if !stop() {
-		<-interrupted
+	if ctx.Err() == nil && stop() {
+		// The original setup may expire while we disarm its callback.
+		if cause := context.Cause(setup); cause != nil {
+			return initiatorSetupFailure{cause: cause, cleanup: interrupt()}
+		}
+		return nil
 	}
-	return errors.Join(submission, joined, interruption, ctx.Err())
+	<-interrupted
+	cause := context.Cause(ctx)
+	// Keep later failures visible in diagnostics. Their cancellation or
+	// refusal class cannot replace the first cause at the setup boundary.
+	if submission == cause {
+		submission = nil
+	}
+	if joined == cause {
+		joined = nil
+	}
+	if original := context.Cause(setup); original != nil && !errors.Is(cause, original) {
+		cause = errors.Join(cause, original)
+	}
+	return initiatorSetupFailure{cause: cause, cleanup: interruption, stopped: errors.Join(submission, joined)}
 }
 
 // AuthenticateInitial consumes one setup attempt over the SAME original
@@ -325,9 +362,9 @@ func (source *InitiatorSource) AuthenticateInitial() (_ *AuthenticatedAttachment
 	if err != nil {
 		return nil, err
 	}
-	transferred := false
+	transferred, acquisitionJoined := false, false
 	defer func() {
-		if !transferred {
+		if !transferred && !acquisitionJoined {
 			result = errors.Join(result, acquisition.Close())
 		}
 	}()
@@ -417,7 +454,16 @@ func (source *InitiatorSource) AuthenticateInitial() (_ *AuthenticatedAttachment
 		return nil, err
 	}
 	var physical *join.Joined
-	err = runInitiatorSetupFlights(setup, acquisition.Close, func(ctx context.Context) error {
+	err = runInitiatorSetupFlights(setup, func() error {
+		// The flight already owns the JOIN work result. Retain the
+		// Acquisition's separate physical receipt after the original join.
+		_ = acquisition.Close()
+		cleanup, joined := acquisition.CleanupResult()
+		if !joined {
+			return errIntegrity
+		}
+		return cleanup
+	}, func(ctx context.Context) error {
 		if err := introduction.SubmitScoped(ctx, handle, intro, envelope, source.config.Exclusions); err != nil {
 			return fmt.Errorf("connection initial Introduction submission: %w", err)
 		}
@@ -431,6 +477,7 @@ func (source *InitiatorSource) AuthenticateInitial() (_ *AuthenticatedAttachment
 		return nil
 	})
 	if err != nil {
+		acquisitionJoined = true
 		return nil, err
 	}
 	joinSetupCancellation()
