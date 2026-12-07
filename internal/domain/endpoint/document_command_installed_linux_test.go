@@ -156,6 +156,9 @@ func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []b
 			t.Error(err)
 		}
 	}()
+	if err := os.Mkdir(instance.Root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	storage, err := endpointpublisher.OpenSnapshotStorage(ctx, instance.Root, math.MaxInt64)
 	if err != nil {
 		t.Fatal(err)
