@@ -469,32 +469,34 @@ func nativeIssuerOperationParent(t *testing.T, carrier string, mode string) {
 	if (mode == "post-result-caller" || mode == "post-result-successor") && (bytes.Equal(initialQuota, before) || bytes.Equal(initialResult, committedAtHold)) {
 		t.Fatal("post-result hold lacks genuine committed work")
 	}
-	spendBefore, err := os.ReadFile(filepath.Join(plan.Original.Spend, "closed-token-spends"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// One ordinary Issue may wait for the original slot. Its wire deadline
-	// must elapse before the driver times out waiting for the release marker.
-	competitorDeadline := time.Now().Add(3 * time.Second).UTC().Truncate(time.Second)
-	competitor, cancelCompetitor := context.WithDeadline(t.Context(), competitorDeadline)
-	competitorErr := prefixes[1].Issue(competitor, 2, nil)
-	cancelCompetitor()
-	if competitorErr == nil {
-		t.Fatal("concurrent private issuing operation accepted")
-	}
-	after, err := os.ReadFile(filepath.Join(fixture.plan.AdmissionRoot, "admission.journal"))
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatal("busy operation changed shared quota", err)
-	}
-	spendAfter, err := os.ReadFile(filepath.Join(plan.Original.Spend, "closed-token-spends"))
-	if err != nil || !bytes.Equal(spendBefore, spendAfter) {
-		t.Fatal("busy operation burned a second receiving token", err)
-	}
-	observed, err := budget.Observe(t.Context())
-	if err != nil || observed.ReservedBytes != held.ReservedBytes {
-		t.Fatal("competing issuing operation changed original Hosting reserve", err, observed.ReservedBytes, held.ReservedBytes)
-	}
 	if mode != "retry" && !processfixture.IssuerStorageFault(mode) {
+		// Exercise the ordinary waiter during retirement. Retry and storage
+		// cases need the held State observation to finish within one second.
+		spendBefore, err := os.ReadFile(filepath.Join(plan.Original.Spend, "closed-token-spends"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// One ordinary Issue may wait for the original slot. Its wire deadline
+		// must elapse before the driver times out waiting for the release marker.
+		competitorDeadline := time.Now().Add(3 * time.Second).UTC().Truncate(time.Second)
+		competitor, cancelCompetitor := context.WithDeadline(t.Context(), competitorDeadline)
+		competitorErr := prefixes[1].Issue(competitor, 2, nil)
+		cancelCompetitor()
+		if competitorErr == nil {
+			t.Fatal("concurrent private issuing operation accepted")
+		}
+		after, err := os.ReadFile(filepath.Join(fixture.plan.AdmissionRoot, "admission.journal"))
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatal("busy operation changed shared quota", err)
+		}
+		spendAfter, err := os.ReadFile(filepath.Join(plan.Original.Spend, "closed-token-spends"))
+		if err != nil || !bytes.Equal(spendBefore, spendAfter) {
+			t.Fatal("busy operation burned a second receiving token", err)
+		}
+		observed, err := budget.Observe(t.Context())
+		if err != nil || observed.ReservedBytes != held.ReservedBytes {
+			t.Fatal("competing issuing operation changed original Hosting reserve", err, observed.ReservedBytes, held.ReservedBytes)
+		}
 		processfixture.WriteOperationMarker(t, plan.Signals, "stop")
 		processfixture.WaitOperationMarker(t, plan.Signals, "denied", time.Second)
 		processfixture.RequireIssuerRootsHeld(t, fixture.plan)
@@ -525,7 +527,7 @@ func nativeIssuerOperationParent(t *testing.T, carrier string, mode string) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		observed, err = budget.Observe(t.Context())
+		observed, err := budget.Observe(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
