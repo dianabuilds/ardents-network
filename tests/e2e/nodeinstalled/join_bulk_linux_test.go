@@ -15,18 +15,18 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
-	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 )
 
 func TestInstalledJoinRefillAndReopen(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Fatal("installed JOIN requires a root driver on the disposable Ubuntu host")
 	}
-	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
-		t.Run(carrier, func(t *testing.T) {
-			stand := provisionJoinPlatformStandForCarrier(t, true, carrier, 2048)
+	for _, carrier := range []struct {
+		name string
+		tcp  bool
+	}{{"TCP-TLS", true}, {"QUIC", false}} {
+		t.Run(carrier.name, func(t *testing.T) {
+			stand := provisionJoinPlatformStandForCarrier(t, true, carrier.tcp, 2048)
 			stand.workload.peerBudgetMiB = 2048
 			start := func(phase string) installedInvocation {
 				startJoinPlatformUnit(t)
@@ -35,17 +35,17 @@ func TestInstalledJoinRefillAndReopen(t *testing.T) {
 				return inv
 			}
 			original := start("bulk transfer")
-			stand.workload.exerciseJoin(t, stand.program, stand.spendRoot, stand.nodeID, 3, func(streams [2]net.Conn) {
+			stand.workload.exerciseJoin(t, stand.program, stand.spendRoot, stand.nodeID, 3, func(side int, from, to net.Conn) {
+				if side != 0 {
+					return
+				}
 				pairedReserve := installedJoinReserve(t, stand)
 				paired := installedSpends(t, stand.spendRoot)
-				transferInstalledBody(t, streams)
+				transferInstalledBody(t, from, to)
 				requireInstalledSpend(t, stand.spendRoot, paired)
 				fullReserve := installedJoinReserve(t, stand)
 				if pairedReserve == 0 || fullReserve <= pairedReserve {
 					t.Errorf("installed reserve before/after body: %d/%d", pairedReserve, fullReserve)
-				}
-				for side, stream := range streams {
-					processfixture.FinishJoinDirection(t, stream, streams[1-side])
 				}
 			})
 			original.requireCurrent(t)
@@ -90,23 +90,23 @@ func installedJoinReserve(t *testing.T, stand *joinPlatformStand) uint64 {
 	return *state.Reserved
 }
 
-func transferInstalledBody(t *testing.T, streams [2]net.Conn) {
+func transferInstalledBody(t *testing.T, from, to net.Conn) {
 	t.Helper()
 	payload := make([]byte, 33<<20)
 	_, _ = rand.New(rand.NewSource(1109)).Read(payload)
 	written := make(chan error, 1)
 	began := time.Now()
 	go func() {
-		n, err := streams[0].Write(payload)
+		n, err := from.Write(payload)
 		if err == nil && n != len(payload) {
 			err = io.ErrShortWrite
 		}
 		written <- err
 	}()
 	digest := sha256.New()
-	n, err := io.CopyN(digest, streams[1], int64(len(payload)))
+	n, err := io.CopyN(digest, to, int64(len(payload)))
 	if err != nil {
-		_ = streams[0].Close()
+		_ = from.Close()
 	}
 	writeErr := <-written
 	got := fmt.Sprintf("%x", digest.Sum(nil))

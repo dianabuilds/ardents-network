@@ -19,18 +19,15 @@ import (
 func (f installedRouteFixture) verifyJoin(t *testing.T, binary, spendRoot string, installed [32]byte, phase string) {
 	t.Helper()
 	if !t.Run(phase+" authenticated JOIN exchange", func(t *testing.T) {
-		f.exerciseJoin(t, binary, spendRoot, installed, 1, func(streams [2]net.Conn) {
-			for side, stream := range streams {
-				processfixture.TransferJoinDirection(t, stream, streams[1-side], byte(71+side))
-				processfixture.FinishJoinDirection(t, stream, streams[1-side])
-			}
+		f.exerciseJoin(t, binary, spendRoot, installed, 1, func(side int, from, to net.Conn) {
+			processfixture.TransferJoinDirection(t, from, to, byte(71+side))
 		})
 	}) {
 		t.FailNow()
 	}
 }
 
-func (f installedRouteFixture) exerciseJoin(t *testing.T, binary, spendRoot string, installed [32]byte, copies int, exchange func([2]net.Conn)) {
+func (f installedRouteFixture) exerciseJoin(t *testing.T, binary, spendRoot string, installed [32]byte, copies int, transfer func(int, net.Conn, net.Conn)) {
 	t.Helper()
 	peers := f.startForwardingPeers(t, binary, installed)
 	userStock := processfixture.FundRouteStockCopies(t, f.spec, f.bundle, f.issuer, f.holder.CurrentRuntime, admission.AllocationUser, [32]byte{}, copies)
@@ -98,7 +95,10 @@ func (f installedRouteFixture) exerciseJoin(t *testing.T, binary, spendRoot stri
 	if joinedErr != nil {
 		t.Fatal("installed paired JOIN", joinedErr)
 	}
-	exchange(streams)
+	for side, stream := range streams {
+		transfer(side, stream, streams[1-side])
+		processfixture.FinishJoinDirection(t, stream, streams[1-side])
+	}
 	closeInstalledJoin(t, ctx, streams)
 	if err := errors.Join(user.Close(), publisher.Close(), userContext.Close(), publisherContext.Close()); err != nil {
 		t.Error("holder Prefix/context closure", err)

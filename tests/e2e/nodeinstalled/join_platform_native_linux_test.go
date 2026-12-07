@@ -22,7 +22,6 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/duty"
-	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure/launch"
@@ -217,10 +216,10 @@ func TestNativeJoinUnmeteredInstallation(t *testing.T) {
 
 func provisionJoinPlatformStand(t *testing.T, metered bool) *joinPlatformStand {
 	t.Helper()
-	return provisionJoinPlatformStandForCarrier(t, metered, epoch.CarrierClosedTCP, 100)
+	return provisionJoinPlatformStandForCarrier(t, metered, true, 100)
 }
 
-func provisionJoinPlatformStandForCarrier(t *testing.T, metered bool, carrier string, hostingBudgetMiB uint64) *joinPlatformStand {
+func provisionJoinPlatformStandForCarrier(t *testing.T, metered, tcp bool, hostingBudgetMiB uint64) *joinPlatformStand {
 	t.Helper()
 	ctx := t.Context()
 	binary := buildNodeCommand(t)
@@ -291,7 +290,7 @@ func provisionJoinPlatformStandForCarrier(t *testing.T, metered bool, carrier st
 	spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 	stand.sockets = make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
-	processfixture.AddJoinFixtureNodes(t, &spec, stand.sockets, certificates, carrier, carrier == epoch.CarrierClosedTCP)
+	processfixture.AddJoinFixtureNodes(t, &spec, stand.sockets, certificates, tcp)
 	bundle, err := networkfixture.BuildClosed(spec)
 	if err != nil {
 		t.Fatal(err)

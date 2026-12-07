@@ -82,7 +82,7 @@ func openJoinReceivingFixture(t *testing.T, profile transport.CarrierProfile) (*
 	certificates := make(map[[32]byte]tls.Certificate)
 	processfixture.WaitAdmissionHour(t)
 	fixture := networkinputs.OpenSignedAdmission(t, func(spec *networkfixture.ClosedSpec) {
-		processfixture.AddJoinFixtureNodes(t, spec, reservations, certificates, string(profile), profile == transport.ClosedCarrierTCP)
+		processfixture.AddJoinFixtureNodes(t, spec, reservations, certificates, profile == transport.ClosedCarrierTCP)
 	})
 	owner := fixture.State
 	authority := funding.NetworkAdmissionAuthority(owner.CurrentRuntime, owner.Close, owner.CurrentRuntimeWitness)
