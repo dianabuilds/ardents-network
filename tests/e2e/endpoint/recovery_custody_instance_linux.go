@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -132,8 +134,9 @@ func recoveryInstanceCommand(t *testing.T, binary string, arguments ...string) [
 	var diagnostic recoveryCustodyCapture
 	diagnostic.cancel = cancel
 	command.Stdout, command.Stderr = output, &diagnostic
-	if err := command.Run(); err != nil || ctx.Err() != nil || len(diagnostic.bytes()) != 0 {
-		t.Fatal("Instance process did not complete cleanly", err, ctx.Err())
+	wantDiagnostic := fmt.Sprintf("{\"operation\":%q,\"phase\":\"command\",\"outcome\":\"completed\"}\n", arguments[0]+"."+arguments[1])
+	if err := errors.Join(command.Run(), ctx.Err()); err != nil || !bytes.Equal(diagnostic.bytes(), []byte(wantDiagnostic)) {
+		t.Fatalf("Instance command %s did not complete cleanly: %v, diagnostic %q", arguments[1], err, diagnostic.bytes())
 	}
 	return output.bytes()
 }
