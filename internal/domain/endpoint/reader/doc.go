@@ -10,7 +10,9 @@
 //
 // The coordinator composition is Unix-family (Linux and macOS, #885): it composes
 // the portable application/endpointstream.Refuse constructor and portable or
-// Unix-family roots. On macOS beginRead reaches the typed !linux worker-launch
+// Unix-family roots. The installed Linux participant claims its retained local
+// Interior before worker activation; it qualifies the worker before opening
+// any network Source. On macOS beginRead reaches the typed !linux worker-launch
 // refusal before any Source or root state; the Linux participant is its sole
 // production consumer, so there is no Windows composition or refusal stub.
 package reader

@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -70,7 +72,7 @@ func issueRecoveryInstance(t *testing.T, next, custody string, network [32]byte)
 		Public   string `json:"authority_public"`
 		Target   string `json:"target"`
 	}
-	recoveryCustodyJSON(t, created, &authority)
+	recoveryCustodyJSON(t, created, "create-service-authority", &authority)
 	if authority.Schema != "ardents-service-authority-v1" || authority.RecordID == "" || authority.Identity == "" {
 		t.Fatal("Credential authority receipt is incomplete")
 	}
@@ -88,7 +90,7 @@ func issueRecoveryInstance(t *testing.T, next, custody string, network [32]byte)
 		Response   []byte `json:"response"`
 		Generation uint64 `json:"generation"`
 	}
-	recoveryCustodyJSON(t, issued, &response)
+	recoveryCustodyJSON(t, issued, "issue-service-credential", &response)
 	raw, err := os.ReadFile(responsePath)
 	if err != nil || response.Schema != "ardents-service-credential-response-v1" || response.Generation != 1 || !bytes.Equal(raw, response.Response) {
 		t.Fatal("Credential command/file evidence differs", err)
@@ -111,14 +113,20 @@ func issueRecoveryInstance(t *testing.T, next, custody string, network [32]byte)
 	return instanceRoot, publicationRoot, delegation.Target
 }
 
-func recoveryCustodyJSON(t *testing.T, transcript []byte, result any) {
+func recoveryCustodyJSON(t *testing.T, transcript []byte, operation string, result any) {
 	t.Helper()
-	start, end := bytes.IndexByte(transcript, '{'), bytes.LastIndexByte(transcript, '}')
-	if start < 0 || end <= start {
+	start := bytes.IndexByte(transcript, '{')
+	if start < 0 {
 		t.Fatal("Custody receipt is absent")
 	}
-	if err := json.Unmarshal(transcript[start:end+1], result); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(transcript[start:]))
+	if err := decoder.Decode(result); err != nil {
 		t.Fatal("Custody receipt is invalid", err)
+	}
+	remaining := bytes.TrimSpace(transcript[start+int(decoder.InputOffset()):])
+	expected := fmt.Sprintf("{\"operation\":%q,\"phase\":\"command\",\"outcome\":\"completed\"}", "custody."+operation)
+	if !bytes.Equal(remaining, []byte(expected)) {
+		t.Fatalf("Custody command %s lacks its exact completion diagnostic", operation)
 	}
 }
 
@@ -132,8 +140,9 @@ func recoveryInstanceCommand(t *testing.T, binary string, arguments ...string) [
 	var diagnostic recoveryCustodyCapture
 	diagnostic.cancel = cancel
 	command.Stdout, command.Stderr = output, &diagnostic
-	if err := command.Run(); err != nil || ctx.Err() != nil || len(diagnostic.bytes()) != 0 {
-		t.Fatal("Instance process did not complete cleanly", err, ctx.Err())
+	wantDiagnostic := fmt.Sprintf("{\"operation\":%q,\"phase\":\"command\",\"outcome\":\"completed\"}\n", arguments[0]+"."+arguments[1])
+	if err := errors.Join(command.Run(), ctx.Err()); err != nil || !bytes.Equal(diagnostic.bytes(), []byte(wantDiagnostic)) {
+		t.Fatalf("Instance command %s did not complete cleanly: %v, diagnostic %q", arguments[1], err, diagnostic.bytes())
 	}
 	return output.bytes()
 }
