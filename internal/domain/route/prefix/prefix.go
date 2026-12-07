@@ -123,11 +123,11 @@ func (o *prefixObservation) delay() time.Duration {
 // A failed opening can be retried only if its original physical retirement was
 // clean. Preserve that provenance without changing either error's identity.
 type prefixOpeningFailure struct {
-	operation, retirement error
+	operation, terminal, physical error
 }
 
-func (e *prefixOpeningFailure) Error() string   { return errors.Join(e.operation, e.retirement).Error() }
-func (e *prefixOpeningFailure) Unwrap() []error { return []error{e.operation, e.retirement} }
+func (e *prefixOpeningFailure) Error() string   { return errors.Join(e.operation, e.terminal).Error() }
+func (e *prefixOpeningFailure) Unwrap() []error { return []error{e.operation, e.terminal} }
 
 func Open(ctx context.Context, config Config) (_ *Prefix, result error) {
 	return openPrefix(ctx, ctx, config, nil, false)
@@ -235,8 +235,8 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 	// The local reservation transfers at this point, including failed setup.
 	defer func() {
 		if result != nil {
-			if retirement := p.closeOpening(); retirement != nil {
-				result = &prefixOpeningFailure{operation: result, retirement: retirement}
+			if terminal := p.closeOpening(); terminal != nil {
+				result = &prefixOpeningFailure{operation: result, terminal: terminal, physical: p.cleanupErr}
 			}
 		}
 	}()
@@ -298,10 +298,11 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 	conn = transport.Retain(conn)
 	p.openingConn = conn
 	// Cancellation interrupts setup even before a session reader exists.
+	// On refusal the deferred cleanup joins the interrupter before closing
+	// openingConn, so an owned Close cannot race the interrupter's deadline.
 	stopSetup := interruptPrefixOpening(childContext, conn)
 	defer func() { p.openingErr = stopSetup() }()
 	if err := conn.SetDeadline(framing.MinDeadline(config.Deadline, time.Now().Add(10*time.Second))); err != nil {
-		_ = conn.Close()
 		return nil, err
 	}
 	h, err := a.FreshHello(config.Deadline, ardp.PurposeForwarding, false)
@@ -309,13 +310,18 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 		err = presentForwardingParent(childContext, ctx, conn, a, h, config.Present, entryReceive)
 	}
 	if err != nil {
-		return nil, errors.Join(err, conn.Close())
+		return nil, err
 	}
 	if err := check(); err != nil {
-		return nil, errors.Join(err, conn.Close())
+		return nil, err
 	}
 	if err := conn.SetDeadline(config.Deadline); err != nil {
-		return nil, errors.Join(err, conn.Close())
+		return nil, err
+	}
+	// Transfer interruption to the Entry reader before starting it. Both
+	// setup and Entry still use the same cancellable child context.
+	if err := errors.Join(stopSetup(), setup.Err(), ctx.Err(), childContext.Err()); err != nil {
+		return nil, err
 	}
 	p.entry = framing.Prepare(childContext, conn, config.Deadline, allowance, check, false, queues, framing.Handlers{})
 	if entryReceive != nil {
@@ -370,10 +376,10 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 	if err := childContext.Err(); err != nil {
 		return nil, err
 	}
-	// The setup callback must relinquish this connection before publication;
-	// a late setup cancellation cannot close an already transferred prefix.
+	// The setup caller must relinquish cancellation before publication;
+	// the original operation owns the transferred prefix's lifetime.
 	stopOpening()
-	if err := errors.Join(stopSetup(), setup.Err(), ctx.Err(), childContext.Err()); err != nil {
+	if err := errors.Join(setup.Err(), ctx.Err(), childContext.Err()); err != nil {
 		return nil, err
 	}
 	if source != nil {
@@ -640,7 +646,7 @@ func (p *Prefix) Close() error {
 // Ordinary setup refusal with clean retirement grants no terminal failure.
 func OpeningRetirement(err error) error {
 	if failed, ok := errors.AsType[*prefixOpeningFailure](err); ok {
-		return failed.retirement
+		return failed.physical
 	}
 	return nil
 }

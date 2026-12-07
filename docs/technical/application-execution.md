@@ -227,6 +227,9 @@ terminal result separately. Cleanup accounting consumes Prefix's exact joined
 physical receipt, not its retired-readiness notification or complete authority
 refusal. A missing original join still fails; a nil physical receipt cannot
 authorize another Job or restore the canceled Reader.
+If either the Bootstrap Prefix or the ordinary Prefix fails during opening,
+Funding forwards the joined physical cleanup cause to the original Operation
+before returning the request's full opening result, even without a ready Prefix.
 
 ## Implementation and evidence limits
 

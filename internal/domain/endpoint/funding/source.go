@@ -83,10 +83,19 @@ func (flow *Flow) bootstrap(ctx context.Context, budget *hosting.Budget, prepara
 	if err != nil {
 		return err
 	}
+	release := sync.OnceValue(reservation.ReleaseJoined)
 	physical, err := prefix.OpenBootstrap(ctx, prefix.BootstrapConfig{Leg: flow.leg, Current: flow.authority.Current,
-		Deadline: end, Release: reservation.ReleaseJoined})
+		Deadline: end, Release: release})
 	if err != nil {
-		return errors.Join(err, reservation.ReleaseJoined())
+		cleanup := prefix.OpeningRetirement(err)
+		if cleanup == nil {
+			cleanup = release()
+			err = errors.Join(err, cleanup)
+		}
+		if cleanup != nil {
+			flow.retain(cleanup)
+		}
+		return err
 	}
 	var binding stock.ExchangeBinding
 	defer func() {
@@ -340,12 +349,24 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		controlReceivers = append(controlReceivers, duty.NodeID)
 	}
 	if err := flow.bootstrap(ctx, budget, preparation, controlReceivers); err != nil {
-		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
+		cleanup := config.Release()
+		if cleanup != nil {
+			retain(cleanup)
+		}
+		return nil, selection.Leg{}, nil, errors.Join(err, cleanup)
 	}
 	config.Present = flow.Present
 	physical, err := prefix.OpenDuringSetup(caller, ctx, config)
 	if err != nil {
-		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
+		cleanup := prefix.OpeningRetirement(err)
+		if cleanup == nil {
+			cleanup = config.Release()
+			err = errors.Join(err, cleanup)
+		}
+		if cleanup != nil {
+			retain(cleanup)
+		}
+		return nil, selection.Leg{}, nil, err
 	}
 	flow.mu.Lock()
 	flow.source, flow.initial = physical, nil

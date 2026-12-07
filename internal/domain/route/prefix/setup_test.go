@@ -426,9 +426,32 @@ func TestOpeningRetirementPreservesOnlyPhysicalProvenance(t *testing.T) {
 	if err := OpeningRetirement(errors.Join(operation, context.Canceled, io.EOF)); err != nil {
 		t.Fatal("operation error fabricated retirement", err)
 	}
-	cause := errors.New("original physical return failed")
-	retained := OpeningRetirement(errors.Join(context.Canceled, &prefixOpeningFailure{operation: operation, retirement: errors.Join(io.ErrUnexpectedEOF, cause)}))
-	if !errors.Is(retained, cause) || !errors.Is(retained, io.ErrUnexpectedEOF) || errors.Is(retained, operation) {
-		t.Fatal("physical provenance discarded or replaced", retained)
+	for _, tc := range []struct {
+		name    string
+		cleanup error
+	}{
+		{name: "clean return"},
+		{name: "failed return", cleanup: errors.New("original physical return failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			local, peer := net.Pipe()
+			defer peer.Close()
+			entry := framing.Prepare(ctx, local, time.Now().Add(time.Minute), 32<<20, nil, false, framing.NewBudget(4<<20), framing.Handlers{})
+			entry.Start()
+			entry.Retire(io.ErrUnexpectedEOF)
+			p := &Prefix{entry: entry, cancel: cancel, release: func() error { return tc.cleanup }}
+			terminal := p.closeOpening()
+			result := &prefixOpeningFailure{operation: operation, terminal: terminal, physical: p.cleanupErr}
+			if !errors.Is(result, operation) || !errors.Is(result, io.ErrUnexpectedEOF) ||
+				tc.cleanup != nil && !errors.Is(result, tc.cleanup) {
+				t.Fatal("request lost opening or retirement result", result)
+			}
+			retained := OpeningRetirement(errors.Join(context.Canceled, result))
+			if !errors.Is(retained, tc.cleanup) || errors.Is(retained, io.ErrUnexpectedEOF) || errors.Is(retained, operation) {
+				t.Fatal("physical provenance discarded or replaced", retained)
+			}
+		})
 	}
 }
