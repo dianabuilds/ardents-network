@@ -25,6 +25,9 @@ func (r *Receiver) serveDescriptor(ctx context.Context, conn net.Conn, hello ard
 	// and returns it only after this exact connection has physically joined.
 	ctx, cancel := context.WithDeadline(ctx, hello.Deadline)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() { defer close(interrupted); _ = conn.SetDeadline(time.Now()) })
 	defer func() {
@@ -81,9 +84,6 @@ func (r *Receiver) serveDescriptor(ctx context.Context, conn net.Conn, hello ard
 				status = 1
 			} else {
 				effectGuard = func() error { return errors.Join(recheck(), r.descriptorIntroduction(hello, proof)) }
-				if err := effectGuard(); err != nil {
-					return err
-				}
 			}
 		}
 	}
