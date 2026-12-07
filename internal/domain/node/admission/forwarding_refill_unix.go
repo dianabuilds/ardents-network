@@ -32,6 +32,10 @@ func RefillChannel(ctx context.Context, c receiver.Channel, original receiving.G
 		if err != nil {
 			return nil, err
 		}
-		return c.HoldRefillReservation(additional.ReleaseJoined)
+		release, err := c.HoldRefillReservation(additional.ReturnThroughOriginal)
+		if err != nil {
+			return additional.ReleaseJoined, err
+		}
+		return release, nil
 	})
 }

@@ -185,11 +185,14 @@ arithmetic remains portable and has independent directional tests.
 work through the same Budget and exact original Reservation. It retains its
 WorkUntil/HoldUntil and termination dependency; it adds no new period, deadline
 or cleanup allowance. Foreign, released, sealed or chained handles refuse.
-Consumers join physical work and return additions before the original. Early
-original Release seals further additions and returns ErrReservationInUse without
-returning capacity. Copies share the same lifecycle. Uncertain addition/refund
-retains the original dependency and terminal failure rather than retrying a
-possibly committed return.
+Consumers join physical work and return additions before releasing the original.
+For a fully joined channel, each joined addition can transfer its return to
+the original reservation. This seals further additions and retains the debit.
+The original releases the combined capacity in one journal transaction once
+every addition has returned or transferred its return. An early original
+Release seals further additions and returns ErrReservationInUse without
+returning capacity. Copies share the same lifecycle. An uncertain addition or
+return keeps its original failure and prevents a second refund.
 
 `JointTraffic` declares maximum Tx, Rx and their shared Total: both component
 maxima fit Total and together cover it. Provider `tx` costs Tx, `rx` costs Rx,

@@ -117,3 +117,36 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 	}
 	return addition, nil
 }
+
+// ReturnThroughOriginal transfers a joined addition's return to its original
+// reservation. It seals the original to further additions and keeps the debit
+// held until the original is released. Call only after this addition's
+// physical work has joined and when the same caller will release the original.
+func (reservation *Reservation) ReturnThroughOriginal() error {
+	if reservation == nil || reservation.reservationState == nil || reservation.parent == nil {
+		return ErrInvalid
+	}
+	p := reservation.parent
+	p.mu.Lock()
+	if p.additionErr != nil {
+		// The original cannot come back through its normal release. Return
+		// this independently known addition using its existing release path.
+		p.mu.Unlock()
+		return reservation.ReleaseJoined()
+	}
+	defer p.mu.Unlock()
+	reservation.mu.Lock()
+	defer reservation.mu.Unlock()
+	if reservation.released {
+		return reservation.err
+	}
+	if reservation.bytes > math.MaxUint64-p.bytes {
+		return ErrInvalid
+	}
+
+	p.sealed = true
+	p.bytes += reservation.bytes
+	p.borrowers--
+	reservation.released = true
+	return nil
+}
