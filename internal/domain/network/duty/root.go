@@ -30,11 +30,13 @@ func validateRootPermissions(root string) error {
 }
 
 func verifyRootClaim(root string, create bool) error {
-	return verifyRootEntries(root, create, true)
+	_, err := verifyRootEntries(root, create, true)
+	return err
 }
 
 func verifyRootCandidate(root string, create bool) error {
-	return verifyRootEntries(root, create, false)
+	_, err := verifyRootEntries(root, create, false)
+	return err
 }
 
 // verifyRootEntries validates the ownership marker and the bounded entry
@@ -42,14 +44,14 @@ func verifyRootCandidate(root string, create bool) error {
 // missing-marker clause: a claimed root may hold only the lock entry, while a
 // candidate root must be empty. The pre-lease candidate and post-lease claim
 // boundaries and every refusal are unchanged.
-func verifyRootEntries(root string, create, claim bool) error {
+func verifyRootEntries(root string, create, claim bool) (bool, error) {
 	marker, err := readBounded(filepath.Join(root, rootMarkerName), int64(len(rootMarker)))
 	if err == nil && !bytes.Equal(marker, []byte(rootMarker)) || err != nil && !os.IsNotExist(err) {
-		return errors.New("local role ownership marker is invalid")
+		return false, errors.New("local role ownership marker is invalid")
 	}
 	entries, readErr := os.ReadDir(root)
 	if readErr != nil || len(entries) > 9 {
-		return errors.New("local role root exceeds its entry bound")
+		return false, errors.New("local role root exceeds its entry bound")
 	}
 	if os.IsNotExist(err) {
 		uninitialized := !create || len(entries) != 0
@@ -57,22 +59,29 @@ func verifyRootEntries(root string, create, claim bool) error {
 			uninitialized = !create || len(entries) != 1 || entries[0].Name() != rootLockName
 		}
 		if uninitialized {
-			return errors.New("refusing to claim an uninitialized local role root")
+			return false, errors.New("refusing to claim an uninitialized local role root")
 		}
 	}
+	hasStaging := false
 	for _, entry := range entries {
 		name := entry.Name()
+		staging := isStagingName(name)
 		allowed := name == rootMarkerName || name == rootLockName || name == "current" || name == "watermark" ||
-			strings.HasPrefix(name, "state-") || strings.HasPrefix(name, ".stage-") ||
-			strings.HasPrefix(name, ".current-") || strings.HasPrefix(name, ".watermark-")
+			strings.HasPrefix(name, "state-") || staging
 		if entry.IsDir() || !allowed {
-			return fmt.Errorf("unknown local role entry %q", name)
+			return false, fmt.Errorf("unknown local role entry %q", name)
 		}
+		hasStaging = hasStaging || staging
 	}
-	return nil
+	return hasStaging, nil
 }
 
-func prepareRoot(root string, create bool) error {
+func isStagingName(name string) bool {
+	return strings.HasPrefix(name, ".stage-") || strings.HasPrefix(name, ".current-") || strings.HasPrefix(name, ".watermark-")
+}
+
+func prepareRoot(root string, create bool, lease rootLease, syncDirectory func(string) error) error {
+	changing := false
 	markerPath := filepath.Join(root, rootMarkerName)
 	marker, err := readBounded(markerPath, int64(len(rootMarker)))
 	if err != nil {
@@ -86,6 +95,10 @@ func prepareRoot(root string, create bool) error {
 		if readErr != nil || len(entries) != 1 || entries[0].Name() != rootLockName {
 			return errors.New("refusing to claim a non-empty local role root")
 		}
+		if err := lease.beginDirectoryChange(); err != nil {
+			return err
+		}
+		changing = true
 		if err := writeExclusive(markerPath, []byte(rootMarker)); err != nil {
 			return err
 		}
@@ -98,7 +111,13 @@ func prepareRoot(root string, create bool) error {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if strings.HasPrefix(name, ".stage-") || strings.HasPrefix(name, ".current-") || strings.HasPrefix(name, ".watermark-") {
+		if isStagingName(name) {
+			if !changing {
+				if err := lease.beginDirectoryChange(); err != nil {
+					return err
+				}
+				changing = true
+			}
 			if entry.IsDir() || os.Remove(filepath.Join(root, name)) != nil {
 				return errors.New("local role staging entry is invalid")
 			}
@@ -108,7 +127,13 @@ func prepareRoot(root string, create bool) error {
 			return fmt.Errorf("unknown local role entry %q", name)
 		}
 	}
-	return durablefile.SyncDirectory(root)
+	if err := syncDirectory(root); err != nil {
+		return err
+	}
+	if changing || !lease.directoryConfirmed() {
+		lease.directorySynced()
+	}
+	return nil
 }
 
 func writeExclusive(path string, raw []byte) error {

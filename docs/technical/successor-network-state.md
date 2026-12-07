@@ -360,6 +360,16 @@ unchanged when its newly acquired native lease releases successfully. A real
 release failure remains joined with that cancellation; consumers must not
 classify arbitrary wrapped physical failures as ordinary caller retirement.
 
+The participation lease records unconfirmed directory changes before creating,
+renaming or removing journal entries. A failed directory sync leaves that
+record in place even when staging names have disappeared. An empty lease
+record from an existing journal requires confirmation. A live Node check
+reuses directory confirmation only for the previously observed generation,
+with a clean lease record and no staging entries. It still acquires the same
+exclusive lease and verifies the current generation and producer. Recovery
+continues to synchronize the directory and restore a pointer from its durable
+watermark before a check can publish the recovered observation.
+
 `NodeParticipationFacts.OriginalNodeRestriction` is the separate Network-owned
 projection consumed only by the private `duty.OpenNodeProducer` invocation.
 It validates the same assignment/family/bounds and produces one `node-duty`

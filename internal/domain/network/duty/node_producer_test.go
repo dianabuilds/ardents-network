@@ -9,7 +9,159 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
+
+func TestNodeProducerCheckRetriesUnsyncedStagingRemoval(t *testing.T) {
+	producer, config, failSync, syncs := openObservedNodeProducer(t)
+	for range 3 {
+		if err := producer.Check(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if *syncs != 0 {
+		t.Fatalf("confirmed history triggered %d directory syncs", *syncs)
+	}
+
+	staging := filepath.Join(config.Root, ".stage-interrupted")
+	if err := writeOwnedFixture(staging, []byte("interrupted")); err != nil {
+		t.Fatal(err)
+	}
+	*failSync = true
+	for range 2 {
+		if err := producer.Check(); !errors.Is(err, errNodeDirectorySync) {
+			t.Fatalf("check accepted an unsynced removal: %v", err)
+		}
+		if _, err := os.Stat(staging); !os.IsNotExist(err) {
+			t.Fatalf("staging was not removed before sync: %v", err)
+		}
+	}
+	*failSync = false
+	for range 2 {
+		if err := producer.Check(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if *syncs != 3 {
+		t.Fatalf("two failures and one confirmation triggered %d directory syncs", *syncs)
+	}
+}
+
+func TestNodeProducerCheckRecoversInterruptedPublication(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		visibleCurrent bool
+	}{
+		{name: "missing current"},
+		{name: "visible current before directory sync", visibleCurrent: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			producer, config, failSync, syncs := openObservedNodeProducer(t)
+			previous := producer.original.current
+			next := interruptForeignPublication(t, config, test.visibleCurrent)
+			*syncs = 0
+			*failSync = true
+			for range 2 {
+				if err := producer.Check(); !errors.Is(err, errNodeDirectorySync) {
+					t.Fatalf("check accepted an unconfirmed generation: %v", err)
+				}
+				if producer.original.current != previous {
+					t.Fatal("failed directory sync advanced the producer's generation")
+				}
+			}
+			*failSync = false
+			for range 2 {
+				if err := producer.Check(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pointer, err := os.ReadFile(filepath.Join(config.Root, "current"))
+			if err != nil || string(pointer) != next+"\n" || producer.original.current != next || *syncs != 3 {
+				t.Fatalf("recovery current = %q, producer = %q, syncs = %d, err = %v", pointer, producer.original.current, *syncs, err)
+			}
+		})
+	}
+}
+
+var errNodeDirectorySync = errors.New("directory sync failed")
+
+func openObservedNodeProducer(t *testing.T) (*NodeProducer, Config, *bool, *int) {
+	t.Helper()
+	failSync, syncs := false, 0
+	now := time.Unix(1800000000, 0).UTC()
+	config := Config{
+		Root:   filepath.Join(t.TempDir(), "roles"),
+		Clock:  func() time.Time { return now },
+		Create: true,
+		syncDirectory: func(root string) error {
+			syncs++
+			if failSync {
+				return errNodeDirectorySync
+			}
+			return durablefile.SyncDirectory(root)
+		},
+	}
+	facts := NodeParticipation{Identity: [32]byte{1}, FamilyID: [32]byte{2}, Assignment: "initiator", EpochUntil: now.Add(time.Minute), RecordUntil: now.Add(2 * time.Minute)}
+	producer, err := OpenNodeProducer(t.Context(), config, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		failSync = false
+		if err := producer.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := producer.Live(); err != nil {
+		t.Fatal(err)
+	}
+	config.Create = false
+	syncs = 0
+	return producer, config, &failSync, &syncs
+}
+
+func interruptForeignPublication(t *testing.T, config Config, visibleCurrent bool) string {
+	t.Helper()
+	store, err := OpenOperation(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	pointer := filepath.Join(config.Root, "current")
+	if err := os.Remove(pointer); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(pointer, 0700); err != nil {
+		t.Fatal(err)
+	}
+	foreign := Duty{Identity: [32]byte{9}, Family: [32]byte{10}, Class: "direct-source", State: "live", NotAfter: config.Clock().Add(time.Minute)}
+	if err := store.Replace([32]byte{11}, []Duty{foreign}); err == nil {
+		t.Fatal("obstructed pointer replacement unexpectedly succeeded")
+	}
+	generation, next, present, err := loadWatermark(config.Root)
+	if err != nil || !present || generation != store.state.Generation+1 || store.lease.directoryConfirmed() {
+		t.Fatalf("failed replacement did not retain an unconfirmed successor: %d %q %t %v", generation, next, present, err)
+	}
+	if err := os.Remove(pointer); err != nil {
+		t.Fatal(err)
+	}
+	if visibleCurrent {
+		// Show the exact post-rename prefix without the final directory sync.
+		staging := filepath.Join(config.Root, ".current-interrupted")
+		if err := writeOwnedFixture(staging, []byte(next+"\n")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(staging, pointer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return next
+}
 
 func TestOriginalRendezvousNodeProducerRetainsConflictThroughExpiredWorkJoin(t *testing.T) {
 	now := time.Unix(1800000000, 0).UTC()

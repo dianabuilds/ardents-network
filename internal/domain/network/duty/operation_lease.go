@@ -15,12 +15,16 @@ const operationLeaseWait = time.Second
 // not adopt a competing initializer. Long-lived owners use Open and continue
 // to refuse duplicate ownership.
 func OpenOperation(ctx context.Context, input Config) (*Store, error) {
+	return openOperation(ctx, input, "")
+}
+
+func openOperation(ctx context.Context, input Config, confirmedCurrent string) (*Store, error) {
 	if ctx == nil {
 		return nil, errors.New("local role operation context is absent")
 	}
 	bounded, cancel := context.WithTimeout(ctx, operationLeaseWait)
 	defer cancel()
-	return open(input, bounded)
+	return openStoreMode(input, bounded, false, false, confirmedCurrent)
 }
 
 func acquireOperationLeaseMode(ctx context.Context, root string, create bool) (rootLease, error) {

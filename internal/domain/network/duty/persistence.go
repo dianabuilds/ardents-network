@@ -15,7 +15,7 @@ import (
 
 var stateName = durablefile.GenerationName
 
-func loadState(root string) (durableState, string, error) {
+func loadState(root string, lease rootLease) (durableState, string, error) {
 	watermarkGeneration, watermarkName, hasWatermark, err := loadWatermark(root)
 	if err != nil {
 		return durableState{}, "", err
@@ -29,7 +29,7 @@ func loadState(root string) (durableState, string, error) {
 		if loadErr != nil || state.Generation != watermarkGeneration {
 			return durableState{}, "", errors.New("local role watermark target is invalid")
 		}
-		if err := replaceFile(root, "current", "current", watermarkName+"\n"); err != nil {
+		if err := recoverCurrent(root, lease, watermarkName); err != nil {
 			return durableState{}, "", err
 		}
 		return state, watermarkName, nil
@@ -55,11 +55,22 @@ func loadState(root string) (durableState, string, error) {
 			return durableState{}, "", errors.New("local role watermark target is invalid")
 		}
 		current = watermarkName
-		if err := replaceFile(root, "current", "current", current+"\n"); err != nil {
+		if err := recoverCurrent(root, lease, current); err != nil {
 			return durableState{}, "", err
 		}
 	}
 	return state, current, nil
+}
+
+func recoverCurrent(root string, lease rootLease, name string) error {
+	if err := lease.beginDirectoryChange(); err != nil {
+		return err
+	}
+	if err := replaceFile(root, "current", "current", name+"\n"); err != nil {
+		return err
+	}
+	lease.directorySynced()
+	return nil
 }
 
 func loadGeneration(root, name string) (durableState, error) {
@@ -116,6 +127,10 @@ func (store *Store) commit(next durableState) error {
 		return errors.New("local role state exceeds its byte bound")
 	}
 	name := sha256Hex(raw)
+	if err := store.lease.beginDirectoryChange(); err != nil {
+		store.failed = err
+		return err
+	}
 	if err := writeGeneration(store.root, name, raw); err != nil {
 		store.failed = err
 		return err
@@ -132,6 +147,7 @@ func (store *Store) commit(next durableState) error {
 		store.failed = err
 		return err
 	}
+	store.lease.directorySynced()
 	store.state, store.current = next, name
 	return nil
 }

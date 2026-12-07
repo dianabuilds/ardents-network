@@ -91,7 +91,7 @@ func (handle *NodeProducer) Check() error {
 	if err := original.permit(); err != nil {
 		return err
 	}
-	store, err := OpenOperation(original.caller, original.config)
+	store, err := openOperation(original.caller, original.config, original.current)
 	if err != nil {
 		return err
 	}

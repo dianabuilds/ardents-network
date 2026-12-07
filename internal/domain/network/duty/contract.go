@@ -11,6 +11,8 @@ type Config struct {
 	Root   string
 	Clock  func() time.Time
 	Create bool
+
+	syncDirectory func(string) error
 }
 
 // Duty is one authenticated or locally retained conflict fact. NotAfter is the

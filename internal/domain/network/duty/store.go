@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
 // Open claims one initialized local-role root, or creates it only when Create
@@ -32,7 +34,7 @@ func Initialize(ctx context.Context, input Config) error {
 }
 
 func openMode(input Config, ctx context.Context, fresh bool) (openedStore *Store, resultErr error) {
-	return openStoreMode(input, ctx, fresh, false)
+	return openStoreMode(input, ctx, fresh, false, "")
 }
 
 // OpenRetainedOperation holds an existing participation lease without cleaning
@@ -44,10 +46,10 @@ func OpenRetainedOperation(ctx context.Context, input Config) (*Store, error) {
 	}
 	bounded, cancel := context.WithTimeout(ctx, operationLeaseWait)
 	defer cancel()
-	return openStoreMode(input, bounded, false, true)
+	return openStoreMode(input, bounded, false, true, "")
 }
 
-func openStoreMode(input Config, ctx context.Context, fresh, retained bool) (openedStore *Store, resultErr error) {
+func openStoreMode(input Config, ctx context.Context, fresh, retained bool, confirmedCurrent string) (openedStore *Store, resultErr error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -115,24 +117,38 @@ func openStoreMode(input Config, ctx context.Context, fresh, retained bool) (ope
 			return nil, err
 		}
 	}
-	if err := verifyRootClaim(root, input.Create); err != nil {
+	hasStaging, err := verifyRootEntries(root, input.Create, true)
+	if err != nil {
 		return nil, err
 	}
-	readHistory := loadState
+	syncDirectory := input.syncDirectory
+	if syncDirectory == nil {
+		syncDirectory = durablefile.SyncDirectory
+	}
+	var state durableState
+	var current string
 	if retained {
 		if err := validateRetainedRootPermissions(root); err != nil {
 			return nil, err
 		}
-		readHistory = readRetainedHistory
+		state, current, err = readRetainedHistory(root)
 	} else {
 		if err := validateRootPermissions(root); err != nil {
 			return nil, err
 		}
-		if err := prepareRoot(root, input.Create); err != nil {
-			return nil, err
+		// A live observer can reuse directory confirmation only for the same
+		// generation. Recovery still runs under this exact exclusive lease.
+		prepare := confirmedCurrent == "" || hasStaging || !lease.directoryConfirmed()
+		if prepare {
+			if err := prepareRoot(root, input.Create, lease, syncDirectory); err != nil {
+				return nil, err
+			}
+		}
+		state, current, err = loadState(root, lease)
+		if err == nil && !prepare && current != confirmedCurrent {
+			err = syncDirectory(root)
 		}
 	}
-	state, current, err := readHistory(root)
 	if err != nil {
 		return nil, err
 	}
