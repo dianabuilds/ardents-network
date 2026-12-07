@@ -299,6 +299,7 @@
         "symbols": [
           "tests/e2e/node/processfixture.FinishJoinDirection",
           "tests/e2e/node/processfixture.FundRouteStock",
+          "tests/e2e/node/processfixture.FundRouteStockCopies",
           "tests/e2e/node/processfixture.SignedDescriptorForAuthority",
           "tests/e2e/node/processfixture.TransferJoinDirection"
         ],

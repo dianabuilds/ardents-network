@@ -185,8 +185,12 @@ func AddDescriptorFixtureNodes(t testing.TB, spec *networkfixture.ClosedSpec, re
 }
 
 // AddJoinFixtureNodes binds independent Source, Responder and JOIN roles in the signed fixture.
-func AddJoinFixtureNodes(t testing.TB, spec *networkfixture.ClosedSpec, reservations map[[32]byte]func(), certificates map[[32]byte]tls.Certificate, carrier string, tcp bool) {
+func AddJoinFixtureNodes(t testing.TB, spec *networkfixture.ClosedSpec, reservations map[[32]byte]func(), certificates map[[32]byte]tls.Certificate, tcp bool) {
 	t.Helper()
+	carrier := epoch.CarrierClosedQUIC
+	if tcp {
+		carrier = epoch.CarrierClosedTCP
+	}
 	// Keep the independently signed issuer (11), replace the initial receiver
 	// with Source Entry (12), and add the remaining opposite-role duties.
 	spec.Nodes = spec.Nodes[:1]

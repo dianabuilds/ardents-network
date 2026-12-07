@@ -27,14 +27,14 @@ func TestJoinedReadDrainsAcceptedBytesWhileFundingIsHeld(t *testing.T) {
 }
 
 func TestJoinedWriteUsesPaidFramesBeforeRefillAcknowledgement(t *testing.T) {
-	for _, mode := range []string{"accept", "refuse"} {
+	for _, mode := range []string{"accept", "refuse", "close-after-terminal"} {
 		t.Run(mode, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { testJoinedWriteWithHeldAck(t, mode == "accept") })
+			synctest.Test(t, func(t *testing.T) { testJoinedWriteWithHeldAck(t, mode) })
 		})
 	}
 }
 
-func testJoinedWriteWithHeldAck(t *testing.T, accepted bool) {
+func testJoinedWriteWithHeldAck(t *testing.T, mode string) {
 	t.Helper()
 	ctx := t.Context()
 	claim := &joinedReadClaim{new(acquisitionLifetimeClaim)}
@@ -113,6 +113,11 @@ func testJoinedWriteWithHeldAck(t *testing.T, accepted bool) {
 	if got := <-paid; got.err != nil || got.n != len(first) || !s.HasRemaining(reserve) || s.HasRemaining(reserve+1) {
 		t.Fatal("wrong paid write count or remaining allowance", got)
 	}
+	if mode == "close-after-terminal" {
+		closeJoinedWithHeldAck(t, j, peer)
+		return
+	}
+	accepted := mode == "accept"
 	second := []byte("next paid frame")
 	blocked, physical := write(second), readFrame()
 	synctest.Wait()
@@ -158,6 +163,53 @@ func testJoinedWriteWithHeldAck(t *testing.T, accepted bool) {
 	remaining := uint64(32<<20 - 21 - ardp.HeaderSize - len(first) - ardp.HeaderSize - len(second))
 	if !s.HasRemaining(remaining) || s.HasRemaining(remaining+1) {
 		t.Fatal("refill erased intervening physical debits")
+	}
+}
+
+func closeJoinedWithHeldAck(t *testing.T, joined *Joined, peer net.Conn) {
+	t.Helper()
+	joined.acquisition.mu.Lock()
+	attempt := joined.funding
+	joined.acquisition.mu.Unlock()
+	if attempt == nil {
+		t.Fatal("missing original refill after physical ADMIT")
+	}
+
+	closing := make(chan error, 1)
+	go func() { closing <- joined.CloseAfterTerminal() }()
+	synctest.Wait()
+	if err := attempt.request.Err(); err != nil {
+		t.Fatal("orderly Close interrupted the selected ADMIT before ACK", err)
+	}
+	select {
+	case err := <-closing:
+		t.Fatal("orderly Close returned before ACK", err)
+	default:
+	}
+
+	ack, err := ardp.AcceptFrame(0, framing.Window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ardp.WriteFrame(peer, ack); err != nil {
+		t.Fatal(err)
+	}
+	<-attempt.Done()
+	if err := attempt.Err(); err != nil {
+		t.Fatal("orderly Close lost the selected ADMIT acknowledgement", err)
+	}
+	frame, err := ardp.ReadFrame(peer)
+	if err != nil || frame.Kind != ardp.KindClose || frame.Lane != 1 || !bytes.Equal(frame.Body, []byte{0}) {
+		t.Fatalf("local JOIN terminal = %+v, %v", frame, err)
+	}
+	if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{0}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-closing; err != nil {
+		t.Fatal("joined Close after acknowledgement and peer terminal", err)
+	}
+	if err, completed := joined.CleanupResult(); err != nil || !completed {
+		t.Fatalf("physical cleanup = (%v, %t)", err, completed)
 	}
 }
 

@@ -216,6 +216,11 @@ func TestNativeJoinUnmeteredInstallation(t *testing.T) {
 
 func provisionJoinPlatformStand(t *testing.T, metered bool) *joinPlatformStand {
 	t.Helper()
+	return provisionJoinPlatformStandForCarrier(t, metered, true, 100)
+}
+
+func provisionJoinPlatformStandForCarrier(t *testing.T, metered, tcp bool, hostingBudgetMiB uint64) *joinPlatformStand {
+	t.Helper()
 	ctx := t.Context()
 	binary := buildNodeCommand(t)
 	binaryBytes, err := os.ReadFile(binary)
@@ -285,8 +290,7 @@ func provisionJoinPlatformStand(t *testing.T, metered bool) *joinPlatformStand {
 	spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 	stand.sockets = make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
-	carrier := spec.Nodes[1].Carrier
-	processfixture.AddJoinFixtureNodes(t, &spec, stand.sockets, certificates, carrier, true)
+	processfixture.AddJoinFixtureNodes(t, &spec, stand.sockets, certificates, tcp)
 	bundle, err := networkfixture.BuildClosed(spec)
 	if err != nil {
 		t.Fatal(err)
@@ -355,7 +359,7 @@ func provisionJoinPlatformStand(t *testing.T, metered bool) *joinPlatformStand {
 	writable := []string{stand.stateRoot, stand.participationRoot, stand.spendRoot}
 	if metered {
 		start := time.Now().UTC().Truncate(time.Hour)
-		if err := hosting.Initialize(stand.hostingRoot, hosting.Policy{Provider: "JOIN installed test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: 100, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
+		if err := hosting.Initialize(stand.hostingRoot, hosting.Policy{Provider: "JOIN installed test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: hostingBudgetMiB, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
 			t.Fatal(err)
 		}
 		if err := chownInstalledNodeTree(stand.hostingRoot, stand.uid); err != nil {
