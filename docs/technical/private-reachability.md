@@ -40,9 +40,13 @@ never proof bytes, and survives worker loss until its exact context retires.
 Source's `DescriptorAcknowledgedFailure` retains the original failure after
 decoding a matching successful publish RESULT on that authenticated exchange.
 It preserves every final-currentness, role/lower termination and physical Close
-cause. This diagnostic fact grants neither joined cleanup nor current authority
-or Publisher readiness. The private response-termination responsibility remains
-inside Prefix; lookup and refusal do not create an acknowledged publish result.
+cause, including the Prefix checks that follow the joined exchange and the
+Source handle's own final original-source check. Each failure of that
+operation carries the mark once; a later cause stays beside it. This diagnostic
+fact grants neither joined cleanup nor current authority or Publisher readiness.
+The private response-termination responsibility remains inside Prefix; lookup,
+refusal and a RESULT that was never decoded do not create an acknowledged
+publish result.
 
 Proof verification, conflict rules, History and the Prefix exchange are
 portable. Store lease and durable publication use explicit Unix-family

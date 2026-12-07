@@ -124,3 +124,72 @@ func TestDescriptorResponseRequiresOriginalTermination(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// acknowledgedMarks walks the complete cause tree, including joined branches.
+func acknowledgedMarks(err error) int {
+	switch err := err.(type) {
+	case *DescriptorAcknowledgedFailure:
+		return 1 + acknowledgedMarks(err.Unwrap())
+	case interface{ Unwrap() []error }:
+		total := 0
+		for _, branch := range err.Unwrap() {
+			total += acknowledgedMarks(branch)
+		}
+		return total
+	case interface{ Unwrap() error }:
+		return acknowledgedMarks(err.Unwrap())
+	}
+	return 0
+}
+
+// The acknowledgement mark follows only a matching successful publish RESULT.
+// Every later cause of that same operation stays reachable beneath exactly one
+// mark; a failure that preceded the RESULT never acquires it.
+func TestDescriptorAcknowledgedFailureRetainsEachLaterCauseOnce(t *testing.T) {
+	currentness := errors.New("route original resolution duty changed")
+	closeCause := errors.New("route role Close failed")
+	markedExchange := errors.Join(acknowledgedFailure(true, errors.Join(currentness, closeCause)), currentness)
+	for _, tc := range []struct {
+		name         string
+		acknowledged bool
+		err          error
+		retained     bool
+		marks        int
+		reachable    []error
+	}{
+		{name: "failure before the RESULT", err: errors.Join(currentness, closeCause), reachable: []error{currentness, closeCause}},
+		{name: "successful exchange", acknowledged: true},
+		{name: "later check", acknowledged: true, err: currentness, marks: 1, reachable: []error{currentness}},
+		{name: "later joined causes", acknowledged: true, err: errors.Join(currentness, closeCause), marks: 1, reachable: []error{currentness, closeCause}},
+		{name: "marked exchange with a later check", acknowledged: true, err: markedExchange, retained: true, marks: 1, reachable: []error{currentness, closeCause}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := acknowledgedFailure(tc.acknowledged, tc.err)
+			if (result != nil) != (tc.err != nil) || tc.retained && result != tc.err {
+				t.Fatal("later failure changed the exchange result", result)
+			}
+			for _, cause := range tc.reachable {
+				if !errors.Is(result, cause) {
+					t.Error("later failure lost an original cause", cause, result)
+				}
+			}
+			if marks := acknowledgedMarks(result); marks != tc.marks {
+				t.Errorf("acknowledgement marks = %d, want %d: %v", marks, tc.marks, result)
+			}
+		})
+	}
+}
+
+// A Source handle that already retired refuses before any exchange. No RESULT
+// was decoded, so its refusal carries no acknowledgement mark.
+func TestSourceHandleRefusalBeforeDescriptorExchangeIsUnacknowledged(t *testing.T) {
+	scope := &SourceScope{ctx: t.Context(), config: Config{Deadline: time.Now().Add(time.Minute)}}
+	scope.self = scope
+	handle := &SourceHandle{owner: scope, generation: &sourceGeneration{owner: scope, physical: &Prefix{}}}
+	handle.self = handle
+	handle.Close()
+	end := time.Now().Add(time.Minute).UTC().Truncate(time.Second)
+	if err := handle.PublishDescriptor(t.Context(), end, nil, nil); err == nil || err.Error() != "original Source handle retired" || acknowledgedMarks(err) != 0 {
+		t.Fatal("retired Source handle refusal changed", err)
+	}
+}

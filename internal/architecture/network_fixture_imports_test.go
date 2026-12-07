@@ -184,7 +184,7 @@ func networkFixtureImport(source, dependency, local string, localImport bool) im
 			return importAllowed
 		case "internal/domain/node/receive/responder_startup_linux_test.go", "internal/domain/node/receive/join_fixture_linux_test.go":
 			return importAllowed
-		case "internal/domain/node/receive/descriptor_retirement_linux_test.go":
+		case "internal/domain/node/receive/descriptor_acknowledgement_linux_test.go", "internal/domain/node/receive/descriptor_retirement_linux_test.go":
 			return importAllowed
 		case "internal/domain/node/receive/publication_registration_linux_test.go", "tests/e2e/endpoint/service_instance_linux.go":
 			return importAllowed

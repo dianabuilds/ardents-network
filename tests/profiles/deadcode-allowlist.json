@@ -1165,6 +1165,8 @@
           "internal/domain/route/prefix.Prefix.ResolveRendezvous",
           "internal/domain/route/prefix.Prefix.checkIntroductionDuty",
           "internal/domain/route/prefix.Prefix.openIntroductionChannel",
+          "internal/domain/route/prefix.Prefix.publishDescriptor",
+          "internal/domain/route/prefix.acknowledgedFailure",
           "internal/domain/route/prefix.finishDescriptorResponse",
           "internal/domain/route/selection.Leg.SubmissionDuty",
           "internal/domain/route/transport.MarkUnstartedWrite",

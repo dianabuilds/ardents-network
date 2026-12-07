@@ -25,7 +25,9 @@ func (err DescriptorRefusal) Error() string {
 }
 
 // DescriptorAcknowledgedFailure retains a failure after this original publish
-// exchange decoded a matching successful Store RESULT. It is diagnostic evidence
+// exchange decoded a matching successful Store RESULT: a joined role, lower or
+// physical Close cause, a later Prefix currentness check, or the retaining
+// Source handle's own final original-source check. It is diagnostic evidence
 // only: neither this result nor its remote ACK grants joined cleanup, current
 // authority or Publisher readiness. Its cause is constructed solely by Source.
 type DescriptorAcknowledgedFailure struct{ cause error }
@@ -44,20 +46,44 @@ func (err *DescriptorAcknowledgedFailure) Unwrap() error {
 	return err.cause
 }
 
+// acknowledgedFailure keeps the matching successful Store RESULT that this
+// original publish exchange already decoded for a failure that followed it.
+// A failed exchange already carries that mark; its later checks stay beside
+// the mark instead of nesting a second one.
+func acknowledgedFailure(acknowledged bool, err error) error {
+	if !acknowledged || err == nil {
+		return err
+	}
+	var retained *DescriptorAcknowledgedFailure
+	if errors.As(err, &retained) {
+		return err
+	}
+	return &DescriptorAcknowledgedFailure{cause: err}
+}
+
 // PublishDescriptor carries untrusted public signed input to a genuine receiving
 // Store. Success is that operation's durable Store ACK, never Publisher readiness.
 func (p *Prefix) PublishDescriptor(caller context.Context, end time.Time, raw []byte, excluded []route.Member) error {
-	_, err := p.descriptor(caller, end, ardp.DescriptorRequest{Operation: ardp.DescriptorPublish, Proof: raw}, nil, excluded)
+	_, err := p.publishDescriptor(caller, end, raw, excluded)
 	return err
+}
+
+// publishDescriptor also reports whether this original exchange decoded its
+// matching successful Store RESULT. The retaining Source handle keeps that
+// fact for its own final check after the joined exchange.
+func (p *Prefix) publishDescriptor(caller context.Context, end time.Time, raw []byte, excluded []route.Member) (bool, error) {
+	acknowledged, _, err := p.descriptor(caller, end, ardp.DescriptorRequest{Operation: ardp.DescriptorPublish, Proof: raw}, nil, excluded)
+	return acknowledged, err
 }
 
 func (h *SourceHandle) PublishDescriptor(ctx context.Context, end time.Time, raw []byte, excluded []route.Member) error {
 	if err := h.Check(); err != nil {
 		return err
 	}
-	err := h.generation.physical.PublishDescriptor(ctx, end, raw, excluded)
+	acknowledged, err := h.generation.physical.publishDescriptor(ctx, end, raw, excluded)
 	if err == nil {
-		err = h.Check()
+		// The handle reobserves its original Source after the joined exchange.
+		err = acknowledgedFailure(acknowledged, h.Check())
 	}
 	return err
 }
@@ -68,21 +94,25 @@ func (p *Prefix) LookupDescriptor(caller context.Context, end time.Time, target 
 	if history == nil {
 		return reachability.Descriptor{}, errors.New("route private lookup history absent")
 	}
-	return p.descriptor(caller, end, ardp.DescriptorRequest{Operation: ardp.DescriptorLookup, Target: target}, history, excluded)
+	_, proof, err := p.descriptor(caller, end, ardp.DescriptorRequest{Operation: ardp.DescriptorLookup, Target: target}, history, excluded)
+	return proof, err
 }
 
-func (p *Prefix) descriptor(caller context.Context, end time.Time, request ardp.DescriptorRequest, history *reachability.History, excluded []route.Member) (_ reachability.Descriptor, result error) {
+// descriptor reports acknowledged only for a publish whose matching successful
+// Store RESULT was decoded on this exchange. The exchange retains that fact
+// for every later failure of this same operation.
+func (p *Prefix) descriptor(caller context.Context, end time.Time, request ardp.DescriptorRequest, history *reachability.History, excluded []route.Member) (acknowledged bool, _ reachability.Descriptor, result error) {
 	if caller != nil {
 		if bound, ok := caller.Deadline(); ok && bound.Before(end) {
 			end = bound.UTC().Truncate(time.Second)
 		}
 	}
 	if p == nil || p.bootstrap || p.config.Leg.EntryMember.RoleDomain != 1 || caller == nil || end != end.UTC().Truncate(time.Second) || !time.Now().Before(end) || end.After(p.config.Deadline) || end.After(time.Now().Add(admission.ControlClass.Lifetime())) {
-		return reachability.Descriptor{}, errors.New("route Descriptor original Source or bounds invalid")
+		return false, reachability.Descriptor{}, errors.New("route Descriptor original Source or bounds invalid")
 	}
 	ctx, cancel, opening, err := p.beginTerminalOpening(caller, end)
 	if err != nil {
-		return reachability.Descriptor{}, err
+		return false, reachability.Descriptor{}, err
 	}
 	defer opening.finish()
 	defer cancel()
@@ -103,12 +133,12 @@ func (p *Prefix) descriptor(caller context.Context, end time.Time, request ardp.
 	}
 	view, err := p.observeOriginal()
 	if err = errors.Join(err, checkLocal()); err != nil {
-		return reachability.Descriptor{}, err
+		return false, reachability.Descriptor{}, err
 	}
 	excluded = append([]route.Member(nil), excluded...)
 	duty, err := p.config.Leg.ResolutionDuty(view, excluded)
 	if err != nil {
-		return reachability.Descriptor{}, err
+		return false, reachability.Descriptor{}, err
 	}
 	authority := role.Authority{Current: p.observeOriginal, Duty: duty, Profile: p.config.Leg.Profile}
 	check := func() error {
@@ -126,108 +156,108 @@ func (p *Prefix) descriptor(caller context.Context, end time.Time, request ardp.
 		return checkLocal()
 	}
 	if err := check(); err != nil {
-		return reachability.Descriptor{}, err
+		return false, reachability.Descriptor{}, err
 	}
 	var lookup *reachability.Lookup
 	if request.Operation == ardp.DescriptorLookup {
 		lookup, err = history.Begin(ctx, request.Target, p.config.Leg.Profile.Network, p.config.Leg.Profile.Digest, check)
 		if err != nil {
-			return reachability.Descriptor{}, err
+			return false, reachability.Descriptor{}, err
 		}
 		defer lookup.Finish()
 		ctx = lookup.Context()
 	}
 	if p.queues == nil {
-		return reachability.Descriptor{}, errors.New("route Descriptor queue owner absent")
+		return false, reachability.Descriptor{}, errors.New("route Descriptor queue owner absent")
 	}
 	release, err := p.queues.HoldChild(6 * (ardp.HeaderSize + ardp.DescriptorResultBodySize))
 	if err != nil {
-		return reachability.Descriptor{}, err
+		return false, reachability.Descriptor{}, err
 	}
 	defer release()
 	if _, err := rand.Read(request.Nonce[:]); err != nil {
-		return reachability.Descriptor{}, err
+		return false, reachability.Descriptor{}, err
 	}
 	body, err := ardp.EncodeDescriptorRequest(request)
 	if err != nil {
-		return reachability.Descriptor{}, err
+		return false, reachability.Descriptor{}, err
 	}
 	defer clear(body)
-	payload, err := p.exchangeDescriptor(ctx, caller, end, authority, request, body, check)
+	payload, acknowledged, err := p.exchangeDescriptor(ctx, caller, end, authority, request, body, check)
 	defer clear(payload)
 	if err = errors.Join(err, check()); err != nil {
-		return reachability.Descriptor{}, err
+		return acknowledged, reachability.Descriptor{}, acknowledgedFailure(acknowledged, err)
 	}
 	if lookup != nil {
 		proof, err := lookup.Complete(payload, time.Now())
 		if err = errors.Join(err, check()); err != nil {
-			return reachability.Descriptor{}, err
+			return false, reachability.Descriptor{}, err
 		}
 		if err := proof.Current(time.Now()); err != nil {
-			return reachability.Descriptor{}, err
+			return false, reachability.Descriptor{}, err
 		}
-		return proof, nil
+		return acknowledged, proof, nil
 	}
-	return reachability.Descriptor{}, check()
+	return acknowledged, reachability.Descriptor{}, acknowledgedFailure(acknowledged, check())
 }
 
 // exchangeDescriptor joins every role/lower resource before history completion.
 // Its caller retains the original opening, context and copy reservation throughout.
-func (p *Prefix) exchangeDescriptor(ctx, caller context.Context, end time.Time, authority role.Authority, request ardp.DescriptorRequest, body []byte, check func() error) (payload []byte, result error) {
-	acknowledged := false
+// acknowledged is set only after the standard decoder matched a successful
+// publish RESULT on this authenticated exchange.
+func (p *Prefix) exchangeDescriptor(ctx, caller context.Context, end time.Time, authority role.Authority, request ardp.DescriptorRequest, body []byte, check func() error) (payload []byte, acknowledged bool, result error) {
 	defer func() {
 		// This runs after all original physical Close results have joined.
 		// Preserve their exact causes even when the remote Store already ACKed.
-		if acknowledged && result != nil {
-			result = &DescriptorAcknowledgedFailure{cause: result}
-		}
+		result = acknowledgedFailure(acknowledged, result)
 	}()
 	releaseControl, err := p.interior.HoldControl()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer releaseControl()
 	lane, interruption, err := p.openRoleLane(ctx, caller, authority.Duty, ardp.PurposeReachability, end)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer lane.Finish()
 	defer func() { result = errors.Join(result, lane.Close()) }()
 	defer interruption.join()
 	member, err := authority.Member()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	conn, _, err := p.presentRoleLane(ctx, caller, lane, authority, member, ardp.PurposeReachability, end, end, false)
 	if conn != nil {
 		defer func() { result = errors.Join(result, conn.Close()) }()
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := check(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindOperation, Body: body}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := check(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	frame, err := ardp.ReadFrame(conn)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer clear(frame.Body)
 	if frame.Kind != ardp.KindResult || frame.Lane != 0 {
-		return nil, errors.New("route Descriptor lane-zero RESULT required")
+		return nil, false, errors.New("route Descriptor lane-zero RESULT required")
 	}
 	status, borrowed, err := ardp.DecodeDescriptorResult(frame.Body, request.Operation, request.Nonce)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	acknowledged = request.Operation == ardp.DescriptorPublish && status == 0
-	return finishDescriptorResponse(conn, lane, borrowed, status, check)
+	payload, result = finishDescriptorResponse(conn, lane, borrowed, status, check)
+	return payload, acknowledged, result
 }
 
 // finishDescriptorResponse retains the decoded original RESULT through final

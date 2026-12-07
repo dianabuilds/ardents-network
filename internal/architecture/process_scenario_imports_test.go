@@ -357,6 +357,14 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 				"internal/domain/route/transport", "internal/domain/route/transport/tls":
 				return importAllowed
 			}
+		case "internal/domain/node/receive/descriptor_acknowledgement_linux_test.go":
+			switch local {
+			case "internal/domain/admission", "internal/domain/admission/receiving", "internal/domain/endpoint/funding", "internal/domain/hosting",
+				"internal/domain/network", "internal/domain/reachability", "internal/domain/route/prefix", "internal/domain/route/receiver",
+				"internal/domain/route/role", "internal/domain/route/selection", "internal/domain/route/transport",
+				"tests/epochfixture/network", "tests/e2e/node/processfixture":
+				return importAllowed
+			}
 		case "internal/domain/node/receive/descriptor_retirement_linux_test.go":
 			switch local {
 			case "internal/domain/admission", "internal/domain/admission/issuer", "internal/domain/admission/quota", "internal/domain/admission/receiving",
