@@ -58,10 +58,9 @@ func installedProgressReporter(out io.Writer) func(context.Context, endpoint.Pro
 	}
 }
 
-// A requested shutdown is not a failed system-manager invocation once original
-// cleanup joins. Owners still retain their cancellation results; only the exit
-// projection treats an exclusively canceled result as expected. Any additional
-// failure, including one joined with cancellation, keeps the failed exit.
+// Treat an exclusively canceled result as expected when shutdown was requested.
+// The participant marks an independent physical Execution cleanup failure as
+// unavailable at its owner boundary, including one that wraps cancellation.
 func installedEndpointFailure(ctx context.Context, err error) int {
 	if err == nil {
 		return 0

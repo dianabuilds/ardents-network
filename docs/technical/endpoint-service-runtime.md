@@ -32,7 +32,9 @@ through shutdown and staging. When a Worker is active, signal only the main
 Endpoint process with
 `systemctl kill --kill-who=main --signal=SIGTERM ardents-endpoint.service`.
 Wait for the original process to exit successfully so Execution can join the
-Worker and its borrowers. Then stop both fixed activation sockets. A direct
+Worker and its borrowers. An independent Execution cleanup failure makes the
+original invocation fail even if its cause wraps the shutdown cancellation.
+Then stop both fixed activation sockets. A direct
 systemd Stop transaction can stop a dependent Worker before Endpoint has
 retired its own use and leave a failed Endpoint result. Staging verifies the
 original successful execution, both stopped activation sockets and the empty

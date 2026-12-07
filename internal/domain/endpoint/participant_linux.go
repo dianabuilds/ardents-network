@@ -73,7 +73,7 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		return phase, errors.Join(ErrUnavailable, err)
 	}
 	defer func() {
-		result = errors.Join(result, owner.Close())
+		result = withExecutionCleanup(result, owner.Close())
 	}()
 	if err := ctx.Err(); err != nil {
 		return phase, errors.Join(ErrUnavailable, err)
@@ -340,6 +340,15 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		startupMeasurement.End()
 		return "running", runParticipant(ctx, cancel, network.Wait, owner.Failed(), server, administrationFailure)
 	}
+}
+
+// Execution.Close reports its original physical cleanup failure. Tag it at the
+// owning boundary even when its cause wraps the same cancellation as a request.
+func withExecutionCleanup(result, cleanup error) error {
+	if cleanup == nil {
+		return result
+	}
+	return errors.Join(result, ErrUnavailable, cleanup)
 }
 
 // checkSelectedPermissions ties each original Stock owner to one freshly
