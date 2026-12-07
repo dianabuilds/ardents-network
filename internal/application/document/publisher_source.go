@@ -2,6 +2,7 @@ package document
 
 import (
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -30,8 +31,11 @@ func (owner *publisherConnections) supplySnapshotBlock(stream *publisherStream) 
 	owner.sourceReaders.Go(func() {
 		n, err := source.ReadAt(block, offset)
 		read := snapshotRead{id: id, block: block}
-		if n != len(block) || err != nil && !errors.Is(err, io.EOF) {
-			read.err = errors.New("retained Publisher snapshot read failed")
+		if n != len(block) && err == nil {
+			err = io.ErrUnexpectedEOF
+		}
+		if err != nil && (n != len(block) || !errors.Is(err, io.EOF)) {
+			read.err = fmt.Errorf("retained Publisher snapshot read failed: %w", err)
 		}
 		completed <- read
 	})

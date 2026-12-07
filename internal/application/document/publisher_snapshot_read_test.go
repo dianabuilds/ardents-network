@@ -7,9 +7,9 @@ import (
 	"io"
 	"net"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -267,7 +267,7 @@ func TestPublisherSnapshotCancellationInterruptsAndJoinsRead(t *testing.T) {
 				}
 				resume()
 				<-h.finished
-				if !errors.Is(h.err, context.Canceled) || strings.Contains(h.err.Error(), "retained Publisher snapshot read failed") != failRead {
+				if !errors.Is(h.err, context.Canceled) || errors.Is(h.err, io.ErrClosedPipe) != failRead {
 					t.Fatalf("Publisher result = %v", h.err)
 				}
 				if borrowed[0] != 0 {
@@ -284,13 +284,14 @@ func TestPublisherSnapshotReadOutcomes(t *testing.T) {
 		name    string
 		n       int
 		err     error
-		success bool
+		wantErr error
 	}{
-		{"full", 2, nil, true},
-		{"full with EOF", 2, io.EOF, true},
-		{"short", 1, nil, false},
-		{"short with EOF", 1, io.EOF, false},
-		{"full with failure", 2, io.ErrClosedPipe, false},
+		{"full", 2, nil, nil},
+		{"full with EOF", 2, io.EOF, nil},
+		{"short without error", 1, nil, io.ErrUnexpectedEOF},
+		{"short with EOF", 1, io.EOF, io.EOF},
+		{"full with failure", 2, io.ErrClosedPipe, io.ErrClosedPipe},
+		{"disk failure", 0, syscall.EIO, syscall.EIO},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -303,18 +304,68 @@ func TestPublisherSnapshotReadOutcomes(t *testing.T) {
 				h.admit(t, stream)
 				close(h.incoming)
 				<-h.finished
-				if test.success {
+				if test.wantErr == nil {
 					if h.err != nil {
 						t.Fatal(h.err)
 					}
 					stream.assertResponse(t, []byte("AB"))
 				} else {
-					if h.err == nil || h.err.Error() != "retained Publisher snapshot read failed" {
-						t.Fatalf("Publisher result = %v", h.err)
+					if !errors.Is(h.err, test.wantErr) {
+						t.Errorf("Publisher result = %v, want cause %v", h.err, test.wantErr)
 					}
 					stream.assertResponse(t, nil)
 				}
 			})
+		})
+	}
+}
+
+func TestPublisherSnapshotFileReadCauses(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		contents   []byte
+		closeEarly bool
+		wantErr    error
+	}{
+		{name: "complete", contents: []byte{0x80, 0x00}},
+		{name: "truncated", contents: []byte{0x80}, wantErr: io.EOF},
+		{name: "closed", contents: []byte{0x80, 0x00}, closeEarly: true, wantErr: os.ErrClosed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			file, err := os.CreateTemp(t.TempDir(), "snapshot")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = file.Close() })
+			if _, err := file.Write(test.contents); err != nil {
+				t.Fatal(err)
+			}
+			if test.closeEarly {
+				if err := file.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const snapshotSize = 2
+			source := io.NewSectionReader(file, 0, snapshotSize)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			h, _ := startSnapshotExchange(t, source, snapshotSize, true)
+			stream := newPublisherFixture(nil, nil)
+			h.admit(t, stream)
+			close(h.incoming)
+			select {
+			case <-h.finished:
+			case <-ctx.Done():
+				t.Fatal("Publisher did not join the Service")
+			}
+			if !errors.Is(h.err, test.wantErr) {
+				t.Errorf("Publisher result = %v, want cause %v", h.err, test.wantErr)
+			}
+			if test.wantErr == nil {
+				stream.assertResponse(t, test.contents)
+			} else {
+				stream.assertResponse(t, nil)
+			}
 		})
 	}
 }
@@ -334,7 +385,7 @@ func TestPublisherSnapshotClosedWorkerRetainsPhysicalFailure(t *testing.T) {
 		close(h.incoming)
 		resume()
 		<-h.finished
-		if h.err == nil || h.err.Error() != "retained Publisher snapshot read failed" {
+		if !errors.Is(h.err, io.ErrClosedPipe) {
 			t.Fatalf("Publisher lost its late source failure: %v", h.err)
 		}
 		stream.assertResponse(t, nil)
