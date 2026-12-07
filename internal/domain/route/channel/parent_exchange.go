@@ -65,7 +65,9 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		return err
 	}
 	defer clear(frame.Body)
-	if err := check(); err != nil {
+	// The steps before the output loop only set up local exchange state.
+	// Preserve cancellation here; the loop reobserves authority before writing.
+	if err := errors.Join(ctx.Err(), caller.Err(), s.ctx.Err()); err != nil {
 		return err
 	}
 	op, cancel := context.WithCancelCause(s.ctx)
