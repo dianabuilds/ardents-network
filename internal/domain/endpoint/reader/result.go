@@ -10,12 +10,13 @@ import (
 // resultStream owns the local duplex pipes and joined terminal result.
 // Execution owns the worker; Source owns authenticated network cleanup.
 type resultStream struct {
-	input  *io.PipeWriter
-	output *io.PipeReader
-	cancel context.CancelFunc
-	joined chan struct{}
-	done   chan endpointstream.Outcome
-	err    error
+	input   *io.PipeWriter
+	output  *io.PipeReader
+	cancel  context.CancelFunc
+	joined  chan struct{}
+	done    chan endpointstream.Outcome
+	err     error
+	cleanup error
 }
 
 func (stream *resultStream) Read(body []byte) (int, error)       { return stream.output.Read(body) }
@@ -33,4 +34,12 @@ func (stream *resultStream) Close() error {
 		<-stream.joined
 		return stream.err
 	}
+}
+
+// JoinedCleanup observes only the joined physical retirement receipt. The
+// full request outcome, including a logical refusal or cancellation, stays
+// with Close and the client's terminal Done outcome.
+func (stream *resultStream) JoinedCleanup() error {
+	<-stream.joined
+	return stream.cleanup
 }

@@ -80,3 +80,44 @@ func TestResultStreamCloseJoinsOriginalSettlement(t *testing.T) {
 		t.Fatal("repeated Close lost retained failure", err)
 	}
 }
+
+func TestResultStreamJoinedCleanupSeparatesPhysicalReceipt(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	request, input := io.Pipe()
+	output, response := io.Pipe()
+	defer request.Close()
+	defer response.Close()
+	release := make(chan struct{})
+	logical := errors.New("original request refused")
+	physical := errors.New("original physical cleanup failed")
+	stream := &resultStream{input: input, output: output, cancel: cancel, joined: make(chan struct{})}
+	go func() {
+		<-ctx.Done()
+		<-release
+		stream.err = errors.Join(logical, physical)
+		stream.cleanup = physical
+		close(stream.joined)
+	}()
+	completed := make(chan error, 1)
+	cleanup := make(chan error, 1)
+	go func() { completed <- stream.Close() }()
+	go func() { cleanup <- stream.JoinedCleanup() }()
+	<-ctx.Done()
+	select {
+	case <-completed:
+		t.Fatal("Close returned before original settlement")
+	case <-cleanup:
+		t.Fatal("JoinedCleanup returned before original settlement")
+	default:
+	}
+	close(release)
+	if err := <-completed; !errors.Is(err, logical) || !errors.Is(err, physical) {
+		t.Fatal("Close lost the full request outcome", err)
+	}
+	if err := <-cleanup; !errors.Is(err, physical) || errors.Is(err, logical) {
+		t.Fatal("JoinedCleanup lost the exact physical receipt", err)
+	}
+	if err := stream.JoinedCleanup(); !errors.Is(err, physical) || errors.Is(err, logical) {
+		t.Fatal("repeated JoinedCleanup changed the retained receipt", err)
+	}
+}

@@ -64,6 +64,14 @@ func newByteStreamResult(original context.Context, check func() error, pending *
 		}
 		err = errors.Join(err, pending.close(), ctx.Err(), check())
 		stream.err = err
+		// The joined worker receipt carries only actual physical retirement;
+		// the full request outcome above stays with the client. A missing
+		// original join still fails.
+		cleanup, complete := pending.read.worker.CleanupResult()
+		if !complete {
+			cleanup = errors.Join(cleanup, errors.New("original Reader worker cleanup did not join"))
+		}
+		stream.cleanup = cleanup
 		_ = request.CloseWithError(err)
 		_ = response.CloseWithError(err)
 		if err == nil {

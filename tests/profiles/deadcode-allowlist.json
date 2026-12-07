@@ -972,6 +972,7 @@
           "internal/domain/endpoint/reader.resultStream.Close",
           "internal/domain/endpoint/reader.resultStream.CloseInput",
           "internal/domain/endpoint/reader.resultStream.Done",
+          "internal/domain/endpoint/reader.resultStream.JoinedCleanup",
           "internal/domain/endpoint/reader.resultStream.Read",
           "internal/domain/endpoint/reader.resultStream.Write"
         ],

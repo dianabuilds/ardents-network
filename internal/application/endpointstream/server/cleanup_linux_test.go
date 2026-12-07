@@ -681,3 +681,157 @@ func TestStreamOutcomeRespectsOriginalWriteDeadline(t *testing.T) {
 		t.Fatal("original write deadline extended", n, err)
 	}
 }
+
+// receiptStream mirrors the original Reader resultStream contract: Close
+// returns the full request outcome including a logical refusal, while
+// JoinedCleanup returns only the joined physical cleanup receipt. The client
+// terminal outcome stays separate from both.
+type receiptStream struct {
+	done     chan endpointstream.Outcome
+	full     error
+	physical error
+	joined   chan struct{}
+}
+
+func (stream *receiptStream) Read([]byte) (int, error)            { return 0, io.EOF }
+func (stream *receiptStream) Write(body []byte) (int, error)      { return len(body), nil }
+func (stream *receiptStream) CloseInput() error                   { return nil }
+func (stream *receiptStream) Done() <-chan endpointstream.Outcome { return stream.done }
+func (stream *receiptStream) Close() error {
+	<-stream.joined
+	return stream.full
+}
+func (stream *receiptStream) JoinedCleanup() error {
+	<-stream.joined
+	return stream.physical
+}
+
+func newReceiptStream(outcome endpointstream.Outcome, full, physical error, joined chan struct{}) *receiptStream {
+	done := make(chan endpointstream.Outcome, 1)
+	done <- outcome
+	close(done)
+	return &receiptStream{done: done, full: full, physical: physical, joined: joined}
+}
+
+type receiptOwner struct {
+	streams []*receiptStream
+	calls   atomic.Uint32
+}
+
+func (owner *receiptOwner) Open(context.Context, endpointstream.Request) (endpointstream.Stream, error) {
+	index := int(owner.calls.Add(1)) - 1
+	if index >= len(owner.streams) {
+		return nil, errors.New("no further original fixture stream")
+	}
+	return owner.streams[index], nil
+}
+
+func dialReceiptClient(t *testing.T, path string, want endpointstream.Outcome) {
+	t.Helper()
+	client, err := endpointclient.Dial(t.Context(), path, endpointstream.Request{Destination: endpointstream.TargetLink, Value: "explicit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(client); err != nil {
+		t.Fatal(err)
+	}
+	if outcome := <-client.Done(); outcome != want {
+		t.Fatalf("client terminal outcome = %+v, want %+v", outcome, want)
+	}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A logical refusal with successful cleanup must not occupy the server's
+// physical cleanup slot or hide a later physical failure, in either order.
+func TestServerCleanupAccountingSeparatesLogicalRefusalFromPhysicalFailure(t *testing.T) {
+	logical := errors.New("original request logical refusal")
+	physical := errors.New("original physical cleanup failed")
+	logicalOutcome := endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: "authenticated byte stream did not complete"}
+	physicalOutcome := endpointstream.Outcome{Class: endpointstream.IndeterminateFailure, Reason: "byte-stream joined cleanup failed"}
+	for _, order := range []string{"logical first", "physical first"} {
+		t.Run(order, func(t *testing.T) {
+			joined := make(chan struct{})
+			close(joined)
+			logicalStream := newReceiptStream(logicalOutcome, logical, nil, joined)
+			physicalStream := newReceiptStream(physicalOutcome, physical, physical, joined)
+			first, second := logicalStream, physicalStream
+			firstOutcome, secondOutcome := logicalOutcome, physicalOutcome
+			if order == "physical first" {
+				first, second = physicalStream, logicalStream
+				firstOutcome, secondOutcome = physicalOutcome, logicalOutcome
+			}
+			path := shortClientSocketPath(t)
+			public, err := Listen(path, &receiptOwner{streams: []*receiptStream{first, second}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := public.(*server)
+			dialReceiptClient(t, path, firstOutcome)
+			dialReceiptClient(t, path, secondOutcome)
+			// Closing joins every handler before reading the final state.
+			err = srv.Close()
+			if !errors.Is(err, physical) || errors.Is(err, logical) {
+				t.Fatalf("server stop lost the exact physical cause: %v", err)
+			}
+			if repeated := srv.Close(); !errors.Is(repeated, physical) || errors.Is(repeated, logical) {
+				t.Fatalf("repeated Close lost the first physical cause: %v", repeated)
+			}
+		})
+	}
+}
+
+// Server.Close waits for the original cleanup, the client slot is released
+// only after that join, and a cancelled request with successful cleanup gives
+// a clean stop.
+func TestServerCloseWaitsForOriginalCleanupAndReleasesSlotAfterJoin(t *testing.T) {
+	release := make(chan struct{})
+	cancelled := newReceiptStream(endpointstream.Outcome{Class: endpointstream.LocalCancellation}, context.Canceled, nil, release)
+	joined := make(chan struct{})
+	close(joined)
+	normal := newReceiptStream(endpointstream.Outcome{Class: endpointstream.CleanClose}, nil, nil, joined)
+	path := shortClientSocketPath(t)
+	public, err := Listen(path, &receiptOwner{streams: []*receiptStream{cancelled, normal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := public.(*server)
+	first, err := endpointclient.Dial(t.Context(), path, endpointstream.Request{Destination: endpointstream.TargetLink, Value: "explicit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if outcome := <-first.Done(); outcome.Class != endpointstream.LocalCancellation {
+		t.Fatalf("cancelled client outcome = %+v", outcome)
+	}
+	if count := clientCount(srv); count != 1 {
+		t.Fatalf("held cleanup released its slot early: %d", count)
+	}
+	dialReceiptClient(t, path, endpointstream.Outcome{Class: endpointstream.CleanClose})
+	// The second handler finished; the first cleanup still holds its slot.
+	deadline := time.Now().Add(3 * time.Second)
+	for clientCount(srv) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("second client did not return its slot: %d", clientCount(srv))
+		}
+		time.Sleep(time.Millisecond)
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- srv.Close() }()
+	select {
+	case err := <-stopped:
+		t.Fatalf("Close returned before the original cleanup joined: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-stopped; err != nil {
+		t.Fatalf("cancelled request with successful cleanup poisoned the stop: %v", err)
+	}
+	awaitClientRelease(t, srv)
+	if repeated := srv.Close(); repeated != nil {
+		t.Fatalf("repeated Close lost the clean stop: %v", repeated)
+	}
+}

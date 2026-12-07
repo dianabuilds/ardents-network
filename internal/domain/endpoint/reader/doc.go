@@ -1,6 +1,7 @@
 // Package reader owns the application scenario for an original document or byte-stream Reader:
 // qualified operation, retained Source/history/selection, stream handoff, local
-// request/result projection, cancellation and joined retirement. Execution owns
+// request/result projection with a separate joined physical cleanup receipt,
+// cancellation and joined retirement. Execution owns
 // worker authority/results, Connection owns authenticated logical bytes, Route
 // owns physical termination, and funding coordinates existing Stock rights.
 // The participant supplies genuine retained owners and joins requests before

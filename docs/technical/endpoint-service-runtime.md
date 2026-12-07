@@ -377,11 +377,17 @@ response retains its existing grammar.
 
 Before attachment handoff, the AAI4 Reader server closes any Stream returned after
 setup cancellation or failure, including a deadline-reset failure. It joins
-that cleanup error with the local setup error and retains the first non-nil
-Stream cleanup failure across client turnover for its joined `Server.Close`
-result. Raw errors stay local; bounded refusal and cancellation precedence
-remain unchanged. Endpoint `readResult.Close` cancels and joins its Service/
-worker work before returning its retained result.
+that cleanup error with the local setup error. For its joined `Server.Close`
+result it retains the first non-nil physical cleanup failure across client
+turnover: when the original Stream exposes a joined physical receipt, only
+that receipt enters the stop accounting, while the full request outcome —
+including a logical refusal or cancellation with successful cleanup — stays
+with the client's terminal outcome. A Stream without a separate receipt keeps
+its Close result as the cleanup accounting. Raw errors stay local; bounded
+refusal and cancellation precedence remain unchanged. Endpoint
+`readResult.Close` cancels and joins its Service/worker work before returning
+its retained result; the Reader stream's separate joined receipt carries only
+the original worker's physical retirement.
 
 AAI4 Reader setup has an absolute 60-second bound from socket acceptance.
 Request input remains limited to 15 seconds from that same acceptance.

@@ -109,11 +109,17 @@ func (server *server) handle(local *net.UnixConn, acceptedAt time.Time) {
 		writeReaderRefusal(local, requestDeadline, err)
 		return
 	}
-	_, result, refusal := serveAttachment(server.ctx, local, deadline, func(ctx context.Context) (endpointstream.Stream, error) {
+	closed, result, refusal := serveAttachment(server.ctx, local, deadline, func(ctx context.Context) (endpointstream.Stream, error) {
 		return server.owner.Open(ctx, targetLink)
 	})
 	if refusal != nil {
 		writeReaderRefusal(local, deadline, refusal)
+	}
+	// The full request outcome belongs to its client. Only the original
+	// Stream knows its joined physical cleanup result; a logical refusal or
+	// cancellation with successful cleanup must not occupy the stop slot.
+	if original, ok := closed.(interface{ JoinedCleanup() error }); ok {
+		result = original.JoinedCleanup()
 	}
 	server.retainCleanupFailure(result)
 }
