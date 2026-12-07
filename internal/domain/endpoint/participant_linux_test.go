@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,6 +26,21 @@ func TestCanceledParticipantDoesNotReadStartupOrReportProgress(t *testing.T) {
 	}
 	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("startup root changed", err)
+	}
+}
+
+func TestInstalledExecutionCleanupPreservesFailureDuringRequestedShutdown(t *testing.T) {
+	for _, cleanup := range []error{context.Canceled, fmt.Errorf("original worker join: %w", context.Canceled)} {
+		if failure := withExecutionCleanup(context.Canceled, cleanup); !errors.Is(failure, ErrUnavailable) ||
+			!errors.Is(failure, cleanup) || !errors.Is(failure, context.Canceled) {
+			t.Fatalf("shutdown lost its independent Execution cleanup cause: %v", failure)
+		}
+	}
+	if got := withExecutionCleanup(context.Canceled, nil); got != context.Canceled {
+		t.Fatalf("clean Execution shutdown changed the request cancellation: %v", got)
+	}
+	if got := withExecutionCleanup(nil, nil); got != nil {
+		t.Fatalf("clean Execution join returned %v", got)
 	}
 }
 
