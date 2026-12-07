@@ -45,6 +45,8 @@ type Publisher struct {
 	flights     sync.WaitGroup
 	once        sync.Once
 	result      error
+
+	withdrawnSnapshotCleanup error // guarded by mu
 }
 
 type published struct {
@@ -59,6 +61,8 @@ type published struct {
 	retiring  atomic.Bool
 	once      sync.Once
 	result    error
+
+	snapshotCleanup error // retained by Close after joining the original file
 }
 
 func (owner *Publisher) Publish(context.Context) error {
@@ -290,6 +294,9 @@ func (owner *Publisher) Withdraw(caller context.Context) (result error) {
 	owner.mu.Unlock()
 	defer func() {
 		owner.mu.Lock()
+		if active != nil && owner.withdrawnSnapshotCleanup == nil {
+			owner.withdrawnSnapshotCleanup = active.snapshotCleanup
+		}
 		owner.withdrawing = false
 		owner.mu.Unlock()
 		owner.flights.Done()
@@ -337,7 +344,8 @@ func (publication *published) Close() error {
 			publication.result = errors.Join(publication.result, publication.serveErr)
 		}
 		if publication.snapshot != nil {
-			publication.result = errors.Join(publication.result, publication.snapshot.close())
+			publication.snapshotCleanup = publication.snapshot.close()
+			publication.result = errors.Join(publication.result, publication.snapshotCleanup)
 		}
 	})
 	return publication.result
@@ -358,9 +366,10 @@ func (owner *Publisher) Close() error {
 		owner.mu.Lock()
 		active := owner.active
 		owner.active = nil
+		owner.result = owner.withdrawnSnapshotCleanup
 		owner.mu.Unlock()
 		if active != nil {
-			owner.result = active.Close()
+			owner.result = errors.Join(owner.result, active.Close())
 		}
 	})
 	return owner.result

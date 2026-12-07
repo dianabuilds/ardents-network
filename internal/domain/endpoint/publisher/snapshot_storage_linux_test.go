@@ -11,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
@@ -374,6 +375,112 @@ func TestWithdrawJoinsOriginalSnapshotReceive(t *testing.T) {
 			if (result != nil) != wantFailure || errors.Is(result, os.ErrClosed) != tc.failClose || storage.busy.Load() {
 				t.Fatal("withdrawal result or storage reservation after physical join", result, storage.busy.Load())
 			}
+		})
+	}
+}
+
+type snapshotWithdrawal struct {
+	Control
+	entered chan struct{}
+	release <-chan struct{}
+}
+
+func (fixture snapshotWithdrawal) Withdraw(context.Context) error {
+	close(fixture.entered)
+	<-fixture.release
+	return nil
+}
+
+func TestPublisherCloseRetainsWithdrawnSnapshotCleanup(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		failClose  bool
+		concurrent bool
+	}{
+		{name: "subsequent failure", failClose: true},
+		{name: "concurrent failure", failClose: true, concurrent: true},
+		{name: "subsequent success"},
+		{name: "concurrent success", concurrent: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			file, err := os.CreateTemp(t.TempDir(), "snapshot")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if test.failClose {
+				if err := file.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			synctest.Test(t, func(t *testing.T) {
+				owner, storage := newSnapshotPublisher(t)
+				owner.ctx, owner.cancel = context.WithCancel(t.Context())
+				storage.busy.Store(true)
+				var releases int
+				entered, release := make(chan struct{}), make(chan struct{})
+				join := sync.OnceFunc(func() { close(release) })
+				defer join()
+				original := &published{
+					cancel: func() {},
+					handle: Publication{owner: snapshotWithdrawal{entered: entered, release: release}},
+					snapshot: &snapshotSource{file: file, release: func() {
+						releases++
+						storage.busy.Store(false)
+					}},
+				}
+				owner.active = original
+				withdrawn := make(chan error, 1)
+				go func() { withdrawn <- owner.Withdraw(t.Context()) }()
+				<-entered
+				owner.mu.Lock()
+				active := owner.active
+				owner.mu.Unlock()
+				if active != nil || !storage.busy.Load() {
+					t.Fatal("Withdraw failed to remove the Publication and retain its storage slot")
+				}
+				closed := make(chan error, 1)
+				if test.concurrent {
+					go func() { closed <- owner.Close() }()
+					<-owner.ctx.Done()
+					synctest.Wait()
+					select {
+					case err := <-closed:
+						t.Fatal("Publisher.Close returned before original physical cleanup", err)
+					default:
+					}
+				}
+				join()
+				withdrawErr := <-withdrawn
+				if errors.Is(withdrawErr, os.ErrClosed) != test.failClose ||
+					errors.Is(withdrawErr, context.Canceled) != test.concurrent ||
+					(withdrawErr != nil) != (test.failClose || test.concurrent) {
+					t.Errorf("Withdraw = %v, want file cause %t and cancellation %t", withdrawErr, test.failClose, test.concurrent)
+				}
+
+				var first error
+				if test.concurrent {
+					first = <-closed
+				} else {
+					first = owner.Close()
+				}
+				if repeated := owner.Close(); repeated != first {
+					t.Errorf("Close replaced its retained result: %v then %v", first, repeated)
+				}
+				if errors.Is(first, os.ErrClosed) != test.failClose || (first != nil) != test.failClose {
+					t.Errorf("Publisher.Close = %v, want file cause %t", first, test.failClose)
+				}
+				wantReleases := 1
+				if test.failClose {
+					wantReleases = 0
+				}
+				if storage.busy.Load() != test.failClose || releases != wantReleases {
+					t.Errorf("storage busy = %t, release count = %d", storage.busy.Load(), releases)
+				}
+				if _, err := file.Stat(); !errors.Is(err, os.ErrClosed) {
+					t.Errorf("original snapshot file still accessible after join: %v", err)
+				}
+			})
 		})
 	}
 }
