@@ -60,6 +60,7 @@ type Publisher struct {
 	flight                        bool
 	flights                       sync.WaitGroup
 	closed                        bool
+	flightStopped                 bool // mu; a flight's own failure stopped this Publisher.
 	retirement                    chan struct{}
 	withdrawCaller                context.Context
 	closeErr                      error
@@ -146,18 +147,22 @@ func New(ctx context.Context, config Config) (*Publisher, error) {
 	p.connections = make(map[[32]byte]*connection.Stream)
 	p.stopLifetime = context.AfterFunc(lifetime.Context(), func() { defer close(p.lifetimeCallback); cancelPhysical() })
 	p.stopOperation = context.AfterFunc(config.Operation.Context(), func() { defer close(p.operationCallback); cancelPhysical() })
-	go func() {
-		defer close(p.watcherDone)
-		select {
-		case <-child.Done():
-			p.stop()
-		case <-p.retirement:
-		}
-		p.finishWithdrawal()
-		p.drain()
-	}()
-	go p.schedule()
+	go p.watch()
+	go p.schedule(p.Refresh)
 	return p, nil
+}
+
+// watch owns the terminal result: a local lifetime stop or withdrawal joins
+// the scheduler, flights and physical owners before the result is published.
+func (p *Publisher) watch() {
+	defer close(p.watcherDone)
+	select {
+	case <-p.ctx.Done():
+		p.stop()
+	case <-p.retirement:
+	}
+	p.finishWithdrawal()
+	p.drain()
 }
 
 func (p *Publisher) check(ctx context.Context) error {
@@ -236,6 +241,20 @@ func (p *Publisher) Refresh(ctx context.Context) (string, error) {
 func (p *Publisher) stop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.stopLocked()
+}
+
+// stopFlight seals the Publisher because its own flight failed. The scheduler
+// keeps the result of the Refresh that stopped it this way. A flight failing
+// after another owner already stopped the Publisher claims no such result.
+func (p *Publisher) stopFlight() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stopFlightLocked()
+}
+
+func (p *Publisher) stopFlightLocked() {
+	p.flightStopped = !p.closed
 	p.stopLocked()
 }
 

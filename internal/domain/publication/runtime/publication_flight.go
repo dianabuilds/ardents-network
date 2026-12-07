@@ -132,7 +132,7 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 	})
 	if err != nil {
 		if stopOnError {
-			p.stop()
+			p.stopFlight()
 		}
 		return "", err
 	}
@@ -220,7 +220,7 @@ func (p *Publisher) preparePair(pair *registrationPair, revision uint64, initial
 func (p *Publisher) refusePreparation(pair, current *registrationPair, retiredBeforeReceipt bool, cause error) error {
 	p.mu.Lock()
 	if !retiredBeforeReceipt || p.pending != pair || p.current != current || !p.acceptingPair(current, time.Now()) || p.ctx.Err() != nil {
-		p.stopLocked()
+		p.stopFlightLocked()
 		p.mu.Unlock()
 		return cause
 	}
@@ -243,7 +243,7 @@ func (p *Publisher) refusePreparation(pair, current *registrationPair, retiredBe
 		err = errors.New("publisher accepting pair changed during registration cleanup")
 	}
 	if err != nil {
-		p.stopLocked()
+		p.stopFlightLocked()
 		return errors.Join(cause, err)
 	}
 	return cause

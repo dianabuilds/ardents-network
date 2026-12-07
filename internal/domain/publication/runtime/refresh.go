@@ -1,13 +1,15 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"time"
 )
 
 // The scheduler uses real wall time and original REGISTER creation, never ACK
-// time. No accelerated clock is part of product scheduling.
-func (p *Publisher) schedule() {
+// time. No accelerated clock is part of product scheduling. It performs each
+// automatic Refresh through the supplied operation.
+func (p *Publisher) schedule(refresh func(context.Context) (string, error)) {
 	defer close(p.schedulerDone)
 	for {
 		p.mu.Lock()
@@ -19,7 +21,7 @@ func (p *Publisher) schedule() {
 		var next time.Time
 		var currentDone, pendingDone <-chan struct{}
 		if current != nil {
-			currentDone = current.registration.Done()
+			currentDone = current.done()
 		}
 		if prior != nil {
 			next = prior.cutoff
@@ -27,7 +29,7 @@ func (p *Publisher) schedule() {
 			next = current.cutoff
 		} else if !flight && pending != nil {
 			next = pending.receipt.Facts().Expiry
-			pendingDone = pending.registration.Done()
+			pendingDone = pending.done()
 		} else if current != nil {
 			next = current.receipt.Facts().Created.Add(300 * time.Second)
 		}
@@ -104,14 +106,17 @@ func (p *Publisher) schedule() {
 			}
 			continue
 		}
-		if _, err := p.Refresh(p.ctx); err != nil {
+		if _, err := refresh(p.ctx); err != nil {
 			if errors.Is(err, errFlight) || errors.Is(err, errPredecessor) {
 				continue
 			}
 			// A failed exact refresh retains its pending proof and cleanup;
 			// background wakeups never invent a fresh slot or widen retries.
 			p.mu.Lock()
-			if !p.closed {
+			// The Refresh may have stopped this Publisher itself before
+			// returning. No explicit caller receives its result, so it stays
+			// with the terminal outcome.
+			if !p.closed || p.flightStopped {
 				p.failure = errors.Join(p.failure, err)
 			}
 			stopped, retained := p.closed, p.pending != nil

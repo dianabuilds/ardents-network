@@ -52,6 +52,15 @@ func (pair *registrationPair) check(p *Publisher, ctx context.Context) error {
 	return proof.Current(time.Now())
 }
 
+// done signals the end of this pair's registered slot. A pair whose
+// registration was never published has no slot to end.
+func (pair *registrationPair) done() <-chan struct{} {
+	if pair == nil || pair.registration == nil {
+		return nil
+	}
+	return pair.registration.Done()
+}
+
 // joinCaller relinquishes setup-only cancellation before an accepting handoff.
 // A callback already in flight must finish; it cannot cancel the pair afterward.
 // The pair's original Publisher parent remains its independent lifetime owner.

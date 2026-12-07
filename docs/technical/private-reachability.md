@@ -135,6 +135,10 @@ Cancellation of the individual Refresh is reported to its caller. The
 Publisher uses its own lifetime to recheck the retained pair after the join.
 The replacement revision stays spent and no further REGISTER is attempted.
 Failed physical cleanup or loss of shared Publication authority stops the Publisher.
+The scheduler's Refresh has no explicit caller: the failure that stopped the
+Publisher, or that made the scheduler stop it, is retained for the terminal
+Close result beside independent cleanup failures. A stop by another owner
+keeps the cancellation it caused out of that result.
 The registration retains the time of its first verified publication acknowledgement;
 an exact retry cannot replace this local transition receipt. The switch shortens
 its remaining acceptance to at most 60 seconds; an exact retry cannot extend
