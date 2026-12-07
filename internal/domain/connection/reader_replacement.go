@@ -35,7 +35,6 @@ type initiatorReplacement struct {
 	peer                       wire.Continuity
 	stopInterruption           func() bool
 	interruptionDone, prepared chan struct{}
-	interruptErr               error
 	closed, transferred        bool // Stream.mu owns these seals.
 	failure, closeErr          error
 	setupOnce, closeOnce       sync.Once
@@ -233,6 +232,8 @@ func (proposal *initiatorReplacement) close() error {
 		}
 		proposal.closed = true
 		stream.mu.Unlock()
+		// Rejection stops preparation even when the original caller is live.
+		callerFailure := context.Cause(proposal.ctx)
 		proposal.cancel()
 		<-proposal.prepared
 		proposal.joinSetup()
@@ -241,7 +242,7 @@ func (proposal *initiatorReplacement) close() error {
 			retirement = proposal.attachment.Close()
 			physical = proposal.attachment.cleanupErr
 		} else if proposal.acquisition != nil {
-			retirement = proposal.acquisition.Close()
+			_ = proposal.acquisition.Close()
 			var joined bool
 			physical, joined = proposal.acquisition.CleanupResult()
 			if !joined {
@@ -249,7 +250,11 @@ func (proposal *initiatorReplacement) close() error {
 			}
 		}
 		stream.mu.Lock()
-		proposal.closeErr = stream.recovery.Reject(proposal.ticket, errors.Join(proposal.failure, proposal.ctx.Err(), proposal.interruptErr, retirement, physical))
+		rejection := errors.Join(proposal.failure, callerFailure, retirement, physical)
+		if rejection == nil {
+			rejection = errRecoveryExhausted
+		}
+		proposal.closeErr = stream.recovery.Reject(proposal.ticket, rejection)
 		stream.recoveryCleanup = errors.Join(stream.recoveryCleanup, physical)
 		if stream.initiatorProposal == proposal {
 			stream.initiatorProposal = nil
@@ -280,7 +285,7 @@ func (source *InitiatorSource) openReplacement(proposal *initiatorReplacement) (
 	proposal.acquisition = acquisition
 	proposal.stopInterruption = context.AfterFunc(proposal.ctx, func() {
 		defer close(proposal.interruptionDone)
-		proposal.interruptErr = acquisition.Close()
+		_ = acquisition.Close()
 	})
 	lookupEnd := proposal.ticket.Deadline().UTC().Truncate(time.Second)
 	candidate, err := handle.LookupDescriptor(proposal.ctx, lookupEnd, source.target, source.config.History, source.config.Exclusions)
@@ -365,7 +370,14 @@ func (source *InitiatorSource) openReplacement(proposal *initiatorReplacement) (
 	setup, cancel := context.WithDeadline(proposal.ctx, setupEnd)
 	defer cancel()
 	var physical *join.Joined
-	err = runInitiatorSetupFlights(setup, acquisition.Close, func(ctx context.Context) error {
+	err = runInitiatorSetupFlights(setup, func() error {
+		_ = acquisition.Close()
+		cleanup, joined := acquisition.CleanupResult()
+		if !joined {
+			return errIntegrity
+		}
+		return cleanup
+	}, func(ctx context.Context) error {
 		if err := introduction.SubmitScoped(ctx, handle, intro, envelope, source.config.Exclusions); err != nil {
 			return fmt.Errorf("connection replacement Introduction submission: %w", err)
 		}

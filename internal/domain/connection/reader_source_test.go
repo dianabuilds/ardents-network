@@ -3,8 +3,10 @@ package connection
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
@@ -128,25 +130,44 @@ func TestInitiatorSetupCancellationJoinsBothFlights(t *testing.T) {
 	}
 }
 
-func TestInitiatorSetupSubmissionFailureInterruptsAndRetainsJoin(t *testing.T) {
-	submissionFailure := errors.New("matching submission refused")
-	joinFailure := errors.New("original JOIN interrupted")
-	cleanupFailure := errors.New("original acquisition cleanup failed")
-	interrupted := make(chan struct{})
-	err := runInitiatorSetupFlights(t.Context(), func() error {
-		close(interrupted)
-		return cleanupFailure
-	}, func(context.Context) error {
-		return submissionFailure
-	}, func() error {
+func TestInitiatorSetupSubmissionRefusalWaitsForAcquisitionJoin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		submissionFailure := errors.New("matching Submission refused")
+		cleanupFailure := errors.New("original acquisition cleanup failed")
+		interrupted := make(chan struct{})
+		release := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			done <- runInitiatorSetupFlights(t.Context(), func() error {
+				close(interrupted)
+				<-release
+				return cleanupFailure
+			}, func(context.Context) error {
+				return submissionFailure
+			}, func() error {
+				<-interrupted
+				return context.Canceled
+			})
+		}()
+
 		<-interrupted
-		return joinFailure
-	})
-	for _, cause := range []error{submissionFailure, joinFailure, cleanupFailure} {
-		if !errors.Is(err, cause) {
-			t.Fatal("lost original failure", cause, err)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			close(release)
+			t.Fatal("returned before original Acquisition joined", err)
+		default:
 		}
-	}
+		close(release)
+		err := <-done
+		if !errors.Is(err, submissionFailure) || !errors.Is(err, cleanupFailure) || errors.Is(err, context.Canceled) {
+			t.Fatal("want the original Submission refusal and physical cleanup failure", err)
+		}
+		projected, ok := errors.AsType[initiatorSetupFailure](err)
+		if !ok || !errors.Is(projected.SetupFailureCause(), submissionFailure) || errors.Is(projected.SetupFailureCause(), cleanupFailure) {
+			t.Fatal("setup refusal does not isolate the original cause", err)
+		}
+	})
 }
 
 func TestInitiatorSetupJoinFailureWaitsForSubmissionRetirement(t *testing.T) {
@@ -163,7 +184,7 @@ func TestInitiatorSetupJoinFailureWaitsForSubmissionRetirement(t *testing.T) {
 			<-ctx.Done()
 			close(retiring)
 			<-release
-			return submissionFailure
+			return errors.Join(ctx.Err(), submissionFailure)
 		}, func() error { return joinFailure })
 	}()
 	<-retiring
@@ -174,8 +195,11 @@ func TestInitiatorSetupJoinFailureWaitsForSubmissionRetirement(t *testing.T) {
 	}
 	releaseSubmission()
 	err := <-done
-	if !errors.Is(err, joinFailure) || !errors.Is(err, submissionFailure) {
-		t.Fatal("lost joined original failures", err)
+	if !errors.Is(err, joinFailure) || errors.Is(err, context.Canceled) {
+		t.Fatal("want the original JOIN refusal", err)
+	}
+	if !strings.Contains(err.Error(), submissionFailure.Error()) {
+		t.Fatal("lost the stopped Submission cleanup diagnostic", err)
 	}
 }
 

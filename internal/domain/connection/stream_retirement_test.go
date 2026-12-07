@@ -366,3 +366,67 @@ func TestUnknownStreamFailureDoesNotExposePrivateReason(t *testing.T) {
 		t.Fatal("known category lost", got)
 	}
 }
+
+// This starts at the replacement flight boundary and uses genuine proposal
+// rejection and ticket accounting without authorizing a replacement stream.
+func TestInitiatorReplacementRejectionRetainsFirstSetupFailure(t *testing.T) {
+	submissionFailure := errors.New("matching Submission refused the replacement")
+	joinFailure := errors.New("JOIN refused the replacement")
+	physicalFailure := errors.New("original replacement acquisition cleanup failed")
+	for _, tc := range []struct {
+		name  string
+		first error
+	}{
+		{"Submission first", submissionFailure},
+		{"JOIN first", joinFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			episode, err := transfer.NewRecoveryEpisode(1, now, now.Add(time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ticket, err := episode.Begin(1, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithDeadline(t.Context(), ticket.Deadline())
+			defer cancel()
+			stream := &Stream{owner: &AuthenticatedAttachment{}, recovery: episode}
+			proposal := &initiatorReplacement{stream: stream, ticket: ticket, ctx: ctx, cancel: cancel,
+				prepared: make(chan struct{})}
+			stream.initiatorProposal = proposal
+			interrupted := make(chan struct{})
+			joinStarted := make(chan struct{})
+			proposal.failure = runInitiatorSetupFlights(ctx, func() error {
+				close(interrupted)
+				return physicalFailure
+			}, func(ctx context.Context) error {
+				<-joinStarted
+				if tc.first == submissionFailure {
+					return submissionFailure
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}, func() error {
+				close(joinStarted)
+				if tc.first == joinFailure {
+					return joinFailure
+				}
+				<-interrupted
+				return context.Canceled
+			})
+			if ctx.Err() != nil {
+				t.Fatal("private flight interruption reached the proposal context", ctx.Err())
+			}
+			close(proposal.prepared)
+			err = proposal.close()
+			if !errors.Is(err, tc.first) || !errors.Is(err, physicalFailure) || errors.Is(err, context.Canceled) {
+				t.Fatal("replacement rejection changed the original setup failure", err)
+			}
+			if episode.Owns(ticket) || stream.initiatorProposal != nil {
+				t.Fatal("joined rejection did not return the original proposal")
+			}
+		})
+	}
+}
