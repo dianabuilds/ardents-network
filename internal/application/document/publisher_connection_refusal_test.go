@@ -88,7 +88,8 @@ func TestPublisherWorkerAlreadyCancelledDoesNotReceiveAnotherService(t *testing.
 	defer stream.Close()
 	incoming := make(chan endpointstream.Stream, 1)
 	incoming <- stream
-	if err := document.ServeWorkerConnections(ctx, endpoint, incoming); !errors.Is(err, context.Canceled) {
+	result := document.ServeWorkerConnections(ctx, endpoint, incoming)
+	if err := errors.Join(result.Exchange, result.ServiceCleanup); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel outcome = %v", err)
 	}
 	if len(incoming) != 1 {

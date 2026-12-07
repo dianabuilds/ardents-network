@@ -50,14 +50,17 @@ func (invocation *Invocation) servePublisherAttachment(source io.ReaderAt, size 
 	invocation.publisherInput = &publisherConnectionInput{incoming: make(chan endpointstream.Stream)}
 	go func() {
 		defer close(invocation.observationDone)
-		var err error
+		var result document.PublisherWorkerResult
 		if source != nil {
-			err = document.ServeWorkerSnapshot(invocation.job.Context(), invocation.activation.Attachment, invocation.publisherInput.incoming, source, size)
+			result = document.ServeWorkerSnapshot(invocation.job.Context(), invocation.activation.Attachment, invocation.publisherInput.incoming, source, size)
 		} else {
-			err = document.ServeWorkerConnections(invocation.job.Context(), invocation.activation.Attachment, invocation.publisherInput.incoming)
+			result = document.ServeWorkerConnections(invocation.job.Context(), invocation.activation.Attachment, invocation.publisherInput.incoming)
 		}
-		if invocation.job.Retire() {
-			invocation.observationError = errors.Join(errUnexpectedWorkerEnd, err)
+		wasLive := invocation.job.Retire()
+		invocation.observationError = result.SnapshotRead
+		invocation.observationCleanup = result.ServiceCleanup
+		if wasLive {
+			invocation.observationError = errors.Join(errUnexpectedWorkerEnd, result.Exchange)
 		}
 	}()
 }

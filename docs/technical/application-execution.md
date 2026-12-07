@@ -221,7 +221,9 @@ classification, retry or new operation may erase that physical failure.
 The Text Publisher retains each Service's full Close result separately and,
 after Close joins that same Service, consumes its `JoinedCleanup` receipt for
 worker cleanup. A logical control-tail cancellation cannot poison the snapshot
-Job. Actual physical failures from every joined Service remain retained.
+Job. The original Invocation retains a snapshot read failure even if the Job
+retires before the Service joins. It retains each actual physical Service
+cleanup failure with the worker's joined physical result.
 The Reader Connection Source closes its original Prefix and retains that full
 terminal result separately. Cleanup accounting consumes Prefix's exact joined
 physical receipt, not its retired-readiness notification or complete authority

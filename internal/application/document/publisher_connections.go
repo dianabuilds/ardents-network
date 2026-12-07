@@ -15,31 +15,40 @@ const publisherActiveLimit = 64
 
 const publisherSnapshotWriteLimit = 3 * workerFrameLimit
 
+// PublisherWorkerResult reports the completed exchange, retained source read
+// failure, and original physical Service cleanup. The exchange includes read
+// failures. The source receipt also survives an externally stopped exchange.
+type PublisherWorkerResult struct {
+	Exchange       error
+	SnapshotRead   error
+	ServiceCleanup error
+}
+
 // ServeWorkerConnections transfers already-admitted Service Connections to one
 // initialized Publisher worker. It never opens a Route or selects a destination.
 // Ownership of a stream transfers only when it is received from incoming; the
 // sender retains streams still waiting there. Closing incoming drains received
 // streams. Cancellation interrupts and joins all received stream I/O.
 // Endpoint still owns current-job/Grant validation and joined cgroup cleanup.
-func ServeWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, incoming <-chan endpointstream.Stream) error {
+func ServeWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, incoming <-chan endpointstream.Stream) PublisherWorkerResult {
 	return serveWorkerConnections(ctx, attachment, incoming, nil, 0)
 }
 
 // ServeWorkerSnapshot supplies an already retained immutable source to the
 // qualified worker. Each admitted Connection starts at its own position.
-func ServeWorkerSnapshot(ctx context.Context, attachment io.ReadWriteCloser, incoming <-chan endpointstream.Stream, source io.ReaderAt, size int64) error {
+func ServeWorkerSnapshot(ctx context.Context, attachment io.ReadWriteCloser, incoming <-chan endpointstream.Stream, source io.ReaderAt, size int64) PublisherWorkerResult {
 	if source == nil || size < 0 {
-		return errors.New("publisher snapshot source is unavailable")
+		return PublisherWorkerResult{Exchange: errors.New("publisher snapshot source is unavailable")}
 	}
 	return serveWorkerConnections(ctx, attachment, incoming, source, size)
 }
 
-func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, incoming <-chan endpointstream.Stream, source io.ReaderAt, size int64) (resultErr error) {
+func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, incoming <-chan endpointstream.Stream, source io.ReaderAt, size int64) (result PublisherWorkerResult) {
 	if ctx == nil || attachment == nil || incoming == nil {
-		return errors.New("document Publisher Connections are unavailable")
+		return PublisherWorkerResult{Exchange: errors.New("document Publisher Connections are unavailable")}
 	}
 	if ctx.Err() != nil {
-		return errors.Join(ctx.Err(), attachment.Close())
+		return PublisherWorkerResult{Exchange: errors.Join(ctx.Err(), attachment.Close())}
 	}
 	owner := newPublisherConnections(ctx, attachment)
 	owner.source, owner.sourceSize = source, size
@@ -51,17 +60,20 @@ func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, 
 	callbackDone := make(chan struct{})
 	stop := context.AfterFunc(owner.ctx, func() { defer close(callbackDone); _ = owner.closeAttachment() })
 	defer func() {
-		resultErr = errors.Join(resultErr, owner.close(), ctx.Err())
+		attachmentErr, serviceErr, lateReadErr := owner.close()
 		if !stop() {
 			<-callbackDone
 		}
+		result.Exchange = errors.Join(result.Exchange, attachmentErr, lateReadErr, ctx.Err())
+		result.SnapshotRead = errors.Join(result.SnapshotRead, lateReadErr)
+		result.ServiceCleanup = serviceErr
 	}()
 	for {
 		if err := owner.advance(); err != nil {
-			return err
+			return PublisherWorkerResult{Exchange: err}
 		}
 		if incoming == nil && len(owner.streams) == 0 {
-			return nil
+			return PublisherWorkerResult{}
 		}
 		var admissions <-chan endpointstream.Stream
 		if len(owner.streams) < publisherOpenLimit {
@@ -69,10 +81,10 @@ func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, 
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return PublisherWorkerResult{Exchange: ctx.Err()}
 		case read := <-owner.sourceReads:
 			if err := owner.finishSnapshotRead(read); err != nil {
-				return err
+				return PublisherWorkerResult{Exchange: err, SnapshotRead: read.err}
 			}
 		case stream, ok := <-admissions:
 			if !ok {
@@ -80,19 +92,19 @@ func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, 
 				continue
 			}
 			if stream == nil {
-				return errors.New("document Publisher received an absent Connection")
+				return PublisherWorkerResult{Exchange: errors.New("document Publisher received an absent Connection")}
 			}
 			owner.streams = append(owner.streams, owner.startStream(stream))
 		case event := <-owner.events:
 			if err := owner.fromService(event); err != nil {
-				return err
+				return PublisherWorkerResult{Exchange: err}
 			}
 		case event := <-owner.frames:
 			if event.err != nil {
-				return errors.New("document Publisher worker exchange was interrupted")
+				return PublisherWorkerResult{Exchange: errors.New("document Publisher worker exchange was interrupted")}
 			}
 			if err := owner.fromWorker(event.frame); err != nil {
-				return err
+				return PublisherWorkerResult{Exchange: err}
 			}
 		}
 	}

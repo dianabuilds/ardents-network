@@ -36,7 +36,6 @@ type publisherConnections struct {
 	byID           map[uint32]*publisherStream
 	lastID         uint32
 	active         int
-	cleanupErr     error
 	source         io.ReaderAt
 	sourceSize     int64
 	sourceReads    chan snapshotRead
@@ -71,15 +70,15 @@ func (owner *publisherConnections) closeAttachment() error {
 	return owner.attachmentErr
 }
 
-func (owner *publisherConnections) close() error {
+func (owner *publisherConnections) close() (attachmentErr, serviceErr, readErr error) {
 	owner.cancel()
 	for _, stream := range owner.streams {
 		stream.io.close()
 	}
-	attachmentErr := owner.closeAttachment()
+	attachmentErr = owner.closeAttachment()
 	for _, stream := range owner.streams {
 		<-stream.io.closed
-		owner.cleanupErr = errors.Join(owner.cleanupErr, stream.io.cleanupErr)
+		serviceErr = errors.Join(serviceErr, stream.io.cleanupErr)
 		clear(stream.queue)
 	}
 	owner.closers.Wait()
@@ -90,7 +89,7 @@ func (owner *publisherConnections) close() error {
 		close(owner.sourceReads)
 		for read := range owner.sourceReads {
 			if read.err != nil {
-				owner.cleanupErr = errors.Join(owner.cleanupErr, read.err)
+				readErr = errors.Join(readErr, read.err)
 			}
 		}
 		for _, stream := range owner.streams {
@@ -98,7 +97,7 @@ func (owner *publisherConnections) close() error {
 			stream.sourceBuffer, stream.sourcePending = nil, nil
 		}
 	}
-	return errors.Join(attachmentErr, owner.cleanupErr)
+	return attachmentErr, serviceErr, readErr
 }
 
 type publisherStreamIO struct {
