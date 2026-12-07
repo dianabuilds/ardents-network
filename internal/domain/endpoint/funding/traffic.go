@@ -76,5 +76,5 @@ func (r TrafficReservation) HoldRefill(ctx context.Context, additional uint64) (
 	if err != nil {
 		return nil, err
 	}
-	return held.ReleaseJoined, nil
+	return held.ReturnThroughOriginal, nil
 }
