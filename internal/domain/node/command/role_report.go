@@ -55,8 +55,10 @@ func reportCompletion(diagnostic io.Writer, operation string, result noderuntime
 		if cleanupOwner == "" && result.AuthorityReleaseError != nil {
 			cleanupOwner = "network"
 		}
-		_ = writeEvent(diagnostic, operation, "joined", "failed", result.FirstOwner, cleanupOwner,
-			failureDiagnostic(firstFailure()))
+		if err := writeEvent(diagnostic, operation, "joined", "failed", result.FirstOwner, cleanupOwner,
+			failureDiagnostic(firstFailure())); err != nil {
+			return 2
+		}
 		if result.AnnouncementError != nil && (!forwarding || !result.TimedOut) {
 			return 2
 		}

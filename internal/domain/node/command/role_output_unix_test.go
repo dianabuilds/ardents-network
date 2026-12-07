@@ -3,10 +3,12 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -180,6 +182,65 @@ func TestNodeReportWritesOrdinaryPipe(t *testing.T) {
 	var event map[string]string
 	if err := json.NewDecoder(reader).Decode(&event); err != nil || event["phase"] != "listening" || event["outcome"] != "original-duty" {
 		t.Fatalf("ordinary output = %v, %v", event, err)
+	}
+}
+
+func TestNodeTerminalReportOnBrokenPipe(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	role := &blockedOutputRole{serving: ctx, stopped: make(chan struct{}), joined: make(chan struct{})}
+	close(role.joined)
+	stateErr := errors.New("State close failed")
+	result := noderuntime.SuperviseInvocation(ctx, role, time.Second,
+		func(context.Context) error { cancel(); return nil },
+		func(context.Context) { t.Error("unexpected timeout on joined role") },
+		func() error { return stateErr },
+	)
+	if result.Outcome != "failed" || result.FirstOwner != "node" || result.CleanupOwner != "hosting" || !errors.Is(result.AuthorityReleaseError, stateErr) {
+		t.Fatalf("unexpected retained result: %+v", result)
+	}
+	fact := noderuntime.FailureDiagnostic{Kind: "logical", Phase: "serving", Cause: "owner-refusal", ElapsedMS: 17}
+	firstFailure := func() *noderuntime.FailureDiagnostic { return &fact }
+	for _, operation := range []string{forwardingOperation, "node.issuer", "node.descriptor", "node.introduction", "node.join"} {
+		t.Run(operation, func(t *testing.T) {
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			if err := reader.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeEventContext(t.Context(), writer, operation, "joined", "failed", "node", "hosting", failureDiagnostic(firstFailure())); !errors.Is(err, syscall.EPIPE) {
+				t.Fatalf("native report write = %v, want EPIPE", err)
+			} else {
+				t.Logf("native report write = %v (EPIPE)", err)
+			}
+			checkReport := func(report func(io.Writer) int, wantCode int, wantEvent map[string]string) {
+				t.Helper()
+				if code := report(writer); code != 2 {
+					t.Errorf("%s/%s on EPIPE = %d, want 2", wantEvent["phase"], wantEvent["outcome"], code)
+				}
+				var out bytes.Buffer
+				code := report(&out)
+				var event map[string]string
+				if err := json.Unmarshal(out.Bytes(), &event); err != nil || code != wantCode || !maps.Equal(event, wantEvent) {
+					t.Fatalf("working report = %q, exit %d, decode error %v; want %v, exit %d", out.String(), code, err, wantEvent, wantCode)
+				}
+			}
+			checkReport(func(out io.Writer) int {
+				return reportCompletion(out, operation, result, firstFailure)
+			}, 1, map[string]string{
+				"operation": operation, "phase": "joined", "outcome": "failed", "first_owner": "node", "cleanup_owner": "hosting",
+				"first_failure": `{"kind":"logical","phase":"serving","cause":"owner-refusal","elapsed_ms":17}`,
+			})
+			checkReport(func(out io.Writer) int {
+				return reportCompletion(out, operation, noderuntime.InvocationCompletion{Outcome: "canceled"}, firstFailure)
+			}, 130, map[string]string{"operation": operation, "phase": "joined", "outcome": "canceled"})
+			checkReport(func(out io.Writer) int {
+				return startupRefusal(out, operation, errors.New("startup failed"), stateErr)
+			}, 1, map[string]string{"operation": operation, "phase": "refused", "outcome": "startup-unavailable", "cleanup_owner": "network"})
+		})
 	}
 }
 
