@@ -2338,6 +2338,7 @@
           "internal/domain/endpoint/plan.decodeSource",
           "internal/domain/endpoint/plan.pathsOverlap",
           "internal/domain/endpoint/plan.sameSignerMap",
+          "internal/domain/endpoint/plan.validateLinuxSocketPaths",
           "internal/domain/endpoint/plan.validatePermissionParents",
           "internal/domain/endpoint/plan.validateTextFields"
         ],

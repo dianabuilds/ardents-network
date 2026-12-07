@@ -46,6 +46,12 @@ creation are first-delivery actions. A failed stage may leave an inaccessible
 partial candidate root or advanced Release floors. The command never resets
 floors or overwrites the partial root.
 
+The installed Endpoint plan checks named Unix socket paths against the Linux
+limit on every host. The full canonical absolute Application Socket path and,
+for a dual-role Endpoint, the Administration Socket path may each use at most
+107 bytes, including slashes. Multibyte UTF-8 characters count by their encoded
+length.
+
 Platform unit rendering and pre-start bind the executable path to the digest of the enrolled
 protected Endpoint descriptor. The platform unit's ExecStartPre `platform check` transfers accepted current-program identity before
 runtime start (F-25), `endpoint construct-plan` renders authenticated preparation

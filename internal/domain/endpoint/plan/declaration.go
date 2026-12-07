@@ -406,7 +406,23 @@ func DecodeDeclaration(raw []byte) (Declaration, error) {
 			}
 		}
 	}
+	if err := validateLinuxSocketPaths(request.Headless); err != nil {
+		return Declaration{}, err
+	}
 	return request, nil
+}
+
+// The installed Endpoint targets Linux on every plan-checking host. A named
+// AF_UNIX address has 108 bytes in sun_path, including the terminating NUL.
+func validateLinuxSocketPaths(plan Headless) error {
+	const maxSocketPathBytes = 107
+	if len(plan.ApplicationSocket) > maxSocketPathBytes {
+		return errors.New("application socket path exceeds 107 bytes on Linux")
+	}
+	if plan.Role == "" && len(plan.AdministrationSocket) > maxSocketPathBytes {
+		return errors.New("administration socket path exceeds 107 bytes on Linux")
+	}
+	return nil
 }
 
 func decodeCanonical(raw []byte, maximum int, target any) error {

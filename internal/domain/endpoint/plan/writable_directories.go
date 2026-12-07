@@ -49,6 +49,9 @@ func WritableDirectories(request Declaration) ([]string, error) {
 			}
 		}
 	}
+	if err := validateLinuxSocketPaths(request.Headless); err != nil {
+		return nil, err
+	}
 	sort.Strings(paths)
 	distinct := make([]string, 0, len(paths))
 	for _, writable := range paths {
