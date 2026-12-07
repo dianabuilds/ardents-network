@@ -20,6 +20,12 @@ import (
 // Forward receivers and, when named, two Control operations on one Descriptor.
 func FundRouteStock(t *testing.T, spec networkfixture.ClosedSpec, bundle networkfixture.Closed, plan issuer.Plan, read func() (network.RuntimeView, error), role admission.AllocationRole, descriptor [32]byte) *stock.Owner {
 	t.Helper()
+	return FundRouteStockCopies(t, spec, bundle, plan, read, role, descriptor, 1)
+}
+
+// FundRouteStockCopies stocks several independent ordinary Forward admissions per receiver.
+func FundRouteStockCopies(t *testing.T, spec networkfixture.ClosedSpec, bundle networkfixture.Closed, plan issuer.Plan, read func() (network.RuntimeView, error), role admission.AllocationRole, descriptor [32]byte, copies int) *stock.Owner {
+	t.Helper()
 	observe := func() (admission.AuthorityFacts, time.Time, error) {
 		view, err := read()
 		if err != nil {
@@ -41,7 +47,9 @@ func FundRouteStock(t *testing.T, spec networkfixture.ClosedSpec, bundle network
 			challenge.Class = uint8(admission.ControlClass)
 			controls = append(controls, challenge, challenge)
 		case member.Subrole == 1 || member.Subrole == 2 || member.Subrole == 4:
-			forwards = append(forwards, challenge)
+			for range copies {
+				forwards = append(forwards, challenge)
+			}
 		}
 	}
 	if descriptor != [32]byte{} && len(controls) != 2 {

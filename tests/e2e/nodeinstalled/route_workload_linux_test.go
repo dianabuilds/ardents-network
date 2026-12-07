@@ -32,6 +32,7 @@ type installedRouteFixture struct {
 	certificates    map[[32]byte]tls.Certificate
 	holder          *state.State
 	forwarding      funding.Plan
+	peerBudgetMiB   uint64
 	descriptorProof byte
 }
 
@@ -120,6 +121,10 @@ type installedForwardingPeer struct {
 
 func (f installedRouteFixture) startForwardingPeers(t *testing.T, binary string, installed [32]byte) []installedForwardingPeer {
 	t.Helper()
+	capacity := f.peerBudgetMiB
+	if capacity == 0 {
+		capacity = 256
+	}
 	var peers []installedForwardingPeer
 	for _, member := range f.bundle.Nodes {
 		id := member.NodeID
@@ -132,7 +137,7 @@ func (f installedRouteFixture) startForwardingPeers(t *testing.T, binary string,
 		plan := map[string]any{
 			"network": network, "node_id": id, "process_profile": nodeplanschema.ForwardingProfile,
 			"participation_root": filepath.Join(t.TempDir(), "participation"), "spend_root": spend,
-			"hosting_root": processfixture.ProcessBudgetWithCapacity(t, 256), "certificate": cert, "private_key": key,
+			"hosting_root": processfixture.ProcessBudgetWithCapacity(t, capacity), "certificate": cert, "private_key": key,
 			"work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, "retirement_wait_ms": 5000,
 		}
 		f.ports[id]()

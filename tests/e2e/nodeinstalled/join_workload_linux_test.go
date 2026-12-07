@@ -19,80 +19,92 @@ import (
 func (f installedRouteFixture) verifyJoin(t *testing.T, binary, spendRoot string, installed [32]byte, phase string) {
 	t.Helper()
 	if !t.Run(phase+" authenticated JOIN exchange", func(t *testing.T) {
-		peers := f.startForwardingPeers(t, binary, installed)
-		userStock := processfixture.FundRouteStock(t, f.spec, f.bundle, f.issuer, f.holder.CurrentRuntime, admission.AllocationUser, [32]byte{})
-		publisherStock := processfixture.FundRouteStock(t, f.spec, f.bundle, f.issuer, f.holder.CurrentRuntime, admission.AllocationPublisher, [32]byte{})
-		deadline := time.Now().Add(60 * time.Second).UTC().Truncate(time.Second)
-		ctx, cancel := context.WithDeadline(t.Context(), deadline)
-		defer cancel()
-		before := installedSpends(t, spendRoot)
-		open := func(domain uint8, holder *stock.Owner) (session.JoinContext, session.Prefix) {
-			t.Helper()
-			plan := installedHolderPlan(t, domain)
-			plan.Deadline = deadline
-			owner, err := session.OpenJoinContext(ctx, plan, f.authority(), holder)
-			if err != nil {
-				t.Fatal(err)
+		f.exerciseJoin(t, binary, spendRoot, installed, 1, func(streams [2]net.Conn) {
+			for side, stream := range streams {
+				processfixture.TransferJoinDirection(t, stream, streams[1-side], byte(71+side))
+				processfixture.FinishJoinDirection(t, stream, streams[1-side])
 			}
-			t.Cleanup(func() { _ = owner.Close() })
-			prefix, err := owner.Open(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return owner, prefix
-		}
-		userContext, user := open(1, userStock)
-		defer user.Close()
-		publisherContext, publisher := open(3, publisherStock)
-		defer publisher.Close()
-
-		choice, recipient := installedJoinRecipient(t, user, installed)
-		end := deadline
-		if recipient.NotAfter.Before(end) {
-			end = recipient.NotAfter
-		}
-		intent := session.JoinIntent{Choice: choice, Node: recipient.Node, Generation: recipient.Generation,
-			Deadline: end, SetupDeadline: time.Now().Add(20 * time.Second).UTC().Truncate(time.Second)}
-		if _, err := rand.Read(intent.Secret[:]); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := rand.Read(intent.Context[:]); err != nil {
-			t.Fatal(err)
-		}
-
-		type outcome struct {
-			side   int
-			stream net.Conn
-			err    error
-		}
-		opened := make(chan outcome, 2)
-		go func() { stream, err := user.Join(ctx, intent); opened <- outcome{0, stream, err} }()
-		go func() { stream, err := publisher.Join(ctx, intent); opened <- outcome{1, stream, err} }()
-		var streams [2]net.Conn
-		var joinedErr error
-		for range streams {
-			result := <-opened
-			streams[result.side] = result.stream
-			joinedErr = errors.Join(joinedErr, result.err)
-			if result.stream != nil {
-				defer result.stream.Close()
-			}
-		}
-		if joinedErr != nil {
-			t.Fatal("installed paired JOIN", joinedErr)
-		}
-		for side, stream := range streams {
-			processfixture.TransferJoinDirection(t, stream, streams[1-side], byte(71+side))
-			processfixture.FinishJoinDirection(t, stream, streams[1-side])
-		}
-		if err := errors.Join(streams[0].Close(), streams[1].Close(), user.Close(), publisher.Close(), userContext.Close(), publisherContext.Close()); err != nil {
-			t.Fatal("authenticated paired JOIN did not join", err)
-		}
-		requireInstalledSpend(t, spendRoot, before)
-		stopInstalledPeers(t, peers)
+		})
 	}) {
 		t.FailNow()
 	}
+}
+
+func (f installedRouteFixture) exerciseJoin(t *testing.T, binary, spendRoot string, installed [32]byte, copies int, exchange func([2]net.Conn)) {
+	t.Helper()
+	peers := f.startForwardingPeers(t, binary, installed)
+	userStock := processfixture.FundRouteStockCopies(t, f.spec, f.bundle, f.issuer, f.holder.CurrentRuntime, admission.AllocationUser, [32]byte{}, copies)
+	publisherStock := processfixture.FundRouteStockCopies(t, f.spec, f.bundle, f.issuer, f.holder.CurrentRuntime, admission.AllocationPublisher, [32]byte{}, copies)
+	deadline := time.Now().Add(60 * time.Second).UTC().Truncate(time.Second)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	before := installedSpends(t, spendRoot)
+	open := func(domain uint8, holder *stock.Owner) (session.JoinContext, session.Prefix) {
+		t.Helper()
+		plan := installedHolderPlan(t, domain)
+		if copies > 1 {
+			plan.HostingRoot = processfixture.ProcessBudgetWithCapacity(t, 2048)
+			plan.Work.Tx, plan.Work.Rx = 32<<20, 32<<20
+		}
+		plan.Deadline = deadline
+		owner, err := session.OpenJoinContext(ctx, plan, f.authority(), holder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = owner.Close() })
+		prefix, err := owner.Open(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return owner, prefix
+	}
+	userContext, user := open(1, userStock)
+	defer user.Close()
+	publisherContext, publisher := open(3, publisherStock)
+	defer publisher.Close()
+
+	choice, recipient := installedJoinRecipient(t, user, installed)
+	end := deadline
+	if recipient.NotAfter.Before(end) {
+		end = recipient.NotAfter
+	}
+	intent := session.JoinIntent{Choice: choice, Node: recipient.Node, Generation: recipient.Generation,
+		Deadline: end, SetupDeadline: time.Now().Add(20 * time.Second).UTC().Truncate(time.Second)}
+	if _, err := rand.Read(intent.Secret[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rand.Read(intent.Context[:]); err != nil {
+		t.Fatal(err)
+	}
+
+	type outcome struct {
+		side   int
+		stream net.Conn
+		err    error
+	}
+	opened := make(chan outcome, 2)
+	go func() { stream, err := user.Join(ctx, intent); opened <- outcome{0, stream, err} }()
+	go func() { stream, err := publisher.Join(ctx, intent); opened <- outcome{1, stream, err} }()
+	var streams [2]net.Conn
+	var joinedErr error
+	for range streams {
+		result := <-opened
+		streams[result.side] = result.stream
+		joinedErr = errors.Join(joinedErr, result.err)
+		if result.stream != nil {
+			defer result.stream.Close()
+		}
+	}
+	if joinedErr != nil {
+		t.Fatal("installed paired JOIN", joinedErr)
+	}
+	exchange(streams)
+	closeInstalledJoin(t, ctx, streams)
+	if err := errors.Join(user.Close(), publisher.Close(), userContext.Close(), publisherContext.Close()); err != nil {
+		t.Error("holder Prefix/context closure", err)
+	}
+	requireInstalledSpend(t, spendRoot, before)
+	stopInstalledPeers(t, peers)
 }
 
 func installedJoinRecipient(t *testing.T, prefix session.Prefix, installed [32]byte) (uint8, session.Recipient) {

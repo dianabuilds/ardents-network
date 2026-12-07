@@ -313,6 +313,21 @@ requires a Publish ACK and byte-identical lookup. The three Route gates check
 durable spend at the exact installed receiver. Native peers use separate roots
 and genuine admitted TCP/TLS roles.
 
+The installed JOIN readiness exchange sends 96 KiB each way.
+A separate root-driver test, `TestInstalledJoinRefillAndReopen` in the same
+`join_platform_native` profile, sends a deterministic 33 MiB body on TCP/TLS
+and QUIC. Both drivers finish the two directions, wait up to one second in
+total for funding attempts still attached to the original holders, and check
+the responder's decoded JOIN CLOSE after the initiator starts retirement.
+The driver records each holder's work and physical cleanup independently.
+The bulk scenario also checks the increase in installed Spend and reservation,
+zero reservation after close, and exact Spend bytes in the next invocation.
+The tagged observations exist only in the installed driver build. The
+`close-after-terminal` case of
+`TestJoinedWriteUsesPaidFramesBeforeRefillAcknowledgement` holds the physical
+ADMIT acknowledgement to exercise a pending attempt deterministically. These
+checks cover JOIN. Service Terminal confirmation belongs to Connection.
+
 A clean stop requires the successful manager result and the complete
 joined-cancellation event from that unit and invocation's trusted journal
 fields. A killed invocation's journal has no joined report. The journal
