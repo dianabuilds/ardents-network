@@ -14,6 +14,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
+	"github.com/dianabuilds/ardents-network/internal/domain/publication"
 )
 
 // Reader uses the Endpoint's original qualified local runtime and
@@ -22,6 +23,7 @@ import (
 type Reader struct {
 	local     *executionruntime.Owner
 	principal [32]byte
+	networkID [32]byte
 	plan      funding.Plan
 	authority funding.Authority
 	holder    *stock.Owner
@@ -36,6 +38,12 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 	}
 	if err := errors.Join(ctx.Err(), owner.check()); err != nil {
 		return nil, err
+	}
+	if networkID, _, err := publication.ParseTargetLink(request.Value); err != nil || networkID != owner.networkID {
+		// Match the existing generic AAI4 setup refusal.
+		return nil, endpointstream.Refuse(endpointstream.Outcome{
+			Class: endpointstream.ServiceUnavailable, Reason: "Endpoint could not open the selected Target Link",
+		})
 	}
 	view, err := owner.authority.CurrentContext(ctx)
 	if err != nil {
@@ -81,6 +89,9 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 type Config struct {
 	Local     *executionruntime.Owner
 	Principal [32]byte
+
+	// NetworkID is the validated configuration of the same retained State as Authority.
+	NetworkID [32]byte
 	Plan      funding.Plan
 	Authority funding.Authority
 	Holder    *stock.Owner
@@ -91,5 +102,6 @@ type Config struct {
 // New binds the participant. Every Open independently rechecks its original
 // admission and launches one qualified Reader; construction is not acceptance.
 func New(c Config) *Reader {
-	return &Reader{local: c.Local, principal: c.Principal, plan: c.Plan, authority: c.Authority, holder: c.Holder, check: c.Check, route: c.Parents}
+	return &Reader{local: c.Local, principal: c.Principal, networkID: c.NetworkID, plan: c.Plan,
+		authority: c.Authority, holder: c.Holder, check: c.Check, route: c.Parents}
 }

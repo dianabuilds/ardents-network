@@ -270,7 +270,7 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 			result = errors.Join(result, routes.Close())
 		}()
 		readerOwner := endpointreader.New(endpointreader.Config{Local: owner, Principal: local.Grants[0].Principal,
-			Authority: authority, Holder: holders["reader"], Check: ctx.Err, Plan: readerPlan, Parents: routes})
+			NetworkID: config.NetworkID, Authority: authority, Holder: holders["reader"], Check: ctx.Err, Plan: readerPlan, Parents: routes})
 		if plan.Role == "" {
 			phase = "administration-listener"
 			publisherPlan := readerPlan

@@ -109,7 +109,7 @@ func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []b
 			t.Error(err)
 		}
 	}()
-	reader := endpointreader.New(endpointreader.Config{Local: local, Principal: readerPrincipal, Plan: plan, Authority: authority,
+	reader := endpointreader.New(endpointreader.Config{Local: local, Principal: readerPrincipal, NetworkID: f.profile.NetworkID, Plan: plan, Authority: authority,
 		Holder: routePermissionStock(t, f, admission.AllocationUser, [3]uint32{32, 32, 0}), Check: ctx.Err, Parents: routes})
 	var withdrawEntered, resume chan struct{}
 	if scenario == "stream-withdraw" {

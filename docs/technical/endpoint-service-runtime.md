@@ -385,6 +385,12 @@ worker work before returning its retained result.
 
 AAI4 Reader setup has an absolute 60-second bound from socket acceptance.
 Request input remains limited to 15 seconds from that same acceptance.
+Reader checks the canonical Target Link against the Network ID from the
+configuration used to open its retained State. It returns the same bounded
+ServiceUnavailable for malformed and foreign-Network links before observing
+current State or admitting a worker. Connection still checks the Link against
+the Network of the selected Source Leg and checks the actual Source's caller,
+Network and profile before taking ownership.
 Reader passes the socket caller to its live State observation. If that caller
 cancels while queued, Reader can return the cancellation and release the
 client slot while the independent observation continues. Once its own round

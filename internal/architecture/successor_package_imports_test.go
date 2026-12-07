@@ -113,6 +113,9 @@ var successorPackageImports = map[string][]string{
 
 // Apply the exact package edges after the special file-scoped rules.
 func successorDomainPackageImport(source, dependency, owner string) bool {
+	if (source == "internal/domain/endpoint/reader/reader_unix.go" || source == "internal/domain/endpoint/reader/open_admission_unix_test.go") && dependency == modulePath+"/internal/domain/publication" {
+		return true
+	}
 	if source == "internal/domain/endpoint/publisher/snapshot_storage_linux_test.go" &&
 		(dependency == modulePath+"/internal/domain/execution" || dependency == modulePath+"/internal/domain/publication") {
 		return true

@@ -207,6 +207,7 @@ type latencyParticipant struct {
 	authority       funding.Authority
 	readerPlan      funding.Plan
 	readerPrincipal [32]byte
+	networkID       [32]byte
 	cancel          context.CancelFunc
 }
 
@@ -268,6 +269,7 @@ func openLatencyParticipant(ctx context.Context, root string) (*latencyParticipa
 		return fail(err)
 	}
 	p.network = networkOwner
+	p.networkID = config.NetworkID
 	if _, err := networkOwner.Refresh(ctx); err != nil {
 		return fail(err)
 	}
@@ -349,7 +351,7 @@ func openLatencyParticipant(ctx context.Context, root string) (*latencyParticipa
 		Route: publisherPlan, Parents: routes, Authority: serviceAuthority,
 		Holder: pubHolder, Check: current, Failed: cancel})
 	p.reader = endpointreader.New(endpointreader.Config{Local: owner, Principal: local.Grants[0].Principal,
-		Authority: serviceAuthority, Holder: readerHolder, Check: current, Plan: readerPlan, Parents: routes})
+		NetworkID: p.networkID, Authority: serviceAuthority, Holder: readerHolder, Check: current, Plan: readerPlan, Parents: routes})
 	if err := current(); err != nil {
 		return fail(err)
 	}
@@ -570,7 +572,7 @@ func (p *latencyParticipant) coldAttempt(ctx context.Context, link string, index
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	reader := endpointreader.New(endpointreader.Config{
-		Local: p.owner, Principal: p.readerPrincipal, Plan: plan,
+		Local: p.owner, Principal: p.readerPrincipal, NetworkID: p.networkID, Plan: plan,
 		Authority: p.authority, Holder: holder, Check: bounded.Err,
 	})
 	began := time.Now()
@@ -605,7 +607,7 @@ func (p *latencyParticipant) diagnosticOpenTiming(ctx context.Context, t *testin
 	}
 	authority := funding.Observe(loggingCurrent, p.authority.Witness, p.authority.Presentation)
 	reader := endpointreader.New(endpointreader.Config{Local: p.owner, Principal: p.readerPrincipal,
-		Authority: authority, Holder: p.readerHolder, Check: func() error { return ctx.Err() },
+		NetworkID: p.networkID, Authority: authority, Holder: p.readerHolder, Check: func() error { return ctx.Err() },
 		Plan: p.readerPlan, Parents: p.routes})
 	bounded, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
