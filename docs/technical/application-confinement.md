@@ -532,8 +532,11 @@ whole worker cgroup; a replacement worker gets a new job and nonce.
 
 The trusted command's read client consumes AAI4 and the bounded file byte stream.
 It waits for the complete UTF-8 response and clean terminal result, joins the
-local stream, and independently escapes controls before presentation. The UI
-reopens and identity-checks only its exact inherited input/output as
+local stream, and independently escapes controls before presentation. The read operation
+keeps opening, reading and writing failures distinguishable internally with
+their causes, including a concurrent stream cleanup failure. The trusted command
+projects failures without exposing system details, local paths or document bytes.
+The UI reopens and identity-checks only its exact inherited input/output as
 separate pollable descriptions, so cancellation interrupts blocked terminal or
 pipe I/O without changing the invoking shell's shared descriptor flags. It
 initializes UI signal handling only after dispatch excludes the fixed worker

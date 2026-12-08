@@ -1,7 +1,7 @@
 package localread
 
 import (
-	"errors"
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -13,7 +13,7 @@ func openPresentationStage() (*os.File, error) {
 	flags := unix.O_TMPFILE | unix.O_EXCL | unix.O_RDWR | unix.O_CLOEXEC
 	fd, err := unix.Open(os.TempDir(), flags, 0o600)
 	if err != nil {
-		return nil, errors.New("private document presentation storage unavailable")
+		return nil, fmt.Errorf("%w: %w", ErrOpenPresentationStage, err)
 	}
 	return os.NewFile(uintptr(fd), "private presentation stage"), nil
 }

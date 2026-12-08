@@ -3,12 +3,19 @@ package document
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 )
 
 const MaximumBytes = 4 << 20
+
+// These errors identify the failed side of a provisional document transfer.
+var (
+	ErrReadResponse  = errors.New("read document response")
+	ErrWriteResponse = errors.New("write provisional document")
+)
 
 // ReceiveFile writes to a provisional sink. It succeeds after authenticated
 // terminal completion and joined cleanup, without buffering the whole file.
@@ -36,10 +43,23 @@ func ReceiveFile(ctx context.Context, stream endpointstream.Stream, output io.Wr
 	}
 	var scratch [16 << 10]byte
 	defer clear(scratch[:])
-	// Hide ReaderFrom so the copy always uses the caller-owned scratch.
-	plainOutput := struct{ io.Writer }{output}
-	if _, err := io.CopyBuffer(plainOutput, stream, scratch[:]); err != nil {
-		return errors.New("file transfer is interrupted")
+	for {
+		read, readErr := stream.Read(scratch[:])
+		if read > 0 {
+			written, writeErr := output.Write(scratch[:read])
+			if writeErr == nil && written != read {
+				writeErr = io.ErrShortWrite
+			}
+			if writeErr != nil {
+				return fmt.Errorf("%w: %w", ErrWriteResponse, writeErr)
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return fmt.Errorf("%w: %w", ErrReadResponse, readErr)
+		}
 	}
 	select {
 	case outcome, ok := <-stream.Done():

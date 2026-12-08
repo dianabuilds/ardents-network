@@ -81,7 +81,7 @@ func successorImportAllowed(source, dependency string) bool {
 			return local == "internal/application/document" || local == "internal/application/endpointstream" || local == "internal/application/endpointstream/client" || local == "internal/application/endpointstream/targetlink"
 		case "plain_text_test.go":
 			return local == "internal/application/document"
-		case "command_linux_test.go", "command_process_linux_test.go":
+		case "command_linux_test.go", "command_process_linux_test.go", "presentation_stage_linux_test.go":
 			return local == "internal/application/document" || local == "internal/application/endpointstream"
 		case "socket_linux_test.go":
 			return local == "internal/application/endpointstream" || local == "internal/application/endpointstream/server"

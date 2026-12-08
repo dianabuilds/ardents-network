@@ -12,6 +12,9 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream/targetlink"
 )
 
+// ErrOpenPresentationStage identifies failure to open private document storage.
+var ErrOpenPresentationStage = errors.New("private document presentation storage unavailable")
+
 // Run owns the input and output until the single document read and any
 // cancellation-driven closure have joined.
 func Run(ctx context.Context, socket string, input io.ReadCloser, output io.WriteCloser) (outcome error) {

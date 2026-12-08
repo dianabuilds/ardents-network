@@ -13,7 +13,7 @@ import (
 )
 
 type responseStream struct {
-	input               *bytes.Reader
+	input               io.Reader
 	request             bytes.Buffer
 	done                chan endpointstream.Outcome
 	inputClosed, closed bool
