@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -125,7 +126,10 @@ func copySnapshotPass(ctx context.Context, input io.Reader, output io.Writer, si
 		}
 		chunk := scratch[:min(int64(len(scratch)), remaining)]
 		if _, err := io.ReadFull(input, chunk); err != nil {
-			return ErrInvalidInput
+			if err == io.EOF || err == io.ErrUnexpectedEOF {
+				return errors.Join(ErrInvalidInput, io.ErrUnexpectedEOF)
+			}
+			return errors.Join(ErrReadFailed, err)
 		}
 		n, err := output.Write(chunk)
 		if err != nil {
@@ -139,7 +143,14 @@ func copySnapshotPass(ctx context.Context, input io.Reader, output io.Writer, si
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if n, err := input.Read(scratch[:1]); n != 0 || err != io.EOF {
+	n, err := input.Read(scratch[:1])
+	if err != nil && err != io.EOF {
+		return errors.Join(ErrReadFailed, err)
+	}
+	if n != 0 {
+		return fmt.Errorf("%w: selected file exceeds its observed size", ErrInvalidInput)
+	}
+	if err != io.EOF {
 		return ErrInvalidInput
 	}
 	return ctx.Err()

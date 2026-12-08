@@ -45,6 +45,8 @@ func PublishFailure(err error) string {
 		return "publication timed out"
 	case errors.Is(err, endpointstream.ErrInvalidLocalInput):
 		return "publication requires an accessible, unchanged regular file"
+	case errors.Is(err, snapshot.ErrReadFailed):
+		return "could not read the selected file for publication"
 	case errors.Is(err, errSnapshotRefused):
 		return "Endpoint did not accept the snapshot for staging." + inspectPublication
 	case errors.Is(err, errAdministrationResponse):

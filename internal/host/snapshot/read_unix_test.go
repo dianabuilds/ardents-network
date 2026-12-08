@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
@@ -179,9 +180,31 @@ func TestSnapshotPassCopiesBeyondCurrentPublicationLimit(t *testing.T) {
 
 func TestSnapshotPassRejectsShortAndSurplusInput(t *testing.T) {
 	for _, input := range []string{"short", "surplus"} {
-		if err := copySnapshotPass(t.Context(), strings.NewReader(input), io.Discard, 6); !errors.Is(err, ErrInvalidInput) {
+		err := copySnapshotPass(t.Context(), strings.NewReader(input), io.Discard, 6)
+		if !errors.Is(err, ErrInvalidInput) || errors.Is(err, io.ErrUnexpectedEOF) != (input == "short") {
 			t.Fatalf("snapshot pass for %q = %v, want refusal", input, err)
 		}
+	}
+}
+
+func TestSnapshotPassPreservesPhysicalReadErrors(t *testing.T) {
+	for _, size := range []int64{snapshotChunkBytes, snapshotChunkBytes + 1} {
+		input := io.MultiReader(bytes.NewReader(make([]byte, snapshotChunkBytes)), iotest.ErrReader(syscall.EIO))
+		var output bytes.Buffer
+		err := copySnapshotPass(t.Context(), input, &output, size)
+		if !errors.Is(err, ErrReadFailed) || !errors.Is(err, syscall.EIO) || errors.Is(err, ErrInvalidInput) || output.Len() != snapshotChunkBytes {
+			t.Fatalf("pass for %d bytes wrote %d and returned %v", size, output.Len(), err)
+		}
+	}
+	output, err := os.CreateTemp(unixTempDir(t), "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := output.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := copySnapshotPass(t.Context(), strings.NewReader("content"), output, 7); !errors.Is(err, os.ErrClosed) || errors.Is(err, ErrReadFailed) || errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("output failure = %v, want closed file", err)
 	}
 }
 

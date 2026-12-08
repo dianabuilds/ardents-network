@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/host/snapshot"
 )
 
 type snapshotTestOwner struct {
@@ -297,7 +299,7 @@ func TestSnapshotAdministrationDiscardsCompleteBodyAfterClientVerificationFails(
 			return nil
 		},
 	})
-	unstable := errors.New("source changed during verification")
+	readFailure := &os.PathError{Op: "read", Path: "/private/selected-document", Err: errors.New("device read failed")}
 	body := []byte{0x00, 0x80, 0xff}
 	outcome, err := requestSnapshot(t.Context(), path, func(output io.ReadWriter) error {
 		if err := beginSnapshot(output, int64(len(body))); err != nil {
@@ -306,10 +308,13 @@ func TestSnapshotAdministrationDiscardsCompleteBodyAfterClientVerificationFails(
 		if _, err := output.Write(body); err != nil {
 			return err
 		}
-		return unstable
+		return errors.Join(snapshot.ErrReadFailed, readFailure)
 	})
-	if outcome != "" || !errors.Is(err, unstable) {
+	if outcome != "" || !errors.Is(err, readFailure) {
 		t.Fatalf("publication = %q, %v; want verification failure", outcome, err)
+	}
+	if message := PublishFailure(err); message != "could not read the selected file for publication" {
+		t.Fatalf("publication diagnostic = %q", message)
 	}
 	if err := server.Close(); err != nil {
 		t.Fatal(err)

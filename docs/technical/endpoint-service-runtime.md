@@ -322,6 +322,8 @@ completion.
 The publication client hashes the selected file through `internal/host/snapshot`
 before dialing Administration. It verifies the same open file while streaming it
 and sends the commit marker only after digest, identity and close checks succeed.
+If either read fails with a physical error, the client retains the cause and
+reports a file-read failure without exposing the path or the underlying error.
 
 The Endpoint declaration may bind a distinct Publisher storage root with
 `snapshot_root` and a positive `snapshot_quota_bytes`. The root participates in
