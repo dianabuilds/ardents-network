@@ -75,7 +75,11 @@ preserve the roots. Never delete a producer, lease or history by hand.
 - Partial staging write (`.stage-*` / `.current-*`), pointer/floor/pending
   divergence or wave/exposure obligation: preserve the original bytes and refuse.
   The bounded serving-producer repair cannot resume a wave, repair a pointer,
-  prune staging or bypass mandatory read-only pre-start inspection. Any wider
+  prune staging or bypass mandatory read-only pre-start inspection. The
+  read-only pre-start inspection and the repair refuse the staging that an
+  interrupted State transaction left until a writable opening of the same
+  State root, such as repeating the interrupted `network accept-*` command or
+  running `network inspect`, removes it under the State lease. Any wider
   repair needs its existing owner's separately admitted operation; manually
   deleting files or rerunning fresh preparation supplies no such authority.
 - Sole unresolved serving producer: run outside the service as `ardents-source`:

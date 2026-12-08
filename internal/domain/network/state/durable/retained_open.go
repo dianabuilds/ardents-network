@@ -11,6 +11,10 @@ import (
 // OpenRetained acquires an existing State history.
 // It creates no ownership marker, semantic directory or security journal and
 // does not clean a partial prefix into a fresh root. State verifies meaning.
+// Under its exclusive lease it removes only the staging that this package's
+// interrupted transactions left, as Open does: a holder cannot coexist with
+// this opener, so a role that restarts after a crash reads the current
+// generation and commits again.
 func OpenRetained(path string, limits Limits) (openedRoot *Root, resultErr error) {
 	return openRetained(path, limits, true)
 }
@@ -43,10 +47,24 @@ func openRetained(path string, limits Limits, writable bool) (openedRoot *Root, 
 		if err = verifyRootWritable(absolute); err != nil {
 			return nil, err
 		}
+		if err = removeInterruptedStaging(absolute); err != nil {
+			return nil, err
+		}
 	}
 	root := &Root{path: absolute, lease: lease, limits: limits}
 	opened = true
 	return root, nil
+}
+
+// removeInterruptedStaging removes exactly what Open removes and nothing that
+// Open keeps. It runs after the exclusive lease and the writable probe, so an
+// unwritable root refuses before any removal.
+func removeInterruptedStaging(root string) error {
+	distribution := filepath.Join(root, "distribution")
+	if err := cleanupOwnedStaging(root, filepath.Join(root, "generations")); err != nil {
+		return err
+	}
+	return cleanupStaging(distribution, filepath.Join(distribution, "generations"))
 }
 
 func inspectRetainedRoot(root string) error {
