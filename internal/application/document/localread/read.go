@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/document"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
@@ -48,12 +49,13 @@ func Run(ctx context.Context, socket string, input io.ReadCloser, output io.Writ
 		}
 		return errors.Join(errReadTargetLink, err)
 	}
+	setupDeadline := time.Now().Add(endpointstream.ReaderTimeout)
 	stage, err := openPresentationStage()
 	if err != nil {
 		return err
 	}
 	defer func() { outcome = errors.Join(outcome, stage.Close()) }()
-	stream, err := endpointclient.Dial(ctx, socket, endpointstream.Request{Destination: endpointstream.TargetLink, Value: link})
+	stream, err := endpointclient.DialWithSetupDeadline(ctx, socket, endpointstream.Request{Destination: endpointstream.TargetLink, Value: link}, setupDeadline)
 	if err != nil {
 		return err
 	}

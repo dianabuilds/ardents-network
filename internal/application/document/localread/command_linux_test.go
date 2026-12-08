@@ -4,6 +4,7 @@ package localread_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/document"
 	"github.com/dianabuilds/ardents-network/internal/application/document/localread"
@@ -46,6 +48,31 @@ func TestDocumentReadReportsInputFailureBeforeDial(t *testing.T) {
 					err, scenario.cause, localread.Failure(err), output, peer.opens.Load())
 			}
 		})
+	}
+}
+
+func TestDocumentReadHonorsEarlierCallerDeadlineDuringSetup(t *testing.T) {
+	peer := &setupBlockingDocumentReadPeer{entered: make(chan struct{})}
+	socket := documentReadSocket(t, peer)
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	output := &documentOutput{}
+	done := make(chan error, 1)
+	go func() {
+		done <- localread.Run(ctx, socket, io.NopCloser(strings.NewReader("fixture-link\n")), output)
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) || localread.Failure(err) != "read timed out" || output.Len() != 0 {
+			t.Fatalf("caller deadline: error=%v output=%q", err, output.String())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Reader stayed in setup after the earlier caller deadline")
+	}
+	select {
+	case <-peer.entered:
+	default:
+		t.Fatal("caller deadline elapsed without the fixture receiving the AAI4 request")
 	}
 }
 

@@ -42,6 +42,13 @@ func (guard *setupCancellation) handoff(cancel func()) bool {
 // Dial requests one Target Link and returns no Target, State, Entry, Route,
 // credential, or administration handle.
 func Dial(ctx context.Context, path string, destination endpointstream.Request) (endpointstream.Stream, error) {
+	return DialWithSetupDeadline(ctx, path, destination, time.Time{})
+}
+
+// DialWithSetupDeadline opens the stream by the earlier of setupDeadline and
+// the caller deadline. A zero setupDeadline adds no limit. The opened stream
+// retains the lifetime of ctx.
+func DialWithSetupDeadline(ctx context.Context, path string, destination endpointstream.Request, setupDeadline time.Time) (endpointstream.Stream, error) {
 	if ctx == nil || path == "" {
 		return nil, errors.New("local Application dial input is invalid")
 	}
@@ -49,7 +56,7 @@ func Dial(ctx context.Context, path string, destination endpointstream.Request) 
 	if err != nil {
 		return nil, errors.New("local Application dial input is invalid")
 	}
-	return dialLocalStream(ctx, path, request, time.Time{})
+	return dialLocalStream(ctx, path, request, setupDeadline)
 }
 
 // DialPublishedStream requests the fixed byte-stream profile through local
@@ -67,7 +74,7 @@ func dialLocalStream(ctx context.Context, path string, request []byte, setupDead
 	}
 	raw, err := (&net.Dialer{Deadline: setupDeadline}).DialContext(ctx, "unix", path)
 	if err != nil {
-		return nil, err
+		return nil, setupError(ctx, setupDeadline, err)
 	}
 	guard := &setupCancellation{cancel: func() { _ = raw.Close() }}
 	stopCancellation := context.AfterFunc(ctx, guard.close)
@@ -83,31 +90,31 @@ func dialLocalStream(ctx context.Context, path string, request []byte, setupDead
 		return nil, errors.New("local Application attachment is not a Unix connection")
 	}
 	if err := connection.SetDeadline(setupDeadline); err != nil {
-		return nil, setupError(ctx, err)
+		return nil, setupError(ctx, setupDeadline, err)
 	}
 	if _, err := connection.Write(request); err != nil {
-		return nil, setupError(ctx, err)
+		return nil, setupError(ctx, setupDeadline, err)
 	}
 	var status [1]byte
 	if _, err := io.ReadFull(connection, status[:]); err != nil {
-		return nil, setupError(ctx, errors.New("local Application Connection is unavailable"))
+		return nil, setupError(ctx, setupDeadline, errors.New("local Application Connection is unavailable"))
 	}
 	if status[0] != 1 {
 		outcome, refusalErr := endpointstream.ReadRefusal(connection)
 		if refusalErr != nil {
-			return nil, setupError(ctx, errors.New("local Application Connection is unavailable"))
+			return nil, setupError(ctx, setupDeadline, errors.New("local Application Connection is unavailable"))
 		}
-		return nil, setupError(ctx, endpointstream.Refuse(outcome))
+		return nil, setupError(ctx, setupDeadline, endpointstream.Refuse(outcome))
 	}
 	if err := connection.SetDeadline(time.Time{}); err != nil {
-		return nil, setupError(ctx, err)
+		return nil, setupError(ctx, setupDeadline, err)
 	}
 	opened := newClientWithStop(connection, stopCancellation)
 	opened.directionalEOF = true
 	go opened.receive()
 	if !guard.handoff(func() { _ = opened.Close() }) {
 		_ = opened.Close()
-		return nil, setupError(ctx, errors.New("local Application Connection is unavailable"))
+		return nil, setupError(ctx, setupDeadline, errors.New("local Application Connection is unavailable"))
 	}
 	if err := ctx.Err(); err != nil {
 		_ = opened.Close()
@@ -117,11 +124,11 @@ func dialLocalStream(ctx context.Context, path string, request []byte, setupDead
 	return opened, nil
 }
 
-func setupError(ctx context.Context, fallback error) error {
+func setupError(ctx context.Context, setupDeadline time.Time, fallback error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if deadline, available := ctx.Deadline(); available && !time.Now().Before(deadline) {
+	if !setupDeadline.IsZero() && !time.Now().Before(setupDeadline) {
 		return context.DeadlineExceeded
 	}
 	return fallback

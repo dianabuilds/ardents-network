@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -16,6 +18,111 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/application/document"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 )
+
+func TestDocumentReadSetupDeadline(t *testing.T) {
+	const setupTimeout = 60 * time.Second
+	binary := buildArdentsNext(t)
+	for _, accept := range []bool{false, true} {
+		name := "silent"
+		if accept {
+			name = "established"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			socket := filepath.Join(t.TempDir(), "local.sock")
+			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			if err := listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+
+			const link = "fixture-link"
+			ctx, cancel := context.WithTimeout(t.Context(), setupTimeout+20*time.Second)
+			defer cancel()
+			command := exec.CommandContext(ctx, binary, "read", socket)
+			command.Stdin = strings.NewReader(link + "\n")
+			var output, diagnostic bytes.Buffer
+			command.Stdout, command.Stderr = &output, &diagnostic
+			started := time.Now()
+			if err := command.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if command.ProcessState == nil {
+					_ = command.Process.Kill()
+					_ = command.Wait()
+				}
+			}()
+
+			peer, err := listener.AcceptUnix()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			if err := peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			request, err := endpointstream.ReadRequest(peer)
+			if err != nil || request != (endpointstream.Request{Destination: endpointstream.TargetLink, Value: link}) {
+				t.Fatalf("fixture did not receive the AAI4 request: request=%+v err=%v", request, err)
+			}
+
+			const response = "document after the setup window\n"
+			wantCode, wantOutput := 0, response
+			if accept {
+				sendDocumentAfterSetupDeadline(t, peer, setupTimeout, response)
+			} else {
+				wantCode, wantOutput = 2, ""
+				if err := peer.SetReadDeadline(time.Now().Add(setupTimeout + 5*time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				var byteRead [1]byte
+				n, err := peer.Read(byteRead[:])
+				if elapsed := time.Since(started); n != 0 || err != io.EOF || elapsed < setupTimeout {
+					t.Fatalf("silent peer after %s: expected socket EOF at the setup deadline, got n=%d err=%v", elapsed, n, err)
+				}
+			}
+			waitErr := command.Wait()
+			code := command.ProcessState.ExitCode()
+			t.Logf("elapsed=%s exit=%d stdout=%q stderr=%q", time.Since(started), code, &output, &diagnostic)
+			if code != wantCode || output.String() != wantOutput || (accept && waitErr != nil) {
+				t.Fatalf("want exit=%d stdout=%q, process error=%v", wantCode, wantOutput, waitErr)
+			}
+			if !accept && !strings.HasPrefix(diagnostic.String(), "read timed out\n") {
+				t.Fatalf("expected read timed out, got %q", &diagnostic)
+			}
+		})
+	}
+}
+
+func sendDocumentAfterSetupDeadline(t *testing.T, peer *net.UnixConn, setupTimeout time.Duration, response string) {
+	t.Helper()
+	if _, err := peer.Write([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	var eof [4]byte
+	// The command sends its directional EOF only after processing the accepted
+	// status. Wait a full setup window beyond that observed handoff.
+	if _, err := io.ReadFull(peer, eof[:]); err != nil || eof != [4]byte{} {
+		t.Fatalf("fixture did not receive the directional EOF after status: frame=%x err=%v", eof, err)
+	}
+	time.Sleep(setupTimeout)
+	if err := peer.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := endpointstream.WriteData(peer, []byte(response)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Write(eof[:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := endpointstream.WriteTerminal(peer, endpointstream.Outcome{Class: endpointstream.CleanClose}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestDocumentReadCancellationDuringSetupAndTerminalWait(t *testing.T) {
 	binary := buildArdentsNext(t)
