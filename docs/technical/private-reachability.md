@@ -198,7 +198,10 @@ refuses the whole root with a format error (ADR-0117). Before acknowledgement,
 the Store syncs the record and containing directory. Initialization also
 syncs directory links and creates the marker only after the records directory
 is durable. A marked root with missing records, or an unmarked root with
-retained records, refuses reopening. Any failed record persistence makes the
+retained records, refuses reopening. A marker left empty or partial by an
+interrupted first initialization is refused by every opening and is never
+completed in place, whether or not the root holds records: the first
+initialization starts over on a new vacant root. Any failed record persistence makes the
 current owner unavailable until closed and reopened; it retains its exclusive
 lease in the meantime. Both live opening paths validate the retained floors
 and sync the original records directory under their exclusive lease before

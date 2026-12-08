@@ -3,9 +3,11 @@ package release
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -156,5 +158,139 @@ func TestInterruptedFloorGrammarPrefixes(t *testing.T) {
 		if floorPayloadPrefix([]byte(bad)) {
 			t.Fatalf("malformed prefix accepted: %s", bad)
 		}
+	}
+}
+
+func interruptedHistoryFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	for _, name := range []string{floorStoreLockName, floorStoreMarkerName, "current"} {
+		raw, err := os.ReadFile(filepath.Join(root, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(raw)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "generations")); err == nil {
+		entries, err := os.ReadDir(filepath.Join(root, "generations"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["generations"] = fmt.Sprintf("%d entries", len(entries))
+	}
+	return files
+}
+
+// A first initialization interrupted between creating one of its first files
+// and finishing it leaves a history that every opening refuses and none
+// completes: an empty or partial lease, an empty or partial marker, or a
+// marker without its generations directory. The partial bytes stay as they
+// are, a root that already holds floors keeps them, and the first
+// initialization starts over on a new vacant history directory. The
+// neighbouring states of the same initialization open as before.
+func TestInterruptedFirstInitializationRefusesWithoutCompletion(t *testing.T) {
+	fresh := func(t *testing.T) string {
+		t.Helper()
+		root := filepath.Join(t.TempDir(), "history")
+		v, err := Open(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := v.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	for _, torn := range []struct {
+		name   string
+		damage func(t *testing.T, root string)
+		cause  string
+	}{
+		{"empty-lease", func(t *testing.T, root string) {
+			if err := os.WriteFile(filepath.Join(root, floorStoreLockName), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}, "invalid history lease"},
+		{"partial-lease", func(t *testing.T, root string) {
+			if err := os.WriteFile(filepath.Join(root, floorStoreLockName), []byte(floorStoreLeaseContents[:9]), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}, "invalid history lease"},
+		{"empty-marker", func(t *testing.T, root string) {
+			if err := os.WriteFile(filepath.Join(root, floorStoreMarkerName), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}, "invalid history marker"},
+		{"partial-marker", func(t *testing.T, root string) {
+			if err := os.WriteFile(filepath.Join(root, floorStoreMarkerName), []byte(floorStoreMarker[:8]), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}, "invalid history marker"},
+		{"missing-generations", func(t *testing.T, root string) {
+			if err := os.Remove(filepath.Join(root, "generations")); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+	} {
+		t.Run(torn.name, func(t *testing.T) {
+			for _, withFloors := range []bool{false, true} {
+				if withFloors && torn.name == "missing-generations" {
+					continue // generations hold the floors; this state has none
+				}
+				root := fresh(t)
+				v, err := Open(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if withFloors {
+					if accepted := v.Evaluate(context.Background(), publicVector(t)); accepted.Outcome != outcomeReleaseAccepted {
+						t.Fatalf("acceptance before the interruption: %s %v", accepted.Outcome, accepted.Err())
+					}
+				}
+				if err := v.Close(); err != nil {
+					t.Fatal(err)
+				}
+				torn.damage(t, root)
+				before := interruptedHistoryFiles(t, root)
+				for range 2 {
+					if opened, err := Open(root); err == nil || torn.cause != "" && !strings.Contains(err.Error(), torn.cause) {
+						_ = opened.Close()
+						t.Fatalf("first opening of a history with floors=%v: %v", withFloors, err)
+					}
+				}
+				if opened, err := OpenRetained(root); err == nil {
+					_ = opened.Close()
+					t.Fatalf("retained opening of a history with floors=%v accepted an interrupted first file", withFloors)
+				}
+				if after := interruptedHistoryFiles(t, root); !reflect.DeepEqual(before, after) {
+					t.Fatalf("refused history with floors=%v changed: %v -> %v", withFloors, before, after)
+				}
+			}
+		})
+	}
+	// Controls: the neighbouring states of the same initialization open.
+	if v, err := Open(filepath.Join(t.TempDir(), "history")); err != nil {
+		t.Fatalf("vacant history refused: %v", err)
+	} else if err := v.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := Open(fresh(t)); err != nil {
+		t.Fatalf("history above an empty generations directory refused: %v", err)
+	} else if err := v.Close(); err != nil {
+		t.Fatal(err)
+	}
+	leaseAlone := fresh(t)
+	for _, name := range []string{floorStoreMarkerName, "generations"} {
+		if err := os.Remove(filepath.Join(leaseAlone, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v, err := Open(leaseAlone); err != nil {
+		t.Fatalf("history with its lease alone refused: %v", err)
+	} else if err := v.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
