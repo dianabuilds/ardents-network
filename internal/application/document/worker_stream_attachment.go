@@ -284,6 +284,10 @@ func sendWorkerBytes(ctx context.Context, port io.Reader, id uint32, credit *wor
 		if n < 0 || n > len(offer) {
 			return errWorkerRelayRead
 		}
+		if err != nil && err != io.EOF {
+			// A failed read cannot wait for additional output or credit.
+			return errors.Join(errWorkerRelayRead, err)
+		}
 		for body := offer[:n]; len(body) != 0; {
 			size := min(len(body), workerFrameLimit)
 			if writeErr := write(workerFrame{kind: 2, id: id, body: body[:size]}); writeErr != nil {
@@ -291,16 +295,11 @@ func sendWorkerBytes(ctx context.Context, port io.Reader, id uint32, credit *wor
 			}
 			body = body[size:]
 		}
-		if err != nil {
+		if err == io.EOF {
 			if _, drainErr := credit.waitForSlots(ctx, 1); drainErr != nil {
 				return drainErr
 			}
-		}
-		if err == io.EOF {
 			return write(workerFrame{kind: 4, id: id})
-		}
-		if err != nil {
-			return errors.Join(errWorkerRelayRead, err)
 		}
 	}
 }

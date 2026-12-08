@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -160,6 +161,82 @@ func TestByteStreamWorkerPipelinesOneCreditWindowBeforeDestinationWrites(t *test
 			t.Fatal("only the exact payload may precede directional EOF")
 		}
 	})
+}
+
+func TestByteStreamWorkerRetainsReadFailureWithoutDestinationCredit(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		lastByte string
+		cancel   bool
+	}{
+		{name: "separate read failure"},
+		{name: "separate read failure and cancellation", cancel: true},
+		{name: "byte with read failure", lastByte: "X"},
+		{name: "byte with read failure and cancellation", lastByte: "X", cancel: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				host, isolated := net.Pipe()
+				defer host.Close()
+				worker, bridge := make(chan error, 1), make(chan error, 1)
+				go func() { worker <- RunWorker(ctx, isolated, ReaderWorker) }()
+				if err := InitializeWorker(ctx, host, ByteStreamWorker, [32]byte{1}, nil); err != nil {
+					t.Fatal(err)
+				}
+				request, input := io.Pipe()
+				output, response := io.Pipe()
+				local := pipeRelayPort{input: request, output: response}
+				defer local.Close()
+				defer input.Close()
+				defer output.Close()
+				source := &failingRelaySource{
+					relayPort: &relayPort{Reader: bytes.NewReader(nil)},
+					failure:   make(chan struct{}),
+					lastByte:  test.lastByte,
+				}
+				go func() { bridge <- BridgeByteStreamWorker(ctx, host, local, source) }()
+				prefix := make([]byte, 3)
+				if _, err := io.ReadFull(output, prefix); err != nil || string(prefix) != "abc" {
+					t.Fatalf("first response = %q, %v", prefix, err)
+				}
+				close(source.failure)
+				synctest.Wait()
+				if test.cancel {
+					cancel()
+					synctest.Wait()
+				}
+				select {
+				case err := <-bridge:
+					if !errors.Is(err, syscall.EIO) {
+						t.Fatalf("bridge lost the source read error: %v", err)
+					}
+				default:
+					t.Fatal("bridge did not finish with destination reads held")
+				}
+				<-worker
+			})
+		})
+	}
+}
+
+type failingRelaySource struct {
+	*relayPort
+	failure  chan struct{}
+	lastByte string
+	sent     bool
+}
+
+func (source *failingRelaySource) Read(body []byte) (int, error) {
+	if !source.sent {
+		source.sent = true
+		// The fourth byte is still waiting for destination credit when the
+		// subsequent read returns an error.
+		return copy(body, "abcY"), nil
+	}
+	<-source.failure
+	return copy(body, source.lastByte), syscall.EIO
 }
 
 func TestByteStreamCreditRequiresOriginalOrderedDestinationConsumption(t *testing.T) {
