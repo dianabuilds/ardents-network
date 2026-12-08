@@ -762,13 +762,28 @@ result. Node may emit `DRAINING` while cleanup is attempted, but it must move to
 `FAILED` and must not publish `WITHDRAWN` if any required cleanup fails or its
 result is unavailable.
 
-Lifecycle output remains a bounded diagnostic projection. On Unix, each write
-uses one retained nonblocking descriptor and advances its offset only for
-positive syscall byte counts. Saturated pipe or journal socket output waits
-within the required caller deadline; cancellation and peer write failures
-remain errors. The bounded report refuses regular-file descriptors, whose write
-cannot be interrupted by this mechanism; use an interruptible pipe, terminal or
-socket. Successful output neither grants readiness nor proves cleanup.
+Lifecycle output remains a bounded diagnostic projection. On Linux and macOS,
+native reports and receipts retain the original output description and advance
+the offset only for positive syscall byte counts. A pipe, FIFO or terminal
+already in nonblocking mode uses that mode. Sockets use per-call nonblocking
+sends. A blocking pipe, FIFO or terminal is written by the fixed output entry
+point in the same command binary, using a duplicate of the original descriptor.
+Linux executes the running image through `/proc/self/exe`. On macOS the command
+uses its absolute executable path, which must remain under the custody of the
+command's trusted installation or launch directory.
+
+Preparation counts toward the earlier of the caller deadline and one second.
+The parent interrupts the original child on cancellation or expiry and waits
+for its physical exit and reap before returning. The join can extend beyond
+the deadline. Success requires confirmed write completion and join. A failed or
+unconfirmed attempt may have delivered a prefix and is never retried. No child
+can deliver a tail after a confirmed join. The write leaves the borrowed
+descriptor and its aliases in their original mode. On macOS, a write that
+delivers bytes can set the kernel's `FWASWRITTEN` flag.
+
+The bounded report refuses regular-file descriptors. Cancellation and peer
+write failures remain errors. Successful output neither grants readiness nor
+proves cleanup.
 The original Node's retirement interrupts a blocked readiness report as well
 as caller cancellation. A timeout report runs alongside physical join and
 cannot retain the State lease after the role actually joins.

@@ -7,9 +7,10 @@ import (
 	"errors"
 	"io"
 	"os"
-	"runtime"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 type outputKind uint8
@@ -64,22 +65,70 @@ func writeOutput(parent context.Context, out io.Writer, raw []byte, kind outputK
 		}
 		return errors.New("artifact receipt requires interruptible native output")
 	}
-	fd := int(file.Fd())
-	defer runtime.KeepAlive(file)
-	if err := syscall.SetNonblock(fd, true); err != nil {
+	conn, err := file.SyscallConn()
+	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil || len(raw) == 0 {
+		return err
+	}
+	socket := info.Mode()&os.ModeSocket != 0
+	var target *os.File
+	var prepareErr error
+	if !socket {
+		err := conn.Control(func(fd uintptr) {
+			var flags int
+			flags, prepareErr = unix.FcntlInt(fd, unix.F_GETFL, 0)
+			if prepareErr != nil || flags&syscall.O_NONBLOCK != 0 {
+				return
+			}
+			var dup int
+			dup, prepareErr = unix.FcntlInt(fd, unix.F_DUPFD_CLOEXEC, 0)
+			if prepareErr == nil {
+				target = os.NewFile(uintptr(dup), "output")
+			}
+		})
+		if err != nil {
+			return err
+		}
+		if prepareErr != nil {
+			return prepareErr
+		}
+	}
+	if target != nil {
+		defer target.Close()
+		return writeOutputProcess(ctx, target, raw)
+	}
+	return writeNativeOutput(ctx, raw, func(data []byte) (count int, writeErr error) {
+		err := conn.Control(func(fd uintptr) {
+			if socket {
+				count, writeErr = unix.SendmsgN(int(fd), data, nil, nil, unix.MSG_DONTWAIT|unix.MSG_NOSIGNAL)
+			} else {
+				count, writeErr = syscall.Write(int(fd), data)
+			}
+		})
+		if err != nil {
+			return 0, err
+		}
+		return count, writeErr
+	})
+}
+
+func writeNativeOutput(ctx context.Context, raw []byte, write func([]byte) (int, error)) error {
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	for len(raw) != 0 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		count, err := syscall.Write(fd, raw)
+		count, err := write(raw)
 		if count > 0 {
 			raw = raw[count:]
 		}
 		if err == nil {
+			if count == 0 {
+				return io.ErrShortWrite
+			}
 			continue
 		}
 		if !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {

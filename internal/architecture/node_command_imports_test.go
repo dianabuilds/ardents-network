@@ -37,9 +37,10 @@ func nodeAndSourceCommandImport(source, dependency, local string, localImport bo
 			"internal/domain/node/command/role_output_unix.go":
 			return explicitImportResult(local == "internal/host/artifacts")
 		case "internal/domain/node/command/report.go", "internal/domain/node/command/report_test.go",
-			"internal/domain/node/command/role_report.go", "internal/domain/node/command/role_report_test.go",
-			"internal/domain/node/command/role_output_unix_test.go":
+			"internal/domain/node/command/role_report.go", "internal/domain/node/command/role_report_test.go":
 			return explicitImportResult(local == "internal/domain/node/runtime")
+		case "internal/domain/node/command/role_output_unix_test.go":
+			return explicitImportResult(local == "internal/domain/node/runtime" || local == "internal/host/artifacts")
 		default:
 			return importDenied
 		}

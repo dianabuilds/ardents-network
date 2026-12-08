@@ -9,9 +9,13 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/telemetry"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 func main() {
+	if code, handled := artifacts.RunOutputHelper(os.Args[1:]); handled {
+		syscall.Exit(code)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	work := func() int { return run(ctx, os.Args[1:], os.Stdout, os.Stderr) }
 	code := 2

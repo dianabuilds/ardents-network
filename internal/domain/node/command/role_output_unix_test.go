@@ -17,7 +17,15 @@ import (
 	"time"
 
 	noderuntime "github.com/dianabuilds/ardents-network/internal/domain/node/runtime"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
+
+func TestMain(m *testing.M) {
+	if code, handled := artifacts.RunOutputHelper(os.Args[1:]); handled {
+		syscall.Exit(code)
+	}
+	os.Exit(m.Run())
+}
 
 type blockedOutputRole struct {
 	serving         context.Context
