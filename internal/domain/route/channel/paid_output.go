@@ -38,15 +38,19 @@ type paidOutputPath struct {
 	limit int
 }
 
+func (s *Session) outputHeldLocked() uint64 {
+	return s.paidOutputHeld + s.selectedOutputCharge
+}
+
 func (s *Session) availableLocked() uint64 {
-	return s.limit - s.used - s.paidOutputHeld
+	return s.limit - s.used - s.outputHeldLocked()
 }
 
 func (s *Session) paidFrameBlockedLocked() error {
 	if s.paidOutputChanged == nil {
 		s.paidOutputChanged = make(chan struct{})
 	}
-	return &paidFrameBlocked{changed: s.paidOutputChanged, held: s.paidOutputHeld != 0}
+	return &paidFrameBlocked{changed: s.paidOutputChanged, held: s.outputHeldLocked() != 0}
 }
 
 func (s *Session) signalPaidOutputLocked() {

@@ -656,7 +656,13 @@ order. A frame selected after intervening output keeps its place while it
 reobserves original authority. That check completes before any debit or
 physical write. The selected writer checks original retirement, deadlines,
 credit and allowance at admission, then owns the entire physical write
-including its nested TLS and lower Lane output.
+including its nested TLS and lower Lane output. While the selected BYTES frame
+installs its deadline, the channel holds its wire charge outside the cumulative
+usage that a replenishment observes. If the deadline gate refuses the frame
+before the first physical Write on a live lane, the hold returns to its original
+account and the lane keeps its send credit. A replenishment still accounts for
+the hold against usable capacity. Once the gate admits the write, a partial or
+failed write retains the frame's full charge and payload credit debit.
 An authenticated terminal that becomes ready while another control is already
 physically active may take the next service before queued data so the active
 frame cannot strand teardown. That terminal consumes the one priority turn:
