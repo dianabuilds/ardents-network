@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -228,4 +229,107 @@ func TestDistributionStateRepairsStaleCurrentMirror(t *testing.T) {
 			t.Errorf("retained bytes changed at %s: %v", path, err)
 		}
 	}
+}
+
+func TestRetainedStateRecoversFromInterruptedStagingWithoutFullOpen(t *testing.T) {
+	for _, leftover := range []struct {
+		name  string
+		plant func(root string) error
+	}{
+		{"epoch-generation-staging", func(root string) error {
+			path := filepath.Join(root, "generations", ".stage-123456")
+			if err := os.MkdirAll(filepath.Join(path, "inputs"), 0o700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(path, "epoch.bin"), []byte("partial"), 0o600); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(path, "inputs", "0000.bin"), []byte("partial"), 0o600)
+		}},
+		{"control-generation-staging", func(root string) error {
+			path := filepath.Join(root, "distribution", "generations", ".stage-123456")
+			if err := os.Mkdir(path, 0o700); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(path, "state.bin"), []byte("partial"), 0o600)
+		}},
+		{"current-pointer-staging", func(root string) error {
+			return os.WriteFile(filepath.Join(root, ".current-123456"), []byte("x\n"), 0o600)
+		}},
+		{"control-pointer-staging", func(root string) error {
+			return os.WriteFile(filepath.Join(root, "distribution", ".current-123456"), []byte("x\n"), 0o600)
+		}},
+		{"closed-profile-staging", func(root string) error {
+			return os.WriteFile(filepath.Join(root, ".closed-profile-123456"), []byte("partial"), 0o600)
+		}},
+	} {
+		t.Run(leftover.name, func(t *testing.T) {
+			genesis := newFixture(t)
+			next := nextFixture(t, genesis)
+			root := filepath.Join(t.TempDir(), "state")
+			if err := os.Mkdir(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cfg := fixtureConfig(genesis, root, time.Unix(genesis.now, 0))
+			owner, err := state.Open(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := owner.AcceptEpoch(t.Context(), genesis.epoch, genesis.inputs, genesis.materializations); err != nil {
+				_ = owner.Close()
+				t.Fatal(err)
+			}
+			if err := owner.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := leftover.plant(root); err != nil {
+				t.Fatal(err)
+			}
+			// The path of an installed role: no full Open precedes the reopen.
+			reopened, err := state.OpenRetained(cfg)
+			if err != nil {
+				t.Fatalf("retained open refused interrupted staging: %v", err)
+			}
+			if view, err := reopened.Current(); err != nil || view.Digest != genesis.epochDigest {
+				t.Fatalf("current Epoch below interrupted staging: digest=%x err=%v", view.Digest, err)
+			}
+			if _, err := reopened.AcceptEpoch(t.Context(), next.epoch, next.inputs, next.materializations); err != nil {
+				t.Fatalf("accepting the next signed Epoch below interrupted staging: %v", err)
+			}
+			if view, err := reopened.Current(); err != nil || view.Digest != next.epochDigest {
+				t.Fatalf("current Epoch after acceptance: digest=%x err=%v", view.Digest, err)
+			}
+			if err := reopened.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if entries := retainedStateStaging(root); len(entries) != 0 {
+				t.Fatalf("retained open left its interrupted staging behind: %v", entries)
+			}
+			again, err := state.OpenRetained(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer again.Close()
+			if _, err := again.AcceptEpoch(t.Context(), genesis.epoch, genesis.inputs, genesis.materializations); err == nil {
+				t.Fatal("recovery through the retained open reset the successor floor")
+			}
+		})
+	}
+}
+
+// retainedStateStaging lists the staging entries a State root holds.
+func retainedStateStaging(root string) []string {
+	var found []string
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".stage-") || strings.HasPrefix(name, ".current-") || strings.HasPrefix(name, ".closed-profile-") {
+			relative, _ := filepath.Rel(root, path)
+			found = append(found, filepath.ToSlash(relative))
+		}
+		return nil
+	})
+	return found
 }
