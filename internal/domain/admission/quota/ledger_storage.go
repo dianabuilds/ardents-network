@@ -59,7 +59,7 @@ func initializeLedger(path string, binding LedgerBinding) (err error) {
 		return ErrInvalid
 	}
 	if err = os.Mkdir(path, 0700); err != nil {
-		return ErrUnavailable
+		return errors.Join(ErrUnavailable, err)
 	}
 	defer func() {
 		if err != nil {

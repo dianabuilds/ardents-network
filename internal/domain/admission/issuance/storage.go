@@ -102,7 +102,7 @@ func initializeStorage(ctx context.Context, path string, b Binding, raw []byte, 
 		return ErrUnavailable
 	}
 	if err = os.Mkdir(path, 0700); err != nil {
-		return ErrUnavailable
+		return errors.Join(ErrUnavailable, err)
 	}
 	defer func() {
 		if err != nil {

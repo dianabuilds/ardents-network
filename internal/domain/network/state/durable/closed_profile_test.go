@@ -398,7 +398,7 @@ func TestClosedProfileVerificationReopensPathsAcrossGenerations(t *testing.T) {
 	if err := os.Remove(filepath.Join(path, closedProfileBytesName(states[1].Generation))); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := root.ReadClosedProfileForVerification(states[1].Generation, scratch); err == nil {
-		t.Fatal("a previously read profile remained available after removal")
+	if stored, raw, err := root.ReadClosedProfileForVerification(states[1].Generation, scratch); stored != (ClosedProfileState{}) || raw != nil || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("removed profile returned %d bytes and error %v; want filesystem cause", len(raw), err)
 	}
 }

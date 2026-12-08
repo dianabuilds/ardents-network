@@ -85,7 +85,7 @@ func initializeResults(ctx context.Context, path string, b quota.LedgerBinding, 
 		return ctx.Err()
 	}
 	if err = os.Mkdir(path, 0700); err != nil {
-		return ErrUnavailable
+		return errors.Join(ErrUnavailable, err)
 	}
 	defer func() {
 		if err != nil {
