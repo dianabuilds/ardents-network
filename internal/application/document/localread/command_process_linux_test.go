@@ -66,7 +66,7 @@ func TestDocumentReadCancellationDuringSetupAndTerminalWait(t *testing.T) {
 			select {
 			case err := <-done:
 				joined = true
-				if err == nil || output.Len() != 0 || diagnostic.String() != "read cancelled\n"+`{"operation":"application.read","phase":"command","outcome":"usage-or-output-failure"}`+"\n" {
+				if command.ProcessState.ExitCode() != 2 || output.Len() != 0 || diagnostic.String() != "read cancelled\n"+`{"operation":"application.read","phase":"command","outcome":"usage-or-output-failure"}`+"\n" {
 					t.Fatalf("cancellation: error=%v, output=%q, diagnostic=%q", err, &output, &diagnostic)
 				}
 			case <-time.After(3 * time.Second):

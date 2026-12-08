@@ -990,7 +990,8 @@ the canonical Target Link of the currently committed document through
 the private Administration socket. It refuses an unavailable, uncommitted, or
 withdrawn publication; it neither publishes nor retries. The output is an
 interruptible terminal or pipe presentation and is absent from ordinary
-diagnostics.
+diagnostics. Interrupt or SIGTERM cancels presentation, reports
+`link cancelled`, and exits with status 2.
 
 The local client command is `ardents read /absolute/path/to/connection.sock`.
 Use Linux terminal or pipe input/output; non-interruptible descriptors are refused.

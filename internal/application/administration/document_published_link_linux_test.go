@@ -95,14 +95,20 @@ func TestPublishedLinkPresentationAndCancellation(t *testing.T) {
 				case <-time.After(3 * time.Second):
 					t.Fatal("Link request did not arrive")
 				}
-				time.Sleep(100 * time.Millisecond)
+				// The owner has observed the request while the child's stdout pipe stays full.
+				select {
+				case err := <-done:
+					joined = true
+					t.Fatalf("process exited with stdout still blocked: %v", err)
+				default:
+				}
 				if err := command.Process.Signal(syscall.SIGTERM); err != nil {
 					t.Fatal(err)
 				}
 				select {
 				case err := <-done:
 					joined = true
-					if err == nil || diagnostic.String() != "read cancelled\n"+`{"operation":"application.link","phase":"command","outcome":"usage-or-output-failure"}`+"\n" {
+					if command.ProcessState.ExitCode() != 2 || diagnostic.String() != "link cancelled\n"+`{"operation":"application.link","phase":"command","outcome":"usage-or-output-failure"}`+"\n" {
 						t.Fatalf("cancelled link: error=%v, diagnostic=%q", err, &diagnostic)
 					}
 				case <-time.After(3 * time.Second):
