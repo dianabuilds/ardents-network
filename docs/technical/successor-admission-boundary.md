@@ -87,7 +87,9 @@ successor were not removed or rewired.
 
 Batch grammar and holder-proof validation are shared by quota and holder code.
 Permission structural decoding is shared by inspection and holder/issuance
-inputs. SPKI parsing is shared by token and issuer profile. The remaining
+inputs. Inspection reports invalid fields as `malformed-permission`, including
+an all-zero allocation, and signature verification failures as `invalid-signature`.
+SPKI parsing is shared by token and issuer profile. The remaining
 issuance path is issuer.Issue -> Ledger.DebitVerified -> ResultStore.Issue.
 There is no second live issuer implementation in this tree.
 

@@ -26,5 +26,13 @@ func TestPreparePermissionRequestUsesIndependentHolderProof(t *testing.T) {
 	if _, err := DecodePermissionRequest(changed); err == nil {
 		t.Fatal("accepted a changed holder-signed request")
 	}
+	wrongHolder := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	if _, err := SealPermissionRequest(request, wrongHolder); err == nil || err.Error() != "permission request holder is invalid" {
+		t.Fatalf("wrong holder key = %v, want holder refusal", err)
+	}
+	request.Permission.Maxima = [3]uint32{}
+	if _, err := SealPermissionRequest(request, private); err == nil || err.Error() != "permission request maximum is invalid" {
+		t.Fatalf("zero request maxima = %v, want maximum refusal", err)
+	}
 	zeroPrivatePermissionKey(private)
 }

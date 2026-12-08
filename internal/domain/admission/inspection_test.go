@@ -107,6 +107,11 @@ func TestSignedPermissionLimits(t *testing.T) {
 			if got := Inspect(context.Background(), raw, f); got != want {
 				t.Fatalf("class %d maximum %d: %s", class, maximum, got)
 			}
+			if want == Malformed {
+				if _, err := DecodePermission(raw); err == nil || err.Error() != "permission maximum is invalid" {
+					t.Fatalf("class %d maximum %d: decoded with %v, want maximum refusal", class, maximum, err)
+				}
+			}
 		}
 	}
 }
