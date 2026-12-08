@@ -44,8 +44,8 @@ ALPN/binding must not silently change that signed identity. Retain the QUIC
 profile's single ordered bidirectional stream, disabled datagrams, 1200-byte
 initial-packet configuration and bounded cleanup. ARDP multiplexes inside
 that stream; QUIC streams do not become a second lane authority.
-The one stream can use the connection’s fixed 64 KiB receive allowance.
-Both maxima stay fixed for the lifetime of the Carrier.
+The stream and its connection each start with a 192 KiB receive window.
+Both windows have a fixed maximum of 192 KiB for the lifetime of the Carrier.
 The authenticated receiving Node Record selects exactly one
 Carrier for an attempt; no race, negotiation or failure-triggered fallback
 selects another. Replacement requires a separately authorized fresh Attachment

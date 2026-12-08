@@ -8,7 +8,7 @@ import (
 
 // Each Carrier exposes one bidirectional stream. Let it use the connection's
 // full fixed receive allowance before the peer must wait for more credit.
-const receiveWindow = 64 << 10
+const receiveWindow = 192 << 10
 
 func nodeConfig() *quic.Config {
 	return &quic.Config{Versions: []quic.Version{quic.Version1}, HandshakeIdleTimeout: time.Second,

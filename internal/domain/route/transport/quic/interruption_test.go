@@ -12,9 +12,10 @@ import (
 )
 
 func TestSingleStreamUsesFixedConnectionWindow(t *testing.T) {
+	const wantWindow = 192 << 10
 	for name, config := range map[string]*quic.Config{"node": nodeConfig(), "role": roleConfig(), "listener": serverConfig()} {
-		if config.InitialStreamReceiveWindow != 64<<10 || config.MaxStreamReceiveWindow != 64<<10 ||
-			config.InitialConnectionReceiveWindow != 64<<10 || config.MaxConnectionReceiveWindow != 64<<10 ||
+		if config.InitialStreamReceiveWindow != wantWindow || config.MaxStreamReceiveWindow != wantWindow ||
+			config.InitialConnectionReceiveWindow != wantWindow || config.MaxConnectionReceiveWindow != wantWindow ||
 			config.AllowConnectionWindowIncrease == nil || config.AllowConnectionWindowIncrease(nil, 1) {
 			t.Errorf("%s has inconsistent stream and connection receive limits", name)
 		}
@@ -84,7 +85,7 @@ func TestQUICPhysicalRetirementInterruptsStartedWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			// One byte has physically arrived. The remaining MiB cannot fit in
-			// the fixed 64-KiB stream window without further peer consumption.
+			// the fixed receive window without further peer consumption.
 			select {
 			case result := <-output:
 				t.Fatalf("write not retained at physical interruption boundary: %+v", result)
