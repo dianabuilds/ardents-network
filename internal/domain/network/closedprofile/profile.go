@@ -125,8 +125,11 @@ func parseBody(body []byte, stateGeneration, networkID, epochDigest [32]byte, ep
 	if err := decodeNodes(&d, &profile); err != nil {
 		return Profile{}, err
 	}
-	if err := decodeKeys(&d, &profile); err != nil || !d.Done() {
-		return Profile{}, errors.New("closed profile keys are invalid")
+	if err := decodeKeys(&d, &profile); err != nil {
+		return Profile{}, err
+	}
+	if !d.Done() {
+		return Profile{}, errors.New("closed profile has trailing bytes")
 	}
 	return profile, nil
 }
@@ -208,8 +211,11 @@ func decodeKeys(d *canonicalcursor.Decoder, profile *Profile) error {
 		if err != nil || (len(profile.Keys) > 0 && (profile.Keys[len(profile.Keys)-1].WindowStart > key.WindowStart || profile.Keys[len(profile.Keys)-1].WindowStart == key.WindowStart && profile.Keys[len(profile.Keys)-1].Class >= key.Class)) {
 			return errors.New("closed profile keys are not canonical")
 		}
+		if !issuerprofile.ValidateTokenSPKI(key.SPKI) {
+			return errors.New("closed profile token key encoding is invalid")
+		}
 		keyID := sha256.Sum256(key.SPKI)
-		if !issuerprofile.ValidateTokenSPKI(key.SPKI) || seen[keyID] {
+		if seen[keyID] {
 			return errors.New("closed profile reuses a token key")
 		}
 		seen[keyID] = true
