@@ -14,8 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/dianabuilds/ardents-network/internal/host/snapshot"
 )
 
 type snapshotTestOwner struct {
@@ -308,7 +306,7 @@ func TestSnapshotAdministrationDiscardsCompleteBodyAfterClientVerificationFails(
 		if _, err := output.Write(body); err != nil {
 			return err
 		}
-		return errors.Join(snapshot.ErrReadFailed, readFailure)
+		return errors.Join(errPublicationSourceRead, readFailure)
 	})
 	if outcome != "" || !errors.Is(err, readFailure) {
 		t.Fatalf("publication = %q, %v; want verification failure", outcome, err)

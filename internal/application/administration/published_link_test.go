@@ -3,12 +3,29 @@ package administration
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestPublishedLinkInterruptionNamesTheOperation(t *testing.T) {
+	private := errors.New("private destination")
+	for _, test := range []struct {
+		cause error
+		want  string
+	}{
+		{context.DeadlineExceeded, "link timed out"},
+		{context.Canceled, "link cancelled"},
+		{private, ""},
+	} {
+		if got := LinkInterruption(errors.Join(test.cause, private)); got != test.want {
+			t.Errorf("link interruption = %q, want %q", got, test.want)
+		}
+	}
+}
 
 type publishedLinkTestOwner struct {
 	testInterface

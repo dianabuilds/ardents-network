@@ -2,8 +2,22 @@ package administration
 
 import (
 	"context"
+	"errors"
 	"net"
 )
+
+// LinkInterruption reports cancellation or timeout without revealing the destination.
+// An empty result leaves other failures to the caller's diagnostic handler.
+func LinkInterruption(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "link cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "link timed out"
+	default:
+		return ""
+	}
+}
 
 // PublishedLinkProvider exposes the current committed publication through the
 // same separately authorized local owner. A Link is a destination, not proof

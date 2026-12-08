@@ -24,22 +24,16 @@ func runDocumentCommand(ctx context.Context, arguments []string, diagnostic io.W
 			fmt.Fprintln(diagnostic, administration.PublishFailure(err))
 			return 1
 		}
-		fmt.Fprintln(diagnostic, documentCommandFailure(arguments[0], err))
+		if arguments[0] == "link" {
+			if message := administration.LinkInterruption(err); message != "" {
+				fmt.Fprintln(diagnostic, message)
+				return 2
+			}
+		}
+		fmt.Fprintln(diagnostic, localread.Failure(err))
 		return 2
 	}
 	return 0
-}
-
-func documentCommandFailure(operation string, err error) string {
-	if operation == "link" {
-		switch {
-		case errors.Is(err, context.Canceled):
-			return "link cancelled"
-		case errors.Is(err, context.DeadlineExceeded):
-			return "link timed out"
-		}
-	}
-	return localread.Failure(err)
 }
 
 func executeDocumentCommand(ctx context.Context, arguments []string) error {
