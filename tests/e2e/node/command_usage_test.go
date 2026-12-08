@@ -85,3 +85,32 @@ func TestBuiltHelpShowsTheSelectedRole(t *testing.T) {
 		t.Fatalf("unknown help: stdout=%q error=%v", result, err)
 	}
 }
+
+func TestBuiltOperatorHelpShowsEndpointStagingForms(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), buildNodeCommand(t), "help", "operator")
+	var out, diagnostic bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &diagnostic
+	if err := cmd.Run(); err != nil || diagnostic.Len() != 0 {
+		t.Fatalf("help operator: error=%v stderr=%q", err, &diagnostic)
+	}
+	lines := strings.Split(out.String(), "\n")
+	for _, want := range []string{
+		"  ardents platform stage-endpoint <request>",
+		"  ardents platform stage-endpoint <request> <previous-launch>",
+	} {
+		found := false
+		for _, line := range lines {
+			if line == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("operator help lacks exact line %q; stdout=%q", want, &out)
+		}
+	}
+	for _, want := range []string{"initial installation", "replacement", "launch declaration of the previous generation"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("operator help lacks %q; stdout=%q", want, &out)
+		}
+	}
+}

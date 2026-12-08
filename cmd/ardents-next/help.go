@@ -25,7 +25,11 @@ const operatorHelp = `Endpoint host
   ardents enrollment verify <bundle-root> <manifest-sha256>
   ardents platform initialize-trust <launch-declaration> <sha256>
   ardents platform stage-endpoint <request>
+  ardents platform stage-endpoint <request> <previous-launch>
   ardents platform unit <launch-declaration>
+
+Use the one-argument staging form for initial installation and the two-argument
+form for replacement. <previous-launch> is the launch declaration of the previous generation.
 
 Use the host service manager to start the staged Endpoint under its admitted
 Ubuntu profile. The manager invokes endpoint start-installed and the confined

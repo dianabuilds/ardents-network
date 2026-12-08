@@ -458,6 +458,10 @@ the exact account and root identities, writes the complete sealed inventory
 and publishes selection. It refuses existing or partial roots, leaves
 Release floors intact and installs no Worker resources or systemd units.
 
+For replacement, use `ardents platform stage-endpoint <request>
+<previous-launch>`, where `<previous-launch>` is the launch declaration of
+the previous generation. Follow the [signed replacement procedure](../technical/endpoint-service-runtime.md#selected-protected-installation-handoff).
+
 For a fresh platform delivery, prepare the dedicated `ardents-endpoint`
 system account with a private primary group. The host assigns the non-root UID and GID
 independently. Its home is `/nonexistent`, its shell is `/usr/sbin/nologin`,
