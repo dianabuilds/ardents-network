@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"testing"
@@ -27,6 +29,18 @@ func TestWorkerReadinessRequiresExactCompleteCurrentAcknowledgement(t *testing.T
 	}
 	if readWorkerReadiness(bytes.NewReader(body), [32]byte{2}, digest) == nil || readWorkerReadiness(bytes.NewReader(body), nonce, [32]byte{2}) == nil {
 		t.Fatal("another invocation or snapshot accepted")
+	}
+	for _, test := range []struct {
+		cause error
+		want  string
+	}{
+		{errors.New("private transport detail"), "document worker readiness read was interrupted"},
+		{os.ErrDeadlineExceeded, "document worker readiness read timed out"},
+	} {
+		err := readWorkerReadiness(iotest.ErrReader(test.cause), nonce, digest)
+		if !errors.Is(err, test.cause) || err.Error() != test.want {
+			t.Fatalf("readiness error = %v, want %q with original cause", err, test.want)
+		}
 	}
 }
 
@@ -73,8 +87,8 @@ func TestEndpointInitializationCancellationJoinsBlockedWorkerReadiness(t *testin
 	cancel()
 	select {
 	case err := <-finished:
-		if err == nil {
-			t.Fatal("cancelled initialization accepted")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled initialization = %v, want context cancellation", err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("blocked readiness did not join cancellation")

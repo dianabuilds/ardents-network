@@ -75,6 +75,47 @@ func TestVerifyRecordRejectsMissingPublicBindingBeforeSecretInput(t *testing.T) 
 	}
 }
 
+func TestServiceCredentialAndVerifyRecordReportInvalidBindingFields(t *testing.T) {
+	commitment := strings.Repeat("ab", 32)
+	const invalidKind = "custody operation kind must be service, name, or admission"
+	const invalidIdentity = "custody operation requires a lowercase SHA-256 identity commitment: invalid lowercase SHA-256 commitment"
+	const missingService = "issue-service-credential requires one exact Service Authority binding"
+	for _, test := range []struct {
+		kind, identity       string
+		wantIssue, wantCheck string
+	}{
+		{"unsupported", commitment, invalidKind, invalidKind},
+		{"service", "private invalid input", invalidIdentity, invalidIdentity},
+		{"service", "", missingService, errMissingAuthorityBinding.Error()},
+		{"admission", commitment, missingService, ""},
+	} {
+		for _, command := range []struct {
+			name, want string
+			flags      []string
+		}{
+			{"issue-service-credential", test.wantIssue, []string{"-request", "request", "-response", "response"}},
+			{"verify-record", test.wantCheck, nil},
+		} {
+			if command.want == "" {
+				continue
+			}
+			root := filepath.Join(t.TempDir(), "vault")
+			arguments := []string{command.name, "-vault-root", root, "-record", "record",
+				"-environment-commitment", commitment, "-network-commitment", commitment, "-root-commitment", commitment,
+				"-kind", test.kind, "-id-commitment", test.identity}
+			input := &sequenceCommandSecrets{values: [][]byte{[]byte("unused fixture password")}}
+			var output bytes.Buffer
+			err := run(t.Context(), append(arguments, command.flags...), &output, input)
+			if err == nil || err.Error() != command.want || input.index != 0 || output.Len() != 0 {
+				t.Fatalf("%s: got %v, want %q before any prompt or receipt", command.name, err, command.want)
+			}
+			if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s touched the vault: %v", command.name, err)
+			}
+		}
+	}
+}
+
 func TestServiceAuthorityCommandsCreateAndIssueWithoutSecretDisclosure(t *testing.T) {
 	vaultRoot := filepath.Join(t.TempDir(), "vault")
 	environment, network, authorityRoot := [32]byte{11}, [32]byte{12}, [32]byte{13}

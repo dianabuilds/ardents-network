@@ -12,6 +12,8 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/host/snapshot"
 )
 
+var errPublicationSourceRead = errors.New("local publication source read failed")
+
 // PublishLocal imports an explicit snapshot and transfers its bytes through the
 // separately authorized Administration connection. It confirms the input after
 // two reads and returns only once the publication commits.
@@ -31,6 +33,9 @@ func PublishLocal(ctx context.Context, socket, path string) error {
 	if errors.Is(err, snapshot.ErrInvalidInput) {
 		return errors.Join(endpointstream.ErrInvalidLocalInput, err)
 	}
+	if errors.Is(err, snapshot.ErrReadFailed) {
+		return errors.Join(errPublicationSourceRead, err)
+	}
 	return err
 }
 
@@ -45,6 +50,8 @@ func PublishFailure(err error) string {
 		return "publication timed out"
 	case errors.Is(err, endpointstream.ErrInvalidLocalInput):
 		return "publication requires an accessible, unchanged regular file"
+	case errors.Is(err, errPublicationSourceRead):
+		return "could not read the selected file for publication"
 	case errors.Is(err, errSnapshotRefused):
 		return "Endpoint did not accept the snapshot for staging." + inspectPublication
 	case errors.Is(err, errAdministrationResponse):

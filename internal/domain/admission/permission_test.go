@@ -46,8 +46,11 @@ func TestPermissionCanonicalVerification(t *testing.T) {
 	changed := append([]byte(nil), raw...)
 	changed[100] ^= 1
 	decoded, err = DecodePermission(changed)
-	if err != nil || VerifyPermission(decoded, public, permission.NetworkID, permission.IssuerNodeID, permission.DutyGeneration, now) == nil {
-		t.Fatal("accepted changed permission")
+	if err != nil {
+		t.Fatalf("changed permission should still decode: %v", err)
+	}
+	if err := VerifyPermission(decoded, public, permission.NetworkID, permission.IssuerNodeID, permission.DutyGeneration, now); err == nil || err.Error() != "permission signature is invalid" {
+		t.Fatalf("changed permission = %v, want signature refusal", err)
 	}
 	if err := VerifyPermission(permission, public, permission.NetworkID, permission.IssuerNodeID, permission.DutyGeneration, permission.NotAfter); err == nil {
 		t.Fatal("accepted expired permission")

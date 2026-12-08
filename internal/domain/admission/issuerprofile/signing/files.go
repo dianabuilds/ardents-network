@@ -146,7 +146,7 @@ func initialize(ctx context.Context, path string, b Binding, raw []byte, fault f
 		return ctx.Err()
 	}
 	if e = os.Mkdir(path, 0700); e != nil {
-		return ErrUnavailable
+		return errors.Join(ErrUnavailable, e)
 	}
 	defer func() {
 		if err != nil {

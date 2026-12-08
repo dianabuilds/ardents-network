@@ -407,8 +407,12 @@ func decodeRecord(body []byte, dataLimit int) (Record, error) {
 }
 
 func decodeOffset(payload []byte, name string) ([2]uint64, error) {
-	if len(payload) != 16 || binary.BigEndian.Uint64(payload[:8]) == 0 {
+	if len(payload) != 16 {
 		return [2]uint64{}, errors.New("native " + name + " length is invalid")
 	}
-	return [2]uint64{binary.BigEndian.Uint64(payload[:8]), binary.BigEndian.Uint64(payload[8:])}, nil
+	generation := binary.BigEndian.Uint64(payload[:8])
+	if generation == 0 {
+		return [2]uint64{}, errors.New("native " + name + " attachment generation is invalid")
+	}
+	return [2]uint64{generation, binary.BigEndian.Uint64(payload[8:])}, nil
 }

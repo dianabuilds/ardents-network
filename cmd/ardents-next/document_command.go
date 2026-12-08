@@ -20,15 +20,17 @@ func runDocumentCommand(ctx context.Context, arguments []string, diagnostic io.W
 			fmt.Fprintln(diagnostic, participantUsage)
 			return 2
 		}
-		switch {
-		case arguments[0] == "publish":
+		if arguments[0] == "publish" {
 			fmt.Fprintln(diagnostic, administration.PublishFailure(err))
 			return 1
-		case arguments[0] == "link" && errors.Is(err, context.Canceled):
-			fmt.Fprintln(diagnostic, "link cancelled")
-		default:
-			fmt.Fprintln(diagnostic, localread.Failure(err))
 		}
+		if arguments[0] == "link" {
+			if message := administration.LinkInterruption(err); message != "" {
+				fmt.Fprintln(diagnostic, message)
+				return 2
+			}
+		}
+		fmt.Fprintln(diagnostic, localread.Failure(err))
 		return 2
 	}
 	return 0

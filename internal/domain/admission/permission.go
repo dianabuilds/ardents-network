@@ -75,10 +75,15 @@ func decodePermission(raw []byte, requireSignature bool) (Permission, error) {
 // VerifyPermission checks the exact authority signature and current bounded
 // permission facts. Authority selection remains State's narrow projection.
 func VerifyPermission(permission Permission, authority ed25519.PublicKey, network, issuer [32]byte, duty uint64, now time.Time) error {
-	if len(authority) != ed25519.PublicKeySize || validatePermission(permission) != nil || permission.NetworkID != network ||
-		permission.IssuerNodeID != issuer || permission.DutyGeneration != duty || now.Before(permission.NotBefore) || !now.Before(permission.NotAfter) ||
-		!ed25519.Verify(authority, PermissionTranscript(permission), permission.Signature[:]) {
+	if err := validatePermission(permission); err != nil {
+		return err
+	}
+	if len(authority) != ed25519.PublicKeySize || permission.NetworkID != network || permission.IssuerNodeID != issuer ||
+		permission.DutyGeneration != duty || now.Before(permission.NotBefore) || !now.Before(permission.NotAfter) {
 		return errors.New("permission does not match closed admission authority")
+	}
+	if !ed25519.Verify(authority, PermissionTranscript(permission), permission.Signature[:]) {
+		return errors.New("permission signature is invalid")
 	}
 	return nil
 }
@@ -133,7 +138,7 @@ func validatePermissionFields(permission Permission) error {
 		any = any || maximum > 0
 	}
 	if !any {
-		return errors.New("permission signature is invalid")
+		return errors.New("permission maximum is invalid")
 	}
 	return nil
 }

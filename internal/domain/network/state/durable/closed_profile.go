@@ -131,7 +131,7 @@ func (root *Root) readClosedProfileLocked(generation [32]byte, scratch []byte) (
 		profile, err = durablefile.ReadBoundedInto(paths.profile, scratch, "file exceeds its framing bound")
 	}
 	if err != nil {
-		return ClosedProfileState{}, nil, errors.New("closed profile bytes disagree with durable state")
+		return ClosedProfileState{}, nil, fmt.Errorf("read closed profile bytes: %w", err)
 	}
 	return state, profile, nil
 }

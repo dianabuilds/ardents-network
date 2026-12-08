@@ -38,7 +38,10 @@ func PreparePermissionRequest(authorityKey, network, issuer [32]byte, duty uint6
 // SealPermissionRequest proves that holder owns the exact allocation request.
 // It is the only holder-key signing operation in the public request builder.
 func SealPermissionRequest(request PermissionRequest, holder ed25519.PrivateKey) (PermissionRequest, error) {
-	if err := validatePermissionRequestFacts(request); err != nil || len(holder) != ed25519.PrivateKeySize ||
+	if err := validatePermissionRequestFacts(request); err != nil {
+		return PermissionRequest{}, err
+	}
+	if len(holder) != ed25519.PrivateKeySize ||
 		[ed25519.PublicKeySize]byte(holder.Public().(ed25519.PublicKey)) != request.Permission.HolderKey {
 		return PermissionRequest{}, errors.New("permission request holder is invalid")
 	}

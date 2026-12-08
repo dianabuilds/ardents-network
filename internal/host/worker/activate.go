@@ -9,6 +9,25 @@ import (
 	"time"
 )
 
+// activationSocketError retains the physical failure without printing the address.
+type activationSocketError struct {
+	message string
+	cause   error
+}
+
+func (failure activationSocketError) Error() string {
+	switch {
+	case errors.Is(failure.cause, context.Canceled):
+		return failure.message + ": context canceled"
+	case errors.Is(failure.cause, context.DeadlineExceeded), errors.Is(failure.cause, os.ErrDeadlineExceeded):
+		return failure.message + ": deadline exceeded"
+	default:
+		return failure.message
+	}
+}
+
+func (failure activationSocketError) Unwrap() error { return failure.cause }
+
 // Activate performs the installed activation sequence: parent-service and
 // platform verification, artifact pinning, activation-socket inspection,
 // instance baseline, socket dial, credential preparation, socket identity
@@ -57,7 +76,7 @@ func activate(ctx context.Context, inv inventory, role string) (*Activation, err
 	activation := &Activation{Queued: true, Artifact: artifact}
 	raw, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
 	if err != nil {
-		return activation, errors.New("document worker activation failed")
+		return activation, activationSocketError{"document worker activation failed", errors.Join(err, ctx.Err())}
 	}
 	connection, ok := raw.(*net.UnixConn)
 	if !ok {
@@ -69,7 +88,10 @@ func activate(ctx context.Context, inv inventory, role string) (*Activation, err
 		return activation, err
 	}
 	afterSocket, err := inspectActivationSocket(inv, path)
-	if err != nil || !os.SameFile(socket, afterSocket) {
+	if err != nil {
+		return activation, fmt.Errorf("document worker activation socket could not be rechecked: %w", err)
+	}
+	if !os.SameFile(socket, afterSocket) {
 		return activation, errors.New("document worker activation socket changed")
 	}
 	observed, err := awaitInstance(ctx, inv, before, role)
@@ -90,9 +112,9 @@ func awaitInstance(ctx context.Context, inv inventory, before listing, role stri
 		after, err := listInstances(ctx, inv, role)
 		if err != nil {
 			if ctx.Err() != nil && observationErr != nil {
-				return Instance{}, fmt.Errorf("document worker activation did not become verifiable (last observation: %w)", observationErr)
+				return Instance{}, errors.Join(fmt.Errorf("document worker activation did not become verifiable (last observation: %w)", observationErr), err, ctx.Err())
 			}
-			return Instance{}, err
+			return Instance{}, errors.Join(err, ctx.Err())
 		}
 		name, active, err := selectNewInstance(before, after, candidate)
 		if err != nil {
@@ -113,9 +135,9 @@ func awaitInstance(ctx context.Context, inv inventory, before listing, role stri
 		select {
 		case <-ctx.Done():
 			if observationErr != nil {
-				return Instance{}, fmt.Errorf("document worker activation did not become verifiable (last observation: %w)", observationErr)
+				return Instance{}, fmt.Errorf("document worker activation did not become verifiable (last observation: %w): %w", observationErr, ctx.Err())
 			}
-			return Instance{}, errors.New("document worker activation did not become verifiable")
+			return Instance{}, fmt.Errorf("document worker activation did not become verifiable: %w", ctx.Err())
 		case <-ticker.C:
 		}
 	}

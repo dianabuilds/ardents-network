@@ -15,10 +15,9 @@ var (
 	errWorkerRelayWrite    = errors.New("byte-stream destination write failed")
 )
 
-type byteStreamFirstFailure struct{ cause error }
+type byteStreamFirstFailure struct{ workerAttachmentFailure }
 
-func (failure byteStreamFirstFailure) Error() string { return "original byte-stream exchange failed" }
-func (failure byteStreamFirstFailure) Unwrap() error { return failure.cause }
+const originalByteStreamFailure = "original byte-stream exchange failed"
 
 // ByteStreamCause returns the original exchange failure, before errors from
 // interrupting the remaining borrowers. Setup failures are returned as given.
@@ -274,7 +273,7 @@ func BridgeByteStreamWorker(ctx context.Context, attachment io.ReadWriteCloser, 
 	cancel()
 	result = errors.Join(result, <-receiveDone, ctx.Err())
 	if firstFailure != nil {
-		return errors.Join(byteStreamFirstFailure{cause: firstFailure}, result)
+		return errors.Join(byteStreamFirstFailure{workerAttachmentFailure{message: originalByteStreamFailure, cause: firstFailure}}, result)
 	}
 	return result
 }

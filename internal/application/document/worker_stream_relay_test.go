@@ -355,7 +355,7 @@ func (port pipeRelayPort) CloseInput() error              { return port.output.C
 func (port pipeRelayPort) Close() error                   { return errors.Join(port.input.Close(), port.output.Close()) }
 
 func TestByteStreamFailurePrefersFirstCauseOverCancellationCleanup(t *testing.T) {
-	err := errors.Join(byteStreamFirstFailure{cause: errWorkerRelayRead}, errWorkerRelayClosed)
+	err := errors.Join(byteStreamFirstFailure{workerAttachmentFailure{message: originalByteStreamFailure, cause: errWorkerRelayRead}}, errWorkerRelayClosed)
 	if got := ByteStreamCause(err); got != errWorkerRelayRead {
 		t.Fatalf("original exchange failure = %v", got)
 	}

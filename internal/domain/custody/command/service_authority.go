@@ -53,8 +53,11 @@ func serviceAuthority(ctx context.Context, mode string, arguments []string, outp
 			return errors.New("issue-service-credential requires record, request, and response")
 		}
 		binding, err := commandBinding(environment, network, authorityRoot, kind, identity)
-		if err != nil || binding.Kind != custody.AuthorityService {
+		if errors.Is(err, errMissingAuthorityBinding) || err == nil && binding.Kind != custody.AuthorityService {
 			return errors.New("issue-service-credential requires one exact Service Authority binding")
+		}
+		if err != nil {
+			return err
 		}
 		request, err := readAuthorityRequest(requestPath, 1024, "service Instance request")
 		if err != nil {

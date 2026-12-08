@@ -30,6 +30,25 @@ func independentOffsets(generation, offset uint64) []byte {
 	return binary.BigEndian.AppendUint64(b, offset)
 }
 
+func TestOffsetRecordsDistinguishZeroGenerationFromWrongLength(t *testing.T) {
+	for _, record := range []struct {
+		kind byte
+		name string
+	}{{5, "Acknowledgement"}, {6, "Terminal"}} {
+		payload := independentOffsets(0, 5)
+		for _, test := range []struct {
+			payload []byte
+			field   string
+		}{{payload, "attachment generation"}, {payload[:15], "length"}} {
+			decoded, err := Read(bytes.NewReader(independentEnvelope(record.kind, test.payload)))
+			want := "native " + record.name + " " + test.field + " is invalid"
+			if decoded != (Record{}) || !errors.Is(err, ErrInvalidRecord) || !strings.HasSuffix(err.Error(), "\n"+want) {
+				t.Errorf("%s: record = %+v, error = %v, want %q", record.name, decoded, err, want)
+			}
+		}
+	}
+}
+
 func TestRecordIndependentEncodings(t *testing.T) {
 	t.Parallel()
 	challenge := Challenge{Network: [32]byte{1}, Target: [32]byte{2}, InstanceGeneration: 3,
