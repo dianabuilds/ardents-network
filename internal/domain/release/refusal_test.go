@@ -236,6 +236,8 @@ func TestRetiredHistoryIsUnavailableBeforeTheCandidateIsExamined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The retired owner still holds its lease until Close.
+	t.Cleanup(func() { _ = v.Close() })
 	v.store.failure = ErrTrustUnavailable
 	in := publicVector(t)
 	in.Artifact[0] ^= 1
