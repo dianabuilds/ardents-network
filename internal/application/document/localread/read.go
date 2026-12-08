@@ -15,6 +15,8 @@ import (
 // ErrOpenPresentationStage identifies failure to open private document storage.
 var ErrOpenPresentationStage = errors.New("private document presentation storage unavailable")
 
+var errReadTargetLink = errors.New("could not read Target Link input")
+
 // Run owns the input and output until the single document read and any
 // cancellation-driven closure have joined.
 func Run(ctx context.Context, socket string, input io.ReadCloser, output io.WriteCloser) (outcome error) {
@@ -41,7 +43,10 @@ func Run(ctx context.Context, socket string, input io.ReadCloser, output io.Writ
 	}
 	link, err := targetlink.Read(input)
 	if err != nil {
-		return err
+		if err == endpointstream.ErrInvalidLocalInput {
+			return err
+		}
+		return errors.Join(errReadTargetLink, err)
 	}
 	stage, err := openPresentationStage()
 	if err != nil {

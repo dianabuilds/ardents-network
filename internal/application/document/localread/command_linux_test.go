@@ -5,13 +5,49 @@ package localread_test
 import (
 	"bytes"
 	"errors"
+	"io"
+	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
 
 	"github.com/dianabuilds/ardents-network/internal/application/document"
+	"github.com/dianabuilds/ardents-network/internal/application/document/localread"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 )
+
+func TestDocumentReadReportsInputFailureBeforeDial(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(reader.Close(), writer.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []struct {
+		name  string
+		input io.Reader
+		cause error
+	}{
+		{"device failure", iotest.ErrReader(&os.PathError{Op: "read", Path: "private-device", Err: syscall.EIO}), syscall.EIO},
+		{"device failure after four bytes", io.MultiReader(strings.NewReader("fixt"), iotest.ErrReader(syscall.EIO)), syscall.EIO},
+		{"closed pipe", reader, os.ErrClosed},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			peer := &documentReadPeer{response: []byte("secret"), class: endpointstream.CleanClose}
+			output := &documentOutput{}
+			err := localread.Run(t.Context(), documentReadSocket(t, peer), io.NopCloser(scenario.input), output)
+			if !errors.Is(err, scenario.cause) || errors.Is(err, endpointstream.ErrInvalidLocalInput) ||
+				localread.Failure(err) != "could not read Target Link from standard input" ||
+				output.Len() != 0 || peer.opens.Load() != 0 {
+				t.Fatalf("read error=%v, want cause %v; diagnostic=%q, stdout=%q, opens=%d",
+					err, scenario.cause, localread.Failure(err), output, peer.opens.Load())
+			}
+		})
+	}
+}
 
 func TestReadCommandPresentsSafeTextAfterOneConnection(t *testing.T) {
 	binary := buildArdentsNext(t)

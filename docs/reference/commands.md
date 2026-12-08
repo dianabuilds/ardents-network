@@ -995,7 +995,10 @@ diagnostics.
 The local client command is `ardents read /absolute/path/to/connection.sock`.
 Use Linux terminal or pipe input/output; non-interruptible descriptors are refused.
 Enter one explicit Target Link on standard input and finish the line. The
-destination is not a command argument or diagnostic. The client sends one AAI4
+destination is not a command argument or diagnostic. If reading standard input
+fails, the command reports `could not read Target Link from standard input`.
+Invalid input and unreadable input both stop before the client opens the
+Connection socket. The client sends one AAI4
 Target-Link request, then closes its unused sending direction and receives raw
 file bytes, with a 60-second setup deadline after input. Established transfers retain the caller lifetime. It prints the complete document only after successful
 terminal completion and joined local stream cleanup. C0/C1 controls other than

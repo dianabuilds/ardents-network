@@ -13,10 +13,13 @@ func TestReadPreservesBoundedTargetLink(t *testing.T) {
 		name, input, want string
 		invalid           bool
 	}{
-		{"line ending", "explicit-link\r\n", "explicit-link", false},
+		{"LF", "explicit-link\n", "explicit-link", false},
+		{"CRLF", "explicit-link\r\n", "explicit-link", false},
+		{"EOF", "explicit-link", "explicit-link", false},
 		{"bounded maximum", strings.Repeat("x", 512), strings.Repeat("x", 512), false},
 		{"empty", "\n", "", true},
 		{"overlong", strings.Repeat("x", 513), "", true},
+		{"buffer full", strings.Repeat("x", 514) + "\n", "", true},
 		{"invalid UTF-8", string([]byte{0xff}), "", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {

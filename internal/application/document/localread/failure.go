@@ -15,6 +15,8 @@ func Failure(err error) string {
 		return "read cancelled"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "read timed out"
+	case errors.Is(err, errReadTargetLink):
+		return "could not read Target Link from standard input"
 	case errors.Is(err, endpointstream.ErrInvalidLocalInput):
 		return "document destination or local input is invalid"
 	}

@@ -15,8 +15,12 @@ func Read(input io.Reader) (string, error) {
 		return "", endpointstream.ErrInvalidLocalInput
 	}
 	line, err := bufio.NewReaderSize(input, 514).ReadSlice('\n')
-	if err != nil && err != io.EOF {
+	switch err {
+	case nil, io.EOF:
+	case bufio.ErrBufferFull:
 		return "", endpointstream.ErrInvalidLocalInput
+	default:
+		return "", err
 	}
 	line = bytes.TrimSuffix(line, []byte{'\n'})
 	line = bytes.TrimSuffix(line, []byte{'\r'})
