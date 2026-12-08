@@ -78,7 +78,7 @@ func buildVerifiedSet(ctx context.Context, in Inputs, refTime time.Time, store f
 	}
 	if durable.RootVersion == 0 {
 		if err := store.CommitRoot(chain[0].Version, chain[0].Digest, rootBytes(chain)); err != nil {
-			return nil, reject(outcomeReleaseInvalid, "publish initial trusted root failed", err)
+			return nil, historyUnavailable("publish initial trusted root failed", err)
 		}
 	}
 	for range maximumRootRotations {
@@ -101,7 +101,7 @@ func buildVerifiedSet(ctx context.Context, in Inputs, refTime time.Time, store f
 		chain = append(chain, newRootPublication(trusted.Root.Signed.Version, data))
 		published := chain[len(chain)-1]
 		if err := store.CommitRoot(published.Version, published.Digest, rootBytes(chain)); err != nil {
-			return nil, reject(outcomeReleaseInvalid, "publish verified root failed", err)
+			return nil, historyUnavailable("publish verified root failed", err)
 		}
 	}
 	probeVersion := trusted.Root.Signed.Version + 1
