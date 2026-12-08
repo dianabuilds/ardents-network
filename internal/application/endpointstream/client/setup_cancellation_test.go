@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"syscall"
 	"testing"
 	"time"
 
@@ -120,7 +121,10 @@ func TestDialCancellationInterruptsSetupAndClosesTransport(t *testing.T) {
 				t.Fatal(err)
 			}
 			var one [1]byte
-			if _, err := peer.Read(one[:]); !errors.Is(err, io.EOF) {
+			_, err = peer.Read(one[:])
+			// Cancellation can close the socket before the client consumes
+			// the first refusal byte, causing the peer to observe a reset.
+			if !errors.Is(err, io.EOF) && !(test.beginRefusal && errors.Is(err, syscall.ECONNRESET)) {
 				t.Fatalf("failed setup did not close its local transport: %v", err)
 			}
 		})
