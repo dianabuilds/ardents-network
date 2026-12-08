@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -508,5 +509,83 @@ func TestAdmissionLeaseProcess(t *testing.T) {
 	raw, f, _ := batchFixture(t, 2, 1, 2, 1)
 	if got := debitOutcome(reopened, t.Context(), raw, f, Admitted); got != AlreadyDebited {
 		t.Fatal("crash refunded", got)
+	}
+}
+
+func ledgerTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		raw, err := os.ReadFile(filepath.Join(root, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[entry.Name()] = string(raw)
+	}
+	return files
+}
+
+// A first initialization interrupted between creating one of its first files
+// and finishing it leaves a directory that neither Open nor a repeated
+// Initialize ever uses: nothing repairs or replaces it. Such a directory never
+// held a ledger, so the initialization starts over on a new vacant path.
+func TestLedgerInterruptedFirstCreationIsRefusedAndNeverReplaced(t *testing.T) {
+	for _, state := range []struct {
+		name  string
+		files []string
+	}{
+		{"pin-only", []string{"admission.pin"}},
+		{"pin-lock", []string{"admission.pin", "admission.lock"}},
+		{"pin-lock-journal", []string{"admission.pin", "admission.lock", "admission.journal"}},
+		{"leftover-pending", nil},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			_, _, binding := batchFixture(t, 2, 1, 2, 1)
+			root := filepath.Join(t.TempDir(), "ledger")
+			if state.name == "leftover-pending" {
+				if err := Initialize(root, binding); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, "admission.pending"), []byte{1}, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.Mkdir(root, 0700); err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range state.files {
+					raw := []byte("interrupted")
+					if name == "admission.lock" {
+						raw = nil
+					}
+					if err := os.WriteFile(filepath.Join(root, name), raw, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			before := ledgerTree(t, root)
+			opened, err := Open(root, binding)
+			if opened != nil {
+				_ = opened.Close()
+			}
+			if err == nil || errors.Is(err, ErrBusy) || errors.Is(err, ErrUncertain) {
+				t.Fatalf("interrupted first creation was accepted or misreported: %v", err)
+			}
+			if err := Initialize(root, binding); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("repeated initialization of an interrupted directory: %v", err)
+			}
+			if after := ledgerTree(t, root); !reflect.DeepEqual(before, after) {
+				t.Fatalf("refused directory changed: %v -> %v", before, after)
+			}
+		})
+	}
+	// Control: the first initialization of a new vacant path succeeds.
+	ledger, _, _ := newTestLedger(t, 1)
+	if err := ledger.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

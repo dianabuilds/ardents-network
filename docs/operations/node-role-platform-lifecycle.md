@@ -149,6 +149,11 @@ preserve the roots. Never delete a producer, lease or history by hand.
   exact producer through its ordinary generation/watermark commit. State bytes and
   floors stay unchanged. `repaired` is emitted only after actual cleanup. A
   subsequent retained start is a new independently checked invocation.
+- Interrupted first initialization: a lease, marker, first journal or first
+  ledger file left empty or partial is refused by every opening of every owner,
+  and nothing completes, repairs or replaces it. Such a root never held history,
+  so there is nothing to continue: the first preparation starts over on a new
+  vacant root. The first installation above already requires one.
 - Missing or damaged history: permanent refusal. Preserve the roots; a fresh
   installation on new roots is a separate product decision that does not continue
   the old state.

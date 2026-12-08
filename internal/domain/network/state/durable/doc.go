@@ -10,8 +10,10 @@
 // Responsibility clusters and their tests:
 //   - exclusive root opening, lease lifecycle and generation recovery:
 //     root.go, filesystem_unix.go, filesystem_windows.go, generation.go
-//     (root_test.go, root_symlink_unix_test.go; unix recovery never follows
-//     a symlinked generations directory; the platform-local harnesses
+//     (root_test.go, interrupted_initialization_test.go — a marker or first
+//     control generation left by an interrupted first initialization is
+//     refused and never completed; root_symlink_unix_test.go; unix recovery
+//     never follows a symlinked generations directory; the platform-local harnesses
 //     root_release_failure_unix_test.go; unix and
 //     root_release_failure_windows_test.go; windows supply the
 //     physically-invalid lease to the Close retention case)

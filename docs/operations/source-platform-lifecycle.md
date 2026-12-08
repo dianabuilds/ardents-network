@@ -117,6 +117,12 @@ preserve the roots. Never delete a producer, lease or history by hand.
   failure without pretending rollback. `repaired` is emitted only after actual
   cleanup. Preserve the resulting history and use a new independently checked
   platform launch/producer Claim to determine the next outcome.
+- Interrupted first preparation: a lease or marker left empty or partial by
+  `prepare-state`, or a Release history, Admission ledger or results directory
+  left partial by the first initialization, is refused by every opening of its
+  owner, and nothing completes, repairs or replaces it. Such a root never held
+  history, so there is nothing to continue: the first preparation starts over on
+  new vacant roots. The first installation above already requires them.
 - Missing or damaged history: permanent refusal. Preserve the roots; a fresh
   installation on new roots is a separate product decision that does not continue
   the old state.

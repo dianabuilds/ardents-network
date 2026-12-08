@@ -164,6 +164,15 @@ start or `network inspect` included, removes it first.
 State verifies the same signed/current/pending/conflict/time bytes as ordinary
 Open. Source exposure operations use existing participation with `Create: false`,
 so an emptied participation root cannot become a fresh journal after last Close.
+
+A first initialization interrupted between creating one of its first files and
+finishing it is refused and never completed in place. An ownership marker left
+empty or partial refuses `Open`, `OpenRetained` and `OpenFresh`; a first control
+generation renamed into place before its pointer was published is read by no
+opening and adopted by no later commit, and no pointer is inferred for it.
+Nothing removes or completes these entries. A root that already holds accepted
+generations keeps them below the refusal, and a root that never did never held
+history: its first preparation starts over on a new vacant root.
 The first installed Source still uses ordinary Open after independently prepared
 signed State and may initialize its originally empty participation root. Neither
 opening supplies Installation permission or alters expired-Epoch distribution
