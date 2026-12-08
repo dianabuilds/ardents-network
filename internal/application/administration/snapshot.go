@@ -148,14 +148,10 @@ type snapshotProgressReader struct {
 func (r *snapshotProgressReader) Read(p []byte) (int, error) {
 	n, err := r.input.Read(p)
 	if n > 0 {
-		r.recordProgress()
+		r.input.deadline = time.Now().Add(SnapshotTimeout)
+		r.timer.Reset(time.Until(r.input.deadline))
 	}
 	return n, err
-}
-
-func (r *snapshotProgressReader) recordProgress() {
-	r.input.deadline = time.Now().Add(SnapshotTimeout)
-	r.timer.Reset(time.Until(r.input.deadline))
 }
 
 var errSnapshotUnreadTail = errors.New("local Service snapshot surplus exceeds its drain bound")
@@ -167,13 +163,12 @@ func receiveSnapshotBody(ctx context.Context, input *snapshotProgressReader, out
 		return err
 	}
 	var ending [1]byte
-	if _, err := io.ReadFull(input.input, ending[:]); err != nil {
+	if _, err := io.ReadFull(input, ending[:]); err != nil {
 		return err
 	}
 	if ending[0] != snapshotCommit {
 		return errors.New("local Service snapshot commit marker is invalid")
 	}
-	input.recordProgress()
 	// The valid commit marker is the last progress. Use the original socket
 	// reader for EOF and refusal cleanup so the drain keeps that deadline and
 	// still re-arms pending EOF reads on Windows.
