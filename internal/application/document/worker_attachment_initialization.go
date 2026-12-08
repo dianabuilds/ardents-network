@@ -11,19 +11,14 @@ import (
 	"os"
 )
 
-type workerInitializationIOError struct {
-	stage string
-	cause error
+// workerAttachmentFailure keeps the local I/O error out of rendered diagnostics.
+type workerAttachmentFailure struct {
+	message string
+	cause   error
 }
 
-func (failure workerInitializationIOError) Error() string {
-	if errors.Is(failure.cause, os.ErrDeadlineExceeded) {
-		return "document worker " + failure.stage + " timed out"
-	}
-	return "document worker " + failure.stage + " was interrupted"
-}
-
-func (failure workerInitializationIOError) Unwrap() error { return failure.cause }
+func (failure workerAttachmentFailure) Error() string { return failure.message }
+func (failure workerAttachmentFailure) Unwrap() error { return failure.cause }
 
 // InitializeWorker implements the Endpoint side of the fixed local exchange.
 // The caller must establish the installed worker and accepted socket before
@@ -75,7 +70,11 @@ func initializeWorker(ctx context.Context, attachment io.ReadWriteCloser, mode W
 	binary.BigEndian.PutUint32(header[41:45], uint32(len(body)))
 	copy(header[45:], digest[:])
 	if _, err := io.Copy(attachment, io.MultiReader(bytes.NewReader(header[:]), bytes.NewReader(body))); err != nil {
-		return workerInitializationIOError{"initialization write", err}
+		message := "document worker initialization write was interrupted"
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			message = "document worker initialization write timed out"
+		}
+		return workerAttachmentFailure{message: message, cause: err}
 	}
 	return readWorkerReadiness(attachment, nonce, digest)
 }
@@ -92,7 +91,11 @@ func readWorkerReadiness(attachment io.Reader, nonce, digest [32]byte) error {
 		}
 		received += n
 		if err != nil {
-			return workerInitializationIOError{"readiness read", err}
+			message := "document worker readiness read was interrupted"
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				message = "document worker readiness read timed out"
+			}
+			return workerAttachmentFailure{message: message, cause: err}
 		}
 		if n == 0 || received > 72 {
 			return errors.New("document worker readiness is interrupted or oversized")

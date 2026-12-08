@@ -826,11 +826,11 @@
           "internal/application/document.BridgeByteStreamWorker",
           "internal/application/document.ByteStreamCause",
           "internal/application/document.ByteStreamFailure",
-          "internal/application/document.byteStreamFirstFailure.Error",
-          "internal/application/document.byteStreamFirstFailure.Unwrap",
           "internal/application/document.receiveWorkerBytes",
           "internal/application/document.relayWorkerStreams",
           "internal/application/document.sendWorkerBytes",
+          "internal/application/document.workerAttachmentFailure.Error",
+          "internal/application/document.workerAttachmentFailure.Unwrap",
           "internal/application/document.workerRelayCredit.acknowledge",
           "internal/application/document.workerRelayCredit.consume",
           "internal/application/document.workerRelayCredit.expose",
@@ -841,7 +841,7 @@
           "internal/domain/connection.recoveryFailure"
         ],
         "classification": "portable byte-stream protocol with Ubuntu-only protected composition",
-        "rationale": "The fixed worker/application exchange and the authenticated profile binding are used by the real installed Linux Participant. Portable component tests still exercise the buffer, framing and transcript mechanisms. The Windows Administration adapter refuses before any worker or stream effect, and the installed Connection handshake is Linux-only.",
+        "rationale": "The fixed worker/application exchange and the authenticated profile binding are used by the real installed Linux Participant. The attachment error projection serves both INIT and byte-stream exchange. Portable component tests still exercise the buffer, framing and transcript mechanisms. The Windows Administration adapter refuses before any worker or stream effect, and the installed Connection handshake is Linux-only.",
         "owner": "Execution, Application Connection and the installed Endpoint",
         "retirement": "Remove exact entries as supported Windows composition admits them or the associated protocol is retired."
       },
