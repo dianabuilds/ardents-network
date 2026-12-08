@@ -24,11 +24,7 @@ func exchangeStream(ctx context.Context, stream endpointstream.Stream, input io.
 		return errors.Join(closeInput(), output.Close(), closeStream())
 	}, func() error {
 		go func(result chan<- error) {
-			_, err := io.Copy(stream, input)
-			if err == nil {
-				err = stream.CloseInput()
-			}
-			result <- err
+			result <- sendStreamInput(stream, input)
 		}(sent)
 		go func(result chan<- error) {
 			_, err := io.Copy(output, stream)
@@ -84,6 +80,35 @@ func exchangeStream(ctx context.Context, stream endpointstream.Stream, input io.
 		}
 		return errors.Join(sendErr, receiveErr, terminalErr)
 	})
+}
+
+func sendStreamInput(stream endpointstream.Stream, input io.Reader) error {
+	source := &streamInput{Reader: input}
+	_, err := io.Copy(stream, source)
+	if err == nil {
+		err = stream.CloseInput()
+	}
+	if _, broken := errors.AsType[socketWriteEPIPE](err); !broken {
+		return err
+	}
+	// The peer closed its receive direction. Leave the response under the
+	// caller's context and let the receiver determine the terminal outcome.
+	return source.failure
+}
+
+type streamInput struct {
+	io.Reader
+	failure error
+}
+
+func (input *streamInput) Read(data []byte) (int, error) {
+	n, err := input.Reader.Read(data)
+	// io.Copy gives a failed Write precedence over an error returned with
+	// the same bytes. Keep that source failure if the socket stops sending.
+	if err != nil && err != io.EOF {
+		input.failure = err
+	}
+	return n, err
 }
 
 // withStreamIO joins cancellation-driven closure before returning.

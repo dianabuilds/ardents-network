@@ -977,8 +977,11 @@ Use pipes for byte input and output on the selected installed Linux profile.
 Each direction carries up to 4 MiB per admitted Connection. Larger transfers
 continue at the confirmed byte offsets on freshly admitted Connections. A
 transfer ends if its authority or capacity expires. EOF on input
-ends sending while receiving remains available. The commands report errors on
-standard error and return success only after the authenticated terminal result.
+ends sending while receiving remains available. If the Endpoint socket stops
+accepting writes with a broken pipe, the commands continue delivering the
+response within the original operation lifetime. The commands report errors on
+standard error and require a clean authenticated terminal result and response EOF
+for success.
 An interrupted exchange can leave partial output. A completed publication
 withdraws its Link. The installed two-Endpoint qualification gates support
 for this candidate.
