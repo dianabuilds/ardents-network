@@ -114,6 +114,9 @@ func (l *Lane) writeFundedCredit(frame ardp.Frame, fund func() (ReadFunding, err
 			return err
 		}
 		funding, err = fund()
+		if err == ErrTrafficRefillSealed {
+			return &frameRetirement{lane: l, kind: frame.Kind}
+		}
 		if err != nil {
 			return err
 		}

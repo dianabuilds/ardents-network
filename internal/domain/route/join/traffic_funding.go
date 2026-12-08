@@ -34,7 +34,10 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 	a := j.acquisition
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.stream != j || j.fundingSealed || a.closed || a.ctx.Err() != nil {
+	if a.stream == j && j.fundingSealed {
+		return nil, framing.ErrTrafficRefillSealed
+	}
+	if a.stream != j || a.closed || a.ctx.Err() != nil {
 		return nil, errors.Join(net.ErrClosed, a.ctx.Err())
 	}
 	if j.funding != nil {

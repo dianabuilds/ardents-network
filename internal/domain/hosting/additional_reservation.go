@@ -110,10 +110,14 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 	p.mu.Lock()
 	sealed := p.sealed || p.released
 	p.mu.Unlock()
-	if sealed || ctx.Err() != nil || transferredAt.Before(state.Observed) || !transferredAt.Before(request.WorkUntil) {
+	handoffErr := ctx.Err()
+	if sealed || transferredAt.Before(state.Observed) || !transferredAt.Before(request.WorkUntil) {
+		handoffErr = errors.Join(ErrCapacity, handoffErr)
+	}
+	if handoffErr != nil {
 		cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		return nil, errors.Join(ErrCapacity, ctx.Err(), addition.Release(cleanup))
+		return nil, errors.Join(handoffErr, addition.Release(cleanup))
 	}
 	return addition, nil
 }

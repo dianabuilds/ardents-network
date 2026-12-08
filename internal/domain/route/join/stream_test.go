@@ -213,6 +213,119 @@ func closeJoinedWithHeldAck(t *testing.T, joined *Joined, peer net.Conn) {
 	}
 }
 
+func TestOrderlyJOINRetirementDiscardsUnfundedCredit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		claim := &joinedReadClaim{new(acquisitionLifetimeClaim)}
+		a, err := startAcquisition(ctx, func(func(), func() error) (joinClaim, error) { return claim, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close()
+		conn, peer := net.Pipe()
+		defer peer.Close()
+		end := time.Now().Add(time.Minute)
+		parent := framing.Prepare(ctx, conn, end, 1<<20, nil, false, framing.NewBudget(4<<20), framing.Handlers{})
+		offer, err := parent.ReserveJoinReceive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer offer.Release()
+		const chunks = int(framing.Window/2) / ardp.MaximumBodySize
+		const allowance = ardp.HeaderSize + 355 + int(framing.Window/2) + chunks*ardp.HeaderSize + ardp.HeaderSize + 4 - 1
+		s, lane, err := parent.PrepareNegotiatedJoined(ctx, conn, end, uint64(allowance), nil, offer, framing.Window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Start()
+		defer s.Close()
+		j := &Joined{
+			trafficReady: func() bool { return s.HasRemaining(64 << 10) },
+			fund: func(request context.Context) error {
+				return s.ExchangeParent(request, request, end, 32<<20, func(context.Context) (ardp.Frame, error) {
+					body := make([]byte, 355)
+					body[0] = 2
+					return ardp.Frame{Kind: ardp.KindAdmit, Body: body}, nil
+				})
+			},
+			acquisition: a, session: s, lane: lane, parent: joinedReadParent{},
+			retiring: make(chan struct{}), watcherDone: make(chan struct{}), end: end,
+		}
+		if err := a.publish(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+		go j.watch(ctx)
+		attempt, err := j.prepareTraffic()
+		if err != nil || attempt == nil {
+			t.Fatal("start original refill", err)
+		}
+		if frame, err := ardp.ReadFrame(peer); err != nil || frame.Kind != ardp.KindAdmit || frame.Lane != 0 {
+			t.Fatal("missing selected ADMIT", frame.Kind, err)
+		}
+		want := bytes.Repeat([]byte{17}, ardp.MaximumBodySize)
+		for range chunks {
+			if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: want}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		synctest.Wait()
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		fund := func() (framing.ReadFunding, error) {
+			close(entered)
+			<-release
+			return j.prepareTraffic()
+		}
+		got := make([]byte, len(want)*chunks)
+		for offset := 0; offset < len(got); {
+			n, err := lane.ReadFunded(got[offset:], j.creditFundingReady, fund)
+			if err != nil {
+				t.Fatal(err)
+			}
+			offset += n
+		}
+		if !bytes.Equal(got, bytes.Repeat(want, chunks)) {
+			t.Fatal("accepted input differs")
+		}
+		<-entered
+		closing := make(chan error, 1)
+		go func() { closing <- j.CloseAfterTerminal() }()
+		synctest.Wait()
+		ack, err := ardp.AcceptFrame(0, framing.Window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ardp.WriteFrame(peer, ack); err != nil {
+			t.Fatal(err)
+		}
+		<-attempt.Done()
+		if err := attempt.Err(); err != nil {
+			t.Fatal(err)
+		}
+		<-j.retiring
+		unblock()
+		if frame, err := ardp.ReadFrame(peer); err != nil || frame.Kind != ardp.KindClose || !bytes.Equal(frame.Body, []byte{0}) {
+			t.Fatal("missing local clean CLOSE", frame, err)
+		}
+		if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{0}}); err != nil {
+			t.Fatal(err)
+		}
+		retired := <-closing
+		proof, err := j.DecodedPeerClose()
+		if err != nil || proof.CheckOriginal(j) != nil {
+			t.Fatal("peer clean CLOSE not decoded", err)
+		}
+		if err, joined := j.CleanupResult(); err != nil || !joined {
+			t.Fatal("physical cleanup did not complete cleanly", err, joined)
+		}
+		if retired != nil {
+			t.Fatal("unemitted CREDIT poisoned orderly Close", retired)
+		}
+	})
+}
+
 func TestJoinedCloseRetainsIndependentFundingFailureDuringCancellation(t *testing.T) {
 	for _, name := range []string{"issuer refusal", "transport failure"} {
 		t.Run(name, func(t *testing.T) {
