@@ -115,9 +115,7 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 		handoffErr = errors.Join(ErrCapacity, handoffErr)
 	}
 	if handoffErr != nil {
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		return nil, errors.Join(handoffErr, addition.Release(cleanup))
+		return nil, errors.Join(handoffErr, addition.ReleaseJoined())
 	}
 	return addition, nil
 }

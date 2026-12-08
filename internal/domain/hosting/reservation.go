@@ -77,15 +77,14 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 	held := &Reservation{reservationState: &reservationState{owner: owner, bytes: reserved, workBytes: workBytes, request: request}}
 	transferredAt := owner.now()
 	if ctx.Err() != nil || transferredAt.Before(state.Observed) || !transferredAt.Before(request.WorkUntil) {
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		return nil, errors.Join(ErrCapacity, ctx.Err(), held.Release(cleanup))
+		return nil, errors.Join(ErrCapacity, ctx.Err(), held.ReleaseJoined())
 	}
 	return held, nil
 }
 
-// ReleaseJoined releases a reservation after its consumer has joined. It uses
-// a separate bounded context so cancellation of the work cannot skip release.
+// ReleaseJoined returns a reservation after its consumer has joined or after
+// handoff was refused. It uses a separate bounded context so cancellation of
+// the work cannot skip release.
 func (reservation *Reservation) ReleaseJoined() error {
 	return reservation.releaseJoined(context.Background())
 }
