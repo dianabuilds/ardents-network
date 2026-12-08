@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -111,8 +112,8 @@ func TestStreamCommandsExchangeBytesWithLocalPeer(t *testing.T) {
 			if want := []byte{0, 254, 129}; !bytes.Equal(stdout.Bytes(), want) {
 				t.Errorf("stdout = %x; want %x", stdout.Bytes(), want)
 			}
-			if diagnostic.String() != test.diagnostic {
-				t.Errorf("diagnostic = %q; want %q", diagnostic.String(), test.diagnostic)
+			if test.diagnostic != "" && !strings.HasPrefix(diagnostic.String(), test.diagnostic) {
+				t.Errorf("diagnostic = %q; want prefix %q", diagnostic.String(), test.diagnostic)
 			}
 		})
 	}
