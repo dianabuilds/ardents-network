@@ -259,6 +259,9 @@ second within the original deadline. Original authority loss, caller cancellatio
 output failure and missing acknowledgement keep their existing refusal paths.
 The acquisition seal also retains its local cancellation for an operation
 that observes the seal before the context interruption has completed.
+A pending CREDIT that reaches the funding seal before starting a new refill
+joins as an unemitted grant. The selected refill and any started frame retain
+their own results.
 
 For a consumed JOIN CREDIT, the lane's joined credit writer checks the exact
 frame charge on the original JOIN and holds the nested TLS and ARDP charges

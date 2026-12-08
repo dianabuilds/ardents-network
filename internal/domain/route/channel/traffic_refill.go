@@ -2,9 +2,15 @@ package channel
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"sync"
 	"time"
 )
+
+// ErrTrafficRefillSealed reports that orderly JOIN retirement denied a new
+// funding request before it started. A selected refill retains its own result.
+var ErrTrafficRefillSealed = fmt.Errorf("JOIN traffic funding sealed: %w", net.ErrClosed)
 
 // TrafficRefill owns one live JOIN funding request across its successive parent
 // exchanges. Only a selected physical ADMIT may finish during voluntary closure.
