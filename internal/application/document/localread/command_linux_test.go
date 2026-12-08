@@ -62,38 +62,6 @@ func TestDocumentReadNeverPresentsPartialOrFailedConnection(t *testing.T) {
 	}
 }
 
-func TestDocumentReadPreservesRefusedSetupClassWithoutPresentingItsReason(t *testing.T) {
-	binary := buildArdentsNext(t)
-	for _, scenario := range []struct {
-		class endpointstream.OutcomeClass
-		want  string
-	}{
-		{endpointstream.ServiceUnavailable, "document operation unavailable"},
-		{endpointstream.LocalFailure, "local connection failed"},
-		{endpointstream.IndeterminateFailure, "connection outcome unknown"},
-		{endpointstream.CapacityUnavailable, "document capacity unavailable"},
-		{endpointstream.LocalCancellation, "read cancelled"},
-		{endpointstream.LocalTimeout, "read timed out"},
-		{endpointstream.CleanClose, "document operation unavailable"},
-		{"fixture private class", "document operation unavailable"},
-	} {
-		t.Run(string(scenario.class), func(t *testing.T) {
-			peer := &refusingDocumentReadPeer{outcome: endpointstream.Outcome{Class: scenario.class, Reason: "private fixture detail"}}
-			socket := documentReadSocket(t, peer)
-			command := exec.CommandContext(t.Context(), binary, "read", socket)
-			command.Stdin = strings.NewReader("fixture-link\n")
-			var output, diagnostic bytes.Buffer
-			command.Stdout, command.Stderr = &output, &diagnostic
-			err := command.Run()
-			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.ExitCode() != 2 || output.Len() != 0 ||
-				diagnostic.String() != scenario.want+"\n"+`{"operation":"application.read","phase":"command","outcome":"usage-or-output-failure"}`+"\n" || peer.opens.Load() != 1 {
-				t.Fatalf("refused setup: error=%v, output=%q, diagnostic=%q, opens=%d", err, &output, &diagnostic, peer.opens.Load())
-			}
-		})
-	}
-}
-
 func TestDocumentDestinationIsBoundedAndNeverRewritten(t *testing.T) {
 	binary := buildArdentsNext(t)
 	for _, scenario := range []struct {

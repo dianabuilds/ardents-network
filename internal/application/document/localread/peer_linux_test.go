@@ -17,6 +17,7 @@ type documentReadPeer struct {
 	response     []byte
 	destination  string
 	class        endpointstream.OutcomeClass
+	reason       string
 	terminal     <-chan struct{}
 	responseSent chan struct{}
 	opens        atomic.Int32
@@ -85,7 +86,7 @@ func (peer *documentReadPeer) Open(ctx context.Context, request endpointstream.R
 		if err != nil || bounded.Err() != nil {
 			class = endpointstream.IndeterminateFailure
 		}
-		stream.done <- endpointstream.Outcome{Class: class}
+		stream.done <- endpointstream.Outcome{Class: class, Reason: peer.reason}
 		close(stream.done)
 	}()
 	return stream, nil

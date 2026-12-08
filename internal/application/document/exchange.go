@@ -17,6 +17,11 @@ var (
 	ErrWriteResponse = errors.New("write provisional document")
 )
 
+// TerminalFailure retains the class of an unsuccessful stream outcome.
+type TerminalFailure struct{ Class endpointstream.OutcomeClass }
+
+func (TerminalFailure) Error() string { return "document Connection did not complete" }
+
 // ReceiveFile writes to a provisional sink. It succeeds after authenticated
 // terminal completion and joined cleanup, without buffering the whole file.
 func ReceiveFile(ctx context.Context, stream endpointstream.Stream, output io.Writer) (resultErr error) {
@@ -63,8 +68,11 @@ func ReceiveFile(ctx context.Context, stream endpointstream.Stream, output io.Wr
 	}
 	select {
 	case outcome, ok := <-stream.Done():
-		if !ok || outcome.Class != endpointstream.CleanClose {
+		if !ok || outcome.Class == "" {
 			return errors.New("document Connection did not complete")
+		}
+		if outcome.Class != endpointstream.CleanClose {
+			return TerminalFailure{Class: outcome.Class}
 		}
 	case <-ctx.Done():
 		return ctx.Err()

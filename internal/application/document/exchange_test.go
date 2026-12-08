@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 
@@ -75,5 +76,33 @@ func TestCancelledReadCreatesNoRequest(t *testing.T) {
 	err := document.ReceiveFile(ctx, stream, io.Discard)
 	if !errors.Is(err, context.Canceled) || stream.request.Len() != 0 || !stream.closed {
 		t.Fatalf("cancelled read = %v", err)
+	}
+}
+
+func TestReceiveFileRetainsTerminalOutcomeClass(t *testing.T) {
+	const privateReason = "private fixture detail"
+	for _, class := range []endpointstream.OutcomeClass{
+		endpointstream.LocalTimeout, endpointstream.CapacityUnavailable,
+		endpointstream.IndeterminateFailure, "unrecognized fixture class", "",
+	} {
+		name := string(class)
+		if class == "" {
+			name = "missing terminal outcome"
+		}
+		t.Run(name, func(t *testing.T) {
+			stream := &responseStream{input: strings.NewReader("abc"), done: make(chan endpointstream.Outcome, 1)}
+			if class != "" {
+				stream.done <- endpointstream.Outcome{Class: class, Reason: privateReason}
+			}
+			close(stream.done)
+			err := document.ReceiveFile(t.Context(), stream, io.Discard)
+			failure, typed := errors.AsType[document.TerminalFailure](err)
+			if err == nil || typed != (class != "") || failure.Class != class {
+				t.Fatalf("ReceiveFile outcome: error=%v, typed=%v, class=%q, want %q", err, typed, failure.Class, class)
+			}
+			if strings.Contains(err.Error(), privateReason) {
+				t.Fatal("ReceiveFile error includes the peer's Reason")
+			}
+		})
 	}
 }

@@ -543,12 +543,14 @@ initializes UI signal handling only after dispatch excludes the fixed worker
 entrypoints. This is a real local client; it does not supply a launch receipt,
 grant, authenticated State, or a replacement for protected Endpoint composition.
 
-When AAI4 refuses setup, the local client retains its bounded outcome class in
-`connection.SetupRefusalError`. The trusted command maps local cancellation and
-timeout to its existing stable diagnostics and presents every other setup
-outcome as unavailable. It does not present the refusal reason, destination,
-or Endpoint detail; cancellation or timeout takes precedence when cleanup
-joins it with another setup failure.
+The local client retains the bounded setup refusal class in
+`endpointstream.SetupRefusalError`. After opening, `document.ReceiveFile` retains
+the failed terminal class. In both phases the trusted `read` command reports a
+timeout, capacity refusal or indeterminate outcome with its corresponding local
+message. Setup can also report local cancellation or attachment failure.
+Unmapped classes and missing terminal results use the generic diagnostic. The
+command withholds the peer's reason and gives its own context cancellation or
+deadline priority when cleanup joins it with another failure.
 
 The trusted UI imports the owner-selected file under the local owner's
 permissions and submits only its bounded snapshot through the existing
