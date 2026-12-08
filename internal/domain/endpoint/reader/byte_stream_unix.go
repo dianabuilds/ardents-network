@@ -66,6 +66,23 @@ func byteStreamFailureReason(err error) string {
 	return document.ByteStreamFailure(err)
 }
 
+// Late failures have a stable client-safe priority; the complete result retains
+// every cause separately. A full retirement error alone is not a physical receipt.
+func lateByteStreamFailureReason(physical, canceled, admission, retirement error) string {
+	switch {
+	case physical != nil:
+		return "byte-stream joined cleanup failed"
+	case canceled != nil:
+		return "byte-stream Reader context cancelled"
+	case admission != nil:
+		return "byte-stream final admission check failed"
+	case retirement != nil:
+		return "byte-stream retirement failed"
+	default:
+		return ""
+	}
+}
+
 func newByteStreamResult(original context.Context, check func() error, pending *preparedRead) *resultStream {
 	ctx, cancel := context.WithCancel(original)
 	request, input := io.Pipe()
@@ -99,11 +116,8 @@ func newByteStreamResult(original context.Context, check func() error, pending *
 				err = ctx.Err()
 			}
 		}
-		if err == nil {
-			reason = "byte-stream joined cleanup failed"
-		}
-		err = errors.Join(err, pending.close(), ctx.Err(), check())
-		stream.err = err
+		retirement := pending.close()
+		canceled, admission := ctx.Err(), check()
 		// The joined worker receipt carries only actual physical retirement;
 		// the full request outcome above stays with the client. A missing
 		// original join still fails.
@@ -111,6 +125,11 @@ func newByteStreamResult(original context.Context, check func() error, pending *
 		if !complete {
 			cleanup = errors.Join(cleanup, errors.New("original Reader worker cleanup did not join"))
 		}
+		if err == nil {
+			reason = lateByteStreamFailureReason(cleanup, canceled, admission, retirement)
+		}
+		err = errors.Join(err, retirement, canceled, admission, cleanup)
+		stream.err = err
 		stream.cleanup = cleanup
 		_ = request.CloseWithError(err)
 		_ = response.CloseWithError(err)

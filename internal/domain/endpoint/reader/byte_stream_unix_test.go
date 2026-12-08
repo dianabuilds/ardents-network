@@ -3,11 +3,35 @@
 package reader
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"testing"
 )
+
+func TestLateByteStreamFailureReason(t *testing.T) {
+	physical := errors.New("private physical detail")
+	admission := errors.New("private admission detail")
+	retirement := errors.New("private retirement detail")
+	for _, test := range []struct {
+		name                               string
+		physical, canceled, check, closing error
+		want                               string
+	}{
+		{"physical first", physical, context.Canceled, admission, retirement, "byte-stream joined cleanup failed"},
+		{"cancel before check", nil, context.Canceled, admission, retirement, "byte-stream Reader context cancelled"},
+		{"check before retirement", nil, nil, admission, retirement, "byte-stream final admission check failed"},
+		{"logical retirement", nil, nil, nil, retirement, "byte-stream retirement failed"},
+		{"clean", nil, nil, nil, nil, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := lateByteStreamFailureReason(test.physical, test.canceled, test.check, test.closing); got != test.want {
+				t.Fatalf("reason = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
 
 func TestByteStreamFailureReasonRequiresServiceOrigin(t *testing.T) {
 	for _, test := range []struct {

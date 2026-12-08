@@ -395,6 +395,15 @@ refusal and cancellation precedence remain unchanged. Endpoint
 its retained result; the Reader stream's separate joined receipt carries only
 the original worker's physical retirement.
 
+After successful byte exchange and authenticated Service completion, Reader
+joins retirement before publishing the terminal result. If several late
+failures coincide, its fixed client-safe reason prefers the physical cleanup
+receipt, then original Reader context cancellation, then the final admission
+check, then another retirement failure. An earlier exchange or Service failure
+keeps its original reason. The full local result retains all observed causes;
+logical cancellation and admission failures do not enter the physical receipt.
+CleanClose requires all of these operations to succeed.
+
 AAI4 Reader setup has an absolute 60-second bound from socket acceptance.
 Request input remains limited to 15 seconds from that same acceptance.
 After either Reader deadline expires, the server can use one additional second
