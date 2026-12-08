@@ -38,6 +38,7 @@ type Session struct {
 	live                    uint32
 	reservedControls        uint32
 	queued, used, limit     uint64
+	selectedOutputCharge    uint64 // selected BYTES charge pending the physical deadline gate
 	paidOutputHeld          uint64
 	paidOutputChanged       chan struct{} // allocated only when a selected paid frame cannot start
 	paidOutputPath          paidOutputPath
@@ -243,7 +244,7 @@ func (s *Session) read() {
 			refillBytes := s.exchange.remaining
 			if acceptErr != nil || status != 0 || credit != Window || s.exchange.caller == nil || s.exchange.caller.Err() != nil ||
 				s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes ||
-				cost > refillBytes || s.used-s.exchange.witness+s.paidOutputHeld > refillBytes-cost {
+				cost > refillBytes || s.used-s.exchange.witness+s.outputHeldLocked() > refillBytes-cost {
 				s.mu.Unlock()
 				s.Retire(errors.Join(errors.New("route refill acknowledgement refused"), acceptErr))
 				return
@@ -273,7 +274,7 @@ func (s *Session) read() {
 				s.mu.Unlock()
 				continue
 			}
-			remaining := s.limit - s.used
+			remaining := s.limit - s.used - s.selectedOutputCharge
 			if s.parentControl != nil && s.exchange == nil && f.Kind == ardp.KindAdmit && len(f.Body) == 355 && f.Body[0] == 2 && remaining != 0 {
 				s.exchange = &parentExchange{charged: true, witness: s.used}
 				witness := s.used

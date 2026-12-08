@@ -36,7 +36,7 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		return errors.New("route replenishment composition unavailable")
 	}
 	s.mu.Lock()
-	if s.stopped || (s.dedicated && s.joinReceiveLane == nil) || s.exchange != nil || s.parentControl != nil || s.used >= s.limit || end != s.end {
+	if s.stopped || (s.dedicated && s.joinReceiveLane == nil) || s.exchange != nil || s.parentControl != nil || s.used+s.selectedOutputCharge >= s.limit || end != s.end {
 		s.mu.Unlock()
 		return errors.New("route replenishment parent unavailable")
 	}
@@ -176,7 +176,7 @@ func (s *Session) replaceRemaining(witness, remaining uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped || s.dedicated || !time.Now().Before(s.end) || remaining == 0 ||
-		witness > s.used || s.used > s.limit || witness > math.MaxUint64-remaining || s.used-witness+s.paidOutputHeld > remaining {
+		witness > s.used || s.used > s.limit || witness > math.MaxUint64-remaining || s.used-witness+s.outputHeldLocked() > remaining {
 		return errors.New("route replenishment transition unavailable")
 	}
 	s.limit = witness + remaining

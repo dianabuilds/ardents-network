@@ -265,8 +265,9 @@ func (s *Session) writeFrame(l *Lane, f ardp.Frame, terminal bool, raw []byte, f
 
 func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, raw []byte, funded bool, funding ReadFunding) error {
 	l := turn.lane
+	data := f.Kind == ardp.KindBytes
 	joined := s.joinReceiveLane == l
-	encodeOnWrite := raw == nil && joined && f.Kind == ardp.KindBytes
+	encodeOnWrite := raw == nil && joined && data
 	var err error
 	if raw == nil && !encodeOnWrite {
 		encode := ardp.EncodeFrame
@@ -311,7 +312,7 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 	charge := s.sessionChargeLocked(l, f.Kind, cost)
 	available := s.availableLocked()
 	var paid *paidFrameBudget
-	if f.Kind == ardp.KindBytes {
+	if data {
 		paid = l.paidOutput
 	}
 	if paid != nil {
@@ -348,17 +349,20 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 			return &refillCapacityDelta{additional: needed - l.refill.held}
 		}
 	}
-	if f.Kind == ardp.KindBytes {
-		if l.handshake && uint32(len(f.Body)) > 4096-l.handshakeOutput-l.handshakeBytes {
+	payload := uint32(len(f.Body))
+	handshake := data && l.handshake
+	if data {
+		if handshake && payload > 4096-l.handshakeOutput-l.handshakeBytes {
 			s.mu.Unlock()
 			return errors.New("route pending TLS output allowance exhausted")
 		}
-		if uint32(len(f.Body)) > l.credit {
+		if payload > l.credit {
 			s.mu.Unlock()
 			return errors.New("route credit changed")
 		}
 	}
-	if l.trafficLimit != 0 && !(terminal && f.Kind == ardp.KindClose) && cost > l.trafficLimit-l.trafficUsed {
+	childCharge := l.trafficLimit != 0 && !(terminal && f.Kind == ardp.KindClose)
+	if childCharge && cost > l.trafficLimit-l.trafficUsed {
 		cause := errors.New("route child byte allowance exhausted")
 		l.stopLocked(cause)
 		s.mu.Unlock()
@@ -397,21 +401,24 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 			return &frameCapacityRefusal{cause: err}
 		}
 	}
-	if l.trafficLimit != 0 && !(terminal && f.Kind == ardp.KindClose) {
+	if childCharge {
 		l.trafficUsed += cost
 	}
-	if f.Kind == ardp.KindBytes {
-		l.credit -= uint32(len(f.Body))
-		l.sendCreditMetric.Decrease(uint64(len(f.Body)))
-		if l.handshake {
-			l.handshakeOutput += uint32(len(f.Body))
+	if handshake {
+		l.handshakeOutput += payload
+	}
+	carrierSetup := s.nodeCarrier && !l.roleAccounted
+	if data {
+		// Keep the charge unavailable to inbound traffic and refill while
+		// the deadline is installed. It is not yet part of a usage witness.
+		if paid != nil {
+			paid.left -= charge
+			s.paidOutputHeld -= charge
 		}
+		s.selectedOutputCharge = charge
+	} else {
+		s.debitLocked(l, charge)
 	}
-	if paid != nil {
-		paid.left -= charge
-		s.paidOutputHeld -= charge
-	}
-	s.debitLocked(l, charge)
 	if f.Kind == ardp.KindAdmit && f.Lane == 0 {
 		if l.refill != nil {
 			l.refill.witness = s.used
@@ -423,7 +430,7 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 	// An already selected directional EOF is a terminal, not payload. Like
 	// selected CREDIT it must join its actual writer under bounded cleanup;
 	// expiring it inside TLS can poison a healthy multiplexed parent.
-	joinRequest := f.Kind == ardp.KindBytes && l.joinRequestOutput
+	joinRequest := data && l.joinRequestOutput
 	creditGrant := f.Kind == ardp.KindCredit || f.Kind == ardp.KindForwardingCredit
 	control := creditGrant || f.Kind == ardp.KindEOF || l.controlOutput != 0 || joinRequest
 	s.activeControl = control
@@ -433,13 +440,13 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 	s.mu.Unlock()
 	performed, err := s.applyOutputDeadline(deadline)
 	output := physicalOutput{err: err}
-	refused := false
+	refused, expiredBytes := false, false
+	s.mu.Lock()
 	if performed && err == nil {
 		// The deadline effect can block outside state while this exact lane
 		// seals. Refuse before entering TLS/Carrier Write: even an unemitted
 		// TLS failure can make that shared writer permanently unusable.
 		// Already selected control retains only its original cleanup bound.
-		s.mu.Lock()
 		requestCanceled := joinRequest && l.caller != nil && l.caller.Err() != nil
 		if s.activeDeadline != deadline || s.stopped || s.finishingRole || s.ctx.Err() != nil || requestCanceled ||
 			(terminal && l.peerClosed) || (!terminal && l.closed && (!control || f.Kind == ardp.KindEOF || joinRequest)) {
@@ -448,6 +455,7 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 		} else if !time.Now().Before(deadline.end) {
 			output.err = &frameExpiry{end: deadline.end}
 			refused = true
+			expiredBytes = data && !l.closed
 		} else if f.Kind == ardp.KindOpen {
 			// Cleanup may emit CLOSE only once this original OPEN is
 			// admitted to Write, never merely because its deadline started.
@@ -466,8 +474,41 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 				l.queuedCredit -= credit
 			}
 		}
-		s.mu.Unlock()
+	} else if !performed && err == nil {
+		output.err = &frameRetirement{lane: l, kind: f.Kind}
+		refused = true
 	}
+	if data {
+		if expiredBytes {
+			// Only this local refusal proves that the live lane's frame
+			// never entered Write. Return its internal reservations alone.
+			if childCharge {
+				l.trafficUsed -= cost
+			}
+			if handshake {
+				l.handshakeOutput -= payload
+			}
+			if paid != nil {
+				paid.left += charge
+				s.paidOutputHeld += charge
+			}
+		} else {
+			// A CREDIT received while installing the deadline can only use
+			// the space left by earlier writes. This frame now uses its own
+			// credit before the peer can receive it and return more.
+			l.credit -= payload
+			l.sendCreditMetric.Decrease(uint64(payload))
+			// Admission may already have discharged the lane's setup costs.
+			if !carrierSetup || !l.roleAccounted {
+				s.debitLocked(l, charge)
+			}
+		}
+		s.selectedOutputCharge = 0
+		if charge != 0 {
+			s.signalPaidOutputLocked()
+		}
+	}
+	s.mu.Unlock()
 	if performed && !refused {
 		if encodeOnWrite && err == nil {
 			raw = s.queues.takeJoinOutput(s, size)
@@ -492,9 +533,6 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 			lowerPaid.lane.paidOutput = nil
 			lowerPaid.lane.s.mu.Unlock()
 		}
-	} else if !performed && err == nil {
-		output.err = &frameRetirement{lane: l, kind: f.Kind}
-		refused = true
 	}
 	err = output.err
 	s.mu.Lock()

@@ -556,24 +556,31 @@ func TestSessionLifecyclePartialFramePoisonsPhysicalOwner(t *testing.T) {
 	physical := newLifecycleConn(false)
 	physical.partial = poison
 	s := New(context.Background(), physical, time.Now().Add(5*time.Second), 32<<20, nil, false, &Budget{maximum: 64 << 20}, nil)
+	defer s.Close()
 	first, sibling := lifecycleLane(t, s, 1), lifecycleLane(t, s, 3)
-	if _, err := first.Write([]byte("charged payload")); !errors.Is(err, poison) {
-		t.Fatalf("partial failure lost: %v", err)
+	const payload = "charged payload"
+	if n, err := first.Write([]byte(payload)); n != 0 || !errors.Is(err, poison) {
+		t.Fatalf("partial Write = %d, %v", n, err)
 	}
 	if _, err := sibling.Write([]byte("forbidden")); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("poisoned sibling remained usable: %v", err)
 	}
-	s.mu.Lock()
-	credit := first.credit
-	s.mu.Unlock()
-	if credit != Window-uint32(len("charged payload")) {
-		t.Fatal("failed physical frame refunded payload credit")
+	joined := s.Close()
+	if !errors.Is(joined, poison) || !errors.Is(s.PhysicalFailure(), poison) {
+		t.Fatalf("joined close lost physical poison: %v", joined)
 	}
-	if err := s.Close(); !errors.Is(err, poison) {
-		t.Fatalf("joined close lost physical poison: %v", err)
-	}
-	if err := s.Close(); !errors.Is(err, poison) {
+	if err := s.Close(); err != joined {
 		t.Fatalf("repeated close replaced physical poison: %v", err)
+	}
+	s.mu.Lock()
+	credit, used, available := first.credit, s.used, s.availableLocked()
+	s.mu.Unlock()
+	cost := uint64(ardp.HeaderSize + len(payload))
+	if credit != Window-uint32(len(payload)) || used != cost || available != 32<<20-cost {
+		t.Fatalf("failed physical frame lost account: credit=%d, used=%d, available=%d", credit, used, available)
+	}
+	if len(physical.output) != 3 {
+		t.Fatalf("physical partial write emitted %d bytes, want 3", len(physical.output))
 	}
 }
 

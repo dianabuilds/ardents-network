@@ -1,11 +1,17 @@
 package channel
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"net"
+	"os"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
 
 // Hold an actual call to the owned physical deadline mechanism, separately
@@ -223,6 +229,134 @@ func TestPhysicalDeadlineCannotHoldStateOrOverwriteWinningInterruption(t *testin
 			if err := owner.Close(); !errors.Is(err, late) || !errors.Is(owner.PhysicalFailure(), late) {
 				t.Fatal("joined original physical failure was erased", err, owner.PhysicalFailure())
 			}
+		})
+	}
+}
+
+func TestLaneDeadlineBeforePhysicalWritePreservesAllowance(t *testing.T) {
+	for _, name := range []string{"original window", "concurrent credit and refill"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				physical := &heldPhysicalDeadline{
+					lifecycleConn: newLifecycleConn(false),
+					entered:       make(chan struct{}),
+					resume:        make(chan struct{}),
+				}
+				payload := make([]byte, Window)
+				for i := range payload {
+					payload[i] = byte(i % 251)
+				}
+				expiry := time.Now().Add(time.Second)
+				end := expiry.Add(time.Minute)
+				// Allow the incoming CREDIT and the earlier write in the
+				// concurrent case. Fit exactly one full window on retry.
+				concurrent := name == "concurrent credit and refill"
+				width := ardp.MaximumBodySize - ardp.HeaderSize
+				retryCost := uint64(len(payload) + ((len(payload)+width-1)/width)*ardp.HeaderSize)
+				var priorCost uint64
+				const seedBytes = 37
+				if concurrent {
+					priorCost = seedBytes + 2*ardp.HeaderSize + 4
+				}
+				s := Prepare(t.Context(), physical, end, retryCost+priorCost, nil, false, NewBudget(4<<20), Handlers{})
+				defer s.Close()
+				resume := sync.OnceFunc(func() { close(physical.resume) })
+				defer resume()
+				lane := lifecycleLane(t, s, 1)
+				if lane.RecordWriteLimit() != width {
+					t.Fatal("fixture must use ordinary Carrier frame capacity")
+				}
+				if concurrent {
+					if n, err := lane.Write(payload[:seedBytes]); n != seedBytes || err != nil {
+						t.Fatalf("seed Write = %d, %v", n, err)
+					}
+					<-physical.writes
+					physical.output = nil
+					body := binary.BigEndian.AppendUint32(nil, seedBytes)
+					raw, err := ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindCredit, Lane: 1, Body: body})
+					if err != nil {
+						t.Fatal(err)
+					}
+					physical.input = bytes.NewReader(raw)
+				}
+				physical.armed = true
+				if err := lane.SetWriteDeadline(expiry); err != nil {
+					t.Fatal(err)
+				}
+				attempted := make(chan error, 1)
+				go func() {
+					n, err := lane.Write(payload[:width])
+					if n != 0 {
+						t.Errorf("expired Write returned %d bytes", n)
+					}
+					attempted <- err
+				}()
+				select {
+				case <-physical.entered:
+				case <-time.After(time.Second):
+					t.Fatal("selected frame did not reach physical deadline setter")
+				}
+				if concurrent {
+					s.Start()
+					synctest.Wait()
+					s.mu.Lock()
+					witness := s.used
+					s.mu.Unlock()
+					if physical.input.Len() != 0 {
+						t.Fatal("earlier write's CREDIT did not reach the reader")
+					}
+					if err := s.replaceRemaining(witness, retryCost); err != nil {
+						t.Fatal(err)
+					}
+				}
+				time.Sleep(time.Until(expiry))
+				resume()
+				err := lifecycleResult(t, attempted)
+				var timeout *frameExpiry
+				if !errors.Is(err, os.ErrDeadlineExceeded) || !errors.As(err, &timeout) || !timeout.end.Equal(expiry) {
+					t.Fatalf("Write lost original pre-output timeout: %v", err)
+				}
+				select {
+				case <-physical.writes:
+					t.Fatal("expired frame entered physical Write")
+				default:
+				}
+				if !s.Live() || s.PhysicalFailure() != nil {
+					t.Fatal("pre-output timeout retired the Carrier")
+				}
+				s.mu.Lock()
+				credit, used, available := lane.credit, s.used, s.availableLocked()
+				s.mu.Unlock()
+				if credit != Window || used != priorCost || available != retryCost {
+					t.Errorf("after expiry credit=%d, used=%d, available=%d; want %d, %d, %d",
+						credit, used, available, Window, priorCost, retryCost)
+				}
+				if err := lane.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				n, err := lane.Write(payload)
+				if n != len(payload) || err != nil {
+					t.Errorf("retry Write = %d, %v; want %d, nil", n, err, len(payload))
+				}
+				wire := bytes.NewReader(physical.output)
+				var received []byte
+				for wire.Len() != 0 {
+					frame, err := ardp.ReadFrame(wire)
+					if err != nil || frame.Kind != ardp.KindBytes || frame.Lane != lane.id {
+						t.Fatalf("retry emitted unexpected frame lane=%d, kind=%d, err=%v", frame.Lane, frame.Kind, err)
+					}
+					received = append(received, frame.Body...)
+				}
+				if !bytes.Equal(received, payload) {
+					t.Errorf("retry emitted %d bytes, want exact %d payload bytes", len(received), len(payload))
+				}
+				s.mu.Lock()
+				credit, used, available = lane.credit, s.used, s.availableLocked()
+				s.mu.Unlock()
+				if credit != 0 || used != priorCost+retryCost || available != 0 {
+					t.Errorf("after retry credit=%d, used=%d, available=%d; want 0, %d, 0", credit, used, available, priorCost+retryCost)
+				}
+			})
 		})
 	}
 }
