@@ -824,6 +824,7 @@
         "symbols": [
           "internal/application/administration.server.handleByteStream",
           "internal/application/document.BridgeByteStreamWorker",
+          "internal/application/document.ByteStreamCause",
           "internal/application/document.ByteStreamFailure",
           "internal/application/document.byteStreamFirstFailure.Error",
           "internal/application/document.byteStreamFirstFailure.Unwrap",

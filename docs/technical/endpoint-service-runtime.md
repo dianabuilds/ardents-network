@@ -910,6 +910,9 @@ retains its individual credit until the original destination consumes it.
 Orderly source EOF drains that credit before the bridge forwards directional
 EOF. A failed source read aborts the exchange with its original cause before
 sending bytes from that read or waiting for outstanding credit.
+Reader projects a Service Connection diagnostic only for an original failure
+from Service I/O. A truncated or timed-out local worker frame retains its
+worker framing category in the AAI4 terminal result.
 
 This is maintained component integration, not installed-host P7 or NET-14
 qualification. A path that supplies no Attachment opener retains its existing

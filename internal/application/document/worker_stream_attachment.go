@@ -20,11 +20,18 @@ type byteStreamFirstFailure struct{ cause error }
 func (failure byteStreamFirstFailure) Error() string { return "original byte-stream exchange failed" }
 func (failure byteStreamFirstFailure) Unwrap() error { return failure.cause }
 
+// ByteStreamCause returns the original exchange failure, before errors from
+// interrupting the remaining borrowers. Setup failures are returned as given.
+func ByteStreamCause(err error) error {
+	if first, ok := errors.AsType[byteStreamFirstFailure](err); ok {
+		return first.cause
+	}
+	return err
+}
+
 // ByteStreamFailure projects fixed categories without exposing peer, path or bytes.
 func ByteStreamFailure(err error) string {
-	if first, ok := errors.AsType[byteStreamFirstFailure](err); ok {
-		err = first.cause
-	}
+	err = ByteStreamCause(err)
 	switch {
 	case errors.Is(err, errWorkerRelayClosed):
 		return errWorkerRelayClosed.Error()
@@ -171,7 +178,10 @@ func BridgeByteStreamWorker(ctx context.Context, attachment io.ReadWriteCloser, 
 		if frame.kind == 3 && !credits[1-index].consume(binary.BigEndian.Uint32(frame.body)) {
 			return errWorkerRelayProtocol
 		}
-		return writeWorkerFrame(attachment, frame)
+		if err := writeWorkerFrame(attachment, frame); err != nil {
+			return errors.Join(errWorkerRelayProtocol, err)
+		}
+		return nil
 	}
 	var firstFailure error
 	var retainFailure sync.Once
@@ -291,7 +301,7 @@ func sendWorkerBytes(ctx context.Context, port io.Reader, id uint32, credit *wor
 		for body := offer[:n]; len(body) != 0; {
 			size := min(len(body), workerFrameLimit)
 			if writeErr := write(workerFrame{kind: 2, id: id, body: body[:size]}); writeErr != nil {
-				return errors.Join(errWorkerRelayProtocol, writeErr)
+				return writeErr
 			}
 			body = body[size:]
 		}

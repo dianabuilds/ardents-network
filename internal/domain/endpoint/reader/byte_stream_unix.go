@@ -24,6 +24,48 @@ func (port localByteStreamPort) Close() error {
 	return errors.Join(port.input.Close(), port.output.Close())
 }
 
+// serviceByteStreamPort marks failed I/O on the Service side of the bridge.
+// The local worker transport can return the same underlying errors.
+type serviceByteStreamPort struct{ document.ByteStreamPort }
+
+func (port serviceByteStreamPort) Read(body []byte) (int, error) {
+	n, err := port.ByteStreamPort.Read(body)
+	if err == io.EOF {
+		return n, err
+	}
+	return n, markServiceByteStreamFailure(err)
+}
+
+func (port serviceByteStreamPort) Write(body []byte) (int, error) {
+	n, err := port.ByteStreamPort.Write(body)
+	return n, markServiceByteStreamFailure(err)
+}
+
+func (port serviceByteStreamPort) CloseInput() error {
+	return markServiceByteStreamFailure(port.ByteStreamPort.CloseInput())
+}
+
+type serviceByteStreamFailure struct{ cause error }
+
+func (failure serviceByteStreamFailure) Error() string { return "Service Connection I/O failed" }
+func (failure serviceByteStreamFailure) Unwrap() error { return failure.cause }
+
+func markServiceByteStreamFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	return serviceByteStreamFailure{cause: err}
+}
+
+func byteStreamFailureReason(err error) string {
+	if failure, ok := errors.AsType[serviceByteStreamFailure](document.ByteStreamCause(err)); ok {
+		if reason := connection.StreamFailureReason(failure.cause); reason != "" {
+			return reason
+		}
+	}
+	return document.ByteStreamFailure(err)
+}
+
 func newByteStreamResult(original context.Context, check func() error, pending *preparedRead) *resultStream {
 	ctx, cancel := context.WithCancel(original)
 	request, input := io.Pipe()
@@ -37,12 +79,10 @@ func newByteStreamResult(original context.Context, check func() error, pending *
 		reason := "byte stream lost local admission"
 		err := errors.Join(ctx.Err(), check())
 		if err == nil {
-			err = op.ExchangeByteStream(ctx, pending.read.contract, local, pending.service)
+			service := serviceByteStreamPort{ByteStreamPort: pending.service}
+			err = op.ExchangeByteStream(ctx, pending.read.contract, local, service)
 			if err != nil {
-				reason = connection.StreamFailureReason(err)
-				if reason == "" {
-					reason = document.ByteStreamFailure(err)
-				}
+				reason = byteStreamFailureReason(err)
 			}
 		}
 		if err == nil {

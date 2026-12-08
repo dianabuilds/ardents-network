@@ -356,7 +356,38 @@ func (port pipeRelayPort) Close() error                   { return errors.Join(p
 
 func TestByteStreamFailurePrefersFirstCauseOverCancellationCleanup(t *testing.T) {
 	err := errors.Join(byteStreamFirstFailure{cause: errWorkerRelayRead}, errWorkerRelayClosed)
+	if got := ByteStreamCause(err); got != errWorkerRelayRead {
+		t.Fatalf("original exchange failure = %v", got)
+	}
 	if got := ByteStreamFailure(err); got != errWorkerRelayRead.Error() {
 		t.Fatal(got)
 	}
+}
+
+func TestByteStreamFailureRetainsWorkerHalfCloseWriteFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	host, isolated := net.Pipe()
+	defer host.Close()
+	worker := make(chan error, 1)
+	go func() { worker <- RunWorker(ctx, isolated, ReaderWorker) }()
+	if err := InitializeWorker(ctx, host, ByteStreamWorker, [32]byte{1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	port := &relayPort{Reader: bytes.NewReader(nil)}
+	other := &relayPort{Reader: bytes.NewReader(nil)}
+	err := BridgeByteStreamWorker(ctx, refusedWorkerHalfClose{Conn: host}, port, other)
+	<-worker
+	if !errors.Is(err, syscall.EPIPE) || ByteStreamFailure(err) != errWorkerRelayProtocol.Error() {
+		t.Fatalf("worker half-close write failure lost its origin: %v (%s)", err, ByteStreamFailure(err))
+	}
+}
+
+type refusedWorkerHalfClose struct{ net.Conn }
+
+func (attachment refusedWorkerHalfClose) Write(body []byte) (int, error) {
+	if len(body) == 9 && body[0] == 4 {
+		return 0, syscall.EPIPE
+	}
+	return attachment.Conn.Write(body)
 }
