@@ -30,7 +30,7 @@ func inspectActivationSocket(inv inventory, path string) (os.FileInfo, error) {
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return nil, errors.New("document worker activation socket is unavailable")
+		return nil, activationSocketError{"document worker activation socket is unavailable", err}
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0600 || stat.Uid != uint32(os.Geteuid()) || stat.Gid != uint32(os.Getegid()) {

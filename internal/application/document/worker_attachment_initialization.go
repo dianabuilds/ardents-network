@@ -6,8 +6,24 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 )
+
+type workerInitializationIOError struct {
+	stage string
+	cause error
+}
+
+func (failure workerInitializationIOError) Error() string {
+	if errors.Is(failure.cause, os.ErrDeadlineExceeded) {
+		return "document worker " + failure.stage + " timed out"
+	}
+	return "document worker " + failure.stage + " was interrupted"
+}
+
+func (failure workerInitializationIOError) Unwrap() error { return failure.cause }
 
 // InitializeWorker implements the Endpoint side of the fixed local exchange.
 // The caller must establish the installed worker and accepted socket before
@@ -29,17 +45,17 @@ func initializeWorker(ctx context.Context, attachment io.ReadWriteCloser, mode W
 		mode != PublisherWorker && len(snapshot) != 0 {
 		return errors.New("document worker initialization is invalid")
 	}
-	if ctx.Err() != nil {
-		return errors.New("document worker initialization was cancelled")
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("document worker initialization: %w", err)
 	}
 	cleanupDone := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() { defer close(cleanupDone); _ = attachment.Close() })
 	defer func() {
 		if !stop() {
 			<-cleanupDone
-			if resultErr == nil {
-				resultErr = errors.New("document worker initialization was cancelled")
-			}
+		}
+		if err := ctx.Err(); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("document worker initialization: %w", err))
 		}
 	}()
 	// Keep the digest and transmitted body in one private immutable observation.
@@ -59,15 +75,9 @@ func initializeWorker(ctx context.Context, attachment io.ReadWriteCloser, mode W
 	binary.BigEndian.PutUint32(header[41:45], uint32(len(body)))
 	copy(header[45:], digest[:])
 	if _, err := io.Copy(attachment, io.MultiReader(bytes.NewReader(header[:]), bytes.NewReader(body))); err != nil {
-		return errors.New("document worker initialization was interrupted")
+		return workerInitializationIOError{"initialization write", err}
 	}
-	if err := readWorkerReadiness(attachment, nonce, digest); err != nil {
-		return err
-	}
-	if ctx.Err() != nil {
-		return errors.New("document worker readiness was cancelled")
-	}
-	return nil
+	return readWorkerReadiness(attachment, nonce, digest)
 }
 
 func readWorkerReadiness(attachment io.Reader, nonce, digest [32]byte) error {
@@ -81,7 +91,10 @@ func readWorkerReadiness(attachment io.Reader, nonce, digest [32]byte) error {
 			return errors.New("document worker readiness is invalid")
 		}
 		received += n
-		if err != nil || n == 0 || received > 72 {
+		if err != nil {
+			return workerInitializationIOError{"readiness read", err}
+		}
+		if n == 0 || received > 72 {
 			return errors.New("document worker readiness is interrupted or oversized")
 		}
 	}
