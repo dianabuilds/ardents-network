@@ -118,6 +118,13 @@ Installation сохраняет свою транзакцию и проверя�
    прекращает admission, отменяет/соединяет admitted работу, затем освобождает
    lease; поздняя evaluation не работает с освобождённым корнем.
 
+Исход различает причину. `release-invalid` означает неверный вход выпуска —
+metadata, target или policy; `release-conflict` и `release-incompatible` остаются
+его собственными классами. `release-unavailable` означает, что владелец или
+долговечная история недоступны, включая отказ чтения и публикации floors; причина
+сохраняется в `Err()`. Нулевые `Floors` у такого исхода означают отсутствие
+наблюдения, а не пустую историю, и ни при каком исходе не дают authorization.
+
 Root-only publication и полная группа metadata floors — разные допустимые
 durable состояния. Это не единая атомарная транзакция на всю evaluation.
 Точные persisted identities остаются compatibility obligation; подготовленный
