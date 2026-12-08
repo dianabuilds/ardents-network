@@ -729,6 +729,11 @@ remaining data, directional EOF and terminal in order within that single
 window. An expired or failed write closes the socket at the last emitted byte.
 A partial frame reaches the client as local attachment loss. The handler joins
 the Stream and terminal observer before releasing the slot.
+For the console exchange, `EPIPE` from a write on the original Unix socket
+ends sending. Receiving continues under the original caller context, delivers
+queued DATA in order, and uses the decoded Terminal result. A clean Terminal
+requires directional EOF. Socket EOF before a complete Terminal is an
+attachment failure, and stdin, stdout and cleanup failures remain errors.
 Caller or original-context loss interrupts setup and I/O; shutdown joins
 the original operation.
 

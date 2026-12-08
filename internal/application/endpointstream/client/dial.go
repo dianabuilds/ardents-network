@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
@@ -109,7 +110,7 @@ func dialLocalStream(ctx context.Context, path string, request []byte, setupDead
 	if err := connection.SetDeadline(time.Time{}); err != nil {
 		return nil, setupError(ctx, setupDeadline, err)
 	}
-	opened := newClientWithStop(connection, stopCancellation)
+	opened := newClientWithStop(unixStreamTransport{connection}, stopCancellation)
 	opened.directionalEOF = true
 	go opened.receive()
 	if !guard.handoff(func() { _ = opened.Close() }) {
@@ -123,6 +124,22 @@ func dialLocalStream(ctx context.Context, path string, request []byte, setupDead
 	setupOwnsTransport = false
 	return opened, nil
 }
+
+// unixStreamTransport marks EPIPE at the established socket's Write boundary.
+// Both DATA and the directional EOF frame go through this Write.
+type unixStreamTransport struct{ *net.UnixConn }
+
+func (transport unixStreamTransport) Write(data []byte) (int, error) {
+	n, err := transport.UnixConn.Write(data)
+	if errors.Is(err, syscall.EPIPE) {
+		err = socketWriteEPIPE{err}
+	}
+	return n, err
+}
+
+type socketWriteEPIPE struct{ error }
+
+func (err socketWriteEPIPE) Unwrap() error { return err.error }
 
 func setupError(ctx context.Context, setupDeadline time.Time, fallback error) error {
 	if err := ctx.Err(); err != nil {
