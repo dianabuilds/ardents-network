@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ func TestDialCancellationInterruptsSetupAndClosesTransport(t *testing.T) {
 	for _, test := range []struct {
 		name           string
 		beginRefusal   bool
+		setupTimeout   time.Duration
 		contextFactory func() (context.Context, context.CancelFunc)
 		want           error
 	}{
@@ -29,15 +31,34 @@ func TestDialCancellationInterruptsSetupAndClosesTransport(t *testing.T) {
 		{
 			name:         "waiting for incomplete refusal with distant deadline",
 			beginRefusal: true,
+			setupTimeout: time.Second,
 			contextFactory: func() (context.Context, context.CancelFunc) {
 				return context.WithTimeout(context.Background(), 10*time.Second)
 			},
 			want: context.Canceled,
 		},
 		{
-			name: "waiting for status until context deadline",
+			name:         "waiting for status until earlier context deadline",
+			setupTimeout: 5 * time.Second,
 			contextFactory: func() (context.Context, context.CancelFunc) {
-				return context.WithTimeout(context.Background(), 50*time.Millisecond)
+				return context.WithTimeout(context.Background(), 150*time.Millisecond)
+			},
+			want: context.DeadlineExceeded,
+		},
+		{
+			name:         "waiting for status until setup deadline",
+			setupTimeout: 150 * time.Millisecond,
+			contextFactory: func() (context.Context, context.CancelFunc) {
+				return context.WithTimeout(context.Background(), 5*time.Second)
+			},
+			want: context.DeadlineExceeded,
+		},
+		{
+			name:         "waiting for incomplete refusal until setup deadline",
+			beginRefusal: true,
+			setupTimeout: 150 * time.Millisecond,
+			contextFactory: func() (context.Context, context.CancelFunc) {
+				return context.WithCancel(context.Background())
 			},
 			want: context.DeadlineExceeded,
 		},
@@ -71,7 +92,11 @@ func TestDialCancellationInterruptsSetupAndClosesTransport(t *testing.T) {
 			defer cancel()
 			result := make(chan error, 1)
 			go func() {
-				_, dialErr := Dial(ctx, path, endpointstream.Request{Destination: endpointstream.TargetLink, Value: "ardents-target:v1:cancel-setup"})
+				var setupDeadline time.Time
+				if test.setupTimeout != 0 {
+					setupDeadline = time.Now().Add(test.setupTimeout)
+				}
+				_, dialErr := DialWithSetupDeadline(ctx, path, endpointstream.Request{Destination: endpointstream.TargetLink, Value: "ardents-target:v1:cancel-setup"}, setupDeadline)
 				result <- dialErr
 			}()
 			var peer *net.UnixConn
@@ -96,8 +121,11 @@ func TestDialCancellationInterruptsSetupAndClosesTransport(t *testing.T) {
 				t.Fatal(err)
 			}
 			var one [1]byte
-			if _, err := peer.Read(one[:]); err == nil {
-				t.Fatal("canceled setup left its local transport open")
+			_, err = peer.Read(one[:])
+			// Cancellation can close the socket before the client consumes
+			// the first refusal byte, causing the peer to observe a reset.
+			if !errors.Is(err, io.EOF) && !(test.beginRefusal && errors.Is(err, syscall.ECONNRESET)) {
+				t.Fatalf("failed setup did not close its local transport: %v", err)
 			}
 		})
 	}
@@ -143,7 +171,7 @@ func TestDialTransfersCancellationToSuccessfulClient(t *testing.T) {
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	application, err := Dial(ctx, path, endpointstream.Request{Destination: endpointstream.TargetLink, Value: "ardents-target:v1:transferred-client"})
+	application, err := DialWithSetupDeadline(ctx, path, endpointstream.Request{Destination: endpointstream.TargetLink, Value: "ardents-target:v1:transferred-client"}, time.Now().Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +196,8 @@ func TestDialTransfersCancellationToSuccessfulClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	var one [1]byte
-	if _, err := peer.Read(one[:]); err == nil {
-		t.Fatal("transferred Client cancellation left the local transport open")
+	if _, err := peer.Read(one[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("transferred Client cancellation did not close the local transport: %v", err)
 	}
 }
 
@@ -260,15 +288,16 @@ func TestSetupErrorPreservesContextCause(t *testing.T) {
 	writeFailure := errors.New("local setup request write failed")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got := setupError(ctx, writeFailure); !errors.Is(got, context.Canceled) {
+	if got := setupError(ctx, time.Time{}, writeFailure); !errors.Is(got, context.Canceled) {
 		t.Fatalf("canceled setup write error = %v", got)
 	}
-	deadline, stop := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	expired := time.Now().Add(-time.Second)
+	deadline, stop := context.WithDeadline(context.Background(), expired)
 	defer stop()
-	if got := setupError(deadline, writeFailure); !errors.Is(got, context.DeadlineExceeded) {
+	if got := setupError(deadline, expired, writeFailure); !errors.Is(got, context.DeadlineExceeded) {
 		t.Fatalf("timed out setup write error = %v", got)
 	}
-	if got := setupError(context.Background(), writeFailure); !errors.Is(got, writeFailure) {
+	if got := setupError(context.Background(), time.Time{}, writeFailure); !errors.Is(got, writeFailure) {
 		t.Fatalf("ordinary setup write error = %v", got)
 	}
 }
