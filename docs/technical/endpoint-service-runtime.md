@@ -364,8 +364,10 @@ Administration socket and directs the operator to `ardents publish` with
 an explicit document file. The local bodyless protocol refusal remains intact.
 Snapshot Administration bounds the request header to 15 seconds. After storage
 admission the installed path allows up to 45 seconds without progress, including
-the wait for the final result. Each chunk renews that idle bound. Caller
-cancellation closes the local socket. Server shutdown cancels and joins staging;
+the wait for the final result. Each body chunk and the valid commit marker renew
+that idle bound. EOF verification and any bounded drain of surplus bytes use the
+deadline from the commit marker or an earlier cancellation by the original owner.
+Caller cancellation closes the local socket. Server shutdown cancels and joins staging;
 the owner checks authority before committing. Every installed file publication uses the reserved sink.
 `Withdraw` cancels and joins the retained publication. Its network attempt
 shares the socket's absolute 15-second deadline from acceptance
