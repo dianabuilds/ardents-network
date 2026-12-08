@@ -160,9 +160,12 @@ release state. Independently opened owners share the filesystem transaction.
 Reserve takes Work, Termination, WorkUntil and HoldUntil. WorkUntil must still
 be in the future when the committed reservation is handed out. HoldUntil must
 cover WorkUntil and fit the provider period. Measurement or commit delay cannot
-renew either deadline. A late or canceled handoff attempts one independent
-cleanup; an uncertain refund remains unavailable. Expiry does not automatically
-release admitted work. Its consumer must stop and join children before Release.
+renew either deadline. When handoff of a new reservation or an addition is late
+or canceled, Hosting uses one independent five-second deadline to start returning
+that reservation. Only a lease wait that timed out before the transaction may
+be retried. An uncertain refund remains unavailable. Expiry does not
+automatically release admitted work. Its consumer must stop and join children
+before Release.
 Used traffic remains spent after release, cancel, reopen or exhausted periods.
 After physical join, the original release handle can retry a timed-out journal
 lease acquisition within its single five-second cleanup deadline. Hosting
