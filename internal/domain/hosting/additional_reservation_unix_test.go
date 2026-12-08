@@ -206,6 +206,9 @@ func TestAdditionalPostCommitCancellationReturnsOnlyAddition(t *testing.T) {
 	if addition != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("late cancellation transferred: %v / %v", addition, err)
 	}
+	if errors.Is(err, ErrCapacity) {
+		t.Fatalf("late cancellation reported a capacity refusal: %v", err)
+	}
 	v, err := b.Observe(t.Context())
 	if err != nil || v.ReservedBytes != 120 {
 		t.Fatalf("cleanup returned original: %+v / %v", v, err)
