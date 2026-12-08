@@ -7,6 +7,13 @@ import (
 	"os"
 )
 
+// snapshotCleanupFailure carries the joined physical result for Administration
+// through the original request, independently of its setup result.
+type snapshotCleanupFailure struct{ error }
+
+func (failure snapshotCleanupFailure) Unwrap() error                { return failure.error }
+func (failure snapshotCleanupFailure) JoinedSnapshotCleanup() error { return failure.error }
+
 type snapshotSource struct {
 	file    *os.File
 	size    int64

@@ -43,8 +43,8 @@ type server struct {
 
 // Listen serves local Administration. Only an owner with an explicit staging
 // sink can accept file input. The sink reserves storage before calling receive.
-// Its error may carry a JoinedSnapshotCleanup() error for the physical staging
-// failure. Close retains that cause independently of the request outcome.
+// Its error may carry a JoinedSnapshotCleanup() error from closing the stage
+// or the finished snapshot. Close retains that cause independently of the request outcome.
 func Listen(path string, owner Interface, stage func(context.Context, int64, func(context.Context, io.Writer) error) error) (Server, error) {
 	if path == "" || !filepath.IsAbs(path) || owner == nil {
 		return nil, errors.New("local Service Administration configuration is invalid")

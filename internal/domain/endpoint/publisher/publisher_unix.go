@@ -46,7 +46,8 @@ type Publisher struct {
 	once        sync.Once
 	result      error
 
-	withdrawnSnapshotCleanup error // guarded by mu
+	failedSnapshotSetupCleanup error // guarded by mu
+	withdrawnSnapshotCleanup   error // guarded by mu
 }
 
 type published struct {
@@ -82,7 +83,16 @@ func (owner *Publisher) publish(caller context.Context, port document.ByteStream
 	var pending *publicationSetup
 	defer func() {
 		if source != nil && result != nil {
-			result = withSetupCleanup(result, source.close())
+			if cleanup := source.close(); cleanup != nil {
+				result = withSetupCleanup(result, snapshotCleanupFailure{cleanup})
+				// The staging flight covers refusals before pending setup
+				// starts. Record the failure before either flight can finish.
+				if owner != nil {
+					owner.mu.Lock()
+					owner.failedSnapshotSetupCleanup = errors.Join(owner.failedSnapshotSetupCleanup, cleanup)
+					owner.mu.Unlock()
+				}
+			}
 		}
 		result = withSetupCleanup(result, prepared.Close())
 		if pending != nil {
@@ -366,7 +376,7 @@ func (owner *Publisher) Close() error {
 		owner.mu.Lock()
 		active := owner.active
 		owner.active = nil
-		owner.result = owner.withdrawnSnapshotCleanup
+		owner.result = errors.Join(owner.failedSnapshotSetupCleanup, owner.withdrawnSnapshotCleanup)
 		owner.mu.Unlock()
 		if active != nil {
 			owner.result = errors.Join(owner.result, active.Close())
