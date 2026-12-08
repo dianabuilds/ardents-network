@@ -2,6 +2,7 @@ package command
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 )
@@ -9,7 +10,17 @@ import (
 func readAuthorityRequest(path string, limit int64, kind string) ([]byte, error) {
 	invalid := errors.New(kind + " file is invalid")
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > limit {
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, invalid
+		}
+		// Lstat attaches the operator's path. Report only its filesystem cause.
+		if pathError, ok := errors.AsType[*os.PathError](err); ok {
+			err = pathError.Err
+		}
+		return nil, fmt.Errorf("%s file could not be inspected: %w", kind, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > limit {
 		return nil, invalid
 	}
 	file, err := os.Open(path)
