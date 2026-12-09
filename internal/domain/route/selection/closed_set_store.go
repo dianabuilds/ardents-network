@@ -53,7 +53,7 @@ func openClosedSetsMode(ctx context.Context, config ClosedSetConfig, opening clo
 			return nil, errors.Join(errors.New("selection requires an existing directory"), err)
 		}
 	}
-	entries, err := os.ReadDir(root)
+	entries, err := readSelectionInventory(root, 11)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +86,7 @@ func openClosedSetsMode(ctx context.Context, config ClosedSetConfig, opening clo
 	if fresh {
 		// The creating lease claimed this vacant root. Finish initialization
 		// so caller cancellation cannot strand an ambiguous partial history.
-		entries, err := os.ReadDir(root)
+		entries, err := readSelectionInventory(root, 2)
 		if err != nil || len(entries) != 1 || entries[0].Name() != rootLockName {
 			return nil, errors.New("closed Entry root changed before claim")
 		}

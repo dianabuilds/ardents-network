@@ -2296,6 +2296,7 @@
           "internal/domain/route/selection.inspectStoreRoot",
           "internal/domain/route/selection.interiorGrammar",
           "internal/domain/route/selection.pointerViolatesFloor",
+          "internal/domain/route/selection.readSelectionInventory",
           "internal/domain/route/selection.readStoreGeneration"
         ],
         "classification": "Linux-native successor composition, no Windows production path (internal/domain/route/selection generation-store mechanism)",

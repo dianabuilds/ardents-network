@@ -40,7 +40,7 @@ func openJournal(root string, network [32]byte, clock func() time.Time, syncRoot
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return nil, errors.New("admission token journal root unavailable")
 	}
-	entries, err := os.ReadDir(root)
+	entries, err := readJournalInventory(root, 9)
 	if err != nil || len(entries) > 8 {
 		return nil, errors.New("admission token journal root shape unavailable")
 	}
@@ -76,7 +76,7 @@ func openJournal(root string, network [32]byte, clock func() time.Time, syncRoot
 	journal := &Journal{root: root, network: network, clock: clock, lease: lease, records: make(map[[32]byte]Attempt)}
 	fail := func(cause error) (*Journal, error) { return nil, errors.Join(cause, lease.release()) }
 	if fresh {
-		current, err := os.ReadDir(root)
+		current, err := readJournalInventory(root, 2)
 		if err != nil || len(current) != 1 || current[0].Name() != "owner.lock" {
 			return fail(errors.New("admission token journal changed before claim"))
 		}
@@ -218,4 +218,19 @@ func pinJournalFile(root string) (os.FileInfo, error) {
 	}
 	info, err := file.Stat()
 	return info, errors.Join(err, file.Close())
+}
+
+// readJournalInventory bounds the inventory before applying the owner's rules.
+func readJournalInventory(root string, limit int) ([]os.DirEntry, error) {
+	file, err := os.OpenFile(root, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := file.ReadDir(limit)
+	_ = file.Close()
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, err
 }
