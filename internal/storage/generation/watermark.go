@@ -1,4 +1,4 @@
-package durablefile
+package generation
 
 import (
 	"errors"
@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
 // LoadWatermark reads the canonical "<generation> <name>\n" floor file through
@@ -24,7 +27,7 @@ func LoadWatermark(root string, readBounded func(string, int64) ([]byte, error),
 	}
 	line := strings.TrimSuffix(string(raw), "\n")
 	parts := strings.Split(line, " ")
-	if len(parts) != 2 || string(raw) != line+"\n" || !GenerationName.MatchString(parts[1]) {
+	if len(parts) != 2 || string(raw) != line+"\n" || !hex32.Valid(parts[1]) {
 		return 0, "", false, errors.New(invalidRefusal)
 	}
 	generation, err := strconv.ParseUint(parts[0], 10, 64)
@@ -37,8 +40,8 @@ func LoadWatermark(root string, readBounded func(string, int64) ([]byte, error),
 // ReplaceWatermark durably writes the canonical floor for one nonzero generation
 // and canonical name, refusing an invalid value with the caller's prose.
 func ReplaceWatermark(root string, generation uint64, name string, invalidRefusal string) error {
-	if generation == 0 || !GenerationName.MatchString(name) {
+	if generation == 0 || !hex32.Valid(name) {
 		return errors.New(invalidRefusal)
 	}
-	return ReplaceFile(root, ".watermark-", "watermark", []byte(fmt.Sprintf("%d %s\n", generation, name)))
+	return durablefile.ReplaceFile(root, ".watermark-", "watermark", []byte(fmt.Sprintf("%d %s\n", generation, name)))
 }

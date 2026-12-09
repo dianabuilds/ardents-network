@@ -1,7 +1,7 @@
 package selection
 
 import (
-	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
+	generationstore "github.com/dianabuilds/ardents-network/internal/storage/generation"
 )
 
 type generationWatermark struct {
@@ -10,7 +10,7 @@ type generationWatermark struct {
 }
 
 func loadWatermark(root string) (generationWatermark, bool, error) {
-	generation, name, exists, err := durablefile.LoadWatermark(root, readBounded, "entry generation watermark is invalid")
+	generation, name, exists, err := generationstore.LoadWatermark(root, readBounded, "entry generation watermark is invalid")
 	if err != nil || !exists {
 		return generationWatermark{}, exists, err
 	}

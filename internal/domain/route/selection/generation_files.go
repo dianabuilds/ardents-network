@@ -7,16 +7,14 @@ import (
 	"os"
 
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
+	generationstore "github.com/dianabuilds/ardents-network/internal/storage/generation"
 )
 
 // maximumStateBytes bounds one serialized closed Entry set generation.
 const maximumStateBytes = 64 << 10
 
-// stateName is the exact content-addressed generation filename grammar.
-var stateName = durablefile.GenerationName
-
 func sha256Hex(raw []byte) string {
-	return durablefile.SHA256Hex(raw)
+	return generationstore.SHA256Hex(raw)
 }
 
 // readBounded reads one whole file or fails when it exceeds its bound.
@@ -72,5 +70,5 @@ func replaceOwnedFile(root, temporaryPrefix, finalName string, raw []byte) error
 }
 
 func cleanupGenerations(root, current, previous string) error {
-	return durablefile.CleanupGenerations(root, current, previous)
+	return generationstore.CleanupGenerations(root, current, previous)
 }

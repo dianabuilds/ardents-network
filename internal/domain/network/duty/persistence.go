@@ -10,10 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	generationstore "github.com/dianabuilds/ardents-network/internal/storage/generation"
 )
-
-var stateName = durablefile.GenerationName
 
 func loadState(root string, lease rootLease) (durableState, string, error) {
 	watermarkGeneration, watermarkName, hasWatermark, err := loadWatermark(root)
@@ -38,7 +37,7 @@ func loadState(root string, lease rootLease) (durableState, string, error) {
 		return durableState{}, "", err
 	}
 	current := strings.TrimSuffix(string(pointer), "\n")
-	if string(pointer) != current+"\n" || !stateName.MatchString(current) {
+	if string(pointer) != current+"\n" || !hex32.Valid(current) {
 		return durableState{}, "", errors.New("local role state pointer is invalid")
 	}
 	state, err := loadGeneration(root, current)
@@ -115,7 +114,7 @@ func strictDecodeGeneration(raw []byte, value any) error {
 }
 
 func loadWatermark(root string) (uint64, string, bool, error) {
-	return durablefile.LoadWatermark(root, readBounded, "local role watermark is invalid")
+	return generationstore.LoadWatermark(root, readBounded, "local role watermark is invalid")
 }
 
 func (store *Store) commit(next durableState) error {
@@ -154,7 +153,7 @@ func (store *Store) commit(next durableState) error {
 
 func validDurableState(state durableState) bool {
 	return state.Version == durableStateVersion && state.Generation > 0 &&
-		(state.Previous == "" || stateName.MatchString(state.Previous)) && validRecords(state.Duties)
+		(state.Previous == "" || hex32.Valid(state.Previous)) && validRecords(state.Duties)
 }
 
 // legacyDurableStateVersion is the retired version-1 schema. ADR-0107 keeps
@@ -192,7 +191,7 @@ func (legacy legacyDurableState) convert() durableState {
 
 func validLegacyDurableState(state legacyDurableState) bool {
 	return state.Version == legacyDurableStateVersion && state.Generation > 0 &&
-		(state.Previous == "" || stateName.MatchString(state.Previous)) && validRecords(state.Duties) &&
+		(state.Previous == "" || hex32.Valid(state.Previous)) && validRecords(state.Duties) &&
 		validTransitGrantSpends(state.TransitGrantSpends)
 }
 
@@ -219,5 +218,5 @@ func validTransitGrantSpends(spends []transitGrantSpend) bool {
 }
 
 func sha256Hex(raw []byte) string {
-	return durablefile.SHA256Hex(raw)
+	return generationstore.SHA256Hex(raw)
 }

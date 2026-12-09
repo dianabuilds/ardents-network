@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
+	generationstore "github.com/dianabuilds/ardents-network/internal/storage/generation"
 )
 
 func writeGeneration(root, name string, raw []byte) error {
@@ -28,7 +29,7 @@ func replaceFile(root, prefix, name, content string) error {
 }
 
 func cleanupGenerations(root, current, previous string) error {
-	return durablefile.CleanupGenerations(root, current, previous)
+	return generationstore.CleanupGenerations(root, current, previous)
 }
 
 func readBounded(path string, maximum int64) ([]byte, error) {

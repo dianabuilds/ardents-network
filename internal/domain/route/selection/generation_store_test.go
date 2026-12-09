@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 // TestClosedSetCommitGuardsRetainedGenerationExhaustion is the causal G2 proof.
@@ -108,7 +110,7 @@ func TestClosedSetCanonicalBytesUnchanged(t *testing.T) {
 		t.Fatalf("marker bytes = %q, %v", marker, err)
 	}
 	floor, exists, err := loadWatermark(config.Root)
-	if err != nil || !exists || floor.generation == 0 || !stateName.MatchString(floor.name) {
+	if err != nil || !exists || floor.generation == 0 || !hex32.Valid(floor.name) {
 		t.Fatalf("watermark floor = %+v, %v, %v", floor, exists, err)
 	}
 	watermark, err := os.ReadFile(filepath.Join(config.Root, "watermark"))

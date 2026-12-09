@@ -1,7 +1,6 @@
-// Package durablefile supplies shared filesystem operations and encodings
-// for owner-only generation stores. These include content-addressed generation
-// names, bounded reads, exclusive creation, staged same-directory replacement,
-// generation pruning, the watermark floor codec, owned-root inspection,
+// Package durablefile supplies shared filesystem operations
+// for owner-only stores. These include bounded reads, exclusive creation,
+// staged same-directory replacement, pruning of caller-selected files, owned-root inspection,
 // directory synchronization, the exclusive root lease with its strict
 // regular-file/single-link identity check and the Windows owner-only root
 // DACL creation and read-only validation.
@@ -12,12 +11,10 @@
 // links.
 //
 // Responsibility clusters and their tests:
-//   - generation grammar and hashing: generation_grammar.go (generation_grammar_test.go)
 //   - bounded read: bounded_read.go (bounded_read_test.go)
 //   - exclusive creation and staged replacement: exclusive_write.go,
 //     staged_replace.go (staged_replace_test.go)
-//   - generation pruning and watermark floor: generation_cleanup.go,
-//     watermark.go (staged_replace_test.go, watermark_test.go)
+//   - caller-selected file pruning: directory_pruning.go (directory_pruning_test.go)
 //   - owned-root inspection: root_inspect.go (root_inspect_test.go)
 //   - directory sync and root lease: directory_sync_unix.go,
 //     directory_sync_windows.go, lease_unix.go (lease_unix_test.go)

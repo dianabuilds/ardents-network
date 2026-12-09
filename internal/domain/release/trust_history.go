@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 const (
@@ -23,7 +23,6 @@ const (
 )
 
 var floorRoles = [...]string{"root", "timestamp", "snapshot", "targets"}
-var floorGenerationName = durablefile.GenerationName
 var stagedGenerationName = regexp.MustCompile(`^\.stage-[0-9]{1,10}$`)
 var stagedPointerName = regexp.MustCompile(`^\.current-[0-9]{1,10}$`)
 
@@ -187,7 +186,7 @@ func (s *floorStore) readFloors() (floors FloorSet, count int, resultErr error) 
 		return FloorSet{}, 0, err
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() || (!floorGenerationName.MatchString(entry.Name()) && !stagedGenerationName.MatchString(entry.Name())) {
+		if !entry.IsDir() || (!hex32.Valid(entry.Name()) && !stagedGenerationName.MatchString(entry.Name())) {
 			return FloorSet{}, 0, errors.New("release: invalid retained generation")
 		}
 	}
@@ -201,7 +200,7 @@ func (s *floorStore) readFloors() (floors FloorSet, count int, resultErr error) 
 	if err != nil {
 		return FloorSet{}, 0, err
 	}
-	if len(pointer) != 65 || pointer[64] != '\n' || !floorGenerationName.Match(pointer[:64]) {
+	if len(pointer) != 65 || pointer[64] != '\n' || !hex32.Valid(string(pointer[:64])) {
 		return FloorSet{}, 0, errors.New("release: invalid history pointer")
 	}
 	floors, err = s.readFloorGeneration(s.path, string(pointer[:64]))

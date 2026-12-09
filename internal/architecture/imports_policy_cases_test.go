@@ -8,6 +8,12 @@ func TestSuccessorIsolationPolicy(t *testing.T) {
 		name, source, dependency string
 		allowed                  bool
 	}{
+		{"generation watermark uses durable replacement", "internal/storage/generation/watermark.go", modulePath + "/internal/host/durablefile", true},
+		{"generation owns no domain authority", "internal/storage/generation/watermark.go", modulePath + "/internal/domain/network/state", false},
+		{"host cannot call generation format", "internal/host/durablefile/directory_pruning.go", modulePath + "/internal/storage/generation", false},
+		{"Route selection uses shared generation", "internal/domain/route/selection/generation_store.go", modulePath + "/internal/storage/generation", true},
+		{"Route transport has no generation grant", "internal/domain/route/transport/carrier.go", modulePath + "/internal/storage/generation", false},
+		{"grammar-only State has no generation storage", "internal/domain/network/state/durable/generation.go", modulePath + "/internal/storage/generation", false},
 		{"signer scenario verifies through Release", "tests/e2e/endpointinstalled/release_signing_native_linux_test.go", modulePath + "/internal/domain/release", true},
 		{"signer scenario cannot acquire Network State", "tests/e2e/endpointinstalled/release_signing_native_linux_test.go", modulePath + "/internal/domain/network/state", false},
 		{"unregistered signer test cannot import Release", "tests/e2e/endpointinstalled/unregistered_signing_test.go", modulePath + "/internal/domain/release", false},

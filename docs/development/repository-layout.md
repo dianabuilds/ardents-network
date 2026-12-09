@@ -130,6 +130,12 @@ imports in the package map.
 | `host/cgroup`, `host/cgroup/events`, `host/process` | Original scope, pinned events descriptor or fixed principal | Prove that descendants have stopped before releasing their resources or reopening retained state. The worker and recovery owner decide whether that evidence is sufficient. |
 | `command/launch` | Parsed explicit launch, staging or pre-start request and exit status | Compose Enrollment and Release checks for a selected installed generation. Package delivery and normal service supervision belong to the OS and operator. |
 
+Shared generation naming, watermark bytes and state-* retention selection live
+in `internal/storage/generation`, above `host/durablefile`. Host performs the
+selected file removals and durable replacement without interpreting generation
+formats. Host packages cannot import storage. Domains retain root leases,
+record schemas, transaction ordering and the choice of retained generations.
+
 Domain packages own authorization, effect ordering and failure outcomes.
 An adapter may return a verified native observation or a retained handle.
 Its caller owns the decision that observation permits. State exactly who
