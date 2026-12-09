@@ -185,7 +185,7 @@ func (root *Root) commitClosedProfileWithOps(state ClosedProfileState, profile [
 }
 
 func publishClosedProfileBytes(rootPath, profilePath string, profile []byte, ops closedProfileByteOps) error {
-	temporary, err := os.CreateTemp(rootPath, ".closed-profile-")
+	temporary, err := os.CreateTemp(rootPath, profileStagingPrefix)
 	if err != nil {
 		return fmt.Errorf("create closed profile staging: %w", err)
 	}
@@ -244,7 +244,7 @@ func replaceClosedProfileState(root, name string, raw []byte) error {
 
 // The injected sync isolates the post-rename boundary in deterministic tests.
 func replaceClosedProfileStateWithSync(root, name string, raw []byte, sync func(string) error) error {
-	temporary, err := os.CreateTemp(root, ".closed-profile-")
+	temporary, err := os.CreateTemp(root, profileStagingPrefix)
 	if err != nil {
 		return err
 	}

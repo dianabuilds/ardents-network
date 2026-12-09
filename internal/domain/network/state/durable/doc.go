@@ -5,7 +5,9 @@
 // structure and never initializes a missing root or control history.
 // Every writable opening, retained included, removes the staging that this
 // package's interrupted transactions left. The read-only repair reader and
-// the Linux launch inspection refuse it and remove nothing.
+// the Linux launch inspection remove nothing: under the same exclusive lease
+// they admit that staging, never read it and refuse a staging name of another
+// type.
 //
 // Responsibility clusters and their tests:
 //   - exclusive root opening, lease lifecycle and generation recovery:
@@ -26,8 +28,9 @@
 //     hard-link identity and never creates a missing lock;
 //     retained_staging_crash_linux_amd64_test.go; linux and amd64 — a
 //     real SIGKILL inside a commit, and the staging of a live holder)
-//     retained_reader_test.go pins that the read-only repair reader keeps
-//     refusing that staging until a writable opening removed it)
+//     retained_reader_test.go pins that the read-only repair reader reads
+//     below that staging, leaves it in place and refuses a staging name of
+//     another type)
 //   - generation and control journal transactions with owned-staging
 //     pruning: generation.go, distribution_journal.go, file_transaction.go
 //     (distribution_journal_test.go, file_transaction_test.go)

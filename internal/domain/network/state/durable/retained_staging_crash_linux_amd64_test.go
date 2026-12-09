@@ -73,6 +73,24 @@ func TestRetainedOpenRecoversAfterSIGKILLMidCommit(t *testing.T) {
 					kinds[stagingKind(entry)]++
 				}
 			}
+			// The repair reader reads the committed history below whatever the
+			// kill left, removes none of it and needs no full Open first.
+			reader, err := OpenRetainedReader(root, limits)
+			if err != nil {
+				t.Fatalf("%s kill %d: leftovers %v | repair reader below crash-left staging: %v", mode, attempt, found, err)
+			}
+			if _, _, err := reader.ReadState(); err != nil {
+				t.Fatalf("%s kill %d: leftovers %v | repair reader State below crash-left staging: %v", mode, attempt, found, err)
+			}
+			if _, _, err := reader.ReadControl(); err != nil {
+				t.Fatalf("%s kill %d: leftovers %v | repair reader control below crash-left staging: %v", mode, attempt, found, err)
+			}
+			if err := reader.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if remaining := interruptedStagingBelow(root); !slices.Equal(remaining, found) {
+				t.Fatalf("%s kill %d: repair reader changed the crash-left staging %v to %v", mode, attempt, found, remaining)
+			}
 			retained, err := OpenRetained(root, limits)
 			if err != nil {
 				t.Fatalf("%s kill %d: leftovers %v | retained open: %v", mode, attempt, found, err)
@@ -97,9 +115,9 @@ func TestRetainedOpenRecoversAfterSIGKILLMidCommit(t *testing.T) {
 			if err := retained.Close(); err != nil {
 				t.Fatal(err)
 			}
-			// The repair reader refuses staging itself; the retained opening
-			// above has already removed it, so no full Open is needed.
-			reader, err := OpenRetainedReader(root, limits)
+			// The repair reader admitted the staging before the retained opening
+			// removed it, so no full Open is needed.
+			reader, err = OpenRetainedReader(root, limits)
 			if err != nil {
 				t.Fatalf("%s kill %d: leftovers %v | retained reader after retained open: %v", mode, attempt, found, err)
 			}

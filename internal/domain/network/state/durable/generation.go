@@ -31,13 +31,21 @@ func (root *Root) LoadState() (string, []Generation, error) {
 		return "", nil, err
 	}
 	generationsRoot := filepath.Join(root.path, "generations")
-	entries, err := readBoundedDirectory(generationsRoot, maximumStateGenerations)
+	bound := maximumStateGenerations
+	if root.stagingRetained {
+		// No writable opening removed the interrupted staging yet.
+		bound += maximumOwnedStagingEntries
+	}
+	entries, err := readBoundedDirectory(generationsRoot, bound)
 	if err != nil {
 		return "", nil, fmt.Errorf("scan state generations: %w", err)
 	}
 	generations := make([]Generation, 0, len(entries))
 	known := make(map[string]bool, len(entries))
 	for _, entry := range entries {
+		if root.stagingRetained && retainedStagingEntry(filepath.Join("generations", entry.Name()), entry.Type()) {
+			continue
+		}
 		if !entry.IsDir() || !generationName.MatchString(entry.Name()) {
 			return "", nil, errors.New("state generation directory is invalid")
 		}
@@ -47,6 +55,9 @@ func (root *Root) LoadState() (string, []Generation, error) {
 		}
 		known[entry.Name()] = true
 		generations = append(generations, generation)
+	}
+	if len(generations) > maximumStateGenerations {
+		return "", nil, fmt.Errorf("scan state generations: %w", errDirectoryBound)
 	}
 	pointer, err := readBoundedFile(filepath.Join(root.path, "current"), 65)
 	if os.IsNotExist(err) {
@@ -78,7 +89,7 @@ func (root *Root) CommitState(generation Generation) error {
 		}
 	}
 	generationsRoot := filepath.Join(root.path, "generations")
-	staging, err := os.MkdirTemp(generationsRoot, ".stage-")
+	staging, err := os.MkdirTemp(generationsRoot, generationStagingPrefix)
 	if err != nil {
 		return fmt.Errorf("create state generation staging: %w", err)
 	}
