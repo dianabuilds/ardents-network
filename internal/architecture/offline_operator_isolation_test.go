@@ -286,12 +286,12 @@ func offlineOperatorImportAllowed(source, dependency string) bool {
 		}
 	case "internal/domain/node/provisioning/networkdraft/declarations.go":
 		switch dependency {
-		case modulePath + "/internal/encoding/hex32", modulePath + "/internal/host/artifacts", modulePath + "/internal/domain/network/epoch", modulePath + "/internal/domain/network/closedprofile":
+		case modulePath + "/internal/encoding/hex32", modulePath + "/internal/domain/network/epoch", modulePath + "/internal/domain/network/closedprofile":
 			return true
 		}
 	case "internal/domain/node/provisioning/networksigning/declaration_unix.go":
 		switch dependency {
-		case modulePath + "/internal/domain/network/epoch", modulePath + "/internal/domain/network/closedprofile", modulePath + "/internal/host/artifacts":
+		case modulePath + "/internal/domain/network/epoch", modulePath + "/internal/domain/network/closedprofile":
 			return true
 		}
 	case "internal/domain/node/provisioning/networksigning/certificate_operation_unix.go",

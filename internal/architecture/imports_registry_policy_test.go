@@ -124,6 +124,11 @@ func TestIndependentImportDenialsSurviveRegistryExpansion(t *testing.T) {
 		{"host excludes storage policy", "internal/host/durablefile/directory_pruning.go", modulePath + "/internal/storage/generation"},
 		{"Route channel excludes generation storage", "internal/domain/route/channel/session.go", modulePath + "/internal/storage/generation"},
 		{"generation cannot acquire Route", "internal/storage/generation/watermark.go", modulePath + "/internal/domain/route/selection"},
+		{"host excludes declaration codec", "internal/host/artifacts/input_error.go", modulePath + "/internal/encoding/strictjson"},
+		{"declaration codec excludes host", "internal/encoding/strictjson/required_fields.go", modulePath + "/internal/host/artifacts"},
+		{"public declaration excludes host", "internal/domain/node/provisioning/networkdraft/declarations.go", modulePath + "/internal/host/artifacts"},
+		{"signing declaration excludes host", "internal/domain/node/provisioning/networksigning/declaration_unix.go", modulePath + "/internal/host/artifacts"},
+		{"JSON extraction grants no UTC", "internal/domain/node/provisioning/initial_network_keys_linux.go", modulePath + "/internal/encoding/utctime"},
 		{"host excludes State authority", "internal/host/durablefile/file.go", modulePath + "/internal/domain/network/state"},
 		{"Admission facts have exact projection owners", "internal/domain/admission/permission.go", modulePath + "/internal/domain/network"},
 		{"offline key publication cannot observe authorization", "internal/domain/release/infrastructure/signing/release_key_birth_linux.go", modulePath + "/internal/domain/release"},
@@ -170,4 +175,27 @@ func grantProjectImport(policy *importRegistry, source, dependency string) {
 		policy.packages[local] = packageRegistration{name: path.Base(local), allowedImports: map[string]bool{}}
 	}
 	policy.files[fileImportEdge{owner, local}] = map[string]bool{path.Base(source): true}
+}
+
+func TestRequiredFieldJSONHasExactConsumers(t *testing.T) {
+	policy := readImportRegistry(t, repositoryRoot(t))
+	const dependency = modulePath + "/internal/encoding/strictjson"
+	for _, source := range []string{
+		"internal/domain/endpoint/source_trust_preparation_linux.go",
+		"internal/domain/node/provisioning/initial_network_keys_linux.go",
+		"internal/domain/node/provisioning/networkdraft/declarations.go",
+		"internal/domain/node/provisioning/networksigning/declaration_unix.go",
+		"internal/domain/node/provisioning/sourcegenesis/artifacts_linux.go",
+		"internal/domain/release/infrastructure/signing/node_release_plan_linux.go",
+		"internal/domain/release/infrastructure/signing/source_release_plan_linux.go",
+	} {
+		if !policy.allows(source, dependency) {
+			t.Errorf("JSON refused its consumer: %s", source)
+		}
+		for _, name := range []string{"unregistered.go", "unregistered_test.go", "nested/unregistered.go"} {
+			if policy.allows(path.Join(path.Dir(source), name), dependency) {
+				t.Errorf("JSON escaped exact scope: %s/%s", path.Dir(source), name)
+			}
+		}
+	}
 }

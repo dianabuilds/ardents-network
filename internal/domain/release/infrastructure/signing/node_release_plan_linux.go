@@ -6,10 +6,11 @@ import (
 	"debug/elf"
 	"encoding/json"
 	"errors"
-	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
@@ -81,7 +82,7 @@ func decodeNodeReleasePlan(role nodeReleaseRole, raw []byte, now time.Time, purp
 	if schema == "" {
 		return p, artifactio.ErrInput
 	}
-	if len(raw) == 0 || len(raw) > 1<<20 || artifactio.DecodeDeclaration(raw, &p, "schema", "network", "reference_time", "expires", "program", "descriptor", "template", "program_custom", "generation_custom") != nil || p.Schema != schema || p.Network == "" || p.Reference.IsZero() || !p.Expires.After(now) || !p.Expires.After(p.Reference) || p.Expires.Sub(p.Reference) > 7*24*time.Hour || p.Reference.Before(now.Add(-5*time.Minute)) || p.Reference.After(now.Add(time.Minute)) {
+	if len(raw) == 0 || len(raw) > 1<<20 || strictjson.DecodeDeclaration(raw, &p, "schema", "network", "reference_time", "expires", "program", "descriptor", "template", "program_custom", "generation_custom") != nil || p.Schema != schema || p.Network == "" || p.Reference.IsZero() || !p.Expires.After(now) || !p.Expires.After(p.Reference) || p.Expires.Sub(p.Reference) > 7*24*time.Hour || p.Reference.Before(now.Add(-5*time.Minute)) || p.Reference.After(now.Add(time.Minute)) {
 		return p, artifactio.ErrInput
 	}
 	for _, path := range []string{p.Program, p.Descriptor, p.Template} {

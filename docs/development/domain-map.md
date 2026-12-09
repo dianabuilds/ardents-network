@@ -246,7 +246,10 @@ tightening; no reachable acceptance is lost). A shared validation atom does not
 merge roots, custody or authority owners.
 
 The pure declaration grammars live under `internal/encoding`: `strictjson`
-checks exact field names, unique keys and fixed array lengths; `utctime` admits
+offers recursive exact field names, unique keys and fixed array lengths through
+`DecodeObject`, and caller-named required non-null top-level fields through
+`DecodeDeclaration`. The latter preserves ordinary nested JSON and custom
+decoder behavior; callers retain both checks where both are required. `utctime` admits
 only canonical RFC3339 UTC whole-second text. UTC parsing is independent of
 JSON decoding. Publication command, Admission issuance, Node public declarations
 and Endpoint Source trust preparation consume the time grammar. Each caller

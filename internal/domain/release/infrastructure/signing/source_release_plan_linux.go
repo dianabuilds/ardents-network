@@ -6,10 +6,11 @@ import (
 	"debug/elf"
 	"encoding/json"
 	"errors"
-	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
@@ -47,7 +48,7 @@ func decodeSourceReleasePurpose(raw []byte, now time.Time, purpose sourceRelease
 	default:
 		return sourceReleasePlan{}, artifactio.ErrInput
 	}
-	if len(raw) == 0 || len(raw) > 1<<20 || artifactio.DecodeDeclaration(raw, &plan, "schema", "network", "reference_time", "expires", "program", "descriptor", "template", "program_custom", "generation_custom") != nil ||
+	if len(raw) == 0 || len(raw) > 1<<20 || strictjson.DecodeDeclaration(raw, &plan, "schema", "network", "reference_time", "expires", "program", "descriptor", "template", "program_custom", "generation_custom") != nil ||
 		plan.Schema != schema || plan.Network == "" || plan.Reference.IsZero() || !plan.Expires.After(now) || !plan.Expires.After(plan.Reference) || plan.Expires.Sub(plan.Reference) > 7*24*time.Hour ||
 		plan.Reference.Before(now.Add(-5*time.Minute)) || plan.Reference.After(now.Add(time.Minute)) {
 		return sourceReleasePlan{}, artifactio.ErrInput

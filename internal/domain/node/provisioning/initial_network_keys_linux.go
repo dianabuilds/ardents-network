@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
@@ -43,7 +44,7 @@ func admitInitialKeyPlan(raw []byte) (int, error) {
 		Operation string `json:"operation"`
 		Count     int    `json:"node_count"`
 	}
-	if len(raw) > 1024 || artifactio.DecodeDeclaration(raw, &p, "schema", "operation", "node_count") != nil ||
+	if len(raw) > 1024 || strictjson.DecodeDeclaration(raw, &p, "schema", "operation", "node_count") != nil ||
 		p.Schema != "ardents-initial-keys-plan-v1" || p.Operation != "prepare-initial-keys" || p.Count < 1 || p.Count > 64 {
 		return 0, errInitialKeys
 	}
