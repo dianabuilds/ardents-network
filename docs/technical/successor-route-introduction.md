@@ -272,6 +272,18 @@ every retained error branch to have proven started-write provenance and an exact
 typed peer-retirement cause; unknown or mixed leaves remain failures at another
 stage. It never turns failed cleanup into graceful completion or token refund.
 
+For the development `route receive` command, cancellation after the Receiver
+joins reports `canceled` and exits 130 when its complete retained failure is
+exclusively peer retirement of accepted Carriers. The Receiver associates each
+physical witness with its original accepted framing Session or Carrier close;
+the diagnostic stage alone is not such a witness. Any independent listener,
+physical, reservation or owner cleanup failure reports `failed` and exits 1,
+including a mixed result. The original Session and Receiver errors remain
+available, and all owners close before the final command report.
+An independent physical listener Accept failure remains in the joined result
+even when cancellation also interrupts the wait; an ordinary local listener
+interruption alone does not become a failure.
+
 ## Actual command composition and evidence
 
 With genuine Network and Publisher Stock configured, `admission holder` exposes

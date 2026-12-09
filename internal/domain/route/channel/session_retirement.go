@@ -110,6 +110,35 @@ func (s *Session) PhysicalFailure() error {
 	return errors.Join(s.physicalErr, s.writeErr)
 }
 
+// OwnsPeerPhysicalFailure checks every physical failure against this exact
+// joined Session. It does not change the retained Session result.
+func (s *Session) OwnsPeerPhysicalFailure(err error) bool {
+	if s == nil || err == nil {
+		return false
+	}
+	switch failure := err.(type) {
+	case *physicalWriteFailure:
+		return failure.owner == s && transport.IsPeerRetirementCause(failure.cause)
+	case *physicalCloseFailure:
+		return failure.owner == s && transport.IsPeerRetirementCause(failure.cause)
+	case interface{ Unwrap() []error }:
+		children := failure.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !s.OwnsPeerPhysicalFailure(child) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return s.OwnsPeerPhysicalFailure(failure.Unwrap())
+	default:
+		return false
+	}
+}
+
 // Live is the framing owner's admission fact. Borrowers do not inspect its
 // mutex or retirement state to decide whether an existing channel is usable.
 func (s *Session) Live() bool {

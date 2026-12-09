@@ -29,9 +29,13 @@ func (r *Receiver) serveBootstrap(ctx, wait context.Context, conn net.Conn, oute
 	var release func() error
 	var releaseControl func()
 	var s *framing.Session
+	var untrackAccepted func()
 	defer func() {
 		if s != nil {
 			result = errors.Join(result, r.finishSession(s))
+			if untrackAccepted != nil {
+				untrackAccepted()
+			}
 		} else {
 			result = errors.Join(result, conn.Close())
 		}
@@ -115,6 +119,9 @@ func (r *Receiver) serveBootstrap(ctx, wait context.Context, conn net.Conn, oute
 		handlers.Output = claim.ChargeOutput
 	}
 	s = framing.Prepare(ctx, conn, h.Deadline, bootstrap.LaneBytes-setupBytes, check, false, r.bootstrap.Queues(), handlers)
+	if outer == nil {
+		untrackAccepted = r.trackAcceptedSession(s)
+	}
 	s.Start()
 	<-s.Done()
 	return nil

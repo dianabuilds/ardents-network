@@ -502,14 +502,19 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	if !errors.As(waitErr, &exit) || exit.ExitCode() != expectedExit {
 		t.Fatal("receiver did not retain its terminal outcome", waitErr, peer.diagnostic.String())
 	}
-	if clockLoss {
-		var terminal map[string]string
-		for _, line := range bytes.Split(peer.diagnostic.Bytes(), []byte{'\n'}) {
-			var event map[string]string
-			if json.Unmarshal(line, &event) == nil && event["operation"] == "route.receive" && event["phase"] == "joined" {
-				terminal = event
-			}
+	var terminal map[string]string
+	joinedReports := 0
+	for _, line := range bytes.Split(peer.diagnostic.Bytes(), []byte{'\n'}) {
+		var event map[string]string
+		if json.Unmarshal(line, &event) == nil && event["operation"] == "route.receive" && event["phase"] == "joined" {
+			terminal = event
+			joinedReports++
 		}
+	}
+	if joinedReports != 1 {
+		t.Fatal("receiver did not report exactly one joined result", joinedReports, peer.diagnostic.String())
+	}
+	if clockLoss {
 		if terminal["outcome"] != "failed" || terminal["stage"] != "terminal" {
 			t.Fatal("receiver lost clock failure", terminal)
 		}
@@ -518,6 +523,8 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 		}
 		stopRestoredClock := networkinputs.RefreshObservedClock(t, clock)
 		defer stopRestoredClock()
+	} else if terminal["outcome"] != "canceled" {
+		t.Fatal("receiver lost canceled result", terminal)
 	}
 	after, err := os.ReadFile(journalPath)
 	if err != nil || !bytes.Equal(afterLostRefill, after) {

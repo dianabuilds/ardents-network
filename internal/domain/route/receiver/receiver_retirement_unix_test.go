@@ -14,12 +14,20 @@ import (
 	"net"
 	"os"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 )
 
 type retiredReceiverListener struct{}
+
+type failingRetiredListener struct {
+	retiredReceiverListener
+	err error
+}
+
+func (listener failingRetiredListener) Close() error { return listener.err }
 
 // Closing a shared QUIC listener also destroys its UDP transport. This observer
 // isolates Receiver's ordering without supplying any successful authority.
@@ -261,5 +269,92 @@ func TestReceiverDoesNotRetainPeerSessionRefusal(t *testing.T) {
 	}
 	if r.err != nil {
 		t.Fatal("peer refusal poisoned receiver", r.err)
+	}
+}
+
+func TestReceiverPeerRetirementRequiresAcceptedOwnerAndCompleteResult(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		accepted bool
+		physical error
+		extra    error
+		listener error
+		want     bool
+	}{
+		{"accepted peer CLOSE", true, syscall.EPIPE, nil, nil, true},
+		{"other session", false, syscall.EPIPE, nil, nil, false},
+		{"independent physical failure", true, errors.New("physical failure"), nil, nil, false},
+		{"mixed cleanup failure", true, syscall.EPIPE, errors.New("release failure"), nil, false},
+		{"unowned peer errno", true, syscall.EPIPE, syscall.EPIPE, nil, false},
+		{"listener peer errno", true, syscall.EPIPE, nil, syscall.EPIPE, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			physical := newLifecycleConn(false)
+			physical.partial = tc.physical
+			r := &Receiver{}
+			s, l, err := newJoinedSession(context.Background(), physical, time.Now().Add(time.Minute), 32<<20, nil, framing.NewBudget(64<<20))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.accepted {
+				r.acceptedFrames = map[*framing.Session]struct{}{s: {}}
+			}
+			if err := l.Close(); !errors.Is(err, tc.physical) {
+				t.Fatal("CLOSE did not fail physically", err)
+			}
+			first := r.finishSession(s)
+			if !errors.Is(first, tc.physical) {
+				t.Fatal("Session lost physical failure", first)
+			}
+			r.record(tc.extra)
+			r.ctx, r.cancel = context.WithCancel(context.Background())
+			r.listener, r.done = failingRetiredListener{err: tc.listener}, make(chan struct{})
+			close(r.done)
+			result := r.Close()
+			if !errors.Is(result, tc.physical) || tc.extra != nil && !errors.Is(result, tc.extra) {
+				t.Fatal("Receiver lost cause", result)
+			}
+			if got := r.PeerRetirementOnly(); got != tc.want {
+				t.Fatalf("peer only = %v, result %v", got, result)
+			}
+			if r.Close() != result {
+				t.Fatal("Receiver replaced joined result")
+			}
+		})
+	}
+}
+
+func TestReceiverAcceptedCarrierCloseWitness(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		carrier bool
+		mixed   bool
+		want    bool
+	}{
+		{"accepted carrier", true, false, true},
+		{"missing carrier", false, false, false},
+		{"mixed close", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &Receiver{}
+			var conn net.Conn
+			if tc.carrier {
+				conn = newLifecycleConn(false)
+			}
+			cause := error(syscall.EPIPE)
+			if tc.mixed {
+				cause = errors.Join(cause, errors.New("independent close"))
+			}
+			r.recordAcceptedClose(conn, cause)
+			r.ctx, r.cancel = context.WithCancel(context.Background())
+			r.listener, r.done = retiredReceiverListener{}, make(chan struct{})
+			close(r.done)
+			if err := r.Close(); !errors.Is(err, syscall.EPIPE) {
+				t.Fatal("original cause lost", err)
+			}
+			if got := r.PeerRetirementOnly(); got != tc.want {
+				t.Fatalf("peer only = %v", got)
+			}
+		})
 	}
 }

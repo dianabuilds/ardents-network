@@ -30,6 +30,23 @@ import (
 
 // RunRouteReceive owns the development receiving Route and its original borrowers.
 func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writer) (code int) {
+	var joined bool
+	var terminalErr, cleanupErr error
+	var acceptedPeerOnly bool
+	// This defer runs after all owners close, so their failures participate in
+	// the single joined report and cannot be hidden by a Carrier observation.
+	defer func() {
+		if !joined {
+			return
+		}
+		code = reportJoinedRouteReceive(ctx, diagnostic, terminalErr, cleanupErr, acceptedPeerOnly)
+	}()
+	retainCleanup := func(err error) {
+		if err != nil {
+			cleanupErr = errors.Join(cleanupErr, err)
+			code = 1
+		}
+	}
 	var plan struct {
 		Network          *state.AuthorityDeclaration `json:"network"`
 		NodeID           [32]byte                    `json:"node_id"`
@@ -56,9 +73,7 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 		return 1
 	}
 	defer func() {
-		if networkOwner.Close() != nil {
-			code = 1
-		}
+		retainCleanup(networkOwner.Close())
 	}()
 	authority := routeAdmissionAuthority{current: networkOwner.CurrentRuntime}
 	view, err := networkOwner.CurrentRuntime()
@@ -106,9 +121,7 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 		return 1
 	}
 	defer func() {
-		if budget.Close() != nil {
-			code = 1
-		}
+		retainCleanup(budget.Close())
 	}()
 	p := view.ProfileBinding()
 	receiver := receiving.Receiver{NetworkID: p.Network, StateGeneration: p.Generation, StateDigest: p.EpochDigest, ProfileDigest: p.Digest, NodeID: m.NodeID, DutyGeneration: m.DutyGeneration}
@@ -117,9 +130,7 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 		return 1
 	}
 	defer func() {
-		if admissionOwner.Close() != nil {
-			code = 1
-		}
+		retainCleanup(admissionOwner.Close())
 	}()
 	var introductionRegistry *introduction.Registry
 	var reservationMu sync.Mutex
@@ -130,9 +141,7 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 			return 1
 		}
 		defer func() {
-			if introductionRegistry.Close() != nil {
-				code = 1
-			}
+			retainCleanup(introductionRegistry.Close())
 		}()
 	}
 	var descriptorStore *descriptorstore.Store
@@ -142,9 +151,7 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 			return 1
 		}
 		defer func() {
-			if descriptorStore.Close() != nil {
-				code = 1
-			}
+			retainCleanup(descriptorStore.Close())
 		}()
 	}
 	var issue func(context.Context, []byte, bool) ([]byte, error)
@@ -159,7 +166,7 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 			closed := issuing.Close(context.Background())
 			for _, c := range closed.Cleanup {
 				if c.Phase != "" && c.Outcome != "closed" {
-					code = 1
+					retainCleanup(errors.New("issuing owner cleanup " + c.Phase + ": " + c.Outcome))
 				}
 			}
 		}()
@@ -225,11 +232,20 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 	case <-ctx.Done():
 	case <-server.Done():
 	}
-	err = server.Close()
+	terminalErr = server.Close()
+	acceptedPeerOnly = server.PeerRetirementOnly()
+	joined = true
+	return 130
+}
+
+// reportJoinedRouteReceive runs only after Receiver and all borrowed owners
+// have joined. The physical error remains available for failure diagnostics.
+func reportJoinedRouteReceive(ctx context.Context, diagnostic io.Writer, terminalErr, cleanupErr error, acceptedPeerOnly bool) int {
 	report, finish := artifacts.FinalOutput(ctx, diagnostic)
 	defer finish()
-	if err != nil {
-		_ = json.NewEncoder(report).Encode(map[string]string{"operation": "route.receive", "phase": "joined", "outcome": "failed", "stage": framing.TerminalFailureStage(err)})
+	if cleanupErr != nil || terminalErr != nil && !(ctx.Err() != nil && acceptedPeerOnly) {
+		result := errors.Join(terminalErr, cleanupErr)
+		_ = json.NewEncoder(report).Encode(map[string]string{"operation": "route.receive", "phase": "joined", "outcome": "failed", "stage": framing.TerminalFailureStage(result)})
 		return 1
 	}
 	_ = json.NewEncoder(report).Encode(map[string]string{"operation": "route.receive", "phase": "joined", "outcome": "canceled"})

@@ -141,7 +141,10 @@ func (listener *sharedListener) Accept(ctx context.Context, handshakeTimeout tim
 		err := listener.acceptFailureLocked(ctx)
 		listener.mu.Unlock()
 		if err != nil && result.carrier.Connection != nil {
-			return transport.ClosedSharedCarrier{}, errors.Join(err, listener.closeOwned(result.carrier.Connection.Close()))
+			if closeErr := listener.closeOwned(result.carrier.Connection.Close()); closeErr != nil {
+				return transport.ClosedSharedCarrier{}, errors.Join(err, closeErr)
+			}
+			return transport.ClosedSharedCarrier{}, err
 		}
 		if err != nil {
 			return transport.ClosedSharedCarrier{}, err
@@ -171,7 +174,7 @@ func (listener *sharedListener) dispatch(timeout time.Duration) {
 		connection, err := listener.listener.Accept(listener.lifetime)
 		if err != nil {
 			listener.mu.Lock()
-			if listener.lifetime.Err() == nil {
+			if listener.lifetime.Err() == nil || !transport.IsSharedListenerStop(err) {
 				listener.acceptErr = err
 			}
 			listener.mu.Unlock()
@@ -266,9 +269,13 @@ func (listener *sharedListener) Close() error {
 		}
 		// Close never-dispatched arrivals before stopping the transport so their
 		// original peers are notified and their context-owned slots return.
+		var drainErr error
 		for {
 			connection, err := listener.listener.Accept(context.Background())
 			if err != nil {
+				if !transport.IsSharedListenerStop(err) && !errors.Is(listener.acceptErr, err) {
+					drainErr = err
+				}
 				break
 			}
 			_ = listener.closeOwned(connection.CloseWithError(1, "carrier-listener-closed"))
@@ -276,7 +283,7 @@ func (listener *sharedListener) Close() error {
 				<-reservation.released
 			}
 		}
-		listener.closeErr = errors.Join(listenErr, listener.transport.Close(), listener.socket.Close(), listener.cleanupErr)
+		listener.closeErr = errors.Join(listenErr, listener.transport.Close(), listener.socket.Close(), listener.cleanupErr, listener.acceptErr, drainErr)
 	})
 	return listener.closeErr
 }

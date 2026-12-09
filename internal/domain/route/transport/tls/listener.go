@@ -144,7 +144,10 @@ func (listener *sharedListener) handoff(ctx context.Context, result handshakeRes
 	err := listener.admissionFailureLocked(ctx)
 	listener.mu.Unlock()
 	if err != nil {
-		return transport.ClosedSharedCarrier{}, errors.Join(err, listener.closeOwned(result.carrier.Connection))
+		if closeErr := listener.closeOwned(result.carrier.Connection); closeErr != nil {
+			return transport.ClosedSharedCarrier{}, errors.Join(err, closeErr)
+		}
+		return transport.ClosedSharedCarrier{}, err
 	}
 	return result.carrier, nil
 }
@@ -190,7 +193,9 @@ func (listener *sharedListener) acceptLoop(timeout time.Duration) {
 		raw, err := listener.listener.Accept()
 		if err != nil {
 			listener.mu.Lock()
-			listener.acceptErr = err
+			if !listener.closed || !transport.IsSharedListenerStop(err) {
+				listener.acceptErr = err
+			}
 			listener.mu.Unlock()
 			return
 		}
@@ -278,7 +283,7 @@ func (listener *sharedListener) Close() error {
 				}
 			default:
 				listener.mu.Lock()
-				listener.closeErr = errors.Join(nativeErr, listener.cleanupErr)
+				listener.closeErr = errors.Join(nativeErr, listener.cleanupErr, listener.acceptErr)
 				listener.mu.Unlock()
 				return
 			}
