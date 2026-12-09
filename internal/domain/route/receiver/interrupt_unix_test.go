@@ -118,25 +118,6 @@ func (conn *requestConn) Close() error {
 	return err
 }
 
-// heldCloseConn holds the physical Close of one outgoing Carrier at a barrier.
-// It reports the first Close and counts every attempt.
-type heldCloseConn struct {
-	*lifecycleConn
-	started chan struct{}
-	hold    <-chan struct{}
-	closes  atomic.Int32
-	once    sync.Once
-}
-
-func (conn *heldCloseConn) Close() error {
-	conn.closes.Add(1)
-	conn.once.Do(func() {
-		close(conn.started)
-		<-conn.hold
-	})
-	return conn.lifecycleConn.Close()
-}
-
 // stopOrderListener records its close and retains the accepted-connection order
 // result of the shared transport.
 type stopOrderListener struct {
@@ -150,34 +131,7 @@ func (listener stopOrderListener) Close() error {
 	return err
 }
 
-// stopBound and escapeGrace only detect a stalled machine or a lost join; they
-// are not measured durations.
-const (
-	stopBound   = 5 * time.Second
-	escapeGrace = 50 * time.Millisecond
-)
-
-// beforeBarrierRelease fails when one stop step does not finish while the
-// outgoing Close is held at its barrier.
-func beforeBarrierRelease(t *testing.T, done <-chan struct{}, step string) {
-	t.Helper()
-	select {
-	case <-done:
-	case <-time.After(stopBound):
-		t.Fatalf("%s waited for the outgoing Close", step)
-	}
-}
-
-// afterBarrierRelease fails when one stop step does not finish once the
-// barrier was released.
-func afterBarrierRelease(t *testing.T, done <-chan struct{}, step string) {
-	t.Helper()
-	select {
-	case <-done:
-	case <-time.After(stopBound):
-		t.Fatalf("%s did not finish", step)
-	}
-}
+const escapeGrace = 50 * time.Millisecond
 
 // joinedStep names a stop result that stays pending until the outgoing Close
 // joins.
@@ -215,78 +169,141 @@ type interruptionSeenConn struct {
 	seenOnce sync.Once
 }
 
-func (conn *interruptionSeenConn) Close() error {
+func (conn *interruptionSeenConn) SetDeadline(end time.Time) error {
 	conn.seenOnce.Do(conn.seen)
-	return conn.requestConn.Close()
+	return conn.requestConn.SetDeadline(end)
+}
+
+// interruptWithOutgoingCarriers runs one joined Receiver interruption with two
+// pooled outgoing Carriers and one accepted connection. The first Carrier's
+// physical Close waits at its barrier; the second closes at once and reports
+// that on prompt.started. seen observes the accepted Carrier at the instant
+// Receiver interrupts it, before the barrier is released. The outgoing
+// Sessions have contexts of their own, so only the pool's stop seals them.
+func interruptWithOutgoingCarriers(t *testing.T, seen func(held, prompt *pooledCarrier, heldOut, promptOut *heldCloseConn)) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	local, peer := net.Pipe()
+	defer local.Close()
+	defer peer.Close()
+	var held, prompt *pooledCarrier
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
+	heldOut := &heldCloseConn{lifecycleConn: newLifecycleConn(false), started: make(chan struct{}), hold: hold}
+	released := make(chan struct{})
+	close(released)
+	promptOut := &heldCloseConn{lifecycleConn: newLifecycleConn(false), started: make(chan struct{}), hold: released}
+	in := &interruptionSeenConn{
+		requestConn: &requestConn{Conn: local, reading: make(chan struct{}), stopped: make(chan struct{})},
+		seen: func() {
+			seen(held, prompt, heldOut, promptOut)
+		},
+	}
+	listenerStopped := make(chan struct{})
+	receiver := &Receiver{
+		ctx: ctx, cancel: cancel,
+		queues:      framing.NewBudget(64 << 20),
+		connections: map[net.Conn]struct{}{in: {}},
+		listener: stopOrderListener{
+			receiverSocketOrderListener: receiverSocketOrderListener{connectionClosed: in.stopped},
+			stopped:                     listenerStopped,
+		},
+	}
+	borrow := func(a role.Authority, out *heldCloseConn) (*pooledCarrier, error) {
+		return receiver.pool.borrow(ctx, a, func() error { return nil }, func(context.Context) (*framing.Session, <-chan struct{}, func(), error) {
+			session := framing.PrepareNodeCarrier(context.Background(), out, time.Now().Add(time.Minute), nil, false, receiver.queues, framing.Handlers{})
+			session.Start()
+			return session, out.started, func() {}, nil
+		})
+	}
+	second := role.Authority{}
+	second.Duty.NodeID[0] = 1
+	var err error
+	if held, err = borrow(role.Authority{}, heldOut); err != nil {
+		return err
+	}
+	if prompt, err = borrow(second, promptOut); err != nil {
+		return err
+	}
+	interrupted := make(chan struct{})
+	go func() {
+		receiver.interrupt()
+		close(interrupted)
+	}()
+	beforeBarrierRelease(t, listenerStopped, "listener close")
+	release()
+	afterBarrierRelease(t, interrupted, "Receiver interruption")
+	if held.session.Live() || prompt.session.Live() {
+		t.Error("an outgoing Carrier is live after the joined interruption")
+	}
+	select {
+	case <-listenerStopped:
+	default:
+		t.Error("listener was not closed")
+	}
+	if err := receiver.closeListener(); err != nil {
+		t.Fatalf("listener result lost the accepted-connection order: %v", err)
+	}
+	if got := heldOut.closes.Load(); got != 1 {
+		t.Errorf("held outgoing Carrier closed %d times, want 1", got)
+	}
+	if got := promptOut.closes.Load(); got != 1 {
+		t.Errorf("prompt outgoing Carrier closed %d times, want 1", got)
+	}
+	_ = held.release()
+	_ = prompt.release()
+	return nil
 }
 
 // The outgoing Carriers are stopped before any accepted connection is
-// interrupted and before the listener closes. Teardown that follows an accepted
-// connection's interruption then finds every outgoing Carrier already sealed:
-// its output is refused before the physical Carrier instead of starting while
-// that Carrier is being closed. The interruption is concurrent, so the order is
-// required on every repetition.
-func TestReceiverInterruptStopsOutgoingCarriersFirst(t *testing.T) {
+// interrupted and before the listener closes, while a physical Close is still
+// held. Teardown that follows an accepted connection's interruption then finds
+// every outgoing Carrier already sealed: its output is refused before the
+// physical Carrier instead of starting while that Carrier is being closed.
+// The interruption is concurrent, so the order is required on every repetition.
+func TestReceiverInterruptRetiresOutgoingCarriersFirst(t *testing.T) {
 	const interruptions = 100
 	var live atomic.Int32
 	for range interruptions {
-		ctx, cancel := context.WithCancel(context.Background())
-		local, peer := net.Pipe()
-		var pooled *pooledCarrier
-		in := &interruptionSeenConn{
-			requestConn: &requestConn{Conn: local, reading: make(chan struct{}), stopped: make(chan struct{})},
-			seen: func() {
-				if pooled.session.Live() {
-					live.Add(1)
-				}
-			},
-		}
-		listenerStopped := make(chan struct{})
-		receiver := &Receiver{
-			ctx: ctx, cancel: cancel,
-			queues:      framing.NewBudget(64 << 20),
-			connections: map[net.Conn]struct{}{in: {}},
-			listener: stopOrderListener{
-				receiverSocketOrderListener: receiverSocketOrderListener{connectionClosed: in.stopped},
-				stopped:                     listenerStopped,
-			},
-		}
-		physical := newLifecycleConn(false)
-		var err error
-		// Only the pool's own stop seals the outgoing Session here.
-		pooled, err = receiver.pool.borrow(ctx, role.Authority{}, func() error { return nil }, func(context.Context) (*framing.Session, func(), error) {
-			session := framing.PrepareNodeCarrier(context.Background(), physical, time.Now().Add(time.Minute), nil, false, receiver.queues, framing.Handlers{})
-			session.Start()
-			return session, func() {}, nil
+		err := interruptWithOutgoingCarriers(t, func(held, prompt *pooledCarrier, _, _ *heldCloseConn) {
+			if held.session.Live() || prompt.session.Live() {
+				live.Add(1)
+			}
 		})
 		if err != nil {
-			cancel()
 			t.Fatal(err)
 		}
-		interrupted := make(chan struct{})
-		go func() {
-			receiver.interrupt()
-			close(interrupted)
-		}()
-		afterBarrierRelease(t, interrupted, "Receiver interruption")
-		if pooled.session.Live() {
-			t.Error("outgoing Carrier is live after the joined interruption")
-		}
-		select {
-		case <-listenerStopped:
-		default:
-			t.Error("listener was not closed")
-		}
-		if err := receiver.closeListener(); err != nil {
-			t.Fatalf("listener result lost the accepted-connection order: %v", err)
-		}
-		_ = pooled.release()
-		_ = local.Close()
-		_ = peer.Close()
-		cancel()
 	}
 	if got := live.Load(); got != 0 {
-		t.Errorf("%d of %d interruptions reached an accepted connection before the outgoing Carrier stopped", got, interruptions)
+		t.Errorf("%d of %d interruptions reached an accepted connection before an outgoing Carrier stopped", got, interruptions)
+	}
+}
+
+// The physical Close of every outgoing Carrier is requested before an
+// accepted connection is interrupted; only its join was moved off that path.
+// A held Close of one Carrier does not delay the request of another.
+// Both owner witnesses are observed at the first accepted SetDeadline.
+func TestReceiverInterruptRequestsOutgoingClosesBeforeAcceptedConnections(t *testing.T) {
+	const interruptions = 20
+	var unrequested atomic.Int32
+	for range interruptions {
+		err := interruptWithOutgoingCarriers(t, func(_, _ *pooledCarrier, heldOut, promptOut *heldCloseConn) {
+			for _, out := range []*heldCloseConn{heldOut, promptOut} {
+				select {
+				case <-out.started:
+				default:
+					unrequested.Add(1)
+				}
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := unrequested.Load(); got != 0 {
+		t.Errorf("%d of %d interruptions reached an accepted connection before an outgoing Close was requested", got, interruptions)
 	}
 }
 
@@ -324,14 +341,14 @@ func TestReceiverInterruptDoesNotWaitForOutgoingClose(t *testing.T) {
 			physical := newLifecycleConn(false)
 			out := &heldCloseConn{lifecycleConn: physical, started: make(chan struct{}), hold: hold}
 			var controls atomic.Int32
-			pooled, err := receiver.pool.borrow(ctx, role.Authority{}, func() error { return nil }, func(context.Context) (*framing.Session, func(), error) {
+			pooled, err := receiver.pool.borrow(ctx, role.Authority{}, func() error { return nil }, func(context.Context) (*framing.Session, <-chan struct{}, func(), error) {
 				control, err := receiver.queues.HoldControl()
 				if err != nil {
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 				session := framing.PrepareNodeCarrier(ctx, out, time.Now().Add(time.Minute), nil, false, receiver.queues, framing.Handlers{})
 				session.Start()
-				return session, func() { control(); controls.Add(1) }, nil
+				return session, out.started, func() { control(); controls.Add(1) }, nil
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -411,4 +428,78 @@ func TestReceiverInterruptDoesNotWaitForOutgoingClose(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The first owner cannot acknowledge until the test releases it. This forces
+// the scheduling window that a goroutine-start notification cannot close.
+func TestReceiverWaitsForOwnerCloseWitness(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		local, peer := net.Pipe()
+		defer local.Close()
+		defer peer.Close()
+		allow, hold := make(chan struct{}), make(chan struct{})
+		held := &heldCloseConn{lifecycleConn: newLifecycleConn(false), arrived: make(chan struct{}), before: allow, started: make(chan struct{}), hold: hold}
+		ready := make(chan struct{})
+		close(ready)
+		prompt := &heldCloseConn{lifecycleConn: newLifecycleConn(false), started: make(chan struct{}), hold: ready}
+		observed := make(chan struct{})
+		in := &interruptionSeenConn{requestConn: &requestConn{Conn: local, reading: make(chan struct{}), stopped: make(chan struct{})}, seen: func() { close(observed) }}
+		listener := make(chan struct{})
+		r := &Receiver{ctx: ctx, cancel: cancel, queues: framing.NewBudget(64 << 20), connections: map[net.Conn]struct{}{in: {}}, listener: stopOrderListener{receiverSocketOrderListener: receiverSocketOrderListener{connectionClosed: in.stopped}, stopped: listener}}
+		var entries []*pooledCarrier
+		for i, out := range []*heldCloseConn{held, prompt} {
+			a := role.Authority{}
+			a.Duty.NodeID[0] = byte(i)
+			entry, err := r.pool.borrow(ctx, a, func() error { return nil }, func(context.Context) (*framing.Session, <-chan struct{}, func(), error) {
+				s := framing.PrepareNodeCarrier(context.Background(), out, time.Now().Add(time.Minute), nil, false, r.queues, framing.Handlers{})
+				return s, out.started, func() {}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries = append(entries, entry)
+		}
+		done := make(chan struct{})
+		go func() { r.interrupt(); close(done) }()
+		synctest.Wait()
+		select {
+		case <-held.arrived:
+		default:
+			t.Fatal("held owner did not enter Close")
+		}
+		select {
+		case <-prompt.started:
+		default:
+			t.Fatal("independent owner did not start Close")
+		}
+		select {
+		case <-observed:
+			t.Fatal("accepted connection interrupted before owner acknowledgement")
+		default:
+		}
+		close(allow)
+		synctest.Wait()
+		select {
+		case <-observed:
+		default:
+			t.Fatal("accepted connection not interrupted after acknowledgements")
+		}
+		select {
+		case <-listener:
+		default:
+			t.Fatal("listener waited for physical Close")
+		}
+		select {
+		case <-done:
+			t.Fatal("interrupt returned before physical Close joined")
+		default:
+		}
+		close(hold)
+		<-done
+		for _, entry := range entries {
+			_ = entry.release()
+		}
+	})
 }

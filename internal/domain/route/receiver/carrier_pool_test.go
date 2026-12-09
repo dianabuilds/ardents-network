@@ -3,6 +3,7 @@ package receiver
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,13 +21,16 @@ func TestNodePoolOneOpeningAndIndependentWaiterCancellation(t *testing.T) {
 	entered, gate := make(chan struct{}), make(chan struct{})
 	var opened, released atomic.Int32
 	physical := newLifecycleConn(false)
-	open := func(context.Context) (*framing.Session, func(), error) {
+	finished := make(chan struct{})
+	close(finished)
+	owner := &heldCloseConn{lifecycleConn: physical, started: make(chan struct{}), hold: finished}
+	open := func(context.Context) (*framing.Session, <-chan struct{}, func(), error) {
 		opened.Add(1)
 		close(entered)
 		<-gate
-		session := framing.Prepare(context.Background(), physical, time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), framing.Handlers{})
+		session := framing.Prepare(context.Background(), owner, time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), framing.Handlers{})
 		session.Start()
-		return session, func() { released.Add(1) }, nil
+		return session, owner.started, func() { released.Add(1) }, nil
 	}
 	validate := func() error { return nil }
 	firstResult := make(chan *pooledCarrier, 1)
@@ -77,17 +81,20 @@ func TestNodePoolWithdrawalJoinsUnpublishableLateDial(t *testing.T) {
 	a.Duty.NodeID = [32]byte{1}
 	entered, gate := make(chan struct{}), make(chan struct{})
 	physical := newLifecycleConn(false)
+	finished := make(chan struct{})
+	close(finished)
+	owner := &heldCloseConn{lifecycleConn: physical, started: make(chan struct{}), hold: finished}
 	late := errors.New("late physical retirement failed")
 	physical.closeFailure = late
 	var released atomic.Int32
 	result := make(chan error, 1)
 	go func() {
-		_, err := p.borrow(t.Context(), a, func() error { return nil }, func(context.Context) (*framing.Session, func(), error) {
+		_, err := p.borrow(t.Context(), a, func() error { return nil }, func(context.Context) (*framing.Session, <-chan struct{}, func(), error) {
 			close(entered)
 			<-gate
-			session := framing.Prepare(context.Background(), physical, time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), framing.Handlers{})
+			session := framing.Prepare(context.Background(), owner, time.Now().Add(5*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), framing.Handlers{})
 			session.Start()
-			return session, func() { released.Add(1) }, nil
+			return session, owner.started, func() { released.Add(1) }, nil
 		})
 		result <- err
 	}()
@@ -116,13 +123,16 @@ func TestNodePoolRetainsLateWriterFailureAfterBorrowerJoin(t *testing.T) {
 	var p nodePool
 	late := errors.New("late pooled physical write failed")
 	physical := newLifecycleConn(true)
+	finished := make(chan struct{})
+	close(finished)
+	owner := &heldCloseConn{lifecycleConn: physical, started: make(chan struct{}), hold: finished}
 	physical.writeIgnoresClose, physical.partial = true, late
 	var released atomic.Int32
 	var l *framing.Lane
-	c, err := p.borrow(t.Context(), role.Authority{}, func() error { return nil }, func(context.Context) (*framing.Session, func(), error) {
-		s, lane, err := newJoinedSession(context.Background(), physical, time.Now().Add(5*time.Second), 32<<20, nil, framing.NewBudget(64<<20))
+	c, err := p.borrow(t.Context(), role.Authority{}, func() error { return nil }, func(context.Context) (*framing.Session, <-chan struct{}, func(), error) {
+		s, lane, err := newJoinedSession(context.Background(), owner, time.Now().Add(5*time.Second), 32<<20, nil, framing.NewBudget(64<<20))
 		l = lane
-		return s, func() { released.Add(1) }, err
+		return s, owner.started, func() { released.Add(1) }, err
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -148,4 +158,56 @@ func TestNodePoolRetainsLateWriterFailureAfterBorrowerJoin(t *testing.T) {
 			t.Fatal("pool discarded joined write failure", err)
 		}
 	}
+}
+
+func TestNodePoolRejectsMissingCloseWitness(t *testing.T) {
+	var p nodePool
+	physical := newLifecycleConn(false)
+	released := false
+	_, err := p.borrow(t.Context(), role.Authority{}, func() error { return nil }, func(context.Context) (*framing.Session, <-chan struct{}, func(), error) {
+		s := framing.Prepare(context.Background(), physical, time.Now().Add(time.Minute), 32<<20, nil, false, framing.NewBudget(64<<20), framing.Handlers{})
+		return s, nil, func() { released = true }, nil
+	})
+	if err == nil || !released {
+		t.Fatalf("missing witness accepted or owner leaked: %v, released=%v", err, released)
+	}
+	if len(p.entries) != 0 {
+		t.Fatal("missing witness published")
+	}
+}
+
+func TestNodePoolJoinsCloseAlreadyStartedBySessionContext(t *testing.T) {
+	var p nodePool
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
+	owner := &heldCloseConn{lifecycleConn: newLifecycleConn(false), started: make(chan struct{}), hold: hold}
+	entry, err := p.borrow(t.Context(), role.Authority{}, func() error { return nil }, func(context.Context) (*framing.Session, <-chan struct{}, func(), error) {
+		s := framing.PrepareNodeCarrier(ctx, owner, time.Now().Add(time.Minute), nil, false, framing.NewBudget(64<<20), framing.Handlers{})
+		s.Start()
+		return s, owner.started, func() {}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	beforeBarrierRelease(t, owner.started, "context-owned Close")
+	returned := make(chan (<-chan struct{}), 1)
+	go func() { returned <- p.interrupt() }()
+	var joined <-chan struct{}
+	select {
+	case joined = <-returned:
+	case <-time.After(stopBound):
+		t.Fatal("pool waited for Close completion instead of its witness")
+	}
+	select {
+	case <-joined:
+		t.Fatal("pool lost physical join")
+	default:
+	}
+	release()
+	afterBarrierRelease(t, joined, "pool physical join")
+	_ = entry.release()
 }

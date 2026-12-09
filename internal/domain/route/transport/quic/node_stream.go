@@ -13,12 +13,13 @@ import (
 // nodeCarrier is the authenticated QUIC byte lane used by the current
 // closed Node dial.
 type nodeCarrier struct {
-	stream      *quic.Stream
-	connection  *quic.Conn
-	closeOnce   sync.Once
-	closeErr    error
-	closed      atomic.Bool
-	closeReason string
+	stream       *quic.Stream
+	connection   *quic.Conn
+	closeOnce    sync.Once
+	closeErr     error
+	closed       atomic.Bool
+	closeReason  string
+	closeStarted chan struct{}
 }
 
 func (carrier *nodeCarrier) Read(buffer []byte) (int, error) {
@@ -44,6 +45,9 @@ func (carrier *nodeCarrier) SetDeadline(deadline time.Time) error {
 func (carrier *nodeCarrier) Close() error {
 	carrier.closeOnce.Do(func() {
 		carrier.closed.Store(true)
+		if carrier.closeStarted != nil {
+			close(carrier.closeStarted)
+		}
 		// Physical retirement interrupts outstanding Read/Write. Stream.Close
 		// is a directional FIN and forbids concurrent Write; it is not needed
 		// before aborting this original connection. Borrowers still join I/O.
