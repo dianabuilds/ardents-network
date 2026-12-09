@@ -361,8 +361,12 @@ setup, readers, writers and children; owners join them before returning
 reservations or closing roots. Repeated Close returns one retained result,
 including late physical and release failures.
 Receiver cancellation first denies new accepting work and interrupts its
-accepted TCP connections and listener. Physical workers join before reservations
-and roots return. Deferred QUIC refuses before any listener is acquired.
+accepted TCP connections and listener. The outgoing Carrier pool retires
+alongside them: a slow outgoing physical Close delays neither an accepted
+connection's interruption nor the listener close after those connections. The
+joined result still waits for that Close, and the pool returns its control
+reservation only after it. Physical workers join before reservations and roots
+return. Deferred QUIC refuses before any listener is acquired.
 An already expired child starts no new terminal frame. Its original operation
 remains refused, while a completed local child join alone does not retire its
 still-live framing parent or siblings. Output already in progress still joins

@@ -289,7 +289,14 @@ func (r *Receiver) interrupt() {
 	// exists: QUIC Transport.Close otherwise destroys them without sending their
 	// connection-close packet, leaving peers to discover retirement by timeout.
 	r.interruptOnce.Do(func() {
-		r.pool.interrupt()
+		// The outgoing pool retires independently of accepted connections and the
+		// listener: Session.Retire joins its physical Close, which must not hold a
+		// distinct incoming request. The final wait retains that join.
+		poolStopped := make(chan struct{})
+		go func() {
+			defer close(poolStopped)
+			r.pool.interrupt()
+		}()
 		r.mu.Lock()
 		connections := make([]net.Conn, 0, len(r.connections))
 		for conn := range r.connections {
@@ -308,6 +315,7 @@ func (r *Receiver) interrupt() {
 		// Listener close interrupts unaccepted handshakes and releases its shared
 		// socket. Worker/resource join remains the responsibility of run and Close.
 		_ = r.closeListener()
+		<-poolStopped
 	})
 }
 

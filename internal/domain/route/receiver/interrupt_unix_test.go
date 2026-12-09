@@ -3,12 +3,17 @@
 package receiver
 
 import (
+	"context"
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
+	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
 
@@ -91,4 +96,236 @@ func TestReceiverInterruptJoinsIndependentConnectionsBeforeListener(t *testing.T
 			t.Fatalf("lost independent retirement failure: %v", receiver.err)
 		}
 	})
+}
+
+// requestConn reports the incoming request's first read and completed close.
+// Until that read finishes HELLO the accepted Carrier has no framing Session
+// cancellation of its own and depends on Receiver's interruption.
+type requestConn struct {
+	net.Conn
+	reading, stopped    chan struct{}
+	readOnce, closeOnce sync.Once
+}
+
+func (conn *requestConn) Read(p []byte) (int, error) {
+	conn.readOnce.Do(func() { close(conn.reading) })
+	return conn.Conn.Read(p)
+}
+
+func (conn *requestConn) Close() error {
+	err := conn.Conn.Close()
+	conn.closeOnce.Do(func() { close(conn.stopped) })
+	return err
+}
+
+// heldCloseConn holds the physical Close of one outgoing Carrier at a barrier.
+// It reports the first Close and counts every attempt.
+type heldCloseConn struct {
+	*lifecycleConn
+	started chan struct{}
+	hold    <-chan struct{}
+	closes  atomic.Int32
+	once    sync.Once
+}
+
+func (conn *heldCloseConn) Close() error {
+	conn.closes.Add(1)
+	conn.once.Do(func() {
+		close(conn.started)
+		<-conn.hold
+	})
+	return conn.lifecycleConn.Close()
+}
+
+// stopOrderListener records its close and retains the accepted-connection order
+// result of the shared transport.
+type stopOrderListener struct {
+	receiverSocketOrderListener
+	stopped chan struct{}
+}
+
+func (listener stopOrderListener) Close() error {
+	err := listener.receiverSocketOrderListener.Close()
+	close(listener.stopped)
+	return err
+}
+
+// stopBound and escapeGrace only detect a stalled machine or a lost join; they
+// are not measured durations.
+const (
+	stopBound   = 5 * time.Second
+	escapeGrace = 50 * time.Millisecond
+)
+
+// beforeBarrierRelease fails when one stop step does not finish while the
+// outgoing Close is held at its barrier.
+func beforeBarrierRelease(t *testing.T, done <-chan struct{}, step string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(stopBound):
+		t.Fatalf("%s waited for the outgoing Close", step)
+	}
+}
+
+// afterBarrierRelease fails when one stop step does not finish once the
+// barrier was released.
+func afterBarrierRelease(t *testing.T, done <-chan struct{}, step string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(stopBound):
+		t.Fatalf("%s did not finish", step)
+	}
+}
+
+// joinedStep names a stop result that stays pending until the outgoing Close
+// joins.
+type joinedStep struct {
+	done <-chan struct{}
+	name string
+}
+
+// noneReturnWhileHeld fails when a joined stop result returns while the
+// outgoing Close is held at its barrier. The grace only lets a wrongly
+// unblocked goroutine show up; a joined result never produces one.
+func noneReturnWhileHeld(t *testing.T, steps ...joinedStep) {
+	t.Helper()
+	escaped := make(chan string, len(steps))
+	for _, step := range steps {
+		go func() {
+			<-step.done
+			escaped <- step.name
+		}()
+	}
+	timer := time.NewTimer(escapeGrace)
+	defer timer.Stop()
+	select {
+	case name := <-escaped:
+		t.Fatalf("%s returned before joining the outgoing Close", name)
+	case <-timer.C:
+	}
+}
+
+// One outgoing Carrier holds its physical Close. The accepted connection and
+// the listener must not wait for it; the joined result still must.
+func TestReceiverInterruptDoesNotWaitForOutgoingClose(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		name := "clean-stop"
+		if held {
+			name = "held-outgoing-close"
+		}
+		t.Run(name, func(t *testing.T) {
+			hold := make(chan struct{})
+			release := sync.OnceFunc(func() { close(hold) })
+			if !held {
+				release()
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			local, peer := net.Pipe()
+			defer local.Close()
+			defer peer.Close()
+			in := &requestConn{Conn: local, reading: make(chan struct{}), stopped: make(chan struct{})}
+			listenerStopped := make(chan struct{})
+			accepted := transport.ClosedSharedCarrier{Connection: transport.Retain(in)}
+			receiver := &Receiver{
+				ctx: ctx, cancel: cancel,
+				queues:      framing.NewBudget(64 << 20),
+				connections: map[net.Conn]struct{}{accepted.Connection: {}},
+				listener: stopOrderListener{
+					receiverSocketOrderListener: receiverSocketOrderListener{connectionClosed: in.stopped},
+					stopped:                     listenerStopped,
+				},
+			}
+			physical := newLifecycleConn(false)
+			out := &heldCloseConn{lifecycleConn: physical, started: make(chan struct{}), hold: hold}
+			var controls atomic.Int32
+			pooled, err := receiver.pool.borrow(ctx, role.Authority{}, func() error { return nil }, func(context.Context) (*framing.Session, func(), error) {
+				control, err := receiver.queues.HoldControl()
+				if err != nil {
+					return nil, nil, err
+				}
+				session := framing.PrepareNodeCarrier(ctx, out, time.Now().Add(time.Minute), nil, false, receiver.queues, framing.Handlers{})
+				session.Start()
+				return session, func() { control(); controls.Add(1) }, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			returnBorrow := sync.OnceFunc(func() { _ = pooled.release() })
+			// A failed assertion must not leave the interruption held.
+			t.Cleanup(func() {
+				release()
+				returnBorrow()
+			})
+
+			// As in run's worker: the request is followed by the accepted
+			// Carrier's own close and unregistration.
+			incomingEnd := make(chan struct{})
+			go func() {
+				_ = receiver.serveOuter(ctx, accepted)
+				_ = accepted.Connection.Close()
+				receiver.mu.Lock()
+				delete(receiver.connections, accepted.Connection)
+				receiver.mu.Unlock()
+				close(incomingEnd)
+			}()
+			afterBarrierRelease(t, in.reading, "incoming request's first HELLO read")
+
+			cancel()
+			interrupted, returned, repeated := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			go func() {
+				receiver.interrupt()
+				close(interrupted)
+			}()
+			// The forwarding borrower returns its Carrier after cancellation.
+			go func() {
+				returnBorrow()
+				close(returned)
+			}()
+			// A repeated interruption joins the same result.
+			go func() {
+				receiver.interrupt()
+				close(repeated)
+			}()
+			beforeBarrierRelease(t, out.started, "outgoing Close start")
+			beforeBarrierRelease(t, incomingEnd, "incoming request interruption")
+			beforeBarrierRelease(t, listenerStopped, "listener close")
+			if held {
+				noneReturnWhileHeld(t,
+					joinedStep{interrupted, "Receiver interruption"},
+					joinedStep{repeated, "repeated interruption"},
+					joinedStep{returned, "borrower return"},
+				)
+				if got := controls.Load(); got != 0 {
+					t.Fatalf("pool control capacity returned %d times before outgoing physical join", got)
+				}
+			}
+			release()
+			afterBarrierRelease(t, interrupted, "Receiver interruption")
+			afterBarrierRelease(t, repeated, "repeated interruption")
+			afterBarrierRelease(t, returned, "borrower return")
+			if got := controls.Load(); got != 1 {
+				t.Fatalf("pool control capacity returned %d times, want 1", got)
+			}
+			if got := out.closes.Load(); got != 1 {
+				t.Fatalf("outgoing Carrier closed %d times, want 1", got)
+			}
+			select {
+			case <-physical.closed:
+			default:
+				t.Fatal("outgoing Carrier was not physically closed")
+			}
+			select {
+			case <-in.stopped:
+			default:
+				t.Fatal("accepted Carrier was not closed")
+			}
+			// The listener result retains the CR-080 order.
+			if err := receiver.closeListener(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
