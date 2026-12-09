@@ -1450,6 +1450,11 @@ claimed by the scheduler occupies its slot through physical join. Its work
 and physical results survive removal, and Execution receives the physical
 result. A local withdrawal that cancels snapshot staging or Publisher setup
 waits for its original result and reports an independent cleanup failure.
+If Publisher setup refuses a finished snapshot before acknowledgement, Publisher
+joins closure of the handed-off descriptor and releases its storage slot only
+after successful closure. The request keeps its setup cause and any descriptor
+close failure. Administration and Publisher retain that physical failure in
+their joined shutdown results, including repeated Close calls.
 Publication seals each handed-out original Registration before canceling its
 owned flight contexts. Registration handoff shares that stop barrier; a late
 REGISTER owner is sealed and retained for physical join. This ordering does
