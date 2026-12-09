@@ -14,6 +14,8 @@ import (
 	"golang.org/x/term"
 )
 
+const terminalLineLimit = 1024
+
 // terminalSecretInput confines interactive secret entry to a real terminal.
 // It deliberately does not fall back to an argument, environment variable, or
 // a stream shared with application data.
