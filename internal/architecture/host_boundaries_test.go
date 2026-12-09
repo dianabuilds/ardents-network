@@ -29,11 +29,21 @@ func TestHostCapabilitiesHaveNoProductAuthority(t *testing.T) {
 				t.Fatal(err)
 			}
 			local, ok := strings.CutPrefix(pkg, modulePath+"/")
-			if ok && !strings.HasPrefix(local, "internal/host/") && local != "internal/pathcheck" && local != "internal/canonicaldigest" {
+			if ok && !hostAuthorityBoundaryPermits(relativePath(t, root, path), pkg) {
 				t.Errorf("%s imports %s: its caller must own the product decision", relativePath(t, root, path), local)
 			}
 		}
 	})
+}
+
+// Host authority is independent of package registration, including a mistaken
+// new permission. Test fixtures keep their separately registered dependencies.
+func hostAuthorityBoundaryPermits(source, dependency string) bool {
+	if !strings.HasPrefix(source, "internal/host/") || strings.HasSuffix(source, "_test.go") {
+		return true
+	}
+	local, ok := strings.CutPrefix(dependency, modulePath+"/")
+	return !ok || strings.HasPrefix(local, "internal/host/") || local == "internal/pathcheck" || local == "internal/canonicaldigest"
 }
 
 // Keep the directly host-dependent product sites discoverable across build tags.

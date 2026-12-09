@@ -22,82 +22,134 @@ change no gate semantics.
 
 ## File-specific project imports
 
-The package tables register project imports at package granularity.
-The successor and Route migration isolation checks further restrict these
-permissions. For the edges below, the architecture test checks every existing
-Go file, including tests and files for other platforms, against the combined
-rules. This table documents permissions even when an allowed file currently
-has no import. Existing isolation checks remain authoritative.
+The package tables grant exact project-package dependencies. The table below
+narrows individual edges to exact Go files, including tests and other platform
+variants. Together with the external-test and test-only tables, these are the single positive
+registry used by the architecture import scan. Existing files may retain a
+permission without currently importing it; a missing file is invalid.
 
-Some `ardents-next` dependencies have command-wide permissions subject to the
-existing exceptions. The table records the narrower file-specific command
-edges. For example, `endpoint/funding` uses the command-wide permission, while
-`node/command` has one allowed file.
+Independent owner and authority prohibitions still reject a registry grant.
+Route migration, host authority, domain SDK isolation, private State journal
+ownership and qualification access do not become permissions merely by adding
+a row here. Standard-library, third-party and standalone-script isolation keep
+their dedicated policies; this registry does not grant those imports.
+
+Some command dependencies remain package-wide, subject to independent owner
+restrictions; narrower command edges are listed below. No parent entry grants
+a child or sibling package an import.
 
 | Importing package | Imported package | Allowed Go files |
 | --- | --- | --- |
-| internal/application/administration | internal/application/internal/socketfile | `server.go`, `server_retirement_test.go` |
-| internal/application/endpointstream/server | internal/application/internal/socketfile | `listener_linux.go` |
-| internal/application/endpointstream/server | internal/application/endpointstream | `listener_linux.go`, `admission_linux.go`, `stream_linux.go`, `cleanup_linux_test.go`, `admission_linux_test.go`, `lifecycle_linux_test.go`, `binary_conformance_linux_test.go`, `transport_linux_test.go` |
-| internal/application/endpointstream/client | internal/application/console | `console_exchange.go` |
-| internal/application/administration | internal/application/console | `local_link_linux.go` |
-| cmd/ardents-next | internal/application/console | `document_command.go` |
-| internal/application/endpointstream/targetlink | internal/application/endpointstream | `input.go`, `input_test.go` |
-| internal/application/endpointstream/client | internal/application/endpointstream/targetlink | `console_exchange.go` |
-| internal/application/document/localread | internal/application/endpointstream/targetlink | `read.go` |
-| internal/application/endpointstream/client | internal/application/endpointstream | `receive.go`, `stream.go`, `dial.go`, `console_exchange.go`, `exchange.go`, `closure_test.go`, `setup_cancellation_test.go`, `peer_test.go`, `receive_benchmark_test.go`, `response_eof_linux_test.go`, `exchange_test.go` |
-| internal/application/endpointstream/server | internal/application/endpointstream/client | `cleanup_linux_test.go`, `lifecycle_linux_test.go`, `binary_conformance_linux_test.go`, `transport_linux_test.go` |
-| internal/application/document | internal/application/endpointstream/client | `reader_connection_aai3_linux_test.go` |
-| internal/application/document/localread | internal/application/endpointstream/client | `read.go` |
-| tests/e2e/endpointinstalled | internal/application/endpointstream/client | `journey_participant_native_linux_test.go` |
-| internal/application/administration | internal/application/endpointstream/server | `byte_stream_linux.go` |
-| internal/application/document | internal/application/endpointstream/server | `reader_connection_aai3_linux_test.go` |
-| internal/application/document/localread | internal/application/endpointstream/server | `socket_linux_test.go` |
-| internal/domain/endpoint | internal/application/endpointstream/server | `participant_linux.go`, `document_command_installed_linux_test.go` |
-| internal/diagnostics/command | internal/diagnostics/logstore | `monitor.go`, `monitor_test.go` |
-| cmd/ardents-next | internal/domain/admission/console | `admission_console.go` |
-| cmd/ardents-next | internal/domain/admission/operator | `admission.go`, `command.go`, `issuance.go` |
+| cmd/ardents-custody | internal/host/artifacts | `main.go` |
+| cmd/ardents-custody | internal/host/process | `main.go` |
 | cmd/ardents-next | internal/application/administration | `document_command.go`, `endpoint_administration_client.go` |
-| cmd/ardents-next | internal/application/endpointstream/client | `stream_command.go` |
+| cmd/ardents-next | internal/application/console | `document_command.go` |
 | cmd/ardents-next | internal/application/document/localread | `document_command.go` |
+| cmd/ardents-next | internal/application/endpointstream/client | `stream_command.go` |
+| cmd/ardents-next | internal/command/launch | `command.go` |
 | cmd/ardents-next | internal/diagnostics/telemetry | `hosting.go`, `main.go` |
 | cmd/ardents-next | internal/diagnostics/timeline | `diagnostic_timeline.go` |
+| cmd/ardents-next | internal/domain/admission/console | `admission_console.go` |
+| cmd/ardents-next | internal/domain/admission/operator | `admission.go`, `command.go`, `issuance.go` |
 | cmd/ardents-next | internal/domain/endpoint/command | `command.go` |
 | cmd/ardents-next | internal/domain/enrollment | `enrollment.go` |
 | cmd/ardents-next | internal/domain/execution/runtime | `admission_holder.go`, `execution_holder.go` |
 | cmd/ardents-next | internal/domain/network/closedprofile | `offline_profile_inspection.go` |
 | cmd/ardents-next | internal/domain/network/source/command | `source_command.go` |
 | cmd/ardents-next | internal/domain/network/state/command | `network.go` |
-| cmd/ardents-next | internal/domain/node/receive | `command.go` |
 | cmd/ardents-next | internal/domain/node/command | `node.go` |
 | cmd/ardents-next | internal/domain/node/provisioning | `network.go` |
 | cmd/ardents-next | internal/domain/node/provisioning/infrastructure | `infrastructure_operator.go` |
 | cmd/ardents-next | internal/domain/node/provisioning/runtimeplan | `node.go` |
-| cmd/ardents-next | internal/host/artifacts | `admission_console.go`, `command.go`, `diagnostic_timeline.go`, `document_command.go`, `hosting_config.go`, `inputs.go`, `main.go`, `publication.go` |
-| cmd/ardents-next | internal/host/process | `main.go` |
-| cmd/ardents-custody | internal/host/artifacts | `main.go` |
-| cmd/ardents-custody | internal/host/process | `main.go` |
-| cmd/ardents-next | internal/command/launch | `command.go` |
+| cmd/ardents-next | internal/domain/node/receive | `command.go` |
 | cmd/ardents-next | internal/domain/publication/durable | `publication.go` |
 | cmd/ardents-next | internal/domain/publication/instance | `publication.go` |
 | cmd/ardents-next | internal/domain/release/endpoint | `release.go` |
 | cmd/ardents-next | internal/domain/release/infrastructure | `infrastructure_operator.go` |
 | cmd/ardents-next | internal/domain/release/infrastructure/launch | `node.go`, `source_command.go` |
 | cmd/ardents-next | internal/domain/release/infrastructure/signing | `infrastructure_operator.go` |
+| cmd/ardents-next | internal/host/artifacts | `admission_console.go`, `command.go`, `diagnostic_timeline.go`, `document_command.go`, `hosting_config.go`, `inputs.go`, `main.go`, `publication.go` |
+| cmd/ardents-next | internal/host/process | `main.go` |
+| internal/application/administration | internal/application/console | `local_link_linux.go` |
+| internal/application/administration | internal/application/endpointstream/server | `byte_stream_linux.go` |
+| internal/application/administration | internal/application/internal/socketfile | `server.go`, `server_retirement_test.go` |
+| internal/application/document | internal/application/endpointstream/client | `reader_connection_aai3_linux_test.go` |
+| internal/application/document | internal/application/endpointstream/server | `reader_connection_aai3_linux_test.go` |
+| internal/application/document/localread | internal/application/endpointstream/client | `read.go` |
+| internal/application/document/localread | internal/application/endpointstream/server | `socket_linux_test.go` |
+| internal/application/document/localread | internal/application/endpointstream/targetlink | `read.go` |
+| internal/application/endpointstream/client | internal/application/console | `console_exchange.go` |
+| internal/application/endpointstream/client | internal/application/endpointstream | `receive.go`, `stream.go`, `dial.go`, `console_exchange.go`, `exchange.go`, `closure_test.go`, `setup_cancellation_test.go`, `peer_test.go`, `receive_benchmark_test.go`, `response_eof_linux_test.go`, `exchange_test.go` |
+| internal/application/endpointstream/client | internal/application/endpointstream/targetlink | `console_exchange.go` |
+| internal/application/endpointstream/server | internal/application/endpointstream | `listener_linux.go`, `admission_linux.go`, `stream_linux.go`, `cleanup_linux_test.go`, `admission_linux_test.go`, `lifecycle_linux_test.go`, `binary_conformance_linux_test.go`, `transport_linux_test.go` |
+| internal/application/endpointstream/server | internal/application/endpointstream/client | `cleanup_linux_test.go`, `lifecycle_linux_test.go`, `binary_conformance_linux_test.go`, `transport_linux_test.go` |
+| internal/application/endpointstream/server | internal/application/internal/socketfile | `listener_linux.go` |
+| internal/application/endpointstream/targetlink | internal/application/endpointstream | `input.go`, `input_test.go` |
+| internal/diagnostics/command | internal/diagnostics/logstore | `monitor.go`, `monitor_test.go` |
 | internal/domain/admission/issuance | internal/host/artifacts | `artifact_export_unix.go`, `result_declaration.go` |
+| internal/domain/admission/issuer | internal/canonicaldigest | `profile_declaration.go` |
+| internal/domain/admission/issuer | internal/domain/network | `current_authority.go` |
+| internal/domain/admission/issuer | internal/host/artifacts | `profile_declaration.go`, `result_operation.go` |
+| internal/domain/admission/receiving | internal/domain/admission/allocation | `network_joined_work_linux_test.go`, `network_reservation_linux_test.go` |
+| internal/domain/admission/receiving | internal/domain/admission/issuer | `network_joined_work_linux_test.go`, `network_reservation_linux_test.go` |
+| internal/domain/admission/receiving | internal/domain/admission/quota | `network_joined_work_linux_test.go`, `network_reservation_linux_test.go` |
+| internal/domain/admission/receiving | internal/domain/hosting | `network_joined_work_linux_test.go`, `network_reservation_linux_test.go` |
+| internal/domain/admission/receiving | internal/domain/network | `current_authority.go` |
+| internal/domain/admission/receiving | internal/domain/network/state | `network_joined_work_linux_test.go`, `network_reservation_linux_test.go`, `registration_initialization_integration_test.go` |
+| internal/domain/admission/stock | internal/domain/admission/issuance | `issuance_fixture_test.go`, `lifecycle_test.go`, `observation_retirement_linux_test.go`, `receiving_cycle_test.go` |
+| internal/domain/admission/stock | internal/domain/admission/issuer | `issuance_fixture_test.go`, `lifecycle_test.go`, `observation_retirement_linux_test.go`, `receiving_cycle_test.go` |
+| internal/domain/admission/stock | internal/domain/admission/quota | `issuance_fixture_test.go`, `lifecycle_test.go`, `observation_retirement_linux_test.go`, `receiving_cycle_test.go` |
+| internal/domain/admission/stock | internal/domain/admission/receiving | `cycle_test.go`, `receiving_cycle_test.go` |
+| internal/domain/admission/stock | internal/domain/admission/spending | `cycle_test.go`, `receiving_cycle_test.go` |
 | internal/domain/connection | internal/application/endpointstream | `stream.go`, `stream_retirement.go`, `stream_handoff_test.go`, `stream_retirement_test.go`, `stream_read_ahead_test.go` |
+| internal/domain/connection | internal/domain/network | `reader_source.go` |
+| internal/domain/connection | internal/domain/reachability | `reader_replacement.go`, `reader_source.go` |
+| internal/domain/connection | internal/domain/route | `reader_replacement.go`, `reader_source.go` |
+| internal/domain/connection | internal/domain/route/introduction | `reader_replacement.go`, `reader_source.go` |
+| internal/domain/connection | internal/domain/route/prefix | `publisher_route.go`, `reader_replacement.go`, `reader_source.go` |
+| internal/domain/connection | internal/domain/route/selection | `reader_source.go` |
 | internal/domain/connection | internal/domain/route/transport | `reader_authentication.go` |
 | internal/domain/custody/command | internal/domain/admission | `admission_permission_client_linux_test.go` |
 | internal/domain/custody/command | internal/domain/custody | `admission_authority.go`, `admission_permission_client_linux_test.go`, `command.go`, `command_test.go`, `purge_record.go`, `recovery_bundle.go`, `service_authority.go`, `terminal_secret.go`, `verify_record.go` |
 | internal/domain/custody/command | internal/domain/custody/delivery | `admission_authority.go`, `service_authority.go`, `command_test.go`, `private_permission_windows_test.go` |
-| internal/domain/custody/command | internal/host/artifacts | `command.go`, `terminal_secret.go` |
 | internal/domain/custody/command | internal/domain/publication | `command_test.go` |
+| internal/domain/custody/command | internal/host/artifacts | `command.go`, `terminal_secret.go` |
+| internal/domain/endpoint | internal/application/endpointstream/server | `participant_linux.go`, `document_command_installed_linux_test.go` |
+| internal/domain/endpoint | internal/domain/admission/attempts | `history_preparation_linux_test.go` |
+| internal/domain/endpoint | internal/domain/admission/issuer | `connection_installed_linux_test.go`, `network_admission_fixture_linux_test.go`, `publication_installed_linux_test.go`, `route_issuer_fixture_linux_test.go` |
+| internal/domain/endpoint | internal/domain/admission/quota | `connection_installed_linux_test.go`, `network_admission_fixture_linux_test.go`, `publication_installed_linux_test.go`, `route_issuer_fixture_linux_test.go` |
+| internal/domain/endpoint | internal/domain/admission/receiving | `connection_accepted_request_installed_linux_test.go`, `installed_route_fixture_linux_test.go`, `network_admission_fixture_linux_test.go`, `publication_installed_linux_test.go`, `route_issuer_fixture_linux_test.go` |
+| internal/domain/endpoint | internal/domain/admission/token | `connection_installed_linux_test.go`, `publication_installed_linux_test.go` |
+| internal/domain/endpoint | internal/domain/connection | `connection_accepted_request_installed_linux_test.go`, `connection_authority_linux_test.go`, `connection_installed_linux_test.go`, `connection_response_loss_linux_test.go` |
+| internal/domain/endpoint | internal/domain/endpoint/session | `execution_installed_linux_test.go`, `installed_route_fixture_linux_test.go`, `publication_installed_linux_test.go` |
 | internal/domain/endpoint | internal/domain/network/duty | `history_preparation_linux.go`, `history_preparation_linux_test.go` |
+| internal/domain/endpoint | internal/domain/network/epoch | `network_admission_fixture_linux_test.go` |
 | internal/domain/endpoint | internal/domain/network/source/servingdeclaration | `source_trust_preparation_linux.go` |
-| internal/domain/endpoint | internal/host/artifacts | `source_trust_native_linux_test.go`, `source_trust_preparation_linux.go` |
+| internal/domain/endpoint | internal/domain/publication | `document_command_installed_linux_test.go`, `endpoint_journey_native_linux_test.go`, `publication_ack_installed_linux_test.go`, `publication_installed_linux_test.go` |
+| internal/domain/endpoint | internal/domain/publication/instance | `publication_installed_linux_test.go` |
+| internal/domain/endpoint | internal/domain/publication/runtime | `connection_installed_linux_test.go`, `connection_response_loss_linux_test.go` |
+| internal/domain/endpoint | internal/domain/reachability | `connection_installed_linux_test.go`, `document_command_installed_linux_test.go`, `installed_service_linux_test.go`, `publication_ack_installed_linux_test.go`, `publication_installed_linux_test.go` |
+| internal/domain/endpoint | internal/domain/route | `connection_installed_linux_test.go` |
+| internal/domain/endpoint | internal/domain/route/ardp | `connection_accepted_request_installed_linux_test.go`, `publication_installed_linux_test.go` |
+| internal/domain/endpoint | internal/domain/route/capsule | `publication_installed_linux_test.go` |
+| internal/domain/endpoint | internal/domain/route/introduction | `connection_installed_linux_test.go`, `installed_route_fixture_linux_test.go`, `publication_ack_installed_linux_test.go`, `publication_installed_linux_test.go` |
+| internal/domain/endpoint | internal/domain/route/prefix | `connection_installed_linux_test.go`, `publication_ack_installed_linux_test.go` |
+| internal/domain/endpoint | internal/domain/route/receiver | `connection_accepted_request_installed_linux_test.go`, `connection_installed_linux_test.go`, `publication_installed_linux_test.go`, `route_issuer_fixture_linux_test.go` |
+| internal/domain/endpoint | internal/domain/route/role | `publication_installed_linux_test.go`, `route_issuer_fixture_linux_test.go` |
 | internal/domain/endpoint | internal/domain/route/selection | `connection_installed_linux_test.go`, `document_command_installed_linux_test.go`, `history_preparation_linux.go`, `history_preparation_linux_test.go` |
+| internal/domain/endpoint | internal/domain/route/transport | `connection_accepted_request_installed_linux_test.go`, `connection_authority_linux_test.go`, `connection_installed_linux_test.go`, `connection_response_loss_linux_test.go`, `document_command_installed_linux_test.go`, `endpoint_journey_native_linux_test.go`, `endpoint_latency_native_linux_test.go`, `endpoint_replacement_worker_native_linux_test.go`, `execution_installed_linux_test.go`, `installed_service_linux_test.go`, `publication_ack_installed_linux_test.go`, `publication_installed_linux_test.go`, `route_fixture_linux_test.go`, `route_issuer_fixture_linux_test.go` |
+| internal/domain/endpoint | internal/host/artifacts | `source_trust_native_linux_test.go`, `source_trust_preparation_linux.go` |
+| internal/domain/endpoint | internal/host/worker | `connection_accepted_request_installed_linux_test.go` |
+| internal/domain/endpoint/command | internal/domain/endpoint | `installed_command_linux.go`, `preparation_files_linux.go`, `progress_report_linux_test.go` |
+| internal/domain/endpoint/command | internal/domain/network/source | `preparation_files_linux.go` |
+| internal/domain/endpoint/command | internal/domain/network/state | `preparation_files_linux.go` |
+| internal/domain/endpoint/command | internal/host/artifacts | `installed_command_linux.go`, `preparation_files_linux.go` |
+| internal/domain/endpoint/command | internal/pathcheck | `preparation_files_linux.go` |
 | internal/domain/endpoint/funding | internal/domain/admission/console | `receiver_conversation.go` |
-| internal/domain/endpoint/session | internal/domain/admission/console | `local_conversation.go` |
+| internal/domain/endpoint/funding | internal/domain/admission/issuer | `admission_authority.go`, `current_issuer.go` |
+| internal/domain/endpoint/funding | internal/domain/admission/quota | `current_issuer.go` |
+| internal/domain/endpoint/funding | internal/domain/admission/receiving | `admission_authority.go`, `local_receiver.go`, `receiver_conversation.go` |
+| internal/domain/endpoint/funding | internal/host/artifacts | `admission_authority.go` |
 | internal/domain/endpoint/funding | tests/epochfixture/network | `intent_network_test.go` |
 | internal/domain/endpoint/funding | tests/networkfixture | `intent_network_test.go` |
 | internal/domain/endpoint/launch | internal/host/artifacts | `platform_delivery_linux.go`, `platform_pin_linux_test.go`, `platform_staging_linux.go` |
@@ -105,27 +157,203 @@ edges. For example, `endpoint/funding` uses the command-wide permission, while
 | internal/domain/endpoint/publisher | internal/application/endpointstream | `byte_stream_unix.go` |
 | internal/domain/endpoint/publisher | internal/domain/execution | `snapshot_storage_linux_test.go` |
 | internal/domain/endpoint/publisher | internal/domain/publication | `snapshot_storage_linux_test.go` |
-| internal/host/systemd/unit | internal/pathcheck | `platform_rendering.go` |
+| internal/domain/endpoint/publisher | internal/host/artifacts | `snapshot_storage_linux.go` |
+| internal/domain/endpoint/reader | internal/domain/publication | `open_admission_unix_test.go`, `reader_unix.go` |
+| internal/domain/endpoint/session | internal/domain/admission/console | `local_conversation.go` |
+| internal/domain/endpoint/session | internal/domain/admission/issuer | `issuance_recipient_test.go` |
+| internal/domain/endpoint/session | internal/domain/admission/quota | `issuance_recipient_test.go` |
+| internal/domain/endpoint/session | internal/domain/admission/token | `issuance_recipient_test.go` |
+| internal/domain/endpoint/session | internal/domain/network | `local_holder.go` |
+| internal/domain/endpoint/session | internal/domain/network/state | `execution_holder.go`, `execution_refusal_other_test.go`, `local_configuration.go`, `local_conversation.go`, `local_holder.go` |
 | internal/domain/execution/runtime | internal/application/endpointstream | `hostile_snapshot_installed_linux_test.go`, `document_publisher_handoff.go`, `document_publisher_linux.go`, `document_reader_handoff.go`, `document_reader_linux.go`, `stream_contract.go`, `stream_contract_test.go` |
 | internal/domain/execution/runtime | internal/application/streamqualification | `stream_qualification_input.go`, `stream_qualification_installed_linux_test.go`, `stream_qualification_linux.go`, `stream_qualification_other.go` |
-| internal/host/worker | internal/application/streamqualification | `stream_activation_installed_linux_test.go` |
 | internal/domain/network/closedprofile | internal/domain/admission/issuerprofile | `profile.go` |
 | internal/domain/network/duty | internal/domain/network | `participation_policy.go` |
 | internal/domain/network/epoch | internal/domain/network | `assignment.go`, `candidate_evaluation.go` |
-| internal/domain/network/state | internal/domain/network | `source_acquisition.go`, `clock_observation.go`, `closed_profile_accept.go`, `closed_profile_role_join_test.go`, `closed_runtime_view_test.go`, `epoch_history.go`, `membership.go`, `runtime_observation.go`, `runtime_witness.go` |
 | internal/domain/network/source/preparation | internal/host/process | `state_files_linux.go` |
+| internal/domain/network/state | internal/domain/network | `source_acquisition.go`, `clock_observation.go`, `closed_profile_accept.go`, `closed_profile_role_join_test.go`, `closed_runtime_view_test.go`, `epoch_history.go`, `membership.go`, `runtime_observation.go`, `runtime_witness.go` |
+| internal/domain/network/state/command | internal/domain/network | `command.go`, `operation.go` |
+| internal/domain/network/state/command | internal/domain/network/state | `cancellation_test.go`, `declaration.go`, `operation.go` |
+| internal/domain/network/state/command | internal/host/artifacts | `command.go`, `declaration.go` |
+| internal/domain/node/receive | internal/domain/admission/allocation | `join_fixture_linux_test.go`, `responder_lifetime_linux_test.go` |
+| internal/domain/node/receive | internal/domain/admission/stock | `bootstrap_capacity_linux_test.go`, `descriptor_retirement_linux_test.go`, `forwarding_refill_linux_test.go`, `issuer_control_linux_test.go`, `issuer_exhaustion_linux_test.go`, `join_fixture_linux_test.go`, `receiver_fixture_linux_test.go`, `responder_lifetime_linux_test.go`, `responder_startup_linux_test.go`, `source_funding_linux_test.go` |
+| internal/domain/node/receive | internal/domain/admission/token | `descriptor_retirement_linux_test.go`, `join_fixture_linux_test.go`, `receiver_fixture_linux_test.go`, `responder_lifetime_linux_test.go`, `source_funding_linux_test.go` |
+| internal/domain/node/receive | internal/domain/endpoint/funding | `descriptor_acknowledgement_linux_test.go`, `descriptor_retirement_linux_test.go`, `introduction_registration_linux_test.go`, `introduction_submission_linux_test.go`, `issuer_control_linux_test.go`, `issuer_exhaustion_linux_test.go`, `join_fixture_linux_test.go`, `post_spend_refusal_linux_test.go`, `receiver_fixture_linux_test.go`, `responder_startup_linux_test.go`, `source_funding_linux_test.go` |
+| internal/domain/node/receive | internal/domain/endpoint/session | `descriptor_retirement_linux_test.go`, `introduction_registration_linux_test.go`, `introduction_submission_linux_test.go`, `issuer_control_linux_test.go`, `post_spend_refusal_linux_test.go` |
+| internal/domain/node/receive | internal/domain/node/runtime | `issuer_exhaustion_linux_test.go` |
 | internal/domain/node/receive | internal/domain/publication | `publication_registration_linux_test.go` |
 | internal/domain/node/receive | internal/domain/publication/durable | `publication_registration_linux_test.go` |
 | internal/domain/node/receive | internal/domain/publication/instance | `publication_registration_linux_test.go` |
+| internal/domain/node/receive | internal/domain/reachability | `descriptor_acknowledgement_linux_test.go`, `descriptor_retirement_linux_test.go`, `publication_registration_linux_test.go` |
+| internal/domain/node/receive | internal/domain/route/capsule | `introduction_submission_linux_test.go`, `publication_registration_linux_test.go` |
+| internal/domain/node/receive | internal/domain/route/join | `responder_lifetime_linux_test.go` |
+| internal/domain/node/receive | internal/domain/route/prefix | `descriptor_acknowledgement_linux_test.go`, `introduction_submission_linux_test.go`, `issuer_exhaustion_linux_test.go`, `responder_lifetime_linux_test.go`, `responder_startup_linux_test.go`, `source_funding_linux_test.go` |
+| internal/domain/node/receive | internal/domain/route/selection | `descriptor_acknowledgement_linux_test.go`, `introduction_submission_linux_test.go`, `issuer_exhaustion_linux_test.go`, `post_spend_refusal_linux_test.go`, `responder_lifetime_linux_test.go`, `responder_startup_linux_test.go`, `source_funding_linux_test.go` |
+| internal/domain/node/receive | internal/domain/route/transport | `bootstrap_capacity_linux_test.go`, `descriptor_acknowledgement_linux_test.go`, `descriptor_retirement_linux_test.go`, `forwarding_refill_linux_test.go`, `issuer_control_linux_test.go`, `join_fixture_linux_test.go`, `receiver_fixture_linux_test.go`, `responder_lifetime_linux_test.go`, `responder_startup_linux_test.go`, `source_funding_linux_test.go` |
+| internal/domain/node/receive | internal/domain/route/transport/quic | `receiver_fixture_linux_test.go` |
+| internal/domain/node/receive | internal/domain/route/transport/tls | `bootstrap_capacity_linux_test.go`, `forwarding_refill_linux_test.go`, `receiver_fixture_linux_test.go` |
+| internal/domain/node/runtime | internal/domain/admission/issuance | `authority_process_native_linux_test.go`, `operation_process_native_linux_test.go` |
+| internal/domain/node/runtime | internal/domain/admission/spending | `authority_process_native_linux_test.go`, `operation_process_native_linux_test.go` |
+| internal/domain/node/runtime | internal/domain/admission/stock | `forwarding_refill_native_linux_test.go`, `operation_workload_native_linux_test.go` |
+| internal/domain/node/runtime | internal/domain/admission/token | `forwarding_refill_native_linux_test.go`, `operation_workload_native_linux_test.go` |
+| internal/domain/node/runtime | internal/domain/endpoint/funding | `forwarding_refill_native_linux_test.go`, `introduction_exchange_native_linux_test.go`, `operation_process_native_linux_test.go`, `operation_workload_native_linux_test.go` |
+| internal/domain/node/runtime | internal/domain/endpoint/session | `introduction_exchange_native_linux_test.go`, `operation_workload_native_linux_test.go` |
+| internal/domain/node/runtime | internal/domain/network/epoch | `introduction_exchange_native_linux_test.go`, `operation_workload_native_linux_test.go` |
+| internal/domain/node/runtime | internal/domain/reachability | `authority_process_native_linux_test.go`, `operation_workload_native_linux_test.go` |
+| internal/domain/node/runtime | internal/domain/route/capsule | `introduction_exchange_native_linux_test.go` |
+| internal/domain/node/runtime | internal/domain/route/transport | `authority_process_native_linux_test.go`, `carrier_dispatch_linux_test.go`, `forwarding_refill_native_linux_test.go`, `reservation_return_unix_test.go` |
+| internal/domain/node/runtime | internal/domain/route/transport/quic | `carrier_dispatch_linux_test.go` |
+| internal/domain/node/runtime | internal/domain/route/transport/tls | `carrier_dispatch_linux_test.go`, `forwarding_refill_native_linux_test.go`, `reservation_return_unix_test.go` |
 | internal/domain/publication/instance | internal/domain/route/transport | `service_attachment.go` |
 | internal/domain/publication/runtime | internal/domain/connection/wire | `publisher_streams.go` |
 | internal/domain/release/endpoint | tests/releasefixture | `authorization_integration_test.go`, `execution_artifact_test.go` |
+| internal/domain/release/infrastructure | internal/domain/network/duty | `platform_release_linux_test.go` |
+| internal/domain/release/infrastructure | internal/domain/network/state | `platform_release_linux_test.go` |
 | internal/domain/release/infrastructure | internal/host/artifacts | `command_linux.go`, `preparation_linux.go`, `preparation_native_linux_test.go` |
+| internal/domain/release/infrastructure | internal/host/systemd | `platform_release_linux_test.go` |
+| internal/domain/release/infrastructure/launch | internal/host/cgroup | `node_repair_linux.go`, `source_repair_linux.go` |
 | internal/domain/route/introduction | internal/domain/admission/receiving | `receiving_history_other.go`, `receiving_history_unix.go` |
 | internal/domain/route/prefix | internal/domain/network/state | `prefix.go` |
 | internal/domain/route/prefix | internal/domain/reachability | `descriptor_exchange.go` |
 | internal/domain/route/receiver | internal/domain/reachability | `descriptor_unix.go` |
 | internal/domain/route/receiver | internal/domain/reachability/store | `receiver_unix.go` |
+| internal/host/systemd/unit | internal/pathcheck | `platform_rendering.go` |
+| internal/host/worker | internal/application/streamqualification | `stream_activation_installed_linux_test.go` |
+| internal/host/worker | internal/host/cgroup/events | `cgroup_linux.go`, `cleanup_linux.go` |
+| tests/e2e/endpointinstalled | internal/application/endpointstream/client | `journey_participant_native_linux_test.go` |
+| tests/e2e/service | internal/domain/admission | `admission_custody_process_test.go` |
+| tests/e2e/service | internal/domain/publication | `headless_instance_acquisition_process_test.go`, `service_custody_process_linux_test.go` |
+
+## Test-only project imports
+
+Directories containing only tests have no maintained implementation package.
+This table retains their existing import scope; file-specific rows above narrow
+individual edges. The general row retains the old non-domain scope for unregistered test-only
+directories, including new ones. Named rows add exact-directory grants; their
+file scopes never extend to nested directories. The package gate still requires
+every directory with implementation to register a maintained package. These
+test-only grants need not all be used today.
+
+| Test directory | Permitted project packages |
+| --- | --- |
+| all unregistered test directories | `internal/application/administration`, `internal/application/document`, `internal/application/endpointstream`, `internal/application/streamqualification`, `internal/architecture`, `internal/command/launch`, `internal/diagnostics/measurement`, `internal/diagnostics/runtimeevent`, `internal/diagnostics/telemetry`, `internal/diagnostics/timeline`, `tests/diagnostics/heapdump`, `tests/e2e/admissioncli`, `tests/e2e/endpointcli`, `tests/e2e/endpointinstalled`, `tests/e2e/nodeinstalled`, `tests/e2e/routeprocess`, `tests/epochfixture/assignment`, `tests/epochfixture/merkle`, `tests/epochfixture/network` |
+| tests/e2e/service | `internal/domain/admission`, `internal/domain/publication` |
+
+## External test self imports
+
+These are the existing exact-package external-test permissions. `all tests`
+grants only `_test.go` files directly inside that package; a parent entry never
+grants a nested or sibling package. Named test files retain narrower scopes.
+Independent source restrictions still apply.
+
+| Package | Allowed test files |
+| --- | --- |
+| cmd/ardents-custody | all tests |
+| internal/application/administration | all tests |
+| internal/application/document | all tests |
+| internal/application/document/localread | all tests |
+| internal/application/document/worker | all tests |
+| internal/application/endpointstream | all tests |
+| internal/application/endpointstream/server | `binary_conformance_linux_test.go`, `lifecycle_linux_test.go`, `transport_linux_test.go` |
+| internal/application/streamqualification | all tests |
+| internal/architecture | all tests |
+| internal/canonicaldigest | all tests |
+| internal/command/launch | all tests |
+| internal/diagnostics/command | all tests |
+| internal/diagnostics/measurement | all tests |
+| internal/diagnostics/runtimeevent | all tests |
+| internal/diagnostics/telemetry | all tests |
+| internal/diagnostics/timeline | all tests |
+| internal/domain/admission | all tests |
+| internal/domain/admission/allocation | all tests |
+| internal/domain/admission/attempts | all tests |
+| internal/domain/admission/issuance | all tests |
+| internal/domain/admission/issuer | all tests |
+| internal/domain/admission/issuerprofile | all tests |
+| internal/domain/admission/issuerprofile/signing | all tests |
+| internal/domain/admission/quota | all tests |
+| internal/domain/admission/receiving | all tests |
+| internal/domain/admission/spending | all tests |
+| internal/domain/admission/stock | all tests |
+| internal/domain/admission/token | all tests |
+| internal/domain/connection | all tests |
+| internal/domain/connection/wire | all tests |
+| internal/domain/custody | all tests |
+| internal/domain/custody/delivery | all tests |
+| internal/domain/endpoint | all tests |
+| internal/domain/endpoint/funding | all tests |
+| internal/domain/endpoint/generation | all tests |
+| internal/domain/endpoint/launch | all tests |
+| internal/domain/endpoint/plan | all tests |
+| internal/domain/endpoint/publisher | all tests |
+| internal/domain/endpoint/reader | all tests |
+| internal/domain/endpoint/session | all tests |
+| internal/domain/enrollment | all tests |
+| internal/domain/enrollment/infrastructureinventory | all tests |
+| internal/domain/execution | all tests |
+| internal/domain/execution/runtime | all tests |
+| internal/domain/hosting | all tests |
+| internal/domain/hosting/counters | all tests |
+| internal/domain/network | all tests |
+| internal/domain/network/canonicalcursor | all tests |
+| internal/domain/network/closedprofile | all tests |
+| internal/domain/network/duty | all tests |
+| internal/domain/network/epoch | all tests |
+| internal/domain/network/source | all tests |
+| internal/domain/network/source/preparation | all tests |
+| internal/domain/network/source/serving | all tests |
+| internal/domain/network/source/servingdeclaration | all tests |
+| internal/domain/network/state | all tests |
+| internal/domain/network/state/durable | all tests |
+| internal/domain/node/plan | all tests |
+| internal/domain/node/runtime | all tests |
+| internal/domain/publication | all tests |
+| internal/domain/publication/durable | all tests |
+| internal/domain/publication/instance | all tests |
+| internal/domain/publication/runtime | all tests |
+| internal/domain/reachability | all tests |
+| internal/domain/reachability/store | `lifetime_native_test.go`, `partial_write_unix_test.go`, `persistence_crash_linux_amd64_test.go`, `publication_native_test.go`, `repair_native_test.go`, `retained_open_native_test.go` |
+| internal/domain/release | all tests |
+| internal/domain/release/endpoint | all tests |
+| internal/domain/release/infrastructure | all tests |
+| internal/domain/release/infrastructure/launch | all tests |
+| internal/domain/route | all tests |
+| internal/domain/route/ardp | all tests |
+| internal/domain/route/bootstrap | all tests |
+| internal/domain/route/capsule | all tests |
+| internal/domain/route/channel | all tests |
+| internal/domain/route/introduction | all tests |
+| internal/domain/route/issuer | all tests |
+| internal/domain/route/join | all tests |
+| internal/domain/route/join/pairing | all tests |
+| internal/domain/route/prefix | all tests |
+| internal/domain/route/receiver | all tests |
+| internal/domain/route/role | all tests |
+| internal/domain/route/selection | all tests |
+| internal/domain/route/transport | all tests |
+| internal/domain/route/transport/quic | all tests |
+| internal/domain/route/transport/tls | all tests |
+| internal/host/cgroup | all tests |
+| internal/host/cgroup/events | all tests |
+| internal/host/durablefile | all tests |
+| internal/host/process | all tests |
+| internal/host/systemd | all tests |
+| internal/host/systemd/unit | all tests |
+| internal/host/worker | all tests |
+| internal/pathcheck | all tests |
+| tests/diagnostics/heapdump | all tests |
+| tests/e2e/admissioncli | all tests |
+| tests/e2e/endpointcli | all tests |
+| tests/e2e/endpointinstalled | all tests |
+| tests/e2e/node | `admission_cycle_test.go`, `execution_route_refusal_test.go`, `infrastructure_preparation_native_linux_test.go`, `network_commands_unix_test.go`, `source_lifecycle_native_linux_test.go`, `source_native_linux_test.go`, `source_preparation_process_linux_test.go` |
+| tests/e2e/nodeinstalled | all tests |
+| tests/e2e/routeprocess | all tests |
+| tests/e2e/service/fixturecommand/publish-app | all tests |
+| tests/e2e/service/fixturecommand/stream-app | all tests |
+| tests/epochfixture/assignment | all tests |
+| tests/epochfixture/merkle | all tests |
+| tests/epochfixture/network | all tests |
+| tests/qualification/worker-lifecycle/stream-worker | all tests |
 
 ## Installed role declaration and protection policy
 

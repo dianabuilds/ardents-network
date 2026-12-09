@@ -486,7 +486,10 @@ The checks remain one `internal/architecture` package. Its `doc.go` maps
 repository layout, source scanning, registry validation, import policy, build
 workflow/selection and execution profiles to their files. Source registration
 and independent prohibitions are separate responsibilities: registering an
-import does not waive Route isolation or another owner's restriction. Existing
+import does not waive Route isolation or another owner's restriction. The
+package, file, external-test and test-only tables in `package-map.md` are the
+single positive project-import registry. Standard-library, third-party and
+standalone-script isolation retain their dedicated policies. Existing
 policy case tables and independently runnable test names remain part of the
 gate contract; file organization changes neither permissions nor profile scope.
 

@@ -28,7 +28,12 @@ func (s *Session) physicalClose() error {
 	return s.closeOutcome
 }
 
-func (s *Session) Retire(cause error) {
+// Stop seals the Session and its lanes with the first cause and cancels its
+// context, so no later physical output can start. It neither performs nor
+// waits for the physical Close. A started Session's reader retires it,
+// including that Close, once the context is cancelled; a caller that must
+// join the Close calls Retire or Close.
+func (s *Session) Stop(cause error) {
 	s.mu.Lock()
 	if !s.stopped {
 		s.stopped = true
@@ -40,6 +45,10 @@ func (s *Session) Retire(cause error) {
 	}
 	s.mu.Unlock()
 	s.cancel()
+}
+
+func (s *Session) Retire(cause error) {
+	s.Stop(cause)
 	_ = s.physicalClose()
 }
 

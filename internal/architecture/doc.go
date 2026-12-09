@@ -7,12 +7,16 @@
 // adapters, and dependency_registration_test.go checks the dependency register.
 //
 // imports_registry_test.go reads package-map package and file registrations.
-// imports_registry_checks_test.go checks their completeness and agreement with
-// the independent import policy. imports_scan_test.go scans every selected Go
+// imports_registry_checks_test.go checks registration integrity and independent
+// prohibitions. imports_grants_test.go requires a registry grant for every
+// maintained project-package edge and registers test-only scopes. imports_scan_test.go scans every selected Go
 // source, including tests and all platform/build variants. imports_policy_test.go
 // and the focused owner checks apply source permissions and independent refusals;
-// imports_package_permissions_test.go retains the current package permissions.
-// imports_policy_cases_test.go exercises both allowed and forbidden edges.
+// imports_domain_boundary_test.go keeps the domain boundary independent of
+// registry grants.
+// imports_policy_cases_test.go exercises the combined grant and boundary decisions;
+// imports_registry_policy_test.go proves that only the registry grants project
+// edges and that erroneous grants cannot bypass independent prohibitions.
 // retired_imports_test.go separately denies predecessor directories and files.
 //
 // Route migration retains its independent checks in
