@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
@@ -49,7 +50,7 @@ func (root *Root) LoadState() (string, []Generation, error) {
 		if root.stagingRetained && retainedStagingEntry(filepath.Join("generations", entry.Name()), entry.Type()) {
 			continue
 		}
-		if !entry.IsDir() || !generationName.MatchString(entry.Name()) {
+		if !entry.IsDir() || !hex32.Valid(entry.Name()) {
 			return "", nil, errors.New("state generation directory is invalid")
 		}
 		generation, loadErr := loadStateGeneration(generationsRoot, entry.Name(), root.limits)
@@ -70,7 +71,7 @@ func (root *Root) LoadState() (string, []Generation, error) {
 		return "", nil, fmt.Errorf("read current state pointer: %w", err)
 	}
 	current := strings.TrimSuffix(string(pointer), "\n")
-	if string(pointer) != current+"\n" || !generationName.MatchString(current) || !known[current] {
+	if string(pointer) != current+"\n" || !hex32.Valid(current) || !known[current] {
 		return "", nil, errors.New("current state pointer is invalid")
 	}
 	return current, generations, nil
@@ -82,7 +83,7 @@ func (root *Root) CommitState(generation Generation) error {
 	if err := root.available(); err != nil {
 		return err
 	}
-	if !generationName.MatchString(generation.Name) || len(generation.Epoch) == 0 ||
+	if !hex32.Valid(generation.Name) || len(generation.Epoch) == 0 ||
 		int64(len(generation.Epoch)) > root.limits.EpochBytes || len(generation.Inputs) > 64 {
 		return errors.New("state generation exceeds its bounds")
 	}

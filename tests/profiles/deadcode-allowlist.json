@@ -2306,10 +2306,10 @@
       },
       {
         "symbols": [
-          "internal/host/durablefile.ReplaceWatermark"
+          "internal/storage/generation.ReplaceWatermark"
         ],
-        "classification": "Linux-native successor composition, no Windows production path (internal/host/durablefile)",
-        "rationale": "This exact internal/host/durablefile helper is the shared watermark-floor replacement (R1, #764) consumed only by the internal/domain/route/selection durable owner, whose native composition Windows refuses before opening. It is production-dead on windows-amd64 only; the other durablefile helpers remain Windows-reachable through their duty/State/release consumers, and Linux production reachability is unchanged and required. No Windows native/runtime support is granted.",
+        "classification": "Linux-native successor composition, no Windows production path (internal/storage/generation)",
+        "rationale": "This exact internal/storage/generation helper is the shared watermark-floor replacement (R1, #764) consumed only by the internal/domain/route/selection durable owner, whose native composition Windows refuses before opening. It is production-dead on windows-amd64 only; the other durablefile helpers remain Windows-reachable through their duty/State/release consumers, and Linux production reachability is unchanged and required. No Windows native/runtime support is granted.",
         "owner": "Product Owner and Codex; successor platform-led delivery",
         "retirement": "Remove this exact Windows entry when a selected genuine Windows native composition reaches it, or when the owning operation is retired. Lost Linux production reachability requires repair, not another allowance."
       },

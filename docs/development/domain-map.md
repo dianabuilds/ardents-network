@@ -176,15 +176,18 @@ Public infrastructure descriptor and inventory preparation belongs to
 `internal/domain/release/infrastructure`. Platform Artifacts supplies the retained
 root-controlled input and exclusive durable output.
 
-The owner-only generation stores share filesystem operations and generation
-encodings in `internal/host/durablefile` (R1, #764). The package implements bounded
-reads, exclusive creation, staged replacement, generation pruning, the
-watermark floor codec, owned-root inspection, directory sync and Unix root
-lease acquisition with a regular-file and single-link identity check. Each
+The owner-only generation stores share filesystem operations in
+`internal/host/durablefile`: bounded reads, exclusive creation, staged replacement,
+ordered pruning of caller-selected files, owned-root inspection, directory sync
+and Unix root lease acquisition with a regular-file and single-link identity check.
+`internal/storage/generation` owns SHA-256 naming, the exact watermark codec and
+the state-* pruning rule consumed by Network duty and Route selection. It holds
+no root or lease and does not choose transaction ordering or retained generations. Each
 caller owns its root, lease lifetime, schema and authorization policy.
 Generation store consumers include `internal/domain/route/selection`,
 `internal/domain/network/duty` and `internal/domain/network/state/durable`.
-`internal/domain/release` uses the generation-name grammar. `internal/domain/publication/instance` keeps its separate
+`internal/domain/release` and State durable validate generation names through
+`internal/encoding/hex32`; their own histories and recovery remain separate. `internal/domain/publication/instance` keeps its separate
 joined-error, TOCTOU-hardened private custody. A shared technical mechanism does
 not merge authorities, roots, leases or lifecycle owners.
 

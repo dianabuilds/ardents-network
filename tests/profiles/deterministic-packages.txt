@@ -101,6 +101,7 @@ github.com/dianabuilds/ardents-network/internal/host/worker
 github.com/dianabuilds/ardents-network/internal/domain/connection
 github.com/dianabuilds/ardents-network/internal/domain/custody
 github.com/dianabuilds/ardents-network/internal/host/durablefile
+github.com/dianabuilds/ardents-network/internal/storage/generation
 github.com/dianabuilds/ardents-network/internal/encoding/hex32
 github.com/dianabuilds/ardents-network/internal/host/pathsyntax
 github.com/dianabuilds/ardents-network/internal/domain/node/admission

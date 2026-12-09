@@ -1,13 +1,16 @@
-package durablefile
+package generation
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
 func testReadBounded(path string, maximum int64) ([]byte, error) {
-	return ReadBounded(path, maximum, "test bound refusal")
+	return durablefile.ReadBounded(path, maximum, "test bound refusal")
 }
 
 func TestWatermarkRoundTrip(t *testing.T) {
@@ -54,5 +57,21 @@ func TestReplaceWatermarkRefusesInvalidValue(t *testing.T) {
 	}
 	if err := ReplaceWatermark(root, 1, "not-a-digest", "invalid value"); err == nil {
 		t.Fatal("non-canonical name accepted")
+	}
+}
+
+func TestLoadWatermarkPreservesBoundedReaderFailure(t *testing.T) {
+	root := t.TempDir()
+	failure := errors.New("original read failure")
+	calls := 0
+	_, _, exists, err := LoadWatermark(root, func(path string, bound int64) ([]byte, error) {
+		calls++
+		if path != filepath.Join(root, "watermark") || bound != 96 {
+			t.Fatalf("reader request: %q, %d", path, bound)
+		}
+		return nil, failure
+	}, "invalid watermark")
+	if exists || err != failure || calls != 1 {
+		t.Fatalf("load = %v, %v; calls = %d", exists, err, calls)
 	}
 }

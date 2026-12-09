@@ -154,7 +154,11 @@ are restricted to the current registered owners and exact package-map edges.
 `internal/domain/route/selection` additionally consumes the shared durable filesystem
 mechanism `internal/host/durablefile` (R1, #764), a new foundation mechanism with
 no old-runtime lineage; this is a registered package-map edge, not a predecessor
-import. `internal/domain/route/introduction` likewise consumes the shared pure
+import. Its shared generation format, watermark and pruning rule now live in
+`internal/storage/generation`; exact name checks use `internal/encoding/hex32`.
+Only Route selection receives those registered imports. Root custody, commit
+ordering, retained generations and every authority prohibition remain unchanged.
+`internal/domain/route/introduction` likewise consumes the shared pure
 path-validation grammar leaf `internal/host/pathsyntax` (G7, #772), another new
 foundation mechanism with no old-runtime lineage and a registered package-map
 edge. It must never import or execute a predecessor implementation, including code
