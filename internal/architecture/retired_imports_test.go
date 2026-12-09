@@ -28,6 +28,7 @@ func retiredEndpointSource(source string) bool {
 }
 
 func TestSuccessorRetiredSourceDeliveryHasNoNativeImportGrant(t *testing.T) {
+	policy := readImportRegistry(t, repositoryRoot(t))
 	const delivery = "internal/domain/release/infrastructure/"
 	for _, edge := range []struct{ source, dependency string }{
 		{delivery + "source_start_linux.go", modulePath + "/internal/host/systemd"},
@@ -36,7 +37,7 @@ func TestSuccessorRetiredSourceDeliveryHasNoNativeImportGrant(t *testing.T) {
 		{delivery + "source_stop_linux.go", modulePath + "/internal/host/process"},
 		{delivery + "source_transition_scope_linux.go", "golang.org/x/sys/unix"},
 	} {
-		if sourceImportAllowed(edge.source, edge.dependency) {
+		if policy.allows(edge.source, edge.dependency) {
 			t.Errorf("retired Source delivery edge %s -> %s is still permitted", edge.source, edge.dependency)
 		}
 	}
