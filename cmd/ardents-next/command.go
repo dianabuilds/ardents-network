@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,11 +30,18 @@ func run(ctx context.Context, arguments []string, out, diagnostic io.Writer) (co
 			defer func() {
 				report := diagnostic
 				if candidate == "application.link" {
-					var finish context.CancelFunc
-					report, finish = artifacts.FinalOutput(ctx, diagnostic)
-					defer finish()
+					if code == 0 {
+						report = artifacts.CommandOutput(ctx, diagnostic)
+					} else {
+						var finish context.CancelFunc
+						report, finish = artifacts.FinalOutput(ctx, diagnostic)
+						defer finish()
+					}
 				}
-				_ = runtimeevent.WriteCommand(report, observation.Operation, "command", runtimeevent.CommandExit(code))
+				err := runtimeevent.WriteCommand(report, observation.Operation, "command", runtimeevent.CommandExit(code))
+				if candidate == "application.link" && code == 0 && err != nil && errors.Is(err, ctx.Err()) {
+					code = 2
+				}
 			}()
 		}
 	}

@@ -18,23 +18,34 @@ func Run(ctx context.Context, arguments []string, output, prompts io.Writer, ter
 	if len(arguments) > 0 {
 		if observation, valid := runtimeevent.ClassifyCommand("custody."+arguments[0], "command", "completed"); valid {
 			defer func() {
-				outcome := "completed"
-				if result != nil {
-					outcome = "failed"
-				}
-				if prompts != nil {
-					// Terminal prompts need not end with a newline; observations must be
-					// standalone records and must never absorb the preceding private text.
-					report, finish := artifacts.FinalOutput(ctx, prompts)
-					defer finish()
-					if _, err := io.WriteString(report, "\n"); err == nil {
-						_ = runtimeevent.WriteCommand(report, observation.Operation, "command", outcome)
-					}
-				}
+				result = observeResult(ctx, prompts, observation.Operation, result)
 			}()
 		}
 	}
 	return run(ctx, arguments, output, terminalSecretInput{terminal: terminal, prompts: prompts})
+}
+
+func observeResult(ctx context.Context, prompts io.Writer, operation string, result error) error {
+	if prompts == nil {
+		return result
+	}
+	outcome := "completed"
+	report := artifacts.CommandOutput(ctx, prompts)
+	if result != nil {
+		outcome = "failed"
+		var finish context.CancelFunc
+		report, finish = artifacts.FinalOutput(ctx, prompts)
+		defer finish()
+	}
+	// The terminal prompt can end mid-line. Keep the observation independent.
+	_, err := io.WriteString(report, "\n")
+	if err == nil {
+		err = runtimeevent.WriteCommand(report, operation, "command", outcome)
+	}
+	if result == nil && err != nil && errors.Is(err, ctx.Err()) {
+		return ctx.Err()
+	}
+	return result
 }
 
 func run(ctx context.Context, arguments []string, output io.Writer, input custody.SecretInput) error {

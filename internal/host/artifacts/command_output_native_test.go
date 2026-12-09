@@ -90,3 +90,89 @@ func TestCLIOutputCancelsAndJoinsNativePipe(t *testing.T) {
 		t.Fatal("native output did not join")
 	}
 }
+
+func TestOutputHelperStopsWhenOwnerLeaseCloses(t *testing.T) {
+	input, lease, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	reply, status, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reply.Close()
+	reader, target, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	program, err := outputHelperProgram()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = 4 << 20
+	child, err := os.StartProcess(program, []string{program, outputProcessArg, fmt.Sprint(size)}, &os.ProcAttr{
+		Env:   []string{},
+		Files: outputProcessFiles(input, status, target),
+	})
+	_ = input.Close()
+	_ = status.Close()
+	_ = target.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	var waitErr error
+	go func() {
+		defer close(waited)
+		state, err := child.Wait()
+		if err == nil && state.ExitCode() != 2 {
+			err = fmt.Errorf("helper exit = %v, want status 2", state)
+		}
+		waitErr = err
+	}()
+	defer func() {
+		_ = child.Kill()
+		<-waited
+	}()
+	progress := make(chan error, 1)
+	go func() {
+		var first [1]byte
+		_, err := io.ReadFull(reader, first[:])
+		progress <- err
+	}()
+	sent := make(chan error, 1)
+	go func() {
+		_, err := lease.Write(make([]byte, size))
+		sent <- err
+	}()
+	select {
+	case err := <-sent:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("helper never received its payload")
+	}
+	select {
+	case err := <-progress:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("helper never started native output")
+	}
+	// The remaining payload cannot fit, and no further reads will occur.
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-waited:
+		if waitErr != nil {
+			t.Fatal(waitErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("helper survived loss of its owner lease")
+	}
+}

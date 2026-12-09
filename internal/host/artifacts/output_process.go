@@ -33,6 +33,14 @@ func RunOutputHelper(args []string) (int, bool) {
 	if err != nil || len(raw) != size {
 		return 2, true
 	}
+	// Stdin remains open as long as the owner is alive. If the owner is
+	// terminated during a blocking native write, EOF retires this process
+	// without needing progress from the destination.
+	go func() {
+		var unused [1]byte
+		_, _ = os.Stdin.Read(unused[:])
+		syscall.Exit(2)
+	}()
 	output, status := outputHelperFiles()
 	err = output(raw)
 	var cause syscall.Errno
@@ -90,7 +98,9 @@ func writeOutputProcess(ctx context.Context, target *os.File, raw []byte) error 
 		if ctx.Err() == nil {
 			_, sendErr = payload.Write(raw)
 		}
-		_ = payload.Close()
+		if sendErr != nil {
+			_ = payload.Close()
+		}
 		var encoded [5]byte
 		count, readErr := io.ReadFull(reply, encoded[:])
 		if count != 4 || readErr != io.ErrUnexpectedEOF {
