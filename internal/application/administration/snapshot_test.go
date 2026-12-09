@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -106,6 +107,81 @@ func TestSnapshotAdministrationRefusesMalformedWireBeforeOwner(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("malformed snapshot reached publication owner")
 	}
+	if outcome, err := requestSnapshotBytes(t.Context(), path, []byte("next snapshot")); err != nil || outcome != Published || calls.Load() != 1 {
+		t.Fatalf("next publication = %q, %v, calls %d", outcome, err, calls.Load())
+	}
+}
+
+func TestSnapshotTailKeepsCommitDeadline(t *testing.T) {
+	for _, earlier := range []bool{false, true} {
+		name := "idle bound"
+		if earlier {
+			name = "original deadline"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started := time.Now()
+				first := started.Add(25 * time.Second)
+				second := started.Add(50 * time.Second)
+				commit := second.Add(time.Second)
+				limit := commit.Add(SnapshotTimeout)
+				owner := t.Context()
+				wantContextErr := context.Canceled
+				if earlier {
+					limit = commit.Add(4 * time.Second)
+					wantContextErr = context.DeadlineExceeded
+					var cancel context.CancelFunc
+					owner, cancel = context.WithDeadline(owner, limit)
+					defer cancel()
+				}
+				ctx, cancel := context.WithCancel(owner)
+				defer cancel()
+				watchdog := time.AfterFunc(SnapshotTimeout, cancel)
+				defer watchdog.Stop()
+				connection := &snapshotTimedInput{
+					bytes: []byte{'a', 'b', snapshotCommit, 'c', 'd'},
+					ready: []time.Time{first, second, commit, limit.Add(-2 * time.Second), limit.Add(-time.Second), limit.Add(time.Second)},
+				}
+				input := snapshotProgressReader{requestInput{connection: connection, deadline: started.Add(SnapshotTimeout)}, watchdog}
+				var staged bytes.Buffer
+				err := receiveSnapshotBody(ctx, &input, &staged, 2)
+				synctest.Wait()
+				if !errors.Is(err, errSnapshotUnreadTail) || staged.String() != "ab" || len(connection.bytes) != 0 {
+					t.Fatalf("staging = %q, %v, unread fixture bytes %d", &staged, err, len(connection.bytes))
+				}
+				if !time.Now().Equal(limit) || ctx.Err() != wantContextErr {
+					t.Fatalf("tail returned after %v with context error %v, want expiry at %v", time.Since(started), ctx.Err(), limit.Sub(started))
+				}
+			})
+		})
+	}
+}
+
+// snapshotTimedInput models byte readiness and a read deadline on the test clock.
+type snapshotTimedInput struct {
+	bytes    []byte
+	ready    []time.Time // one time per byte, then the time of EOF
+	deadline time.Time
+}
+
+func (input *snapshotTimedInput) SetReadDeadline(deadline time.Time) error {
+	input.deadline = deadline
+	return nil
+}
+
+func (input *snapshotTimedInput) Read(p []byte) (int, error) {
+	if !input.ready[0].Before(input.deadline) {
+		time.Sleep(time.Until(input.deadline))
+		return 0, os.ErrDeadlineExceeded
+	}
+	time.Sleep(time.Until(input.ready[0]))
+	if len(input.bytes) == 0 {
+		return 0, io.EOF
+	}
+	p[0] = input.bytes[0]
+	input.bytes = input.bytes[1:]
+	input.ready = input.ready[1:]
+	return 1, nil
 }
 
 type snapshotCleanupTestError struct{ error }
