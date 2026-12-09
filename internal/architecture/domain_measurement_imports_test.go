@@ -3,13 +3,14 @@ package architecture
 import "testing"
 
 func TestChannelMeasurementsCannotAdmitSDKOrForeignOwners(t *testing.T) {
+	policy := readImportRegistry(t, repositoryRoot(t))
 	for _, dependency := range []string{
 		"go.opentelemetry.io/otel/sdk/metric/metricdata",
 		modulePath + "/internal/diagnostics/telemetry",
 		modulePath + "/internal/domain/node",
 	} {
 		if domainMeasurementImportAllowed("internal/domain/route/channel/frame_schedule.go", dependency) ||
-			sourceImportAllowed("internal/domain/route/channel/frame_schedule.go", dependency) {
+			policy.allows("internal/domain/route/channel/frame_schedule.go", dependency) {
 			t.Fatalf("channel measurement admitted foreign dependency %s", dependency)
 		}
 	}

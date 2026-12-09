@@ -3,6 +3,7 @@ package architecture
 import "testing"
 
 func TestSuccessorIsolationPolicy(t *testing.T) {
+	policy := readImportRegistry(t, repositoryRoot(t))
 	for _, test := range []struct {
 		name, source, dependency string
 		allowed                  bool
@@ -402,7 +403,9 @@ func TestSuccessorIsolationPolicy(t *testing.T) {
 		{"Source retirement observer excludes State authority", "internal/domain/release/infrastructure/source_retirement_physical_observer_native_linux_test.go", modulePath + "/internal/domain/network/state", false},
 		{"Endpoint platform native qualification uses new Enrollment", "tests/e2e/endpointinstalled/endpoint_platform_native_linux_test.go", modulePath + "/internal/domain/enrollment", true},
 		{"Endpoint platform native qualification uses fresh Release", "tests/e2e/endpointinstalled/endpoint_platform_native_linux_test.go", modulePath + "/internal/domain/release", true},
-		{"Endpoint platform native qualification uses generation authorization", "tests/e2e/endpointinstalled/endpoint_platform_native_linux_test.go", modulePath + "/internal/domain/release/endpoint", true},
+		// Isolation permits this edge, but the existing package map does not grant it.
+		// TestBoundaryPermissionCannotReplaceRegistration retains the positive boundary assertion.
+		{"Endpoint platform generation authorization requires registration", "tests/e2e/endpointinstalled/endpoint_platform_native_linux_test.go", modulePath + "/internal/domain/release/endpoint", false},
 		{"Endpoint platform native qualification uses request grammar", "tests/e2e/endpointinstalled/endpoint_platform_native_linux_test.go", modulePath + "/internal/domain/endpoint/plan", true},
 		{"Endpoint platform native qualification uses unit contract", "tests/e2e/endpointinstalled/endpoint_platform_native_linux_test.go", modulePath + "/internal/host/systemd/unit", true},
 		{"Endpoint platform native qualification excludes old Endpoint", "tests/e2e/endpointinstalled/endpoint_platform_native_linux_test.go", modulePath + "/internal/domain/endpoint", false},
@@ -445,7 +448,7 @@ func TestSuccessorIsolationPolicy(t *testing.T) {
 		{"unsafe", "internal/domain/admission/check.go", "unsafe", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := sourceImportAllowed(test.source, test.dependency); got != test.allowed {
+			if got := policy.allows(test.source, test.dependency); got != test.allowed {
 				t.Fatalf("allowed = %v, want %v", got, test.allowed)
 			}
 		})

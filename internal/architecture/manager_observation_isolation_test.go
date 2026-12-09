@@ -37,6 +37,7 @@ func managerObservationConsumer(source string) bool {
 }
 
 func TestManagerObservationImportIsolation(t *testing.T) {
+	policy := readImportRegistry(t, repositoryRoot(t))
 	const observation = modulePath + "/" + managerObservationPackage
 	const manager = modulePath + "/internal/host/systemd"
 	for _, edge := range []struct {
@@ -54,7 +55,7 @@ func TestManagerObservationImportIsolation(t *testing.T) {
 		{"internal/host/systemd/observation/properties.go", manager, false},
 		{"internal/host/systemd/observation/properties.go", "github.com/godbus/dbus/v5", false},
 	} {
-		if actual := sourceImportAllowed(edge.source, edge.dependency); actual != edge.allow {
+		if actual := policy.allows(edge.source, edge.dependency); actual != edge.allow {
 			t.Errorf("%s imports %s: %t, want %t", edge.source, edge.dependency, actual, edge.allow)
 		}
 	}

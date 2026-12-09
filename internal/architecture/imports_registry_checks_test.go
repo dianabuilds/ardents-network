@@ -92,29 +92,68 @@ func assertPackageImports(t *testing.T, directory string, files []string, regist
 	}
 }
 
-// assertDocumentedFileImports compares the documented files with the
-// intersection of the package registry and the existing isolation rules.
-// Inspect each package's Go files, including tests and other platforms.
+// Every file grant must name an existing source and satisfy the independent
+// boundaries. Undocumented files receive no grant; comparing that lookup back
+// to itself would not provide a separate policy oracle.
 func assertDocumentedFileImports(t *testing.T, root string, packages map[string][]string, registry map[string]packageRegistration) {
 	t.Helper()
-	for edge, documented := range readDocumentedFileImports(t, root) {
-		if !registry[edge.owner].allowedImports[edge.dependency] {
+	policy := readImportRegistry(t, root)
+	for edge, documented := range policy.files {
+		if !registry[edge.owner].allowedImports[edge.dependency] && !policy.testOnly[edge.owner][edge.dependency] {
 			t.Errorf("file-specific import %s -> %s has no package-level registration", edge.owner, edge.dependency)
 			continue
 		}
-
-		dependency := modulePath + "/" + edge.dependency
+		existing := map[string]bool{}
 		for _, filename := range packages[filepath.Join(root, filepath.FromSlash(edge.owner))] {
-			name := filepath.Base(filename)
-			source := path.Join(edge.owner, name)
-			allowed := sourceImportAllowed(source, dependency) && routeMigrationBoundaryPermits(source, dependency)
-			if allowed != documented[name] {
-				t.Errorf("file-specific import %s -> %s: package map allows=%t, isolation allows=%t", source, edge.dependency, documented[name], allowed)
-			}
-			delete(documented, name)
+			existing[filepath.Base(filename)] = true
 		}
 		for name := range documented {
-			t.Errorf("file-specific import %s -> %s names a missing Go file", path.Join(edge.owner, name), edge.dependency)
+			source := path.Join(edge.owner, name)
+			if !existing[name] {
+				t.Errorf("file-specific import %s -> %s names a missing Go file", source, edge.dependency)
+				continue
+			}
+			dependency := modulePath + "/" + edge.dependency
+			if !sourceImportBoundaryPermits(source, dependency) || !routeMigrationBoundaryPermits(source, dependency) || !hostAuthorityBoundaryPermits(source, dependency) {
+				t.Errorf("file-specific import %s -> %s violates an independent boundary", source, edge.dependency)
+			}
+		}
+	}
+	for owner, dependencies := range policy.testOnly {
+		if owner != unregisteredTestDirectories {
+			files := packages[filepath.Join(root, filepath.FromSlash(owner))]
+			if len(files) == 0 {
+				t.Errorf("test-only owner has no files: %s", owner)
+			}
+			if _, registered := registry[owner]; registered {
+				t.Errorf("test-only owner duplicates a maintained package: %s", owner)
+			}
+			for _, filename := range files {
+				if !strings.HasSuffix(filename, "_test.go") {
+					t.Errorf("test-only owner contains implementation: %s", filename)
+				}
+			}
+		}
+		for dependency := range dependencies {
+			registration, exists := registry[dependency]
+			if !exists || registration.name == "main" {
+				t.Errorf("test-only owner %s permits non-importable package %s", owner, dependency)
+			}
+		}
+	}
+	for owner, files := range policy.selfTests {
+		if _, ok := registry[owner]; !ok {
+			t.Errorf("external test import names unregistered owner %s", owner)
+			continue
+		}
+		existing := map[string]bool{}
+		for _, filename := range packages[filepath.Join(root, filepath.FromSlash(owner))] {
+			existing[filepath.Base(filename)] = true
+		}
+		for name := range files {
+			if name != "all tests" && !existing[name] {
+				t.Errorf("external test import names missing file %s", path.Join(owner, name))
+			}
 		}
 	}
 }
