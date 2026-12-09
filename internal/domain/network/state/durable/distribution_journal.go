@@ -92,7 +92,7 @@ func (root *Root) commitControlWithPointerSync(name string, raw []byte, sync fun
 	} else if !os.IsNotExist(readErr) {
 		return readErr
 	}
-	staging, err := os.MkdirTemp(generations, ".stage-")
+	staging, err := os.MkdirTemp(generations, generationStagingPrefix)
 	if err != nil {
 		return err
 	}
@@ -157,7 +157,7 @@ func pruneSupersededControl(directory, generations string) error {
 
 // Only the directories that changed are synced.
 func cleanupStaging(journal, generations string) error {
-	for _, location := range []struct{ directory, prefix string }{{journal, ".current-"}, {generations, ".stage-"}} {
+	for _, location := range []struct{ directory, prefix string }{{journal, pointerStagingPrefix}, {generations, generationStagingPrefix}} {
 		entries, err := readBoundedDirectory(location.directory, maximumControlGenerations+2)
 		if err != nil {
 			return err

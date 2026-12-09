@@ -119,9 +119,9 @@ preserve the roots. Never delete a producer, lease or history by hand.
 
 - Clean completion: relaunch.
 - Staging that an interrupted State transaction left in the State root: no
-  repair. The next start, or `network inspect`, removes those names under the
-  State lease through the retained opening. A producer repair refuses them
-  until then and removes nothing itself. Staging of any other store, a
+  repair command. The next start, or `network inspect`, removes those names under the
+  State lease through the retained opening. A producer repair is admitted below
+  them and removes nothing itself. Staging of any other store, a
   pointer/floor/pending divergence or a role obligation: preserve the original
   bytes and refuse. Any wider repair needs its existing owner's separately
   admitted operation; manually deleting files or rerunning fresh preparation

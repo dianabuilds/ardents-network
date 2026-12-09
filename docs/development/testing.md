@@ -92,12 +92,15 @@ on every platform. `TestRetainedOpenRecoversAfterSIGKILLMidCommit`
 (`network/state/durable`) and `TestRetainedStateRecoversAfterSIGKILLMidAcceptance`
 (`network/state`) are Linux amd64 process-crash controls: they kill a real
 committing or accepting child, half of them stopped the moment its staging
-appears, and require the retained opening to read and commit, the next signed
-Epoch to be accepted, the repair reader to open once the retained opening
-removed the staging, and the staging of a live lease holder to survive. The
-read-only repair reader's own refusal of that staging stays pinned in
-`network/state/durable/retained_reader_test.go` and both repair refusal
-inventories. This establishes process-crash recovery, not power-loss durability.
+appears, and require the repair reader to read the committed history below the
+crash-left staging without removing it, the retained opening to read, commit
+and remove that staging, the next signed Epoch to be accepted, and the staging
+of a live lease holder to survive. The read-only repair reader's admission of
+that staging and its refusal of a staging name of another type are pinned in
+`network/state/durable/retained_reader_test.go`; both repair test files pin
+that Node and Source repair are admitted below it, and the native Source
+inspection suite pins that the launch inspection admits it and removes
+nothing. This establishes process-crash recovery, not power-loss durability.
 
 Retained State opening has positive source-selection checks for Linux, Windows
 and macOS, distinct from native Source deployment/inspection checks. Source

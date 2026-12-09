@@ -116,7 +116,9 @@ func TestSourceRepairDomainAdmissionRetainsBothLeasesAndHistories(t *testing.T) 
 }
 
 func TestSourceRepairRefusalsPreserveAllOriginalBytes(t *testing.T) {
-	for _, failure := range []string{"clean", "other-producer", "mismatched-duty", "missing-participation-pointer", "participation-stage", "participation-fifo", "state-stage", "floor-mismatch", "active-cycle", "pending", "exposure-history", "conflict", "corrupt-signed-generation", "clock"} {
+	// The staging of an interrupted State transaction is not a refusal: the
+	// repair reader reads below it.
+	for _, failure := range []string{"clean", "other-producer", "mismatched-duty", "missing-participation-pointer", "participation-stage", "participation-fifo", "floor-mismatch", "active-cycle", "pending", "exposure-history", "conflict", "corrupt-signed-generation", "clock"} {
 		t.Run(failure, func(t *testing.T) {
 			s := sourceRepairFixture(t)
 			if failure == "clean" || failure == "other-producer" || failure == "mismatched-duty" {
@@ -161,11 +163,7 @@ func TestSourceRepairRefusalsPreserveAllOriginalBytes(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "participation-stage":
-				if err := os.WriteFile(filepath.Join(s.config.localRoles, ".stage-recovery"), []byte("unresolved"), 0600); err != nil {
-					t.Fatal(err)
-				}
-			case "state-stage":
-				if err := os.WriteFile(filepath.Join(s.config.root, "distribution", ".current-recovery"), []byte("unresolved"), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(s.config.localRoles, ".stage-recovery"), []byte("unresolved"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			case "corrupt-signed-generation":
@@ -205,6 +203,61 @@ func TestSourceRepairRefusalsPreserveAllOriginalBytes(t *testing.T) {
 			}
 			if after := repairHistoryBytes(t, s.config.root, s.config.localRoles); !reflect.DeepEqual(before, after) {
 				t.Fatal("refusal changed retained bytes", failure)
+			}
+		})
+	}
+}
+
+// The repair reader reads below the staging that an interrupted State
+// transaction left. Source repair is admitted and touches no State byte before,
+// during or after its one participation commit. The next writable opening of
+// the Source removes that staging; repair never does.
+func TestSourceRepairAdmitsInterruptedStateStaging(t *testing.T) {
+	for _, leftover := range interruptedStateStaging {
+		t.Run(leftover.Name, func(t *testing.T) {
+			s := sourceRepairFixture(t)
+			clean := repairHistoryBytes(t, s.config.root)
+			if err := leftover.Plant(s.config.root); err != nil {
+				t.Fatal(err)
+			}
+			before := repairHistoryBytes(t, s.config.root, s.config.localRoles)
+			r, err := openSourceRepair(t.Context(), s.config)
+			if err != nil {
+				t.Fatalf("Source repair refused the staging of an interrupted State transaction: %v", err)
+			}
+			if after := repairHistoryBytes(t, s.config.root, s.config.localRoles); !reflect.DeepEqual(before, after) {
+				t.Fatal("repair admission changed history")
+			}
+			if err := r.close(); err != nil {
+				t.Fatal(err)
+			}
+			if after := repairHistoryBytes(t, s.config.root, s.config.localRoles); !reflect.DeepEqual(before, after) {
+				t.Fatal("closed repair changed history")
+			}
+			r, err = openSourceRepair(t.Context(), s.config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(r.roles.Remove(sourceProducer("server", s.config.root)), r.close()); err != nil {
+				t.Fatal(err)
+			}
+			for path, raw := range repairHistoryBytes(t, s.config.root) {
+				if !bytes.Equal(raw, before[path]) {
+					t.Fatal("repair changed signed State, floors or staging", path)
+				}
+			}
+			if err := s.retainSourceServer(); err != nil {
+				t.Fatal("new independent Claim refused after domain removal below interrupted staging", err)
+			}
+			serving, err := durable.OpenRetained(s.config.root, storageLimits())
+			if err != nil {
+				t.Fatalf("writable opening below the same staging: %v", err)
+			}
+			if err := serving.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if after := repairHistoryBytes(t, s.config.root); !reflect.DeepEqual(clean, after) {
+				t.Fatal("writable opening changed history below the staging it removed")
 			}
 		})
 	}
