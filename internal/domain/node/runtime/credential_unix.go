@@ -14,12 +14,12 @@ import (
 	"syscall"
 
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // loadCredential reads the original runtime certificate and key using the Node file policy.
 func loadCredential(certPath, keyPath string) (_ *credentialMaterial, result error) {
-	if !pathcheck.IsCleanAbsolute(certPath) || !pathcheck.IsCleanAbsolute(keyPath) {
+	if !pathsyntax.IsCleanAbsolute(certPath) || !pathsyntax.IsCleanAbsolute(keyPath) {
 		return nil, errors.New("invalid Node credential paths")
 	}
 	cert, err := readCredentialFile(certPath, false)
@@ -125,7 +125,7 @@ func protectedCredentialAccess(info os.FileInfo, uid, gid uint32) bool {
 }
 
 func protectedCredentialAncestors(path string) error {
-	if !pathcheck.IsCleanAbsolute(path) || path == "/" {
+	if !pathsyntax.IsCleanAbsolute(path) || path == "/" {
 		return errors.New("protected Node credential path unavailable")
 	}
 	for directory := filepath.Dir(path); ; directory = filepath.Dir(directory) {

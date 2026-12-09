@@ -1,4 +1,4 @@
-package pathcheck
+package pathsyntax
 
 import (
 	"path"

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // The route composition helpers are pure: root independence is a strict-path
@@ -17,22 +17,22 @@ func TestIndependentRouteRootsRequireStrictSeparatePaths(t *testing.T) {
 	base := t.TempDir()
 	entry := filepath.Join(base, "entry")
 	hosting := filepath.Join(base, "hosting")
-	if !pathcheck.DisjointRoots(entry, hosting) {
+	if !pathsyntax.DisjointRoots(entry, hosting) {
 		t.Fatal("independent strict roots refused")
 	}
-	if !pathcheck.DisjointRoots(entry) {
+	if !pathsyntax.DisjointRoots(entry) {
 		t.Fatal("single strict root refused")
 	}
-	if pathcheck.DisjointRoots(entry, entry) {
+	if pathsyntax.DisjointRoots(entry, entry) {
 		t.Fatal("duplicate root accepted")
 	}
-	if pathcheck.DisjointRoots(entry, filepath.Join(entry, "child")) {
+	if pathsyntax.DisjointRoots(entry, filepath.Join(entry, "child")) {
 		t.Fatal("nested root accepted")
 	}
-	if pathcheck.DisjointRoots(filepath.Join(entry, "child"), entry) {
+	if pathsyntax.DisjointRoots(filepath.Join(entry, "child"), entry) {
 		t.Fatal("nested root accepted in reverse order")
 	}
-	if pathcheck.DisjointRoots("relative", hosting) {
+	if pathsyntax.DisjointRoots("relative", hosting) {
 		t.Fatal("non-strict root accepted")
 	}
 }

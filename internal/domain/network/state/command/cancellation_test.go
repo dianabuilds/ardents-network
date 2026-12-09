@@ -90,11 +90,16 @@ func signedIntakeDeclaration(t *testing.T, root string) offlineDeclaration {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Native root I/O must not turn the positive cancellation control into a
+	// clock-confidence failure. Keep both fixture observations advancing with
+	// elapsed time, as the State owner's monotonic observation does.
+	origin := time.Now()
+	clock := func() time.Time { return now.Add(time.Since(origin)) }
 	return offlineDeclaration{
 		Config: state.Config{Root: root, NetworkID: networkID,
 			Authorities: map[[32]byte]ed25519.PublicKey{sha256.Sum256(public): public},
 			Threshold:   1, ClosedProfileAuthority: public, AcceptedProfile: "ardents-route-v3",
-			Now: now, ClockObservation: now},
+			Clock: clock, ObserveClock: clock},
 		Epoch: epoch.Raw, Inputs: epoch.Inputs, Materials: epoch.Materials,
 	}
 }
