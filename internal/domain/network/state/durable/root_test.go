@@ -4,11 +4,61 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestStateGenerationCapacityPreservesHistory(t *testing.T) {
+	path := t.TempDir()
+	root, err := Open(path, testLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 64; i++ {
+		g := Generation{Name: fmt.Sprintf("%064x", i+1), Epoch: []byte(fmt.Sprintf("epoch-%d", i)), Inputs: [][]byte{[]byte("input")}, Activate: true}
+		if err := root.CommitState(g); err != nil {
+			t.Fatalf("commit %d: %v", i, err)
+		}
+	}
+	last := Generation{Name: fmt.Sprintf("%064x", 64), Epoch: []byte("epoch-63"), Inputs: [][]byte{[]byte("input")}, Activate: true}
+	refused := Generation{Name: fmt.Sprintf("%064x", 65), Epoch: []byte("next"), Activate: true}
+	if err := root.CommitState(refused); !errors.Is(err, ErrStateGenerationCapacity) || errors.Is(err, ErrPointerSyncUncertain) {
+		t.Fatalf("capacity refusal: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(path, "generations", refused.Name)); !os.IsNotExist(err) {
+		t.Fatalf("unexpected generation: %v", err)
+	}
+	if err := root.CommitState(last); err != nil {
+		t.Fatalf("exact retry: %v", err)
+	}
+	changed := last
+	changed.Epoch = []byte("changed")
+	if err := root.CommitState(changed); err == nil || errors.Is(err, ErrStateGenerationCapacity) {
+		t.Fatalf("immutable mismatch: %v", err)
+	}
+	first := Generation{Name: fmt.Sprintf("%064x", 1), Epoch: []byte("epoch-0"), Inputs: [][]byte{[]byte("input")}, Activate: true}
+	if err := root.CommitState(first); err != nil {
+		t.Fatalf("activate existing: %v", err)
+	}
+	if err := root.CommitState(last); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path, testLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	current, values, err := reopened.LoadState()
+	if err != nil || current != last.Name || len(values) != 64 {
+		t.Fatalf("reopen: current=%q count=%d err=%v", current, len(values), err)
+	}
+}
 
 func testLimits() Limits {
 	return Limits{EpochBytes: 1 << 20, RecordBytes: 32 << 10, ClosedProfileBytes: 64 << 10}

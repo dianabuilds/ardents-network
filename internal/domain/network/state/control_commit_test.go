@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -19,6 +20,29 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/journal"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 )
+
+func TestActiveDecisionCapacityRefusalDoesNotPublish(t *testing.T) {
+	s, current := newControlCommitFixture(t, false)
+	for i := 1; i <= 63; i++ {
+		g := durable.Generation{Name: fmt.Sprintf("%064x", i), Epoch: []byte("synthetic epoch")}
+		if g.Name == current.Snapshot.Generation {
+			t.Fatal("fixture name collision")
+		}
+		if err := s.storage.CommitState(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := current
+	next.Snapshot.Generation = fmt.Sprintf("%064x", 64)
+	next.EpochBytes = []byte("synthetic successor")
+	next.Header.Digest = sha256.Sum256(next.EpochBytes)
+	before := s.distribution
+	controlCalled := false
+	err := s.commitActiveDecisionWithControl(&next, before, func(string, []byte) error { controlCalled = true; return nil })
+	if !errors.Is(err, durable.ErrStateGenerationCapacity) || errors.Is(err, durable.ErrPointerSyncUncertain) || controlCalled || s.current.Header.Digest != current.Header.Digest || !reflect.DeepEqual(s.distribution, before) {
+		t.Fatalf("capacity result: err=%v control=%t current=%x", err, controlCalled, s.current.Header.Digest)
+	}
+}
 
 func TestUncertainControlCommitRetiresLiveStateAndRetainsFloor(t *testing.T) {
 	s, current := newControlCommitFixture(t, false)

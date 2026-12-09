@@ -15,6 +15,9 @@ const (
 	maximumStateGenerations = 64
 )
 
+// ErrStateGenerationCapacity indicates that no new immutable generation fits.
+var ErrStateGenerationCapacity = errors.New("state generation capacity exhausted")
+
 // Generation is one opaque immutable State generation. Its meaning is
 // verified by the State acceptance path before it becomes current.
 type Generation struct {
@@ -89,6 +92,18 @@ func (root *Root) CommitState(generation Generation) error {
 		}
 	}
 	generationsRoot := filepath.Join(root.path, "generations")
+	final := filepath.Join(generationsRoot, generation.Name)
+	if _, err := os.Stat(final); os.IsNotExist(err) {
+		entries, scanErr := readBoundedDirectory(generationsRoot, maximumStateGenerations)
+		if scanErr != nil {
+			return fmt.Errorf("scan state generations: %w", scanErr)
+		}
+		if len(entries) >= maximumStateGenerations {
+			return ErrStateGenerationCapacity
+		}
+	} else if err != nil {
+		return err
+	}
 	staging, err := os.MkdirTemp(generationsRoot, generationStagingPrefix)
 	if err != nil {
 		return fmt.Errorf("create state generation staging: %w", err)
@@ -102,7 +117,6 @@ func (root *Root) CommitState(generation Generation) error {
 	if err := writeStateGeneration(staging, generation); err != nil {
 		return err
 	}
-	final := filepath.Join(generationsRoot, generation.Name)
 	if info, statErr := os.Stat(final); statErr == nil {
 		if !info.IsDir() || !stateGenerationMatches(final, generation, root.limits) {
 			return errors.New("existing immutable state generation disagrees with supplied bytes")
