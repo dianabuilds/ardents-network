@@ -893,6 +893,12 @@ supervisor, or Network effect.
 
 ## `ardents-custody`
 
+On Linux and macOS, the first interrupt or SIGTERM cancels work in
+`ardents-next` and `ardents-custody`. A second interrupt or SIGTERM during
+cleanup takes its normal operating-system action. Custody bounds the wait
+for a blocked prompt or diagnostic stream during cancellation and restores
+the terminal settings as part of normal cancellation.
+
 The offline Authority operator obtains the standalone executable for the
 intended release and platform. Obtain its release identity, filename, and
 lowercase SHA-256 digest from the authenticated release owner through a
@@ -998,7 +1004,8 @@ the private Administration socket. It refuses an unavailable, uncommitted, or
 withdrawn publication; it neither publishes nor retries. The output is an
 interruptible terminal or pipe presentation and is absent from ordinary
 diagnostics. Interrupt or SIGTERM cancels presentation, reports
-`link cancelled`, and exits with status 2.
+`link cancelled` if standard error is available, and exits with status 2
+even when the diagnostic stream is full.
 If the Administration request reaches its 15-second deadline, the command
 reports `link timed out` and exits with status 2.
 

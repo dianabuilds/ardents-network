@@ -157,6 +157,8 @@ func offlineOperatorImportAllowed(source, dependency string) bool {
 		case modulePath + "/internal/domain/network/source", modulePath + "/internal/domain/network/source/servingdeclaration":
 			return true
 		}
+	case "internal/domain/node/provisioning/runtimeplan/command.go":
+		return dependency == modulePath+"/internal/host/artifacts"
 	case "internal/domain/node/provisioning/runtimeplan/command_test.go":
 		return dependency == modulePath+"/internal/domain/admission/issuance" || dependency == modulePath+"/internal/domain/network/state" || dependency == modulePath+"/internal/domain/node/plan"
 	case "internal/domain/node/provisioning/runtimeplan/prepare.go":

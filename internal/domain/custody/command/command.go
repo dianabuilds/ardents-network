@@ -8,6 +8,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
 	"github.com/dianabuilds/ardents-network/internal/domain/custody"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 var errUsage = errors.New("usage: ardents-custody <create-service-authority|issue-service-credential|create-admission-authority|issue-admission-permission|verify-record|export-recovery-bundle|restore-recovery-bundle|purge-record> [flags]")
@@ -24,8 +25,11 @@ func Run(ctx context.Context, arguments []string, output, prompts io.Writer, ter
 				if prompts != nil {
 					// Terminal prompts need not end with a newline; observations must be
 					// standalone records and must never absorb the preceding private text.
-					_, _ = io.WriteString(prompts, "\n")
-					_ = runtimeevent.WriteCommand(prompts, observation.Operation, "command", outcome)
+					report, finish := artifacts.FinalOutput(ctx, prompts)
+					defer finish()
+					if _, err := io.WriteString(report, "\n"); err == nil {
+						_ = runtimeevent.WriteCommand(report, observation.Operation, "command", outcome)
+					}
 				}
 			}()
 		}

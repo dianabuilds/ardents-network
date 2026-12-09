@@ -9,19 +9,11 @@ import (
 	"io"
 	"os"
 	"runtime"
-	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
-
-func TestMain(m *testing.M) {
-	if code, handled := RunOutputHelper(os.Args[1:]); handled {
-		syscall.Exit(code)
-	}
-	os.Exit(m.Run())
-}
 
 func TestBorrowedPipeOutputPreservesAliases(t *testing.T) {
 	writers := map[string]func(context.Context, io.Writer, []byte) error{

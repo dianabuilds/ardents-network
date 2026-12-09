@@ -18,6 +18,7 @@ type outputKind uint8
 const (
 	receiptOutput outputKind = iota
 	reportOutput
+	cliOutput
 )
 
 // WriteReceipt completes one bounded write to the caller-owned output.
@@ -34,15 +35,17 @@ func WriteReport(parent context.Context, out io.Writer, raw []byte) error {
 	return writeOutput(parent, out, raw, reportOutput)
 }
 
+func writeCLIOutput(ctx context.Context, out io.Writer, raw []byte) error {
+	return writeOutput(ctx, out, raw, cliOutput)
+}
+
 func writeOutput(parent context.Context, out io.Writer, raw []byte, kind outputKind) error {
 	ctx, cancel := context.WithTimeout(parent, time.Second)
 	defer cancel()
 	file, native := out.(*os.File)
 	if !native {
-		if kind == receiptOutput {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
+		if err := ctx.Err(); err != nil && kind != reportOutput {
+			return err
 		}
 		count, err := out.Write(raw)
 		switch {
@@ -59,8 +62,11 @@ func writeOutput(parent context.Context, out io.Writer, raw []byte, kind outputK
 	if err != nil {
 		return err
 	}
+	if kind == cliOutput && info.Mode().IsRegular() {
+		return writeDirect(ctx, out, raw)
+	}
 	if info.Mode()&(os.ModeNamedPipe|os.ModeCharDevice|os.ModeSocket) == 0 {
-		if kind == reportOutput {
+		if kind != receiptOutput {
 			return errors.New("command report requires interruptible output")
 		}
 		return errors.New("artifact receipt requires interruptible native output")
