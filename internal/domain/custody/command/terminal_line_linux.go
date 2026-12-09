@@ -68,7 +68,7 @@ func readTerminalLine(ctx context.Context, file *os.File, secret bool, ready fun
 				continue
 			}
 		}
-		if len(value) >= 1024 {
+		if len(value) >= terminalLineLimit {
 			return value, errors.New("custody terminal input exceeds bound")
 		}
 		value = append(value, one[0])

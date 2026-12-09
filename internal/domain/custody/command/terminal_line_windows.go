@@ -2,6 +2,7 @@ package command
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -50,7 +51,7 @@ func readTerminalLine(ctx context.Context, file *os.File, secret bool, ready fun
 				err = ready()
 			}
 			if err == nil {
-				value, err = bufio.NewReader(io.LimitReader(file, 1025)).ReadBytes('\n')
+				value, err = readWindowsConfirmationLine(file)
 			}
 		}
 		completed <- outcome{value, err}
@@ -85,14 +86,28 @@ finished:
 	close(release)
 	<-joined
 	err := errors.Join(result.err, ctx.Err(), cancelErr, closeErr)
-	if len(result.value) > 1024 {
-		err = errors.Join(err, errors.New("custody terminal input exceeds bound"))
-	}
 	if err != nil {
 		clear(result.value)
 		return nil, err
 	}
 	return result.value, nil
+}
+
+// Reserve room for CRLF so a full content line still reaches its delimiter.
+func readWindowsConfirmationLine(reader io.Reader) ([]byte, error) {
+	line, err := bufio.NewReader(io.LimitReader(reader, terminalLineLimit+2)).ReadBytes('\n')
+	if err == nil {
+		line = bytes.TrimSuffix(line, []byte("\n"))
+		line = bytes.TrimSuffix(line, []byte("\r"))
+	}
+	if len(line) > terminalLineLimit {
+		err = errors.Join(err, errors.New("custody terminal input exceeds bound"))
+	}
+	if err != nil {
+		clear(line)
+		return nil, err
+	}
+	return line, nil
 }
 
 // readWindowsSecret reads finite bytes with echo and processed Ctrl+C disabled.
@@ -141,7 +156,7 @@ func readWindowsSecret(file *os.File, ready func() error) (value []byte, resultE
 			}
 			continue
 		}
-		if len(value) >= 1024 {
+		if len(value) >= terminalLineLimit {
 			return value, errors.New("custody terminal input exceeds bound")
 		}
 		value = append(value, one[0])
