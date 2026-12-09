@@ -97,7 +97,7 @@ func TestQUICPhysicalRetirementInterruptsStartedWrite(t *testing.T) {
 			}
 			var witness <-chan struct{}
 			if node && !scenario.remote {
-				witness = connection.(interface{ CloseStarted() <-chan struct{} }).CloseStarted()
+				witness = connection.(*nodeCarrier).closeStarted
 				if witness == nil {
 					t.Fatal("missing original close witness")
 				}

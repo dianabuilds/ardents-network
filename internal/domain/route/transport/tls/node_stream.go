@@ -22,9 +22,6 @@ type nodeCarrier struct {
 	socket  *nativeSocket
 }
 
-// CloseStarted reports the original socket closing write admission.
-func (carrier *nodeCarrier) CloseStarted() <-chan struct{} { return carrier.socket.closeStarted }
-
 func (carrier *nodeCarrier) Close() error {
 	carrier.once.Do(func() {
 		carrier.closed.Store(true)

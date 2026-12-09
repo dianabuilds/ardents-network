@@ -42,9 +42,6 @@ func (carrier *nodeCarrier) SetDeadline(deadline time.Time) error {
 	return classifyIOError(carrier.stream.SetDeadline(quicDeadline(deadline)))
 }
 
-// CloseStarted reports the original Carrier closing I/O admission.
-func (carrier *nodeCarrier) CloseStarted() <-chan struct{} { return carrier.closeStarted }
-
 func (carrier *nodeCarrier) Close() error {
 	carrier.closeOnce.Do(func() {
 		carrier.closed.Store(true)
