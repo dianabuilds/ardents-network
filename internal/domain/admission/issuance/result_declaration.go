@@ -16,9 +16,10 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/quota"
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
+	"github.com/dianabuilds/ardents-network/internal/encoding/utctime"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // ResultSetup is detached filesystem and pin configuration. Runtime owners
@@ -302,7 +303,7 @@ func admissionHex(value string, n int) ([]byte, error) {
 	return raw, nil
 }
 func admissionTime(value string) (time.Time, error) {
-	t, ok := strictjson.ParseUTCSecond(value)
+	t, ok := utctime.ParseSecond(value)
 	if !ok {
 		return time.Time{}, errors.New("invalid-input")
 	}

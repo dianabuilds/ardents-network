@@ -17,9 +17,9 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
+	"github.com/dianabuilds/ardents-network/internal/encoding/utctime"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 var errSourceTrustPreparation = errors.New("source public trust preparation unavailable")
@@ -125,7 +125,7 @@ func validSourcePublicFile(raw []byte) bool {
 }
 
 func sourcePreparationTime(text string) (time.Time, error) {
-	value, ok := strictjson.ParseUTCSecond(text)
+	value, ok := utctime.ParseSecond(text)
 	if !ok {
 		return time.Time{}, errSourceTrustPreparation
 	}

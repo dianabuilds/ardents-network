@@ -11,8 +11,8 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment"
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
 	generationauthorization "github.com/dianabuilds/ardents-network/internal/domain/release/endpoint"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // ErrPlatformIncompatible indicates that the initial distribution targets a

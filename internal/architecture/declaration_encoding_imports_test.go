@@ -1,6 +1,6 @@
 package architecture
 
-func strictJSONConsumer(source string) bool {
+func declarationEncodingConsumer(source string) bool {
 	switch source {
 	case "cmd/ardents-next/admission_console.go",
 		"cmd/ardents-next/hosting_config.go",

@@ -23,8 +23,8 @@ func explicitImportResult(allowed bool) importPermission {
 }
 
 func sourceImportBoundaryPermits(source, dependency string) bool {
-	if dependency == modulePath+"/internal/strictjson" {
-		return strictJSONConsumer(source)
+	if dependency == modulePath+"/internal/encoding/strictjson" || dependency == modulePath+"/internal/encoding/utctime" {
+		return declarationEncodingConsumer(source)
 	}
 	if dependency == modulePath+"/internal/domain/network/state/journal" {
 		return path.Dir(source) == "internal/domain/network/state"

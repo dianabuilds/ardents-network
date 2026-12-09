@@ -4,7 +4,7 @@ import (
 	"errors"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 )
 
 // offlineDeclaration contains detached inputs for one local State operation.

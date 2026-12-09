@@ -239,6 +239,15 @@ with `hex.EncodeToString` of the authenticated digest (the one deliberate
 tightening; no reachable acceptance is lost). A shared validation atom does not
 merge roots, custody or authority owners.
 
+The pure declaration grammars live under `internal/encoding`: `strictjson`
+checks exact field names, unique keys and fixed array lengths; `utctime` admits
+only canonical RFC3339 UTC whole-second text. UTC parsing is independent of
+JSON decoding. Publication command, Admission issuance, Node public declarations
+and Endpoint Source trust preparation consume the time grammar. Each caller
+retains required fields, semantic validation, time bounds and refusal prose;
+neither leaf observes a clock or supplies authority. The `encoding` directory
+is a grouping, not a Go package or an implicit import permission.
+
 Source artifact authentication in `internal/domain/release/infrastructure` joins the
 Release verifier before returning inspection facts. Enrollment owns original
 distribution provenance and the initial pin. Release owns retained trust and
