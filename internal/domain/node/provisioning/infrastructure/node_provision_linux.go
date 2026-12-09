@@ -20,6 +20,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 func runNodeProvision(parent context.Context, role nodeProvisioningRole, args []string, out io.Writer) error {
@@ -46,7 +47,7 @@ func runNodeProvision(parent context.Context, role nodeProvisioningRole, args []
 		if err != nil {
 			return err
 		}
-		return artifacts.WriteReceipt(ctx, out, append(raw, '\n'))
+		return commandoutput.WriteReceipt(ctx, out, append(raw, '\n'))
 	}
 	var result []byte
 	var err error
@@ -91,7 +92,7 @@ func runNodeProvision(parent context.Context, role nodeProvisioningRole, args []
 	if err != nil {
 		return err
 	}
-	return errors.Join(artifacts.WriteReceipt(ctx, out, append(raw, '\n')), finalCheck())
+	return errors.Join(commandoutput.WriteReceipt(ctx, out, append(raw, '\n')), finalCheck())
 }
 
 type nodeProvisionResult struct {

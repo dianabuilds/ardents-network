@@ -21,6 +21,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
 	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
@@ -61,7 +62,7 @@ func runNodeReleaseCommand(parent context.Context, role nodeReleaseRole, args []
 	if err != nil {
 		return err
 	}
-	return artifactio.WriteReceipt(ctx, out, append(raw, '\n'))
+	return commandoutput.WriteReceipt(ctx, out, append(raw, '\n'))
 }
 func nodeReleaseFailure(role nodeReleaseRole, err error) error {
 	switch role {

@@ -11,6 +11,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/inspection"
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 func runSourceInspection(parent context.Context, args []string, out, diagnostic io.Writer) int {
@@ -34,7 +35,7 @@ func runSourceInspection(parent context.Context, args []string, out, diagnostic 
 		ObjectDigest [32]byte `json:"object_digest"`
 		Payload      []byte   `json:"payload"`
 	}{"source.inspect-latest", response.Status, response.ObjectDigest, response.Payload})
-	if err != nil || artifacts.WriteReceipt(ctx, out, append(raw, '\n')) != nil {
+	if err != nil || commandoutput.WriteReceipt(ctx, out, append(raw, '\n')) != nil {
 		return 1
 	}
 	return 0
@@ -44,7 +45,7 @@ func writeInspectionDiagnostic(ctx context.Context, diagnostic io.Writer, code i
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	report, finish := artifacts.FinalOutput(ctx, diagnostic)
+	report, finish := commandoutput.Final(ctx, diagnostic)
 	defer finish()
 	if _, err := fmt.Fprintln(report, message); err != nil {
 		return 2

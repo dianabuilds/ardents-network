@@ -12,7 +12,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/operator"
 	endpointcommand "github.com/dianabuilds/ardents-network/internal/domain/endpoint/command"
 	nodereceive "github.com/dianabuilds/ardents-network/internal/domain/node/receive"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 func run(ctx context.Context, arguments []string, out, diagnostic io.Writer) (code int) {
@@ -31,10 +31,10 @@ func run(ctx context.Context, arguments []string, out, diagnostic io.Writer) (co
 				report := diagnostic
 				if candidate == "application.link" {
 					if code == 0 {
-						report = artifacts.CommandOutput(ctx, diagnostic)
+						report = commandoutput.Writer(ctx, diagnostic)
 					} else {
 						var finish context.CancelFunc
-						report, finish = artifacts.FinalOutput(ctx, diagnostic)
+						report, finish = commandoutput.Final(ctx, diagnostic)
 						defer finish()
 					}
 				}

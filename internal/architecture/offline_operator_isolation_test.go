@@ -103,8 +103,6 @@ func offlineOperatorImportAllowed(source, dependency string) bool {
 	}
 
 	switch source {
-	case "internal/host/artifacts/receipt_unix.go", "internal/host/artifacts/output_process_unix_test.go":
-		return dependency == "golang.org/x/sys/unix"
 	case "internal/domain/network/source/preparation/state_files_linux.go":
 		switch dependency {
 		case modulePath + "/internal/domain/network/duty", modulePath + "/internal/domain/network/source", modulePath + "/internal/domain/network/source/servingdeclaration", modulePath + "/internal/domain/network/state", modulePath + "/internal/host/artifacts", modulePath + "/internal/host/process", modulePath + "/internal/domain/node/plan":

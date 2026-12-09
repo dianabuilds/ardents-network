@@ -1,4 +1,4 @@
-package artifacts
+package commandoutput
 
 import (
 	"context"
@@ -11,10 +11,10 @@ type commandOutput struct {
 	out io.Writer
 }
 
-// CommandOutput binds local CLI writes to cancellation and a one-second
+// Writer binds local CLI writes to cancellation and a one-second
 // native stream write limit. Ordinary regular files and synchronous in-memory
 // projections use their original writer. The caller retains the output.
-func CommandOutput(ctx context.Context, out io.Writer) io.Writer {
+func Writer(ctx context.Context, out io.Writer) io.Writer {
 	return commandOutput{ctx, out}
 }
 
@@ -31,14 +31,14 @@ func (w commandOutput) Write(raw []byte) (int, error) {
 	return len(raw), nil
 }
 
-// FinalOutput gives a short terminal report a chance to reach an available
+// Final gives a short terminal report a chance to reach an available
 // sink after cancellation. A single grace period covers the canceled report.
-func FinalOutput(ctx context.Context, out io.Writer) (io.Writer, context.CancelFunc) {
+func Final(ctx context.Context, out io.Writer) (io.Writer, context.CancelFunc) {
 	if ctx.Err() == nil {
-		return CommandOutput(ctx, out), func() {}
+		return Writer(ctx, out), func() {}
 	}
 	report, cancel := context.WithTimeout(context.WithoutCancel(ctx), 100*time.Millisecond)
-	return CommandOutput(report, out), cancel
+	return Writer(report, out), cancel
 }
 
 func writeDirect(ctx context.Context, out io.Writer, raw []byte) error {

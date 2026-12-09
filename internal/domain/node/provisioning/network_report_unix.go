@@ -4,10 +4,10 @@ package provisioning
 
 import (
 	"context"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"io"
 )
 
 func writeNetworkArtifactReport(ctx context.Context, out io.Writer, raw []byte) error {
-	return artifacts.WriteReport(ctx, out, raw)
+	return commandoutput.WriteReport(ctx, out, raw)
 }

@@ -500,7 +500,7 @@ source-process-check:
 .PHONY: network-preparation-check network-preparation-compile-check
 network-preparation-check:
 	@test "$(HEADLESS_GOOS)" = linux || (echo "network-preparation-check requires Linux"; exit 2)
-	go test -race ./internal/host/artifacts -run '^TestWriteReportJoinsCanceledFullPipe$$' -count=1 -timeout=3m
+	go test -race ./internal/host/commandoutput -run '^TestWriteReportJoinsCanceledFullPipe$$' -count=1 -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_preparation_native ./tests/e2e/node -run '^TestNetworkPreparation' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_preparation_native ./internal/domain/node/provisioning/networkpreparation -run '^TestNetworkPreparation' -count=1 -v -timeout=3m
 
@@ -516,7 +516,7 @@ network-preparation-compile-check:
 
 network-signing-check:
 	@test "$(HEADLESS_GOOS)" = linux || (echo "network-signing-check requires Linux root and root-controlled TMPDIR"; exit 2)
-	go test -race ./internal/host/artifacts -run '^TestWriteReportJoinsCanceledFullPipe$$' -count=1 -timeout=3m
+	go test -race ./internal/host/commandoutput -run '^TestWriteReportJoinsCanceledFullPipe$$' -count=1 -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/endpoint -run '^TestSourcePreparationNative(CommittedPublicInputs|CommitmentsAndCustody|OriginalProcessCuts|PartialWrite|ReferenceExpiry|Child)$$' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure -run '^Test(NetworkSigning|SourcePreparationNative)' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false -tags network_signing_native ./tests/e2e/node -run '^Test(NetworkSigning(NodeCertificate(Command|Receipt)|StaticNativeRefusals|CommandsGenuineStateChain|Infrastructure(Preparation|RoleInventories)|InitialKeys(Command|StateChain|ReceiptFailure|BlockedReceipt|StaticRefusals))|SourcePreparationNative(PublicOnlyCommand|ReceiptFailure))$$' -count=1 -v -timeout=3m

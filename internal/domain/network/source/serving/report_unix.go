@@ -5,9 +5,8 @@ package serving
 import (
 	"context"
 	"encoding/json"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"io"
-
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // WriteFailureReport projects the original failure onto the bounded command report.
@@ -23,5 +22,5 @@ func WriteFailureReport(out io.Writer, phase string, operation error) error {
 	if err != nil {
 		return err
 	}
-	return artifacts.WriteReport(context.Background(), out, append(raw, '\n'))
+	return commandoutput.WriteReport(context.Background(), out, append(raw, '\n'))
 }

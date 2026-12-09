@@ -6,7 +6,7 @@ import (
 	"io"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/timeline"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 func runDiagnostics(ctx context.Context, args []string, input io.ReadCloser, output, diagnostic io.Writer) int {
@@ -14,8 +14,8 @@ func runDiagnostics(ctx context.Context, args []string, input io.ReadCloser, out
 		fmt.Fprintln(diagnostic, "usage: ardents-next diagnostics timeline")
 		return 2
 	}
-	if err := timeline.Project(ctx, input, artifacts.CommandOutput(ctx, output)); err != nil {
-		report, finish := artifacts.FinalOutput(ctx, diagnostic)
+	if err := timeline.Project(ctx, input, commandoutput.Writer(ctx, output)); err != nil {
+		report, finish := commandoutput.Final(ctx, diagnostic)
 		defer finish()
 		fmt.Fprintln(report, err)
 		return 1

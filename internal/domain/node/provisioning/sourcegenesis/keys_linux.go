@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 func runSourceInitialKeys(parent context.Context, args []string, out io.Writer) error {
@@ -36,7 +37,7 @@ func runSourceInitialKeys(parent context.Context, args []string, out io.Writer) 
 	if err != nil {
 		return err
 	}
-	return artifacts.WriteReceipt(ctx, out, append(raw, '\n'))
+	return commandoutput.WriteReceipt(ctx, out, append(raw, '\n'))
 }
 
 // Fixed two-key offline birth, not a generic key service. It creates no NodeID,

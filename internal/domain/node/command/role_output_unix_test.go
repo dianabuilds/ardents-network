@@ -17,11 +17,11 @@ import (
 	"time"
 
 	noderuntime "github.com/dianabuilds/ardents-network/internal/domain/node/runtime"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 func TestMain(m *testing.M) {
-	if code, handled := artifacts.RunOutputHelper(os.Args[1:]); handled {
+	if code, handled := commandoutput.RunHelper(os.Args[1:]); handled {
 		syscall.Exit(code)
 	}
 	os.Exit(m.Run())

@@ -563,7 +563,8 @@ func TestCohort2aDomainDetagSelection(t *testing.T) {
 			"internal/domain/network/source/serving/inputs_unix_test.go",
 			"internal/domain/network/source/serving/supervision_unix_test.go",
 			"internal/host/artifacts/observed_inputs_unix.go",
-			"internal/host/artifacts/receipt_unix.go",
+			"internal/host/artifacts/refusal_unix.go",
+			"internal/host/commandoutput/write_unix.go",
 		} {
 			selected, err := profile.MatchFile(path.Join(root, path.Dir(name)), path.Base(name))
 			if err != nil {
@@ -817,6 +818,33 @@ func TestEd25519CodecAndBehaviorTestsArePortable(t *testing.T) {
 			selected, err := profile.MatchFile(directory, name)
 			if err != nil || !selected {
 				t.Errorf("%s excluded on %s: %v", name, target, err)
+			}
+		}
+	}
+}
+
+// Output native mechanisms retain the same platform selection after extraction.
+func TestCommandOutputPlatformSelection(t *testing.T) {
+	root := repositoryRoot(t)
+	for _, target := range []string{"linux", "darwin", "windows", "freebsd"} {
+		profile := build.Default
+		profile.GOOS, profile.GOARCH, profile.CgoEnabled = target, "amd64", false
+		native := target == "linux" || target == "darwin" || target == "windows"
+		unix := target == "linux" || target == "darwin"
+		for name, want := range map[string]bool{
+			"writer.go": true, "doc.go": true,
+			"write_unix.go": unix, "process_unix.go": unix, "process_unix_test.go": unix, "retry_unix_test.go": unix,
+			"write_linux_test.go": target == "linux",
+			"write_windows.go":    target == "windows", "process_windows.go": target == "windows",
+			"process.go": native, "writer_native_test.go": native,
+			"write_other.go": !native, "process_other.go": !native,
+		} {
+			selected, err := profile.MatchFile(path.Join(root, "internal/host/commandoutput"), name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if selected != want {
+				t.Errorf("%s on %s: selected=%v, want %v", name, target, selected, want)
 			}
 		}
 	}

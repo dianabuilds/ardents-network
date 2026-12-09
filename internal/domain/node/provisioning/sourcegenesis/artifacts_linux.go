@@ -20,6 +20,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 type sourceInitialID [32]byte
@@ -96,7 +97,7 @@ func runSourceInitialNetwork(parent context.Context, args []string, out io.Write
 	if err != nil {
 		return err
 	}
-	return artifacts.WriteReceipt(ctx, out, append(raw, '\n'))
+	return commandoutput.WriteReceipt(ctx, out, append(raw, '\n'))
 }
 
 func prepareSourceInitialNetwork(ctx context.Context, args []string, observe func(string, *os.File)) (result []byte, returned error) {

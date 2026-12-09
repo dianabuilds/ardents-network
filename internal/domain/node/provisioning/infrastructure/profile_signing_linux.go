@@ -17,6 +17,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
 	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 // Only this fixed profile purpose may use the original matching State key.
@@ -152,5 +153,5 @@ func runNodeProfileProvision(parent context.Context, role nodeProvisioningRole, 
 	if err != nil {
 		return err
 	}
-	return errors.Join(artifacts.WriteReceipt(ctx, out, append(raw, '\n')), check())
+	return errors.Join(commandoutput.WriteReceipt(ctx, out, append(raw, '\n')), check())
 }

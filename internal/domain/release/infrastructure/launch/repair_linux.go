@@ -16,6 +16,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	nodeplan "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"github.com/dianabuilds/ardents-network/internal/host/process"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
@@ -119,5 +120,5 @@ func writeRepairFailure(out io.Writer, role string, cause error) error {
 	if err != nil {
 		return err
 	}
-	return artifacts.WriteReport(context.Background(), out, append(raw, '\n'))
+	return commandoutput.WriteReport(context.Background(), out, append(raw, '\n'))
 }

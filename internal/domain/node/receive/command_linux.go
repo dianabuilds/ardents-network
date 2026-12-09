@@ -25,6 +25,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
@@ -220,7 +221,7 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 	if err != nil {
 		return 1
 	}
-	if err := json.NewEncoder(artifacts.CommandOutput(ctx, out)).Encode(map[string]string{"operation": "route.receive", "phase": "listening", "outcome": "original-duty"}); err != nil {
+	if err := json.NewEncoder(commandoutput.Writer(ctx, out)).Encode(map[string]string{"operation": "route.receive", "phase": "listening", "outcome": "original-duty"}); err != nil {
 		// The readiness bytes can reach the observer before the writer has
 		// joined. A signal in that interval is still ordinary retirement.
 		if !errors.Is(err, ctx.Err()) {
@@ -241,7 +242,7 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 // reportJoinedRouteReceive runs only after Receiver and all borrowed owners
 // have joined. The physical error remains available for failure diagnostics.
 func reportJoinedRouteReceive(ctx context.Context, diagnostic io.Writer, terminalErr, cleanupErr error, acceptedPeerOnly bool) int {
-	report, finish := artifacts.FinalOutput(ctx, diagnostic)
+	report, finish := commandoutput.Final(ctx, diagnostic)
 	defer finish()
 	if cleanupErr != nil || terminalErr != nil && !(ctx.Err() != nil && acceptedPeerOnly) {
 		result := errors.Join(terminalErr, cleanupErr)

@@ -11,7 +11,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/preparation"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
@@ -40,7 +40,7 @@ func runSourcePreparation(ctx context.Context, args []string, out io.Writer) int
 		Files      map[string]string `json:"files"`
 		Validation string            `json:"validation"`
 	}{"ardents-source-trust-prepared-v1", files, "offline-public-observation"})
-	if err != nil || artifacts.WriteReport(ctx, out, append(receipt, '\n')) != nil || ctx.Err() != nil {
+	if err != nil || commandoutput.WriteReport(ctx, out, append(receipt, '\n')) != nil || ctx.Err() != nil {
 		return 1
 	}
 	return 0
@@ -60,7 +60,7 @@ func runSourceStatePreparation(ctx context.Context, args []string, out, diagnost
 		return sourceStartupFailure(diagnostic, owner, err)
 	}
 	const receipt = "{\"operation\":\"source.prepare-state\",\"outcome\":\"state-prepared\"}\n"
-	if artifacts.WriteReport(ctx, out, []byte(receipt)) != nil {
+	if commandoutput.WriteReport(ctx, out, []byte(receipt)) != nil {
 		return 1
 	}
 	return 0

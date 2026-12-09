@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package artifacts
+package commandoutput
 
 import (
 	"context"
@@ -121,8 +121,14 @@ func writeOutput(parent context.Context, out io.Writer, raw []byte, kind outputK
 }
 
 func writeNativeOutput(ctx context.Context, raw []byte, write func([]byte) (int, error)) error {
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
+	// Immediate writes need no polling timer. Retain one ticker only after an
+	// actual retryable native refusal, and keep the caller's absolute deadline.
+	var ticker *time.Ticker
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
 	for len(raw) != 0 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -140,6 +146,9 @@ func writeNativeOutput(ctx context.Context, raw []byte, write func([]byte) (int,
 		if !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
 			return err
 		}
+		if ticker == nil {
+			ticker = time.NewTicker(5 * time.Millisecond)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -148,16 +157,3 @@ func writeNativeOutput(ctx context.Context, raw []byte, write func([]byte) (int,
 	}
 	return ctx.Err()
 }
-
-// Refuse presents the selected public failure without disclosing native details.
-func Refuse(cause error, message string) error {
-	return &refusal{cause, message}
-}
-
-type refusal struct {
-	cause   error
-	message string
-}
-
-func (e *refusal) Error() string { return e.message }
-func (e *refusal) Unwrap() error { return e.cause }

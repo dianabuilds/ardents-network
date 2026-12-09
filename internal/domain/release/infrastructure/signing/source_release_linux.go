@@ -21,6 +21,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
 	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
@@ -65,7 +66,7 @@ func runSourceReleasePurpose(parent context.Context, args []string, out io.Write
 	if err != nil {
 		return err
 	}
-	return artifactio.WriteReceipt(ctx, out, append(raw, '\n'))
+	return commandoutput.WriteReceipt(ctx, out, append(raw, '\n'))
 }
 
 // Original private keys never enter Release/Installation. This one root

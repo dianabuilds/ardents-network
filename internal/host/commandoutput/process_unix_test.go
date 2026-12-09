@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package artifacts
+package commandoutput
 
 import (
 	"bytes"

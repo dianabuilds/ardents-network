@@ -124,6 +124,10 @@ func TestIndependentImportDenialsSurviveRegistryExpansion(t *testing.T) {
 		{"host excludes storage policy", "internal/host/durablefile/directory_pruning.go", modulePath + "/internal/storage/generation"},
 		{"Route channel excludes generation storage", "internal/domain/route/channel/session.go", modulePath + "/internal/storage/generation"},
 		{"generation cannot acquire Route", "internal/storage/generation/watermark.go", modulePath + "/internal/domain/route/selection"},
+		{"artifacts excludes command output", "internal/host/artifacts/input_error.go", modulePath + "/internal/host/commandoutput"},
+		{"command output excludes artifacts", "internal/host/commandoutput/writer.go", modulePath + "/internal/host/artifacts"},
+		{"command output excludes State", "internal/host/commandoutput/writer.go", modulePath + "/internal/domain/network/state"},
+		{"Route excludes command output", "internal/domain/route/channel/session.go", modulePath + "/internal/host/commandoutput"},
 		{"host excludes key codec", "internal/host/artifacts/input_error.go", modulePath + "/internal/encoding/ed25519key"},
 		{"key codec excludes filesystem", "internal/encoding/ed25519key/pkcs8.go", "os"},
 		{"key codec excludes host", "internal/encoding/ed25519key/pkcs8.go", modulePath + "/internal/host/artifacts"},
@@ -241,5 +245,52 @@ func TestEd25519CodecHasRegisteredOfflineConsumers(t *testing.T) {
 	grantProjectImport(&policy, source, dependency)
 	if !policy.allows(source, dependency) {
 		t.Fatal("offline registry grant needs a second file allowlist")
+	}
+}
+
+func TestCommandOutputHasExactConsumers(t *testing.T) {
+	policy := readImportRegistry(t, repositoryRoot(t))
+	const dependency = modulePath + "/internal/host/commandoutput"
+	for _, source := range []string{
+		"cmd/ardents-custody/main.go",
+		"cmd/ardents-next/command.go",
+		"cmd/ardents-next/diagnostic_timeline.go",
+		"cmd/ardents-next/document_command.go",
+		"cmd/ardents-next/main.go",
+		"internal/domain/custody/command/command.go",
+		"internal/domain/custody/command/terminal_secret.go",
+		"internal/domain/endpoint/command/installed_command_linux.go",
+		"internal/domain/network/source/command/command_other.go",
+		"internal/domain/network/source/command/inspect_linux.go",
+		"internal/domain/network/source/command/prepare_linux.go",
+		"internal/domain/network/source/command/serve_linux.go",
+		"internal/domain/network/source/serving/report_unix.go",
+		"internal/domain/node/command/role_output_unix.go",
+		"internal/domain/node/command/role_output_unix_test.go",
+		"internal/domain/node/provisioning/infrastructure/epoch_provision_linux.go",
+		"internal/domain/node/provisioning/infrastructure/node_provision_linux.go",
+		"internal/domain/node/provisioning/infrastructure/profile_signing_linux.go",
+		"internal/domain/node/provisioning/infrastructure/token_material_linux.go",
+		"internal/domain/node/provisioning/network_report_unix.go",
+		"internal/domain/node/provisioning/runtimeplan/command.go",
+		"internal/domain/node/provisioning/sourcegenesis/artifacts_linux.go",
+		"internal/domain/node/provisioning/sourcegenesis/keys_linux.go",
+		"internal/domain/node/provisioning/sourcegenesis/plan_linux.go",
+		"internal/domain/node/receive/command_linux.go",
+		"internal/domain/release/infrastructure/command_linux.go",
+		"internal/domain/release/infrastructure/launch/repair_linux.go",
+		"internal/domain/release/infrastructure/signing/node_release_arguments_linux.go",
+		"internal/domain/release/infrastructure/signing/node_release_linux.go",
+		"internal/domain/release/infrastructure/signing/release_key_receipt_unix.go",
+		"internal/domain/release/infrastructure/signing/source_release_linux.go",
+	} {
+		if !policy.allows(source, dependency) {
+			t.Errorf("output refused existing caller %s", source)
+		}
+		for _, name := range []string{"unregistered.go", "unregistered_test.go", "nested/unregistered.go"} {
+			if policy.allows(path.Join(path.Dir(source), name), dependency) {
+				t.Errorf("output escaped exact file grant: %s/%s", path.Dir(source), name)
+			}
+		}
 	}
 }
