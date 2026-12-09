@@ -1138,20 +1138,19 @@ func testRouteRegistration(t *testing.T, registration, refill bool, special ...s
 					continue
 				}
 				if !errors.As(err, &exit) || exit.ExitCode() != 130 {
-					if registration && exit != nil && exit.ExitCode() == 1 {
-						var terminal map[string]string
-						for _, line := range bytes.Split(peer.diagnostic.Bytes(), []byte{'\n'}) {
-							var event map[string]string
-							if json.Unmarshal(line, &event) == nil && event["operation"] == "route.receive" && event["phase"] == "joined" {
-								terminal = event
-							}
-						}
-						if terminal["outcome"] == "failed" && terminal["stage"] == "peer-retired-write" {
-							t.Log("receiver retained joined peer-retirement write failure")
-							continue
-						}
-					}
 					t.Fatal("receiver did not join", err, peer.diagnostic.String())
+				}
+				var terminal map[string]string
+				joinedReports := 0
+				for _, line := range bytes.Split(peer.diagnostic.Bytes(), []byte{'\n'}) {
+					var event map[string]string
+					if json.Unmarshal(line, &event) == nil && event["operation"] == "route.receive" && event["phase"] == "joined" {
+						terminal = event
+						joinedReports++
+					}
+				}
+				if joinedReports != 1 || terminal["outcome"] != "canceled" {
+					t.Fatal("receiver did not report one joined cancellation", joinedReports, terminal)
 				}
 			}
 			for _, root := range budgets {
