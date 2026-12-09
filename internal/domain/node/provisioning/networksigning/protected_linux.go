@@ -11,11 +11,12 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkdraft"
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 func parseNetworkSigningKey(raw []byte) (ed25519.PrivateKey, error) {
-	key, err := artifactio.ParseEd25519Key(raw)
+	key, err := ed25519key.Parse(raw)
 	if err != nil {
 		return nil, errNetworkSigning
 	}

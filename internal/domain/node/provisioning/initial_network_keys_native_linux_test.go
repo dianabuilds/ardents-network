@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/tests/networkfixture"
 )
@@ -34,7 +35,7 @@ func initialKeyArguments(t *testing.T, count int) (string, string) {
 // Independent stdlib reader verifies every exact receipt entry, full canonical
 // PKCS8 encoding, derived key, native mode and closed inventory.
 func TestNetworkSigningInitialKeysSecretFailures(t *testing.T) {
-	for _, fault := range []string{"generation", "encoding", "duplicate", "inconsistent", "input replacement", "cancel", "healthy"} {
+	for _, fault := range []string{"generation", "encoding", "codec refusal", "duplicate", "inconsistent", "input replacement", "cancel", "healthy"} {
 		t.Run(fault, func(t *testing.T) {
 			plan, root := initialKeyArguments(t, 2)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -81,8 +82,11 @@ func TestNetworkSigningInitialKeysSecretFailures(t *testing.T) {
 				return pub, key, e
 			}
 			encode := func(key ed25519.PrivateKey) ([]byte, error) {
-				raw, e := artifactio.EncodeEd25519Key(key)
+				raw, e := ed25519key.Encode(key)
 				owned = append(owned, raw)
+				if fault == "codec refusal" && calls == 2 {
+					return raw, ed25519key.ErrInvalid
+				}
 				if fault == "encoding" && calls == 2 {
 					return raw, cause
 				}
@@ -95,6 +99,9 @@ func TestNetworkSigningInitialKeysSecretFailures(t *testing.T) {
 			}
 			if (fault == "generation" || fault == "encoding") && !errors.Is(e, cause) {
 				t.Fatal("cause lost", e)
+			}
+			if fault == "codec refusal" && (!errors.Is(e, artifactio.ErrInput) || errors.Is(e, ed25519key.ErrInvalid)) {
+				t.Fatal("codec refusal changed public category", e)
 			}
 			for _, raw := range owned {
 				for _, b := range raw {
@@ -123,7 +130,7 @@ func TestNetworkSigningInitialKeysNativeFaults(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			acted := false
-			_, e := prepareInitialKeys(ctx, plan, root, func() (ed25519.PublicKey, ed25519.PrivateKey, error) { return ed25519.GenerateKey(rand.Reader) }, artifactio.EncodeEd25519Key, func(step string, f *os.File) {
+			_, e := prepareInitialKeys(ctx, plan, root, func() (ed25519.PublicKey, ed25519.PrivateKey, error) { return ed25519.GenerateKey(rand.Reader) }, ed25519key.Encode, func(step string, f *os.File) {
 				if acted {
 					return
 				}
@@ -211,7 +218,7 @@ func TestNetworkSigningInitialKeysFinalOutputReobservation(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			acted := false
-			_, e := prepareInitialKeys(ctx, plan, root, func() (ed25519.PublicKey, ed25519.PrivateKey, error) { return ed25519.GenerateKey(rand.Reader) }, artifactio.EncodeEd25519Key, func(stage string, f *os.File) {
+			_, e := prepareInitialKeys(ctx, plan, root, func() (ed25519.PublicKey, ed25519.PrivateKey, error) { return ed25519.GenerateKey(rand.Reader) }, ed25519key.Encode, func(stage string, f *os.File) {
 				if stage != "commit" {
 					return
 				}
@@ -263,7 +270,7 @@ func TestNetworkSigningInitialKeysChild(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	_, e := prepareInitialKeys(t.Context(), plan, root, func() (ed25519.PublicKey, ed25519.PrivateKey, error) { return ed25519.GenerateKey(rand.Reader) }, artifactio.EncodeEd25519Key, func(step string, _ *os.File) {
+	_, e := prepareInitialKeys(t.Context(), plan, root, func() (ed25519.PublicKey, ed25519.PrivateKey, error) { return ed25519.GenerateKey(rand.Reader) }, ed25519key.Encode, func(step string, _ *os.File) {
 		if step == stage {
 			if e := os.WriteFile(root+"-ready", []byte("ready"), 0600); e != nil {
 				t.Fatal(e)

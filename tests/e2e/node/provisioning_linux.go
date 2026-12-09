@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
@@ -69,7 +70,7 @@ func ProvisionNodeCertificates(t testing.TB, spec *networkfixture.ClosedSpec, ce
 		if err != nil {
 			t.Fatal(err)
 		}
-		key, err := artifacts.ParseEd25519Key(raw)
+		key, err := ed25519key.Parse(raw)
 		clear(raw)
 		if err != nil {
 			t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
@@ -209,9 +210,9 @@ func prepareSourceInitialNetwork(ctx context.Context, args []string, observe fun
 	if info.Mode() != 0600 || info.Sys().(*syscall.Stat_t).Uid != 0 {
 		return nil, artifacts.ErrInput
 	}
-	key, err := artifacts.ParseEd25519Key(keyRaw)
+	key, err := ed25519key.Parse(keyRaw)
 	if err != nil {
-		return nil, err
+		return nil, artifacts.ErrInput
 	}
 	defer clear(key)
 	expected := p.NodeKey

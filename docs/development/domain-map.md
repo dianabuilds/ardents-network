@@ -417,8 +417,11 @@ Node generation and delegates the one-Record Source cohort to `sourcegenesis`.
 Each role retains its own signing purpose and custody. These operations do not
 open State; actual acceptance stays in Network State.
 Provisioning owns fresh standard-library generation of one State and 1..64
-distinct Node keys, with Platform Artifacts supplying canonical Ed25519 PKCS#8
-encoding and exact admission. Provisioning retains original root-protected native
+distinct Node keys, with `internal/encoding/ed25519key` supplying portable
+canonical Ed25519 PKCS#8 encoding and exact admission. The codec owns only its
+explicit temporary secret buffers; callers own the unchanged input and erase
+returned private keys and PEM after joined use. Existing operation errors remain
+with their callers; the codec supplies no file custody or key purpose. Provisioning retains original root-protected native
 output, joined secret erasure and public-only receipt. It creates no NodeID,
 Network identity, assignment, State floor or other authority. Public facts pass
 to preparation; each signer independently admits its own purpose/key/pin/time.

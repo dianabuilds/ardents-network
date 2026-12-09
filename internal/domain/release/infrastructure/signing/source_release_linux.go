@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,6 +19,8 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
+	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
@@ -224,9 +225,9 @@ func signSourceRelease(ctx context.Context, args []string, purpose sourceRelease
 		if info.Mode() != 0600 || info.Sys().(*syscall.Stat_t).Uid != 0 {
 			return nil, artifactio.ErrInput
 		}
-		key, err := artifactio.ParseEd25519Key(raw)
+		key, err := ed25519key.Parse(raw)
 		if err != nil {
-			return nil, err
+			return nil, artifactio.ErrInput
 		}
 		keys = append(keys, key)
 		signer, err := signature.LoadSigner(key, crypto.Hash(0))

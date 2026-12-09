@@ -12,7 +12,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkdraft"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networksigning"
-	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	provisionfixture "github.com/dianabuilds/ardents-network/tests/networkfixture"
 )
 
@@ -33,7 +33,7 @@ func timedNetworkSigningArguments(t *testing.T, now, until time.Time) []string {
 	if err = os.WriteFile(prepared, message, 0600); err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := artifactio.EncodeEd25519Key(key)
+	encoded, err := ed25519key.Encode(key)
 	clear(key)
 	if err != nil {
 		t.Fatal(err)

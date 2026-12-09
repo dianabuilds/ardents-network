@@ -8,9 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networksigning"
-	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,6 +16,10 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
+	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networksigning"
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 func runNodeProvision(parent context.Context, role nodeProvisioningRole, args []string, out io.Writer) error {
@@ -171,9 +172,9 @@ func prepareNodeSigned(ctx context.Context, role nodeProvisioningRole, args []st
 	if info.Mode() != 0600 || info.Sys().(*syscall.Stat_t).Uid != 0 {
 		return nil, artifacts.ErrInput
 	}
-	key, err := artifacts.ParseEd25519Key(keyRaw)
+	key, err := ed25519key.Parse(keyRaw)
 	if err != nil {
-		return nil, err
+		return nil, artifacts.ErrInput
 	}
 	defer clear(key)
 	public, err := controlPublic32(plan.PublicKey)

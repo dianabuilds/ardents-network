@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"io"
 	"os"
 	"strings"
@@ -16,6 +15,8 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // Only this fixed profile purpose may use the original matching State key.
@@ -80,9 +81,9 @@ func signNodeProfile(ctx context.Context, role nodeProvisioningRole, args []stri
 	if private.Info().Mode() != 0600 || private.Info().Sys().(*syscall.Stat_t).Uid != 0 {
 		return plan, nil, artifacts.ErrInput
 	}
-	key, err := artifacts.ParseEd25519Key(keyRaw)
+	key, err := ed25519key.Parse(keyRaw)
 	if err != nil {
-		return plan, nil, err
+		return plan, nil, artifacts.ErrInput
 	}
 	defer clear(key)
 	if !bytes.Equal(key[32:], prepared.context.Authority) {

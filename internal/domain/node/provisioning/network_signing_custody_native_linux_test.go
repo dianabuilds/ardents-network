@@ -22,6 +22,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkdraft"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkpreparation"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networksigning"
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	provisionfixture "github.com/dianabuilds/ardents-network/tests/networkfixture"
 )
@@ -50,7 +51,7 @@ func nativeCertificateArguments(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	defer clear(encoded)
-	key, err := artifactio.ParseEd25519Key(encoded)
+	key, err := ed25519key.Parse(encoded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +330,7 @@ func changeCertificateTestTime(t *testing.T, args []string, from, until, referen
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := artifactio.ParseEd25519Key(raw)
+	key, err := ed25519key.Parse(raw)
 	clear(raw)
 	if err != nil {
 		t.Fatal(err)

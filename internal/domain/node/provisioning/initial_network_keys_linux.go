@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
@@ -57,7 +58,7 @@ func admitInitialKeyPlan(raw []byte) (int, error) {
 func PrepareInitialNetworkKeys(ctx context.Context, plan, destination string) ([]byte, error) {
 	return prepareInitialKeys(ctx, plan, destination, func() (ed25519.PublicKey, ed25519.PrivateKey, error) {
 		return ed25519.GenerateKey(rand.Reader)
-	}, artifactio.EncodeEd25519Key, nil)
+	}, ed25519key.Encode, nil)
 }
 
 func prepareInitialKeys(ctx context.Context, plan, destination string,
@@ -106,13 +107,16 @@ func prepareInitialKeys(ctx context.Context, plan, destination string,
 		seen[string(pub)] = true
 		raw, e := encode(key)
 		clear(key)
+		if e == ed25519key.ErrInvalid {
+			e = artifactio.ErrInput
+		}
 		if e != nil {
 			clear(raw)
 			return nil, e
 		}
 		// Canonical complete encoding and seed/public consistency use the
 		// independent existing private-input admission before any output.
-		parsed, e := artifactio.ParseEd25519Key(raw)
+		parsed, e := ed25519key.Parse(raw)
 		matches := e == nil && bytes.Equal(parsed[32:], pub)
 		clear(parsed)
 		if !matches {
