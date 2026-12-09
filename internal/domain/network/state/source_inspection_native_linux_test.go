@@ -363,6 +363,97 @@ func TestSourceInspectionNativeLiveOriginalAndExpiredStateRefuse(t *testing.T) {
 	}
 }
 
+// The launch inspection removes nothing: it admits the staging that an
+// interrupted State transaction left, checks the committed history below it
+// and leaves every byte in place. The Source's own writable opening removes
+// the staging afterwards, so the start needs no full Open or operator action.
+func TestSourceInspectionNativeAdmitsInterruptedStateStaging(t *testing.T) {
+	for _, leftover := range state.InterruptedStateStagingForTest {
+		t.Run(leftover.Name, func(t *testing.T) {
+			cfg, raw := sourceInspectionNativeFixture(t)
+			if err := leftover.Plant(cfg.Root); err != nil {
+				t.Fatal(err)
+			}
+			// A leftover of the serving account itself.
+			setSourceInspectionNativeOwner(t, cfg)
+			before := sourceInspectionNativeImages(t, cfg)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			inspection, err := state.OpenSourceInspection(ctx, cfg)
+			if err != nil {
+				t.Fatalf("inspection refused the staging of an interrupted State transaction: %v", err)
+			}
+			if err := inspection.Check(ctx, raw, 61100, 61100); err != nil {
+				t.Fatalf("check below interrupted staging: %v", err)
+			}
+			if err := inspection.Close(); err != nil {
+				t.Fatal(err)
+			}
+			after := sourceInspectionNativeImages(t, cfg)
+			if len(before) != len(after) {
+				t.Fatal("inspection changed the retained inventory below interrupted staging")
+			}
+			for path, original := range before {
+				actual, ok := after[path]
+				if !ok || original.digest != actual.digest || !os.SameFile(original.info, actual.info) || original.info.Mode() != actual.info.Mode() || original.info.Sys().(*syscall.Stat_t).Ctim != actual.info.Sys().(*syscall.Stat_t).Ctim {
+					t.Fatal("inspection changed retained native history", path)
+				}
+			}
+			serving, err := state.OpenRetained(cfg)
+			if err != nil {
+				t.Fatalf("Source opening below the same staging: %v", err)
+			}
+			if err := serving.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if entries := retainedStateStaging(cfg.Root); len(entries) != 0 {
+				t.Fatalf("Source opening left the interrupted staging behind: %v", entries)
+			}
+		})
+	}
+}
+
+// A staging name of another type is not an interrupted transaction of the
+// durable owner: the launch inspection refuses it and changes nothing.
+func TestSourceInspectionNativeRefusesStateStagingOfAnotherType(t *testing.T) {
+	for _, wrong := range []struct {
+		name  string
+		plant func(root string) error
+	}{
+		{"generation-staging-file", func(root string) error {
+			return os.WriteFile(filepath.Join(root, "generations", ".stage-not-a-directory"), []byte("interrupted"), 0600)
+		}},
+		{"pointer-staging-directory", func(root string) error {
+			return os.Mkdir(filepath.Join(root, ".current-not-a-file"), 0700)
+		}},
+	} {
+		t.Run(wrong.name, func(t *testing.T) {
+			cfg, _ := sourceInspectionNativeFixture(t)
+			if err := wrong.plant(cfg.Root); err != nil {
+				t.Fatal(err)
+			}
+			setSourceInspectionNativeOwner(t, cfg)
+			before := sourceInspectionNativeImages(t, cfg)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			if inspection, err := state.OpenSourceInspection(ctx, cfg); err == nil {
+				_ = inspection.Close()
+				t.Fatal("inspection admitted a staging name of another type")
+			}
+			after := sourceInspectionNativeImages(t, cfg)
+			if len(before) != len(after) {
+				t.Fatal("refused inspection changed the retained inventory")
+			}
+			for path, original := range before {
+				actual, ok := after[path]
+				if !ok || original.digest != actual.digest || !os.SameFile(original.info, actual.info) {
+					t.Fatal("refused inspection changed original retained history", path)
+				}
+			}
+		})
+	}
+}
+
 func TestSourceInspectionNativeMissingOrChangedHistoryRefuses(t *testing.T) {
 	for _, which := range []string{"state-marker", "participation-current", "state-current", "clock", "principal", "same-inode"} {
 		t.Run(which, func(t *testing.T) {

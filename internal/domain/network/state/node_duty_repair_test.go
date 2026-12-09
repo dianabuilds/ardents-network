@@ -126,10 +126,12 @@ func TestNodeDutyRepairRetainsLeasesAndHistories(t *testing.T) {
 
 func TestNodeDutyRepairRefusalsPreserveOriginalBytes(t *testing.T) {
 	// The full set combines the original per-role refusal inventories with
-	// the expired-clock case from the cross-role equivalence test.
+	// the expired-clock case from the cross-role equivalence test. The staging
+	// of an interrupted State transaction is not a refusal: the repair reader
+	// reads below it.
 	for _, failure := range []string{
 		"clean", "other-producer", "mismatched-duty", "missing-participation-pointer",
-		"participation-stage", "participation-fifo", "state-stage", "floor-mismatch",
+		"participation-stage", "participation-fifo", "floor-mismatch",
 		"active-cycle", "pending", "exposure-history", "conflict", "corrupt-signed-generation", "expired", "clock",
 	} {
 		t.Run(failure, func(t *testing.T) {
@@ -186,6 +188,63 @@ func comparableNodeDutyRefusal(failure string) bool {
 	}
 }
 
+// The repair reader reads below the staging that an interrupted State
+// transaction left. Repair is admitted, discovers its producer and touches no
+// State byte before, during or after its one participation commit. The next
+// writable opening of the role removes that staging; repair never does.
+func TestNodeDutyRepairAdmitsInterruptedStateStaging(t *testing.T) {
+	for _, leftover := range interruptedStateStaging {
+		for _, entry := range nodeDutyRepairRoles {
+			t.Run(leftover.Name+"/"+entry.name, func(t *testing.T) {
+				s := nodeDutyRepairFixture(t, entry.name)
+				clean := repairHistoryBytes(t, s.config.root)
+				if err := leftover.Plant(s.config.root); err != nil {
+					t.Fatal(err)
+				}
+				before := repairHistoryBytes(t, s.config.root, s.config.localRoles)
+				r, err := openNodeDutyRepair(t.Context(), s.config, entry.role)
+				if err != nil {
+					t.Fatalf("repair refused the staging of an interrupted State transaction: %v", err)
+				}
+				if r.producer == [32]byte{} {
+					t.Fatal("repair discovered no producer below interrupted staging")
+				}
+				if after := repairHistoryBytes(t, s.config.root, s.config.localRoles); !reflect.DeepEqual(before, after) {
+					t.Fatal("repair admission changed history")
+				}
+				if err := r.close(); err != nil {
+					t.Fatal(err)
+				}
+				if after := repairHistoryBytes(t, s.config.root, s.config.localRoles); !reflect.DeepEqual(before, after) {
+					t.Fatal("closed repair changed history")
+				}
+				r, err = openNodeDutyRepair(t.Context(), s.config, entry.role)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := errors.Join(r.roles.Remove(r.producer), r.close()); err != nil {
+					t.Fatal(err)
+				}
+				for path, raw := range repairHistoryBytes(t, s.config.root) {
+					if !bytes.Equal(raw, before[path]) {
+						t.Fatal("repair changed signed State, floors or staging", path)
+					}
+				}
+				role, err := durable.OpenRetained(s.config.root, storageLimits())
+				if err != nil {
+					t.Fatalf("writable opening below the same staging: %v", err)
+				}
+				if err := role.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if after := repairHistoryBytes(t, s.config.root); !reflect.DeepEqual(clean, after) {
+					t.Fatal("writable opening changed history below the staging it removed")
+				}
+			})
+		}
+	}
+}
+
 func corruptNodeDutyRepairHistory(t *testing.T, s *State, failure string) {
 	t.Helper()
 	switch failure {
@@ -232,11 +291,7 @@ func corruptNodeDutyRepairHistory(t *testing.T, s *State, failure string) {
 			t.Fatal(err)
 		}
 	case "participation-stage":
-		if err := os.WriteFile(filepath.Join(s.config.localRoles, ".stage-recovery"), []byte("unresolved"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	case "state-stage":
-		if err := os.WriteFile(filepath.Join(s.config.root, "distribution", ".current-recovery"), []byte("unresolved"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(s.config.localRoles, ".stage-recovery"), []byte("unresolved"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	case "corrupt-signed-generation":

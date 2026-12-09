@@ -51,7 +51,9 @@ func openRetained(path string, limits Limits, writable bool) (openedRoot *Root, 
 			return nil, err
 		}
 	}
-	root := &Root{path: absolute, lease: lease, limits: limits}
+	// A read-only opening removes no staging, so its reads skip what an
+	// interrupted transaction left.
+	root := &Root{path: absolute, lease: lease, limits: limits, stagingRetained: !writable}
 	opened = true
 	return root, nil
 }

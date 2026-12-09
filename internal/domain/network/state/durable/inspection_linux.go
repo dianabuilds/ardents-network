@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
@@ -43,11 +42,13 @@ type inspectionEntry struct {
 // OpenInspection never creates a missing marker, lease, pointer or file.
 // Every retained leaf/ancestor has its own descriptor through joined Close;
 // descriptor/resource exhaustion refuses without deleting or pruning history.
+// The staging that an interrupted transaction left is admitted by name and
+// never opened: the lease proves that none of it is in progress.
 func OpenInspection(ctx context.Context, path string, limits Limits) (result *Inspection, err error) {
 	if ctx == nil || ctx.Err() != nil || !pathcheck.IsCleanAbsolute(path) || os.Geteuid() != 0 || limits.EpochBytes <= 0 || limits.RecordBytes <= 0 || limits.ClosedProfileBytes <= 0 {
 		return nil, errors.New("invalid retained State inspection")
 	}
-	s := &Inspection{ctx: ctx, root: &Root{path: path, limits: limits}, entries: map[string]*inspectionEntry{}, parents: map[string]*os.File{}, parentInfo: map[string]os.FileInfo{}}
+	s := &Inspection{ctx: ctx, root: &Root{path: path, limits: limits, stagingRetained: true}, entries: map[string]*inspectionEntry{}, parents: map[string]*os.File{}, parentInfo: map[string]os.FileInfo{}}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, s.Close())
@@ -140,16 +141,17 @@ func (s *Inspection) capture(entry *inspectionEntry) error {
 		slices.Sort(names)
 		entry.names = names
 		for _, name := range names {
-			if strings.HasPrefix(name, ".stage-") || strings.HasPrefix(name, ".current-") || strings.HasPrefix(name, ".closed-profile-") {
-				// Launch verification, like the repair reader, refuses an
-				// interrupted transaction and removes nothing. Only a writable
-				// opening owns the removal of its staging.
-				return errors.New("retained State has an uncertain retained prefix")
-			}
 			path := filepath.Join(entry.path, name)
 			named, err := os.Lstat(path)
 			if err != nil || named.Mode()&os.ModeSymlink != 0 {
 				return errors.Join(errors.New("retained State entry differs"), err)
+			}
+			if relative, err := filepath.Rel(s.root.path, path); err == nil && retainedStagingEntry(relative, named.Mode()) {
+				// Staging of an interrupted transaction. Like the repair
+				// reader, the inspection removes nothing and never opens it;
+				// only a writable opening removes it. Its name stays in the
+				// inventory that Check compares.
+				continue
 			}
 			flags := syscall.O_RDONLY | syscall.O_CLOEXEC | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
 			if named.IsDir() {

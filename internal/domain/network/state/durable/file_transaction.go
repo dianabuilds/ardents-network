@@ -39,7 +39,7 @@ func replacePointer(root, name, generation string) error {
 // The final sync is passed explicitly so the post-rename failure boundary can
 // be exercised without depending on filesystem permissions or timing.
 func replacePointerWithSync(root, name, generation string, sync func(string) error) error {
-	temporary, err := os.CreateTemp(root, ".current-")
+	temporary, err := os.CreateTemp(root, pointerStagingPrefix)
 	if err != nil {
 		return fmt.Errorf("create current pointer staging: %w", err)
 	}

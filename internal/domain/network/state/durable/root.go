@@ -19,6 +19,12 @@ const (
 	rootMarker     = "ardents-network-state-v1\n"
 	rootLockName   = ".ardents-network-state-lock"
 
+	// Staging names of this package's own transactions. Every writable
+	// opening removes them; a read-only opening admits and never reads them.
+	pointerStagingPrefix    = ".current-"
+	profileStagingPrefix    = ".closed-profile-"
+	generationStagingPrefix = ".stage-"
+
 	// The root retains a marker, lease, generations directory, distribution
 	// directory, current pointer, and two ClosedProfile files per generation.
 	maximumRootStableEntries = 5 + 2*maximumStateGenerations
@@ -29,6 +35,8 @@ const (
 
 var generationName = durablefile.GenerationName
 
+var errDirectoryBound = errors.New("directory exceeds its entry bound")
+
 // Root owns the only writer lease and physical State-root transaction.
 type Root struct {
 	profilePaths closedProfilePaths // root.mu; names only
@@ -36,8 +44,12 @@ type Root struct {
 	mu           sync.Mutex
 	path         string
 	lease        rootLease
-	closed       bool
-	closeErr     error
+	// stagingRetained is fixed at opening. A read-only opening removes no
+	// staging, so its reads skip the staging that an interrupted transaction
+	// left instead of failing below it.
+	stagingRetained bool
+	closed          bool
+	closeErr        error
 }
 
 func Open(path string, limits Limits) (openedRoot *Root, resultErr error) {
@@ -244,7 +256,7 @@ func scanRootStaging(root string) ([]string, error) {
 	staging := make([]string, 0)
 	for _, entry := range entries {
 		name := entry.Name()
-		if !strings.HasPrefix(name, ".current-") && !strings.HasPrefix(name, ".closed-profile-") {
+		if !strings.HasPrefix(name, pointerStagingPrefix) && !strings.HasPrefix(name, profileStagingPrefix) {
 			stable++
 			continue
 		}
@@ -272,7 +284,7 @@ func scanGenerationStaging(generations string) ([]string, error) {
 	staging := make([]string, 0)
 	for _, entry := range entries {
 		name := entry.Name()
-		if !strings.HasPrefix(name, ".stage-") {
+		if !strings.HasPrefix(name, generationStagingPrefix) {
 			committed++
 			continue
 		}
@@ -292,7 +304,7 @@ func scanGenerationStaging(generations string) ([]string, error) {
 }
 
 func verifyRootWritable(root string) error {
-	probe, err := os.CreateTemp(root, ".current-durability-")
+	probe, err := os.CreateTemp(root, pointerStagingPrefix+"durability-")
 	if err != nil {
 		return fmt.Errorf("create state durability probe: %w", err)
 	}
@@ -330,7 +342,7 @@ func readBoundedDirectory(path string, maximum int) ([]os.DirEntry, error) {
 		return nil, closeErr
 	}
 	if len(entries) > maximum {
-		return nil, errors.New("directory exceeds its entry bound")
+		return nil, errDirectoryBound
 	}
 	sort.Slice(entries, func(first, second int) bool { return entries[first].Name() < entries[second].Name() })
 	return entries, nil

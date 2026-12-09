@@ -159,8 +159,9 @@ Under that same exclusive lease it removes only the staging names its own
 interrupted transactions left, exactly as Open does: a live holder excludes it,
 so nothing in progress is removed and no generation, pointer or closed profile
 is touched. The read-only repair reader and the launch inspection remove
-nothing and still refuse that staging; any writable retained opening, a role
-start or `network inspect` included, removes it first.
+nothing: under the same exclusive lease they admit that staging, never read it
+and refuse a staging name of another type. Any writable retained opening, a
+role start or `network inspect` included, removes it.
 State verifies the same signed/current/pending/conflict/time bytes as ordinary
 Open. Source exposure operations use existing participation with `Create: false`,
 so an emptied participation root cannot become a fresh journal after last Close.
@@ -654,10 +655,12 @@ It abandons a dead invocation without asserting successful SourceCompletion.
 The latter is volatile and is acquired before supervision, not after a crash.
 
 `durable.OpenRetainedReader` creates no writable probe and exposes no writes.
-It refuses the staging that an interrupted State transaction left, like
-`duty.OpenRetainedOperation` refuses staging and a mismatched pointer/watermark
-before ordinary recovery could modify them. A writable retained opening has
-already removed the State staging; the repair needs no full Open for that. `CheckSourceProducer` is read-only;
+It reads below the staging that an interrupted State transaction left and
+leaves that staging in place: repair never writes State, and the exclusive
+lease proves that none of it is in progress. `duty.OpenRetainedOperation` keeps
+refusing participation staging and a mismatched pointer/watermark, because the
+repair commits to participation and ordinary recovery would modify them first.
+The repair needs no full State Open before or after a crash. `CheckSourceProducer` is read-only;
 it cannot claim/remove a producer or establish native quiescence. The repair
 uses the existing participation commit, preserving generation continuity and
 State floors. Pre-commit refusal preserves every original file; post-commit
