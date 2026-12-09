@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/generation"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 // Each startup or replacement retains its own original snapshot until it
@@ -23,7 +23,7 @@ func openSelectedGeneration(ctx context.Context, reader *installedFiles) (inspec
 		return inspectedGeneration{}, nil, err
 	}
 	var selected generationSelection
-	if decodeCanonical(raw, 4<<10, &selected) != nil || !canonicaldigest.Valid(selected.GenerationDigest) {
+	if decodeCanonical(raw, 4<<10, &selected) != nil || !hex32.Valid(selected.GenerationDigest) {
 		return inspectedGeneration{}, nil, ErrBinding
 	}
 	parent := filepath.Join(reader.directory, "generations")

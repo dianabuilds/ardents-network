@@ -10,9 +10,9 @@ import (
 	"runtime"
 	"sort"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 var (
@@ -150,7 +150,7 @@ func (s *snapshot) metadataNames() []string {
 func Verify(ctx context.Context, request Request) (Bundle, error) {
 	defer measurement.Begin(runtimeevent.EnrollmentVerify).End()
 
-	if ctx == nil || request.BundleRoot == "" || request.ExecutablePath == "" || !canonicaldigest.Valid(request.ManifestSHA256) {
+	if ctx == nil || request.BundleRoot == "" || request.ExecutablePath == "" || !hex32.Valid(request.ManifestSHA256) {
 		return Bundle{}, ErrInput
 	}
 	accepted, err := loadSnapshot(ctx, request.BundleRoot, &request)

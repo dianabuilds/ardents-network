@@ -60,7 +60,7 @@ func nodeAndSourceCommandImport(source, dependency, local string, localImport bo
 		case "internal/domain/network/source/command/command_other.go":
 			return explicitImportResult(local == "internal/host/artifacts")
 		case "internal/domain/network/source/command/inspect_linux.go":
-			return explicitImportResult(local == "internal/domain/network/source/inspection" || local == "internal/host/artifacts" || local == "internal/canonicaldigest")
+			return explicitImportResult(local == "internal/domain/network/source/inspection" || local == "internal/host/artifacts" || local == "internal/encoding/hex32")
 		case "internal/domain/network/source/command/serve_linux.go":
 			return explicitImportResult(local == "internal/domain/network/source/serving" || local == "internal/host/artifacts")
 		case "internal/domain/network/source/command/command_linux_test.go":

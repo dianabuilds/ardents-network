@@ -8,8 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networksigning"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"io"
 	"os"
@@ -112,7 +112,7 @@ func prepareNodeSigned(ctx context.Context, role nodeProvisioningRole, args []st
 			}
 		}
 	}
-	if _, ok := canonicaldigest.Decode(args[3]); !ok {
+	if _, ok := hex32.Decode(args[3]); !ok {
 		return nil, artifacts.ErrInput
 	}
 	inputs := artifacts.NewInputs(ctx)

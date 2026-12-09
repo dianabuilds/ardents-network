@@ -43,7 +43,7 @@ func hostAuthorityBoundaryPermits(source, dependency string) bool {
 		return true
 	}
 	local, ok := strings.CutPrefix(dependency, modulePath+"/")
-	return !ok || strings.HasPrefix(local, "internal/host/") || local == "internal/pathcheck" || local == "internal/canonicaldigest"
+	return !ok || strings.HasPrefix(local, "internal/host/") || local == "internal/pathcheck" || local == "internal/encoding/hex32"
 }
 
 // Keep the directly host-dependent product sites discoverable across build tags.

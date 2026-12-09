@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
@@ -77,7 +77,7 @@ func retainFixed(ctx context.Context, expected Expected, policy invocationPolicy
 		expected.ProgramIdentity == nil {
 		return nil, errInput
 	}
-	if _, ok := canonicaldigest.Decode(expected.Generation); !ok {
+	if _, ok := hex32.Decode(expected.Generation); !ok {
 		return nil, errInput
 	}
 	native, ok := expected.ProgramIdentity.Sys().(*syscall.Stat_t)

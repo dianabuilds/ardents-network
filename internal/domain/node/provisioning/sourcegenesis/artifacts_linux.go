@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
@@ -30,7 +30,7 @@ func (id *sourceInitialID) UnmarshalJSON(raw []byte) error {
 	if json.Unmarshal(raw, &text) != nil {
 		return artifacts.ErrInput
 	}
-	value, ok := canonicaldigest.Decode(text)
+	value, ok := hex32.Decode(text)
 	if !ok {
 		return artifacts.ErrInput
 	}
@@ -121,7 +121,7 @@ func prepareSourceInitialNetwork(ctx context.Context, args []string, observe fun
 	var pin string
 	if signing {
 		pin = args[len(args)-3]
-		if _, ok := canonicaldigest.Decode(pin); !ok {
+		if _, ok := hex32.Decode(pin); !ok {
 			return nil, artifacts.ErrInput
 		}
 	}

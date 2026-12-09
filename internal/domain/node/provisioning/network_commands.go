@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkdraft"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkpreparation"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networksigning"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
@@ -84,7 +84,7 @@ func runNetworkSigning(ctx context.Context, args []string, out io.Writer) int {
 			return 2
 		}
 	}
-	if !canonicaldigest.Valid(args[3]) {
+	if !hex32.Valid(args[3]) {
 		return 2
 	}
 	if ctx.Err() != nil {
