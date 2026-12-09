@@ -27,6 +27,9 @@ func writeEscapedText(ctx context.Context, output io.Writer, input io.Reader) er
 	for {
 		value, err := readTextRune(ctx, reader)
 		if err == io.EOF {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			return writer.Flush()
 		}
 		if err != nil {

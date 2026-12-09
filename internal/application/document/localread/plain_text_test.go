@@ -2,6 +2,7 @@ package localread
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -17,6 +18,39 @@ func TestPlainTextEscapesControlsBeforePresentation(t *testing.T) {
 	if err := presentStaged(t.Context(), &output, bytes.NewReader(body)); err != nil || output.String() != want {
 		t.Fatalf("safe presentation = %q, %v", output.String(), err)
 	}
+}
+
+func TestPlainTextFinalReadCancellationPreventsFlush(t *testing.T) {
+	readFailure := errors.New("presentation read failed")
+	for _, readErr := range []error{io.EOF, readFailure} {
+		t.Run(readErr.Error(), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			input := io.MultiReader(strings.NewReader("text\n\x1b"), finalPresentationRead{
+				cancel: cancel,
+				err:    readErr,
+			})
+			want := readFailure
+			if readErr == io.EOF {
+				want = context.Canceled
+			}
+			var output bytes.Buffer
+			err := writeEscapedText(ctx, &output, input)
+			if err != want || output.Len() != 0 {
+				t.Fatalf("final read produced %q, %v; want empty output and %v", output.String(), err, want)
+			}
+		})
+	}
+}
+
+type finalPresentationRead struct {
+	cancel context.CancelFunc
+	err    error
+}
+
+func (r finalPresentationRead) Read([]byte) (int, error) {
+	r.cancel()
+	return 0, r.err
 }
 
 func TestPlainTextRejectsInvalidCompleteBodyBeforeOutput(t *testing.T) {
