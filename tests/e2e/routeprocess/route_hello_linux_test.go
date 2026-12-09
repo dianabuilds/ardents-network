@@ -663,7 +663,7 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 	certPath, keyPath := processfixture.WriteNativeCredential(t, processfixture.RoleCertificate(t, spec.Nodes[1].PrivateKey))
 	spendRoot, budgetRoot := processfixture.TempDir(t), processfixture.ProcessBudgetWithCapacity(t, 256)
 	receiver := map[string]any{"network": plan, "node_id": member.NodeID, "spend_root": spendRoot, "hosting_root": budgetRoot,
-		"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20},
+		"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20},
 		"termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)

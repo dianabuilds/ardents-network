@@ -186,7 +186,7 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 				budgets = append(budgets, budget)
 				spendRoot := processfixture.TempDir(t)
 				plan := map[string]any{"network": seed(), "node_id": id, "spend_root": spendRoot, "hosting_root": budget,
-					"certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
+					"certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 				listeners[id]()
 				config := processfixture.WriteConfig(t, plan)
 				peers = append(peers, startRouteBootstrapPeer(t, binary, config))

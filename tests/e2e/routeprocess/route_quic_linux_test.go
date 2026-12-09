@@ -72,7 +72,7 @@ func TestRouteReceivesSignedQUICWithoutTCPFallback(t *testing.T) {
 	spendRoot := processfixture.TempDir(t)
 	budgetRoot := processfixture.ProcessBudget(t)
 	plan := map[string]any{"network": seed(), "node_id": member.NodeID, "spend_root": spendRoot, "hosting_root": budgetRoot,
-		"certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
+		"certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 	if err := udpReservation.Close(); err != nil {
 		t.Fatal(err)
 	}

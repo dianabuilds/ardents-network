@@ -190,7 +190,7 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 					"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20},
 					"termination": receiverTermination}
 				if id != issuerID {
-					plan["work"] = hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}
+					plan["work"] = hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}
 				}
 				if id == issuerID {
 					plan["issuer"] = issuerPlan
