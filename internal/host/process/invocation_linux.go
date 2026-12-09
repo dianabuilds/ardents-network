@@ -11,8 +11,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 var errInput = errors.New("installation process: invalid input")
@@ -72,12 +72,12 @@ func retainFixed(ctx context.Context, expected Expected, policy invocationPolicy
 	if ctx == nil || expected.PID == 0 || expected.UID == 0 || expected.GID == 0 ||
 		expected.UID == ^uint32(0) || expected.GID == ^uint32(0) ||
 		expected.Invocation == [16]byte{} ||
-		!pathcheck.IsCleanAbsolute(expected.InstallationRoot) ||
+		!pathsyntax.IsCleanAbsolute(expected.InstallationRoot) ||
 		expected.InstallationRoot == "/" || strings.ContainsRune(expected.InstallationRoot, 0) ||
 		expected.ProgramIdentity == nil {
 		return nil, errInput
 	}
-	if _, ok := canonicaldigest.Decode(expected.Generation); !ok {
+	if _, ok := hex32.Decode(expected.Generation); !ok {
 		return nil, errInput
 	}
 	native, ok := expected.ProgramIdentity.Sys().(*syscall.Stat_t)

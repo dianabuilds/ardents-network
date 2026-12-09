@@ -12,15 +12,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 func installedIdentity(encoded string) ([32]byte, error) {
-	value, ok := canonicaldigest.Decode(encoded)
+	value, ok := hex32.Decode(encoded)
 	if !ok {
 		return value, errors.New("installed identity is unavailable")
 	}
@@ -78,7 +78,7 @@ func (plan HeadlessPlan) Network() (state.Config, error) {
 	if err != nil || profile == [32]byte{} {
 		return state.Config{}, errors.New("invalid profile authority")
 	}
-	if !pathcheck.IsCleanAbsolute(plan.NetworkStateRoot) || !pathcheck.IsCleanAbsolute(plan.TimeConfidenceFile) || len(plan.NetworkAuthorities) == 0 || len(plan.NetworkAuthorities) > 16 {
+	if !pathsyntax.IsCleanAbsolute(plan.NetworkStateRoot) || !pathsyntax.IsCleanAbsolute(plan.TimeConfidenceFile) || len(plan.NetworkAuthorities) == 0 || len(plan.NetworkAuthorities) > 16 {
 		return state.Config{}, errors.New("invalid network declaration")
 	}
 	authorities := make(map[[32]byte]ed25519.PublicKey, len(plan.NetworkAuthorities))

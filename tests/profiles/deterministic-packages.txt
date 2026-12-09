@@ -101,8 +101,8 @@ github.com/dianabuilds/ardents-network/internal/host/worker
 github.com/dianabuilds/ardents-network/internal/domain/connection
 github.com/dianabuilds/ardents-network/internal/domain/custody
 github.com/dianabuilds/ardents-network/internal/host/durablefile
-github.com/dianabuilds/ardents-network/internal/canonicaldigest
-github.com/dianabuilds/ardents-network/internal/pathcheck
+github.com/dianabuilds/ardents-network/internal/encoding/hex32
+github.com/dianabuilds/ardents-network/internal/host/pathsyntax
 github.com/dianabuilds/ardents-network/internal/domain/node/admission
 github.com/dianabuilds/ardents-network/internal/domain/node/plan
 github.com/dianabuilds/ardents-network/internal/domain/node/receive
@@ -125,5 +125,6 @@ github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/network
 github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/runtimeplan
 github.com/dianabuilds/ardents-network/internal/host/artifacts
 github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure/signing
-github.com/dianabuilds/ardents-network/internal/strictjson
+github.com/dianabuilds/ardents-network/internal/encoding/strictjson
+github.com/dianabuilds/ardents-network/internal/encoding/utctime
 github.com/dianabuilds/ardents-network/internal/command/launch

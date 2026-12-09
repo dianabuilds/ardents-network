@@ -14,7 +14,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // PlanDeclaration carries one operator's local declarations for a future
@@ -175,18 +175,18 @@ func declaredLocalPaths(plan HeadlessPlan) error {
 		permissions = append(permissions, plan.PublisherPermission)
 	}
 	if plan.SnapshotRoot != "" || plan.SnapshotQuotaBytes != 0 {
-		if plan.Role != "" || plan.SnapshotQuotaBytes <= 0 || plan.SnapshotRoot == "/" || !pathcheck.LiteralPOSIXPath(plan.SnapshotRoot) {
+		if plan.Role != "" || plan.SnapshotQuotaBytes <= 0 || plan.SnapshotRoot == "/" || !pathsyntax.LiteralPOSIXPath(plan.SnapshotRoot) {
 			return errors.New("declared snapshot storage is invalid")
 		}
 		for _, path := range paths {
-			if !pathcheck.DisjointRoots(plan.SnapshotRoot, path) {
+			if !pathsyntax.DisjointRoots(plan.SnapshotRoot, path) {
 				return errors.New("declared snapshot storage overlaps another local path")
 			}
 		}
 	}
 	seen := make(map[string]bool, len(paths))
 	for _, path := range paths {
-		if path == "/" || !pathcheck.IsCleanAbsolute(path) || seen[path] {
+		if path == "/" || !pathsyntax.IsCleanAbsolute(path) || seen[path] {
 			return errors.New("declared runtime paths must be distinct, absolute and canonical")
 		}
 		seen[path] = true
@@ -204,7 +204,7 @@ func declaredLocalPaths(plan HeadlessPlan) error {
 // mutable roots. Preparation refuses a plan that violates these boundaries
 // later; construction refuses it before rendering.
 func isolatedConstructionRoots(plan HeadlessPlan, reference string) error {
-	if !pathcheck.IsCleanAbsolute(reference) {
+	if !pathsyntax.IsCleanAbsolute(reference) {
 		return errors.New("reference State root is not canonical")
 	}
 	isolated := []string{plan.NetworkStateRoot, plan.LocalRoleStateRoot, plan.ApplicationTokenRoot, plan.EntryStateRoot, plan.TimeConfidenceFile}

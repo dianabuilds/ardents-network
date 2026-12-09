@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 type Owner struct {
@@ -30,9 +30,9 @@ type Owner struct {
 // Parent identity comes from the caller's still-live Installation transaction;
 // it conveys no authorization and does not lend a root or lease.
 func Create(ctx context.Context, parentPath string, expectedParent os.FileInfo, name string, gid uint32) (result *Owner, returnedErr error) {
-	_, digestOK := canonicaldigest.Decode(name)
+	_, digestOK := hex32.Decode(name)
 	if ctx == nil || os.Geteuid() != 0 || gid == 0 || gid == ^uint32(0) ||
-		!pathcheck.IsCleanAbsolute(parentPath) ||
+		!pathsyntax.IsCleanAbsolute(parentPath) ||
 		filepath.Base(parentPath) != "generations" || expectedParent == nil ||
 		!digestOK {
 		return nil, ErrInput

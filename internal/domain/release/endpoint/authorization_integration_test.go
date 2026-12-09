@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,6 +18,38 @@ import (
 	endpointrelease "github.com/dianabuilds/ardents-network/internal/domain/release/endpoint"
 	releasefixture "github.com/dianabuilds/ardents-network/tests/releasefixture"
 )
+
+func TestInstallationPropagatesReleaseHistoryCapacity(t *testing.T) {
+	directory, pin, program := signedConsumerTargets(t, "linux-amd64", true, true, 1)
+	bundle, err := enrollment.Verify(t.Context(), enrollment.Request{BundleRoot: directory, ExecutablePath: program, ManifestSHA256: pin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, ok := installationFixtureInputs(bundle, time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC))
+	if !ok {
+		t.Fatal("initial inputs unavailable")
+	}
+	root := filepath.Join(t.TempDir(), "history")
+	v, err := release.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	partial := in
+	partial.Files = map[string][]byte{}
+	if _, ok := v.Evaluate(t.Context(), partial).Authorization(); ok {
+		t.Fatal("partial metadata authorized")
+	}
+	for n := 1; n <= 63; n++ {
+		if err := os.Mkdir(filepath.Join(root, "generations", fmt.Sprintf(".stage-%d", n)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = endpointrelease.AuthenticateInitial(t.Context(), v, bundle, in)
+	if !errors.Is(err, release.ErrHistoryCapacity) || !errors.Is(err, endpointrelease.ErrAuthorization) {
+		t.Fatalf("caller lost capacity cause: %v", err)
+	}
+}
 
 // signedConsumerTargets signs the actual test executable as opaque artifact
 // bytes. These owner tests validate authorization; they do not execute it.

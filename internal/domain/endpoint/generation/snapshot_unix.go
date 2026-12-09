@@ -13,9 +13,9 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // Snapshot owns an independently opened read-only sealed generation. It takes
@@ -34,8 +34,8 @@ type Snapshot struct {
 }
 
 func OpenSnapshot(ctx context.Context, parentPath string, expectedParent, expectedDirectory os.FileInfo, name string, gid uint32) (result *Snapshot, returnedErr error) {
-	_, digestOK := canonicaldigest.Decode(name)
-	if ctx == nil || gid == 0 || gid == ^uint32(0) || !pathcheck.IsCleanAbsolute(parentPath) || filepath.Base(parentPath) != "generations" || !digestOK || !sealedDirectory(expectedParent, gid) || !sealedDirectory(expectedDirectory, gid) {
+	_, digestOK := hex32.Decode(name)
+	if ctx == nil || gid == 0 || gid == ^uint32(0) || !pathsyntax.IsCleanAbsolute(parentPath) || filepath.Base(parentPath) != "generations" || !digestOK || !sealedDirectory(expectedParent, gid) || !sealedDirectory(expectedDirectory, gid) {
 		return nil, ErrInput
 	}
 	if err := ctx.Err(); err != nil {

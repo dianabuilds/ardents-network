@@ -8,8 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 type State string
@@ -146,7 +146,7 @@ func unmarshalState(raw []byte) (generationState, error) {
 		text string
 		dest []byte
 	}{{stored.Network, value.request.NetworkID[:]}, {stored.Instance, value.request.InstancePublic[:]}, {stored.Commitment, value.request.Commitment[:]}} {
-		digest, ok := canonicaldigest.Decode(item.text)
+		digest, ok := hex32.Decode(item.text)
 		if !ok {
 			return fail()
 		}
@@ -166,7 +166,7 @@ func unmarshalState(raw []byte) (generationState, error) {
 		}
 	}
 	if stored.Terminal != "" {
-		digest, ok := canonicaldigest.Decode(stored.Terminal)
+		digest, ok := hex32.Decode(stored.Terminal)
 		if !ok {
 			return fail()
 		}

@@ -7,11 +7,11 @@ import (
 	"errors"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/encoding/utctime"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // ErrUnavailable is the refusal for an unavailable public preparation.
@@ -26,7 +26,7 @@ func (v *preparationID) UnmarshalJSON(raw []byte) error {
 	if json.Unmarshal(raw, &text) != nil {
 		return ErrUnavailable
 	}
-	id, ok := canonicaldigest.Decode(text)
+	id, ok := hex32.Decode(text)
 	if !ok {
 		return ErrUnavailable
 	}
@@ -113,7 +113,7 @@ func (p *profilePreparationKey) UnmarshalJSON(raw []byte) error {
 
 // ParseTime reads the canonical UTC seconds used by preparation and signing plans.
 func ParseTime(value string) (time.Time, error) {
-	t, ok := strictjson.ParseUTCSecond(value)
+	t, ok := utctime.ParseSecond(value)
 	if !ok {
 		return time.Time{}, ErrUnavailable
 	}

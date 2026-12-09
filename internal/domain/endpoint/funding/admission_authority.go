@@ -10,9 +10,9 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // AdmissionAuthority retains one authority source and its joined cleanup.
@@ -30,13 +30,13 @@ type AdmissionAuthority struct {
 // ValidAdmissionAuthority checks that detached authority inputs and roots do not overlap.
 func ValidAdmissionAuthority(profile string, plan *state.AuthorityDeclaration, roots ...string) bool {
 	if plan == nil {
-		return pathcheck.IsCleanAbsolute(profile)
+		return pathsyntax.IsCleanAbsolute(profile)
 	}
 	if profile != "" || !plan.ValidShape() {
 		return false
 	}
 	for _, root := range roots {
-		if !pathcheck.DisjointRoots(plan.Root, root) {
+		if !pathsyntax.DisjointRoots(plan.Root, root) {
 			return false
 		}
 	}

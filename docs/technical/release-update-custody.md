@@ -290,11 +290,19 @@ pre-existing privileged handles, kernel compromise or establish crash/power-loss
 qualification.
 
 The verifier admits at most 64 entries in its retained generation directory,
-including staging residue. Under the original exclusive lease it refuses a
-new generation before staging would exceed that same read bound.
-`ErrHistoryCapacity` is the retained cause of that refusal. The current
-pointer, trusted roots and floors remain readable. An exact no-update can use
-the existing authenticated history.
+including staging residue. When a new generation needs space, the original
+exclusive lease confirms and rereads the current pointer, all four floors and
+its complete root archive. A non-current generation is eligible only when its
+validated floors precede the current floors, equal versions have equal digests,
+and its complete root archive is contained byte-for-byte in the current archive.
+The owner retires that generation into the existing bounded staging grammar,
+flushes the directory, removes it and flushes again before creating a successor.
+Interrupted cleanup retires the original owner; reopening validates current and
+recovers bounded residue before confirming durability. A verified Root can use
+the same space preparation during its existing incremental commitment; it does
+not authorize a target before the full Release checks. When no candidate is
+proven safe, `ErrHistoryCapacity` remains the cause and the current floors and
+original owner remain usable. An exact no-update needs no extra capacity.
 
 The isolated new-domain composition uses `internal/domain/release` with
 its own history and the genuine `ardents-next release verify-initial` consumer.

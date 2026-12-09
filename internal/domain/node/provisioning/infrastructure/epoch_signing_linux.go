@@ -7,7 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"os"
 	"strings"
@@ -40,7 +40,7 @@ func signNodeEpoch(ctx context.Context, role nodeProvisioningRole, args []string
 			}
 		}
 	}
-	if _, ok := canonicaldigest.Decode(args[2]); !ok {
+	if _, ok := hex32.Decode(args[2]); !ok {
 		return nil, artifacts.ErrInput
 	}
 	inputs := artifacts.NewInputs(ctx)

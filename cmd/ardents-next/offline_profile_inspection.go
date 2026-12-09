@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 func runClosedProfileInspection(ctx context.Context, args []string, out io.Writer) int {
@@ -21,10 +21,10 @@ func runClosedProfileInspection(ctx context.Context, args []string, out io.Write
 	if ctx.Err() != nil {
 		return 130
 	}
-	authority, validAuthority := canonicaldigest.Decode(args[1])
-	network, validNetwork := canonicaldigest.Decode(args[2])
-	generation, validGeneration := canonicaldigest.Decode(args[3])
-	digest, validDigest := canonicaldigest.Decode(args[4])
+	authority, validAuthority := hex32.Decode(args[1])
+	network, validNetwork := hex32.Decode(args[2])
+	generation, validGeneration := hex32.Decode(args[3])
+	digest, validDigest := hex32.Decode(args[4])
 	number, e5 := strconv.ParseUint(args[5], 10, 64)
 	at, e6 := time.Parse(time.RFC3339, args[6])
 	if !validAuthority || !validNetwork || !validGeneration || !validDigest || e5 != nil || e6 != nil || strconv.FormatUint(number, 10) != args[5] {
@@ -65,9 +65,9 @@ func runIssuerPublicInspection(ctx context.Context, args []string, out io.Writer
 	if ctx.Err() != nil {
 		return 130
 	}
-	key, validKey := canonicaldigest.Decode(args[1])
-	network, validNetwork := canonicaldigest.Decode(args[2])
-	issuer, validIssuer := canonicaldigest.Decode(args[3])
+	key, validKey := hex32.Decode(args[1])
+	network, validNetwork := hex32.Decode(args[2])
+	issuer, validIssuer := hex32.Decode(args[3])
 	if !validKey || !validNetwork || !validIssuer {
 		return 2
 	}

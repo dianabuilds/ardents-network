@@ -5,8 +5,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 var errPlatformLaunch = errors.New("invalid Endpoint platform launch")
@@ -31,9 +31,9 @@ func (p PlatformLaunch) Valid() bool {
 	if p.Role != "endpoint" {
 		return false
 	}
-	if !PlatformBelow("/etc/ardents", p.Configuration) || !pathcheck.LiteralPOSIXPath(p.Distribution) ||
-		!pathcheck.LiteralPOSIXPath(p.ReleaseRoot) || !pathcheck.LiteralPOSIXPath(p.Program) ||
-		pathsOverlap(p.Distribution, p.ReleaseRoot) || p.Environment == "" || p.Network == "" || !canonicaldigest.Valid(p.ConfigSHA256) {
+	if !PlatformBelow("/etc/ardents", p.Configuration) || !pathsyntax.LiteralPOSIXPath(p.Distribution) ||
+		!pathsyntax.LiteralPOSIXPath(p.ReleaseRoot) || !pathsyntax.LiteralPOSIXPath(p.Program) ||
+		pathsOverlap(p.Distribution, p.ReleaseRoot) || p.Environment == "" || p.Network == "" || !hex32.Valid(p.ConfigSHA256) {
 		return false
 	}
 	if len(p.WritableRoots) < 2 || len(p.WritableRoots) > 16 {
@@ -46,12 +46,12 @@ func (p PlatformLaunch) Valid() bool {
 		return false
 	}
 	for credential, digest := range p.Inputs {
-		if !PlatformBelow("/etc/ardents", credential) || !canonicaldigest.Valid(digest) {
+		if !PlatformBelow("/etc/ardents", credential) || !hex32.Valid(digest) {
 			return false
 		}
 	}
 	for _, root := range p.WritableRoots {
-		if !pathcheck.LiteralPOSIXPath(root) || pathsOverlap(root, p.Distribution) ||
+		if !pathsyntax.LiteralPOSIXPath(root) || pathsOverlap(root, p.Distribution) ||
 			pathsOverlap(root, p.ReleaseRoot) || pathsOverlap(root, p.Program) {
 			return false
 		}
@@ -74,7 +74,7 @@ func PlatformWritableRoots(decl Declaration) ([]string, error) {
 		return nil, errPlatformLaunch
 	}
 	for _, writable := range paths {
-		if !pathcheck.LiteralPOSIXPath(writable) {
+		if !pathsyntax.LiteralPOSIXPath(writable) {
 			return nil, errPlatformLaunch
 		}
 	}
@@ -93,5 +93,5 @@ func PlatformSourceCredentials(decl Declaration) ([]string, error) {
 
 // PlatformBelow tests a literal, strict descendant of an operator path.
 func PlatformBelow(parent, value string) bool {
-	return pathcheck.LiteralPOSIXPath(value) && strings.HasPrefix(value, parent+"/")
+	return pathsyntax.LiteralPOSIXPath(value) && strings.HasPrefix(value, parent+"/")
 }

@@ -17,7 +17,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // DescriptorConfig declares one original authenticated Descriptor duty. State
@@ -101,7 +101,7 @@ func ListenDescriptorRetained(ctx context.Context, config DescriptorConfig) (*De
 }
 
 func listenDescriptor(ctx context.Context, config DescriptorConfig, retained bool) (_ *Descriptor, result error) {
-	if ctx == nil || config.Authority.Current == nil || !pathcheck.DisjointRoots(config.ParticipationRoot, config.SpendRoot, config.HostingRoot, config.DescriptorRoot) {
+	if ctx == nil || config.Authority.Current == nil || !pathsyntax.DisjointRoots(config.ParticipationRoot, config.SpendRoot, config.HostingRoot, config.DescriptorRoot) {
 		return nil, errors.New("original Descriptor configuration invalid")
 	}
 	if err := ctx.Err(); err != nil {

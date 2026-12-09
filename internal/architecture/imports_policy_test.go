@@ -22,9 +22,9 @@ func explicitImportResult(allowed bool) importPermission {
 	return importDenied
 }
 
-func sourceImportAllowed(source, dependency string) bool {
-	if dependency == modulePath+"/internal/strictjson" {
-		return strictJSONConsumer(source)
+func sourceImportBoundaryPermits(source, dependency string) bool {
+	if dependency == modulePath+"/internal/encoding/strictjson" || dependency == modulePath+"/internal/encoding/utctime" {
+		return declarationEncodingConsumer(source)
 	}
 	if dependency == modulePath+"/internal/domain/network/state/journal" {
 		return path.Dir(source) == "internal/domain/network/state"
@@ -301,6 +301,7 @@ func sourceImportAllowed(source, dependency string) bool {
 	case "tests/diagnostics/heapdump/heapdump_parser_test.go", "tests/diagnostics/heapdump/heapdump_capture_test.go":
 		return allowedStandardImport(dependency)
 	}
+
 	if source == "tests/e2e/endpoint/recovery_custody_terminal_linux.go" && (dependency == "github.com/aymanbagabas/go-pty" || dependency == "golang.org/x/sys/unix") {
 		return true
 	}
@@ -315,77 +316,14 @@ func sourceImportAllowed(source, dependency string) bool {
 	if source == "cmd/ardents-next/enrollment.go" && localImport {
 		return local == "internal/domain/enrollment"
 	}
-	if descriptorRetainedImportAllowed(source, dependency) {
-		return true
-	}
+
 	inZone := isMigratedDomain(source) || strings.HasPrefix(source, "cmd/ardents-next/")
 	zoneDependency := localImport && isMigratedDomain(local)
-	if source == "internal/domain/route/prefix/prefix.go" && dependency == modulePath+"/internal/domain/network/state" {
-		return true
-	}
-	switch source {
-	case "cmd/ardents-next/platform_endpoint_staging_linux.go":
-		if local == "internal/domain/endpoint/launch" || local == "internal/domain/release" {
-			return true
-		}
-	case "cmd/ardents-next/platform_endpoint_linux.go":
-		if local == "internal/domain/endpoint/launch" || local == "internal/domain/endpoint/plan" || local == "internal/host/artifacts" {
-			return true
-		}
-	case "cmd/ardents-next/admission_console.go", "cmd/ardents-next/hosting_input.go",
-		"internal/domain/endpoint/launch/platform_delivery_linux.go", "internal/domain/endpoint/launch/platform_staging_linux.go":
-		if local == "internal/host/artifacts" {
-			return true
-		}
-	case "cmd/ardents-next/platform_linux.go":
-		if local == "internal/domain/release/infrastructure/launch" || local == "internal/host/artifacts" {
-			return true
-		}
-	case "cmd/ardents-next/node.go", "cmd/ardents-next/source_command.go":
-		if local == "internal/domain/release/infrastructure/launch" {
-			return true
-		}
-	case "cmd/ardents-next/release.go":
-		if local == "internal/domain/release/endpoint" {
-			return true
-		}
-	case "cmd/ardents-next/platform.go":
-		if local == "internal/host/systemd" {
-			return true
-		}
-	case "internal/domain/endpoint/plan/platform_launch.go", "internal/host/systemd/unit/platform_rendering.go":
-		if local == "internal/pathcheck" {
-			return true
-		}
-	}
+
 	if source == "tests/e2e/endpoint/replacement_scopes_linux.go" && (local == "internal/host/cgroup" || local == "internal/host/systemd") {
 		return true
 	}
 	if source == "tests/e2e/endpoint/launch_replacement_linux.go" && dependency == modulePath+"/internal/host/systemd" {
-		return true
-	}
-	if source == "internal/domain/endpoint/endpoint_journey_native_linux_test.go" && (dependency == modulePath+"/internal/domain/route/transport" || dependency == modulePath+"/internal/domain/publication") {
-		return true
-	}
-	if source == "internal/domain/endpoint/endpoint_replacement_worker_native_linux_test.go" && dependency == modulePath+"/internal/domain/route/transport" {
-		return true
-	}
-	// The cold/warm latency root driver (#650) names the selected Carrier for the
-	// shared publication Route network exactly as the journey controller does.
-	if source == "internal/domain/endpoint/endpoint_latency_native_linux_test.go" && dependency == modulePath+"/internal/domain/route/transport" {
-		return true
-	}
-	if (source == "internal/host/worker/cgroup_linux.go" || source == "internal/host/worker/cleanup_linux.go") && dependency == modulePath+"/internal/host/cgroup/events" {
-		return true
-	}
-	if source == "internal/domain/release/infrastructure/launch/source_repair_linux.go" && (dependency == modulePath+"/internal/host/systemd" || dependency == modulePath+"/internal/host/cgroup" || dependency == modulePath+"/internal/host/process") {
-		return true
-	}
-	if source == "internal/domain/release/infrastructure/launch/node_repair_linux.go" && (dependency == modulePath+"/internal/host/systemd" || dependency == modulePath+"/internal/host/cgroup" || dependency == modulePath+"/internal/domain/reachability/store") {
-		return true
-	}
-	// The refusal controls pass only missing or unbound original handles.
-	if (source == "internal/domain/release/infrastructure/launch/source_repair_linux_test.go" || source == "internal/domain/release/infrastructure/launch/node_repair_linux_test.go") && dependency == modulePath+"/internal/host/systemd" {
 		return true
 	}
 
@@ -496,7 +434,7 @@ func sourceImportAllowed(source, dependency string) bool {
 				return true
 			}
 		case "internal/domain/admission/issuer/profile_declaration.go":
-			if local == "internal/canonicaldigest" || local == "internal/host/artifacts" {
+			if local == "internal/encoding/hex32" || local == "internal/host/artifacts" {
 				return true
 			}
 		case "internal/domain/admission/issuer/result_operation.go":
@@ -523,62 +461,24 @@ func sourceImportAllowed(source, dependency string) bool {
 		}
 		return !zoneDependency
 	}
-	if (source == "internal/domain/route/introduction/receiving_history_unix.go" || source == "internal/domain/route/introduction/receiving_history_other.go") && dependency == modulePath+"/internal/domain/admission/receiving" {
-		return true
-	}
-	if (source == "internal/domain/admission/issuer/current_authority.go" || source == "internal/domain/admission/receiving/current_authority.go") && dependency == modulePath+"/internal/domain/network" {
-		return true
-	}
-	if source == "internal/domain/admission/issuer/profile_declaration.go" && dependency == modulePath+"/internal/canonicaldigest" {
-		return true
-	}
-	if (source == "internal/domain/admission/issuance/result_declaration.go" || source == "internal/domain/admission/issuer/profile_declaration.go") && dependency == modulePath+"/internal/host/artifacts" {
-		return true
-	}
+
 	if dependency == modulePath+"/internal/domain/release/infrastructure/launch/stoppedunit" {
 		return source == "internal/domain/release/infrastructure/launch/source_repair_linux.go" ||
 			source == "internal/domain/release/infrastructure/launch/node_repair_linux.go"
 	}
-	if source == "internal/domain/endpoint/command/preparation_files_linux.go" {
-		switch local {
-		case "internal/domain/network/source", "internal/domain/network/state",
-			"internal/pathcheck", "internal/host/artifacts":
-			return true
-		}
-	}
-	if source == "internal/domain/endpoint/command/installed_command_linux.go" && dependency == modulePath+"/internal/host/artifacts" {
-		return true
-	}
-	if dependency == modulePath+"/internal/domain/endpoint" {
-		switch source {
-		case "internal/domain/endpoint/command/installed_command_linux.go",
-			"internal/domain/endpoint/command/preparation_files_linux.go",
-			"internal/domain/endpoint/command/progress_report_linux_test.go":
-			return true
-		}
-	}
+
 	if dependency == modulePath+"/internal/domain/network/state/command" {
 		return source == "cmd/ardents-next/network.go"
 	}
-	if dependency == modulePath+"/internal/domain/node/provisioning" {
-		switch source {
-		case "cmd/ardents-next/network.go":
-			return true
-		}
-	}
+
 	owner := path.Dir(source)
 	if zoneDependency {
-		return domainPackageImportAllowed(source, dependency, owner)
+		return domainPackageBoundaryPermits(source, dependency, owner)
 	}
 	if (source == "internal/domain/endpoint/reader/operation_unix.go" || source == "internal/domain/endpoint/reader/byte_stream_unix.go") && dependency == modulePath+"/internal/application/document" {
 		return true
 	}
-	if (source == "internal/application/administration/byte_stream_linux.go" || source == "internal/application/administration/published_link_client_linux.go") && dependency == modulePath+"/internal/application/endpointstream" {
-		return true
-	}
-	if (source == "internal/application/document/local_publication.go" || source == "internal/application/document/local_link_linux.go") && dependency == modulePath+"/internal/application/administration" {
-		return true
-	}
+
 	if (source == "internal/domain/endpoint/reader/open_admission_unix_test.go" || source == "internal/domain/endpoint/reader/reader_unix.go" || source == "internal/domain/endpoint/reader/operation_unix.go" || source == "internal/domain/endpoint/reader/byte_stream_unix.go" || source == "internal/domain/endpoint/participant_linux.go") && dependency == modulePath+"/internal/application/endpointstream" {
 		return true
 	}
@@ -759,6 +659,7 @@ func sourceImportAllowed(source, dependency string) bool {
 			return true
 		}
 	}
+
 	if source == "internal/diagnostics/telemetry/vocabulary_test.go" {
 		switch dependency {
 		case "go.opentelemetry.io/proto/otlp/collector/trace/v1", "go.opentelemetry.io/proto/otlp/collector/metrics/v1", "google.golang.org/protobuf/proto":

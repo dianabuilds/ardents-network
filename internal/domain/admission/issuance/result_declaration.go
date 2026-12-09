@@ -12,13 +12,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/quota"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
+	"github.com/dianabuilds/ardents-network/internal/encoding/utctime"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // ResultSetup is detached filesystem and pin configuration. Runtime owners
@@ -61,7 +62,7 @@ func DecodeInstalledResultSetup(raw []byte) (ResultSetup, error) {
 
 // DecodeResultSetup reads bindings and roots from a validated local declaration.
 func DecodeResultSetup(fields map[string]json.RawMessage) (ResultSetup, error) {
-	setup, err := decodeResultSetup(fields, pathcheck.IsCleanAbsolute, string(filepath.Separator))
+	setup, err := decodeResultSetup(fields, pathsyntax.IsCleanAbsolute, string(filepath.Separator))
 	if err != nil || !OutputOutsideRoots(setup.ResultRoot, setup.KeyRoot) {
 		return ResultSetup{}, ErrInvalid
 	}
@@ -178,7 +179,7 @@ func DecodeLedgerBinding(raw []byte, fields map[string]json.RawMessage) (quota.L
 		value  string
 		target *[32]byte
 	}{{input.Network, &binding.Network}, {input.Issuer, &binding.Issuer}, {input.Authority, &binding.Authority}, {input.Profile, &binding.Profile}} {
-		b, ok := canonicaldigest.Decode(item.value)
+		b, ok := hex32.Decode(item.value)
 		if !ok {
 			return binding, bad
 		}
@@ -240,7 +241,7 @@ func DecodeKeyBinding(raw []byte) (Binding, error) {
 		value  string
 		target *[32]byte
 	}{{b.Network, &binding.Network}, {b.Issuer, &binding.Issuer}, {b.Signer, &binding.Signer}} {
-		value, ok := canonicaldigest.Decode(item.value)
+		value, ok := hex32.Decode(item.value)
 		if !ok {
 			return binding, ErrInvalid
 		}
@@ -269,7 +270,7 @@ func DecodeBatchFacts(raw []byte) (admission.Facts, error) {
 	for name, target := range map[string]*[32]byte{
 		"network": &facts.Network, "issuer": &facts.Issuer, "authority": &facts.Authority, "holder": &facts.Holder,
 	} {
-		decoded, ok := canonicaldigest.Decode(values[name])
+		decoded, ok := hex32.Decode(values[name])
 		if !ok {
 			return admission.Facts{}, ErrInvalid
 		}
@@ -302,7 +303,7 @@ func admissionHex(value string, n int) ([]byte, error) {
 	return raw, nil
 }
 func admissionTime(value string) (time.Time, error) {
-	t, ok := strictjson.ParseUTCSecond(value)
+	t, ok := utctime.ParseSecond(value)
 	if !ok {
 		return time.Time{}, errors.New("invalid-input")
 	}

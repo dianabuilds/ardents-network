@@ -8,7 +8,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 var (
@@ -54,7 +54,7 @@ func decodeDescriptor(raw []byte, invocation, templateName string) (Declaration,
 		return Declaration{}, ErrInput
 	}
 	for _, name := range []string{ProgramName, templateName} {
-		if !canonicaldigest.Valid(d.Files[name]) {
+		if !hex32.Valid(d.Files[name]) {
 			return Declaration{}, ErrInput
 		}
 	}

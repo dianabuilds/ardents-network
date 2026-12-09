@@ -122,6 +122,7 @@ imports in the package map.
 
 | Owner | Input and result | Reason to contact the host |
 |---|---|---|
+| `host/pathsyntax` | Absolute clean host paths, lexically disjoint roots and literal POSIX unit arguments | Pure lexical checks only: no filesystem contact, symlink resolution, object identity or case-alias guarantee. Callers retain root custody and policy. |
 | `host/artifacts`, `host/durablefile` | Checked handles, relative file operations, locks, synchronization and close results | Ensure signed bytes and committed state refer to the original object through replacement or failure. Release verifies signatures. Each domain owns its state and retention rules. |
 | `host/snapshot` | Selected file, byte bound and streaming sink, or private directory and reservation size | Detect changing input before commit and hand a read-only source to the Publisher. Publisher authorizes the operation, sets its storage budget and retires readers. |
 | `host/systemd` and `host/systemd/observation` | Fixed unit, manager identity, typed properties and bounded job results | The installed Ubuntu profile authenticates worker confinement and joins a specific service invocation. Pure property decoding performs no I/O. |
@@ -486,7 +487,10 @@ The checks remain one `internal/architecture` package. Its `doc.go` maps
 repository layout, source scanning, registry validation, import policy, build
 workflow/selection and execution profiles to their files. Source registration
 and independent prohibitions are separate responsibilities: registering an
-import does not waive Route isolation or another owner's restriction. Existing
+import does not waive Route isolation or another owner's restriction. The
+package, file, external-test and test-only tables in `package-map.md` are the
+single positive project-import registry. Standard-library, third-party and
+standalone-script isolation retain their dedicated policies. Existing
 policy case tables and independently runnable test names remain part of the
 gate contract; file organization changes neither permissions nor profile scope.
 

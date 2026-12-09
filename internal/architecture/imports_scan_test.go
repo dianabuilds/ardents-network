@@ -28,6 +28,7 @@ func TestNetworkIntegrationImportIsolation(t *testing.T) {
 func checkImports(t *testing.T, scope string, includes func(string) bool) {
 	t.Helper()
 	root := repositoryRoot(t)
+	policy := readImportRegistry(t, root)
 	walk(t, root, func(filename string, entry os.DirEntry) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
 			return
@@ -46,7 +47,7 @@ func checkImports(t *testing.T, scope string, includes func(string) bool) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !sourceImportAllowed(relative, dependency) {
+			if !policy.allows(relative, dependency) {
 				t.Errorf("%s: %s imports forbidden dependency %s", scope, relative, dependency)
 			}
 		}

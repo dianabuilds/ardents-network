@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd/observation"
 )
 
@@ -48,7 +48,7 @@ func VerifyPlatformConfiguration(version string, unit, service managerProperties
 
 func verifyEndpointConfiguration(version string, unit, service managerProperties, request Configuration, generationDigest, checkProgram, manifest, pin string) ([]json.RawMessage, error) {
 	major := ManagerMajor(version)
-	if major == 0 || !canonicaldigest.Valid(generationDigest) {
+	if major == 0 || !hex32.Valid(generationDigest) {
 		return nil, ErrNativeUnavailable
 	}
 	for name, wanted := range map[string]string{"Id": "ardents-endpoint.service", "LoadState": "loaded", "FragmentPath": "/etc/systemd/system/ardents-endpoint.service"} {

@@ -7,7 +7,7 @@ func nodeAndSourceCommandImport(source, dependency, local string, localImport bo
 	if localImport {
 		switch source {
 		case "internal/domain/node/runtime/credential_unix.go", "internal/domain/node/runtime/join_credential_unix.go":
-			return explicitImportResult(local == "internal/host/durablefile" || local == "internal/pathcheck")
+			return explicitImportResult(local == "internal/host/durablefile" || local == "internal/host/pathsyntax")
 		}
 		switch local {
 		case "internal/domain/node", "internal/domain/node/internal/credential":
@@ -56,11 +56,11 @@ func nodeAndSourceCommandImport(source, dependency, local string, localImport bo
 	if strings.HasPrefix(source, "internal/domain/network/source/command/") && localImport {
 		switch source {
 		case "internal/domain/network/source/command/prepare_linux.go":
-			return explicitImportResult(local == "internal/domain/endpoint" || local == "internal/domain/network/source/preparation" || local == "internal/pathcheck" || local == "internal/host/artifacts")
+			return explicitImportResult(local == "internal/domain/endpoint" || local == "internal/domain/network/source/preparation" || local == "internal/host/pathsyntax" || local == "internal/host/artifacts")
 		case "internal/domain/network/source/command/command_other.go":
 			return explicitImportResult(local == "internal/host/artifacts")
 		case "internal/domain/network/source/command/inspect_linux.go":
-			return explicitImportResult(local == "internal/domain/network/source/inspection" || local == "internal/host/artifacts" || local == "internal/canonicaldigest")
+			return explicitImportResult(local == "internal/domain/network/source/inspection" || local == "internal/host/artifacts" || local == "internal/encoding/hex32")
 		case "internal/domain/network/source/command/serve_linux.go":
 			return explicitImportResult(local == "internal/domain/network/source/serving" || local == "internal/host/artifacts")
 		case "internal/domain/network/source/command/command_linux_test.go":

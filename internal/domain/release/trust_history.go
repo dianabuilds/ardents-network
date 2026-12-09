@@ -241,8 +241,9 @@ func (s *floorStore) CommitFloors(next FloorSet, chain [][]byte) (resultErr erro
 	directory := filepath.Join(s.path, "generations", name)
 	_, err = s.lstat(directory)
 	if errors.Is(err, os.ErrNotExist) && generationEntries >= maxFloorGenerationEntries {
-		// Refuse before making the already readable history exceed its read bound.
-		return ErrHistoryCapacity
+		if err := s.reclaimGeneration(previous); err != nil {
+			return err
+		}
 	}
 	// After admission into physical publication, uncertainty retires this
 	// owner. A later no-update cannot turn an observed unsynced pointer into

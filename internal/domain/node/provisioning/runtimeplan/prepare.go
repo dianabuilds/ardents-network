@@ -8,13 +8,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	nodeplan "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 var errRuntimePlan = errors.New("invalid runtime plan input")
@@ -32,7 +32,7 @@ func prepare(ctx context.Context, role string, flags map[string]string) error {
 		return err
 	}
 	for _, name := range []string{"network", "participation-root", "spend-root", "certificate", "private-key", "output"} {
-		if !pathcheck.IsCleanAbsolute(flags[name]) {
+		if !pathsyntax.IsCleanAbsolute(flags[name]) {
 			return errRuntimePlan
 		}
 	}
@@ -44,7 +44,7 @@ func prepare(ctx context.Context, role string, flags map[string]string) error {
 	if err != nil {
 		return errRuntimePlan
 	}
-	id, ok := canonicaldigest.Decode(flags["node-id"])
+	id, ok := hex32.Decode(flags["node-id"])
 	if !ok {
 		return errRuntimePlan
 	}
@@ -119,19 +119,19 @@ func preparePlanRole(role string, flags map[string]string) (profile string, root
 	case "join":
 		profile = nodeplan.JoinProfile
 	case "descriptor":
-		if !pathcheck.IsCleanAbsolute(flags["descriptor-root"]) {
+		if !pathsyntax.IsCleanAbsolute(flags["descriptor-root"]) {
 			return "", nil, nil, bootstrap, bad
 		}
 		profile = nodeplan.DescriptorProfile
 		roots = append(roots, flags["descriptor-root"])
 	case "introduction":
-		if !pathcheck.IsCleanAbsolute(flags["introduction-root"]) {
+		if !pathsyntax.IsCleanAbsolute(flags["introduction-root"]) {
 			return "", nil, nil, bootstrap, bad
 		}
 		profile = nodeplan.IntroductionProfile
 		roots = append(roots, flags["introduction-root"])
 	case "issuer":
-		if !pathcheck.IsCleanAbsolute(flags["issuance"]) {
+		if !pathsyntax.IsCleanAbsolute(flags["issuance"]) {
 			return "", nil, nil, bootstrap, bad
 		}
 		profile = nodeplan.IssuerProfile

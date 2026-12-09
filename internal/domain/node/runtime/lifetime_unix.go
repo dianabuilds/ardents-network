@@ -18,7 +18,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // nodeLifetime is the one original role-lifetime mechanism shared by Forwarding,
@@ -377,9 +377,9 @@ func (l *nodeLifetime) openProducer(retained bool, m network.Member) error {
 // histories are required in both configurations.
 func relayRootsValid(participation, spend, provider string, work, termination hosting.Traffic) bool {
 	if provider == "" {
-		return work == (hosting.Traffic{}) && termination == (hosting.Traffic{}) && pathcheck.DisjointRoots(participation, spend)
+		return work == (hosting.Traffic{}) && termination == (hosting.Traffic{}) && pathsyntax.DisjointRoots(participation, spend)
 	}
-	return pathcheck.DisjointRoots(participation, spend, provider)
+	return pathsyntax.DisjointRoots(participation, spend, provider)
 }
 
 // openHosting reopens the provider journal selected by this installation.

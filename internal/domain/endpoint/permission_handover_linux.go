@@ -14,7 +14,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // This exact result denotes an absent response under the still-linked private
@@ -28,7 +28,7 @@ type permissionParent struct {
 }
 
 func openPermissionParent(path string) (*permissionParent, error) {
-	if !pathcheck.IsCleanAbsolute(path) {
+	if !pathsyntax.IsCleanAbsolute(path) {
 		return nil, errors.New("invalid permission path")
 	}
 	parent := filepath.Dir(path)
@@ -64,7 +64,7 @@ func (p *permissionParent) current() error {
 // publishPermissionRequest publishes once or resynchronizes an exact retry. A partial or foreign request
 // is retained as a refusal; it is never replaced with a new holder's request.
 func publishPermissionRequestAnchored(path string, raw []byte, check func() error, parent *permissionParent) (err error) {
-	if check == nil || len(raw) == 0 || len(raw) > 4096 || !pathcheck.IsCleanAbsolute(path) {
+	if check == nil || len(raw) == 0 || len(raw) > 4096 || !pathsyntax.IsCleanAbsolute(path) {
 		return errors.New("invalid installed permission handover")
 	}
 	if err := check(); err != nil {
@@ -166,8 +166,8 @@ func publishPermissionRequestAnchored(path string, raw []byte, check func() erro
 // lifecycle step, and at bootstrap any existing handover necessarily belongs to a
 // prior invocation because this process has not published yet.
 func retirePermissionHandover(requestPath, responsePath string, check func() error) (err error) {
-	if check == nil || !pathcheck.IsCleanAbsolute(requestPath) ||
-		!pathcheck.IsCleanAbsolute(responsePath) {
+	if check == nil || !pathsyntax.IsCleanAbsolute(requestPath) ||
+		!pathsyntax.IsCleanAbsolute(responsePath) {
 		return errors.New("invalid installed permission handover")
 	}
 	parent := filepath.Dir(requestPath)
@@ -227,7 +227,7 @@ func retirePermissionHandover(requestPath, responsePath string, check func() err
 }
 
 func readPermissionResponseAnchored(path string, parent *permissionParent) (raw []byte, err error) {
-	if !pathcheck.IsCleanAbsolute(path) {
+	if !pathsyntax.IsCleanAbsolute(path) {
 		return nil, errors.New("invalid permission response path")
 	}
 	owned := parent == nil

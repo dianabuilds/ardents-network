@@ -7,7 +7,7 @@ import (
 	"os"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/console"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 )
 
 func admissionConfig(args []string, value any) error {

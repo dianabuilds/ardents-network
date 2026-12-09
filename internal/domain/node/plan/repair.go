@@ -3,7 +3,7 @@ package plan
 import (
 	"errors"
 
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 var errRepairDeclaration = errors.New("invalid node repair declaration")
@@ -56,7 +56,7 @@ func RepairDeclaration(role string, raw []byte) (Network, []string, error) {
 	if role == "descriptor" || role == "introduction" {
 		roots = append(roots, extraRoot)
 	}
-	if !pathcheck.DisjointRoots(roots...) {
+	if !pathsyntax.DisjointRoots(roots...) {
 		return Network{}, nil, errRepairDeclaration
 	}
 	return *core.Network, roots, nil

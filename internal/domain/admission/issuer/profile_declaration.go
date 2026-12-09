@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile/signing"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 func declarationFields(raw []byte, names ...string) (map[string]json.RawMessage, error) {
@@ -36,7 +36,7 @@ func declarationFields(raw []byte, names ...string) (map[string]json.RawMessage,
 
 func declarationPath(raw json.RawMessage) (string, error) {
 	var path string
-	if json.Unmarshal(raw, &path) != nil || !pathcheck.IsCleanAbsolute(path) {
+	if json.Unmarshal(raw, &path) != nil || !pathsyntax.IsCleanAbsolute(path) {
 		return "", issuance.ErrInvalid
 	}
 	return path, nil
@@ -74,7 +74,7 @@ func decodeIdentityBinding(raw []byte) (signing.Binding, error) {
 		if json.Unmarshal(fields[item.name], &s) != nil {
 			return b, issuance.ErrInvalid
 		}
-		decoded, ok := canonicaldigest.Decode(s)
+		decoded, ok := hex32.Decode(s)
 		if !ok {
 			return b, issuance.ErrInvalid
 		}

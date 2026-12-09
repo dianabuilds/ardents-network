@@ -8,14 +8,14 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // ValidDeclaration checks the detached operational input shape.
 func ValidDeclaration(plan servingdeclaration.ServingDeclaration) bool {
 	pins := (*state.AuthorityDeclaration)(plan.Network)
 	if plan.ProcessProfile != servingdeclaration.ProcessProfile || !pins.ValidShape() ||
-		!pathcheck.IsCleanAbsolute(plan.ParticipationRoot) || pins.Threshold <= 0 || pins.Threshold > len(pins.Authorities) {
+		!pathsyntax.IsCleanAbsolute(plan.ParticipationRoot) || pins.Threshold <= 0 || pins.Threshold > len(pins.Authorities) {
 		return false
 	}
 	split := string(filepath.Separator)
@@ -23,6 +23,6 @@ func ValidDeclaration(plan servingdeclaration.ServingDeclaration) bool {
 		strings.HasPrefix(plan.ParticipationRoot, pins.Root+split) {
 		return false
 	}
-	return pathcheck.IsCleanAbsolute(plan.Certificate) && pathcheck.IsCleanAbsolute(plan.PrivateKey) &&
-		pathcheck.IsCleanAbsolute(plan.ClientRoot) && len(plan.ClientPins) > 0 && len(plan.ClientPins) <= 3 && plan.Address != ""
+	return pathsyntax.IsCleanAbsolute(plan.Certificate) && pathsyntax.IsCleanAbsolute(plan.PrivateKey) &&
+		pathsyntax.IsCleanAbsolute(plan.ClientRoot) && len(plan.ClientPins) > 0 && len(plan.ClientPins) <= 3 && plan.Address != ""
 }

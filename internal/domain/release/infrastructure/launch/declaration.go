@@ -8,12 +8,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // Declaration is operator configuration, not a domain identity or a
@@ -34,7 +34,7 @@ type Declaration struct {
 var ErrInput = errors.New("platform launch refused")
 
 func below(parent, value string) bool {
-	return pathcheck.LiteralPOSIXPath(value) && strings.HasPrefix(value, parent+"/")
+	return pathsyntax.LiteralPOSIXPath(value) && strings.HasPrefix(value, parent+"/")
 }
 
 func independentRoots(roots ...string) bool {
@@ -66,10 +66,10 @@ func runtimeWritePath(role string, position int, root string) bool {
 }
 
 func validInfrastructure(p Declaration) bool {
-	if !below("/usr/lib/ardents", p.Program) || !below("/etc/ardents", p.Configuration) || !pathcheck.LiteralPOSIXPath(p.Distribution) || !pathcheck.LiteralPOSIXPath(p.ReleaseRoot) || !independentRoots(p.Distribution, p.ReleaseRoot) || p.Environment == "" || p.Network == "" {
+	if !below("/usr/lib/ardents", p.Program) || !below("/etc/ardents", p.Configuration) || !pathsyntax.LiteralPOSIXPath(p.Distribution) || !pathsyntax.LiteralPOSIXPath(p.ReleaseRoot) || !independentRoots(p.Distribution, p.ReleaseRoot) || p.Environment == "" || p.Network == "" {
 		return false
 	}
-	if !canonicaldigest.Valid(p.ConfigSHA256) || len(p.WritableRoots) < 2 || len(p.WritableRoots) > 8 {
+	if !hex32.Valid(p.ConfigSHA256) || len(p.WritableRoots) < 2 || len(p.WritableRoots) > 8 {
 		return false
 	}
 	wanted := 2
@@ -80,7 +80,7 @@ func validInfrastructure(p Declaration) bool {
 		return false
 	}
 	for path, digest := range p.Inputs {
-		if !below("/etc/ardents", path) || !canonicaldigest.Valid(digest) {
+		if !below("/etc/ardents", path) || !hex32.Valid(digest) {
 			return false
 		}
 	}

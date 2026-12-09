@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/inspection"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
@@ -58,7 +58,7 @@ func sourceInspectionRequest(args []string) (inspection.Request, error) {
 		ServerName: args[4], Family: args[7], Handle: args[8],
 	}
 	for i, destination := range []*[32]byte{&request.ServerKeyPin, &request.SourceID} {
-		value, ok := canonicaldigest.Decode(args[5+i])
+		value, ok := hex32.Decode(args[5+i])
 		if !ok {
 			return inspection.Request{}, artifacts.ErrInput
 		}

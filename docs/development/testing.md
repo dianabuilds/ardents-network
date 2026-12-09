@@ -3037,7 +3037,7 @@ symbols are already portable: the Reader local Text result projection
 (`endpoint/publisher/contract.go`), and the Endpoint network presentation guard
 (`endpoint/authority.go`). Each file was re-verified pure at `origin/dev`: zero
 native mechanism and every composed symbol portable (`application/endpointstream`
-and `application/document` projections, `pathcheck.IsCleanAbsolute`, the portable
+and `application/document` projections, `pathsyntax.IsCleanAbsolute`, the portable
 `Operation.BindStreamContract`, and `stock`/`network`/`funding` facts). The Reader
 projection test was de-tagged (`result_test.go`) and a new portable root-isolation
 test (`roots_test.go`) added; both execute in the portable deterministic inventory
