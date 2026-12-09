@@ -189,6 +189,9 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 				plan := map[string]any{"network": seed(), "node_id": id, "spend_root": spendRoot, "hosting_root": budget,
 					"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20},
 					"termination": receiverTermination}
+				if id != issuerID {
+					plan["work"] = hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}
+				}
 				if id == issuerID {
 					plan["issuer"] = issuerPlan
 				}
