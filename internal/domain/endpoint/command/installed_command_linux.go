@@ -12,7 +12,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 func Run(ctx context.Context, args []string, diagnostic io.Writer) int {
@@ -124,5 +124,5 @@ func writeInstalledCommand(ctx context.Context, out io.Writer, phase, outcome st
 }
 
 func writeInstalledOutput(ctx context.Context, out io.Writer, raw []byte) error {
-	return artifacts.WriteReport(ctx, out, raw)
+	return commandoutput.WriteReport(ctx, out, raw)
 }

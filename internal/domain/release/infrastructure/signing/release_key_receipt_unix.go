@@ -7,9 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"io"
-
-	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // releaseKeyInventory contains only the detached public parts of the five
@@ -45,5 +44,5 @@ func writeReleaseKeyReceipt(ctx context.Context, out io.Writer, operation string
 	if err != nil {
 		return err
 	}
-	return artifactio.WriteReceipt(ctx, out, append(raw, '\n'))
+	return commandoutput.WriteReceipt(ctx, out, append(raw, '\n'))
 }

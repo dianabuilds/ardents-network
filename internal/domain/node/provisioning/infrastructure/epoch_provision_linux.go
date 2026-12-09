@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"io"
 	"os"
 	"time"
@@ -36,7 +37,7 @@ func runNodeEpochProvision(parent context.Context, role nodeProvisioningRole, ar
 		if err != nil {
 			return err
 		}
-		return artifacts.WriteReceipt(ctx, out, append(raw, '\n'))
+		return commandoutput.WriteReceipt(ctx, out, append(raw, '\n'))
 	}
 	var artifact []byte
 	var err error
@@ -73,5 +74,5 @@ func runNodeEpochProvision(parent context.Context, role nodeProvisioningRole, ar
 	if err != nil {
 		return err
 	}
-	return errors.Join(artifacts.WriteReceipt(ctx, out, append(raw, '\n')), check())
+	return errors.Join(commandoutput.WriteReceipt(ctx, out, append(raw, '\n')), check())
 }

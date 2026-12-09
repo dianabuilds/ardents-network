@@ -8,7 +8,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
 	"github.com/dianabuilds/ardents-network/internal/domain/custody"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 var errUsage = errors.New("usage: ardents-custody <create-service-authority|issue-service-credential|create-admission-authority|issue-admission-permission|verify-record|export-recovery-bundle|restore-recovery-bundle|purge-record> [flags]")
@@ -30,11 +30,11 @@ func observeResult(ctx context.Context, prompts io.Writer, operation string, res
 		return result
 	}
 	outcome := "completed"
-	report := artifacts.CommandOutput(ctx, prompts)
+	report := commandoutput.Writer(ctx, prompts)
 	if result != nil {
 		outcome = "failed"
 		var finish context.CancelFunc
-		report, finish = artifacts.FinalOutput(ctx, prompts)
+		report, finish = commandoutput.Final(ctx, prompts)
 		defer finish()
 	}
 	// The terminal prompt can end mid-line. Keep the observation independent.

@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"io"
 	"strings"
-
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // Run validates the selected role declaration before creating a new output
@@ -41,7 +40,7 @@ func Run(ctx context.Context, args []string, out io.Writer) int {
 		Output     string `json:"output"`
 		Validation string `json:"validation"`
 	}{"node.prepare-plan", role, "prepared", flags["output"], "public-grammar-only"}
-	if json.NewEncoder(artifacts.CommandOutput(ctx, out)).Encode(receipt) != nil {
+	if json.NewEncoder(commandoutput.Writer(ctx, out)).Encode(receipt) != nil {
 		return 2
 	}
 	return 0

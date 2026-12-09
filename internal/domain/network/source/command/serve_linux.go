@@ -8,7 +8,7 @@ import (
 	"io"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/serving"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 func runSource(ctx context.Context, args []string, out, diagnostic io.Writer) int {
@@ -51,7 +51,7 @@ func sourceReportContext(ctx context.Context, out io.Writer, phase, outcome stri
 	if err != nil {
 		return err
 	}
-	return artifacts.WriteReport(ctx, out, append(raw, '\n'))
+	return commandoutput.WriteReport(ctx, out, append(raw, '\n'))
 }
 
 func sourceStartupFailure(out io.Writer, owner string, cause error) int {

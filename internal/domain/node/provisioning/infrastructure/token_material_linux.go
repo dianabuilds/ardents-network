@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"io"
 	"os"
 	"path/filepath"
@@ -183,5 +184,5 @@ func runNodeTokenMaterial(parent context.Context, role nodeProvisioningRole, arg
 	if err != nil {
 		return err
 	}
-	return artifacts.WriteReceipt(ctx, out, append(raw, '\n'))
+	return commandoutput.WriteReceipt(ctx, out, append(raw, '\n'))
 }

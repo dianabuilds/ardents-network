@@ -12,6 +12,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 // Public flags prepare the existing fixed genesis declaration. No JSON editing,
@@ -57,7 +58,7 @@ func runSourceInitialPlan(parent context.Context, args []string, out io.Writer) 
 	if err != nil {
 		return err
 	}
-	return artifacts.WriteReceipt(ctx, out, append(raw, '\n'))
+	return commandoutput.WriteReceipt(ctx, out, append(raw, '\n'))
 }
 
 func prepareSourceInitialPlan(ctx context.Context, p sourceInitialNetworkPlan, output string, observe func(string, *os.File)) error {

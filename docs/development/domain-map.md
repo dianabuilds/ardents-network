@@ -610,6 +610,12 @@ alone initializes spend; Route alone owns Introduction slots; Reachability alone
 initializes and owns Store. Native deployment may supply paths/access but cannot
 write their contents or interpret detached observations as runtime rights.
 
+Command adapters share `internal/host/commandoutput` for bounded native reports
+and receipts. The physical writer preserves borrowed descriptor flags, original
+errors, cancellation and joined helper termination. Callers retain output custody,
+public report meaning and the decision to emit a final report. This mechanism
+has no artifact, signing, State or Route authority.
+
 Source's startup plan and TLS configuration and State Current/Wait/Close
 remain with its command/runtime owners. `internal/host/artifacts` shares the
 Linux directory traversal and original-descriptor reobservation used by Source,

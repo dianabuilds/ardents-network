@@ -7,12 +7,12 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/telemetry"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"github.com/dianabuilds/ardents-network/internal/host/process"
 )
 
 func main() {
-	if code, handled := artifacts.RunOutputHelper(os.Args[1:]); handled {
+	if code, handled := commandoutput.RunHelper(os.Args[1:]); handled {
 		syscall.Exit(code)
 	}
 	ctx, stop := process.InterruptContext()
@@ -30,9 +30,9 @@ func main() {
 		} else if observer != nil {
 			exporter = observer
 		}
-		code = measurement.Run(artifacts.CommandOutput(ctx, os.Stderr), work, exporter)
+		code = measurement.Run(commandoutput.Writer(ctx, os.Stderr), work, exporter)
 	default:
-		fmt.Fprintln(artifacts.CommandOutput(ctx, os.Stderr), "invalid local measurement configuration")
+		fmt.Fprintln(commandoutput.Writer(ctx, os.Stderr), "invalid local measurement configuration")
 	}
 	stop()
 	os.Exit(code)

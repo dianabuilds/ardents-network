@@ -1,6 +1,6 @@
 //go:build linux || darwin || windows
 
-package artifacts
+package commandoutput
 
 import (
 	"bytes"
@@ -15,7 +15,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if code, handled := RunOutputHelper(os.Args[1:]); handled {
+	if code, handled := RunHelper(os.Args[1:]); handled {
 		syscall.Exit(code)
 	}
 	os.Exit(m.Run())
@@ -29,14 +29,14 @@ func TestCLIOutputKeepsFileRedirectionAndFinalReport(t *testing.T) {
 	defer file.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if _, err := fmt.Fprintln(CommandOutput(ctx, file), "first"); err != nil {
+	if _, err := fmt.Fprintln(Writer(ctx, file), "first"); err != nil {
 		t.Fatal(err)
 	}
 	cancel()
-	if _, err := fmt.Fprintln(CommandOutput(ctx, file), "ignored"); !errors.Is(err, context.Canceled) {
+	if _, err := fmt.Fprintln(Writer(ctx, file), "ignored"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled write = %v", err)
 	}
-	report, finish := FinalOutput(ctx, file)
+	report, finish := Final(ctx, file)
 	defer finish()
 	if _, err := fmt.Fprintln(report, "final"); err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestCLIOutputCancelsAndJoinsNativePipe(t *testing.T) {
 	payload := bytes.Repeat([]byte("record\n"), 1<<20)
 	done := make(chan error, 1)
 	go func() {
-		_, err := CommandOutput(ctx, writer).Write(payload)
+		_, err := Writer(ctx, writer).Write(payload)
 		done <- err
 	}()
 	// Observe physical progress before canceling, then leave the reader idle.

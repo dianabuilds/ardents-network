@@ -23,6 +23,19 @@ func explicitImportResult(allowed bool) importPermission {
 }
 
 func sourceImportBoundaryPermits(source, dependency string) bool {
+	const commandOutput = "internal/host/commandoutput"
+	if path.Dir(source) == commandOutput {
+		return allowedStandardImport(dependency) || dependency == "golang.org/x/sys/unix" &&
+			(path.Base(source) == "write_unix.go" || path.Base(source) == "process_unix_test.go")
+	}
+	if dependency == modulePath+"/"+commandOutput {
+		// Output is a strictly smaller native capability extracted from artifacts.
+		// Keep every pre-existing source/authority restriction as an upper bound;
+		// only the new exact file registry grants a positive output dependency.
+		return !strings.HasPrefix(source, "internal/host/") &&
+			sourceImportBoundaryPermits(source, modulePath+"/internal/host/artifacts")
+	}
+
 	const keyCodec = "internal/encoding/ed25519key"
 	if path.Dir(source) == keyCodec {
 		switch dependency {

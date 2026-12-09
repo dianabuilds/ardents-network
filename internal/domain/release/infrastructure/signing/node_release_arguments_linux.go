@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"io"
 	"os"
 	"time"
@@ -99,7 +100,7 @@ func runNodeReleasePlan(parent context.Context, role nodeReleaseRole, args []str
 	if err != nil {
 		return err
 	}
-	return artifactio.WriteReceipt(ctx, out, append(receipt, '\n'))
+	return commandoutput.WriteReceipt(ctx, out, append(receipt, '\n'))
 }
 
 func writeNodeReleasePlan(role nodeReleaseRole, ctx context.Context, args []string) (result []byte, returned error) {

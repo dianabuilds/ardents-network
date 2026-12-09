@@ -5,9 +5,8 @@ package command
 import (
 	"context"
 	"encoding/json"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"io"
-
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 func run(ctx context.Context, operation string, _ []string, out, diagnostic io.Writer) int {
@@ -19,7 +18,7 @@ func run(ctx context.Context, operation string, _ []string, out, diagnostic io.W
 	if operation != "" {
 		name += "." + operation
 	}
-	if err := json.NewEncoder(artifacts.CommandOutput(ctx, report)).Encode(struct {
+	if err := json.NewEncoder(commandoutput.Writer(ctx, report)).Encode(struct {
 		Operation string `json:"operation"`
 		Phase     string `json:"phase"`
 		Outcome   string `json:"outcome"`

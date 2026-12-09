@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
 // RunCommand owns the native infrastructure artifact operation and its bounded report.
@@ -36,7 +36,7 @@ func RunCommand(ctx context.Context, args []string, out io.Writer) int {
 			Outcome string `json:"outcome"`
 			SHA256  string `json:"sha256"`
 		}{"infrastructure-public-prepared", hex.EncodeToString(d[:])})
-		if err != nil || artifacts.WriteReport(ctx, out, append(receipt, '\n')) != nil || ctx.Err() != nil {
+		if err != nil || commandoutput.WriteReport(ctx, out, append(receipt, '\n')) != nil || ctx.Err() != nil {
 			return 1
 		}
 		return 0
@@ -87,7 +87,7 @@ func RunCommand(ctx context.Context, args []string, out io.Writer) int {
 		DescriptorSHA256:  hex.EncodeToString(result.DescriptorSHA256[:]),
 		TemplateSHA256:    hex.EncodeToString(result.TemplateSHA256[:]),
 	})
-	if e != nil || artifacts.WriteReport(ctx, out, append(receipt, '\n')) != nil || ctx.Err() != nil {
+	if e != nil || commandoutput.WriteReport(ctx, out, append(receipt, '\n')) != nil || ctx.Err() != nil {
 		return 1
 	}
 	return 0

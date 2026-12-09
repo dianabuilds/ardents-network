@@ -1,6 +1,6 @@
 //go:build linux || darwin || windows
 
-package artifacts
+package commandoutput
 
 import (
 	"context"
@@ -16,9 +16,9 @@ const outputProcessArg = "--internal-write-output"
 
 var errOutputProcess = errors.New("native output process did not confirm completion")
 
-// RunOutputHelper handles the internal entry point before command setup. The
+// RunHelper handles the internal entry point before command setup. The
 // child owns only the payload on stdin and the inherited output handles.
-func RunOutputHelper(args []string) (int, bool) {
+func RunHelper(args []string) (int, bool) {
 	if len(args) == 0 || args[0] != outputProcessArg {
 		return 0, false
 	}

@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/custody"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
+	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 	"golang.org/x/term"
 )
 
@@ -32,10 +32,10 @@ func (input terminalSecretInput) ReadSecret(ctx context.Context, prompt custody.
 		return nil, errors.New("custody secret input requires an interactive terminal")
 	}
 	value, err := readTerminalLine(ctx, input.terminal, true, func() error {
-		_, err := fmt.Fprintf(artifacts.CommandOutput(ctx, input.prompts), "%s password: ", prompt)
+		_, err := fmt.Fprintf(commandoutput.Writer(ctx, input.prompts), "%s password: ", prompt)
 		return err
 	})
-	report, finish := artifacts.FinalOutput(ctx, input.prompts)
+	report, finish := commandoutput.Final(ctx, input.prompts)
 	defer finish()
 	_, newlineErr := fmt.Fprintln(report)
 	if err = errors.Join(err, newlineErr); err != nil {
@@ -57,7 +57,7 @@ func (input terminalSecretInput) Confirm(ctx context.Context, prompt custody.Con
 		confirmation = "purge"
 	}
 	raw, err := readTerminalLine(ctx, input.terminal, false, func() error {
-		_, err := fmt.Fprintf(artifacts.CommandOutput(ctx, input.prompts), "confirm %s by typing %s: ", prompt, confirmation)
+		_, err := fmt.Fprintf(commandoutput.Writer(ctx, input.prompts), "confirm %s by typing %s: ", prompt, confirmation)
 		return err
 	})
 	line := string(raw)
@@ -84,7 +84,7 @@ func (input terminalSecretInput) readRequestCommitment(ctx context.Context, name
 		return [32]byte{}, errors.New(name + " commitment requires an interactive terminal")
 	}
 	raw, err := readTerminalLine(ctx, input.terminal, false, func() error {
-		_, err := fmt.Fprintf(artifacts.CommandOutput(ctx, input.prompts), "%s SHA-256 from the requesting Endpoint: ", name)
+		_, err := fmt.Fprintf(commandoutput.Writer(ctx, input.prompts), "%s SHA-256 from the requesting Endpoint: ", name)
 		return err
 	})
 	line := string(raw)
