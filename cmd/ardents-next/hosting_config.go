@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 )
 
 type hostingConfig struct {

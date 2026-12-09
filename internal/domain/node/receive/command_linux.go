@@ -23,9 +23,9 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/introduction"
 	routereceiver "github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // RunRouteReceive owns the development receiving Route and its original borrowers.

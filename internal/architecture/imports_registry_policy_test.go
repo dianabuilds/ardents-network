@@ -73,6 +73,34 @@ func TestProjectImportRegistryKeepsExactSourceScopes(t *testing.T) {
 	}
 }
 
+func TestUTCTimeGrammarHasExactConsumers(t *testing.T) {
+	policy := readImportRegistry(t, repositoryRoot(t))
+	const dependency = modulePath + "/internal/encoding/utctime"
+	for _, source := range []string{
+		"cmd/ardents-next/publication.go",
+		"internal/domain/admission/issuance/result_declaration.go",
+		"internal/domain/endpoint/source_trust_preparation_linux.go",
+		"internal/domain/node/provisioning/networkdraft/declarations.go",
+	} {
+		if !policy.allows(source, dependency) {
+			t.Errorf("UTC grammar refused its existing consumer: %s", source)
+		}
+		for _, name := range []string{"unregistered.go", "unregistered_test.go", "nested/unregistered.go"} {
+			if policy.allows(path.Join(path.Dir(source), name), dependency) {
+				t.Errorf("UTC grammar escaped its exact file scope: %s/%s", path.Dir(source), name)
+			}
+		}
+	}
+	// Existing JSON permission does not grant the newly separate time grammar.
+	const jsonOnly = "internal/domain/admission/receiving/local_command.go"
+	if !policy.allows(jsonOnly, modulePath+"/internal/encoding/strictjson") {
+		t.Fatal("lost the existing JSON permission")
+	}
+	if policy.allows(jsonOnly, dependency) {
+		t.Fatal("JSON permission also granted the time grammar")
+	}
+}
+
 func TestBoundaryPermissionCannotReplaceRegistration(t *testing.T) {
 	policy := readImportRegistry(t, repositoryRoot(t))
 	// This existing isolation case permits the boundary, but the factual package
@@ -103,6 +131,7 @@ func TestIndependentImportDenialsSurviveRegistryExpansion(t *testing.T) {
 		{"offline planning excludes Route", "internal/domain/node/provisioning/runtimeplan/prepare.go", modulePath + "/internal/domain/route/prefix"},
 		{"domain excludes SDK", "internal/domain/route/channel/frame_schedule.go", "go.opentelemetry.io/otel/sdk/metric/metricdata"},
 		{"domain excludes exporter", "internal/domain/hosting/budget.go", modulePath + "/internal/diagnostics/telemetry"},
+		{"declaration grammar excludes unregistered callers", "internal/domain/network/state/undeclared.go", modulePath + "/internal/encoding/utctime"},
 		{"domain excludes unsafe", "internal/domain/hosting/budget.go", "unsafe"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
