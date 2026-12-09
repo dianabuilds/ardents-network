@@ -733,7 +733,8 @@ key custody, and physical child interruption for Record, Profile and Certificate
 through original file faults, partial writes and child interruption. The CLI retains the genuine
 command-to-State chain and receipt probes.
 Both offline generation and the
-purpose-specific signers use Platform Artifacts' canonical Ed25519 PKCS#8 codec.
+purpose-specific signers use `internal/encoding/ed25519key` for canonical
+Ed25519 PKCS#8 bytes. Platform Artifacts retains native file custody.
 Private generation uses protected native inventory publication, and signing
 retains its original public inventory and key-specific checks. Unsigned
 preparation uses its separate caller-owned parent and exact file limit.
