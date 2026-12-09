@@ -583,6 +583,14 @@ the exact signed member. Work must cover the receiving class allowance through
 Hosting before spend. This development consumer supplies no installed restart
 or cutover acceptance; the separately selected installed contract owns those gates.
 
+The Linux development command `ardents-next route receive --config <file>`
+reports its joined outcome after its Receiver and borrowed owners close. On
+cancellation, confirmed peer retirement of accepted Carriers reports
+`phase=joined`, `outcome=canceled` and exits 130. An independent physical,
+listener or cleanup failure, including one mixed with peer retirement, reports
+`phase=joined`, `outcome=failed` and exits 1. Peer-retirement diagnostics alone
+do not establish the accepted-Carrier witness.
+
 `ardents-next node issuer --config <file>` composes one original closed Issuer
 duty under mandatory `ardents-issuer-process-v1` on Linux. It accepts the same
 Network, credential, root and bounded retirement-wait inputs, plus

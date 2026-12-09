@@ -287,6 +287,31 @@ func TestTerminalFailureStageRetainsPeerWriteAndOwnedClose(t *testing.T) {
 	}
 }
 
+func TestPeerPhysicalFailureRequiresExactSession(t *testing.T) {
+	physical := newLifecycleConn(false)
+	physical.partial = syscall.EPIPE
+	s := New(t.Context(), physical, time.Now().Add(time.Minute), 32<<20, nil, false, &Budget{maximum: 64 << 20}, nil)
+	l := lifecycleLane(t, s, 1)
+	l.openEmitted = true
+	if err := l.Close(); !errors.Is(err, syscall.EPIPE) {
+		t.Fatal(err)
+	}
+	first := s.Close()
+	physicalFailure := s.PhysicalFailure()
+	other := New(t.Context(), newLifecycleConn(false), time.Now().Add(time.Minute), 32<<20, nil, false, &Budget{maximum: 64 << 20}, nil)
+	defer other.Close()
+	if !s.OwnsPeerPhysicalFailure(physicalFailure) || other.OwnsPeerPhysicalFailure(physicalFailure) {
+		t.Fatal("physical CLOSE lost its exact owner", physicalFailure)
+	}
+	foreign := errors.New("independent close failure")
+	if s.OwnsPeerPhysicalFailure(errors.Join(physicalFailure, foreign)) || s.OwnsPeerPhysicalFailure(syscall.EPIPE) {
+		t.Fatal("unowned or mixed error accepted")
+	}
+	if s.Close() != first || !errors.Is(first, syscall.EPIPE) {
+		t.Fatal("original result changed", first)
+	}
+}
+
 func TestTerminalFailureStageCloseProvenanceCannotBorrowAnotherWrite(t *testing.T) {
 	failed := func(closeCause error, write bool) *Session {
 		physical := newLifecycleConn(false)

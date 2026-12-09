@@ -58,26 +58,28 @@ type ReceiverConfig struct {
 // forwarding descendants. Admission/spend roots are closed by composition only
 // after Close returns its retained joined result.
 type Receiver struct {
-	config        ReceiverConfig
-	listener      transport.ClosedSharedCarrierListener
-	ctx           context.Context
-	cancel        context.CancelFunc
-	mu            sync.Mutex
-	connections   map[net.Conn]struct{}
-	workers       sync.WaitGroup
-	done          chan struct{}
-	once          sync.Once
-	interruptOnce sync.Once
-	listenerOnce  sync.Once
-	listenerErr   error
-	queues        *framing.Budget
-	bootstrap     *bootstrap.Budget
-	pool          nodePool
-	err, closeErr error
-	registrations *introduction.Registry
-	joins         *pairing.Pairing
-	issuerWork    chan struct{}
-	issuerWaiting chan struct{}
+	config                ReceiverConfig
+	listener              transport.ClosedSharedCarrierListener
+	ctx                   context.Context
+	cancel                context.CancelFunc
+	mu                    sync.Mutex
+	connections           map[net.Conn]struct{}
+	acceptedFrames        map[*framing.Session]struct{}
+	workers               sync.WaitGroup
+	done                  chan struct{}
+	once                  sync.Once
+	interruptOnce         sync.Once
+	listenerOnce          sync.Once
+	listenerErr           error
+	queues                *framing.Budget
+	bootstrap             *bootstrap.Budget
+	pool                  nodePool
+	err, closeErr         error
+	peerErr, peerCloseErr error
+	registrations         *introduction.Registry
+	joins                 *pairing.Pairing
+	issuerWork            chan struct{}
+	issuerWaiting         chan struct{}
 }
 
 func Listen(ctx context.Context, config ReceiverConfig) (*Receiver, error) {
@@ -263,7 +265,7 @@ func (r *Receiver) run() {
 		go func() {
 			defer r.workers.Done()
 			conn := accepted.Connection
-			defer func() { r.record(conn.Close()); r.mu.Lock(); delete(r.connections, conn); r.mu.Unlock() }()
+			defer func() { r.recordAcceptedClose(conn.Close()); r.mu.Lock(); delete(r.connections, conn); r.mu.Unlock() }()
 			if accepted.Kind == transport.ClosedSharedDirect {
 				m, err := r.config.Authority.Member()
 				if err == nil && m.Subrole == 1 {
@@ -277,9 +279,14 @@ func (r *Receiver) run() {
 }
 
 func (r *Receiver) record(err error) {
+	r.recordWithPeerEvidence(err, err)
+}
+
+func (r *Receiver) recordWithPeerEvidence(err, evidence error) {
 	if err != nil {
 		r.mu.Lock()
 		r.err = errors.Join(r.err, err)
+		r.peerErr = errors.Join(r.peerErr, evidence)
 		r.mu.Unlock()
 	}
 }
@@ -326,7 +333,9 @@ func (r *Receiver) Close() error {
 		r.interrupt()
 		<-r.done
 		r.mu.Lock()
-		r.closeErr = errors.Join(r.err, r.closeListener())
+		listenerErr := r.closeListener()
+		r.closeErr = errors.Join(r.err, listenerErr)
+		r.peerCloseErr = errors.Join(r.peerErr, listenerErr)
 		r.mu.Unlock()
 	})
 	return r.closeErr
@@ -495,6 +504,7 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 		}
 		return r.serveRole(ctx, transport.Retain(secured), l, &opened, bootstrapClaim)
 	}})
+	defer r.trackAcceptedSession(s)()
 	s.Start()
 	<-s.Done()
 	return r.finishSession(s)
@@ -520,9 +530,74 @@ func (r *Receiver) setOuterDeadline(conn net.Conn, deadline time.Time) error {
 func (r *Receiver) finishSession(s *framing.Session) error {
 	err := s.Close()
 	if physical := s.PhysicalFailure(); physical != nil {
-		r.record(fmt.Errorf("route receiving framing retirement: %w", physical))
+		evidence := physical
+		r.mu.Lock()
+		for accepted := range r.acceptedFrames {
+			if accepted.OwnsPeerPhysicalFailure(physical) {
+				evidence = &acceptedPeerFailure{cause: physical}
+				break
+			}
+		}
+		r.mu.Unlock()
+		r.recordWithPeerEvidence(fmt.Errorf("route receiving framing retirement: %w", physical), evidence)
 	}
 	return err
+}
+
+func (r *Receiver) trackAcceptedSession(s *framing.Session) func() {
+	r.mu.Lock()
+	if r.acceptedFrames == nil {
+		r.acceptedFrames = make(map[*framing.Session]struct{})
+	}
+	r.acceptedFrames[s] = struct{}{}
+	r.mu.Unlock()
+	return func() { r.mu.Lock(); delete(r.acceptedFrames, s); r.mu.Unlock() }
+}
+
+// acceptedPeerFailure is minted only for an accepted Carrier's own joined
+// physical result. It preserves the original error for all other consumers.
+type acceptedPeerFailure struct{ cause error }
+
+func (e *acceptedPeerFailure) Error() string { return e.cause.Error() }
+func (e *acceptedPeerFailure) Unwrap() error { return e.cause }
+
+func (r *Receiver) recordAcceptedClose(err error) {
+	evidence := err
+	if transport.IsPeerRetirementCause(err) {
+		evidence = &acceptedPeerFailure{cause: err}
+	}
+	r.recordWithPeerEvidence(err, evidence)
+}
+
+// PeerRetirementOnly reports whether the complete retained Close result is
+// exclusively physical peer retirement on accepted Carriers. Call after Close.
+func (r *Receiver) PeerRetirementOnly() bool {
+	if r == nil {
+		return false
+	}
+	return acceptedPeerFailureTree(r.peerCloseErr)
+}
+
+func acceptedPeerFailureTree(err error) bool {
+	switch failure := err.(type) {
+	case *acceptedPeerFailure:
+		return failure.cause != nil
+	case interface{ Unwrap() []error }:
+		children := failure.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !acceptedPeerFailureTree(child) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return acceptedPeerFailureTree(failure.Unwrap())
+	default:
+		return false
+	}
 }
 
 // The outer Carrier accepts both Introduction and Source Interiors, but each
@@ -555,6 +630,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	h := start.Hello
 	var grant receiving.Grant
 	var s *framing.Session
+	var untrackAccepted func()
 	var additions []receiving.Grant
 	var releaseIssuer func()
 	var releaseDescriptor func()
@@ -585,6 +661,9 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		// finite reservation. A retained token spend is never refunded here.
 		if s != nil {
 			result = errors.Join(result, r.finishSession(s))
+			if untrackAccepted != nil {
+				untrackAccepted()
+			}
 		} else if outer != nil && ordinaryIssuer {
 			result = errors.Join(result, outer.CloseRefused())
 		} else {
@@ -736,6 +815,9 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		}
 	}
 	s = framing.Prepare(ctx, conn, h.Deadline, grant.Allowance().Bytes()-role.ForwardingAdmissionWireBytes, check, false, r.queues, handlers)
+	if outer == nil {
+		untrackAccepted = r.trackAcceptedSession(s)
+	}
 	if err := s.UseForwardingReceive(capacity.forwarding); err != nil {
 		return err
 	}
