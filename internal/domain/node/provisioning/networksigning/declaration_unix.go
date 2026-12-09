@@ -15,7 +15,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkdraft"
 	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // The declaration embeds the exact public preparation plan, not arbitrary
@@ -44,7 +43,7 @@ type networkSignedArtifact struct {
 
 func preparationObject(raw []byte, value any, keys ...string) error {
 	var fields map[string]json.RawMessage
-	if artifacts.DecodeDeclaration(raw, &fields, keys...) != nil || strictjson.DecodeObject(raw, value) != nil {
+	if strictjson.DecodeDeclaration(raw, &fields, keys...) != nil || strictjson.DecodeObject(raw, value) != nil {
 		return networkdraft.ErrUnavailable
 	}
 	return nil

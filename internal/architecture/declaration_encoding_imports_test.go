@@ -1,6 +1,14 @@
 package architecture
 
-func declarationEncodingConsumer(source string) bool {
+func declarationEncodingConsumer(source, dependency string) bool {
+	switch source {
+	case "internal/domain/node/provisioning/initial_network_keys_linux.go",
+		"internal/domain/node/provisioning/sourcegenesis/artifacts_linux.go",
+		"internal/domain/release/infrastructure/signing/node_release_plan_linux.go",
+		"internal/domain/release/infrastructure/signing/source_release_plan_linux.go":
+		return dependency == modulePath+"/internal/encoding/strictjson"
+	}
+
 	switch source {
 	case "cmd/ardents-next/admission_console.go",
 		"cmd/ardents-next/hosting_config.go",

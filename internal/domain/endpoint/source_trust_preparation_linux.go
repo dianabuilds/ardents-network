@@ -17,6 +17,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/encoding/utctime"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
@@ -62,19 +63,19 @@ func decodeSourcePreparation(raw []byte) (sourcePreparationPlan, time.Time, erro
 	var p sourcePreparationPlan
 	bad := errSourceTrustPreparation
 	var fields map[string]json.RawMessage
-	if len(raw) > 64<<10 || artifactio.DecodeDeclaration(raw, &fields, "schema", "reference_time", "clock_observed_at", "client", "client_certificate", "client_root", "client_leaf_key_digest", "client_private_key", "order_seed", "materialization_index", "refresh_interval_ms", "sources") != nil ||
+	if len(raw) > 64<<10 || strictjson.DecodeDeclaration(raw, &fields, "schema", "reference_time", "clock_observed_at", "client", "client_certificate", "client_root", "client_leaf_key_digest", "client_private_key", "order_seed", "materialization_index", "refresh_interval_ms", "sources") != nil ||
 		json.Unmarshal(raw, &p) != nil || p.Schema != "ardents-source-trust-preparation-v1" || len(p.Sources) != 2 {
 		return p, time.Time{}, bad
 	}
 
 	var client map[string]json.RawMessage
-	if artifactio.DecodeDeclaration(fields["client"], &client, "schema", "role", "network_state_root", "local_role_state_root", "time_confidence_file", "text_token_root", "entry_state_root", "application_socket", "administration_socket", "publication_root", "service_instance_root", "network_id", "network_authorities", "network_threshold", "closed_profile_authority", "broker_id", "connection_principal", "administration_principal", "reader_permission", "publisher_permission") != nil {
+	if strictjson.DecodeDeclaration(fields["client"], &client, "schema", "role", "network_state_root", "local_role_state_root", "time_confidence_file", "text_token_root", "entry_state_root", "application_socket", "administration_socket", "publication_root", "service_instance_root", "network_id", "network_authorities", "network_threshold", "closed_profile_authority", "broker_id", "connection_principal", "administration_principal", "reader_permission", "publisher_permission") != nil {
 		return p, time.Time{}, bad
 	}
 	for _, field := range []string{"reader_permission", "publisher_permission"} {
 		var permission map[string]json.RawMessage
 		var maxima []uint32
-		if artifactio.DecodeDeclaration(client[field], &permission, "request_path", "response_path", "maxima") != nil ||
+		if strictjson.DecodeDeclaration(client[field], &permission, "request_path", "response_path", "maxima") != nil ||
 			json.Unmarshal(permission["maxima"], &maxima) != nil || len(maxima) != 3 {
 			return p, time.Time{}, bad
 		}
@@ -86,7 +87,7 @@ func decodeSourcePreparation(raw []byte) (sourcePreparationPlan, time.Time, erro
 	}
 	for _, member := range members {
 		var entry map[string]json.RawMessage
-		if artifactio.DecodeDeclaration(member, &entry, "identity", "family", "endpoint_handle", "address", "server_name", "certificate", "root", "leaf_key_digest", "private_key", "state_root", "participation_root") != nil ||
+		if strictjson.DecodeDeclaration(member, &entry, "identity", "family", "endpoint_handle", "address", "server_name", "certificate", "root", "leaf_key_digest", "private_key", "state_root", "participation_root") != nil ||
 			!validSourcePublicFile(entry["certificate"]) || !validSourcePublicFile(entry["root"]) {
 			return p, time.Time{}, bad
 		}
@@ -121,7 +122,7 @@ func (id *sourcePreparationID) UnmarshalJSON(raw []byte) error {
 
 func validSourcePublicFile(raw []byte) bool {
 	var file map[string]json.RawMessage
-	return artifactio.DecodeDeclaration(raw, &file, "path", "sha256") == nil
+	return strictjson.DecodeDeclaration(raw, &file, "path", "sha256") == nil
 }
 
 func sourcePreparationTime(text string) (time.Time, error) {

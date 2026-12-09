@@ -10,8 +10,8 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/encoding/utctime"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // ErrUnavailable is the refusal for an unavailable public preparation.
@@ -103,12 +103,12 @@ type profilePreparationPlan struct {
 
 func (p *profilePreparationNode) UnmarshalJSON(raw []byte) error {
 	type fields profilePreparationNode
-	return artifacts.DecodeDeclaration(raw, (*fields)(p), "node_id", "record_digest", "role_domain", "subrole", "duty_generation")
+	return strictjson.DecodeDeclaration(raw, (*fields)(p), "node_id", "record_digest", "role_domain", "subrole", "duty_generation")
 }
 
 func (p *profilePreparationKey) UnmarshalJSON(raw []byte) error {
 	type fields profilePreparationKey
-	return artifacts.DecodeDeclaration(raw, (*fields)(p), "window_start", "class", "spki")
+	return strictjson.DecodeDeclaration(raw, (*fields)(p), "window_start", "class", "spki")
 }
 
 // ParseTime reads the canonical UTC seconds used by preparation and signing plans.
@@ -125,7 +125,7 @@ func ParseTime(value string) (time.Time, error) {
 // the Carrier it declares.
 func NodeRecord(raw []byte) (epoch.InitialClosedRecord, []byte, error) {
 	var p recordPreparationPlan
-	if artifacts.DecodeDeclaration(raw, &p, "schema", "network_id", "node_id", "valid_from", "valid_until", "family", "endpoint", "carrier", "capacity", "public_key") != nil || p.Schema != "ardents-initial-node-record-plan-v1" || (p.Carrier != epoch.CarrierClosedTCP && p.Carrier != epoch.CarrierClosedQUIC) {
+	if strictjson.DecodeDeclaration(raw, &p, "schema", "network_id", "node_id", "valid_from", "valid_until", "family", "endpoint", "carrier", "capacity", "public_key") != nil || p.Schema != "ardents-initial-node-record-plan-v1" || (p.Carrier != epoch.CarrierClosedTCP && p.Carrier != epoch.CarrierClosedQUIC) {
 		return epoch.InitialClosedRecord{}, nil, ErrUnavailable
 	}
 	from, e1 := ParseTime(p.From)
@@ -141,7 +141,7 @@ func NodeRecord(raw []byte) (epoch.InitialClosedRecord, []byte, error) {
 // Epoch returns the validated public facts and exact unsigned Epoch.
 func Epoch(raw []byte) (epoch.InitialClosedEpoch, []byte, error) {
 	var p epochPreparationPlan
-	if artifacts.DecodeDeclaration(raw, &p, "schema", "network_id", "assignment_seed", "valid_from", "valid_until", "domains", "records", "authority_keys") != nil || p.Schema != "ardents-initial-epoch-plan-v1" || len(p.Records) == 0 || len(p.Records) > 64 || len(p.Authorities) == 0 || len(p.Authorities) > 16 || len(p.Domains) == 0 || len(p.Domains) > 16 {
+	if strictjson.DecodeDeclaration(raw, &p, "schema", "network_id", "assignment_seed", "valid_from", "valid_until", "domains", "records", "authority_keys") != nil || p.Schema != "ardents-initial-epoch-plan-v1" || len(p.Records) == 0 || len(p.Records) > 64 || len(p.Authorities) == 0 || len(p.Authorities) > 16 || len(p.Domains) == 0 || len(p.Domains) > 16 {
 		return epoch.InitialClosedEpoch{}, nil, ErrUnavailable
 	}
 	from, e1 := ParseTime(p.From)
@@ -171,7 +171,7 @@ func Epoch(raw []byte) (epoch.InitialClosedEpoch, []byte, error) {
 // ClosedProfile returns the validated public facts and exact unsigned profile.
 func ClosedProfile(raw []byte) (closedprofile.Input, []byte, error) {
 	var p profilePreparationPlan
-	if artifacts.DecodeDeclaration(raw, &p, "schema", "network_id", "state_generation", "epoch_digest", "issuer_node_id", "issuance_authority_key", "epoch", "not_before", "not_after", "nodes", "token_keys") != nil || p.Schema != "ardents-closed-profile-plan-v1" || len(p.Nodes) == 0 || len(p.Nodes) > closedprofile.MaxNodes || len(p.Keys) == 0 || len(p.Keys) > closedprofile.MaxKeys {
+	if strictjson.DecodeDeclaration(raw, &p, "schema", "network_id", "state_generation", "epoch_digest", "issuer_node_id", "issuance_authority_key", "epoch", "not_before", "not_after", "nodes", "token_keys") != nil || p.Schema != "ardents-closed-profile-plan-v1" || len(p.Nodes) == 0 || len(p.Nodes) > closedprofile.MaxNodes || len(p.Keys) == 0 || len(p.Keys) > closedprofile.MaxKeys {
 		return closedprofile.Input{}, nil, ErrUnavailable
 	}
 	from, e1 := ParseTime(p.From)
