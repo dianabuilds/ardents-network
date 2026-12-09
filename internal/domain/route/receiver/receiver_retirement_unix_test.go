@@ -323,3 +323,38 @@ func TestReceiverPeerRetirementRequiresAcceptedOwnerAndCompleteResult(t *testing
 		})
 	}
 }
+
+func TestReceiverAcceptedCarrierCloseWitness(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		carrier bool
+		mixed   bool
+		want    bool
+	}{
+		{"accepted carrier", true, false, true},
+		{"missing carrier", false, false, false},
+		{"mixed close", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &Receiver{}
+			var conn net.Conn
+			if tc.carrier {
+				conn = newLifecycleConn(false)
+			}
+			cause := error(syscall.EPIPE)
+			if tc.mixed {
+				cause = errors.Join(cause, errors.New("independent close"))
+			}
+			r.recordAcceptedClose(conn, cause)
+			r.ctx, r.cancel = context.WithCancel(context.Background())
+			r.listener, r.done = retiredReceiverListener{}, make(chan struct{})
+			close(r.done)
+			if err := r.Close(); !errors.Is(err, syscall.EPIPE) {
+				t.Fatal("original cause lost", err)
+			}
+			if got := r.PeerRetirementOnly(); got != tc.want {
+				t.Fatalf("peer only = %v", got)
+			}
+		})
+	}
+}

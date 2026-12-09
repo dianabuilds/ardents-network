@@ -265,7 +265,12 @@ func (r *Receiver) run() {
 		go func() {
 			defer r.workers.Done()
 			conn := accepted.Connection
-			defer func() { r.recordAcceptedClose(conn.Close()); r.mu.Lock(); delete(r.connections, conn); r.mu.Unlock() }()
+			defer func() {
+				r.recordAcceptedClose(conn, conn.Close())
+				r.mu.Lock()
+				delete(r.connections, conn)
+				r.mu.Unlock()
+			}()
 			if accepted.Kind == transport.ClosedSharedDirect {
 				m, err := r.config.Authority.Member()
 				if err == nil && m.Subrole == 1 {
@@ -534,7 +539,7 @@ func (r *Receiver) finishSession(s *framing.Session) error {
 		r.mu.Lock()
 		for accepted := range r.acceptedFrames {
 			if accepted.OwnsPeerPhysicalFailure(physical) {
-				evidence = &acceptedPeerFailure{cause: physical}
+				evidence = &acceptedPeerFailure{cause: physical, session: accepted}
 				break
 			}
 		}
@@ -556,15 +561,19 @@ func (r *Receiver) trackAcceptedSession(s *framing.Session) func() {
 
 // acceptedPeerFailure is minted only for an accepted Carrier's own joined
 // physical result. It preserves the original error for all other consumers.
-type acceptedPeerFailure struct{ cause error }
+type acceptedPeerFailure struct {
+	cause   error
+	session *framing.Session
+	carrier net.Conn
+}
 
 func (e *acceptedPeerFailure) Error() string { return e.cause.Error() }
 func (e *acceptedPeerFailure) Unwrap() error { return e.cause }
 
-func (r *Receiver) recordAcceptedClose(err error) {
+func (r *Receiver) recordAcceptedClose(conn net.Conn, err error) {
 	evidence := err
-	if transport.IsPeerRetirementCause(err) {
-		evidence = &acceptedPeerFailure{cause: err}
+	if conn != nil && transport.IsPeerRetirementCause(err) {
+		evidence = &acceptedPeerFailure{cause: err, carrier: conn}
 	}
 	r.recordWithPeerEvidence(err, evidence)
 }
@@ -581,7 +590,7 @@ func (r *Receiver) PeerRetirementOnly() bool {
 func acceptedPeerFailureTree(err error) bool {
 	switch failure := err.(type) {
 	case *acceptedPeerFailure:
-		return failure.cause != nil
+		return failure.cause != nil && (failure.session != nil) != (failure.carrier != nil)
 	case interface{ Unwrap() []error }:
 		children := failure.Unwrap()
 		if len(children) == 0 {
