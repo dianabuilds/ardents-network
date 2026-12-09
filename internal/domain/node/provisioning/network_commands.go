@@ -13,7 +13,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkpreparation"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networksigning"
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // RunNetworkArtifacts dispatches public preparation, signing and key creation.
@@ -35,7 +35,7 @@ func RunNetworkArtifacts(ctx context.Context, args []string, out io.Writer) int 
 }
 
 func runNetworkPreparation(ctx context.Context, args []string, out io.Writer) int {
-	if len(args) != 3 || !pathcheck.IsCleanAbsolute(args[1]) || !pathcheck.IsCleanAbsolute(args[2]) {
+	if len(args) != 3 || !pathsyntax.IsCleanAbsolute(args[1]) || !pathsyntax.IsCleanAbsolute(args[2]) {
 		return 2
 	}
 	if ctx.Err() != nil {
@@ -80,7 +80,7 @@ func runNetworkSigning(ctx context.Context, args []string, out io.Writer) int {
 		return 2
 	}
 	for _, i := range []int{1, 2, 4, 5} {
-		if !pathcheck.IsCleanAbsolute(args[i]) {
+		if !pathsyntax.IsCleanAbsolute(args[i]) {
 			return 2
 		}
 	}
@@ -122,7 +122,7 @@ func runInitialKeys(ctx context.Context, args []string, out io.Writer) int {
 		return 2
 	}
 	for _, path := range args[1:] {
-		if !pathcheck.IsCleanAbsolute(path) || filepath.Dir(path) == path {
+		if !pathsyntax.IsCleanAbsolute(path) || filepath.Dir(path) == path {
 			return 2
 		}
 	}

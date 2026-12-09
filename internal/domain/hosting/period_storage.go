@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting/counters"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 const (
@@ -31,7 +31,7 @@ type periodJournal struct {
 }
 
 func openHostingRoot(path string) (*os.Root, error) {
-	if !pathcheck.IsCleanAbsolute(path) {
+	if !pathsyntax.IsCleanAbsolute(path) {
 		return nil, errors.New("hosting root is invalid")
 	}
 	info, err := os.Lstat(path)
@@ -61,7 +61,7 @@ func initializeHosting(path string, policy Policy, reading counters.Reading, now
 			return errors.New("hosting initial interface is invalid")
 		}
 	}
-	if !pathcheck.IsCleanAbsolute(path) {
+	if !pathsyntax.IsCleanAbsolute(path) {
 		return errors.New("hosting root is invalid")
 	}
 	if err := os.Mkdir(path, 0700); err != nil {

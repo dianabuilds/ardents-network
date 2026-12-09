@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // CheckHistoryPath matches a composition's canonical history declaration to
@@ -17,7 +17,7 @@ func (v *Verifier) CheckHistoryPath(ctx context.Context, path string) error {
 		return err
 	}
 	defer leave()
-	if !pathcheck.IsCleanAbsolute(path) || path != v.store.path {
+	if !pathsyntax.IsCleanAbsolute(path) || path != v.store.path {
 		return ErrTrustUnavailable
 	}
 	if err = v.store.checkHistoryIdentity(); err != nil {

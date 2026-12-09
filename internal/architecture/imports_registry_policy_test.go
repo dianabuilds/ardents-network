@@ -120,6 +120,7 @@ func TestIndependentImportDenialsSurviveRegistryExpansion(t *testing.T) {
 		{"retired Route", "internal/successor/route/role.go", modulePath + "/internal/domain/route/channel"},
 		{"reverse Route consumer", "internal/endpoint/source.go", modulePath + "/internal/domain/route/channel"},
 		{"Route excludes Endpoint authority", "internal/domain/route/channel/lane.go", modulePath + "/internal/domain/endpoint"},
+		{"path grammar excludes State authority", "internal/host/pathsyntax/absolute_path.go", modulePath + "/internal/domain/network/state"},
 		{"host excludes State authority", "internal/host/durablefile/file.go", modulePath + "/internal/domain/network/state"},
 		{"Admission facts have exact projection owners", "internal/domain/admission/permission.go", modulePath + "/internal/domain/network"},
 		{"offline key publication cannot observe authorization", "internal/domain/release/infrastructure/signing/release_key_birth_linux.go", modulePath + "/internal/domain/release"},

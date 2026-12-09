@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 const marker = "ardents-issuer-key-material-v1\n"
@@ -24,7 +24,7 @@ func pinBytes(b Binding, raw []byte, digest [32]byte) []byte {
 }
 
 func ownedRoot(path string) (*os.Root, os.FileInfo, error) {
-	if !pathcheck.IsCleanAbsolute(path) {
+	if !pathsyntax.IsCleanAbsolute(path) {
 		return nil, nil, ErrInvalid
 	}
 	resolved, err := filepath.EvalSymlinks(path)

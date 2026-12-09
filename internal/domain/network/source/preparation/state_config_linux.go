@@ -10,7 +10,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 var errSourcePreparation = errors.New("invalid initial Source State preparation")
@@ -25,7 +25,7 @@ func StateConfig(plan servingdeclaration.ServingDeclaration) (state.Config, erro
 	}
 	paths := []string{n.Root, n.ClockObservationFile, plan.ParticipationRoot}
 	for i, path := range paths {
-		if path == "/" || len(path) > 4096 || !pathcheck.IsCleanAbsolute(path) || strings.ContainsRune(path, 0) {
+		if path == "/" || len(path) > 4096 || !pathsyntax.IsCleanAbsolute(path) || strings.ContainsRune(path, 0) {
 			return state.Config{}, errSourcePreparation
 		}
 		for _, previous := range paths[:i] {

@@ -9,7 +9,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 var (
@@ -20,7 +20,7 @@ var (
 // ValidateLocalConfiguration checks the original roots and Publisher permission
 // before opening any local authority or retained Stock.
 func ValidateLocalConfiguration(ctx context.Context, root, profile string, network *state.AuthorityDeclaration, role admission.AllocationRole, config Config, permission executionruntime.Permission) error {
-	if ctx == nil || !pathcheck.IsCleanAbsolute(root) || !funding.ValidAdmissionAuthority(profile, network, root) {
+	if ctx == nil || !pathsyntax.IsCleanAbsolute(root) || !funding.ValidAdmissionAuthority(profile, network, root) {
 		return ErrInvalidLocalConfiguration
 	}
 	if config.Route != nil && (network == nil || !config.Route.DisjointRoots(network.Root, root, config.Route.EntryRoot, config.Route.InteriorRoot)) {

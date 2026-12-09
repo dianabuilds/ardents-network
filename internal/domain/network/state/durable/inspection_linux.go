@@ -12,7 +12,7 @@ import (
 	"syscall"
 
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // Inspection owns independent read-only descriptors and an existing exclusive
@@ -45,7 +45,7 @@ type inspectionEntry struct {
 // The staging that an interrupted transaction left is admitted by name and
 // never opened: the lease proves that none of it is in progress.
 func OpenInspection(ctx context.Context, path string, limits Limits) (result *Inspection, err error) {
-	if ctx == nil || ctx.Err() != nil || !pathcheck.IsCleanAbsolute(path) || os.Geteuid() != 0 || limits.EpochBytes <= 0 || limits.RecordBytes <= 0 || limits.ClosedProfileBytes <= 0 {
+	if ctx == nil || ctx.Err() != nil || !pathsyntax.IsCleanAbsolute(path) || os.Geteuid() != 0 || limits.EpochBytes <= 0 || limits.RecordBytes <= 0 || limits.ClosedProfileBytes <= 0 {
 		return nil, errors.New("invalid retained State inspection")
 	}
 	s := &Inspection{ctx: ctx, root: &Root{path: path, limits: limits, stagingRetained: true}, entries: map[string]*inspectionEntry{}, parents: map[string]*os.File{}, parentInfo: map[string]os.FileInfo{}}
