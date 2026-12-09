@@ -165,7 +165,10 @@ func bundleCommand(args []string) (outcome error) {
 	defer func() { outcome = errors.Join(outcome, selectionErr) }()
 	for _, gap := range report.Gaps {
 		switch gap {
-		case "manifest-unavailable-or-invalid", "summary-unavailable-or-invalid", "summary-required-fields-missing", "summary-invalid-values", "summary-invalid-lifetime", "event-history-invalid-or-truncated", "resource-samples-invalid-or-truncated":
+		case "manifest-unavailable-or-invalid",
+			"summary-unavailable-or-invalid", "summary-required-fields-missing", "summary-invalid-values", "summary-invalid-lifetime",
+			"event-history-invalid-or-truncated", "event-history-count-mismatch",
+			"resource-samples-invalid-or-truncated", "resource-sample-count-mismatch":
 			packet.Assembly = "incomplete"
 			packet.Failures = append(packet.Failures, gap)
 			selectionErr = errors.Join(selectionErr, errors.New("capture input validation failed"))
