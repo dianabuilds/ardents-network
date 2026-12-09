@@ -33,15 +33,22 @@ func (records *attachmentRecords) join() error {
 	return nil
 }
 
-// One parser retains the current Attachment. The inner loop keeps the borrowed
-// body across backpressure until commit copies the bytes or the actor exits.
-func (stream *Stream) readRecords(records *attachmentRecords) {
+// recordSource selects the framing of one Attachment's physical input.
+func recordSource(continuous bool, physical io.Reader) *recordio.StreamReader {
+	if continuous {
+		return recordio.NewContinuousStreamReader(physical)
+	}
+	return recordio.NewStreamReader(physical)
+}
+
+// One parser retains the current Attachment. A full unread queue keeps the
+// record's fresh bytes as its deferred range. The inner loop then waits, or
+// decodes further only while an Application write awaits acknowledgements and
+// that range stays within one peer replay window. Every effect and every wait
+// cross commit, the Stream's original-owner barrier.
+func (stream *Stream) readRecords(records *attachmentRecords, input *recordio.StreamReader, commit func(func() error, func()) error) {
 	var result error
 	defer func() { records.readerResult = result; close(records.readerDone) }()
-	input := recordio.NewStreamReader(records.physical)
-	if stream.continuous {
-		input = recordio.NewContinuousStreamReader(records.physical)
-	}
 	defer input.Discard()
 	for {
 		decoded, received, readErr := input.ReadRecord()
@@ -54,49 +61,30 @@ func (stream *Stream) readRecords(records *attachmentRecords) {
 		if terminalTruncation(readErr, received) {
 			peerCloseErr = records.physical.decodedPeerClose()
 		}
+		handled := false
 		for {
-			var changed <-chan struct{}
-			finished, retireTail := false, false
-			err := stream.commitHandoff(func() error {
+			var step readStep
+			err := commit(func() error {
 				if records.retiring {
-					finished = true
+					step.finished = true
 					return nil
 				}
 				if stream.records != records || stream.transfer.Generation() != records.generation {
 					return errIntegrity
 				}
 				if readErr != nil {
-					if terminalTruncation(readErr, received) && peerCloseErr == nil {
-						if stream.terminalTailCompleteLocked() && stream.readEOF {
-							finished, retireTail = true, true
-							return nil
-						}
-						if stream.transfer.PeerConfirmedTerminal() {
-							changed = stream.changeLocked(recordReadReady)
-							return nil
-						}
-					}
-					if !errors.Is(readErr, wire.ErrInvalidRecord) && (stream.publisherRoute != nil || stream.initiatorRoute != nil) {
-						if err := stream.startRecoveryLocked(records, readErr); err != nil {
-							return errors.Join(readErr, err)
-						}
-						finished = true
-						return nil
-					}
-					return readErr
+					step = stream.readTailLocked(records, readErr, received, peerCloseErr)
+					return step.err
 				}
-				before := stream.transfer.Progress()
-				if err := stream.acceptRecordLocked(record); err != nil {
-					if errors.Is(err, transfer.ErrBackpressure) {
-						changed = stream.changeLocked(recordReadReady)
-						return nil
-					}
-					return err
+				if handled {
+					step = stream.readBehindLocked()
+					return nil
 				}
-				stream.noteRecordProgressLocked(before)
-				return nil
+				handled = true
+				step = stream.readRecordLocked(record)
+				return step.err
 			}, func() {
-				if retireTail {
+				if step.retire {
 					stream.sealRetirementLocked(nil)
 				}
 			})
@@ -105,16 +93,16 @@ func (stream *Stream) readRecords(records *attachmentRecords) {
 				stream.failRecord(records, result)
 				return
 			}
-			if retireTail {
+			if step.retire {
 				result = nil // The authenticated Terminal authorized retirement.
 			}
-			if finished {
+			if step.finished {
 				return
 			}
-			if changed == nil {
+			if step.changed == nil {
 				break
 			}
-			stream.waitChange(changed)
+			stream.waitChange(step.changed)
 		}
 	}
 }

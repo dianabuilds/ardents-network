@@ -30,12 +30,21 @@ func (stream *Stream) Read(destination []byte) (int, error) {
 		var readErr error
 		var changed <-chan struct{}
 		err := stream.commitHandoff(nil, func() {
+			before := stream.transfer.Progress()
+			deferred := stream.transfer.ReceiveDeferred()
 			n, readErr = stream.transfer.Read(destination)
 			if readErr == io.EOF {
 				stream.readEOF = true
 			}
+			// Only admitted deferred bytes change byte state and renew progress.
+			stream.noteRecordProgressLocked(before)
 			if n != 0 || readErr != nil {
 				stream.notifyLocked(recordReadReady)
+			}
+			if deferred > 0 && stream.transfer.RecordWritePending() {
+				// Freed capacity admitted deferred bytes: their ACK, or the
+				// Terminal behind them, is now due from the record writer.
+				stream.notifyLocked(recordWriteReady)
 			}
 			if n != 0 || readErr != nil || len(destination) == 0 {
 				return
@@ -60,6 +69,7 @@ func (stream *Stream) Write(body []byte) (int, error) {
 	}
 	stream.writeMu.Lock()
 	defer stream.writeMu.Unlock()
+	defer stream.acknowledgementDemandEnded()
 
 	limit := wire.MaximumDataBytes
 	if stream.continuous {
@@ -137,7 +147,22 @@ func (stream *Stream) blockedWriteChange(size int) (<-chan struct{}, <-chan stru
 			return nil, nil
 		}
 	}
+	if _, space := stream.transfer.SendSpace(); space < uint64(size) {
+		// An exhausted replay window needs the peer's acknowledgements, with
+		// or without a pending window reservation. The record reader then
+		// decodes behind deferred bytes; one already waiting there must hear
+		// the new demand.
+		stream.writeAwaitsACK = true
+		stream.notifyLocked(recordReadReady)
+	}
 	return stream.changeLocked(applicationWriteReady), replay
+}
+
+// The demand ends before writeMu is released, so a later Write never inherits it.
+func (stream *Stream) acknowledgementDemandEnded() {
+	stream.mu.Lock()
+	stream.writeAwaitsACK = false
+	stream.mu.Unlock()
 }
 
 func (stream *Stream) CloseInput() error {

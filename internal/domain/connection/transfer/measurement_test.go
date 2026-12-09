@@ -1,6 +1,8 @@
 package transfer
 
 import (
+	"bytes"
+	"errors"
 	"testing"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
@@ -22,21 +24,7 @@ func TestMeasuredReplayAndUnreadQueuesPreserveBytesAcrossReplacement(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	current := func(id runtimeevent.Instrument) uint64 {
-		t.Helper()
-		capture.Sample()
-		spec, _ := id.Spec()
-		for _, v := range capture.Latest().Values {
-			if v.Name == spec.Name {
-				if !v.Available {
-					t.Fatal(v)
-				}
-				return v.Current
-			}
-		}
-		t.Fatal("queue unobserved")
-		return 0
-	}
+	current := func(id runtimeevent.Instrument) uint64 { return measuredQueue(t, capture, id) }
 	if err := sender.accept([]byte("secret")); err != nil {
 		t.Fatal(err)
 	}
@@ -120,4 +108,73 @@ func TestRejectedReplacementDoesNotTrimMeasuredReplay(t *testing.T) {
 	assertReplay(7)
 	next.Commit()
 	assertReplay(5)
+}
+
+// A deferred byte is receive retention from its deferral. The gauge counts it
+// once, whether it is later admitted, consumed, dropped for replay or retired.
+func TestMeasuredReceiveQueueCountsDeferredBytesFromDeferral(t *testing.T) {
+	capture, err := measurement.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer capture.Stop()
+	ledger, err := newReceiveLedger(1, logicalQueueLimit+2*wire.MaximumDataBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := bytes.Repeat([]byte{9}, wire.MaximumDataBytes)
+	receive := func() uint64 { return measuredQueue(t, capture, runtimeevent.ConnectionReceiveBytes) }
+	for offset := uint64(0); offset < logicalQueueLimit; offset += uint64(len(block)) {
+		if err := ledger.accept(wire.Data{AttachmentGeneration: 1, Offset: offset, Payload: block}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if receive() != logicalQueueLimit {
+		t.Fatal("queued bytes were not measured", receive())
+	}
+	deferred := wire.Data{AttachmentGeneration: 1, Offset: logicalQueueLimit, Payload: block}
+	if err := ledger.accept(deferred); !errors.Is(err, ErrBackpressure) {
+		t.Fatal("full unread queue did not defer the record", err)
+	}
+	if receive() != logicalQueueLimit+uint64(len(block)) {
+		t.Fatal("deferred bytes were not measured as receive retention", receive())
+	}
+	body := make([]byte, len(block))
+	if n, err := ledger.read(body); n != len(body) || err != nil || !bytes.Equal(body, block) {
+		t.Fatal("deferred bytes were not delivered", n, err)
+	}
+	if receive() != logicalQueueLimit {
+		t.Fatal("admitted deferred bytes were counted twice, or consumption was not measured", receive())
+	}
+	second := wire.Data{AttachmentGeneration: 1, Offset: logicalQueueLimit + uint64(len(block)), Payload: block}
+	if err := ledger.accept(second); !errors.Is(err, ErrBackpressure) {
+		t.Fatal("full unread queue did not defer the second record", err)
+	}
+	if receive() != logicalQueueLimit+uint64(len(block)) {
+		t.Fatal("second deferred record was not measured", receive())
+	}
+	ledger.dropPending()
+	if receive() != logicalQueueLimit {
+		t.Fatal("dropped range stayed in the receive gauge", receive())
+	}
+	ledger.retireObservation()
+	if receive() != 0 {
+		t.Fatal("retirement left receive retention measured", receive())
+	}
+}
+
+func measuredQueue(t *testing.T, capture *measurement.Capture, id runtimeevent.Instrument) uint64 {
+	t.Helper()
+	capture.Sample()
+	spec, _ := id.Spec()
+	for _, v := range capture.Latest().Values {
+		if v.Name == spec.Name {
+			if !v.Available {
+				t.Fatal(v)
+			}
+			return v.Current
+		}
+	}
+	t.Fatal("queue unobserved")
+	return 0
 }

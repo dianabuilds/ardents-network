@@ -136,7 +136,12 @@ func (stream *Stream) retire() {
 		_ = records.join()
 		stream.mu.Lock()
 		stream.transfer.Retire()
+		// An expanded sender and an expanded reader each hold one window.
 		if stream.replayReserved {
+			stream.replayBudget.release()
+		}
+		if stream.readAheadReserved {
+			stream.readAheadReserved = false
 			stream.replayBudget.release()
 		}
 		if orderly {

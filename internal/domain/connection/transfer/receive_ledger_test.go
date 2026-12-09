@@ -193,3 +193,234 @@ func TestReceiveReplacementPreservesAuthenticatedTerminal(t *testing.T) {
 		t.Fatal("replacement reopened closed direction", n, err)
 	}
 }
+
+// A full unread queue retains the refused suffix beyond next instead of
+// leaving the record to its caller. Consumption admits it at once and in wire
+// order, every retained byte must still match its repeat, and the peer's EOF
+// follows its last byte.
+func TestReceiveFullQueueDefersBytesUntilTheyCanBeAdmitted(t *testing.T) {
+	ledger, _ := newReceiveLedger(1, logicalQueueLimit+2*wire.MaximumDataBytes)
+	chunk := bytes.Repeat([]byte{42}, wire.MaximumDataBytes)
+	for offset := uint64(0); offset < logicalQueueLimit; offset += uint64(len(chunk)) {
+		if err := ledger.accept(wire.Data{AttachmentGeneration: 1, Offset: offset, Payload: chunk}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := wire.Data{AttachmentGeneration: 1, Offset: logicalQueueLimit, Payload: bytes.Repeat([]byte{7}, wire.MaximumDataBytes)}
+	second := wire.Data{AttachmentGeneration: 1, Offset: logicalQueueLimit + uint64(len(first.Payload)), Payload: bytes.Repeat([]byte{9}, 3)}
+	closed := second.Offset + uint64(len(second.Payload))
+	for _, value := range []wire.Data{first, second} {
+		if err := ledger.accept(value); !errors.Is(err, ErrBackpressure) {
+			t.Fatal("full unread queue did not defer a record", err)
+		}
+	}
+	if ledger.next != logicalQueueLimit || ledger.base != 0 || ledger.terminal {
+		t.Fatal("deferral changed the accepted cursor or supplied EOF", ledger.next, ledger.base)
+	}
+	conflict := first
+	conflict.Payload = bytes.Clone(first.Payload)
+	conflict.Payload[0] ^= 0xff
+	for name, value := range map[string]wire.Data{
+		"gap ahead of deferred bytes":        {AttachmentGeneration: 1, Offset: closed + 1, Payload: []byte{1}},
+		"conflicting repeat of deferral":     conflict,
+		"foreign generation behind deferral": {AttachmentGeneration: 2, Offset: closed, Payload: []byte{1}},
+	} {
+		if err := ledger.accept(value); !errors.Is(err, ErrIntegrity) {
+			t.Fatal("contradiction behind deferred bytes accepted", name, err)
+		}
+	}
+	if err := ledger.closeInput(wire.Terminal{AttachmentGeneration: 1, Offset: closed - 1}); !errors.Is(err, ErrIntegrity) {
+		t.Fatal("Terminal hid a deferred range", err)
+	}
+	if err := ledger.closeInput(wire.Terminal{AttachmentGeneration: 1, Offset: closed}); err != nil {
+		t.Fatal("Terminal behind deferred bytes refused", err)
+	}
+	if ledger.terminal {
+		t.Fatal("peer Terminal supplied EOF ahead of its deferred bytes")
+	}
+	if err := ledger.accept(wire.Data{AttachmentGeneration: 1, Offset: closed, Payload: []byte{1}}); !errors.Is(err, ErrIntegrity) {
+		t.Fatal("fresh Data accepted after the peer's Terminal", err)
+	}
+
+	buffer := make([]byte, wire.MaximumDataBytes)
+	if n, err := ledger.read(buffer); n != len(buffer) || err != nil || !bytes.Equal(buffer, chunk) {
+		t.Fatal("deferral evicted unread bytes", n, err)
+	}
+	if ledger.next != first.Offset+uint64(len(first.Payload)) || ledger.base != uint64(len(buffer)) {
+		t.Fatal("consumption did not admit the first deferred record at once", ledger.next, ledger.base)
+	}
+	if err := ledger.accept(first); err != nil {
+		t.Fatal("repeat of an admitted deferred record refused", err)
+	}
+	expected := append(bytes.Repeat(chunk, 15), first.Payload...)
+	expected = append(expected, second.Payload...)
+	var got []byte
+	for {
+		n, err := ledger.read(buffer)
+		got = append(got, buffer[:n]...)
+		if err == io.EOF {
+			break
+		}
+		if err != nil || n == 0 {
+			t.Fatal("deferred bytes stalled behind consumption", n, err)
+		}
+	}
+	if !bytes.Equal(got, expected) || !ledger.terminal || len(ledger.pending) != 0 {
+		t.Fatal("deferred bytes were repeated, lost or reordered", len(got), len(expected))
+	}
+}
+
+// Deferred bytes are acknowledged only once they enter the unread queue. The
+// peer's Terminal is final for its direction at once, while the EOF of the
+// bytes before it waits for their delivery.
+func TestDeferredBytesAreAcknowledgedOnlyWhenAdmitted(t *testing.T) {
+	flow, err := New(1, 8<<20, 8<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := bytes.Repeat([]byte{5}, wire.MaximumDataBytes)
+	expectRecord := func(want func(wire.Record) bool) {
+		t.Helper()
+		record, ticket, err := flow.BeginRecordWrite(wire.MaximumDataBytes)
+		if err != nil || ticket == nil || !want(record) {
+			t.Fatal("missing expected record", err)
+		}
+		if err := flow.FinishRecordWrite(ticket, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expectNothing := func(cause string) {
+		t.Helper()
+		if _, ticket, err := flow.BeginRecordWrite(wire.MaximumDataBytes); err != nil || ticket != nil {
+			t.Fatal(cause, err)
+		}
+	}
+	for offset := uint64(0); offset < logicalQueueLimit; offset += uint64(len(block)) {
+		value := wire.Data{AttachmentGeneration: 1, Offset: offset, Payload: block}
+		if err := flow.AcceptRecord(wire.Record{Data: &value}); err != nil {
+			t.Fatal(err)
+		}
+		expectRecord(func(record wire.Record) bool {
+			return record.Acknowledgement != nil && record.Acknowledgement.Offset == offset+uint64(len(block))
+		})
+	}
+	deferred := wire.Data{AttachmentGeneration: 1, Offset: logicalQueueLimit, Payload: block}
+	if err := flow.AcceptRecord(wire.Record{Data: &deferred}); !errors.Is(err, ErrBackpressure) {
+		t.Fatal("full unread queue did not defer the record", err)
+	}
+	expectNothing("deferred bytes were acknowledged before admission")
+	closed := logicalQueueLimit + uint64(len(block))
+	if err := flow.AcceptRecord(wire.Record{Terminal: &wire.Terminal{AttachmentGeneration: 1, Offset: closed + 1}}); !errors.Is(err, ErrIntegrity) {
+		t.Fatal("Terminal hid a deferred range", err)
+	}
+	expectNothing("refused Terminal changed the deferred state")
+	if err := flow.AcceptRecord(wire.Record{Terminal: &wire.Terminal{AttachmentGeneration: 1, Offset: closed}}); err != nil {
+		t.Fatal("Terminal behind deferred bytes refused", err)
+	}
+	if err := flow.AcceptRecord(wire.Record{Data: &wire.Data{AttachmentGeneration: 1, Offset: closed, Payload: []byte{1}}}); !errors.Is(err, ErrIntegrity) {
+		t.Fatal("fresh Data accepted after the peer's Terminal", err)
+	}
+	if flow.ReceiveDeferred() != len(block) || flow.DeliveryComplete() {
+		t.Fatal("deferral was lost or completed delivery", flow.ReceiveDeferred())
+	}
+
+	body := make([]byte, logicalQueueLimit)
+	if n, err := flow.Read(body); n != len(body) || err != nil || !bytes.Equal(body, bytes.Repeat(block, logicalQueueLimit/len(block))) {
+		t.Fatal("queued bytes changed", n, err)
+	}
+	if flow.ReceiveDeferred() != 0 {
+		t.Fatal("consumption did not admit the deferred record")
+	}
+	expectRecord(func(record wire.Record) bool {
+		return record.Acknowledgement != nil && record.Acknowledgement.Terminal && record.Acknowledgement.Offset == closed
+	})
+	// The receipt took the turn after the last data ACK; the deferred bytes'
+	// own acknowledgement follows it.
+	expectRecord(func(record wire.Record) bool {
+		return record.Acknowledgement != nil && !record.Acknowledgement.Terminal && record.Acknowledgement.Offset == closed
+	})
+	if n, err := flow.Read(body[:len(block)]); n != len(block) || err != nil || !bytes.Equal(body[:len(block)], block) {
+		t.Fatal("deferred bytes were not delivered", n, err)
+	}
+	expectNothing("delivered bytes were acknowledged twice")
+	if n, err := flow.Read(body); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatal("EOF did not follow the last deferred byte", n, err)
+	}
+}
+
+// Recovery forgets a range that was never acknowledged: the peer replays it
+// together with its Terminal on the next Attachment.
+func TestDroppedDeferredBytesReturnToThePeerReplay(t *testing.T) {
+	flow, err := New(1, 8<<20, 8<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := bytes.Repeat([]byte{5}, wire.MaximumDataBytes)
+	for offset := uint64(0); offset < logicalQueueLimit; offset += uint64(len(block)) {
+		value := wire.Data{AttachmentGeneration: 1, Offset: offset, Payload: block}
+		if err := flow.AcceptRecord(wire.Record{Data: &value}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ticket, err := flow.BeginRecordWrite(wire.MaximumDataBytes); err != nil || ticket == nil {
+			t.Fatal("missing acknowledgement", err)
+		} else if err := flow.FinishRecordWrite(ticket, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deferred := wire.Data{AttachmentGeneration: 1, Offset: logicalQueueLimit, Payload: block}
+	terminal := wire.Terminal{AttachmentGeneration: 1, Offset: logicalQueueLimit + uint64(len(block))}
+	replay := wire.Continuity{AttachmentGeneration: 2, SendBase: 0, SendEnd: logicalQueueLimit + uint64(len(block)), ReceiveNext: 0}
+	if err := flow.AcceptRecord(wire.Record{Terminal: &terminal}); !errors.Is(err, ErrIntegrity) {
+		t.Fatal("Terminal skipped an undelivered range", err)
+	}
+	if err := flow.AcceptRecord(wire.Record{Data: &deferred}); !errors.Is(err, ErrBackpressure) {
+		t.Fatal("full unread queue did not defer the record", err)
+	}
+	if err := flow.AcceptRecord(wire.Record{Terminal: &terminal}); err != nil {
+		t.Fatal(err)
+	}
+	if err := flow.CheckReplacement(2, replay); !errors.Is(err, ErrIntegrity) {
+		t.Fatal("replacement was prepared above deferred bytes", err)
+	}
+
+	flow.DropReceivePending()
+	if flow.ReceiveDeferred() != 0 {
+		t.Fatal("recovery retained the undelivered range")
+	}
+	if err := flow.CheckReplacement(2, replay); err != nil {
+		t.Fatal("dropped range still blocked replacement", err)
+	}
+	body := make([]byte, logicalQueueLimit+len(block))
+	for total := 0; total < logicalQueueLimit; {
+		n, err := flow.Read(body[total:])
+		if n == 0 || err != nil {
+			t.Fatal("original queued bytes stalled", n, err)
+		}
+		total += n
+	}
+	if n, err := flow.Read(body); n != 0 || err != nil {
+		t.Fatal("dropped Terminal still closed the direction", n, err)
+	}
+	if err := flow.AcceptRecord(wire.Record{Data: &deferred}); err != nil {
+		t.Fatal("replayed deferred record refused", err)
+	}
+	if err := flow.AcceptRecord(wire.Record{Terminal: &terminal}); err != nil {
+		t.Fatal("replayed Terminal refused", err)
+	}
+	flow.DropReceivePending() // Nothing is deferred: the authenticated close stays.
+	if n, err := flow.Read(body); n != len(block) || err != nil || !bytes.Equal(body[:len(block)], block) {
+		t.Fatal("replayed bytes were not delivered", n, err)
+	}
+	if n, err := flow.Read(body); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatal("second drop changed the delivered Terminal", n, err)
+	}
+}
+
+func TestReceiveReadAheadBoundsOnePeerReplayWindow(t *testing.T) {
+	if got := ReceiveReadAhead(false, wire.MaximumContinuousDataBytes); got != logicalQueueLimit+wire.MaximumContinuousDataBytes {
+		t.Fatal("base read-ahead is not one window plus one record", got)
+	}
+	if got := ReceiveReadAhead(true, wire.MaximumContinuousDataBytes); got != expandedReplayBytes+wire.MaximumContinuousDataBytes {
+		t.Fatal("expanded read-ahead is not one window plus one record", got)
+	}
+}

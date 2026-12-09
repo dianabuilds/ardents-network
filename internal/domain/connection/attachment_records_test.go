@@ -1,8 +1,10 @@
 package connection
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"testing"
 	"testing/synctest"
 
@@ -169,7 +171,7 @@ func TestRetiringAttachmentReaderRetainsOriginalRefusal(t *testing.T) {
 	current := &attachmentRecords{generation: 2}
 	stream := &Stream{ctx: ctx, cancel: cancel, records: current}
 	previous := &attachmentRecords{generation: 1, retiring: true, readerDone: make(chan struct{})}
-	stream.readRecords(previous)
+	stream.readRecords(previous, recordSource(false, previous.physical), stream.commitHandoff)
 	<-previous.readerDone
 	if !errors.Is(previous.readerResult, errIntegrity) {
 		t.Fatal("retired reader discarded its own refusal", previous.readerResult)
@@ -264,4 +266,242 @@ func TestAcceptedRecordsWakeOnlyRelevantWaiters(t *testing.T) {
 	if !woke(read) || !woke(write) || !woke(recordRead) {
 		t.Fatal("retirement failed to wake an original waiter")
 	}
+}
+
+// The genuine record reader actor runs over a scripted physical input. Its
+// commit keeps only the Stream lock: the fixture grants no Operation, Route
+// or TLS and isolates the loop's decode, commit and wait sequencing.
+type recordReaderFixture struct {
+	stream   *Stream
+	records  *attachmentRecords
+	locked   func(action func())
+	offer    func(wire.Record)
+	consumed func() int
+	end      func()
+}
+
+func (fixture recordReaderFixture) recordsWait() bool {
+	select {
+	case <-fixture.records.readerDone:
+		return false
+	default:
+		return true
+	}
+}
+
+func newRecordReader(t *testing.T) recordReaderFixture {
+	t.Helper()
+	state, err := transfer.NewContinuous(initialAttachmentGeneration, 16<<20, 16<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	// The owner's windows are reserved: both directions keep their base replay
+	// window, where a peer's acknowledgements queue behind deferred Data.
+	budget := &ReplayBudget{}
+	for range replayWindowsPerOwner {
+		budget.reserve()
+	}
+	stream := &Stream{transfer: state, ctx: ctx, cancel: cancel, continuous: true, replayBudget: budget}
+	stream.self = stream
+	records := &attachmentRecords{generation: initialAttachmentGeneration, readerDone: make(chan struct{}), writerDone: make(chan struct{})}
+	stream.records = records
+	reader, writer := io.Pipe()
+	committed := make(chan struct{}, 64)
+	commit := func(action func() error, delivery func()) error {
+		stream.mu.Lock()
+		defer stream.mu.Unlock()
+		if err := action(); err != nil {
+			return err
+		}
+		delivery()
+		return nil
+	}
+	go stream.readRecords(records, recordSource(true, reader), commit)
+	// One peer writes its records in order; a record is consumed once the
+	// actor's reader took its last byte off the wire.
+	offered := make(chan []byte, 64)
+	go func() {
+		for encoded := range offered {
+			if _, err := writer.Write(encoded); err != nil {
+				return
+			}
+			committed <- struct{}{}
+		}
+	}()
+	ended := false
+	end := func() {
+		if ended {
+			return
+		}
+		ended = true
+		close(offered)
+		writer.Close()
+	}
+	// A failed assertion must not leave the bubble's actors blocked.
+	t.Cleanup(func() {
+		stream.mu.Lock()
+		records.retiring = true
+		stream.notifyLocked(recordReadReady)
+		stream.mu.Unlock()
+		end()
+	})
+	return recordReaderFixture{
+		stream:  stream,
+		records: records,
+		locked: func(action func()) {
+			stream.mu.Lock()
+			defer stream.mu.Unlock()
+			action()
+		},
+		offer: func(record wire.Record) {
+			var encoded bytes.Buffer
+			if err := wire.WriteContinuousRecord(&encoded, record); err != nil {
+				t.Fatal(err)
+			}
+			offered <- encoded.Bytes()
+		},
+		// Every record the actor consumed left the scripted wire.
+		consumed: func() int {
+			synctest.Wait()
+			return len(committed)
+		},
+		end: end,
+	}
+}
+
+// A full unread queue defers one Data record and the reader then leaves the
+// wire untouched, as it always held the waiting record. Only a reverse write
+// that lacks replay space makes it decode the acknowledgements behind that
+// record.
+func TestRecordReaderDecodesBehindDeferredDataOnlyForAcknowledgementDemand(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newRecordReader(t)
+		stream := fixture.stream
+		const blockSize = wire.MaximumContinuousDataBytes
+		block := uniformBlock(blockSize)
+		data := func(n int) wire.Record {
+			return wire.Record{Data: &wire.Data{AttachmentGeneration: initialAttachmentGeneration, Offset: uint64(n * blockSize), Payload: block}}
+		}
+		ack := func(blocks int) wire.Record {
+			return wire.Record{Acknowledgement: &wire.Acknowledgement{AttachmentGeneration: initialAttachmentGeneration, Offset: uint64(blocks * blockSize)}}
+		}
+		for n := range 5 {
+			fixture.offer(data(n))
+		}
+		if got := fixture.consumed(); got != 5 {
+			t.Fatal("the reader did not decode the queued Data records", got)
+		}
+		fixture.offer(data(5))
+		if got := fixture.consumed(); got != 6 {
+			t.Fatal("the reader did not decode the record the full queue deferred", got)
+		}
+		// One acknowledgement is owed for the five admitted records.
+		fixture.locked(func() {
+			if stream.transfer.ReceiveDeferred() != blockSize {
+				t.Fatal("the full unread queue did not defer the sixth Data record")
+			}
+			record, ticket, err := stream.transfer.BeginRecordWrite(blockSize)
+			if err != nil || ticket == nil || record.Acknowledgement == nil || record.Acknowledgement.Offset != 5*blockSize {
+				t.Fatal("missing acknowledgement of the admitted Data", err)
+			}
+			if err := stream.transfer.FinishRecordWrite(ticket, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+
+		// Without a waiting reverse write nothing behind the record is read.
+		fixture.offer(ack(2))
+		if got := fixture.consumed(); got != 6 {
+			t.Fatal("the reader decoded past the deferred Data record without acknowledgement demand", got)
+		}
+
+		// Five sent blocks exhaust the reverse direction's replay window.
+		fixture.locked(func() {
+			for range 5 {
+				if err := stream.transfer.Write(block); err != nil {
+					t.Fatal(err)
+				}
+				_, ticket, err := stream.transfer.BeginRecordWrite(blockSize)
+				if err != nil || ticket == nil {
+					t.Fatal("begin physical Data write", err)
+				}
+				if err := stream.transfer.FinishRecordWrite(ticket, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+		wait, _ := stream.blockedWriteChange(blockSize)
+		if wait == nil {
+			t.Fatal("expected the exhausted replay window to block the reverse write")
+		}
+		if got := fixture.consumed(); got != 7 {
+			t.Fatal("acknowledgement demand did not make the reader decode the peer's ACK", got)
+		}
+		select {
+		case <-wait:
+		default:
+			t.Fatal("the peer's acknowledgement behind the deferred Data record did not release the reverse write")
+		}
+		fixture.locked(func() {
+			// Two of the five sent blocks were acknowledged behind the
+			// deferred Data record, without a local Application read.
+			if _, replay := stream.transfer.SendSpace(); replay != 256<<10-3*blockSize {
+				t.Fatal("the acknowledgement behind the deferred Data record was not applied", replay)
+			}
+			// The bytes admitted before the hold were acknowledged once: the
+			// wakeup left no further record for them.
+			if _, ticket, err := stream.transfer.BeginRecordWrite(blockSize); err != nil || ticket != nil {
+				t.Fatal("the wakeup behind the handled record produced a spurious record", err)
+			}
+		})
+
+		// The read begun under that demand takes one more record off the wire:
+		// an acknowledgement there is never delayed either. The reader then
+		// holds again, and the next Data record stays on the wire.
+		stream.acknowledgementDemandEnded()
+		fixture.offer(ack(2))
+		if got := fixture.consumed(); got != 8 {
+			t.Fatal("an acknowledgement was delayed behind deferred Data", got)
+		}
+		fixture.offer(data(6))
+		if got := fixture.consumed(); got != 8 {
+			t.Fatal("the reader kept decoding after the reverse write returned", got)
+		}
+
+		// Application consumption admits the deferred record and wakes the reader.
+		body := make([]byte, blockSize)
+		fixture.locked(func() {
+			for range 5 {
+				if n, err := stream.transfer.Read(body); n != blockSize || err != nil {
+					t.Fatal("queued bytes were not delivered", n, err)
+				}
+			}
+			if stream.transfer.ReceiveDeferred() != 0 {
+				t.Fatal("consumption did not admit the deferred Data record")
+			}
+			stream.notifyLocked(recordReadReady)
+		})
+		if got := fixture.consumed(); got != 9 || !fixture.recordsWait() {
+			t.Fatal("the reader did not resume after Application consumption", got)
+		}
+
+		// The physical end of this Attachment ends its reader with that cause.
+		fixture.end()
+		synctest.Wait()
+		fixture.locked(func() {
+			if !stream.closing {
+				t.Fatal("the reader's end did not seal retirement")
+			}
+		})
+		select {
+		case <-fixture.records.readerDone:
+			if !errors.Is(fixture.records.readerResult, io.EOF) {
+				t.Fatal("the reader lost the physical end", fixture.records.readerResult)
+			}
+		default:
+			t.Fatal("the reader actor did not finish")
+		}
+	})
 }

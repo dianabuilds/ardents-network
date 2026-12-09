@@ -85,7 +85,7 @@ edges. For example, `endpoint/funding` uses the command-wide permission, while
 | cmd/ardents-next | internal/domain/release/infrastructure/launch | `node.go`, `source_command.go` |
 | cmd/ardents-next | internal/domain/release/infrastructure/signing | `infrastructure_operator.go` |
 | internal/domain/admission/issuance | internal/host/artifacts | `artifact_export_unix.go`, `result_declaration.go` |
-| internal/domain/connection | internal/application/endpointstream | `stream.go`, `stream_retirement.go`, `stream_handoff_test.go`, `stream_retirement_test.go` |
+| internal/domain/connection | internal/application/endpointstream | `stream.go`, `stream_retirement.go`, `stream_handoff_test.go`, `stream_retirement_test.go`, `stream_read_ahead_test.go` |
 | internal/domain/connection | internal/domain/route/transport | `reader_authentication.go` |
 | internal/domain/custody/command | internal/domain/admission | `admission_permission_client_linux_test.go` |
 | internal/domain/custody/command | internal/domain/custody | `admission_authority.go`, `admission_permission_client_linux_test.go`, `command.go`, `command_test.go`, `purge_record.go`, `recovery_bundle.go`, `service_authority.go`, `terminal_secret.go`, `verify_record.go` |
