@@ -7,7 +7,23 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"golang.org/x/term"
 )
+
+// IsTerminal identifies an interactive input without changing descriptor flags.
+func IsTerminal(input *os.File) bool {
+	if input == nil {
+		return false
+	}
+	conn, err := input.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var terminal bool
+	err = conn.Control(func(fd uintptr) { terminal = term.IsTerminal(int(fd)) })
+	return err == nil && terminal
+}
 
 // Open gives the trusted UI separate pollable file descriptions.
 // Dup+SetNonblock would change the inherited open-file description shared with

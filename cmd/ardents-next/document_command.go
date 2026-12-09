@@ -53,6 +53,9 @@ func executeDocumentCommand(ctx context.Context, arguments []string) error {
 		if err != nil {
 			return err
 		}
+		if appconsole.IsTerminal(input) {
+			return localread.RunInteractive(ctx, arguments[1], input, output)
+		}
 		return localread.Run(ctx, arguments[1], input, output)
 	default:
 		return errDocumentUsage

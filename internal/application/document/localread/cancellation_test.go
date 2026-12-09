@@ -48,6 +48,9 @@ func TestDocumentReadCancelsAndJoinsPendingHumanInput(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("input read did not start")
 	}
+	if _, err := pending.Write([]byte("fixture-link\n")); err != nil {
+		t.Fatal(err)
+	}
 	cancel()
 	select {
 	case err := <-done:
