@@ -977,6 +977,8 @@ single-exchange Service with `ardents stream publish ADMINISTRATION_SOCKET`.
 After `ardents link ADMINISTRATION_SOCKET` supplies the Target Link, the
 participant stores it in a private regular file and runs
 `ardents stream connect APPLICATION_SOCKET --link-file PRIVATE_LINK_FILE`.
+The private file must contain exactly one bounded Target Link, optionally
+ending in LF or CRLF; the whole input is checked before opening the socket.
 Supply absolute paths and keep the Link file readable only by its owner.
 
 Use pipes for byte input and output on the selected installed Linux profile.
@@ -1011,7 +1013,9 @@ reports `link timed out` and exits with status 2.
 
 The local client command is `ardents read /absolute/path/to/connection.sock`.
 Use Linux terminal or pipe input/output; non-interruptible descriptors are refused.
-Enter one explicit Target Link on standard input and finish the line. The
+Enter one explicit Target Link on standard input. A terminal accepts the line
+on Enter; redirected input is read to EOF and must contain only one bounded
+link, optionally ending in LF or CRLF. The
 destination is not a command argument or diagnostic. If reading standard input
 fails, the command reports `could not read Target Link from standard input`.
 Invalid input and unreadable input both stop before the client opens the

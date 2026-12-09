@@ -21,6 +21,8 @@ func TestReadPreservesBoundedTargetLink(t *testing.T) {
 		{"overlong", strings.Repeat("x", 513), "", true},
 		{"buffer full", strings.Repeat("x", 514) + "\n", "", true},
 		{"invalid UTF-8", string([]byte{0xff}), "", true},
+		{"two links", "first\nsecond\n", "", true},
+		{"extra newline", "first\n\n", "", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got, err := Read(strings.NewReader(test.input))
