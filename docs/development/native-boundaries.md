@@ -55,5 +55,5 @@ own entry points. The [package map](package-map.md) records concrete imports.
 | `internal/domain/release/infrastructure/launch` | `node_repair_linux.go`, `repair_linux.go`, `source_repair_linux.go` | Bind signed release files, journal identity or repair evidence to the original generation. |
 | `internal/domain/release/infrastructure/signing` | `node_release_linux.go`, `source_release_linux.go` | Bind signed release files, journal identity or repair evidence to the original generation. |
 | `internal/domain/route/introduction` | `slot_history_unix.go`, `slot_history_watch_darwin.go`, `slot_history_watch_linux.go` | Pin and monitor original Introduction slot history to prevent reuse. |
-| `internal/domain/route/selection` | `root_permissions_unix.go` | Enforce owner-only access to retained Entry state. |
+| `internal/domain/route/selection` | `root_permissions_unix.go`, `inventory_directory_unix.go` | Enforce owner-only access to retained Entry state and open selection inventory only as a directory before bounded reading. |
 | `internal/domain/route/transport` | `socket_retirement_posix.go`, `socket_retirement_windows.go` | Observe physical socket termination before releasing Route ownership. |
