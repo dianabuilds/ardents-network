@@ -875,7 +875,7 @@
           "internal/domain/node/provisioning/networkdraft.preparationID.UnmarshalJSON",
           "internal/domain/node/provisioning/networkdraft.profilePreparationKey.UnmarshalJSON",
           "internal/domain/node/provisioning/networkdraft.profilePreparationNode.UnmarshalJSON",
-          "internal/host/artifacts.DecodeDeclaration"
+          "internal/encoding/strictjson.DecodeDeclaration"
         ],
         "classification": "portable unsigned Network formats behind native offline custody",
         "rationale": "The fixed production preparation and signing paths use these functions after a native standalone original-file open. The non-Linux preparation and signing adapters refuse before custody acquisitions. Portable independent Record, Epoch and Closed Profile byte tests still execute these canonical format rules.",

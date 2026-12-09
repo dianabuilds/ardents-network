@@ -17,6 +17,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
@@ -57,7 +58,7 @@ type sourceInitialNetworkPlan struct {
 
 func decodeSourceInitialNetwork(raw []byte, now time.Time) (sourceInitialNetworkPlan, error) {
 	var p sourceInitialNetworkPlan
-	if len(raw) == 0 || len(raw) > 16<<10 || artifacts.DecodeDeclaration(raw, &p, "schema", "reference_time", "network_id", "node_id", "node_public_key", "state_public_key", "family", "endpoint", "valid_from", "valid_until", "assignment_seed", "domains") != nil || p.Schema != "ardents-source-initial-network-plan-v1" ||
+	if len(raw) == 0 || len(raw) > 16<<10 || strictjson.DecodeDeclaration(raw, &p, "schema", "reference_time", "network_id", "node_id", "node_public_key", "state_public_key", "family", "endpoint", "valid_from", "valid_until", "assignment_seed", "domains") != nil || p.Schema != "ardents-source-initial-network-plan-v1" ||
 		p.Network == (sourceInitialID{}) || p.Node == (sourceInitialID{}) || p.Seed == (sourceInitialID{}) || p.NodeKey == (sourceInitialID{}) || p.StateKey == (sourceInitialID{}) || p.NodeKey == p.StateKey || len(p.Domains) < 1 || len(p.Domains) > 16 ||
 		p.Reference.IsZero() || p.Reference.Before(now.Add(-5*time.Minute)) || p.Reference.After(now.Add(time.Minute)) || now.Before(p.From) || !now.Before(p.Until) || p.Reference.Before(p.From) || !p.Reference.Before(p.Until) || p.Until.Sub(p.From) > 7*24*time.Hour {
 		return sourceInitialNetworkPlan{}, artifacts.ErrInput
