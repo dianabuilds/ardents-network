@@ -54,14 +54,18 @@ func exchangeForwardingOffer(conn io.ReadWriter, hello []byte) error {
 // TestRouteRejectsInvalidHelloBeforeSpend sends independently encoded wire
 // bytes over real role TLS to the compiled receiving command.
 func TestRouteRejectsInvalidHelloBeforeSpend(t *testing.T) {
-	testRouteReceiverAdmission(t, false)
+	testRouteReceiverAdmission(t, false, false)
 }
 
 func TestRouteReceiverClockLossAfterRefillSpend(t *testing.T) {
-	testRouteReceiverAdmission(t, true)
+	testRouteReceiverAdmission(t, true, false)
 }
 
-func testRouteReceiverAdmission(t *testing.T, clockLoss bool) {
+func TestRouteReceiverRejectsUndercoveredClassBeforeSpend(t *testing.T) {
+	testRouteReceiverAdmission(t, false, true)
+}
+
+func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	t.Helper()
 	nodeBinary := buildNodeCommand(t)
 	processfixture.WaitAdmissionHour(t)
@@ -108,6 +112,9 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss bool) {
 	receiver := map[string]any{"network": plan, "node_id": member.NodeID, "spend_root": spendRoot, "hosting_root": budgetRoot,
 		"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20},
 		"termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
+	if undercovered {
+		receiver["work"] = hosting.Traffic{Tx: 8 << 20, Rx: 8 << 20}
+	}
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -330,6 +337,36 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss bool) {
 		t.Fatal(err)
 	}
 	var acceptance [21]byte
+	if undercovered {
+		_, err := io.ReadFull(positive, acceptance[:])
+		if errors.Is(err, os.ErrDeadlineExceeded) || (err == nil && string(acceptance[:4]) == "ARDP" && acceptance[6] == 5 && acceptance[16] == 0) {
+			t.Fatal("undercovered class was accepted or stalled", err, acceptance)
+		}
+		_ = positive.Close()
+		if err := processfixture.Interrupt(peer.command); err != nil {
+			t.Fatal(err)
+		}
+		waitErr := peer.command.Wait()
+		peer.waited = true
+		var exit *exec.ExitError
+		if !errors.As(waitErr, &exit) || exit.ExitCode() != 130 {
+			t.Fatal("receiver did not join", waitErr, peer.diagnostic.String())
+		}
+		after, err := os.ReadFile(journalPath)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatal("undercovered class changed spending journal", err)
+		}
+		budget, err := hosting.Open(budgetRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		observation, observeErr := budget.Observe(t.Context())
+		closeErr := budget.Close()
+		if observeErr != nil || closeErr != nil || observation.ReservedBytes != 0 || observation.RemainingBytes < 32<<20 {
+			t.Fatal("undercovered refusal retained a reservation or lacked capacity", observation, observeErr, closeErr)
+		}
+		return
+	}
 	if _, err := io.ReadFull(positive, acceptance[:]); err != nil || string(acceptance[:4]) != "ARDP" || acceptance[6] != 5 || acceptance[16] != 0 {
 		t.Fatal("valid token was not accepted", err, acceptance[:16])
 	}
@@ -624,9 +661,9 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 		t.Fatal("Node authority", err, factsErr, closeErr)
 	}
 	certPath, keyPath := processfixture.WriteNativeCredential(t, processfixture.RoleCertificate(t, spec.Nodes[1].PrivateKey))
-	spendRoot, budgetRoot := processfixture.TempDir(t), processfixture.ProcessBudget(t)
+	spendRoot, budgetRoot := processfixture.TempDir(t), processfixture.ProcessBudgetWithCapacity(t, 256)
 	receiver := map[string]any{"network": plan, "node_id": member.NodeID, "spend_root": spendRoot, "hosting_root": budgetRoot,
-		"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20},
+		"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20},
 		"termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)

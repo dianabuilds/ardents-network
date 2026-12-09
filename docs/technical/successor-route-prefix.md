@@ -548,6 +548,9 @@ release is retained rather than automatically retried.
 duty, reserves physical capacity before receiving spend, and listens on the
 State-selected Carrier/address. Configuration is bounded by the existing
 strict command decoder. Private key input is bounded and owner-private.
+For paid admission, Hosting requires Work to cover the complete actual
+admission class under its provider-direction accounting, excluding Termination,
+before Receiving spends the token. Bootstrap retains its separate reservation.
 Cancellation or authority withdrawal joins Route before Admission, Hosting and
 Network roots close. Output exposes fixed operation/phase/outcome only.
 
