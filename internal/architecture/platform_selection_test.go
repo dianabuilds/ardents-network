@@ -136,7 +136,6 @@ func TestInfrastructureExecutableMechanismHasExactPlatformSelection(t *testing.T
 			"internal/domain/node/provisioning/sourcegenesis/artifacts_linux.go",
 			"internal/domain/node/provisioning/sourcegenesis/plan_linux_test.go",
 			"internal/domain/node/provisioning/sourcegenesis/plan_linux.go",
-			"internal/host/artifacts/key_linux.go",
 			"internal/host/systemd/reference_objects_linux_test.go",
 			"internal/host/systemd/manager_properties_linux.go",
 			"internal/domain/release/history_binding_linux.go",
@@ -804,6 +803,20 @@ func TestLocalApplicationStreamPlatformBoundaries(t *testing.T) {
 			want := slices.Contains(strings.Fields(test.targets), target)
 			if selected != want {
 				t.Errorf("%s on %s selected=%v, want %v", test.file, target, selected, want)
+			}
+		}
+	}
+}
+
+func TestEd25519CodecAndBehaviorTestsArePortable(t *testing.T) {
+	directory := path.Join(repositoryRoot(t), "internal/encoding/ed25519key")
+	for _, target := range []string{"linux", "darwin", "windows"} {
+		profile := build.Default
+		profile.GOOS, profile.GOARCH, profile.CgoEnabled = target, "amd64", false
+		for _, name := range []string{"doc.go", "pkcs8.go", "pkcs8_test.go"} {
+			selected, err := profile.MatchFile(directory, name)
+			if err != nil || !selected {
+				t.Errorf("%s excluded on %s: %v", name, target, err)
 			}
 		}
 	}

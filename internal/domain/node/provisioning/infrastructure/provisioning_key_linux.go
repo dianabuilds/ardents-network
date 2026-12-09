@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"os"
+
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 // prepareProvisioningKey generates and durably writes one fresh PKCS#8 key.
@@ -24,8 +26,11 @@ func prepareProvisioningKey(ctx context.Context, path, name string, observe func
 		return public, err
 	}
 	copy(public[:], pub)
-	raw, err := artifacts.EncodeEd25519Key(key)
+	raw, err := ed25519key.Encode(key)
 	clear(key)
+	if err == ed25519key.ErrInvalid {
+		err = artifacts.ErrInput
+	}
 	if err != nil {
 		return public, err
 	}

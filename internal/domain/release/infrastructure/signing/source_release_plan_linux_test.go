@@ -6,10 +6,11 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
-	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 )
 
 func TestSourceReleasePlanKeepsDistinctClosedCurrentPurpose(t *testing.T) {
@@ -87,13 +88,13 @@ func TestSourceReleasePrivateKeyParserRetainsCallerInput(t *testing.T) {
 	defer clear(raw)
 	before := bytes.Clone(raw)
 	defer clear(before)
-	parsed, err := artifactio.ParseEd25519Key(raw)
+	parsed, err := ed25519key.Parse(raw)
 	if err != nil || !bytes.Equal(parsed, key) || !bytes.Equal(raw, before) {
 		t.Fatal("original key ownership lost", err)
 	}
 	clear(parsed)
 	for _, bad := range [][]byte{append(bytes.Clone(raw), '\n'), []byte(strings.Replace(string(raw), "PRIVATE KEY", "PUBLIC KEY", 1)), []byte("arbitrary private material")} {
-		if parsed, err := artifactio.ParseEd25519Key(bad); err == nil {
+		if parsed, err := ed25519key.Parse(bad); err == nil {
 			clear(parsed)
 			t.Fatal("mixed/foreign key purpose admitted")
 		}

@@ -2676,6 +2676,16 @@
         "rationale": "The installed Linux Participant observes Administration server failure and Execution owner failure before joining original resources. Windows refuses installed Endpoint acquisition before those resource lifetimes can start.",
         "owner": "Installed Endpoint, Administration and Execution owners",
         "retirement": "Remove entries when the corresponding Windows installed participant consumes the original failure or when its owning notification is retired."
+      },
+      {
+        "symbols": [
+          "internal/encoding/ed25519key.Encode",
+          "internal/encoding/ed25519key.Parse"
+        ],
+        "classification": "portable Ed25519 PKCS#8 codec behind Linux offline custody",
+        "rationale": "The real Node provisioning and Release signing callers retain their Linux custody boundary. The pure codec is portable and directly tested on all mandatory platforms, but Windows production still refuses before native file effects.",
+        "owner": "Offline Node provisioning, Release signing and encoding/ed25519key",
+        "retirement": "Remove each exact entry when a supported Windows production caller reaches the codec or the codec is retired."
       }
     ]
   },

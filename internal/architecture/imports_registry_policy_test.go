@@ -124,6 +124,11 @@ func TestIndependentImportDenialsSurviveRegistryExpansion(t *testing.T) {
 		{"host excludes storage policy", "internal/host/durablefile/directory_pruning.go", modulePath + "/internal/storage/generation"},
 		{"Route channel excludes generation storage", "internal/domain/route/channel/session.go", modulePath + "/internal/storage/generation"},
 		{"generation cannot acquire Route", "internal/storage/generation/watermark.go", modulePath + "/internal/domain/route/selection"},
+		{"host excludes key codec", "internal/host/artifacts/input_error.go", modulePath + "/internal/encoding/ed25519key"},
+		{"key codec excludes filesystem", "internal/encoding/ed25519key/pkcs8.go", "os"},
+		{"key codec excludes host", "internal/encoding/ed25519key/pkcs8.go", modulePath + "/internal/host/artifacts"},
+		{"key codec excludes State", "internal/encoding/ed25519key/pkcs8.go", modulePath + "/internal/domain/network/state"},
+		{"Route excludes offline key codec", "internal/domain/route/channel/session.go", modulePath + "/internal/encoding/ed25519key"},
 		{"host excludes declaration codec", "internal/host/artifacts/input_error.go", modulePath + "/internal/encoding/strictjson"},
 		{"declaration codec excludes host", "internal/encoding/strictjson/required_fields.go", modulePath + "/internal/host/artifacts"},
 		{"public declaration excludes host", "internal/domain/node/provisioning/networkdraft/declarations.go", modulePath + "/internal/host/artifacts"},
@@ -197,5 +202,44 @@ func TestRequiredFieldJSONHasExactConsumers(t *testing.T) {
 				t.Errorf("JSON escaped exact scope: %s/%s", path.Dir(source), name)
 			}
 		}
+	}
+}
+
+func TestEd25519CodecHasRegisteredOfflineConsumers(t *testing.T) {
+	policy := readImportRegistry(t, repositoryRoot(t))
+	const dependency = modulePath + "/internal/encoding/ed25519key"
+	for _, source := range []string{
+		"internal/domain/node/provisioning/infrastructure/epoch_signing_linux.go",
+		"internal/domain/node/provisioning/infrastructure/node_provision_linux.go",
+		"internal/domain/node/provisioning/infrastructure/profile_signing_linux.go",
+		"internal/domain/node/provisioning/infrastructure/provisioning_key_linux.go",
+		"internal/domain/node/provisioning/initial_network_keys_linux.go",
+		"internal/domain/node/provisioning/initial_network_keys_native_linux_test.go",
+		"internal/domain/node/provisioning/network_inventory_native_linux_test.go",
+		"internal/domain/node/provisioning/network_profile_native_linux_test.go",
+		"internal/domain/node/provisioning/network_signing_custody_native_linux_test.go",
+		"internal/domain/node/provisioning/networksigning/protected_linux.go",
+		"internal/domain/node/provisioning/sourcegenesis/artifacts_linux.go",
+		"internal/domain/release/infrastructure/signing/node_release_linux.go",
+		"internal/domain/release/infrastructure/signing/source_release_coherence_native_linux_test.go",
+		"internal/domain/release/infrastructure/signing/source_release_linux.go",
+		"internal/domain/release/infrastructure/signing/source_release_plan_linux_test.go",
+		"tests/e2e/node/provisioning_linux.go",
+	} {
+		if !policy.allows(source, dependency) {
+			t.Errorf("key codec refused existing caller %s", source)
+		}
+		for _, name := range []string{"unregistered.go", "unregistered_test.go", "nested/unregistered.go"} {
+			if policy.allows(path.Join(path.Dir(source), name), dependency) {
+				t.Errorf("key codec escaped exact file grant: %s/%s", path.Dir(source), name)
+			}
+		}
+	}
+	// The registry is the only positive file list: admitting a new file inside
+	// this same offline owner needs no duplicate grant in another Go allowlist.
+	const source = "internal/domain/node/provisioning/new_codec_consumer.go"
+	grantProjectImport(&policy, source, dependency)
+	if !policy.allows(source, dependency) {
+		t.Fatal("offline registry grant needs a second file allowlist")
 	}
 }

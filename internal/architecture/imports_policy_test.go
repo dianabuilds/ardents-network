@@ -23,6 +23,21 @@ func explicitImportResult(allowed bool) importPermission {
 }
 
 func sourceImportBoundaryPermits(source, dependency string) bool {
+	const keyCodec = "internal/encoding/ed25519key"
+	if path.Dir(source) == keyCodec {
+		switch dependency {
+		case "bytes", "crypto/ed25519", "crypto/x509", "crypto/x509/pkix", "encoding/asn1", "encoding/hex", "encoding/pem", "errors", "strings", "testing":
+			return true
+		default:
+			return false
+		}
+	}
+	if dependency == modulePath+"/"+keyCodec {
+		return strings.HasPrefix(source, "internal/domain/node/provisioning/") ||
+			strings.HasPrefix(source, "internal/domain/release/infrastructure/signing/") ||
+			source == "tests/e2e/node/provisioning_linux.go"
+	}
+
 	if dependency == modulePath+"/internal/encoding/strictjson" || dependency == modulePath+"/internal/encoding/utctime" {
 		return declarationEncodingConsumer(source, dependency)
 	}

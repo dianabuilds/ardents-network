@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,6 +16,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment"
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
+	"github.com/dianabuilds/ardents-network/internal/encoding/ed25519key"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
@@ -73,7 +73,7 @@ func exerciseSourceReleaseCoherence(t *testing.T, input sourceTimestampNativeInp
 		t.Helper()
 		for number := 1; number <= 3; number++ {
 			raw := read(input.keys, fmt.Sprintf("release-key-%d.pem", number))
-			key, err := artifactio.ParseEd25519Key(raw)
+			key, err := ed25519key.Parse(raw)
 			clear(raw)
 			if err != nil {
 				t.Fatal(err)

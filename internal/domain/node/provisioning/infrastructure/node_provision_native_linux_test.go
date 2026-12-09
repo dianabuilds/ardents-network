@@ -147,6 +147,31 @@ func testRoleNodeProvisionNativeCanonicalKeyRecordAndCertificate(t *testing.T, r
 			t.Fatal("changed artifact created output", op, err)
 		}
 	}
+	// Compare the malformed-key refusal with this operation's original input
+	// category, including errors.Join from custody cleanup, without conflating
+	// the pure codec's private category with the public operation contract.
+	_, inputRefusal := prepareNodeSigned(t.Context(), role, nil, nil)
+	if inputRefusal == nil {
+		t.Fatal("missing original input refusal control")
+	}
+	malformedKey := filepath.Join(parent, "malformed-key.pem")
+	if err := os.WriteFile(malformedKey, []byte("not a private key"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"sign-node-record", "prepare-node-certificate"} {
+		input, raw := preparedPath, prepared
+		if op == "prepare-node-certificate" {
+			input, raw = recordPath, record
+		}
+		output := filepath.Join(parent, "malformed-key-"+op)
+		result, err := prepareNodeSigned(t.Context(), role, []string{op, planPath, input, pin(raw), malformedKey, output}, nil)
+		if result != nil || !errors.Is(err, inputRefusal) {
+			t.Fatal("key parser changed operation refusal", op, err)
+		}
+		if _, err := os.Lstat(output); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("malformed key reached publication", op, err)
+		}
+	}
 	otherDir := filepath.Join(parent, "other-key")
 	call("prepare-node-key", otherDir)
 	for _, op := range []string{"sign-node-record", "prepare-node-certificate"} {
