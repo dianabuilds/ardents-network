@@ -10,7 +10,7 @@ import (
 )
 
 func TestSuccessorImportIsolation(t *testing.T) {
-	checkSuccessorImports(t, "successor isolation", func(source string) bool {
+	checkImports(t, "successor isolation", func(source string) bool {
 		return strings.HasPrefix(source, "internal/") || strings.HasPrefix(source, "cmd/") ||
 			strings.HasPrefix(source, "tests/") || strings.HasPrefix(source, "scripts/")
 	})
@@ -18,14 +18,14 @@ func TestSuccessorImportIsolation(t *testing.T) {
 
 // This smaller check runs independently with the Network integration profile.
 func TestNetworkIntegrationImportIsolation(t *testing.T) {
-	checkSuccessorImports(t, "new-domain isolation", func(source string) bool {
+	checkImports(t, "new-domain isolation", func(source string) bool {
 		return isMigratedDomain(source) || strings.HasPrefix(source, "internal/successor/") ||
 			strings.HasPrefix(source, "cmd/ardents-next/") ||
 			source == "scripts/sign-qualification-release.go" || offlineOperatorFile(source)
 	})
 }
 
-func checkSuccessorImports(t *testing.T, scope string, includes func(string) bool) {
+func checkImports(t *testing.T, scope string, includes func(string) bool) {
 	t.Helper()
 	root := repositoryRoot(t)
 	walk(t, root, func(filename string, entry os.DirEntry) {
@@ -46,7 +46,7 @@ func checkSuccessorImports(t *testing.T, scope string, includes func(string) boo
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !successorImportAllowed(relative, dependency) {
+			if !sourceImportAllowed(relative, dependency) {
 				t.Errorf("%s: %s imports forbidden dependency %s", scope, relative, dependency)
 			}
 		}

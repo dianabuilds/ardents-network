@@ -51,6 +51,50 @@ func TestDocumentReadReportsInputFailureBeforeDial(t *testing.T) {
 	}
 }
 
+func TestDocumentReadWaitsForEOFAndInteractiveAcceptsEnter(t *testing.T) {
+	for _, interactive := range []bool{false, true} {
+		t.Run(map[bool]string{false: "redirected", true: "interactive"}[interactive], func(t *testing.T) {
+			peer := &documentReadPeer{destination: "fixture-link", response: []byte("ok"), class: endpointstream.CleanClose}
+			socket := documentReadSocket(t, peer)
+			input, writer := io.Pipe()
+			defer writer.Close()
+			output := &documentOutput{}
+			done := make(chan error, 1)
+			go func() {
+				if interactive {
+					done <- localread.RunInteractive(t.Context(), socket, input, output)
+				} else {
+					done <- localread.Run(t.Context(), socket, input, output)
+				}
+			}()
+			if _, err := writer.Write([]byte("fixture-link\n")); err != nil {
+				t.Fatal(err)
+			}
+			if !interactive {
+				select {
+				case err := <-done:
+					t.Fatalf("returned before EOF: %v", err)
+				case <-time.After(100 * time.Millisecond):
+				}
+				if peer.opens.Load() != 0 {
+					t.Fatal("connected before EOF")
+				}
+				if err := writer.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case err := <-done:
+				if err != nil || output.String() != "ok" || peer.opens.Load() != 1 {
+					t.Fatalf("error=%v output=%q opens=%d", err, output.String(), peer.opens.Load())
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("read did not complete")
+			}
+		})
+	}
+}
+
 func TestDocumentReadHonorsEarlierCallerDeadlineDuringSetup(t *testing.T) {
 	peer := &setupBlockingDocumentReadPeer{entered: make(chan struct{})}
 	socket := documentReadSocket(t, peer)
@@ -134,7 +178,7 @@ func TestDocumentDestinationIsBoundedAndNeverRewritten(t *testing.T) {
 		{"crlf", "fixture-link\r\n", "fixture-link"},
 		{"eof", "fixture-link", "fixture-link"},
 		{"maximum", strings.Repeat("x", 512) + "\r\n", strings.Repeat("x", 512)},
-		{"preserve-spaces", " first link \nsecond\n", " first link "},
+		{"preserve-spaces", " first link \n", " first link "},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			peer := &documentReadPeer{destination: scenario.destination, response: []byte("ok"), class: endpointstream.CleanClose}
@@ -147,7 +191,7 @@ func TestDocumentDestinationIsBoundedAndNeverRewritten(t *testing.T) {
 			}
 		})
 	}
-	for _, input := range []string{"", "\n", "\r\n", "\xff\n", strings.Repeat("x", 513), strings.Repeat("x", 100000)} {
+	for _, input := range []string{"", "\n", "\r\n", "\xff\n", "first\nsecond\n", strings.Repeat("x", 513), strings.Repeat("x", 100000)} {
 		peer := &documentReadPeer{response: []byte("secret"), class: endpointstream.CleanClose}
 		command := exec.CommandContext(t.Context(), binary, "read", documentReadSocket(t, peer))
 		command.Stdin = strings.NewReader(input)

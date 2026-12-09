@@ -9,8 +9,8 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 )
 
-// Read reads one bounded line and preserves the exact destination.
-func Read(input io.Reader) (string, error) {
+// ReadLine reads one bounded interactive line and preserves the destination.
+func ReadLine(input io.Reader) (string, error) {
 	if input == nil {
 		return "", endpointstream.ErrInvalidLocalInput
 	}
@@ -22,8 +22,30 @@ func Read(input io.Reader) (string, error) {
 	default:
 		return "", err
 	}
+	return validate(line)
+}
+
+// Read reads the entire bounded input before selecting a destination.
+func Read(input io.Reader) (string, error) {
+	if input == nil {
+		return "", endpointstream.ErrInvalidLocalInput
+	}
+	line, err := io.ReadAll(io.LimitReader(input, 515))
+	if err != nil {
+		return "", err
+	}
+	if len(line) > 514 {
+		return "", endpointstream.ErrInvalidLocalInput
+	}
+	return validate(line)
+}
+
+func validate(line []byte) (string, error) {
 	line = bytes.TrimSuffix(line, []byte{'\n'})
 	line = bytes.TrimSuffix(line, []byte{'\r'})
+	if bytes.Contains(line, []byte{'\n'}) {
+		return "", endpointstream.ErrInvalidLocalInput
+	}
 	request := endpointstream.Request{Destination: endpointstream.TargetLink, Value: string(line)}
 	if err := endpointstream.ValidateRequest(request); err != nil {
 		return "", endpointstream.ErrInvalidLocalInput

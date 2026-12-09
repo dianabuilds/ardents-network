@@ -17,7 +17,7 @@ func isMigratedDomain(name string) bool {
 }
 
 // Match exact Go packages. A parent folder grants no child or sibling imports.
-var successorPackageImports = map[string][]string{
+var packageImportPermissions = map[string][]string{
 
 	"internal/canonicaldigest":                                  {},
 	"internal/host/durablefile":                                 {},
@@ -112,7 +112,7 @@ var successorPackageImports = map[string][]string{
 }
 
 // Apply the exact package edges after the special file-scoped rules.
-func successorDomainPackageImport(source, dependency, owner string) bool {
+func domainPackageImportAllowed(source, dependency, owner string) bool {
 	if (source == "internal/domain/endpoint/reader/reader_unix.go" || source == "internal/domain/endpoint/reader/open_admission_unix_test.go") && dependency == modulePath+"/internal/domain/publication" {
 		return true
 	}
@@ -287,10 +287,10 @@ func successorDomainPackageImport(source, dependency, owner string) bool {
 
 	// A registered package's external behavior tests may import that package.
 	// This grants neither another package nor nested tests its imports.
-	if _, registered := successorPackageImports[owner]; registered && strings.HasSuffix(source, "_test.go") && dependency == modulePath+"/"+owner {
+	if _, registered := packageImportPermissions[owner]; registered && strings.HasSuffix(source, "_test.go") && dependency == modulePath+"/"+owner {
 		return true
 	}
-	for _, allowed := range successorPackageImports[owner] {
+	for _, allowed := range packageImportPermissions[owner] {
 		if dependency == modulePath+"/internal/"+allowed {
 			return true
 		}

@@ -22,7 +22,7 @@ func explicitImportResult(allowed bool) importPermission {
 	return importDenied
 }
 
-func successorImportAllowed(source, dependency string) bool {
+func sourceImportAllowed(source, dependency string) bool {
 	if dependency == modulePath+"/internal/strictjson" {
 		return strictJSONConsumer(source)
 	}
@@ -568,7 +568,7 @@ func successorImportAllowed(source, dependency string) bool {
 	}
 	owner := path.Dir(source)
 	if zoneDependency {
-		return successorDomainPackageImport(source, dependency, owner)
+		return domainPackageImportAllowed(source, dependency, owner)
 	}
 	if (source == "internal/domain/endpoint/reader/operation_unix.go" || source == "internal/domain/endpoint/reader/byte_stream_unix.go") && dependency == modulePath+"/internal/application/document" {
 		return true
