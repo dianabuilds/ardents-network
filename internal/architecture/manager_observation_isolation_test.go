@@ -54,7 +54,7 @@ func TestManagerObservationImportIsolation(t *testing.T) {
 		{"internal/host/systemd/observation/properties.go", manager, false},
 		{"internal/host/systemd/observation/properties.go", "github.com/godbus/dbus/v5", false},
 	} {
-		if actual := successorImportAllowed(edge.source, edge.dependency); actual != edge.allow {
+		if actual := sourceImportAllowed(edge.source, edge.dependency); actual != edge.allow {
 			t.Errorf("%s imports %s: %t, want %t", edge.source, edge.dependency, actual, edge.allow)
 		}
 	}
