@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime/pprof"
 	"runtime/trace"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -85,6 +86,55 @@ func TestEvidencePackagePreservesCommandFailureAndMissingOwner(t *testing.T) {
 	after, err := os.ReadFile(out)
 	if err != nil || string(after) != string(body) {
 		t.Fatal("original package changed on output refusal")
+	}
+}
+
+func TestEvidencePackageMarksMissingCaptureRowsIncomplete(t *testing.T) {
+	for _, tc := range []struct {
+		file string
+		gap  string
+	}{
+		{"events.ndjson", "event-history-count-mismatch"},
+		{"samples.ndjson", "resource-sample-count-mismatch"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			source := reportFixture(t, 7)
+			if err := os.Chmod(source, 0700); err != nil {
+				t.Fatal(err)
+			}
+			reportRow(t, source, "events.ndjson", event{ObservedAt: time.Now(), Schema: "ardents-source-event-v1", Kind: "source-failed", Failure: "cleanup"})
+			reportRow(t, source, "samples.ndjson", processSample{At: time.Now(), RSSBytes: 10})
+			// Remove a whole row without changing the summary's original counts.
+			if err := os.WriteFile(filepath.Join(source, tc.file), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			parent := t.TempDir()
+			if err := os.Chmod(parent, 0700); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(parent, "evidence.json")
+			assemblyErr := dispatch([]string{"bundle", "-dir", source, "-out", out})
+			body, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatalf("read partial package: %v (assembly error: %v)", err, assemblyErr)
+			}
+			var packet evidencePackage
+			if err := json.Unmarshal(body, &packet); err != nil {
+				t.Fatal(err)
+			}
+			if assemblyErr == nil || packet.Assembly != "incomplete" || packet.Run.Complete ||
+				!slices.Contains(packet.Run.Gaps, tc.gap) || !slices.Equal(packet.Failures, []string{tc.gap}) {
+				t.Fatalf("expected incomplete assembly with only %q, got %v: %s", tc.gap, assemblyErr, body)
+			}
+			info, err := os.Stat(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm() != 0600 {
+				t.Fatal("partial package not private")
+			}
+		})
 	}
 }
 
