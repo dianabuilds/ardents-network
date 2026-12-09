@@ -54,6 +54,12 @@ func (s *floorStore) reclaimGeneration(expected FloorSet) error {
 		if readErr != nil || !archiveContained(archive, currentArchive) {
 			continue
 		}
+		// Recovery must be able to inspect this exact tree after a rename or
+		// interrupted deletion; readable legacy archives can have names that
+		// are not valid writer residue, and must remain untouched.
+		if err := s.inspectWriterStage(directory); err != nil {
+			continue
+		}
 		// Reobserve the exact pointer and current archive before any physical
 		// retirement. A different pointer is never evidence of supersession.
 		again, readErr := s.readBoundedFloorFile(filepath.Join(s.path, "current"), 65)

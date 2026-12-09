@@ -254,3 +254,78 @@ func TestReleaseHistoryPublicationFailureAfterReclaim(t *testing.T) {
 		t.Fatalf("durable reopened pointer: %s %v", decision.Outcome, decision.Err())
 	}
 }
+
+func TestReleaseHistoryKeepsReadableNoncanonicalArchive(t *testing.T) {
+	history, baseline, verifier, root, _ := fillReleaseHistory(t)
+	genRoot := filepath.Join(root, "generations")
+	pointer, err := os.ReadFile(filepath.Join(root, "current"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := string(pointer[:64])
+	entries, err := os.ReadDir(genRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var candidates []string
+	for _, entry := range entries {
+		if entry.Name() == current {
+			continue
+		}
+		dir := filepath.Join(genRoot, entry.Name())
+		roots := filepath.Join(dir, "roots")
+		if err := os.Rename(filepath.Join(roots, "1.root.json"), filepath.Join(roots, "01.root.json")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := verifier.store.readFloorGeneration(root, entry.Name()); err != nil {
+			t.Fatalf("legacy archive no longer readable: %v", err)
+		}
+		if err := verifier.store.inspectWriterStage(dir); err == nil {
+			t.Fatal("noncanonical archive accepted for recovery")
+		}
+		candidates = append(candidates, entry.Name())
+	}
+	if len(candidates) < 2 {
+		t.Fatal("expected multiple retained candidates")
+	}
+	history.input = freezeInputs(baseline)
+	history.resignOnline(t, history.keys, 64)
+	refused := verifier.Evaluate(t.Context(), history.input)
+	if _, ok := refused.Authorization(); ok || !errors.Is(refused.Err(), ErrHistoryCapacity) {
+		t.Fatalf("unrecoverable candidates: %s %v", refused.Outcome, refused.Err())
+	}
+	for _, name := range candidates {
+		if _, err := os.Stat(filepath.Join(genRoot, name, "roots", "01.root.json")); err != nil {
+			t.Fatalf("legacy candidate changed: %v", err)
+		}
+	}
+	// Leave an eligible canonical candidate after the noncanonical ones in the
+	// directory order; reclamation must continue searching rather than refuse.
+	selected := candidates[len(candidates)-1]
+	roots := filepath.Join(genRoot, selected, "roots")
+	if err := os.Rename(filepath.Join(roots, "01.root.json"), filepath.Join(roots, "1.root.json")); err != nil {
+		t.Fatal(err)
+	}
+	accepted := verifier.Evaluate(t.Context(), history.input)
+	if _, ok := accepted.Authorization(); !ok {
+		t.Fatalf("canonical candidate not reclaimed: %s %v", accepted.Outcome, accepted.Err())
+	}
+	if _, err := os.Stat(filepath.Join(genRoot, selected)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canonical candidate retained: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(genRoot, candidates[0], "roots", "01.root.json")); err != nil {
+		t.Fatalf("legacy candidate changed: %v", err)
+	}
+	if err := verifier.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenRetained(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	exact := reopened.Evaluate(t.Context(), history.input)
+	if _, ok := exact.Authorization(); !ok || exact.Outcome != OutcomeNoUpdate {
+		t.Fatalf("reopen: %s %v", exact.Outcome, exact.Err())
+	}
+}
