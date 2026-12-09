@@ -299,6 +299,9 @@ func initializeStoreRoot(root *os.Root) error {
 	if _, err := root.Lstat(storeMarkerName); err == nil {
 		raw, err := readOriginalStoreFile(root, storeMarkerName, len(storeMarker))
 		if err != nil || !bytes.Equal(raw, []byte(storeMarker)) {
+			if interruptedStoreMarker(root) {
+				return errors.New("reachability marker is incomplete from an interrupted first initialization")
+			}
 			return errors.Join(errors.New("reachability root format unsupported"), err)
 		}
 		info, err := root.Lstat(storeRecords)
@@ -357,6 +360,24 @@ func initializeStoreRoot(root *os.Root) error {
 		return err
 	}
 	return syncRetainedStoreDirectory(root)
+}
+
+// interruptedStoreMarker reports a marker that holds only the beginning of
+// the expected bytes, which a first initialization leaves when it is interrupted
+// between creating the marker and finishing its write. No opening completes it:
+// a root with records keeps its refusal, and a root without records never held
+// history, so the first initialization starts over on a new vacant root.
+func interruptedStoreMarker(root *os.Root) bool {
+	info, err := root.Lstat(storeMarkerName)
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 || info.Size() >= int64(len(storeMarker)) {
+		return false
+	}
+	file, err := root.Open(storeMarkerName)
+	if err != nil {
+		return false
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(file, int64(len(storeMarker))+1))
+	return errors.Join(readErr, file.Close()) == nil && bytes.HasPrefix([]byte(storeMarker), raw)
 }
 
 func syncRetainedStoreDirectory(root *os.Root) error {
@@ -476,6 +497,9 @@ func checkRetainedStoreRoot(root *os.Root) (result error) {
 	}
 	raw, err := readOriginalStoreFile(root, storeMarkerName, len(storeMarker))
 	if err != nil || !bytes.Equal(raw, []byte(storeMarker)) {
+		if interruptedStoreMarker(root) {
+			return errors.New("reachability retained marker is incomplete from an interrupted first initialization")
+		}
 		return errors.Join(errors.New("reachability retained marker invalid"), err)
 	}
 	return nil

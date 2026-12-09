@@ -118,10 +118,14 @@ Classify with the read-only pre-start inspection and the `OpenRetained` refusal;
 preserve the roots. Never delete a producer, lease or history by hand.
 
 - Clean completion: relaunch.
-- Partial staging write, pointer/floor/pending divergence or role obligation:
-  preserve the original bytes and refuse. Any wider repair needs its existing
-  owner's separately admitted operation; manually deleting files or rerunning fresh
-  preparation supplies no such authority.
+- Staging that an interrupted State transaction left in the State root: no
+  repair. The next start, or `network inspect`, removes those names under the
+  State lease through the retained opening. A producer repair refuses them
+  until then and removes nothing itself. Staging of any other store, a
+  pointer/floor/pending divergence or a role obligation: preserve the original
+  bytes and refuse. Any wider repair needs its existing owner's separately
+  admitted operation; manually deleting files or rerunning fresh preparation
+  supplies no such authority.
 - Sole unresolved node-duty participation fence: run outside the service as the
   fixed Node service principal:
 
@@ -145,6 +149,11 @@ preserve the roots. Never delete a producer, lease or history by hand.
   exact producer through its ordinary generation/watermark commit. State bytes and
   floors stay unchanged. `repaired` is emitted only after actual cleanup. A
   subsequent retained start is a new independently checked invocation.
+- Interrupted first initialization: a lease, marker, first journal or first
+  ledger file left empty or partial is refused by every opening of every owner,
+  and nothing completes, repairs or replaces it. Such a root never held history,
+  so there is nothing to continue: the first preparation starts over on a new
+  vacant root. The first installation above already requires one.
 - Missing or damaged history: permanent refusal. Preserve the roots; a fresh
   installation on new roots is a separate product decision that does not continue
   the old state.

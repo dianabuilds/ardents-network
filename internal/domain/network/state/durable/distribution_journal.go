@@ -155,17 +155,25 @@ func pruneSupersededControl(directory, generations string) error {
 	return nil
 }
 
-func cleanupStaging(root, generations string) error {
-	for directory, prefix := range map[string]string{root: ".current-", generations: ".stage-"} {
-		entries, err := readBoundedDirectory(directory, maximumControlGenerations+2)
+// Only the directories that changed are synced.
+func cleanupStaging(journal, generations string) error {
+	for _, location := range []struct{ directory, prefix string }{{journal, ".current-"}, {generations, ".stage-"}} {
+		entries, err := readBoundedDirectory(location.directory, maximumControlGenerations+2)
 		if err != nil {
 			return err
 		}
+		changed := false
 		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), prefix) {
-				if err := os.RemoveAll(filepath.Join(directory, entry.Name())); err != nil {
+			if strings.HasPrefix(entry.Name(), location.prefix) {
+				if err := os.RemoveAll(filepath.Join(location.directory, entry.Name())); err != nil {
 					return err
 				}
+				changed = true
+			}
+		}
+		if changed {
+			if err := durablefile.SyncDirectory(location.directory); err != nil {
+				return err
 			}
 		}
 	}

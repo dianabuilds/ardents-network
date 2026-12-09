@@ -13,7 +13,9 @@
 // initializes history, and joins native readers before returning the lease.
 // Initialize is a separate explicit first-history operation for offline Source
 // preparation. It claims only an existing vacant root with a newly born lease;
-// existing or partial histories refuse without cleanup. Empty history grants no
+// existing or partial histories refuse without cleanup, including a marker left
+// empty or partial by the interrupted first write: no opening completes it, and
+// the first initialization starts over on a new vacant root. Empty history grants no
 // producer, exposure, Node duty or runtime right.
 // Claim admits an absent producer without replacing retained records, including
 // expired ones. Source uses it only at initial serving admission; its original

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -353,5 +354,90 @@ func TestResultPermissionsSubstitutionAndBusy(t *testing.T) {
 	}
 	if r.Close() == nil {
 		t.Fatal("close retry lost error")
+	}
+}
+
+func resultTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		raw, err := os.ReadFile(filepath.Join(root, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[entry.Name()] = string(raw)
+	}
+	return files
+}
+
+// A first initialization interrupted between creating one of its first files
+// and finishing it leaves a directory that neither OpenResults nor a repeated
+// InitializeResults ever uses: nothing repairs or replaces it. Such a directory
+// never held results, so the initialization starts over on a new vacant path.
+func TestResultInterruptedFirstCreationIsRefusedAndNeverReplaced(t *testing.T) {
+	store, inventory, root := resultOwners(t)
+	_, _, binding, _ := resultFixture(t, inventory, 1, 1, 1)
+	for _, state := range []struct {
+		name  string
+		files []string
+	}{
+		{"pin-only", []string{"results.pin"}},
+		{"pin-lock", []string{"results.pin", "results.lock"}},
+		{"pin-lock-journal", []string{"results.pin", "results.lock", "results.journal"}},
+		{"leftover-pending", nil},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			directory := filepath.Join(t.TempDir(), "results")
+			if state.name == "leftover-pending" {
+				if err := InitializeResults(t.Context(), directory, store, binding); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(directory, "results.pending"), []byte{1}, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.Mkdir(directory, 0700); err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range state.files {
+					raw := []byte("interrupted")
+					if name == "results.lock" {
+						raw = nil
+					}
+					if name == "results.journal" {
+						raw = make([]byte, 32)
+					}
+					if err := os.WriteFile(filepath.Join(directory, name), raw, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			before := resultTree(t, directory)
+			if results, err := OpenResults(t.Context(), directory, store, binding); err == nil {
+				_ = results.Close()
+				t.Fatal("interrupted first creation was accepted")
+			}
+			if err := InitializeResults(t.Context(), directory, store, binding); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("repeated initialization of an interrupted directory: %v", err)
+			}
+			if after := resultTree(t, directory); !reflect.DeepEqual(before, after) {
+				t.Fatalf("refused directory changed: %v -> %v", before, after)
+			}
+		})
+	}
+	// Control: the first initialization of a new vacant path succeeds.
+	if err := InitializeResults(t.Context(), root, store, binding); err != nil {
+		t.Fatalf("first initialization of a vacant results directory refused: %v", err)
+	}
+	results, err := OpenResults(t.Context(), root, store, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := results.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

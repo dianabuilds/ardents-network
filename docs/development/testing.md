@@ -86,6 +86,19 @@ installation's `libexec/bin` and the explicitly installed
 and the explicit installation workflow. Normal checks never install tools or
 skip missing prerequisites.
 
+Interrupted State transactions are covered at both owners. Portable file-state
+regressions plant every staging entry the durable transactions create and run
+on every platform. `TestRetainedOpenRecoversAfterSIGKILLMidCommit`
+(`network/state/durable`) and `TestRetainedStateRecoversAfterSIGKILLMidAcceptance`
+(`network/state`) are Linux amd64 process-crash controls: they kill a real
+committing or accepting child, half of them stopped the moment its staging
+appears, and require the retained opening to read and commit, the next signed
+Epoch to be accepted, the repair reader to open once the retained opening
+removed the staging, and the staging of a live lease holder to survive. The
+read-only repair reader's own refusal of that staging stays pinned in
+`network/state/durable/retained_reader_test.go` and both repair refusal
+inventories. This establishes process-crash recovery, not power-loss durability.
+
 Retained State opening has positive source-selection checks for Linux, Windows
 and macOS, distinct from native Source deployment/inspection checks. Source
 predecessor-retirement units exercise original handler joins and actual duty
