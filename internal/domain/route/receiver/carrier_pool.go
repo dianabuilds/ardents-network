@@ -143,8 +143,11 @@ func (c *pooledCarrier) release() error {
 }
 
 // interrupt seals admission and stops every ready session before it returns,
-// so no later physical output can start on an outgoing Carrier. Their physical
-// Close, which may still be completing, joins when the returned channel closes.
+// so no later physical output can start on an outgoing Carrier. By then every
+// physical Close has started on its own goroutine: a peer is told of that
+// retirement with the interruption of accepted connections, not after a
+// scheduler delay. Only the join of those Closes is deferred; it completes
+// when the returned channel closes.
 func (p *nodePool) interrupt() <-chan struct{} {
 	p.mu.Lock()
 	p.closed = true
@@ -158,14 +161,27 @@ func (p *nodePool) interrupt() <-chan struct{} {
 	for _, s := range sessions {
 		s.Stop(nil)
 	}
+	started := make(chan struct{}, len(sessions))
+	var closing sync.WaitGroup
+	for _, s := range sessions {
+		closing.Add(1)
+		go func() {
+			defer closing.Done()
+			// The session is already stopped: Retire now only performs and
+			// joins the physical Close.
+			started <- struct{}{}
+			s.Retire(nil)
+		}()
+	}
+	for range sessions {
+		// Interruption continues once every Close has started, not when one
+		// finishes.
+		<-started
+	}
 	stopped := make(chan struct{})
 	go func() {
-		defer close(stopped)
-		// The sessions are already stopped: Retire now only performs and joins
-		// each physical Close.
-		for _, s := range sessions {
-			s.Retire(nil)
-		}
+		closing.Wait()
+		close(stopped)
 	}()
 	return stopped
 }

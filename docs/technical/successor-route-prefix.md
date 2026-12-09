@@ -360,14 +360,14 @@ consumption or joined owner cleanup. Withdrawal interrupts listeners, pending
 setup, readers, writers and children; owners join them before returning
 reservations or closing roots. Repeated Close returns one retained result,
 including late physical and release failures.
-Receiver cancellation first denies new accepting work and stops its outgoing
-Carrier pool's sessions, then interrupts the accepted TCP connections; the
-listener closes after those connections. A slow outgoing physical Close delays
-neither an accepted connection's interruption nor the listener close: the
-outgoing sessions are stopped first and their physical Close joins alongside.
-The joined result still waits for that Close, and the pool returns its control
-reservation only after it. Physical workers join before reservations and roots
-return. Deferred QUIC refuses before any listener is acquired.
+Receiver cancellation first denies new accepting work, stops its outgoing
+Carrier pool's sessions and requests the physical Close of each, then
+interrupts the accepted TCP connections; the listener closes after those
+connections. A slow outgoing physical Close delays neither an accepted
+connection's interruption nor the listener close: only the join of that Close
+runs alongside. The joined result still waits for it, and the pool returns its
+control reservation only after it. Physical workers join before reservations
+and roots return. Deferred QUIC refuses before any listener is acquired.
 An already expired child starts no new terminal frame. Its original operation
 remains refused, while a completed local child join alone does not retire its
 still-live framing parent or siblings. Output already in progress still joins
