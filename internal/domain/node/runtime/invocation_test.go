@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -98,53 +99,57 @@ func (r invocationTestRole) JoinedOutcome() string                    { return "
 func (r invocationTestRole) JoinedFailureOwners() (string, string)    { return "", "" }
 
 func TestInvocationRetainsAuthorityUntilPhysicalJoin(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	role := invocationTestRole{serving: ctx, stopped: make(chan struct{}), joined: make(chan struct{})}
-	join := sync.OnceFunc(func() { close(role.joined) })
-	defer join()
-	unavailable := make(chan struct{})
-	released := make(chan struct{})
-	result := make(chan InvocationCompletion, 1)
-	go func() {
-		result <- SuperviseInvocation(ctx, role, time.Millisecond, func(context.Context) error {
-			cancel()
-			return nil
-		}, func(context.Context) {
-			close(unavailable)
-		}, func() error {
-			close(released)
-			return nil
-		})
-	}()
-	select {
-	case <-unavailable:
-	case <-time.After(time.Second):
-		t.Fatal("supervisor did not announce retirement timeout")
-	}
-	select {
-	case <-role.stopped:
-	default:
-		t.Fatal("supervisor reported retirement before stopping the role")
-	}
-	select {
-	case <-released:
-		t.Fatal("timeout released authority before physical join")
-	default:
-	}
-	join()
-	select {
-	case completion := <-result:
-		if !completion.TimedOut || completion.Outcome != "canceled" {
-			t.Fatalf("lost original joined completion: %+v", completion)
+	// Virtual time advances only after the stop worker blocks on physical join.
+	// Host scheduling delay must not race the one-millisecond retirement timer.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		role := invocationTestRole{serving: ctx, stopped: make(chan struct{}), joined: make(chan struct{})}
+		join := sync.OnceFunc(func() { close(role.joined) })
+		defer join()
+		unavailable := make(chan struct{})
+		released := make(chan struct{})
+		result := make(chan InvocationCompletion, 1)
+		go func() {
+			result <- SuperviseInvocation(ctx, role, time.Millisecond, func(context.Context) error {
+				cancel()
+				return nil
+			}, func(context.Context) {
+				close(unavailable)
+			}, func() error {
+				close(released)
+				return nil
+			})
+		}()
+		select {
+		case <-unavailable:
+		case <-time.After(time.Second):
+			t.Fatal("supervisor did not announce retirement timeout")
 		}
-	case <-time.After(time.Second):
-		t.Fatal("physical join did not release the supervisor")
-	}
-	select {
-	case <-released:
-	default:
-		t.Fatal("authority remained held after physical join")
-	}
+		select {
+		case <-role.stopped:
+		default:
+			t.Fatal("supervisor reported retirement before stopping the role")
+		}
+		select {
+		case <-released:
+			t.Fatal("timeout released authority before physical join")
+		default:
+		}
+		join()
+		select {
+		case completion := <-result:
+			if !completion.TimedOut || completion.Outcome != "canceled" {
+				t.Fatalf("lost original joined completion: %+v", completion)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("physical join did not release the supervisor")
+		}
+		select {
+		case <-released:
+		default:
+			t.Fatal("authority remained held after physical join")
+		}
+	})
 }
 
 func TestRetirementFiltersPreserveOriginalJoinedOperationalFailure(t *testing.T) {
