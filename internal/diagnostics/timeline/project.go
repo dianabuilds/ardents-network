@@ -2,6 +2,7 @@ package timeline
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,7 +27,11 @@ func Project(ctx context.Context, input io.ReadCloser, output io.Writer) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		row, present, err := diagnosticTimelineRow(scanner.Bytes())
+		raw := scanner.Bytes()
+		if len(bytes.TrimSpace(raw)) == 0 {
+			continue
+		}
+		row, present, err := diagnosticTimelineRow(raw)
 		if err != nil {
 			return err
 		}

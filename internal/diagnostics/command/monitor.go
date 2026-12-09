@@ -114,8 +114,12 @@ func (d *monitorDelivery) enqueue(stream string, body []byte, at time.Time) {
 	}
 }
 func (d *monitorDelivery) row(stream string, body []byte, oversized bool) {
+	body = bytes.TrimSpace(body)
+	if !oversized && len(body) == 0 {
+		return
+	}
 	at := time.Now().UTC()
-	entry, reason := project(bytes.TrimSpace(body))
+	entry, reason := project(body)
 	if reason != "" || oversized {
 		entry = event{Schema: "ardents-monitor-v1", Kind: "unstructured-output", ObservedAt: at}
 		d.mu.Lock()

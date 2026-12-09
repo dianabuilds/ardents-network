@@ -32,9 +32,10 @@ import (
 
 func TestMonitorFollowsSourceAndRestartsRetention(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "monitor")
+	const stdoutInput = "\n \t\r\nprivate-stdout\n"
 	run := func() monitorState {
 		t.Helper()
-		if err := dispatch([]string{"monitor", "-out", out, "-console=false", "-raw", "--", "/bin/sh", "-c", "printf 'private-stdout\\n'; printf 'private-stderr\\n' >&2"}); err != nil {
+		if err := dispatch([]string{"monitor", "-out", out, "-console=false", "-raw", "--", "/bin/sh", "-c", "printf '%s' \"$1\"; printf 'private-stderr\\n' >&2", "monitor-fixture", stdoutInput}); err != nil {
 			t.Fatal(err)
 		}
 		body, err := os.ReadFile(filepath.Join(out, "monitor.json"))
@@ -48,12 +49,12 @@ func TestMonitorFollowsSourceAndRestartsRetention(t *testing.T) {
 		if state.SourceAlive || state.Finished == nil || state.SourceExit == nil || *state.SourceExit != 0 || state.FileFailed || state.CleanupFailed || state.Logs.LostBytes != 0 || state.QueueDroppedBytes != 0 {
 			t.Fatalf("terminal state: %+v", state)
 		}
-		if state.StdoutBytes != 15 || state.StderrBytes != 15 || len(state.Tail) != 2 || state.UnknownLines != 2 {
+		if state.StdoutBytes != int64(len(stdoutInput)) || state.TotalRows != 2 || state.TotalSamples != 0 || state.StderrBytes != 15 || len(state.Tail) != 2 || state.UnknownLines != 2 {
 			t.Fatalf("producer accounting: %+v", state)
 		}
 		for _, row := range state.Tail {
 			encoded, _ := json.Marshal(row)
-			if strings.Contains(string(encoded), "private-") {
+			if row.Entry.Kind != "unstructured-output" || strings.Contains(string(encoded), "private-") {
 				t.Fatalf("raw text leaked into projection: %s", encoded)
 			}
 		}
@@ -81,7 +82,7 @@ func TestMonitorFollowsSourceAndRestartsRetention(t *testing.T) {
 			stderr.Write(body)
 		}
 	}
-	if stdout.String() != "private-stdout\nprivate-stdout\n" || stderr.String() != "private-stderr\nprivate-stderr\n" {
+	if stdout.String() != strings.Repeat(stdoutInput, 2) || stderr.String() != "private-stderr\nprivate-stderr\n" {
 		t.Fatalf("retained streams: stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
 }

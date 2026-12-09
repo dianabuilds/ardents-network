@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
 )
 
 func TestDiagnosticTimelineCombinesRuntimeOwnersWithoutPrivateFields(t *testing.T) {
@@ -35,6 +37,13 @@ func TestDiagnosticTimelineCombinesRuntimeOwnersWithoutPrivateFields(t *testing.
 		input.WriteString(diagnosticTestJSON(t, value))
 		input.WriteByte('\n')
 	}
+	input.WriteString(" \t\r\n\n")
+	input.WriteString(diagnosticTestJSON(t, runtimeevent.MeasurementSnapshot{
+		Schema: runtimeevent.MeasurementSchema, Delivery: runtimeevent.ExportLocalOnly,
+		Started: at, At: at.Add(3 * time.Second),
+		Values: []runtimeevent.Measurement{{Name: "route.queue_budget_claim_bytes", Available: true, Current: 3, Peak: 9}},
+	}))
+	input.WriteByte('\n')
 	var output bytes.Buffer
 	if err := Project(t.Context(), io.NopCloser(input), &output); err != nil {
 		t.Fatal(err)
@@ -43,6 +52,7 @@ func TestDiagnosticTimelineCombinesRuntimeOwnersWithoutPrivateFields(t *testing.
 		"2026-09-25T12:30:00Z\tevent\tnode\t-\tclosed_issuer\tquic\tlifecycle\tFAILED\t\"Node role cleanup failed\"",
 		"2026-09-25T12:30:01Z\tevent\tendpoint\t4242\tAdministration\t-\theadless-runtime-publication-withdrawal-failed\t-\t\"publication-state\"",
 		"2026-09-25T12:30:02Z\tjournal\tsource\t4343\t-\t-\tsource-ready\t-\t\"\"",
+		"2026-09-25T12:30:03Z\tsample\troute\t-\t-\t-\troute.queue_budget_claim_bytes\tbytes\t\"current=3 peak=9\"",
 	}, "\n") + "\n"
 	if output.String() != want {
 		t.Fatalf("diagnostic timeline = %q, want %q", output.String(), want)
