@@ -89,14 +89,28 @@ func TestRetainedReaderRefusesWhatNoWritableOpeningRemoves(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				for index := range maximumStateGenerations {
+				for index := range maximumStateGenerations - 1 {
 					digest := sha256.Sum256([]byte(fmt.Sprintf("generation %d", index)))
 					if err := owner.CommitState(Generation{Name: hex.EncodeToString(digest[:]), Epoch: []byte("epoch")}); err != nil {
 						_ = owner.Close()
 						return err
 					}
 				}
-				return errors.Join(os.Mkdir(filepath.Join(root, "generations", ".stage-interrupted"), 0o700), owner.Close())
+				if err := owner.Close(); err != nil {
+					return err
+				}
+				// Construct a historical over-bound inventory without using the
+				// current writer, which correctly refuses the 65th generation.
+				digest := sha256.Sum256([]byte("historical excess generation"))
+				extra := Generation{Name: hex.EncodeToString(digest[:]), Epoch: []byte("epoch")}
+				directory := filepath.Join(root, "generations", extra.Name)
+				if err := os.Mkdir(directory, 0o700); err != nil {
+					return err
+				}
+				if err := writeStateGeneration(directory, extra); err != nil {
+					return err
+				}
+				return os.Mkdir(filepath.Join(root, "generations", ".stage-interrupted"), 0o700)
 			}},
 	} {
 		t.Run(uncertain.name, func(t *testing.T) {
