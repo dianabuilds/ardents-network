@@ -26,7 +26,9 @@
 // before output from an attempted physical failure; only the former can retire
 // the limited child while preserving the ordinary Carrier and its siblings.
 //
-// Retire interrupts physical work. Done signals reader completion; callers
+// Stop seals a Session and its lanes so that no later physical output can
+// start; it neither performs nor waits for the physical Close. Retire also
+// performs and joins that Close. Done signals reader completion; callers
 // still call Close to join writers and children and retain terminal failures
 // before returning reservations. Lane Finish returns its bounded memory only
 // after its operation joins. Shared Budget is one physical principal's memory

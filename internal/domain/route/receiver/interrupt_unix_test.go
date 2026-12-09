@@ -207,6 +207,89 @@ func noneReturnWhileHeld(t *testing.T, steps ...joinedStep) {
 	}
 }
 
+// interruptionSeenConn reports the accepted Carrier at the instant Receiver
+// interrupts it.
+type interruptionSeenConn struct {
+	*requestConn
+	seen     func()
+	seenOnce sync.Once
+}
+
+func (conn *interruptionSeenConn) Close() error {
+	conn.seenOnce.Do(conn.seen)
+	return conn.requestConn.Close()
+}
+
+// The outgoing Carriers are stopped before any accepted connection is
+// interrupted and before the listener closes. Teardown that follows an accepted
+// connection's interruption then finds every outgoing Carrier already sealed:
+// its output is refused before the physical Carrier instead of starting while
+// that Carrier is being closed. The interruption is concurrent, so the order is
+// required on every repetition.
+func TestReceiverInterruptStopsOutgoingCarriersFirst(t *testing.T) {
+	const interruptions = 100
+	var live atomic.Int32
+	for range interruptions {
+		ctx, cancel := context.WithCancel(context.Background())
+		local, peer := net.Pipe()
+		var pooled *pooledCarrier
+		in := &interruptionSeenConn{
+			requestConn: &requestConn{Conn: local, reading: make(chan struct{}), stopped: make(chan struct{})},
+			seen: func() {
+				if pooled.session.Live() {
+					live.Add(1)
+				}
+			},
+		}
+		listenerStopped := make(chan struct{})
+		receiver := &Receiver{
+			ctx: ctx, cancel: cancel,
+			queues:      framing.NewBudget(64 << 20),
+			connections: map[net.Conn]struct{}{in: {}},
+			listener: stopOrderListener{
+				receiverSocketOrderListener: receiverSocketOrderListener{connectionClosed: in.stopped},
+				stopped:                     listenerStopped,
+			},
+		}
+		physical := newLifecycleConn(false)
+		var err error
+		// Only the pool's own stop seals the outgoing Session here.
+		pooled, err = receiver.pool.borrow(ctx, role.Authority{}, func() error { return nil }, func(context.Context) (*framing.Session, func(), error) {
+			session := framing.PrepareNodeCarrier(context.Background(), physical, time.Now().Add(time.Minute), nil, false, receiver.queues, framing.Handlers{})
+			session.Start()
+			return session, func() {}, nil
+		})
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		interrupted := make(chan struct{})
+		go func() {
+			receiver.interrupt()
+			close(interrupted)
+		}()
+		afterBarrierRelease(t, interrupted, "Receiver interruption")
+		if pooled.session.Live() {
+			t.Error("outgoing Carrier is live after the joined interruption")
+		}
+		select {
+		case <-listenerStopped:
+		default:
+			t.Error("listener was not closed")
+		}
+		if err := receiver.closeListener(); err != nil {
+			t.Fatalf("listener result lost the accepted-connection order: %v", err)
+		}
+		_ = pooled.release()
+		_ = local.Close()
+		_ = peer.Close()
+		cancel()
+	}
+	if got := live.Load(); got != 0 {
+		t.Errorf("%d of %d interruptions reached an accepted connection before the outgoing Carrier stopped", got, interruptions)
+	}
+}
+
 // One outgoing Carrier holds its physical Close. The accepted connection and
 // the listener must not wait for it; the joined result still must.
 func TestReceiverInterruptDoesNotWaitForOutgoingClose(t *testing.T) {
