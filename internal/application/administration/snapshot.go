@@ -47,7 +47,7 @@ func beginSnapshot(connection io.ReadWriter, size int64) error {
 	return nil
 }
 
-func (server *server) handleSnapshot(connection *net.UnixConn, input io.Reader) {
+func (server *server) handleSnapshot(connection *net.UnixConn, input requestInput) {
 	// Publish the terminal response only after the reserved operation joins
 	// and releases the admission slot. Receipt permits the next local request.
 	response := "unavailable\n"
@@ -76,20 +76,17 @@ func (server *server) handleSnapshot(connection *net.UnixConn, input io.Reader) 
 	}
 	ctx, cancel := context.WithCancel(server.ctx)
 	defer cancel()
-	watchdog := time.AfterFunc(SnapshotTimeout, cancel)
+	input.deadline = time.Now().Add(SnapshotTimeout)
+	watchdog := time.AfterFunc(time.Until(input.deadline), cancel)
 	defer watchdog.Stop()
-	if socketInput, ok := input.(requestInput); ok {
-		socketInput.deadline = time.Time{}
-		input = socketInput
-	}
-	input = snapshotProgressReader{input, watchdog}
-	if err := connection.SetWriteDeadline(time.Now().Add(SnapshotTimeout)); err != nil {
+	progress := snapshotProgressReader{input, watchdog}
+	if err := connection.SetWriteDeadline(input.deadline); err != nil {
 		return
 	}
 	if err := localRequestError(ctx, nil); err != nil {
 		return
 	}
-	if err := server.publishSnapshot(ctx, connection, input, int64(length)); err != nil {
+	if err := server.publishSnapshot(ctx, connection, &progress, int64(length)); err != nil {
 		var original interface{ JoinedSnapshotCleanup() error }
 		if errors.As(err, &original) {
 			if cleanup := original.JoinedSnapshotCleanup(); cleanup != nil {
@@ -110,7 +107,7 @@ func (server *server) handleSnapshot(connection *net.UnixConn, input io.Reader) 
 	}
 }
 
-func (server *server) publishSnapshot(ctx context.Context, connection *net.UnixConn, input io.Reader, length int64) error {
+func (server *server) publishSnapshot(ctx context.Context, connection *net.UnixConn, input *snapshotProgressReader, length int64) error {
 	receive := func(receiveContext context.Context, output io.Writer) error {
 		interrupted := make(chan struct{})
 		stop := context.AfterFunc(receiveContext, func() {
@@ -144,14 +141,15 @@ func (server *server) publishSnapshot(ctx context.Context, connection *net.UnixC
 }
 
 type snapshotProgressReader struct {
-	input io.Reader
+	input requestInput
 	timer *time.Timer
 }
 
-func (r snapshotProgressReader) Read(p []byte) (int, error) {
+func (r *snapshotProgressReader) Read(p []byte) (int, error) {
 	n, err := r.input.Read(p)
 	if n > 0 {
-		r.timer.Reset(SnapshotTimeout)
+		r.input.deadline = time.Now().Add(SnapshotTimeout)
+		r.timer.Reset(time.Until(r.input.deadline))
 	}
 	return n, err
 }
@@ -160,7 +158,7 @@ var errSnapshotUnreadTail = errors.New("local Service snapshot surplus exceeds i
 
 // receiveSnapshotBody validates the input before the caller can commit its
 // staged output. The destination must remain private and provisional.
-func receiveSnapshotBody(ctx context.Context, input io.Reader, output io.Writer, length int64) error {
+func receiveSnapshotBody(ctx context.Context, input *snapshotProgressReader, output io.Writer, length int64) error {
 	if err := copySnapshotBody(ctx, input, output, length); err != nil {
 		return err
 	}
@@ -171,8 +169,15 @@ func receiveSnapshotBody(ctx context.Context, input io.Reader, output io.Writer,
 	if ending[0] != snapshotCommit {
 		return errors.New("local Service snapshot commit marker is invalid")
 	}
-	if n, err := input.Read(ending[:]); n != 0 || err != io.EOF {
-		if !drainMalformedTail(input, n, err) {
+	// The valid commit marker is the last progress. Use the original socket
+	// reader for EOF and refusal cleanup so the drain keeps that deadline and
+	// still re-arms pending EOF reads on Windows.
+	tail := input.input
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(tail.deadline) {
+		tail.deadline = deadline
+	}
+	if n, err := tail.Read(ending[:]); n != 0 || err != io.EOF {
+		if !drainMalformedTail(tail, n, err) {
 			return errSnapshotUnreadTail
 		}
 		return errors.New("local Service snapshot has an invalid tail")
