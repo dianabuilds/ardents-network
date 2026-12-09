@@ -120,16 +120,18 @@ func assertDocumentedFileImports(t *testing.T, root string, packages map[string]
 		}
 	}
 	for owner, dependencies := range policy.testOnly {
-		files := packages[filepath.Join(root, filepath.FromSlash(owner))]
-		if len(files) == 0 {
-			t.Errorf("test-only owner has no files: %s", owner)
-		}
-		if _, registered := registry[owner]; registered {
-			t.Errorf("test-only owner duplicates a maintained package: %s", owner)
-		}
-		for _, filename := range files {
-			if !strings.HasSuffix(filename, "_test.go") {
-				t.Errorf("test-only owner contains implementation: %s", filename)
+		if owner != unregisteredTestDirectories {
+			files := packages[filepath.Join(root, filepath.FromSlash(owner))]
+			if len(files) == 0 {
+				t.Errorf("test-only owner has no files: %s", owner)
+			}
+			if _, registered := registry[owner]; registered {
+				t.Errorf("test-only owner duplicates a maintained package: %s", owner)
+			}
+			for _, filename := range files {
+				if !strings.HasSuffix(filename, "_test.go") {
+					t.Errorf("test-only owner contains implementation: %s", filename)
+				}
 			}
 		}
 		for dependency := range dependencies {

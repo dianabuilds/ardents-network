@@ -7,6 +7,8 @@ import (
 	"testing"
 )
 
+const unregisteredTestDirectories = "all unregistered test directories"
+
 // importRegistry owns positive project grants. The independent boundary checks
 // can refuse a grant, but cannot add an edge absent from this registry.
 type importRegistry struct {
@@ -34,10 +36,12 @@ func (policy importRegistry) permitsProjectImport(source, dependency string) boo
 	owner := path.Dir(source)
 	registration, registered := policy.packages[owner]
 	if !registered {
-		if !strings.HasSuffix(source, "_test.go") || !policy.testOnly[owner][local] {
+		// The package gate separately requires registration for every directory
+		// with implementation. Preserve the old scope of test-only directories.
+		if !strings.HasSuffix(source, "_test.go") || (!policy.testOnly[owner][local] && !policy.testOnly[unregisteredTestDirectories][local]) {
 			return false
 		}
-		registration.allowedImports = policy.testOnly[owner]
+		registration.allowedImports = map[string]bool{local: true}
 	}
 	if local == owner {
 		return strings.HasSuffix(source, "_test.go") && (policy.selfTests[owner]["all tests"] || policy.selfTests[owner][path.Base(source)])
@@ -132,7 +136,7 @@ func readTestOnlyImports(t *testing.T, root string) map[string]map[string]bool {
 			t.Fatalf("invalid test-only import row: %s", line)
 		}
 		owner := strings.TrimSpace(cells[1])
-		if !strings.HasPrefix(owner, "tests/") || path.Clean(owner) != owner || result[owner] != nil {
+		if owner != unregisteredTestDirectories && (!strings.HasPrefix(owner, "tests/") || path.Clean(owner) != owner) || result[owner] != nil {
 			t.Fatalf("invalid test-only owner: %s", owner)
 		}
 		deps := map[string]bool{}

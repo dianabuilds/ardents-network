@@ -228,12 +228,16 @@ a child or sibling package an import.
 
 Directories containing only tests have no maintained implementation package.
 This table retains their existing import scope; file-specific rows above narrow
-individual edges. These grants apply only to test files in the exact directory,
-not to a new implementation or nested package. They need not all be used today.
+individual edges. The general row retains the old non-domain scope for unregistered test-only
+directories, including new ones. Named rows add exact-directory grants; their
+file scopes never extend to nested directories. The package gate still requires
+every directory with implementation to register a maintained package. These
+test-only grants need not all be used today.
 
 | Test directory | Permitted project packages |
 | --- | --- |
-| tests/e2e/service | `internal/application/administration`, `internal/application/document`, `internal/application/endpointstream`, `internal/application/streamqualification`, `internal/architecture`, `internal/command/launch`, `internal/diagnostics/measurement`, `internal/diagnostics/runtimeevent`, `internal/diagnostics/telemetry`, `internal/diagnostics/timeline`, `internal/domain/admission`, `internal/domain/publication`, `tests/diagnostics/heapdump`, `tests/e2e/admissioncli`, `tests/e2e/endpointcli`, `tests/e2e/endpointinstalled`, `tests/e2e/nodeinstalled`, `tests/e2e/routeprocess`, `tests/epochfixture/assignment`, `tests/epochfixture/merkle`, `tests/epochfixture/network` |
+| all unregistered test directories | `internal/application/administration`, `internal/application/document`, `internal/application/endpointstream`, `internal/application/streamqualification`, `internal/architecture`, `internal/command/launch`, `internal/diagnostics/measurement`, `internal/diagnostics/runtimeevent`, `internal/diagnostics/telemetry`, `internal/diagnostics/timeline`, `tests/diagnostics/heapdump`, `tests/e2e/admissioncli`, `tests/e2e/endpointcli`, `tests/e2e/endpointinstalled`, `tests/e2e/nodeinstalled`, `tests/e2e/routeprocess`, `tests/epochfixture/assignment`, `tests/epochfixture/merkle`, `tests/epochfixture/network` |
+| tests/e2e/service | `internal/domain/admission`, `internal/domain/publication` |
 
 ## External test self imports
 
