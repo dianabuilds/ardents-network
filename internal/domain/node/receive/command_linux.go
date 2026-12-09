@@ -185,7 +185,8 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 				return receiving.Grant{}, err
 			}
 			return admissionOwner.Accept(ctx, class, raw, c.Hello.Deadline, func() (func() error, error) {
-				reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: c.Hello.Deadline, HoldUntil: c.Hello.Deadline.Add(5 * time.Second)})
+				limit := class.ByteLimit()
+				reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: c.Hello.Deadline, HoldUntil: c.Hello.Deadline.Add(5 * time.Second), RequiredWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit}})
 				if err != nil {
 					return nil, err
 				}

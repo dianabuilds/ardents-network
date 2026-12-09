@@ -182,14 +182,15 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 			for i := byte(12); i <= 21; i++ {
 				id := [32]byte{i}
 				cert, key := processfixture.WriteNativeCredential(t, certificates[id])
-				budget := processfixture.ProcessBudget(t)
+				capacity := uint64(100)
+				if sharedPeers {
+					capacity = 256
+				}
+				budget := processfixture.ProcessBudgetWithCapacity(t, capacity)
 				budgets = append(budgets, budget)
 				spendRoot := processfixture.TempDir(t)
 				plan := map[string]any{"network": seed(), "node_id": id, "spend_root": spendRoot, "hosting_root": budget,
-					"certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
-				if cancelRefill && i < 16 {
-					plan["work"] = hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}
-				}
+					"certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 				listeners[id]()
 				config := processfixture.WriteConfig(t, plan)
 				peers = append(peers, startRouteBootstrapPeer(t, binary, config))

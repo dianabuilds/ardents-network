@@ -178,7 +178,7 @@ func testRouteRegistration(t *testing.T, registration, refill bool, special ...s
 				budgets = append(budgets, budget)
 				spendRoot := processfixture.TempDir(t)
 				plan := map[string]any{"network": seed(), "node_id": id, "spend_root": spendRoot, "hosting_root": budget,
-					"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20},
+					"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20},
 					"termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 				if refill && i != 16 {
 					plan["work"] = hosting.Traffic{Tx: 32 << 20, Rx: 32 << 20}
@@ -217,7 +217,7 @@ func testRouteRegistration(t *testing.T, registration, refill bool, special ...s
 					budget := processfixture.ProcessBudget(t)
 					budgets = append(budgets, budget)
 					plan := map[string]any{"network": seed(), "node_id": id, "spend_root": processfixture.TempDir(t), "hosting_root": budget,
-						"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20},
+						"certificate": certPath, "private_key": keyPath, "work": hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20},
 						"termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 					listeners[id]()
 					peers = append(peers, startRouteBootstrapPeer(t, binary, processfixture.WriteConfig(t, plan)))
