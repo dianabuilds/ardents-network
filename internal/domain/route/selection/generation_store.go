@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
@@ -70,7 +71,7 @@ func interiorGrammar() storeGrammar[interiorRecord] {
 // inspectStoreRoot validates the bounded owner-only entry inventory and the
 // exact ownership marker for one claimed generation root.
 func inspectStoreRoot[T any](root string, g storeGrammar[T]) error {
-	entries, err := os.ReadDir(root)
+	entries, err := readSelectionInventory(root, 11)
 	if err != nil || len(entries) > 10 {
 		return errors.New(g.rootBound)
 	}
@@ -160,4 +161,19 @@ func commitStoreGeneration[T any](ctx context.Context, root string, retained T, 
 // name. Both owners enforce the identical rule.
 func pointerViolatesFloor(pointedGeneration uint64, pointedName string, floor generationWatermark) bool {
 	return pointedGeneration > floor.generation || pointedGeneration == floor.generation && pointedName != floor.name
+}
+
+// readSelectionInventory preserves the sorted inventory order while bounding reads.
+func readSelectionInventory(root string, limit int) ([]os.DirEntry, error) {
+	file, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := file.ReadDir(limit)
+	_ = file.Close()
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, err
 }
