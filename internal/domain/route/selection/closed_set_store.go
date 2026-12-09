@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
@@ -134,7 +135,7 @@ func loadClosedSets(ctx context.Context, root string, network [32]byte) (closedS
 	}
 	name := strings.TrimSuffix(string(current), "\n")
 	if err == nil {
-		if string(current) != name+"\n" || !stateName.MatchString(name) {
+		if string(current) != name+"\n" || !hex32.Valid(name) {
 			return closedSetState{}, "", errors.New("closed Entry pointer invalid")
 		}
 		pointed, err := readClosedSetGeneration(root, name)
@@ -169,7 +170,7 @@ func readClosedSetGeneration(root, name string) (closedSetState, error) {
 
 func validClosedSetState(retained closedSetState) bool {
 	if retained.Version != 1 || retained.NetworkID == [32]byte{} || retained.Generation == 0 ||
-		retained.Generation == 1 && retained.Previous != "" || retained.Generation > 1 && !stateName.MatchString(retained.Previous) {
+		retained.Generation == 1 && retained.Previous != "" || retained.Generation > 1 && !hex32.Valid(retained.Previous) {
 		return false
 	}
 	for index, selected := range retained.Sets {

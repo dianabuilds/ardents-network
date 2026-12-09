@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 const interiorMarker = ".ardents-interior-set-v1"
@@ -156,7 +157,7 @@ func readInteriorRecord(root, name string) (interiorRecord, error) {
 }
 func validInteriorRecord(record interiorRecord) bool {
 	if record.Version != 1 || record.Network == [32]byte{} || closedAdjacentIndex(record.Domain) < 0 || record.Generation == 0 ||
-		record.Generation == 1 && record.Previous != "" || record.Generation > 1 && !stateName.MatchString(record.Previous) {
+		record.Generation == 1 && record.Previous != "" || record.Generation > 1 && !hex32.Valid(record.Previous) {
 		return false
 	}
 	if record.Set == (route.InteriorSet{}) {

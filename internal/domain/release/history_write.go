@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 // Reopening does not establish durability by reading cached committed bytes.
@@ -24,7 +26,7 @@ func (s *floorStore) confirmDurability() error {
 		if err != nil {
 			return err
 		}
-		if len(pointer) != 65 || pointer[64] != '\n' || !floorGenerationName.Match(pointer[:64]) {
+		if len(pointer) != 65 || pointer[64] != '\n' || !hex32.Valid(string(pointer[:64])) {
 			return errors.New("release: changed history pointer before flush")
 		}
 		directory := filepath.Join(genRoot, string(pointer[:64]))

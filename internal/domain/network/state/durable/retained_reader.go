@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 // RetainedReader holds the existing exclusive State lease without a writable
@@ -70,20 +72,20 @@ func retainedLayoutEntry(relative string, directory bool) bool {
 			return true
 		}
 		if after, ok := strings.CutPrefix(name, "closed-profile-state-"); ok {
-			return generationName.MatchString(after)
+			return hex32.Valid(after)
 		}
-		return strings.HasPrefix(name, "closed-profile-") && strings.HasSuffix(name, ".bin") && generationName.MatchString(strings.TrimSuffix(strings.TrimPrefix(name, "closed-profile-"), ".bin"))
+		return strings.HasPrefix(name, "closed-profile-") && strings.HasSuffix(name, ".bin") && hex32.Valid(strings.TrimSuffix(strings.TrimPrefix(name, "closed-profile-"), ".bin"))
 	}
 	if parts[0] == "distribution" {
 		if len(parts) == 2 {
 			return parts[1] == "generations" && directory || parts[1] == "current" && !directory
 		}
-		if parts[1] != "generations" || !generationName.MatchString(parts[2]) {
+		if parts[1] != "generations" || !hex32.Valid(parts[2]) {
 			return false
 		}
 		return len(parts) == 3 && directory || len(parts) == 4 && parts[3] == "state.bin" && !directory
 	}
-	if parts[0] != "generations" || !generationName.MatchString(parts[1]) {
+	if parts[0] != "generations" || !hex32.Valid(parts[1]) {
 		return false
 	}
 	if len(parts) == 2 {

@@ -33,8 +33,6 @@ const (
 	maximumOwnedStagingEntries = maximumStateGenerations
 )
 
-var generationName = durablefile.GenerationName
-
 var errDirectoryBound = errors.New("directory exceeds its entry bound")
 
 // Root owns the only writer lease and physical State-root transaction.

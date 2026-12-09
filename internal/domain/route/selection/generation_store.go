@@ -11,7 +11,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	generationstore "github.com/dianabuilds/ardents-network/internal/storage/generation"
 )
 
 // storeGrammar parameterizes the one durable generation-store mechanism shared
@@ -97,7 +98,7 @@ func inspectStoreRoot[T any](root string, g storeGrammar[T]) error {
 // uniformly for both owners (G6).
 func readStoreGeneration[T any](root, name string, g storeGrammar[T]) (T, error) {
 	var zero T
-	if !stateName.MatchString(name) {
+	if !hex32.Valid(name) {
 		return zero, errors.New(g.genName)
 	}
 	raw, err := readBounded(filepath.Join(root, "state-"+name), maximumStateBytes)
@@ -144,7 +145,7 @@ func commitStoreGeneration[T any](ctx context.Context, root string, retained T, 
 	if _, err := readStoreGeneration(root, name, g); err != nil {
 		return zero, "", err
 	}
-	if err := durablefile.ReplaceWatermark(root, g.generation(next), name, "entry generation watermark value is invalid"); err != nil {
+	if err := generationstore.ReplaceWatermark(root, g.generation(next), name, "entry generation watermark value is invalid"); err != nil {
 		return zero, "", err
 	}
 	if err := replaceCurrent(root, name); err != nil {

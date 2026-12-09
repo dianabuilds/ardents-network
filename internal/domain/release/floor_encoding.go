@@ -6,12 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/theupdateframework/go-tuf/v2/metadata"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/theupdateframework/go-tuf/v2/metadata"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 func encodeFloorGeneration(floors FloorSet) ([]byte, error) {
@@ -49,7 +50,7 @@ func encodeFloorGeneration(floors FloorSet) ([]byte, error) {
 }
 
 func (s *floorStore) readFloorGeneration(root, name string) (FloorSet, error) {
-	if !floorGenerationName.MatchString(name) {
+	if !hex32.Valid(name) {
 		return FloorSet{}, errors.New("release: generation name is invalid")
 	}
 	return s.readFloorGenerationFromPath(filepath.Join(root, "generations", name))

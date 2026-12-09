@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 // OpenRetained acquires an existing State history.
@@ -88,7 +90,7 @@ func inspectRetainedRoot(root string) error {
 	}
 	pointer, err := readBoundedFile(filepath.Join(root, "distribution", "current"), 65)
 	name := strings.TrimSuffix(string(pointer), "\n")
-	if err != nil || string(pointer) != name+"\n" || !generationName.MatchString(name) {
+	if err != nil || string(pointer) != name+"\n" || !hex32.Valid(name) {
 		return errors.New("retained distribution pointer is invalid")
 	}
 	info, err := os.Lstat(filepath.Join(root, "distribution", "generations", name, "state.bin"))

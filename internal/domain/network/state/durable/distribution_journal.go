@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
 )
 
@@ -51,7 +52,7 @@ func (root *Root) LoadControl() (string, []byte, error) {
 		return "", nil, err
 	}
 	name := strings.TrimSuffix(string(pointer), "\n")
-	if string(pointer) != name+"\n" || !generationName.MatchString(name) {
+	if string(pointer) != name+"\n" || !hex32.Valid(name) {
 		return "", nil, errors.New("control journal pointer is invalid")
 	}
 	raw, err := readBoundedFile(filepath.Join(generations, name, "state.bin"), 4096)
@@ -71,7 +72,7 @@ func (root *Root) commitControlWithPointerSync(name string, raw []byte, sync fun
 	if err := root.available(); err != nil {
 		return err
 	}
-	if !generationName.MatchString(name) || len(raw) == 0 || len(raw) > 4096 {
+	if !hex32.Valid(name) || len(raw) == 0 || len(raw) > 4096 {
 		return errors.New("control generation is invalid")
 	}
 	directory := filepath.Join(root.path, "distribution")
@@ -125,7 +126,7 @@ func pruneSupersededControl(directory, generations string) error {
 		return err
 	}
 	current := strings.TrimSuffix(string(pointer), "\n")
-	if string(pointer) != current+"\n" || !generationName.MatchString(current) {
+	if string(pointer) != current+"\n" || !hex32.Valid(current) {
 		return errors.New("control journal pointer is invalid")
 	}
 	entries, err := readBoundedDirectory(generations, maximumControlGenerations+1)
@@ -134,7 +135,7 @@ func pruneSupersededControl(directory, generations string) error {
 	}
 	found, changed := false, false
 	for _, entry := range entries {
-		if !entry.IsDir() || !generationName.MatchString(entry.Name()) {
+		if !entry.IsDir() || !hex32.Valid(entry.Name()) {
 			return errors.New("control journal contains an invalid generation")
 		}
 		if entry.Name() == current {

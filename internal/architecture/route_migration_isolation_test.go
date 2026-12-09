@@ -70,6 +70,10 @@ func routeMigrationBoundaryPermits(source, dependency string) bool {
 			switch local {
 			case "internal/domain/admission", "internal/domain/admission/receiving", "internal/domain/admission/spending",
 				"internal/host/durablefile", "internal/domain/hosting", "internal/domain/network", "internal/domain/network/state", "internal/host/pathsyntax", "internal/domain/reachability":
+			case "internal/storage/generation", "internal/encoding/hex32":
+				if owner != "internal/domain/route/selection" {
+					return false
+				}
 			case "internal/domain/reachability/store":
 				if source != "internal/domain/route/receiver/receiver_unix.go" {
 					return false
@@ -116,6 +120,10 @@ func TestRouteMigrationIsolationPolicy(t *testing.T) {
 		name, source, dependency string
 		allowed                  bool
 	}{
+		{"selection generation format", "internal/domain/route/selection/generation_store.go", modulePath + "/internal/storage/generation", true},
+		{"selection name grammar", "internal/domain/route/selection/closed_set_store.go", modulePath + "/internal/encoding/hex32", true},
+		{"unrelated Route has no generation format", "internal/domain/route/channel/session.go", modulePath + "/internal/storage/generation", false},
+		{"storage cannot import Route", "internal/storage/generation/watermark.go", modulePath + "/internal/domain/route/selection", false},
 		{"old Endpoint consumer", "internal/domain/endpoint/source.go", modulePath + "/internal/domain/route", false},
 		{"old Node adapter", "internal/domain/node/authority/token.go", modulePath + "/internal/domain/route/receiver", false},
 		{"retired Node root has no Route consumer", "internal/domain/node/route_receive_linux.go", modulePath + "/internal/domain/route/receiver", false},
