@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
@@ -33,7 +33,7 @@ func (p PlatformLaunch) Valid() bool {
 	}
 	if !PlatformBelow("/etc/ardents", p.Configuration) || !pathcheck.LiteralPOSIXPath(p.Distribution) ||
 		!pathcheck.LiteralPOSIXPath(p.ReleaseRoot) || !pathcheck.LiteralPOSIXPath(p.Program) ||
-		pathsOverlap(p.Distribution, p.ReleaseRoot) || p.Environment == "" || p.Network == "" || !canonicaldigest.Valid(p.ConfigSHA256) {
+		pathsOverlap(p.Distribution, p.ReleaseRoot) || p.Environment == "" || p.Network == "" || !hex32.Valid(p.ConfigSHA256) {
 		return false
 	}
 	if len(p.WritableRoots) < 2 || len(p.WritableRoots) > 16 {
@@ -46,7 +46,7 @@ func (p PlatformLaunch) Valid() bool {
 		return false
 	}
 	for credential, digest := range p.Inputs {
-		if !PlatformBelow("/etc/ardents", credential) || !canonicaldigest.Valid(digest) {
+		if !PlatformBelow("/etc/ardents", credential) || !hex32.Valid(digest) {
 			return false
 		}
 	}

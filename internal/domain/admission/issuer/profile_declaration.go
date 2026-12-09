@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile/signing"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
@@ -74,7 +74,7 @@ func decodeIdentityBinding(raw []byte) (signing.Binding, error) {
 		if json.Unmarshal(fields[item.name], &s) != nil {
 			return b, issuance.ErrInvalid
 		}
-		decoded, ok := canonicaldigest.Decode(s)
+		decoded, ok := hex32.Decode(s)
 		if !ok {
 			return b, issuance.ErrInvalid
 		}

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
@@ -77,7 +77,7 @@ func prepareSourceInitialPlan(ctx context.Context, p sourceInitialNetworkPlan, o
 
 // sourcePublicID decodes one canonical lowercase 32-byte hex identifier.
 func sourcePublicID(text string) ([32]byte, error) {
-	id, ok := canonicaldigest.Decode(text)
+	id, ok := hex32.Decode(text)
 	if !ok {
 		return id, artifacts.ErrInput
 	}

@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/generation"
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment"
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
 	generationauthorization "github.com/dianabuilds/ardents-network/internal/domain/release/endpoint"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 // These observations are private implementation data. Only native preparation
@@ -185,7 +185,7 @@ func digestHex(body []byte) string { return hex.EncodeToString(digestBytes(body)
 // public binding facts grant no fresh Release or native ownership authority.
 func freezeGenerationInventory(request Request, root string, files map[string][]byte, selected generationSelection, gid uint32) (map[string][]byte, generationBinding, error) {
 	if request.declared == nil || gid == 0 || selected.Schema != "ardents-endpoint-installation-selection-v1" ||
-		!canonicaldigest.Valid(selected.GenerationDigest) || !canonicaldigest.Valid(selected.BindingDigest) ||
+		!hex32.Valid(selected.GenerationDigest) || !hex32.Valid(selected.BindingDigest) ||
 		selected.BindingDigest != digestHex(files["binding.json"]) {
 		return nil, generationBinding{}, ErrBinding
 	}
@@ -248,7 +248,7 @@ func inspectGeneration(root string, selectedRaw, bindingRaw []byte, files map[st
 	var selected generationSelection
 	var binding generationBinding
 	if !canonicalPath(root) || decodeCanonical(selectedRaw, 4<<10, &selected) != nil ||
-		selected.Schema != "ardents-endpoint-installation-selection-v1" || !canonicaldigest.Valid(selected.GenerationDigest) || !canonicaldigest.Valid(selected.BindingDigest) ||
+		selected.Schema != "ardents-endpoint-installation-selection-v1" || !hex32.Valid(selected.GenerationDigest) || !hex32.Valid(selected.BindingDigest) ||
 		digestHex(bindingRaw) != selected.BindingDigest || decodeCanonical(bindingRaw, 32<<10, &binding) != nil ||
 		binding.Schema != "ardents-endpoint-installation-binding-v1" || binding.InstallationRoot != root || binding.GenerationDigest != selected.GenerationDigest ||
 		binding.Account != "ardents-endpoint" || binding.Unit != "ardents-endpoint.service" || binding.UID == 0 || binding.GID == 0 || binding.UID == ^uint32(0) || binding.GID == ^uint32(0) ||
@@ -256,7 +256,7 @@ func inspectGeneration(root string, selectedRaw, bindingRaw []byte, files map[st
 		return inspectedGeneration{}, ErrBinding
 	}
 	for name, body := range files {
-		if path.Base(name) != name || !canonicaldigest.Valid(binding.Files[name]) || digestHex(body) != binding.Files[name] {
+		if path.Base(name) != name || !hex32.Valid(binding.Files[name]) || digestHex(body) != binding.Files[name] {
 			return inspectedGeneration{}, ErrBinding
 		}
 	}
@@ -314,8 +314,8 @@ func inspectGeneration(root string, selectedRaw, bindingRaw []byte, files map[st
 }
 
 func (target targetObservation) observation() (release.Decision, error) {
-	digest, digestOK := canonicaldigest.Decode(target.Digest)
-	floor, floorOK := canonicaldigest.Decode(target.TargetsDigest)
+	digest, digestOK := hex32.Decode(target.Digest)
+	floor, floorOK := hex32.Decode(target.TargetsDigest)
 	if !digestOK || !floorOK || target.TargetsVersion < 1 || target.ReleaseVersion < 1 || target.Length < 1 ||
 		target.ReleaseIdentity == "" || target.Environment == "" || target.Network == "" {
 		return release.Decision{}, ErrBinding

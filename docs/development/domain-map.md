@@ -219,7 +219,7 @@ production caller already supplies absolute clean paths). A shared grammar does
 not merge roots, custody or authority owners.
 
 The maintained owners share one pure canonical hex-32 validation atom,
-`internal/canonicaldigest` (Phase 4, #835): a decode predicate admitting exactly
+`internal/encoding/hex32` (Phase 4, #835): a decode predicate admitting exactly
 64 lowercase hexadecimal characters whose decoded 32 bytes re-encode to the
 identical string, plus its validation-only projection, with no hashing and no
 filesystem observation. It is a mechanism, not an owner: it holds no root,

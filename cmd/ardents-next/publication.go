@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication/durable"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication/instance"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
@@ -22,7 +22,7 @@ func runPublication(ctx context.Context, args []string, out io.Writer) int {
 		if len(args) != 5 {
 			return enrollmentReport(out, "instance-invalid", 2)
 		}
-		network, ok := canonicaldigest.Decode(args[2])
+		network, ok := hex32.Decode(args[2])
 		if !ok {
 			return enrollmentReport(out, "instance-invalid", 2)
 		}
@@ -72,11 +72,11 @@ func preparePublicationRoot(ctx context.Context, args []string, out io.Writer) i
 	if len(args) != 4 {
 		return enrollmentReport(out, "publication-invalid", 2)
 	}
-	target, ok := canonicaldigest.Decode(args[2])
+	target, ok := hex32.Decode(args[2])
 	if !ok {
 		return enrollmentReport(out, "publication-invalid", 2)
 	}
-	network, ok := canonicaldigest.Decode(args[3])
+	network, ok := hex32.Decode(args[3])
 	if !ok {
 		return enrollmentReport(out, "publication-invalid", 2)
 	}

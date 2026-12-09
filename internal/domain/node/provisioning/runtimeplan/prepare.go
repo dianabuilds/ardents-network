@@ -8,11 +8,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	nodeplan "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
@@ -44,7 +44,7 @@ func prepare(ctx context.Context, role string, flags map[string]string) error {
 	if err != nil {
 		return errRuntimePlan
 	}
-	id, ok := canonicaldigest.Decode(flags["node-id"])
+	id, ok := hex32.Decode(flags["node-id"])
 	if !ok {
 		return errRuntimePlan
 	}

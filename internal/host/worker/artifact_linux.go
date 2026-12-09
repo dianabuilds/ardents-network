@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
@@ -55,7 +55,7 @@ func loadArtifact(inv inventory) (*Artifact, error) {
 	}
 	for _, path := range paths {
 		encoded, present := manifest.Files[path]
-		digest, ok := canonicaldigest.Decode(encoded)
+		digest, ok := hex32.Decode(encoded)
 		if !present || !ok {
 			return nil, errors.New("document worker artifact digest is invalid")
 		}
