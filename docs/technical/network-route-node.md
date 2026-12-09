@@ -1015,6 +1015,11 @@ issue owns full bounded acceptance and source-matched verification receipts.
 
 ### Original Issuer composition
 
+On Linux, `node issuer` validates the invocation plan and Network declaration
+before checking the caller context. An invalid plan returns 2. A canceled caller
+at this boundary returns 130 before opening retained State or creating its
+durability probe. Unavailable State without cancellation returns 1.
+
 `internal/successor/node` and `ardents-next node issuer` retain one original
 authenticated Role2/subrole6/PurposeIssuer invocation. State stays command-owned;
 private participation producer, exact-member Ed25519 TLS,
