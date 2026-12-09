@@ -482,6 +482,14 @@ from test/experiment/script code, formatting, selected unsafe constructs,
 and common generated-artifact patterns. The Make targets add vet, tests, build,
 module tidiness, race, Staticcheck, and vulnerability analysis.
 
+The checks remain one `internal/architecture` package. Its `doc.go` maps
+repository layout, source scanning, registry validation, import policy, build
+workflow/selection and execution profiles to their files. Source registration
+and independent prohibitions are separate responsibilities: registering an
+import does not waive Route isolation or another owner's restriction. Existing
+policy case tables and independently runnable test names remain part of the
+gate contract; file organization changes neither permissions nor profile scope.
+
 Human review remains responsible for cohesive responsibility, Interface depth,
 whether a component contract serves actual callers, product meaning of a dependency,
 technology-neutral naming, delivery-horizon authorization, placement of

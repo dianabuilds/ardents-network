@@ -445,7 +445,7 @@ func TestSuccessorIsolationPolicy(t *testing.T) {
 		{"unsafe", "internal/domain/admission/check.go", "unsafe", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := successorImportAllowed(test.source, test.dependency); got != test.allowed {
+			if got := sourceImportAllowed(test.source, test.dependency); got != test.allowed {
 				t.Fatalf("allowed = %v, want %v", got, test.allowed)
 			}
 		})

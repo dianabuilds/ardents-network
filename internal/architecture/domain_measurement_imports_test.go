@@ -9,7 +9,7 @@ func TestChannelMeasurementsCannotAdmitSDKOrForeignOwners(t *testing.T) {
 		modulePath + "/internal/domain/node",
 	} {
 		if domainMeasurementImportAllowed("internal/domain/route/channel/frame_schedule.go", dependency) ||
-			successorImportAllowed("internal/domain/route/channel/frame_schedule.go", dependency) {
+			sourceImportAllowed("internal/domain/route/channel/frame_schedule.go", dependency) {
 			t.Fatalf("channel measurement admitted foreign dependency %s", dependency)
 		}
 	}
