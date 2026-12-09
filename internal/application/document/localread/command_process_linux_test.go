@@ -280,6 +280,9 @@ func TestDocumentReadPreservesInheritedPipeFlags(t *testing.T) {
 	if _, err := io.WriteString(inputWriter, "fixture-link\n"); err != nil {
 		t.Fatal(err)
 	}
+	if err := inputWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
 	command := exec.CommandContext(t.Context(), binary, "read", socket)
 	command.Stdin, command.Stdout = input, output
 	var diagnostic bytes.Buffer

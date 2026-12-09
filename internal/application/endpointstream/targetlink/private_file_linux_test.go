@@ -26,6 +26,10 @@ func TestStreamConnectRefusesUnsafePrivateLinkBeforeDial(t *testing.T) {
 	if err := os.WriteFile(invalid, []byte("\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	multiple := filepath.Join(dir, "multiple-links")
+	if err := os.WriteFile(multiple, []byte("first\nsecond\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	public := filepath.Join(dir, "public-link")
 	if err := os.WriteFile(public, []byte("fixture-link\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -46,6 +50,7 @@ func TestStreamConnectRefusesUnsafePrivateLinkBeforeDial(t *testing.T) {
 	}{
 		{"private", valid, "local stream admission failed"},
 		{"invalid content", invalid, "private Target Link file is unavailable"},
+		{"multiple links", multiple, "private Target Link file is unavailable"},
 		{"group-readable", public, "private Target Link file is unavailable"},
 		{"symlink", symlink, "private Target Link file is unavailable"},
 		{"fifo", fifo, "private Target Link file is unavailable"},
