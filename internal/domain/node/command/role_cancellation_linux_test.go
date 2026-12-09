@@ -99,6 +99,81 @@ func TestForwardingCancellationBeforeStateOpen(t *testing.T) {
 	}
 }
 
+func TestIssuerCancellationBeforeStateOpen(t *testing.T) {
+	base := t.TempDir()
+	spec, _, _ := networkfixture.PrepareNetworkGenesis(t, base)
+	bundle, err := epochfixture.BuildClosed(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock, stopClock := networkfixture.StartObservedClock(t)
+	defer stopClock()
+	network := networkfixture.SeedNetworkState(t, spec.NetworkID, [32]byte(spec.Authority[32:]), bundle, clock)
+
+	// Only the CLI declaration is exercised. Issuer startup requires separate
+	// private roots, which this before-State test does not initialize.
+	identifier := strings.Repeat("cd", 32)
+	start, end := "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"
+	keys := make([]map[string]string, 0, 3)
+	for _, class := range []string{"1", "2", "3"} {
+		keys = append(keys, map[string]string{"window": start, "class": class, "spki": strings.Repeat("ab", 346)})
+	}
+	plan := map[string]any{
+		"network": network, "node_id": spec.Nodes[0].NodeID, "process_profile": "ardents-issuer-process-v1",
+		"participation_root": filepath.Join(base, "participation"), "spend_root": filepath.Join(base, "spend"),
+		"hosting_root": filepath.Join(base, "hosting"), "certificate": filepath.Join(base, "cert.pem"),
+		"private_key": filepath.Join(base, "key.pem"), "retirement_wait_ms": 5000,
+		"issuance": map[string]any{
+			"admission_root": filepath.Join(base, "admission"), "key_root": filepath.Join(base, "issuer-keys"),
+			"result_root": filepath.Join(base, "results"),
+			"admission_binding": map[string]any{
+				"network": identifier, "issuer": identifier, "authority": identifier, "profile": identifier,
+				"duty": "1", "start": start, "end": end, "keys": keys,
+			},
+			"key_binding": map[string]string{
+				"network": identifier, "issuer": identifier, "signer": identifier, "start": start, "end": end,
+			},
+		},
+	}
+	run := func(t *testing.T, ctx context.Context, declaration map[string]any) (int, string) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "issuer.json")
+		if err := os.WriteFile(path, networkfixture.PlanJSON(t, declaration), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out, diag bytes.Buffer
+		code := RunRole(ctx, "issuer", []string{"--config", path}, &out, &diag)
+		return code, out.String() + diag.String()
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	t.Run("valid plan and pre-canceled caller", func(t *testing.T) {
+		before := stateContents(t, network.Root)
+		events := watchStateMutations(t, network.Root, before)
+		code, output := run(t, ctx, plan)
+		if mutations := events(); code != 130 || output != "" || len(mutations) != 0 || !maps.Equal(before, stateContents(t, network.Root)) {
+			t.Fatalf("pre-canceled issuer: code=%d output=%q State events=%v", code, output, mutations)
+		}
+	})
+	t.Run("invalid plan under cancellation", func(t *testing.T) {
+		invalid := maps.Clone(plan)
+		invalid["process_profile"] = "invalid"
+		if code, output := run(t, ctx, invalid); code != 2 {
+			t.Fatalf("invalid issuer plan: code=%d output=%q", code, output)
+		}
+	})
+	t.Run("unavailable State without cancellation", func(t *testing.T) {
+		missing := network
+		missing.Root = filepath.Join(base, "missing-state")
+		unavailable := maps.Clone(plan)
+		unavailable["network"] = missing
+		if code, output := run(t, t.Context(), unavailable); code != 1 || !strings.Contains(output, "state-unavailable") {
+			t.Fatalf("unavailable State: code=%d output=%q", code, output)
+		}
+	})
+}
+
 type cancelOnForwardingReport struct {
 	bytes.Buffer
 	cancel context.CancelFunc

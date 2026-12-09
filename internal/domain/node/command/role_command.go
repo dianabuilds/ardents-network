@@ -92,6 +92,9 @@ func runNodeIssuer(ctx context.Context, args []string, out, diagnostic io.Writer
 	if err != nil {
 		return 2
 	}
+	if ctx.Err() != nil {
+		return 130
+	}
 	return runNodeWithState(ctx, out, diagnostic, "node.issuer", config, plan.RetirementWaitMS, func(owner *state.State) (noderuntime.RuntimeInvocation, error) {
 		return noderuntime.StartIssuingRole(ctx, owner, plan, retained, issuer.Plan{
 			AdmissionRoot:    prepared.AdmissionRoot,

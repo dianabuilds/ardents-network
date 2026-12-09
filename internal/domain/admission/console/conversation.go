@@ -37,10 +37,17 @@ func Run(ctx context.Context, in io.ReadCloser, out io.Writer, step func(context
 			return 130
 		}
 		value, done, err := step(ctx, scanner.Bytes())
+		if ctx.Err() != nil {
+			return 130
+		}
 		if err != nil && value == nil {
 			value = map[string]string{"outcome": "refused"}
 		}
-		if encode.Encode(value) != nil {
+		writeErr := encode.Encode(value)
+		if ctx.Err() != nil {
+			return 130
+		}
+		if writeErr != nil {
 			return 2
 		}
 		if done {

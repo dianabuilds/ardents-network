@@ -25,6 +25,9 @@ object per stdin line (maximum 64 KiB) and return one JSON result per line. EOF,
 Interrupt closes and joins command I/O. Failure diagnostics contain categories,
 not keys, file paths or received payloads.
 
+Caller cancellation and the conversation deadline return 130 while waiting for
+input, running a step or writing its response. An ordinary write failure returns 2.
+
 `admission/console` retains inherited descriptors and runs the bounded local
 conversation. Endpoint's holder and receiver supply the operations and close
 their original owners after the conversation joins. Windows returns the native
