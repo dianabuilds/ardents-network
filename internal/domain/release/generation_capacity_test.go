@@ -95,7 +95,7 @@ func TestReleaseHistoryCapacityRefusesUnprovenCandidates(t *testing.T) {
 			break
 		}
 	}
-	if err = os.Mkdir(filepath.Join(genRoot, ".stage-1"), 0700); err != nil {
+	if err = verifier.store.createDirectory(filepath.Join(genRoot, ".stage-1")); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.WriteFile(filepath.Join(root, "current"), first, 0600); err != nil {
