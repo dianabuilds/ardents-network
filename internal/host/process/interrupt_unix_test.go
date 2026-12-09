@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
 	"testing"
 	"time"
@@ -19,8 +20,11 @@ func TestInterruptRestoresDefaultBeforeCleanup(t *testing.T) {
 	if os.Getenv("ARDENTS_TEST_INTERRUPT_CHILD") == "1" {
 		ctx, stop := InterruptContext()
 		defer stop()
+		operation, stopOperation := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stopOperation()
 		fmt.Println("ready")
 		<-ctx.Done()
+		<-operation.Done()
 		fmt.Println(ctx.Err())
 		// The parent keeps this pipe open to hold cleanup. EOF permits the
 		// ordinary cancellation path to finish with its selected exit code.
