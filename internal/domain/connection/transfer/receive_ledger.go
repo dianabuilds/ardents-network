@@ -12,14 +12,20 @@ import (
 // receiveLedger retains one ordered direction through physical replacement.
 // One bounded buffer holds both unread Application bytes and comparison history;
 // consuming bytes moves the cursor without duplicating the retained payload.
-// The stream owns synchronization, authenticated generation and live authority.
+// Fresh bytes that arrive while unread capacity is exhausted wait in one
+// deferred range beyond next until Application reads admit them. The stream
+// owns synchronization, authenticated generation and live authority, and bounds
+// how long its reader keeps decoding behind that range.
 type receiveLedger struct {
 	queueMetric        measurement.Gauge
 	generation, limit  uint64
 	base, next, readAt uint64
 	data               []byte
 	dataLimit          int
-	terminal           bool
+	pending            []byte // Fresh decoded bytes beyond next, in wire order.
+	terminal           bool   // The peer closed this direction and nothing is deferred.
+	peerClosed         bool
+	peerOffset         uint64
 }
 
 func newReceiveLedger(generation, limit uint64) (*receiveLedger, error) {
@@ -40,54 +46,98 @@ func windowSpans(window []byte, offset uint64, size int) ([]byte, []byte) {
 
 // accept checks the complete duplicate prefix before admitting any fresh suffix.
 // Reliable ordered Attachments and serialized replay cannot create forward gaps.
-// A capacity refusal changes neither the byte counters nor comparison history;
-// the stream must wait for Application consumption before retrying this record.
+// Every contradiction refuses before fresh-byte admission. A full unread queue
+// defers the fresh suffix beyond next, unacknowledged, and reports
+// ErrBackpressure: the bytes are retained, so the caller never retries them.
 func (ledger *receiveLedger) accept(value wire.Data) error {
 	if value.AttachmentGeneration != ledger.generation || len(value.Payload) == 0 || len(value.Payload) > ledger.dataLimit ||
 		uint64(len(value.Payload)) > ^uint64(0)-value.Offset {
 		return ErrIntegrity
 	}
 	end := value.Offset + uint64(len(value.Payload))
-	if end > ledger.limit || value.Offset > ledger.next || value.Offset < ledger.base {
+	received := ledger.next + uint64(len(ledger.pending))
+	if end > ledger.limit || value.Offset > received || value.Offset < ledger.base {
 		return ErrIntegrity
 	}
-	duplicateEnd := min(end, ledger.next)
-	duplicateSize := duplicateEnd - value.Offset
-	prior, wrapped := windowSpans(ledger.data, value.Offset, int(duplicateSize))
-	if !bytes.Equal(prior, value.Payload[:len(prior)]) || !bytes.Equal(wrapped, value.Payload[len(prior):duplicateSize]) {
-		return ErrIntegrity
+	// Below next the ring retains comparison history; deferred bytes repeat pending.
+	if duplicateEnd := min(end, ledger.next); duplicateEnd > value.Offset {
+		prior, wrapped := windowSpans(ledger.data, value.Offset, int(duplicateEnd-value.Offset))
+		if !bytes.Equal(prior, value.Payload[:len(prior)]) || !bytes.Equal(wrapped, value.Payload[len(prior):duplicateEnd-value.Offset]) {
+			return ErrIntegrity
+		}
 	}
-	if end <= ledger.next {
+	if deferredEnd := min(end, received); deferredEnd > ledger.next {
+		repeated := max(ledger.next, value.Offset)
+		if !bytes.HasPrefix(ledger.pending[repeated-ledger.next:], value.Payload[repeated-value.Offset:deferredEnd-value.Offset]) {
+			return ErrIntegrity
+		}
+	}
+	if end <= received {
 		return nil
 	}
-	if ledger.terminal {
+	if ledger.peerClosed {
 		return ErrIntegrity
 	}
-	fresh := value.Payload[duplicateSize:]
-	if uint64(len(fresh)) > logicalQueueLimit-(ledger.next-ledger.readAt) {
+	fresh := value.Payload[received-value.Offset:]
+	ledger.queueMetric.Add(int64(len(fresh)))
+	if len(ledger.pending) > 0 || uint64(len(fresh)) > logicalQueueLimit-(ledger.next-ledger.readAt) {
+		ledger.pending = append(ledger.pending, fresh...)
 		return ErrBackpressure
 	}
 	// The unread-capacity check permits overwriting only consumed history.
 	first, second := windowSpans(ledger.data, ledger.next, len(fresh))
 	copy(first, fresh)
 	copy(second, fresh[len(first):])
-	if end > logicalQueueLimit {
-		ledger.base = end - logicalQueueLimit
-	}
-	ledger.queueMetric.Add(int64(len(fresh)))
-	ledger.next = end
+	ledger.advance(len(fresh))
 	return nil
 }
 
+// advance joins bytes to the unread queue and retires consumed history.
+func (ledger *receiveLedger) advance(size int) {
+	ledger.next += uint64(size)
+	if end := ledger.next; end > logicalQueueLimit {
+		ledger.base = end - logicalQueueLimit
+	}
+}
+
+// dropPending forgets the deferred range together with the peer's close behind it.
+func (ledger *receiveLedger) dropPending() {
+	ledger.queueMetric.Decrease(uint64(len(ledger.pending)))
+	clear(ledger.pending)
+	ledger.pending = nil
+	ledger.peerClosed, ledger.peerOffset = false, 0
+}
+
+// admit moves deferred bytes into the space that Application consumption freed.
+// The peer's EOF follows its last byte.
+func (ledger *receiveLedger) admit() {
+	size := min(len(ledger.pending), int(logicalQueueLimit-(ledger.next-ledger.readAt)))
+	if size <= 0 {
+		return
+	}
+	first, second := windowSpans(ledger.data, ledger.next, size)
+	copy(first, ledger.pending)
+	copy(second, ledger.pending[len(first):size])
+	ledger.advance(size)
+	if ledger.pending = ledger.pending[size:]; len(ledger.pending) == 0 {
+		ledger.pending = nil
+		ledger.terminal = ledger.peerClosed
+	}
+}
+
 // read presents each accepted byte once. EOF requires authenticated Terminal;
-// an empty active queue supplies no synthetic Application EOF.
+// an empty active queue supplies no synthetic Application EOF. Consumption
+// admits deferred bytes at once, so their acknowledgement does not wait for a
+// later Application read.
 func (ledger *receiveLedger) read(destination []byte) (int, error) {
+	ledger.admit()
 	n, err := ledger.readSize(len(destination))
 	first, second := windowSpans(ledger.data, ledger.readAt, n)
 	copy(destination, first)
 	copy(destination[len(first):], second)
 	ledger.readAt += uint64(n)
 	ledger.queueMetric.Add(-int64(n))
+	ledger.admit()
 	return n, err
 }
 
@@ -105,11 +155,16 @@ func (ledger *receiveLedger) readSize(capacity int) (int, error) {
 	return int(min(uint64(capacity), ledger.next-ledger.readAt)), nil
 }
 
+// closeInput records the peer's closed direction at the end of every deferred
+// byte. That direction admits no fresh Data afterwards, while its EOF surfaces
+// only once the last deferred byte has entered the unread queue.
 func (ledger *receiveLedger) closeInput(value wire.Terminal) error {
-	if value.AttachmentGeneration != ledger.generation || value.Offset != ledger.next {
+	if value.AttachmentGeneration != ledger.generation || value.Offset != ledger.next+uint64(len(ledger.pending)) ||
+		ledger.peerClosed && ledger.peerOffset != value.Offset {
 		return ErrIntegrity
 	}
-	ledger.terminal = true
+	ledger.peerClosed, ledger.peerOffset = true, value.Offset
+	ledger.terminal = len(ledger.pending) == 0
 	return nil
 }
 
@@ -124,15 +179,17 @@ func (ledger *receiveLedger) replace(generation, peerSendBase, peerSendEnd uint6
 	return nil
 }
 
+// A retiring Attachment leaves no deferred bytes: recovery drops them for the
+// peer's replay before any replacement is prepared.
 func (ledger *receiveLedger) checkReplacement(generation, peerSendBase, peerSendEnd uint64) error {
 	if !ReplacementGenerationAllowed(ledger.generation, generation) || peerSendBase > ledger.next || peerSendEnd < ledger.next || peerSendEnd > ledger.limit ||
-		ledger.terminal && peerSendEnd != ledger.next {
+		len(ledger.pending) > 0 || ledger.terminal && peerSendEnd != ledger.next {
 		return ErrIntegrity
 	}
 	return nil
 }
 
 func (ledger *receiveLedger) retireObservation() {
-	ledger.queueMetric.Decrease(ledger.next - ledger.readAt)
+	ledger.queueMetric.Decrease(ledger.next - ledger.readAt + uint64(len(ledger.pending)))
 	ledger.queueMetric = measurement.Gauge{}
 }

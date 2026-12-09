@@ -217,7 +217,7 @@ func successorImportAllowed(source, dependency string) bool {
 		case "internal/domain/connection/reader_authentication.go", "internal/domain/connection/reader_authentication_test.go",
 			"internal/domain/connection/publisher_authentication.go", "internal/domain/connection/stream_records.go",
 			"internal/domain/connection/reader_replacement.go", "internal/domain/connection/publisher_replacement.go",
-			"internal/domain/connection/stream_retirement_test.go":
+			"internal/domain/connection/stream_retirement_test.go", "internal/domain/connection/stream_read_ahead_test.go":
 			return true
 		default:
 			return false
@@ -242,6 +242,7 @@ func successorImportAllowed(source, dependency string) bool {
 		switch source {
 		case "internal/domain/connection/stream.go", "internal/domain/connection/stream_retirement.go",
 			"internal/domain/connection/stream_io.go", "internal/domain/connection/stream_records.go",
+			"internal/domain/connection/stream_read_ahead.go", "internal/domain/connection/stream_read_ahead_test.go",
 			"internal/domain/connection/attachment_records_test.go", "internal/domain/connection/stream_retirement_test.go",
 			"internal/domain/connection/reader_replacement.go", "internal/domain/connection/publisher_replacement.go",
 			"internal/domain/connection/stream_replacement.go", "internal/domain/connection/publisher_replacement_test.go":
@@ -644,7 +645,7 @@ func successorImportAllowed(source, dependency string) bool {
 	if (source == "internal/domain/execution/runtime/stream_qualification_input.go" || source == "internal/domain/execution/runtime/stream_qualification_linux.go" || source == "internal/domain/execution/runtime/stream_qualification_other.go" || source == "internal/domain/execution/runtime/stream_qualification_installed_linux_test.go") && dependency == modulePath+"/internal/application/streamqualification" {
 		return true
 	}
-	if (source == "internal/domain/connection/stream.go" || source == "internal/domain/connection/stream_retirement.go" || source == "internal/domain/connection/stream_handoff_test.go" || source == "internal/domain/connection/stream_retirement_test.go") && dependency == modulePath+"/internal/application/endpointstream" {
+	if (source == "internal/domain/connection/stream.go" || source == "internal/domain/connection/stream_retirement.go" || source == "internal/domain/connection/stream_handoff_test.go" || source == "internal/domain/connection/stream_retirement_test.go" || source == "internal/domain/connection/stream_read_ahead_test.go") && dependency == modulePath+"/internal/application/endpointstream" {
 		return true
 	}
 	if (source == "internal/domain/endpoint/connection_response_loss_linux_test.go" || source == "internal/domain/endpoint/connection_authority_linux_test.go") && dependency == modulePath+"/internal/application/endpointstream" {

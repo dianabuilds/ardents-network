@@ -99,9 +99,10 @@ func TestSuccessorConnectionControlProfileSelectsOriginalReadSites(t *testing.T)
 	// commit, then its next physical input. Moving either site must fail the
 	// profile rather than silently selecting a different progress boundary.
 	records := parse("internal/domain/connection/stream_records.go")
+	// Both calls are named by the parameters of the reader's own loop.
 	for _, site := range []struct{ call, constant string }{
 		{"ReadRecord", "connectionProgressReadLine"},
-		{"commitHandoff", "connectionProgressCommitLine"},
+		{"commit", "connectionProgressCommitLine"},
 	} {
 		matches := 0
 		for _, declaration := range records.Decls {
@@ -114,8 +115,14 @@ func TestSuccessorConnectionControlProfileSelectsOriginalReadSites(t *testing.T)
 				if !ok {
 					return true
 				}
-				name, ok := call.Fun.(*ast.SelectorExpr)
-				if ok && name.Sel.Name == site.call {
+				var name string
+				switch function := call.Fun.(type) {
+				case *ast.SelectorExpr:
+					name = function.Sel.Name
+				case *ast.Ident:
+					name = function.Name
+				}
+				if name == site.call {
 					matches++
 					if line := set.Position(call.Pos()).Line; constants[site.constant] != line {
 						t.Errorf("%s selects line %d, original %s site is %d", site.constant, constants[site.constant], site.call, line)

@@ -896,10 +896,13 @@ to the peer's confirmed offset when an original Attachment fails.
 An ordinary sender starts with a 256 KiB replay buffer. At backpressure
 it can obtain one 4 MiB replay window from its original Reader or
 Publication's budget of four expanded windows. When every window is
-reserved, that stream uses its base window. A new Attachment stages cursor
-updates after the former record actors join and reuses both original
-buffers and the same reservation. Final retirement joins the original
-actors, drops the payload buffers and then returns the reservation.
+reserved, that stream uses its base window. The receiving direction draws
+on the same budget when it has to retain an expanded peer's deferred
+range; an expanded sender and such a receiver each hold one window. A new
+Attachment stages cursor updates after the former record actors join and
+reuses both original buffers and the same reservation. Final retirement
+joins the original actors, drops the payload buffers and then returns the
+reservation.
 Each physical writer lazily allocates its own Data snapshot and encoded
 envelope, bounded by that Attachment's Data limit and the same limit plus
 the wire envelope overhead. The snapshot copies the replay range under the
@@ -918,8 +921,12 @@ both transitions occur only after those final fences under the same locks.
 Waits for readable bytes, replay space, record output and receive capacity
 use their own readiness signals. A writer waiting for space wakes when a
 completed write or authenticated acknowledgement increases its available
-capacity. When unsent space is available and only the shared replay budget
-prevents expansion, returning a neighbor’s window also wakes the writer.
+capacity. A write without replay space also marks the Stream: while that
+mark is set, the record reader may decode past a deferred Data record to
+reach the peer's acknowledgements. The mark ends before the write
+returns. When unsent space is available and only the
+shared replay budget prevents expansion, returning a neighbor’s window
+also wakes the writer.
 Retirement and Attachment replacement wake all affected waiters. Resumed
 delivery and output still cross the original authority fences.
 The local byte-stream bridge reads up to the worker credit available in one
@@ -1162,7 +1169,12 @@ The new ordered receive ledger retains accepted unread bytes and recent replay
 comparison bytes in one 256KiB buffer. A matching replay has no second local
 read effect; contradictory overlap, a forward gap or an unverifiable discarded
 prefix refuses before fresh-byte admission. Full unread capacity applies
-backpressure without evicting bytes. Authenticated replacement retains both
+backpressure without evicting bytes: the record's fresh suffix stays in one
+deferred range beyond the accepted cursor, unacknowledged, until Application
+consumption admits it into the buffer in order. Every later record is checked
+against both the buffer and that range. The peer's Terminal is final for its
+direction at once and admits no later Data; only the EOF of the bytes before
+it waits for their delivery. Authenticated replacement retains both
 the received and consumed cursors and the original directional byte limit.
 Each Attachment reader additionally owns 16 KiB of private prefetch scratch and
 lazily allocates one separate record body after the envelope length passes its
@@ -1170,12 +1182,32 @@ original bound. The body holds up to 16 KiB or 48 KiB of Data plus its 59-byte
 body header, for 32,827 or 65,595 bytes of usable scratch in total. The Go
 allocator can round the allocations up. A complete Data record borrows the
 body until the synchronous receive commit copies its fresh bytes into the
-ledger or the actor exits. Backpressure retries that same record before the
-next decode.
+ledger or the deferred range, or the actor exits. The receive gauge counts
+a deferred byte from its deferral, although it is acknowledged only when
+it enters the buffer.
+
+Without a waiting reverse write the reader holds at most the one record
+the full buffer deferred and decodes nothing further, as it always held
+that waiting record. While an Application write waits for
+acknowledgements, the reader decodes on and applies each record: an
+acknowledgement is never delayed behind deferred Data, Data joins the
+range in wire order, and its Terminal keeps the rule above. A decode the
+reader already began when the write returns still takes its one record;
+the reader holds again after applying it. The range is
+bounded by one peer replay window plus the record being decoded, because
+the peer cannot have more unacknowledged bytes in flight than its own
+window. A base peer window needs no reservation. Decoding behind a range
+that already fills the base bound takes one 4 MiB window of the original
+Reader or Publication's budget, as an expanded sender does; a plain
+non-continuous stream never expands. When no window is available, the
+range stays within the base bound: acknowledgements behind a peer's larger
+in-flight window then wait for Application consumption, as before. Recovery
+drops the range for the peer's replay before a replacement is prepared.
 An established TLS read can fill one whole plaintext record, so decoding the
 Stream envelope and its body can share that verified read. There are no
 background reads. Buffered records remain unaccepted until each one's
-original-owner commit check; the receive/replay ledger bound is unchanged.
+original-owner commit check; the unread ledger and the replay ledger keep
+their bounds.
 Partial successor bytes still forbid the empty-TLS-tail exception, and an
 original read failure cannot be hidden by enough buffered bytes. The reader
 clears its scratch before reporting completion; it never follows a replacement.
