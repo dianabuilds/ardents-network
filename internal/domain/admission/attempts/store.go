@@ -56,8 +56,13 @@ func openJournal(root string, network [32]byte, clock func() time.Time, syncRoot
 		}
 	}
 	if !fresh {
-		marker, err := os.ReadFile(filepath.Join(root, "root.marker"))
-		if err != nil || string(marker) != journalMarker {
+		file, err := os.Open(filepath.Join(root, "root.marker"))
+		if err != nil {
+			return nil, errors.New("admission token journal marker unavailable")
+		}
+		valid := validJournalMarker(file)
+		_ = file.Close()
+		if !valid {
 			return nil, errors.New("admission token journal marker unavailable")
 		}
 	}
@@ -102,6 +107,12 @@ func openJournal(root string, network [32]byte, clock func() time.Time, syncRoot
 		return fail(err)
 	}
 	return journal, nil
+}
+
+func validJournalMarker(reader io.Reader) bool {
+	var marker [len(journalMarker) + 1]byte
+	n, err := io.ReadFull(reader, marker[:])
+	return err == io.ErrUnexpectedEOF && n == len(journalMarker) && string(marker[:n]) == journalMarker
 }
 
 func (journal *Journal) header(floor time.Time) []byte {

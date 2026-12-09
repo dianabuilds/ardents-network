@@ -4,11 +4,63 @@ package attempts
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestJournalMarkerBoundedOpening(t *testing.T) {
+	for _, open := range []struct {
+		name string
+		fn   func(string, [32]byte, func() time.Time) (*Journal, error)
+	}{{"open", Open}, {"retained", OpenRetained}} {
+		for _, tc := range []struct {
+			name, marker string
+			valid        bool
+		}{{"exact", journalMarker, true}, {"truncated", journalMarker[:len(journalMarker)-1], false}, {"foreign", "foreign", false}, {"extra", journalMarker + "x", false}, {"large", journalMarker + string(bytes.Repeat([]byte{'x'}, 1<<20)), false}} {
+			t.Run(open.name+"/"+tc.name, func(t *testing.T) {
+				journal, _, _, _ := tokenJournalFixture(t)
+				if err := journal.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(journal.root, "root.marker"), []byte(tc.marker), 0600); err != nil {
+					t.Fatal(err)
+				}
+				// Keep the lease held: a malformed marker must fail before lease acquisition.
+				if !tc.valid {
+					lease, err := acquireLease(filepath.Join(journal.root, "owner.lock"), false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer lease.release()
+				}
+				got, err := open.fn(journal.root, journal.network, journal.clock)
+				if tc.valid {
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := got.Close(); err != nil {
+						t.Fatal(err)
+					}
+				} else if got != nil || err == nil || err.Error() != "admission token journal marker unavailable" {
+					t.Fatalf("got journal %v, error %v", got, err)
+				}
+			})
+		}
+	}
+}
+
+func TestJournalMarkerReadLimit(t *testing.T) {
+	reader := &io.LimitedReader{R: bytes.NewReader(bytes.Repeat([]byte{'x'}, 1<<20)), N: 1 << 20}
+	if validJournalMarker(reader) {
+		t.Fatal("accepted foreign marker")
+	}
+	if read := int64(1<<20) - reader.N; read != int64(len(journalMarker)+1) {
+		t.Fatalf("read %d bytes", read)
+	}
+}
 
 func tokenJournalFixture(t *testing.T) (*Journal, *time.Time, Attempt, []byte) {
 	t.Helper()
