@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -34,7 +35,7 @@ type runReport struct {
 	TimedOut              bool                               `json:"timed_out"`
 	Interrupted           bool                               `json:"interrupted"`
 	SourceChanged         bool                               `json:"source_changed"`
-	DurationSeconds       float64                            `json:"duration_seconds"`
+	DurationSeconds       *float64                           `json:"duration_seconds"`
 	Conditions            reportConditions                   `json:"conditions"`
 	FirstObserved         *reportFailure                     `json:"first_observed_failure,omitempty"`
 	Failures              []reportFailure                    `json:"failures"`
@@ -87,7 +88,7 @@ type reportComparison struct {
 	Differences     []string                        `json:"differences"`
 	ResourceChanges map[string]reportResourceChange `json:"resource_changes"`
 	// Display observed wall durations; deliberately no acceleration verdict.
-	DurationDifferenceSeconds float64 `json:"duration_difference_seconds"`
+	DurationDifferenceSeconds *float64 `json:"duration_difference_seconds"`
 }
 
 type reportResourceChange struct {
@@ -342,7 +343,7 @@ func assessRunRoot(root *os.Root, now time.Time) (result runReport) {
 	result.Interrupted = s.Interrupted
 	result.SourceChanged = s.SourceChanged
 	if result.Finished {
-		result.DurationSeconds = s.Finished.Sub(s.Started).Seconds()
+		result.DurationSeconds = new(s.Finished.Sub(s.Started).Seconds())
 		result.Status = "command-completed"
 		if s.ExitCode != 0 {
 			result.Status = "command-failed"
@@ -562,7 +563,10 @@ func readReportSamples(root *os.Root, r *runReport, expected uint64) {
 	rows := 0
 	for scanner.Scan() {
 		rows++
-		var s processSample
+		var s struct {
+			processSample
+			RSS json.RawMessage `json:"rss_bytes"`
+		}
 		if rows > 65536 {
 			r.gap("resource-samples-invalid-or-truncated")
 			r.Complete = false
@@ -580,8 +584,16 @@ func readReportSamples(root *os.Root, r *runReport, expected uint64) {
 				}
 			}
 		}
-		if old, observed := r.ResourceFacts["process-group-rss-peak"]; !observed || s.RSSBytes > old {
-			r.ResourceFacts["process-group-rss-peak"] = s.RSSBytes
+		var rss *uint64
+		if len(s.RSS) > 0 && json.Unmarshal(s.RSS, &rss) != nil {
+			r.gap("resource-samples-invalid-or-truncated")
+			r.Complete = false
+		} else if rss != nil && !slices.Contains(s.Unavailable, "rss_bytes") {
+			if old, observed := r.ResourceFacts["process-group-rss-peak"]; !observed || *rss > old {
+				r.ResourceFacts["process-group-rss-peak"] = *rss
+			}
+		} else {
+			r.gap("some-resource-observations-unavailable")
 		}
 		if len(s.Unavailable) > 0 {
 			r.gap("some-resource-observations-unavailable")
@@ -697,8 +709,8 @@ func buildAssistantReport(dir, compare string, now time.Time) assistantReport {
 	if len(c.Differences) > 0 {
 		c.Conditions = "different"
 	}
-	if report.Run.Finished && other.Finished {
-		c.DurationDifferenceSeconds = report.Run.DurationSeconds - other.DurationSeconds
+	if report.Run.DurationSeconds != nil && other.DurationSeconds != nil {
+		c.DurationDifferenceSeconds = new(*report.Run.DurationSeconds - *other.DurationSeconds)
 	}
 	report.Comparison = c
 	return report
@@ -727,6 +739,13 @@ func reportCommand(args []string) error {
 	}
 	return nil // A successfully explained command FAIL remains FAIL in the report.
 }
+func formatReportDuration(seconds *float64) string {
+	if seconds == nil {
+		return "—"
+	}
+	return fmt.Sprintf("%.3f с", *seconds)
+}
+
 func writeAssistantText(w io.Writer, r assistantReport) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Ardents · помощник диагностики\nИтог: %s; exit=%d; полнота=%t; timeout=%t; interruption=%t\n", r.Run.Status, r.Run.ExitCode, r.Run.Complete, r.Run.TimedOut, r.Run.Interrupted)
@@ -758,7 +777,7 @@ func writeAssistantText(w io.Writer, r assistantReport) error {
 	for _, f := range r.Run.Failures {
 		fmt.Fprintf(&b, "Наблюдение events.ndjson #%d: %s / %s / %s / %s\n", f.Record, f.Owner, f.Kind, f.State, f.Category)
 	}
-	fmt.Fprintf(&b, "Время supervisor: %.3f с (включает подготовку и сбор).\n", r.Run.DurationSeconds)
+	fmt.Fprintf(&b, "Время supervisor: %s (включает подготовку и сбор).\n", formatReportDuration(r.Run.DurationSeconds))
 	for _, gap := range r.Run.Gaps {
 		fmt.Fprintf(&b, "Пробел: %s [%s]\n", gapExplanation(gap), gap)
 	}
@@ -773,7 +792,7 @@ func writeAssistantText(w io.Writer, r assistantReport) error {
 		if f := other.FirstObserved; f != nil {
 			fmt.Fprintf(&b, "Первый доступный отказ другого прогона: %s / %s / %s, events.ndjson #%d\n", f.Owner, f.Kind, f.Category, f.Record)
 		}
-		fmt.Fprintf(&b, "Сравнение: условия=%s; различия=%s; разность supervisor duration=%.3f с; прежний итог=%s (exit=%d). Вывод об ускорении не установлен.\n", r.Comparison.Conditions, strings.Join(r.Comparison.Differences, ","), r.Comparison.DurationDifferenceSeconds, r.Comparison.Other.Status, r.Comparison.Other.ExitCode)
+		fmt.Fprintf(&b, "Сравнение: условия=%s; различия=%s; разность supervisor duration=%s; прежний итог=%s (exit=%d). Вывод об ускорении не установлен.\n", r.Comparison.Conditions, strings.Join(r.Comparison.Differences, ","), formatReportDuration(r.Comparison.DurationDifferenceSeconds), r.Comparison.Other.Status, r.Comparison.Other.ExitCode)
 	}
 	for _, check := range r.Run.NextChecks {
 		fmt.Fprintf(&b, "\nСледующая проверка [%s]: %s\nУсловия: %s\nЛимит: %s\nЧувствительные данные: %t\nОжидаемый результат: %s\n", check.ID, check.Reason, check.Prerequisites, check.Budget, check.Sensitive, check.Expected)
@@ -840,7 +859,13 @@ func filterReportNumbers(input map[string]float64, keys []string) map[string]flo
 	}
 	return output
 }
-func safeSamplesForPanel(dir string) ([]processSample, error) {
+
+type panelProcessSample struct {
+	processSample
+	RSS *uint64 `json:"rss_bytes"`
+}
+
+func safeSamplesForPanel(dir string) ([]panelProcessSample, error) {
 	root, err := openEvidenceRoot(dir)
 	if err != nil {
 		return nil, err
@@ -852,12 +877,12 @@ func safeSamplesForPanel(dir string) ([]processSample, error) {
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(body))
 	scanner.Buffer(make([]byte, 4096), lineLimit)
-	rows := []processSample{}
+	rows := []panelProcessSample{}
 	for scanner.Scan() {
 		if len(rows) >= 65536 || !validJSONRecord(scanner.Bytes()) {
 			return nil, errors.New("sample record invalid")
 		}
-		var s processSample
+		var s panelProcessSample
 		if json.Unmarshal(scanner.Bytes(), &s) != nil || s.At.IsZero() {
 			return nil, errors.New("sample record invalid")
 		}
@@ -876,9 +901,12 @@ func safeSamplesForPanel(dir string) ([]processSample, error) {
 		s.Cgroup = cg
 		s.Network = network
 		s.Pressure = filterReportNumbers(s.Pressure, strings.Fields("cpu memory io"))
+		if slices.Contains(s.Unavailable, "rss_bytes") {
+			s.RSS = nil
+		}
 		unavailable := []string{}
 		for _, v := range s.Unavailable {
-			if selected(v, "some_process_fds memory.current memory.max pids.current pids.max cpu.stat memory.events cpu.pressure memory.pressure io.pressure") != "" {
+			if selected(v, "rss_bytes some_process_fds memory.current memory.max pids.current pids.max cpu.stat memory.events cpu.pressure memory.pressure io.pressure") != "" {
 				unavailable = append(unavailable, v)
 			}
 		}
