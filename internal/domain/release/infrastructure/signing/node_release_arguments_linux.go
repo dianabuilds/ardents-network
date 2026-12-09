@@ -11,8 +11,6 @@ import (
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"io"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 )
 
@@ -86,10 +84,8 @@ func nodeReleasePlanArguments(role nodeReleaseRole, args []string, inputs *artif
 	return append(raw, '\n'), destination, nil
 }
 
-func runNodeReleasePlan(role nodeReleaseRole, args []string, out io.Writer) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+func runNodeReleasePlan(parent context.Context, role nodeReleaseRole, args []string, out io.Writer) error {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	raw, err := writeNodeReleasePlan(role, ctx, args)
 	if err != nil {

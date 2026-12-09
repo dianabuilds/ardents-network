@@ -13,7 +13,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -22,13 +21,11 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 )
 
-func runNodeProvision(role nodeProvisioningRole, args []string, out io.Writer) error {
+func runNodeProvision(parent context.Context, role nodeProvisioningRole, args []string, out io.Writer) error {
 	if !role.valid() || len(args) == 0 || os.Geteuid() != 0 {
 		return role.failure(artifacts.ErrInput)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	if args[0] == "prepare-node-key" {
 		if len(args) != 2 {

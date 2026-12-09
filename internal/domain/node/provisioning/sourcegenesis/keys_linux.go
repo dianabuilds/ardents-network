@@ -12,20 +12,16 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
-func runSourceInitialKeys(args []string, out io.Writer) error {
+func runSourceInitialKeys(parent context.Context, args []string, out io.Writer) error {
 	if len(args) != 1 {
 		return errors.New("usage: ardents infrastructure provision source prepare-initial-keys FRESH_PRIVATE_OUTPUT")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	public, err := prepareSourceInitialKeys(ctx, args[0], nil)
 	if err != nil {

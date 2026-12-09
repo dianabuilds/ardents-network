@@ -13,7 +13,6 @@ import (
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -25,11 +24,11 @@ import (
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
 
-func runSourceReleaseSigning(args []string, out io.Writer) error {
-	return runSourceReleasePurpose(args, out, sourceReleaseInitial)
+func runSourceReleaseSigning(parent context.Context, args []string, out io.Writer) error {
+	return runSourceReleasePurpose(parent, args, out, sourceReleaseInitial)
 }
 
-func runSourceReleasePurpose(args []string, out io.Writer, purpose sourceReleasePurpose) error {
+func runSourceReleasePurpose(parent context.Context, args []string, out io.Writer, purpose sourceReleasePurpose) error {
 	wanted, operation := 4, "sign-initial-release"
 	if purpose == sourceReleaseForward {
 		wanted, operation = 5, "sign-forward-release"
@@ -47,9 +46,7 @@ func runSourceReleasePurpose(args []string, out io.Writer, purpose sourceRelease
 		}
 		return errors.New("usage: ardents infrastructure sign-release source sign-initial-release PUBLIC_PLAN PRIVATE_KEYS FRESH_METADATA FRESH_VERIFICATION")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	root, err := signSourceRelease(ctx, args, purpose, nil)
 	if err != nil {

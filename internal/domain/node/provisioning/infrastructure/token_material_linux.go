@@ -10,9 +10,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
@@ -166,10 +164,8 @@ func prepareNodeTokenMaterial(ctx context.Context, role nodeProvisioningRole, ar
 	return public, retained()
 }
 
-func runNodeTokenMaterial(role nodeProvisioningRole, args []string, out io.Writer) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+func runNodeTokenMaterial(parent context.Context, role nodeProvisioningRole, args []string, out io.Writer) error {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	public, err := prepareNodeTokenMaterial(ctx, role, args, nil)
 	if err != nil {

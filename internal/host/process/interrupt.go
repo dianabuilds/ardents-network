@@ -19,13 +19,9 @@ func InterruptContext() (context.Context, func()) {
 		defer close(stopped)
 		select {
 		case <-signals:
-			// A command can also have a signal subscription for its operation.
-			// It received the first signal in the same dispatch. Retire those
-			// subscriptions too so they cannot intercept the next one.
-			signal.Reset(os.Interrupt, syscall.SIGTERM)
 		case <-stopping:
-			signal.Stop(signals)
 		}
+		signal.Stop(signals)
 		cancel()
 	}()
 	return ctx, func() {

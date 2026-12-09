@@ -3,14 +3,12 @@ package signing
 import (
 	"context"
 	"io"
-	"os/signal"
-	"syscall"
 	"time"
 
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
-func runReleaseKeys(role nodeReleaseRole, args []string, out io.Writer) error {
+func runReleaseKeys(parent context.Context, role nodeReleaseRole, args []string, out io.Writer) error {
 	if len(args) != 1 {
 		return artifactio.ErrInput
 	}
@@ -27,9 +25,7 @@ func runReleaseKeys(role nodeReleaseRole, args []string, out io.Writer) error {
 	default:
 		return artifactio.ErrInput
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	public, err := prepareReleaseKeys(ctx, args[0], nil)
 	if err != nil {
