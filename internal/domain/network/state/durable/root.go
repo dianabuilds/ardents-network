@@ -220,7 +220,7 @@ func cleanupOwnedStaging(root, generations string) error {
 	if err != nil {
 		return fmt.Errorf("scan owned state root: %w", err)
 	}
-	generationStaging, err := scanGenerationStaging(generations)
+	generationStaging, _, err := scanGenerationStaging(generations)
 	if err != nil {
 		return fmt.Errorf("scan state generations root: %w", err)
 	}
@@ -275,10 +275,10 @@ func scanRootStaging(root string) ([]string, error) {
 	return staging, nil
 }
 
-func scanGenerationStaging(generations string) ([]string, error) {
+func scanGenerationStaging(generations string) ([]string, int, error) {
 	entries, err := readBoundedDirectory(generations, maximumStateGenerations+maximumOwnedStagingEntries)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	committed := 0
 	staging := make([]string, 0)
@@ -290,17 +290,17 @@ func scanGenerationStaging(generations string) ([]string, error) {
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return nil, fmt.Errorf("inspect generation staging %q: %w", name, err)
+			return nil, 0, fmt.Errorf("inspect generation staging %q: %w", name, err)
 		}
 		if !info.IsDir() {
-			return nil, fmt.Errorf("generation staging %q is not a directory", name)
+			return nil, 0, fmt.Errorf("generation staging %q is not a directory", name)
 		}
 		staging = append(staging, name)
 	}
 	if committed > maximumStateGenerations || len(staging) > maximumOwnedStagingEntries {
-		return nil, errors.New("state generations root exceeds its entry bound")
+		return nil, 0, errors.New("state generations root exceeds its entry bound")
 	}
-	return staging, nil
+	return staging, committed, nil
 }
 
 func verifyRootWritable(root string) error {

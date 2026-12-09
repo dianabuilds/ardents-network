@@ -321,6 +321,10 @@ ClosedProfile files per accepted generation. Its root scan therefore admits
 five fixed entries plus those 128 profile entries, with a separate finite
 allowance of 64 interrupted staging files. The `generations` child admits 64
 committed directories and its own allowance of 64 staging directories.
+Under the State root lock, a new generation is refused before staging when
+the committed directory capacity is full. Exact retries and activation of an
+existing generation still check its immutable bytes and consume no new slot;
+the current pointer and retained history remain available after capacity refusal.
 After taking the root lease, recovery checks both directory populations before
 cleanup, removes only regular `.current-*` and `.closed-profile-*` files at the
 root and `.stage-*` directories in `generations`, and syncs the changed
