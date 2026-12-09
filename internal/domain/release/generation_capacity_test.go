@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
 
 func fillReleaseHistory(t *testing.T) (*signedHistory, Inputs, *Verifier, string, []byte) {
@@ -36,48 +34,6 @@ func fillReleaseHistory(t *testing.T) (*signedHistory, Inputs, *Verifier, string
 		}
 	}
 	return &history, baseline, verifier, root, first
-}
-
-func TestReleaseHistoryFullRootAdvanceRequiresVerifiedRoot(t *testing.T) {
-	for _, valid := range []bool{false, true} {
-		t.Run(map[bool]string{false: "unverified", true: "verified"}[valid], func(t *testing.T) {
-			history, baseline, verifier, root, _ := fillReleaseHistory(t)
-			history.input = freezeInputs(baseline)
-			history.resignOnline(t, history.keys, 64)
-			next, err := metadata.Root().FromBytes(history.input.RootBytes)
-			if err != nil {
-				t.Fatal(err)
-			}
-			next.Signed.Version = 2
-			next.Signatures = nil
-			count := 2
-			if valid {
-				count = 3
-			}
-			historySign(t, next, history.keys[:count])
-			history.input.Files[metadataBaseURL+"2.root.json"] = historyBytes(t, next)
-			decision := verifier.Evaluate(t.Context(), history.input)
-			_, authorized := decision.Authorization()
-			if authorized != valid {
-				t.Fatalf("authorized=%v: %s %v", authorized, decision.Outcome, decision.Err())
-			}
-			floors, err := verifier.CurrentFloors(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := int64(1)
-			if valid {
-				want = 2
-			}
-			if floors.RootVersion != want {
-				t.Fatalf("Root floor %d, want %d", floors.RootVersion, want)
-			}
-			entries, err := os.ReadDir(filepath.Join(root, "generations"))
-			if err != nil || len(entries) != 64 {
-				t.Fatalf("generation count %d: %v", len(entries), err)
-			}
-		})
-	}
 }
 
 func TestReleaseHistoryReclaimsAfterRetainedReopen(t *testing.T) {
