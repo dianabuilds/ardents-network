@@ -48,7 +48,8 @@
 //   - open and lifecycle: open.go, lifecycle.go,
 //     scheduler.go (retained_open_test.go, lifecycle_close_test.go,
 //     scheduler_test.go, automatic_refresh_test.go, work_admission_test.go,
-//     state_test.go)
+//     state_test.go; retained_staging_crash_linux_amd64_test.go;
+//     linux and amd64 — a real SIGKILL inside an acceptance)
 //   - epoch authentication adapter: epoch.go, candidate.go, epoch_intake.go
 //     (the closed AREP-v3 intake schema gate) (epoch_intake_test.go)
 //   - intake and acceptance: offline_accept.go, closed_profile_accept.go,

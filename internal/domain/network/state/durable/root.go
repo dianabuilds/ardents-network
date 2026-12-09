@@ -201,6 +201,8 @@ func ensureRootMarker(root string) error {
 	return durablefile.SyncDirectory(root)
 }
 
+// Both scans complete before the first removal, so an invalid or over-bound
+// inventory removes nothing. Only the directories that changed are synced.
 func cleanupOwnedStaging(root, generations string) error {
 	rootStaging, err := scanRootStaging(root)
 	if err != nil {
@@ -220,8 +222,15 @@ func cleanupOwnedStaging(root, generations string) error {
 			return fmt.Errorf("remove interrupted state generation %q: %w", name, err)
 		}
 	}
-	if len(generationStaging) != 0 {
-		return durablefile.SyncDirectory(generations)
+	for _, changed := range []struct {
+		directory string
+		removed   []string
+	}{{root, rootStaging}, {generations, generationStaging}} {
+		if len(changed.removed) != 0 {
+			if err := durablefile.SyncDirectory(changed.directory); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

@@ -3,22 +3,31 @@
 // It stores bounded opaque bytes; state verifies their meaning.
 // The selected Linux OpenRetained consumer requires existing complete semantic
 // structure and never initializes a missing root or control history.
+// Every writable opening, retained included, removes the staging that this
+// package's interrupted transactions left. The read-only repair reader and
+// the Linux launch inspection refuse it and remove nothing.
 //
 // Responsibility clusters and their tests:
 //   - exclusive root opening, lease lifecycle and generation recovery:
 //     root.go, filesystem_unix.go, filesystem_windows.go, generation.go
-//     (root_test.go, root_symlink_unix_test.go; unix recovery never follows
-//     a symlinked generations directory; the platform-local harnesses
+//     (root_test.go, interrupted_initialization_test.go — a marker or first
+//     control generation left by an interrupted first initialization is
+//     refused and never completed; root_symlink_unix_test.go; unix recovery
+//     never follows a symlinked generations directory; the platform-local harnesses
 //     root_release_failure_unix_test.go; unix and
 //     root_release_failure_windows_test.go; windows supply the
 //     physically-invalid lease to the Close retention case)
 //   - fresh opening refuses every previous attempt: root.go (OpenFresh)
 //     (fresh_open_test.go)
 //   - retained opening and read-only layout verification: retained_open.go,
-//     retained_reader.go (retained_open_test.go,
+//     retained_reader.go (retained_open_test.go, retained_reader_test.go,
 //     retained_lease_unix_test.go; unix and retained_lease_windows_test.go;
 //     windows — the retained lease refuses symlink/reparse-point and
-//     hard-link identity and never creates a missing lock)
+//     hard-link identity and never creates a missing lock;
+//     retained_staging_crash_linux_amd64_test.go; linux and amd64 — a
+//     real SIGKILL inside a commit, and the staging of a live holder)
+//     retained_reader_test.go pins that the read-only repair reader keeps
+//     refusing that staging until a writable opening removed it)
 //   - generation and control journal transactions with owned-staging
 //     pruning: generation.go, distribution_journal.go, file_transaction.go
 //     (distribution_journal_test.go, file_transaction_test.go)

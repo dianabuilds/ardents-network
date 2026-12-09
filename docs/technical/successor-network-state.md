@@ -155,9 +155,24 @@ lookup; enumerating members returns a private copy.
 subsequent installed Source invocation. Durable storage requires the existing ownership
 marker, lease file, generation/control directories and complete retained control
 pointer/generation before opening; it never creates missing semantic structure.
+Under that same exclusive lease it removes only the staging names its own
+interrupted transactions left, exactly as Open does: a live holder excludes it,
+so nothing in progress is removed and no generation, pointer or closed profile
+is touched. The read-only repair reader and the launch inspection remove
+nothing and still refuse that staging; any writable retained opening, a role
+start or `network inspect` included, removes it first.
 State verifies the same signed/current/pending/conflict/time bytes as ordinary
 Open. Source exposure operations use existing participation with `Create: false`,
 so an emptied participation root cannot become a fresh journal after last Close.
+
+A first initialization interrupted between creating one of its first files and
+finishing it is refused and never completed in place. An ownership marker left
+empty or partial refuses `Open`, `OpenRetained` and `OpenFresh`; a first control
+generation renamed into place before its pointer was published is read by no
+opening and adopted by no later commit, and no pointer is inferred for it.
+Nothing removes or completes these entries. A root that already holds accepted
+generations keeps them below the refusal, and a root that never did never held
+history: its first preparation starts over on a new vacant root.
 The first installed Source still uses ordinary Open after independently prepared
 signed State and may initialize its originally empty participation root. Neither
 opening supplies Installation permission or alters expired-Epoch distribution
@@ -639,8 +654,10 @@ It abandons a dead invocation without asserting successful SourceCompletion.
 The latter is volatile and is acquired before supervision, not after a crash.
 
 `durable.OpenRetainedReader` creates no writable probe and exposes no writes.
-`duty.OpenRetainedOperation` refuses staging and mismatched pointer/watermark
-before ordinary recovery could modify them. `CheckSourceProducer` is read-only;
+It refuses the staging that an interrupted State transaction left, like
+`duty.OpenRetainedOperation` refuses staging and a mismatched pointer/watermark
+before ordinary recovery could modify them. A writable retained opening has
+already removed the State staging; the repair needs no full Open for that. `CheckSourceProducer` is read-only;
 it cannot claim/remove a producer or establish native quiescence. The repair
 uses the existing participation commit, preserving generation continuity and
 State floors. Pre-commit refusal preserves every original file; post-commit

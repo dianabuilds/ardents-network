@@ -136,10 +136,13 @@ type Decision struct {
 	// ProtocolTransitionDeadline is the authenticated emergency expiry
 	// when the candidate carries an emergency transition, otherwise zero.
 	ProtocolTransitionDeadline time.Time
-	// RootVersion is the active trusted root version after the evaluation.
+	// RootVersion is the active trusted root version the evaluation observed.
 	RootVersion int64
-	// Floors is the durable successor floor set the package committed.
-	// On a rejected outcome Floors equals the previously stored value.
+	// Floors is the durable successor floor set the package committed. On a
+	// rejected outcome Floors is the previously stored value whenever the
+	// history was readable. The zero value means no observation because the
+	// history was unavailable; it never means an empty history and grants
+	// nothing either way.
 	Floors FloorSet
 	// Notice is a short, stable reason string; it carries no secret.
 	Notice string

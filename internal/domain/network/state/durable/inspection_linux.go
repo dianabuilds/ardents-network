@@ -141,6 +141,9 @@ func (s *Inspection) capture(entry *inspectionEntry) error {
 		entry.names = names
 		for _, name := range names {
 			if strings.HasPrefix(name, ".stage-") || strings.HasPrefix(name, ".current-") || strings.HasPrefix(name, ".closed-profile-") {
+				// Launch verification, like the repair reader, refuses an
+				// interrupted transaction and removes nothing. Only a writable
+				// opening owns the removal of its staging.
 				return errors.New("retained State has an uncertain retained prefix")
 			}
 			path := filepath.Join(entry.path, name)

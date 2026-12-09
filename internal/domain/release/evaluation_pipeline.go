@@ -5,9 +5,20 @@ import (
 	"errors"
 )
 
+// A history failure belongs to this owner, not to the candidate: the durable
+// trust history could not be read or published, so the outcome is the one used
+// for an unavailable verifier or history and the cause stays in Decision.Err.
+// An invalid candidate keeps release-invalid and its own classes.
+func historyUnavailable(notice string, cause error) Decision {
+	return reject(outcomeReleaseUnavailable, notice, cause)
+}
+
+// evaluate leaves Floors zero when the history cannot be read, which means no
+// observation and never an empty history. A readable history still reports
+// its stored value on every rejected outcome.
 func evaluate(ctx context.Context, in Inputs, store floorPersistence) Decision {
 	if store == nil {
-		return reject(outcomeReleaseInvalid, "store is nil", nil)
+		return historyUnavailable("store is nil", nil)
 	}
 	if in.Local.RefTime.IsZero() {
 		return reject(outcomeReleaseInvalid, "local reference time is missing", nil)
@@ -15,7 +26,7 @@ func evaluate(ctx context.Context, in Inputs, store floorPersistence) Decision {
 	refTime := in.Local.RefTime.UTC()
 	existing, err := store.ReadFloors()
 	if err != nil {
-		return reject(outcomeReleaseInvalid, "read existing floors failed", err)
+		return historyUnavailable("read existing floors failed", err)
 	}
 	startingFloors := existing
 	verified, decision := buildVerifiedSet(ctx, in, refTime, store, startingFloors)
@@ -46,7 +57,7 @@ func evaluate(ctx context.Context, in Inputs, store floorPersistence) Decision {
 	}
 	existing, err = store.ReadFloors()
 	if err != nil {
-		return rejectCurrent(outcomeReleaseInvalid, "read existing floors failed", err)
+		return attachCurrentFloors(store, historyUnavailable("read existing floors failed", err))
 	}
 	rotation, err := checkRootRotation(verified.rootChain, startingFloors)
 	if err != nil {
@@ -77,7 +88,7 @@ func evaluate(ctx context.Context, in Inputs, store floorPersistence) Decision {
 		// NoUpdate leaves the existing durable floors untouched.
 		if rotation.advanced || !floorSetEqual(successor, existing) {
 			if err := store.CommitFloors(successor, rootBytes(verified.rootChain)); err != nil {
-				return rejectCurrent(outcomeReleaseInvalid, "commit successor floors failed", err)
+				return attachCurrentFloors(store, historyUnavailable("commit successor floors failed", err))
 			}
 		}
 		targetDecision.Outcome = combined
