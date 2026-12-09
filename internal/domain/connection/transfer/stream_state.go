@@ -83,11 +83,36 @@ func (s *State) Progress() Progress {
 		s.terminal.receiptReceived, s.terminal.receiptConfirmed, s.terminal.terminalWritten, s.terminal.receiptWritten, s.terminal.confirmationWritten}
 }
 
-func (s *State) Read(body []byte) (int, error) { return s.receive.read(body) }
+// Read delivers queued bytes and admits deferred ones into the space they
+// free. Deferred bytes that enter the queue are acknowledged like any Data;
+// the receive gauge counts them from their deferral.
+func (s *State) Read(body []byte) (int, error) {
+	before := s.receive.next
+	n, err := s.receive.read(body)
+	if s.receive.next != before {
+		if err := s.received(); err != nil {
+			return 0, err
+		}
+	}
+	return n, err
+}
 
 // ReadReady reports whether a nonempty Application read would return bytes or EOF.
 func (s *State) ReadReady() bool {
-	return s.receive.readAt != s.receive.next || s.receive.terminal
+	return s.receive.readAt != s.receive.next || len(s.receive.pending) > 0 || s.receive.terminal
+}
+
+// ReceiveDeferred reports the fresh bytes retained beyond the unread queue.
+func (s *State) ReceiveDeferred() int { return len(s.receive.pending) }
+
+// DropReceivePending forgets the bytes this Attachment delivered beyond next.
+// They were never acknowledged, so the peer replays them and renews its
+// Terminal after recovery. The caller holds the Stream lock of the retiring
+// Attachment before any replacement is prepared.
+func (s *State) DropReceivePending() {
+	if len(s.receive.pending) > 0 {
+		s.receive.dropPending()
+	}
 }
 
 func (s *State) Write(body []byte) error {
@@ -141,17 +166,15 @@ func (s *State) AcceptRecord(record wire.Record) error {
 		if err := s.receive.accept(*record.Data); err != nil {
 			return err
 		}
-		if s.ackSerial == ^uint64(0) {
-			return ErrIntegrity
-		}
-		s.ackSerial++
+		return s.received()
 	case record.Terminal != nil:
 		if err := s.receive.closeInput(*record.Terminal); err != nil {
 			return err
 		}
-		if _, err := s.terminal.receiveTerminal(*record.Terminal, s.receive.next, false); err != nil {
-			return err
-		}
+		// The peer's Terminal is final for its direction at once; only the
+		// EOF of the deferred bytes before it waits for their delivery.
+		_, err := s.terminal.receiveTerminal(*record.Terminal, s.receive.next+uint64(len(s.receive.pending)), false)
+		return err
 	case record.Acknowledgement != nil:
 		value := *record.Acknowledgement
 		if value.Terminal {
@@ -166,6 +189,14 @@ func (s *State) AcceptRecord(record wire.Record) error {
 	default:
 		return ErrIntegrity
 	}
+}
+
+// received counts one admitted Data record toward the next acknowledgement.
+func (s *State) received() error {
+	if s.ackSerial == ^uint64(0) {
+		return ErrIntegrity
+	}
+	s.ackSerial++
 	return nil
 }
 
@@ -178,7 +209,7 @@ func (s *State) TerminalComplete() bool { return s.terminal.complete(s.send.base
 func (s *State) PeerConfirmedTerminal() bool { return s.terminal.peerConfirmed(s.send.base) }
 
 func (s *State) DeliveryComplete() bool {
-	return s.receive.readAt == s.receive.next && s.TerminalComplete()
+	return s.receive.readAt == s.receive.next && len(s.receive.pending) == 0 && s.TerminalComplete()
 }
 
 // Retire releases storage and measurements after all actors have joined and
@@ -188,4 +219,16 @@ func (s *State) Retire() {
 	s.receive.retireObservation()
 	s.send.data = nil
 	s.receive.data = nil
+	s.receive.pending = nil
+}
+
+// ReceiveReadAhead bounds the fresh bytes a Stream retains beyond its unread
+// queue while its reader decodes towards later acknowledgements: one peer
+// replay window plus the record being decoded.
+func ReceiveReadAhead(expanded bool, dataLimit int) int {
+	window := logicalQueueLimit
+	if expanded {
+		window = expandedReplayBytes
+	}
+	return window + dataLimit
 }

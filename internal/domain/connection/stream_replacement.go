@@ -31,6 +31,9 @@ func (stream *Stream) startRecoveryLocked(records *attachmentRecords, cause erro
 	}
 	records.recoveryCause = cause
 	records.retiring = true
+	// Deferred bytes were never acknowledged. The peer replays them, so the
+	// retiring Attachment's undelivered range must not enter the ledgers.
+	stream.transfer.DropReceivePending()
 	deadline := stream.recovery.Deadline()
 	stream.recoveryUsers.Add(1)
 	stream.signalLocked()
@@ -144,7 +147,7 @@ func (proposal *initiatorReplacement) commit() (result error) {
 		close(proposal.previous.replaced)
 		proposal.cancel()
 		stream.signalLocked()
-		go stream.readRecords(next)
+		go stream.readRecords(next, recordSource(stream.continuous, next.physical), stream.commitHandoff)
 		go stream.writeRecords(next)
 		return nil
 	})
@@ -218,7 +221,7 @@ func (proposal *PublisherReplacement) Commit() (result error) {
 		close(proposal.previous.replaced)
 		proposal.cancel() // Joined callbacks no longer interrupt the accepted TLS.
 		stream.signalLocked()
-		go stream.readRecords(next)
+		go stream.readRecords(next, recordSource(stream.continuous, next.physical), stream.commitHandoff)
 		go stream.writeRecords(next)
 		return nil
 	})

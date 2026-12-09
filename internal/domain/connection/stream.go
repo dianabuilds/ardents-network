@@ -42,6 +42,8 @@ type Stream struct {
 	transfer          *transfer.State
 	replayBudget      *ReplayBudget
 	replayReserved    bool
+	writeAwaitsACK    bool // An Application Write waits for acknowledged replay capacity.
+	readAheadReserved bool // The reader's expanded window, returned when the Stream joins.
 	key               [32]byte
 	failure           error
 	closing           bool
@@ -142,7 +144,7 @@ func (owner *AuthenticatedAttachment) openStream(contract executionruntime.Strea
 		stream.records = &attachmentRecords{generation: initialAttachmentGeneration,
 			physical:   attachmentIO{owner: owner, initiator: owner.initiator, service: owner.service, context: owner.attachment},
 			readerDone: make(chan struct{}), writerDone: make(chan struct{}), retired: make(chan struct{}), replaced: make(chan struct{})}
-		go stream.readRecords(stream.records)
+		go stream.readRecords(stream.records, recordSource(stream.continuous, stream.records.physical), stream.commitHandoff)
 		go stream.writeRecords(stream.records)
 		go stream.watchLifetime()
 		return nil
