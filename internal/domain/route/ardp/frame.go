@@ -244,7 +244,11 @@ func DecodeHello(body []byte) (Hello, error) {
 	offset++
 	copy(hello.ChannelNonce[:], body[offset:offset+32])
 	offset += 32
-	hello.Deadline = time.Unix(int64(binary.BigEndian.Uint64(body[offset:offset+8])), 0).UTC()
+	seconds := binary.BigEndian.Uint64(body[offset : offset+8])
+	if seconds > 1<<63-1 {
+		return Hello{}, errors.New("closed HELLO deadline is invalid")
+	}
+	hello.Deadline = time.Unix(int64(seconds), 0).UTC()
 	if !ValidHello(hello) {
 		return Hello{}, errors.New("closed HELLO facts are invalid")
 	}

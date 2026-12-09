@@ -2,10 +2,32 @@ package ardp
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"testing"
 	"time"
 )
+
+func TestOpenDeadlineRange(t *testing.T) {
+	raw := EncodeOpen(Open{RecipientNodeID: [32]byte{1}, RecipientDutyGeneration: 1, Purpose: 7, Deadline: time.Unix(1, 0)}, false)
+	for _, seconds := range []uint64{0, 1, 1_800_000_000, 1<<63 - 1, 1 << 63, ^uint64(0)} {
+		binary.BigEndian.PutUint64(raw[41:], seconds)
+		got, err := DecodeOpen(raw)
+		node, nodeErr := DecodeNodeOpen(append(append([]byte(nil), raw...), byte(OrdinaryChild)))
+		if seconds > 1<<63-1 {
+			if err == nil || nodeErr == nil {
+				t.Fatalf("accepted deadline %d: OPEN %v, Node OPEN %v", seconds, err, nodeErr)
+			}
+			continue
+		}
+		if err != nil || nodeErr != nil || got.Deadline.Unix() != int64(seconds) || node.Recipient.Deadline.Unix() != int64(seconds) {
+			t.Fatalf("deadline %d: %v / %v", seconds, err, nodeErr)
+		}
+		if !bytes.Equal(EncodeOpen(got, false), raw) {
+			t.Fatalf("round trip deadline %d", seconds)
+		}
+	}
+}
 
 func TestOpenIndependentCanonicalRecipientBytes(t *testing.T) {
 	want, err := hex.DecodeString("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f200102030405060708070000000001020304")
