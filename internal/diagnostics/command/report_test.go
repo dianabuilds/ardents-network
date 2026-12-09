@@ -680,3 +680,82 @@ func TestSavedCommandProjectionCannotInventReadinessOrHideFailure(t *testing.T) 
 		t.Fatalf("current refusal not reported: %+v", report)
 	}
 }
+
+func TestAssistantDurationComparisonPresence(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name     string
+		finish   time.Time
+		want     string
+		status   string
+		complete bool
+	}{
+		{"failed", now, "0", "command-failed", true},
+		{"instant", now.Add(-10 * time.Second), "-10", "command-failed", true},
+		{"live", time.Time{}, "null", "collecting", true},
+		{"reversed", now.Add(-11 * time.Second), "null", "unavailable", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := reportFixture(t, 7)
+			path := filepath.Join(dir, "summary.json")
+			if tc.name == "live" {
+				if err := os.Rename(path, filepath.Join(dir, "live.json")); err != nil {
+					t.Fatal(err)
+				}
+				path = filepath.Join(dir, "live.json")
+			}
+			data, err := json.Marshal(summary{Started: now.Add(-10 * time.Second), Finished: tc.finish, ExitCode: 7, Counts: map[string]uint64{}, Peak: map[string]float64{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			r := buildAssistantReport(dir, reportFixture(t, 0), now)
+			b, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(b, []byte(`"duration_difference_seconds":`+tc.want+`}`)) || r.Run.Status != tc.status || r.Run.Complete != tc.complete {
+				t.Fatalf("%s", b)
+			}
+			var out bytes.Buffer
+			if err := writeAssistantText(&out, r); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out.String(), "duration=—") != (tc.want == "null") {
+				t.Fatal(out.String())
+			}
+		})
+	}
+}
+
+func TestAssistantRSSComparisonPresence(t *testing.T) {
+	current := reportFixture(t, 0)
+	reportRow(t, current, "samples.ndjson", processSample{At: time.Now(), RSSBytes: 2048})
+	for _, tc := range []struct {
+		name               string
+		fields             map[string]any
+		observed, complete bool
+	}{
+		{"absent", nil, false, true}, {"null", map[string]any{"rss_bytes": nil}, false, true},
+		{"invalid", map[string]any{"rss_bytes": -1}, false, false},
+		{"unavailable", map[string]any{"rss_bytes": 128, "unavailable": []string{"rss_bytes"}}, false, true},
+		{"zero", map[string]any{"rss_bytes": 0, "unavailable": []string{"some_process_fds"}}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := reportFixture(t, 0)
+			row := map[string]any{"at": time.Now(), "container_cgroup": map[string]int{"memory.current": 7}}
+			for k, v := range tc.fields {
+				row[k] = v
+			}
+			reportRow(t, dir, "samples.ndjson", row)
+			c := buildAssistantReport(current, dir, time.Now()).Comparison
+			_, peak := c.Other.ResourceFacts["process-group-rss-peak"]
+			change, compared := c.ResourceChanges["process-group-rss-peak"]
+			if peak != tc.observed || compared != tc.observed || compared && (change.Before != 0 || change.After != 2048) || c.Other.ResourceFacts["memory.current"] != 7 || c.Other.Complete != tc.complete {
+				t.Fatalf("%+v", c)
+			}
+		})
+	}
+}

@@ -607,7 +607,11 @@ race/profiling flags. Tool versions are parsed only from fixed known inventory
 formats; arbitrary inventory lines remain private. Full workload/environment
 identity is absent from existing receipts and is reported as unknown.
 Comparisons retain both outcomes, display known condition differences and
-supervisor duration separately, and issue no speedup verdict. These records
+supervisor duration separately, and issue no speedup verdict. A duration requires
+a valid start and finish, and its difference requires both durations. Missing
+durations appear as JSON null or a dash in text. RSS peaks and comparisons
+use observed values, including zero; a missing, null or unavailable RSS
+leaves other measured facts in the same sample available. These records
 are local observations rather than authenticated Release/qualification evidence.
 
 Admission uses a canonical absolute directory and os.Root-confined regular-file
