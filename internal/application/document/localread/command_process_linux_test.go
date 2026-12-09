@@ -224,6 +224,9 @@ func TestTrustedDocumentProcessCancellationInterruptsInheritedPipes(t *testing.T
 				if _, err := io.WriteString(input, "fixture-link\n"); err != nil {
 					t.Fatal(err)
 				}
+				if err := input.Close(); err != nil {
+					t.Fatal(err)
+				}
 				// The first byte proves the child completed the exchange and
 				// entered presentation. Leave the rest of this real pipe unread.
 				var first [1]byte
