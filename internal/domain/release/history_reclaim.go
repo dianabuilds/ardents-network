@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 // reclaimGeneration only removes a generation proven older than the durable
@@ -23,7 +25,7 @@ func (s *floorStore) reclaimGeneration(expected FloorSet) error {
 		return err
 	}
 	pointer, err := s.readBoundedFloorFile(filepath.Join(s.path, "current"), 65)
-	if err != nil || !bytes.Equal(before, pointer) || len(pointer) != 65 || pointer[64] != '\n' || !floorGenerationName.Match(pointer[:64]) {
+	if err != nil || !bytes.Equal(before, pointer) || len(pointer) != 65 || pointer[64] != '\n' || !hex32.Valid(string(pointer[:64])) {
 		return errors.Join(ErrTrustUnavailable, err)
 	}
 	name := string(pointer[:64])
@@ -42,7 +44,7 @@ func (s *floorStore) reclaimGeneration(expected FloorSet) error {
 	}
 	for _, entry := range entries {
 		candidate := entry.Name()
-		if candidate == name || !entry.IsDir() || !floorGenerationName.MatchString(candidate) {
+		if candidate == name || !entry.IsDir() || !hex32.Valid(candidate) {
 			continue
 		}
 		directory := filepath.Join(genRoot, candidate)
