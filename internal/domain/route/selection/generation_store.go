@@ -165,7 +165,7 @@ func pointerViolatesFloor(pointedGeneration uint64, pointedName string, floor ge
 
 // readSelectionInventory preserves the sorted inventory order while bounding reads.
 func readSelectionInventory(root string, limit int) ([]os.DirEntry, error) {
-	file, err := os.Open(root)
+	file, err := os.OpenFile(root, os.O_RDONLY|inventoryDirectoryFlag, 0)
 	if err != nil {
 		return nil, err
 	}

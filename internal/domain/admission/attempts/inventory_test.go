@@ -3,10 +3,13 @@
 package attempts
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestJournalInventoryBoundary(t *testing.T) {
@@ -37,5 +40,34 @@ func TestJournalInventoryBoundary(t *testing.T) {
 				t.Fatalf("got %v, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestJournalInventoryRejectsNonDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, want := os.ReadDir(path)
+	_, got := readJournalInventory(path, 9)
+	if want == nil || got == nil || got.Error() != want.Error() {
+		t.Fatalf("got %v; ReadDir: %v", got, want)
+	}
+}
+
+func TestJournalInventoryRejectsFIFOWithoutWaiting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pipe")
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := readJournalInventory(path, 9); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, syscall.ENOTDIR) {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("opening FIFO blocked")
 	}
 }

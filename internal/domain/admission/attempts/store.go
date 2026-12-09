@@ -222,7 +222,7 @@ func pinJournalFile(root string) (os.FileInfo, error) {
 
 // readJournalInventory bounds the inventory before applying the owner's rules.
 func readJournalInventory(root string, limit int) ([]os.DirEntry, error) {
-	file, err := os.Open(root)
+	file, err := os.OpenFile(root, os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return nil, err
 	}

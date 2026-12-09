@@ -100,3 +100,15 @@ func TestSelectionFreshClaimRefusesExtraEntryAndReleasesLease(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSelectionInventoryRejectsNonDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, want := os.ReadDir(path)
+	_, got := readSelectionInventory(path, 11)
+	if want == nil || got == nil || got.Error() != want.Error() {
+		t.Fatalf("got %v; ReadDir: %v", got, want)
+	}
+}
