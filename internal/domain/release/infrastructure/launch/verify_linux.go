@@ -15,10 +15,10 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"github.com/dianabuilds/ardents-network/internal/host/process"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 type Operation uint8

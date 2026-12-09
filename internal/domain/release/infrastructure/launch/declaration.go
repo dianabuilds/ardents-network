@@ -11,9 +11,9 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
 )
 
 // Declaration is operator configuration, not a domain identity or a

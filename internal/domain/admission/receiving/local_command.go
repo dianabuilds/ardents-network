@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
-	"github.com/dianabuilds/ardents-network/internal/strictjson"
+	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 )
 
 // HandleLocalCommand executes a bounded receiving operation against this allowance.
