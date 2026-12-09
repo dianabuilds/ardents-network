@@ -146,6 +146,21 @@ func TestSharedListenerCanceledWaitCannotTakeQueuedCarrier(t *testing.T) {
 	}
 }
 
+func TestSharedListenerHandoffPreservesDeadlineIdentityAfterCleanClose(t *testing.T) {
+	listener, _ := terminalListenerFixture()
+	local, peer := net.Pipe()
+	defer peer.Close()
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err := listener.handoff(ctx, handshakeResult{carrier: transport.ClosedSharedCarrier{Connection: local}})
+	if err != context.DeadlineExceeded {
+		t.Fatalf("deadline identity changed: %v", err)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 type heldTerminalConnection struct {
 	net.Conn
 	entered, release chan struct{}

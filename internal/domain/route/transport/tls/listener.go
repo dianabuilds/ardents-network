@@ -144,7 +144,10 @@ func (listener *sharedListener) handoff(ctx context.Context, result handshakeRes
 	err := listener.admissionFailureLocked(ctx)
 	listener.mu.Unlock()
 	if err != nil {
-		return transport.ClosedSharedCarrier{}, errors.Join(err, listener.closeOwned(result.carrier.Connection))
+		if closeErr := listener.closeOwned(result.carrier.Connection); closeErr != nil {
+			return transport.ClosedSharedCarrier{}, errors.Join(err, closeErr)
+		}
+		return transport.ClosedSharedCarrier{}, err
 	}
 	return result.carrier, nil
 }

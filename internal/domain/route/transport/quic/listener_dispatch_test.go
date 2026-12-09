@@ -2,6 +2,8 @@ package quic
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -10,6 +12,73 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
+
+type failingPacketRead struct {
+	net.PacketConn
+	started, release chan struct{}
+	once             sync.Once
+	cause            error
+}
+
+func (c *failingPacketRead) ReadFrom([]byte) (int, net.Addr, error) {
+	c.once.Do(func() { close(c.started) })
+	<-c.release
+	return 0, nil, c.cause
+}
+
+func TestSharedListenerDrainRetainsNativeAcceptFailure(t *testing.T) {
+	for _, dispatchRecorded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dispatch-recorded-%v", dispatchRecorded), func(t *testing.T) {
+			failure := errors.New("independent packet reader failure")
+			socket, err := net.ListenPacket("udp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			physical := &failingPacketRead{PacketConn: socket, started: make(chan struct{}), release: make(chan struct{}), cause: failure}
+			cert, _ := transportCertificate(t, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+			owned, err := serveShared(physical, cert, func([32]byte) bool { return true }, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listener := owned.(*sharedListener)
+			<-physical.started
+			close(physical.release)
+			// No dispatch waiter consumes the native terminal result; this models the
+			// canceled Accept branch winning before the owner's joined drain.
+			_, observed := listener.listener.Accept(context.Background())
+			if !errors.Is(observed, failure) {
+				t.Fatalf("native accept result = %v", observed)
+			}
+			if dispatchRecorded {
+				listener.acceptErr = observed
+			}
+			result := listener.Close()
+			if !errors.Is(result, failure) {
+				t.Fatalf("joined close lost native failure: %v", result)
+			}
+			var count func(error) int
+			count = func(err error) int {
+				if err == observed {
+					return 1
+				}
+				if multi, ok := err.(interface{ Unwrap() []error }); ok {
+					n := 0
+					for _, child := range multi.Unwrap() {
+						n += count(child)
+					}
+					return n
+				}
+				if single, ok := err.(interface{ Unwrap() error }); ok {
+					return count(single.Unwrap())
+				}
+				return 0
+			}
+			if got := count(result); got != 1 {
+				t.Fatalf("native failure retained %d times: %v", got, result)
+			}
+		})
+	}
+}
 
 func TestSharedListenerDeliversReadyCarrierWhileAnotherIsClassifying(t *testing.T) {
 	now := time.Now()
