@@ -15,6 +15,7 @@ type nativeSocket struct {
 	failed           bool
 	once             sync.Once
 	closeErr         error
+	closeStarted     chan struct{}
 }
 
 type socketObservation struct {
@@ -58,6 +59,9 @@ func (socket *nativeSocket) Close() error {
 	socket.once.Do(func() {
 		socket.mu.Lock()
 		socket.closed = true
+		if socket.closeStarted != nil {
+			close(socket.closeStarted)
+		}
 		socket.mu.Unlock()
 		// A started writer must be interrupted, never joined under this lock.
 		socket.closeErr = socket.Conn.Close()

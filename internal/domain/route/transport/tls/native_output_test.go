@@ -65,3 +65,37 @@ func TestNativeSocketCloseJoinsAlreadyStartedRecordFailure(t *testing.T) {
 		t.Fatalf("started native failure was not retained: %+v", observedState)
 	}
 }
+
+type heldSocketClose struct {
+	net.Conn
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *heldSocketClose) Close() error { close(c.entered); <-c.release; return c.Conn.Close() }
+
+func TestNativeSocketCloseWitnessPrecedesPhysicalJoin(t *testing.T) {
+	local, peer := net.Pipe()
+	defer peer.Close()
+	raw := &heldSocketClose{Conn: local, entered: make(chan struct{}), release: make(chan struct{})}
+	socket := &nativeSocket{Conn: raw, closeStarted: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() { done <- socket.Close() }()
+	<-socket.closeStarted
+	if !socket.observe().closed {
+		t.Fatal("witness preceded write admission closure")
+	}
+	<-raw.entered
+	select {
+	case <-done:
+		t.Fatal("witness waited for physical completion")
+	default:
+	}
+	close(raw.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := socket.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

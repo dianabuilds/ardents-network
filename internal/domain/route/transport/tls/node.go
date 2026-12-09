@@ -26,7 +26,7 @@ func OpenNode(ctx context.Context, input transport.ClosedNodeCarrierRequest) (tr
 	if err != nil {
 		return nil, err
 	}
-	socket := &nativeSocket{Conn: raw}
+	socket := &nativeSocket{Conn: raw, closeStarted: make(chan struct{})}
 	// Bounded ciphertext input like the inner role channels (audit RD-5); the
 	// nativeSocket still owns write admission and is retained for observation.
 	secured := tls.Client(newRoleInput(socket), transport.NodeClientTLS(input.Certificate, input.ExpectedPeerKey))

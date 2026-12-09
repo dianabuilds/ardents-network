@@ -30,7 +30,7 @@ func OpenNode(ctx context.Context, input transport.ClosedNodeCarrierRequest) (tr
 		_ = connection.CloseWithError(1, "carrier-open-failed")
 		return nil, err
 	}
-	lane := &nodeCarrier{stream: stream, connection: connection}
+	lane := &nodeCarrier{stream: stream, connection: connection, closeStarted: make(chan struct{})}
 	if err := lane.SetDeadline(input.Deadline); err != nil {
 		_ = lane.Close()
 		return nil, err

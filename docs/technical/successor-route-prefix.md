@@ -361,9 +361,10 @@ setup, readers, writers and children; owners join them before returning
 reservations or closing roots. Repeated Close returns one retained result,
 including late physical and release failures.
 Receiver cancellation first denies new accepting work, stops its outgoing
-Carrier pool's sessions and requests the physical Close of each, then
-interrupts the accepted TCP connections; the listener closes after those
-connections. A slow outgoing physical Close delays neither an accepted
+Carrier pool's sessions and waits until each original outgoing Carrier has
+closed its local I/O admission and entered Close, then interrupts accepted
+connections; the listener closes after those connections. This orders the
+Receiver-managed fan-out, not independent context cancellation or peer notice. A slow outgoing physical Close delays neither an accepted
 connection's interruption nor the listener close: only the join of that Close
 runs alongside. The joined result still waits for it, and the pool returns its
 control reservation only after it. Physical workers join before reservations

@@ -95,7 +95,26 @@ func TestQUICPhysicalRetirementInterruptsStartedWrite(t *testing.T) {
 			if scenario.remote {
 				retiring = peer.Connection
 			}
+			var witness <-chan struct{}
+			if node && !scenario.remote {
+				witness = connection.(interface{ CloseStarted() <-chan struct{} }).CloseStarted()
+				if witness == nil {
+					t.Fatal("missing original close witness")
+				}
+				select {
+				case <-witness:
+					t.Fatal("close witness fired before Close")
+				default:
+				}
+			}
 			first := retiring.Close()
+			if witness != nil {
+				select {
+				case <-witness:
+				default:
+					t.Fatal("local Close did not acknowledge")
+				}
+			}
 			if second := retiring.Close(); second != first {
 				t.Fatalf("retirement result replaced: %v / %v", first, second)
 			}

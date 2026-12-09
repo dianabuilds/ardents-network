@@ -814,7 +814,9 @@ func (r *Receiver) forward(ctx context.Context, source *framing.Lane, parent ard
 		return err
 	}
 	a := role.Authority{Current: r.config.Authority.Current, Duty: duty, Profile: v.ProfileBinding()}
-	pooled, err := r.pool.borrow(ctx, a, func() error { _, err := a.Member(); return err }, func(ctx context.Context) (*framing.Session, func(), error) { return r.openNode(ctx, a) })
+	pooled, err := r.pool.borrow(ctx, a, func() error { _, err := a.Member(); return err }, func(ctx context.Context) (*framing.Session, <-chan struct{}, func(), error) {
+		return r.openNode(ctx, a)
+	})
 	if err != nil {
 		return err
 	}
@@ -888,19 +890,19 @@ func forwardLane(ctx context.Context, destination *framing.Lane, source io.Reade
 	return destination.FinishRelayWrite(ctx)
 }
 
-func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.Session, release func(), result error) {
+func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.Session, _ <-chan struct{}, release func(), result error) {
 	next, err := a.Member()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	local, err := r.config.Authority.Member()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	end := framing.MinDeadline(framing.MinDeadline(next.NotAfter(), local.NotAfter()), a.Profile.NotAfter)
 	control, err := r.queues.HoldControl()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer func() {
 		if result != nil {
@@ -909,7 +911,7 @@ func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.S
 	}()
 	request := transport.ClosedNodeCarrierRequest{CarrierProfile: transport.CarrierProfile(next.CarrierProfile), Endpoint: next.Endpoint, Certificate: r.config.Certificate, ExpectedPeerKey: next.PublicKey, Deadline: framing.MinDeadline(end, time.Now().Add(10*time.Second))}
 	if err := transport.ValidateNodeRequest(ctx, request); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var physical transport.Carrier
 	switch request.CarrierProfile {
@@ -921,11 +923,16 @@ func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.S
 		err = errors.New("closed Node Carrier profile is unsupported")
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	witness, ok := physical.(interface{ CloseStarted() <-chan struct{} })
+	if !ok || witness.CloseStarted() == nil {
+		return nil, nil, nil, errors.Join(errors.New("route Node Carrier missing close witness"), physical.Close())
+	}
+	closeStarted := witness.CloseStarted()
 	conn, ok := physical.(net.Conn)
 	if !ok {
-		return nil, nil, errors.Join(errors.New("route Node Carrier missing connection contract"), physical.Close())
+		return nil, nil, nil, errors.Join(errors.New("route Node Carrier missing connection contract"), physical.Close())
 	}
 	conn = transport.Retain(conn)
 	interrupted := make(chan struct{})
@@ -943,41 +950,41 @@ func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.S
 	}()
 	h, err := a.FreshHello(end, ardp.PurposeForwarding, true)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := conn.SetDeadline(framing.MinDeadline(h.Deadline, time.Now().Add(10*time.Second))); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := framing.SendHello(conn, h); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := framing.Accepted(conn); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if _, err := a.Member(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := conn.SetDeadline(h.Deadline); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	// Seal setup cancellation before publishing into the shared pool.
 	if !stop() {
 		<-interrupted
-		return nil, nil, ctx.Err()
+		return nil, nil, nil, ctx.Err()
 	}
 	sealed = true
 	check := func() error {
 		return r.config.Authority.CheckPeerDuty(a.Duty, a.Profile)
 	}
 	if err := check(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	s := framing.PrepareNodeCarrier(r.ctx, conn, h.Deadline, check, false, r.queues, framing.Handlers{})
 	s.Start()
-	return s, control, nil
+	return s, closeStarted, control, nil
 }
 
 func (r *Receiver) closeListener() error {

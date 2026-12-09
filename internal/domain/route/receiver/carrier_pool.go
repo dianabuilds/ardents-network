@@ -28,13 +28,14 @@ type pooledCarrier struct {
 	duty           network.RetainedDuty
 	profile        network.ProfileBinding
 	session        *framing.Session
+	closeStarted   <-chan struct{}
 	changed        chan struct{}
 	busy           bool
 	refs           uint32
 	releaseControl func()
 }
 
-func (p *nodePool) borrow(ctx context.Context, a role.Authority, validate func() error, open func(context.Context) (*framing.Session, func(), error)) (*pooledCarrier, error) {
+func (p *nodePool) borrow(ctx context.Context, a role.Authority, validate func() error, open func(context.Context) (*framing.Session, <-chan struct{}, func(), error)) (*pooledCarrier, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -80,7 +81,10 @@ func (p *nodePool) borrow(ctx context.Context, a role.Authority, validate func()
 		p.entries[entry.peer] = entry
 		p.operations.Add(1)
 		p.mu.Unlock()
-		s, release, err := open(ctx)
+		s, closeStarted, release, err := open(ctx)
+		if err == nil && (s == nil || closeStarted == nil || release == nil) {
+			err = errors.New("route Node Carrier missing close witness or owner")
+		}
 		if err == nil {
 			err = validate()
 		}
@@ -92,7 +96,7 @@ func (p *nodePool) borrow(ctx context.Context, a role.Authority, validate func()
 			err = errors.New("route Carrier pool retired during opening")
 		}
 		if err == nil {
-			entry.session, entry.releaseControl, entry.refs, entry.busy = s, release, 1, false
+			entry.session, entry.closeStarted, entry.releaseControl, entry.refs, entry.busy = s, closeStarted, release, 1, false
 			close(entry.changed)
 			entry.changed = make(chan struct{})
 			p.mu.Unlock()
@@ -144,39 +148,36 @@ func (c *pooledCarrier) release() error {
 
 // interrupt seals admission and stops every ready session before it returns,
 // so no later physical output can start on an outgoing Carrier. By then every
-// physical Close has started on its own goroutine: a peer is told of that
-// retirement with the interruption of accepted connections, not after a
-// scheduler delay. Only the join of those Closes is deferred; it completes
-// when the returned channel closes.
+// original Carrier has acknowledged local Close after sealing I/O admission.
+// Only the join of those Closes is deferred; it completes when the returned
+// channel closes. Peer notification and other cancellation paths are independent.
 func (p *nodePool) interrupt() <-chan struct{} {
 	p.mu.Lock()
 	p.closed = true
-	var sessions []*framing.Session
+	var sessions []*pooledCarrier
 	for _, entry := range p.entries {
 		if entry.session != nil {
-			sessions = append(sessions, entry.session)
+			sessions = append(sessions, entry)
 		}
 	}
 	p.mu.Unlock()
-	for _, s := range sessions {
-		s.Stop(nil)
+	for _, entry := range sessions {
+		entry.session.Stop(nil)
 	}
-	started := make(chan struct{}, len(sessions))
 	var closing sync.WaitGroup
-	for _, s := range sessions {
+	for _, entry := range sessions {
 		closing.Add(1)
 		go func() {
 			defer closing.Done()
 			// The session is already stopped: Retire now only performs and
 			// joins the physical Close.
-			started <- struct{}{}
-			s.Retire(nil)
+			entry.session.Retire(nil)
 		}()
 	}
-	for range sessions {
+	for _, entry := range sessions {
 		// Interruption continues once every Close has started, not when one
 		// finishes.
-		<-started
+		<-entry.closeStarted
 	}
 	stopped := make(chan struct{})
 	go func() {
