@@ -22,8 +22,16 @@ func outputHelperProgram() (string, error) {
 	return program, err
 }
 
-func outputProcessFiles(input, status, target *os.File) []*os.File {
-	return []*os.File{input, status, nil, target}
+func outputProcessAttributes(input, status, target *os.File) *os.ProcAttr {
+	// Put the helper outside the terminal's foreground signal group before
+	// exec. The owner translates signals into cancellation and still joins
+	// the helper. The inherited output is usable with TOSTOP enabled
+	// because it is outside the helper's controlling session.
+	return &os.ProcAttr{
+		Env:   []string{},
+		Files: []*os.File{input, status, nil, target},
+		Sys:   &syscall.SysProcAttr{Setsid: true},
+	}
 }
 
 func outputHelperFiles() (func([]byte) error, *os.File) {

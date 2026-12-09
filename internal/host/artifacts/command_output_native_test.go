@@ -112,10 +112,7 @@ func TestOutputHelperStopsWhenOwnerLeaseCloses(t *testing.T) {
 		t.Fatal(err)
 	}
 	const size = 4 << 20
-	child, err := os.StartProcess(program, []string{program, outputProcessArg, fmt.Sprint(size)}, &os.ProcAttr{
-		Env:   []string{},
-		Files: outputProcessFiles(input, status, target),
-	})
+	child, err := os.StartProcess(program, []string{program, outputProcessArg, fmt.Sprint(size)}, outputProcessAttributes(input, status, target))
 	_ = input.Close()
 	_ = status.Close()
 	_ = target.Close()

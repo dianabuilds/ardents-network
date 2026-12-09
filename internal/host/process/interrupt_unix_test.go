@@ -37,6 +37,7 @@ func TestInterruptRestoresDefaultBeforeCleanup(t *testing.T) {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestInterruptRestoresDefaultBeforeCleanup$")
 			cmd.Env = append(os.Environ(), "ARDENTS_TEST_INTERRUPT_CHILD=1")
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			control, err := cmd.StdinPipe()
 			if err != nil {
 				t.Fatal(err)
@@ -61,14 +62,14 @@ func TestInterruptRestoresDefaultBeforeCleanup(t *testing.T) {
 				}
 			}
 			expect("ready")
-			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); err != nil {
 				t.Fatal(err)
 			}
 			expect("context canceled")
 			if second == 0 {
 				err = control.Close()
 			} else {
-				err = cmd.Process.Signal(second)
+				err = syscall.Kill(-cmd.Process.Pid, second)
 			}
 			if err != nil {
 				t.Fatal(err)

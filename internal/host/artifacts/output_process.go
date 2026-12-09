@@ -75,10 +75,7 @@ func writeOutputProcess(ctx context.Context, target *os.File, raw []byte) error 
 		_ = status.Close()
 		return err
 	}
-	original, err := os.StartProcess(program, []string{program, outputProcessArg, strconv.Itoa(len(raw))}, &os.ProcAttr{
-		Env:   []string{},
-		Files: outputProcessFiles(input, status, target),
-	})
+	original, err := os.StartProcess(program, []string{program, outputProcessArg, strconv.Itoa(len(raw))}, outputProcessAttributes(input, status, target))
 	_ = input.Close()
 	_ = status.Close()
 	if err != nil {

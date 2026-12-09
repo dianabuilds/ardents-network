@@ -117,3 +117,31 @@ func outputFcntl(t *testing.T, file *os.File, command int) int {
 	}
 	return result
 }
+
+func TestOutputHelperStartsOutsideOwnerSignalGroup(t *testing.T) {
+	input, lease, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	defer lease.Close()
+	program, err := outputHelperProgram()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := os.StartProcess(program, []string{program, outputProcessArg, "1"}, outputProcessAttributes(input, nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = lease.Close()
+		_, _ = child.Wait()
+	}()
+	group, err := unix.Getpgid(child.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group != child.Pid || group == unix.Getpgrp() {
+		t.Fatalf("output helper group = %d, helper PID = %d, owner group = %d", group, child.Pid, unix.Getpgrp())
+	}
+}
