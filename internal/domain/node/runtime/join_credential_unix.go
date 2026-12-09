@@ -12,7 +12,7 @@ import (
 	"sync"
 
 	"github.com/dianabuilds/ardents-network/internal/host/durablefile"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // joinCredential retains original file custody as well as the exact in-memory
@@ -27,7 +27,7 @@ type joinCredential struct {
 
 // openJoinCredential loads the original material and retains its files for reobservation.
 func openJoinCredential(certPath, keyPath string) (_ *joinCredential, result error) {
-	if !pathcheck.IsCleanAbsolute(certPath) || !pathcheck.IsCleanAbsolute(keyPath) {
+	if !pathsyntax.IsCleanAbsolute(certPath) || !pathsyntax.IsCleanAbsolute(keyPath) {
 		return nil, errors.New("invalid original JOIN credential paths")
 	}
 	c := &joinCredential{}

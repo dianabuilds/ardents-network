@@ -13,7 +13,7 @@ import (
 	"sync"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 var (
@@ -101,10 +101,10 @@ func Import(ctx context.Context, path, source string, b Binding) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if !pathcheck.IsCleanAbsolute(source) {
+	if !pathsyntax.IsCleanAbsolute(source) {
 		return ErrInvalid
 	}
-	if !pathcheck.IsCleanAbsolute(path) {
+	if !pathsyntax.IsCleanAbsolute(path) {
 		return ErrInvalid
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {

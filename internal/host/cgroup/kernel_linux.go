@@ -10,7 +10,7 @@ import (
 	"syscall"
 
 	"github.com/dianabuilds/ardents-network/internal/host/cgroup/events"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 var errInput = errors.New("invalid installation cgroup observation")
@@ -214,7 +214,7 @@ func trustedDirectory(info os.FileInfo) bool {
 }
 
 func observeAncestors(directory string) error {
-	if !pathcheck.IsCleanAbsolute(directory) {
+	if !pathsyntax.IsCleanAbsolute(directory) {
 		return errBinding
 	}
 	for {

@@ -12,7 +12,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile/signing"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // Plan fixes three independently owned non-nested roots and offline bindings.
@@ -83,7 +83,7 @@ func category(err error) string {
 func (p Plan) valid() bool {
 	roots := []string{p.AdmissionRoot, p.KeyRoot, p.ResultRoot}
 	for i, a := range roots {
-		if !pathcheck.IsCleanAbsolute(a) {
+		if !pathsyntax.IsCleanAbsolute(a) {
 			return false
 		}
 		for j, b := range roots {

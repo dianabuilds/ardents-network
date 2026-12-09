@@ -12,7 +12,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 var (
@@ -24,7 +24,7 @@ var (
 // fresh Endpoint plan pair. State independently authenticates retained history.
 func preparePlansFromFiles(ctx context.Context, networkFile, sourceFile, declarationFile, outputDirectory string) error {
 	for _, path := range []string{networkFile, sourceFile, declarationFile, outputDirectory} {
-		if !pathcheck.IsCleanAbsolute(path) {
+		if !pathsyntax.IsCleanAbsolute(path) {
 			return errPreparationPath
 		}
 	}

@@ -663,7 +663,7 @@ func TestP1BBatch3PureProductionRunsOnEveryMandatoryTarget(t *testing.T) {
 		for _, name := range []string{
 			"internal/domain/endpoint/reader/result.go",
 			"internal/domain/endpoint/reader/result_test.go",
-			"internal/pathcheck/absolute_path.go",
+			"internal/host/pathsyntax/absolute_path.go",
 			"internal/domain/endpoint/publisher/roots_test.go",
 			"internal/domain/endpoint/publisher/contract.go",
 			"internal/domain/endpoint/funding/intent.go",

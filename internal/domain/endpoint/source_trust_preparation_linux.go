@@ -19,7 +19,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/servingdeclaration"
 	"github.com/dianabuilds/ardents-network/internal/encoding/utctime"
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 var errSourceTrustPreparation = errors.New("source public trust preparation unavailable")
@@ -327,5 +327,5 @@ func independentSourcePreparationRoots(roots ...string) bool {
 }
 
 func absoluteSourcePreparationPath(path string) bool {
-	return pathcheck.IsCleanAbsolute(path)
+	return pathsyntax.IsCleanAbsolute(path)
 }

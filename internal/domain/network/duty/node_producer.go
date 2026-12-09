@@ -6,7 +6,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // NodeProducer retains one original local participation caller. Its private
@@ -43,7 +43,7 @@ func OpenRetainedNodeProducer(ctx context.Context, config Config, participation 
 }
 
 func openNodeProducer(ctx context.Context, config Config, participation NodeParticipation, open func(context.Context, Config) (*Store, error)) (*NodeProducer, error) {
-	if ctx == nil || !pathcheck.IsCleanAbsolute(config.Root) {
+	if ctx == nil || !pathsyntax.IsCleanAbsolute(config.Root) {
 		return nil, errors.New("original Node participation caller or root unavailable")
 	}
 	if err := ctx.Err(); err != nil {

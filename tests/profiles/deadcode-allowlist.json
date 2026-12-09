@@ -1265,7 +1265,7 @@
           "internal/host/systemd/unit.unitPath",
           "internal/host/systemd/unit.verifyActivationSocketState",
           "internal/host/systemd/unit.verifyRunningInvocation",
-          "internal/pathcheck.LiteralPOSIXPath"
+          "internal/host/pathsyntax.LiteralPOSIXPath"
         ],
         "classification": "portable Endpoint artifact and configuration checks behind Linux platform delivery",
         "rationale": "Linux platform stage-endpoint and startup consume exact native request, Enrollment/Release and generation proofs, require checked account, process and systemd observations, and retain existing floors through signed replacement. Windows has no native Endpoint delivery. The portable plan, unit and path predicates reproduce the Linux deployment grammar in cross-platform tests; the runtime launch and original-file effects remain Linux-only.",

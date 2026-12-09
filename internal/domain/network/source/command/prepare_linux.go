@@ -12,7 +12,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source/preparation"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 func runSourcePreparation(ctx context.Context, args []string, out io.Writer) int {
@@ -20,7 +20,7 @@ func runSourcePreparation(ctx context.Context, args []string, out io.Writer) int
 		return 2
 	}
 	for _, path := range args[1:] {
-		if !pathcheck.IsCleanAbsolute(path) {
+		if !pathsyntax.IsCleanAbsolute(path) {
 			return 2
 		}
 	}

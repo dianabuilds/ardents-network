@@ -8,14 +8,14 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 func validateConfig(input Config) (result config, returned error) {
 	if input.Root == "" {
 		return config{}, errors.New("state root is required")
 	}
-	if !pathcheck.IsCleanAbsolute(input.Root) {
+	if !pathsyntax.IsCleanAbsolute(input.Root) {
 		return config{}, errors.New("state root must be an absolute clean path")
 	}
 	root := input.Root
@@ -41,7 +41,7 @@ func validateConfig(input Config) (result config, returned error) {
 		return config{}, errors.New("clock observation has multiple owners")
 	}
 	if input.ClockObservationFile != "" {
-		if !pathcheck.IsCleanAbsolute(input.ClockObservationFile) {
+		if !pathsyntax.IsCleanAbsolute(input.ClockObservationFile) {
 			return config{}, errors.New("clock observation file must be an absolute clean path")
 		}
 		observe = fileClockObserver(input.ClockObservationFile)
@@ -79,7 +79,7 @@ func validateConfig(input Config) (result config, returned error) {
 		return config{}, errors.New("direct Source work requires local role state")
 	}
 	localRoles := input.LocalRoleStateRoot
-	if localRoles != "" && !pathcheck.IsCleanAbsolute(localRoles) {
+	if localRoles != "" && !pathsyntax.IsCleanAbsolute(localRoles) {
 		return config{}, errors.New("local role state root must be an absolute clean path")
 	}
 	acceptedProfile := input.AcceptedProfile

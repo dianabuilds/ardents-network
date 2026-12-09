@@ -204,15 +204,18 @@ canonical text grammar stays in Epoch over the shared cursor. A shared technical
 mechanism does not merge grammars, authorities or lifecycle owners.
 
 The maintained owners share one pure path-validation grammar leaf,
-`internal/pathcheck` (G7, #772): a single strict predicate admitting only
-absolute, already-clean host paths, with no conversion and no filesystem
-observation. It is a mechanism, not an owner: it holds no root, marker, schema,
-authority or lifecycle, and each consumer keeps its distinct refusal prose and
-any additional root/NUL-rune/length bounds it genuinely needs. Admission,
+`internal/host/pathsyntax` (G7, #772): strict predicates for absolute, already-clean
+host paths and lexically disjoint roots, plus a separate literal POSIX argument
+grammar for platform launch, plan and unit rendering. They perform no conversion
+or filesystem observation and do not resolve symlinks, filesystem identity or
+case aliases. This mechanism holds no root, marker, schema, authority or lifecycle.
+Each consumer keeps its distinct refusal prose and any additional
+root/NUL-rune/length bounds it genuinely needs. Admission,
 Endpoint, Enrollment, Execution worker, Hosting, Network State/duty, Node,
 Platform Artifacts/cgroup/process, Reachability, Release and Route Introduction
-consume it; the POSIX declaration wire grammar in `internal/domain/endpoint/plan`, the
-pure Application zone and configured-root resolution operations stay separate.
+consume it; `internal/domain/endpoint/plan` keeps declaration policy around the
+shared literal POSIX spelling predicate. The pure Application zone and
+configured-root resolution operations stay separate.
 Network State configuration validation refuses relative and non-clean paths
 instead of silently absolutizing them (the one deliberate tightening; every
 production caller already supplies absolute clean paths). A shared grammar does

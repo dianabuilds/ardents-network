@@ -14,7 +14,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // PlatformInputs retains native observations for one stopped or pre-start
@@ -105,7 +105,7 @@ func (f *PlatformInputs) ReadNodeRuntimeKey(path string, maximum int64, account 
 }
 
 func (f *PlatformInputs) readRuntime(path string, maximum int64, admit func(os.FileMode, uint32) bool) (*platformInputFile, error) {
-	if !pathcheck.LiteralPOSIXPath(path) || !strings.HasPrefix(path, "/etc/ardents/") {
+	if !pathsyntax.LiteralPOSIXPath(path) || !strings.HasPrefix(path, "/etc/ardents/") {
 		return nil, ErrInput
 	}
 	p, err := OpenDirectoryChain(context.Background(), filepath.Dir(path), nil)
@@ -188,7 +188,7 @@ func noExtendedACL(file *os.File) error {
 }
 
 func (f *PlatformInputs) RetainDirectory(path string) error {
-	if !pathcheck.LiteralPOSIXPath(path) {
+	if !pathsyntax.LiteralPOSIXPath(path) {
 		return ErrInput
 	}
 	p, err := OpenDirectoryChain(context.Background(), path, nil)
@@ -200,7 +200,7 @@ func (f *PlatformInputs) RetainDirectory(path string) error {
 }
 
 func (f *PlatformInputs) Read(path string, maximum int64, executable bool) ([]byte, error) {
-	if !pathcheck.LiteralPOSIXPath(path) {
+	if !pathsyntax.LiteralPOSIXPath(path) {
 		return nil, ErrInput
 	}
 	input, err := OpenProtectedInput(context.Background(), path, maximum, false)
@@ -270,7 +270,7 @@ func (f *PlatformInputs) Close() error {
 // CheckRunningExecutable compares the actual mapped executable identity and
 // bytes with the original root-controlled enrolled artifact.
 func CheckRunningExecutable(path string, wanted []byte) (result error) {
-	if !pathcheck.LiteralPOSIXPath(path) {
+	if !pathsyntax.LiteralPOSIXPath(path) {
 		return ErrInput
 	}
 	self, err := os.Open("/proc/self/exe")

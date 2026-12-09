@@ -7,7 +7,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
-	"github.com/dianabuilds/ardents-network/internal/pathcheck"
+	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
 
 // DisjointRoots includes the operator's accounting directory only when declared.
@@ -15,7 +15,7 @@ func (plan Plan) DisjointRoots(roots ...string) bool {
 	if plan.HostingRoot != "" {
 		roots = append(roots, plan.HostingRoot)
 	}
-	return pathcheck.DisjointRoots(roots...)
+	return pathsyntax.DisjointRoots(roots...)
 }
 
 // OpenBudget opens only an explicitly configured provider quota. A missing or
