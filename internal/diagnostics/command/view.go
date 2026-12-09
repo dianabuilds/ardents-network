@@ -452,22 +452,29 @@ func testTimings(args []string) error {
 	if err != nil {
 		return err
 	}
-	if info.Size() > 64<<20 {
+	if info.Size() > testTimingInputLimit {
 		return errors.New("test timing input exceeds 64 MiB")
 	}
 	return writeTestTimings(f, os.Stdout)
 }
+
+const testTimingInputLimit = 64 << 20
+
 func writeTestTimings(input io.Reader, output io.Writer) error {
 	type timing struct {
 		Package, Test, Action string
 		Elapsed               float64
 	}
 	var packages, tests []timing
-	bounded := &io.LimitedReader{R: input, N: (64 << 20) + 1}
+	pending := make(map[string]bool)
+	bounded := &io.LimitedReader{R: input, N: testTimingInputLimit + 1}
 	scanner := bufio.NewScanner(bounded)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	lines := 0
 	for scanner.Scan() {
+		if bounded.N == 0 {
+			return errors.New("test timing input exceeds 64 MiB")
+		}
 		lines++
 		if lines > 500000 {
 			return errors.New("test timing record bound exceeded")
@@ -476,10 +483,14 @@ func writeTestTimings(input io.Reader, output io.Writer) error {
 		if err := json.Unmarshal(scanner.Bytes(), &row); err != nil {
 			return fmt.Errorf("invalid go test JSON at line %d: %w", lines, err)
 		}
+		if row.Action == "start" && row.Test == "" {
+			pending[row.Package] = true
+		}
 		if row.Action != "pass" && row.Action != "fail" && row.Action != "skip" {
 			continue
 		}
 		if row.Test == "" {
+			delete(pending, row.Package)
 			packages = append(packages, row)
 		} else if !strings.Contains(row.Test, "/") {
 			tests = append(tests, row)
@@ -487,6 +498,9 @@ func writeTestTimings(input io.Reader, output io.Writer) error {
 	}
 	if err := scanner.Err(); err != nil {
 		return err
+	}
+	if len(packages) == 0 || len(pending) != 0 {
+		return errors.New("timing capture is incomplete: missing terminal package result")
 	}
 	for _, group := range []struct {
 		name string
@@ -504,12 +518,6 @@ func writeTestTimings(input io.Reader, output io.Writer) error {
 				return err
 			}
 		}
-	}
-	if bounded.N <= 1 {
-		return errors.New("test timing input exceeds 64 MiB")
-	}
-	if len(packages) == 0 {
-		return errors.New("no terminal package result; timing capture is incomplete")
 	}
 	return nil
 }

@@ -469,3 +469,49 @@ func TestInternalMeasurementsUseSharedSafeProjectionAndMetricKinds(t *testing.T)
 		t.Fatal("null measurement admitted", reason)
 	}
 }
+
+func TestTimingsInterleavedPackages(t *testing.T) {
+	input := `{"Action":"start","Package":"a"}
+{"Action":"start","Package":"b"}
+{"Action":"pass","Package":"a","Elapsed":2}
+{"Action":"skip","Package":"b","Test":"TestB","Elapsed":1}
+`
+	var output bytes.Buffer
+	if err := writeTestTimings(strings.NewReader(input), &output); err == nil || !strings.Contains(err.Error(), "incomplete") || output.Len() != 0 {
+		t.Fatalf("unfinished package: err=%v output=%q", err, &output)
+	}
+	input += `{"Action":"skip","Package":"b","Elapsed":3}`
+	if err := writeTestTimings(strings.NewReader(input), &output); err != nil {
+		t.Fatal(err)
+	}
+	want := "Packages\n3.000s skip b \n2.000s pass a \nTop-level tests (subtests excluded)\n1.000s skip b TestB\n"
+	if output.String() != want {
+		t.Fatalf("report = %q, want %q", &output, want)
+	}
+}
+
+func TestTimingsInputSize(t *testing.T) {
+	const result = `{"Action":"pass","Package":"a"}`
+	// Pad each JSON record to 256 KiB, below the independent line limit.
+	const width = 256 << 10
+	const event = `{"Action":"output","Package":"a"}`
+	line := event + strings.Repeat(" ", width-len(event)-1) + "\n"
+	var chunks []io.Reader
+	for i := 1; i < testTimingInputLimit/width; i++ {
+		chunks = append(chunks, strings.NewReader(line))
+	}
+	last := result + strings.Repeat(" ", width-len(result)-1) + "\n"
+	chunks = append(chunks, strings.NewReader(last))
+	var output bytes.Buffer
+	if err := writeTestTimings(io.MultiReader(chunks...), &output); err != nil || output.Len() == 0 {
+		t.Fatalf("64 MiB: err=%v output=%q", err, &output)
+	}
+	for _, chunk := range chunks {
+		chunk.(*strings.Reader).Seek(0, io.SeekStart)
+	}
+	output.Reset()
+	chunks = append(chunks, strings.NewReader("{"))
+	if err := writeTestTimings(io.MultiReader(chunks...), &output); err == nil || !strings.Contains(err.Error(), "exceeds 64 MiB") || output.Len() != 0 {
+		t.Fatalf("64 MiB + 1: err=%v output=%q", err, &output)
+	}
+}
