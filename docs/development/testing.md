@@ -775,9 +775,11 @@ exclusive output inventory, readback, file/directory sync/Close failures,
 concurrency and killed/joined original writer children are separate controls.
 Process cuts establish no power-loss qualification. Missing prerequisites fail;
 ordinary gates cross-compile this profile and do not imply native execution.
-Signature and PKCS#8 semantic tests compile only on Linux with their genuine
-production consumer. Other platforms retain explicit refusal before native
-effects; no private signing helper is kept reachable only by their tests.
+Signature and native custody tests compile only on Linux with their genuine
+production consumer. Canonical PKCS#8 byte-codec tests belong to the portable
+`internal/encoding/ed25519key` package and run on Linux, Windows and macOS.
+Other platforms retain explicit refusal before native signing effects; no
+private signing helper is kept reachable only by its tests.
 
 The `network-preparation-linux` profile (`make network-preparation-check`,
 `network_preparation_native` tag) exercises the real three `ardents-next network
