@@ -33,8 +33,17 @@ func offlineAuthorityImport(source, dependency, local string, localImport bool) 
 			return importAllowed
 		}
 	}
-	if source == "cmd/ardents-custody/main.go" && dependency == modulePath+"/internal/domain/custody/command" {
-		return importAllowed
+	if source == "cmd/ardents-custody/main.go" {
+		switch local {
+		case "internal/domain/custody/command", "internal/host/artifacts", "internal/host/process":
+			return importAllowed
+		}
+	}
+	if local == "internal/host/artifacts" {
+		switch source {
+		case "internal/domain/custody/command/command.go", "internal/domain/custody/command/terminal_secret.go":
+			return importAllowed
+		}
 	}
 	switch source {
 	case "internal/domain/custody/command/terminal_secret.go":

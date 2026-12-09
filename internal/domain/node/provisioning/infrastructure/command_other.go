@@ -3,10 +3,11 @@
 package infrastructure
 
 import (
+	"context"
 	"errors"
 	"io"
 )
 
-func Run([]string, io.Writer) error {
+func Run(context.Context, []string, io.Writer) error {
 	return errors.New("infrastructure provisioning requires Linux")
 }

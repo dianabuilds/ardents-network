@@ -7,9 +7,7 @@ import (
 	"flag"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
@@ -18,7 +16,7 @@ import (
 
 // Public flags prepare the existing fixed genesis declaration. No JSON editing,
 // private key, assignment redraw, State acceptance or runtime work is needed.
-func runSourceInitialPlan(args []string, out io.Writer) error {
+func runSourceInitialPlan(parent context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("source prepare-initial-plan", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	values := make(map[string]*string)
@@ -45,9 +43,7 @@ func runSourceInitialPlan(args []string, out io.Writer) error {
 	if err != nil {
 		return artifacts.ErrInput
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	if err := prepareSourceInitialPlan(ctx, p, *values["output"], nil); err != nil {
 		return artifacts.Refuse(err, "source control failed")

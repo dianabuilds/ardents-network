@@ -13,7 +13,6 @@ import (
 	artifactio "github.com/dianabuilds/ardents-network/internal/host/artifacts"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -27,7 +26,7 @@ import (
 
 // These fixed initial and forward purposes each bind their role's exact target,
 // plan, original key directory and verified predecessor.
-func runNodeReleaseCommand(role nodeReleaseRole, args []string, out io.Writer, purpose nodeReleasePurpose) error {
+func runNodeReleaseCommand(parent context.Context, role nodeReleaseRole, args []string, out io.Writer, purpose nodeReleasePurpose) error {
 	artifacts, ok := role.artifacts()
 	if !ok {
 		return artifactio.ErrInput
@@ -44,9 +43,7 @@ func runNodeReleaseCommand(role nodeReleaseRole, args []string, out io.Writer, p
 		}
 		return fmt.Errorf("usage: ardents infrastructure sign-release %s sign-initial-release PUBLIC_PLAN PRIVATE_KEYS FRESH_METADATA FRESH_VERIFICATION", role)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	root, err := signNodeReleasePurpose(role, ctx, args, purpose, nil)
 	if err != nil {

@@ -212,20 +212,26 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 	if err != nil {
 		return 1
 	}
-	if json.NewEncoder(out).Encode(map[string]string{"operation": "route.receive", "phase": "listening", "outcome": "original-duty"}) != nil {
-		_ = server.Close()
-		return 2
+	if err := json.NewEncoder(artifacts.CommandOutput(ctx, out)).Encode(map[string]string{"operation": "route.receive", "phase": "listening", "outcome": "original-duty"}); err != nil {
+		// The readiness bytes can reach the observer before the writer has
+		// joined. A signal in that interval is still ordinary retirement.
+		if !errors.Is(err, ctx.Err()) {
+			_ = server.Close()
+			return 2
+		}
 	}
 	select {
 	case <-ctx.Done():
 	case <-server.Done():
 	}
 	err = server.Close()
+	report, finish := artifacts.FinalOutput(ctx, diagnostic)
+	defer finish()
 	if err != nil {
-		_ = json.NewEncoder(diagnostic).Encode(map[string]string{"operation": "route.receive", "phase": "joined", "outcome": "failed", "stage": framing.TerminalFailureStage(err)})
+		_ = json.NewEncoder(report).Encode(map[string]string{"operation": "route.receive", "phase": "joined", "outcome": "failed", "stage": framing.TerminalFailureStage(err)})
 		return 1
 	}
-	_ = json.NewEncoder(diagnostic).Encode(map[string]string{"operation": "route.receive", "phase": "joined", "outcome": "canceled"})
+	_ = json.NewEncoder(report).Encode(map[string]string{"operation": "route.receive", "phase": "joined", "outcome": "canceled"})
 	return 130
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/operator"
 	endpointcommand "github.com/dianabuilds/ardents-network/internal/domain/endpoint/command"
 	nodereceive "github.com/dianabuilds/ardents-network/internal/domain/node/receive"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 func run(ctx context.Context, arguments []string, out, diagnostic io.Writer) (code int) {
@@ -26,7 +28,20 @@ func run(ctx context.Context, arguments []string, out, diagnostic io.Writer) (co
 		}
 		if observation, valid := runtimeevent.ClassifyCommand(candidate, "command", "completed"); valid {
 			defer func() {
-				_ = runtimeevent.WriteCommand(diagnostic, observation.Operation, "command", runtimeevent.CommandExit(code))
+				report := diagnostic
+				if candidate == "application.link" {
+					if code == 0 {
+						report = artifacts.CommandOutput(ctx, diagnostic)
+					} else {
+						var finish context.CancelFunc
+						report, finish = artifacts.FinalOutput(ctx, diagnostic)
+						defer finish()
+					}
+				}
+				err := runtimeevent.WriteCommand(report, observation.Operation, "command", runtimeevent.CommandExit(code))
+				if candidate == "application.link" && code == 0 && err != nil && errors.Is(err, ctx.Err()) {
+					code = 2
+				}
 			}()
 		}
 	}

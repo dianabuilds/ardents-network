@@ -5,7 +5,8 @@
 //
 // Source recovery separately checks that no other process retains the original
 // Source principal. State still owns retained leases and its original repair
-// decision. Observations grant no signal, Release or startup authority.
+// decision. These observations grant no Release or startup authority. Local
+// CLI entry points use the separate interrupt context for joined shutdown.
 package process
 
 import "errors"

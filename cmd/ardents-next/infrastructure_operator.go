@@ -17,9 +17,9 @@ func runInfrastructureCommand(ctx context.Context, args []string, out, diagnosti
 	var err error
 	switch args[0] {
 	case "provision":
-		err = provisioning.Run(args[1:], out)
+		err = provisioning.Run(ctx, args[1:], out)
 	case "sign-release":
-		err = signing.Run(args[1:], out)
+		err = signing.Run(ctx, args[1:], out)
 	case "prepare-runtime-descriptor", "prepare-runtime-inventory",
 		"authenticate-initial", "authenticate-candidate":
 		return infrastructure.RunCommand(ctx, args, out)

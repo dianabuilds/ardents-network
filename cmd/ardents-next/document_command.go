@@ -10,12 +10,18 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/application/administration"
 	appconsole "github.com/dianabuilds/ardents-network/internal/application/console"
 	"github.com/dianabuilds/ardents-network/internal/application/document/localread"
+	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
 var errDocumentUsage = errors.New("invalid document command arguments")
 
 func runDocumentCommand(ctx context.Context, arguments []string, diagnostic io.Writer) int {
 	if err := executeDocumentCommand(ctx, arguments); err != nil {
+		if len(arguments) > 0 && arguments[0] == "link" {
+			var finish context.CancelFunc
+			diagnostic, finish = artifacts.FinalOutput(ctx, diagnostic)
+			defer finish()
+		}
 		if errors.Is(err, errDocumentUsage) {
 			fmt.Fprintln(diagnostic, participantUsage)
 			return 2
