@@ -94,11 +94,11 @@ func (root *Root) CommitState(generation Generation) error {
 	generationsRoot := filepath.Join(root.path, "generations")
 	final := filepath.Join(generationsRoot, generation.Name)
 	if _, err := os.Stat(final); os.IsNotExist(err) {
-		entries, scanErr := readBoundedDirectory(generationsRoot, maximumStateGenerations)
+		_, committed, scanErr := scanGenerationStaging(generationsRoot)
 		if scanErr != nil {
 			return fmt.Errorf("scan state generations: %w", scanErr)
 		}
-		if len(entries) >= maximumStateGenerations {
+		if committed >= maximumStateGenerations {
 			return ErrStateGenerationCapacity
 		}
 	} else if err != nil {

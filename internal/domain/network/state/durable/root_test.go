@@ -31,6 +31,9 @@ func TestStateGenerationCapacityPreservesHistory(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(path, "generations", refused.Name)); !os.IsNotExist(err) {
 		t.Fatalf("unexpected generation: %v", err)
 	}
+	if pointer, err := os.ReadFile(filepath.Join(path, "current")); err != nil || string(pointer) != last.Name+"\n" {
+		t.Fatalf("pointer after refusal: %q, %v", pointer, err)
+	}
 	if err := root.CommitState(last); err != nil {
 		t.Fatalf("exact retry: %v", err)
 	}
@@ -42,6 +45,9 @@ func TestStateGenerationCapacityPreservesHistory(t *testing.T) {
 	first := Generation{Name: fmt.Sprintf("%064x", 1), Epoch: []byte("epoch-0"), Inputs: [][]byte{[]byte("input")}, Activate: true}
 	if err := root.CommitState(first); err != nil {
 		t.Fatalf("activate existing: %v", err)
+	}
+	if pointer, err := os.ReadFile(filepath.Join(path, "current")); err != nil || string(pointer) != first.Name+"\n" {
+		t.Fatalf("pointer after activation: %q, %v", pointer, err)
 	}
 	if err := root.CommitState(last); err != nil {
 		t.Fatal(err)
@@ -57,6 +63,46 @@ func TestStateGenerationCapacityPreservesHistory(t *testing.T) {
 	current, values, err := reopened.LoadState()
 	if err != nil || current != last.Name || len(values) != 64 {
 		t.Fatalf("reopen: current=%q count=%d err=%v", current, len(values), err)
+	}
+}
+
+func TestStateGenerationCapacitySeparatesStaging(t *testing.T) {
+	path := t.TempDir()
+	root, err := Open(path, testLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for i := 1; i <= 63; i++ {
+		if err := root.CommitState(Generation{Name: fmt.Sprintf("%064x", i), Epoch: []byte("epoch")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staging := filepath.Join(path, "generations", generationStagingPrefix+"interrupted")
+	if err := os.WriteFile(staging, []byte("invalid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	next := Generation{Name: fmt.Sprintf("%064x", 64), Epoch: []byte("epoch"), Activate: true}
+	if err := root.CommitState(next); err == nil || errors.Is(err, ErrStateGenerationCapacity) {
+		t.Fatalf("invalid staging: %v", err)
+	}
+	if err := os.Remove(staging); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(staging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.CommitState(next); err != nil {
+		t.Fatalf("63 committed and one staging: %v", err)
+	}
+	if pointer, err := os.ReadFile(filepath.Join(path, "current")); err != nil || string(pointer) != next.Name+"\n" {
+		t.Fatalf("pointer: %q, %v", pointer, err)
+	}
+	if _, err := os.Stat(staging); err != nil {
+		t.Fatalf("staging lost: %v", err)
+	}
+	if err := root.CommitState(Generation{Name: fmt.Sprintf("%064x", 65), Epoch: []byte("epoch")}); !errors.Is(err, ErrStateGenerationCapacity) {
+		t.Fatalf("full capacity: %v", err)
 	}
 }
 
