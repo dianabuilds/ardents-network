@@ -807,6 +807,94 @@ func TestSessionLifecyclePhysicalCloseTimeoutIsNotQueueExpiry(t *testing.T) {
 	}
 }
 
+// closeGateConn holds the physical Close at its gate and reports that the
+// Close was reached.
+type closeGateConn struct {
+	*lifecycleConn
+	entered chan struct{}
+	gate    <-chan struct{}
+	once    sync.Once
+}
+
+func (c *closeGateConn) Close() error {
+	c.once.Do(func() { close(c.entered) })
+	<-c.gate
+	return c.lifecycleConn.Close()
+}
+
+// Stop seals the Session without performing or waiting for the physical
+// Close. Later output stays refused before any physical attempt, and the first
+// cause is retained. A started Session's reader retires it, including that
+// Close, once Stop cancels the context.
+func TestSessionLifecycleStopSealsBeforePhysicalClose(t *testing.T) {
+	for _, started := range []bool{false, true} {
+		name := "not-started"
+		if started {
+			name = "started"
+		}
+		t.Run(name, func(t *testing.T) {
+			physical := newLifecycleConn(false)
+			gate := make(chan struct{})
+			held := &closeGateConn{lifecycleConn: physical, entered: make(chan struct{}), gate: gate}
+			release := sync.OnceFunc(func() { close(gate) })
+			s := Prepare(context.Background(), held, time.Now().Add(5*time.Second), 32<<20, nil, false, &Budget{maximum: 64 << 20}, Handlers{})
+			if started {
+				s.Start()
+			}
+			// A failed assertion must not leave a Close held at the gate.
+			defer func() {
+				release()
+				go func() { _ = s.Close() }()
+			}()
+			l := lifecycleLane(t, s, 1)
+			cause := errors.New("original stop cause")
+			stopped := make(chan struct{})
+			go func() {
+				s.Stop(cause)
+				close(stopped)
+			}()
+			select {
+			case <-stopped:
+			case <-time.After(2 * time.Second):
+				t.Fatal("Stop waited for the physical Carrier's Close")
+			}
+			if s.Live() {
+				t.Error("stopped Session is still live")
+			}
+			if _, err := l.Write([]byte("late output")); !errors.Is(err, net.ErrClosed) {
+				t.Errorf("stopped Session did not refuse a lane write before output: %v", err)
+			}
+			if got := len(physical.writes); got != 0 {
+				t.Errorf("stopped Session started %d physical writes", got)
+			}
+			if started {
+				select {
+				case <-held.entered:
+				case <-time.After(2 * time.Second):
+					t.Fatal("started reader did not retire the canceled Session")
+				}
+			} else {
+				select {
+				case <-held.entered:
+					t.Error("Stop performed the physical Close itself")
+				default:
+				}
+			}
+			release()
+			joined := make(chan error, 1)
+			go func() { joined <- s.Close() }()
+			if err := lifecycleResult(t, joined); !errors.Is(err, cause) {
+				t.Fatalf("first stop cause lost: %v", err)
+			}
+			select {
+			case <-physical.closed:
+			default:
+				t.Fatal("Carrier was not closed")
+			}
+		})
+	}
+}
+
 func TestSessionLifecycleCloseJoinsBeforeResourceRelease(t *testing.T) {
 	physical := newLifecycleConn(false)
 	physical.readGate = make(chan struct{})

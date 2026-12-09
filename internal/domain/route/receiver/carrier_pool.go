@@ -142,7 +142,10 @@ func (c *pooledCarrier) release() error {
 	return err
 }
 
-func (p *nodePool) interrupt() {
+// interrupt seals admission and stops every ready session before it returns,
+// so no later physical output can start on an outgoing Carrier. Their physical
+// Close, which may still be completing, joins when the returned channel closes.
+func (p *nodePool) interrupt() <-chan struct{} {
 	p.mu.Lock()
 	p.closed = true
 	var sessions []*framing.Session
@@ -153,14 +156,25 @@ func (p *nodePool) interrupt() {
 	}
 	p.mu.Unlock()
 	for _, s := range sessions {
-		s.Retire(nil)
+		s.Stop(nil)
 	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		// The sessions are already stopped: Retire now only performs and joins
+		// each physical Close.
+		for _, s := range sessions {
+			s.Retire(nil)
+		}
+	}()
+	return stopped
 }
 
-// Close follows Receiver's borrower join. It also joins an owned late dial;
-// no result can publish after interrupt has sealed pool admission.
+// Close follows Receiver's borrower join. It also joins an owned late dial and
+// every interrupted Carrier's physical Close; no result can publish after
+// interrupt has sealed pool admission.
 func (p *nodePool) Close() error {
-	p.once.Do(func() { p.interrupt(); p.operations.Wait() })
+	p.once.Do(func() { <-p.interrupt(); p.operations.Wait() })
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.err
