@@ -10,9 +10,9 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
 	"github.com/dianabuilds/ardents-network/internal/domain/node/provisioning/networkdraft"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 // This declaration admits only closed-profile signing. The State authority is
@@ -30,7 +30,7 @@ func admitClosedProfileSigning(raw, prepared []byte, pin string) (*networkSignin
 	if preparationObject(raw, &plan, "schema", "reference_time", "state_authority_key", "profile") != nil || plan.Schema != "ardents-closed-profile-signing-plan-v1" {
 		return nil, errNetworkSigning
 	}
-	authorityPin, ok := canonicaldigest.Decode(plan.Authority)
+	authorityPin, ok := hex32.Decode(plan.Authority)
 	if !ok || authorityPin == [32]byte{} {
 		return nil, errNetworkSigning
 	}

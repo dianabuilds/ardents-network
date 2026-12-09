@@ -13,10 +13,10 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment/infrastructureinventory"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
@@ -76,7 +76,7 @@ func (s *infrastructureSnapshot) file(name string) ([]byte, bool) {
 func VerifyInfrastructure(ctx context.Context, root, pin string) (InfrastructureBundle, error) {
 	defer measurement.Begin(runtimeevent.EnrollmentVerify).End()
 
-	if !canonicaldigest.Valid(pin) {
+	if !hex32.Valid(pin) {
 		return InfrastructureBundle{}, ErrInput
 	}
 	s, err := loadInfrastructure(ctx, root, pin)

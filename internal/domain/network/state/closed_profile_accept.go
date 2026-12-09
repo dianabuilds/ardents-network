@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/durable"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 // ProfileReceipt confirms a committed profile identity, never current authority.
@@ -124,7 +124,7 @@ func (s *State) verifiedMembershipLocked(raw []byte, generation [32]byte, now ti
 }
 
 func closedProfileGeneration(encoded string) ([32]byte, error) {
-	generation, ok := canonicaldigest.Decode(encoded)
+	generation, ok := hex32.Decode(encoded)
 	if !ok {
 		return [32]byte{}, errors.New("state generation is invalid")
 	}

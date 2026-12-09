@@ -1,4 +1,4 @@
-package canonicaldigest
+package hex32
 
 import "encoding/hex"
 

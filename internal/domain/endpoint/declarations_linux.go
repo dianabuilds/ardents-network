@@ -12,15 +12,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/dianabuilds/ardents-network/internal/pathcheck"
 )
 
 func installedIdentity(encoded string) ([32]byte, error) {
-	value, ok := canonicaldigest.Decode(encoded)
+	value, ok := hex32.Decode(encoded)
 	if !ok {
 		return value, errors.New("installed identity is unavailable")
 	}

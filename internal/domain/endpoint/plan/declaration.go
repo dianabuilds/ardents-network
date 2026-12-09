@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 // Permission declares the local request/response paths and finite resource maxima.
@@ -335,7 +335,7 @@ func DecodeDeclaration(raw []byte) (Declaration, error) {
 	if request.Schema != "ardents-endpoint-installation-request-v1" {
 		return Declaration{}, errors.New("installation request schema is invalid")
 	}
-	if request.ManifestSHA256 != "" && !canonicaldigest.Valid(request.ManifestSHA256) {
+	if request.ManifestSHA256 != "" && !hex32.Valid(request.ManifestSHA256) {
 		return Declaration{}, errors.New("installation pin is invalid")
 	}
 	at, err := time.Parse(time.RFC3339Nano, request.ReferenceTime)

@@ -10,7 +10,7 @@ import (
 func TestProjectImportGrantsComeOnlyFromRegistry(t *testing.T) {
 	policy := readImportRegistry(t, repositoryRoot(t))
 	const source = "internal/domain/network/closedprofile/declaration.go"
-	const dependency = modulePath + "/internal/canonicaldigest"
+	const dependency = modulePath + "/internal/encoding/hex32"
 	if policy.allows(source, dependency) {
 		t.Fatal("unregistered edge was admitted")
 	}

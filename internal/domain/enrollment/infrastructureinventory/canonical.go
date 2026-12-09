@@ -8,7 +8,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 const schema = "ardents-infrastructure-enrollment-v1"
@@ -72,7 +72,7 @@ func Parse(raw []byte) (Facts, map[string]string, error) {
 		return Facts{}, nil, ErrInventory
 	}
 	for _, file := range Files(f.Invocation) {
-		if !canonicaldigest.Valid(d.Files[file.Name]) {
+		if !hex32.Valid(d.Files[file.Name]) {
 			return Facts{}, nil, ErrInventory
 		}
 	}

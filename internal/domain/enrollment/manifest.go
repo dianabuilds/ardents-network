@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
 
 const (
@@ -17,7 +17,7 @@ const (
 
 func matchesDigest(raw []byte, value string) bool {
 	digest := sha256.Sum256(raw)
-	return canonicaldigest.Valid(value) && hex.EncodeToString(digest[:]) == value
+	return hex32.Valid(value) && hex.EncodeToString(digest[:]) == value
 }
 
 func validName(name string) bool {
@@ -33,7 +33,7 @@ func parseManifest(raw []byte) (map[string]string, error) {
 	previous := ""
 	for line := range strings.SplitSeq(string(raw[:len(raw)-1]), "\n") {
 		parts := strings.Split(line, "  ")
-		if len(parts) != 2 || !canonicaldigest.Valid(parts[0]) || !validName(parts[1]) ||
+		if len(parts) != 2 || !hex32.Valid(parts[0]) || !validName(parts[1]) ||
 			parts[1] == "SHA256SUMS" || previous >= parts[1] || len(entries) == maximumFiles {
 			return nil, ErrInventory
 		}

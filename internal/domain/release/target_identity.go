@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/canonicaldigest"
+	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
 
@@ -273,7 +273,7 @@ func validateBuilderAttestations(value targetIdentityDescriptor) error {
 		// hex.EncodeToString of the authenticated digest, so a non-canonical
 		// encoding could never be accepted; refusing it here changes no
 		// reachable acceptance.
-		if !canonicaldigest.Valid(record.TargetSHA256) {
+		if !hex32.Valid(record.TargetSHA256) {
 			return errors.New("builder attestation has an invalid target digest")
 		}
 	}
