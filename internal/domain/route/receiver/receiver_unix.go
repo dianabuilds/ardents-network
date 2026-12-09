@@ -247,7 +247,7 @@ func (r *Receiver) run() {
 			if transport.IsClosedSharedPeerFailure(err) {
 				continue
 			}
-			if r.ctx.Err() == nil {
+			if r.ctx.Err() == nil || (err != r.ctx.Err() && !transport.IsSharedListenerStop(err)) {
 				r.record(err)
 			}
 			return

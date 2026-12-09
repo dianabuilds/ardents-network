@@ -190,7 +190,9 @@ func (listener *sharedListener) acceptLoop(timeout time.Duration) {
 		raw, err := listener.listener.Accept()
 		if err != nil {
 			listener.mu.Lock()
-			listener.acceptErr = err
+			if !listener.closed || !transport.IsSharedListenerStop(err) {
+				listener.acceptErr = err
+			}
 			listener.mu.Unlock()
 			return
 		}
@@ -278,7 +280,7 @@ func (listener *sharedListener) Close() error {
 				}
 			default:
 				listener.mu.Lock()
-				listener.closeErr = errors.Join(nativeErr, listener.cleanupErr)
+				listener.closeErr = errors.Join(nativeErr, listener.cleanupErr, listener.acceptErr)
 				listener.mu.Unlock()
 				return
 			}

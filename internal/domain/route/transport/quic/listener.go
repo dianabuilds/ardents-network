@@ -171,7 +171,7 @@ func (listener *sharedListener) dispatch(timeout time.Duration) {
 		connection, err := listener.listener.Accept(listener.lifetime)
 		if err != nil {
 			listener.mu.Lock()
-			if listener.lifetime.Err() == nil {
+			if listener.lifetime.Err() == nil || !transport.IsSharedListenerStop(err) {
 				listener.acceptErr = err
 			}
 			listener.mu.Unlock()
@@ -276,7 +276,7 @@ func (listener *sharedListener) Close() error {
 				<-reservation.released
 			}
 		}
-		listener.closeErr = errors.Join(listenErr, listener.transport.Close(), listener.socket.Close(), listener.cleanupErr)
+		listener.closeErr = errors.Join(listenErr, listener.transport.Close(), listener.socket.Close(), listener.cleanupErr, listener.acceptErr)
 	})
 	return listener.closeErr
 }

@@ -22,6 +22,49 @@ type interruptListener struct {
 	closed chan struct{}
 }
 
+type canceledAcceptListener struct {
+	transport.ClosedSharedCarrierListener
+	started chan struct{}
+	cause   error
+}
+
+func (listener *canceledAcceptListener) Accept(ctx context.Context, _ time.Duration) (transport.ClosedSharedCarrier, error) {
+	close(listener.started)
+	<-ctx.Done()
+	return transport.ClosedSharedCarrier{}, listener.cause
+}
+func (*canceledAcceptListener) Close() error { return nil }
+
+func TestReceiverRetainsAcceptFailureDuringCancellation(t *testing.T) {
+	independent := errors.New("original physical accept failure")
+	for _, tc := range []struct {
+		name        string
+		cause       error
+		wantFailure bool
+	}{
+		{"local interruption", context.Canceled, false},
+		{"independent failure", independent, true},
+		{"mixed interruption and failure", errors.Join(context.Canceled, independent), true},
+		{"mixed deadline and failure", errors.Join(context.DeadlineExceeded, independent), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			listener := &canceledAcceptListener{started: make(chan struct{}), cause: tc.cause}
+			r := &Receiver{ctx: ctx, cancel: cancel, listener: listener, done: make(chan struct{}), connections: make(map[net.Conn]struct{})}
+			go r.run()
+			<-listener.started
+			cancel()
+			err := r.Close()
+			if errors.Is(err, independent) != tc.wantFailure {
+				t.Fatalf("joined accept result = %v", err)
+			}
+			if !tc.wantFailure && err != nil {
+				t.Fatalf("local interruption became failure: %v", err)
+			}
+		})
+	}
+}
+
 func (listener *interruptListener) Close() error {
 	close(listener.closed)
 	return nil

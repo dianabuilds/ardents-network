@@ -280,6 +280,9 @@ the diagnostic stage alone is not such a witness. Any independent listener,
 physical, reservation or owner cleanup failure reports `failed` and exits 1,
 including a mixed result. The original Session and Receiver errors remain
 available, and all owners close before the final command report.
+An independent physical listener Accept failure remains in the joined result
+even when cancellation also interrupts the wait; an ordinary local listener
+interruption alone does not become a failure.
 
 ## Actual command composition and evidence
 

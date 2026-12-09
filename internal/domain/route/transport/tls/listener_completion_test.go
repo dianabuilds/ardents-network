@@ -18,6 +18,49 @@ type terminalTestListener struct {
 	accepts atomic.Int32
 }
 
+type failedAcceptListener struct {
+	started, release chan struct{}
+	cause            error
+}
+
+func (l *failedAcceptListener) Accept() (net.Conn, error) {
+	close(l.started)
+	<-l.release
+	return nil, l.cause
+}
+func (l *failedAcceptListener) Close() error { close(l.release); return nil }
+func (*failedAcceptListener) Addr() net.Addr { return nil }
+
+func TestSharedListenerCloseRetainsIndependentAcceptFailure(t *testing.T) {
+	failure := errors.New("native accept failure")
+	for _, tc := range []struct {
+		name  string
+		cause error
+		want  bool
+	}{
+		{"independent", failure, true},
+		{"mixed", errors.Join(net.ErrClosed, failure), true},
+		{"local close", net.ErrClosed, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			native := &failedAcceptListener{started: make(chan struct{}), release: make(chan struct{}), cause: tc.cause}
+			ctx, stop := context.WithCancel(context.Background())
+			listener := &sharedListener{listener: native, handshakes: make(chan struct{}, 1), results: make(chan handshakeResult, 1), acceptDone: make(chan struct{}), lifetime: ctx, stop: stop}
+			wait := make(chan error, 1)
+			go func() { _, err := listener.Accept(context.Background(), time.Second); wait <- err }()
+			<-native.started
+			result := listener.Close()
+			<-wait
+			if errors.Is(result, failure) != tc.want {
+				t.Fatalf("joined listener result = %v", result)
+			}
+			if !tc.want && result != nil {
+				t.Fatalf("local close failed: %v", result)
+			}
+		})
+	}
+}
+
 func (l *terminalTestListener) Accept() (net.Conn, error) {
 	l.accepts.Add(1)
 	<-l.closed

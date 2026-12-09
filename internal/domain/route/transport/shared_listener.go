@@ -43,6 +43,33 @@ type ClosedSharedCarrierListener interface {
 
 type sharedPeerFailure struct{ cause error }
 
+// IsSharedListenerStop recognizes only cancellation or local socket closure
+// throughout the error tree. A joined independent failure is never suppressed.
+func IsSharedListenerStop(err error) bool {
+	if err == nil {
+		return false
+	}
+	if err == context.Canceled || err == net.ErrClosed {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		children := joined.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !IsSharedListenerStop(child) {
+				return false
+			}
+		}
+		return true
+	}
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+		return IsSharedListenerStop(wrapped.Unwrap())
+	}
+	return false
+}
+
 func (failure *sharedPeerFailure) Error() string { return failure.cause.Error() }
 func (failure *sharedPeerFailure) Unwrap() error { return failure.cause }
 
