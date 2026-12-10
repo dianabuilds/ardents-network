@@ -124,3 +124,17 @@ func TestDocumentWorkerSocketInstancePeer(t *testing.T) {
 		t.Error("changed independent qualification inventory")
 	}
 }
+
+func TestLiveUnitPathPreservesSocketInstanceIdentity(t *testing.T) {
+	const prefix = "/org/freedesktop/systemd1/unit/"
+	for name, label := range map[string]string{
+		"ardents-endpoint.service":                                 "ardents_2dendpoint_2eservice",
+		"ardents-text-reader.socket":                               "ardents_2dtext_2dreader_2esocket",
+		"ardents-reader-lifetime@0-12-997.service":                 "ardents_2dreader_2dlifetime_400_2d12_2d997_2eservice",
+		"ardents-text-publisher@0-2-1355786_1355630-13100.service": "ardents_2dtext_2dpublisher_400_2d2_2d1355786_5f1355630_2d13100_2eservice",
+	} {
+		if got := liveUnitPath(name); got != prefix+label {
+			t.Errorf("live path for %s = %s, want %s", name, got, prefix+label)
+		}
+	}
+}

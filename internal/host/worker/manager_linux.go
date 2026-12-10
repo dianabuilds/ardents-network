@@ -90,33 +90,18 @@ func readCleanupProperties(ctx context.Context, instance Instance, query manager
 }
 
 func readFixedUnitProperties(ctx context.Context, unit, kind string, query managerQuery) (properties, properties, error) {
-	// The Endpoint and its two public activation sockets have fixed manager
-	// object paths. A name-path read can load inactive configuration. Each
-	// caller independently requires the exact active service or listening socket.
-	const root = "/org/freedesktop/systemd1/unit/"
-	switch unit {
-	case "ardents-endpoint.service":
-		return readPropertiesAtPath(ctx, root+"ardents_2dendpoint_2eservice", kind, query)
-	case "ardents-text-reader.socket":
-		return readPropertiesAtPath(ctx, root+"ardents_2dtext_2dreader_2esocket", kind, query)
-	case "ardents-text-publisher.socket":
-		return readPropertiesAtPath(ctx, root+"ardents_2dtext_2dpublisher_2esocket", kind, query)
-	}
-	path, err := loadedUnitPath(ctx, unit, query)
-	if err != nil {
-		return nil, nil, err
-	}
-	return readPropertiesAtPath(ctx, path, kind, query)
+	return readPropertiesAtPath(ctx, liveUnitPath(unit), kind, query)
 }
 
-func loadedUnitPath(ctx context.Context, unit string, query managerQuery) (string, error) {
-	var paths []string
-	answer, err := query(ctx, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "GetUnit", "s", unit)
-	if err != nil || answer.Type != "o" || json.Unmarshal(answer.Data, &paths) != nil || len(paths) != 1 || !strings.HasPrefix(paths[0], "/org/freedesktop/systemd1/unit/") {
-		return "", errors.New("document worker system manager binding is unavailable")
-	}
-	return paths[0], nil
+// Only fixed installed names or instances admitted by unitPeer reach this
+// function. Their alphabet requires four escapes in a D-Bus object label.
+// Reading by name can load inactive configuration. Admission requires the
+// active unit or original invocation; cleanup uses only the invocation path.
+func liveUnitPath(unit string) string {
+	return "/org/freedesktop/systemd1/unit/" + unitLabelEscapes.Replace(unit)
 }
+
+var unitLabelEscapes = strings.NewReplacer("_", "_5f", "-", "_2d", "@", "_40", ".", "_2e")
 
 func readPropertiesAtPath(ctx context.Context, path, kind string, query managerQuery) (properties, properties, error) {
 	unit, err := interfaceProperties(ctx, path, "Unit", query)

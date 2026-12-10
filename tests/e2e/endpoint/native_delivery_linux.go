@@ -236,12 +236,6 @@ func InstallNativeUnit(t *testing.T, requestPath, distribution, program string) 
 	return manifest, pin
 }
 
-// BuildNativeWorker obtains the static document worker for the chrooted unit.
-func BuildNativeWorker(t *testing.T, prebuilt string) []byte {
-	t.Helper()
-	return buildNativeProgram(t, prebuilt, "internal/application/filetransfer/worker")
-}
-
 func buildNativeProgram(t *testing.T, prebuilt, source string) []byte {
 	t.Helper()
 	if prebuilt != "" {

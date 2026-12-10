@@ -26,7 +26,7 @@ func buildLaunchReleases(t *testing.T, binary, base string, successor bool, pred
 	resources := NativeResources(t)
 	// The worker executable must be a genuine compiled text worker, not fixture
 	// placeholder bytes: socket activation spawns it under confinement.
-	resources["ardents-text-linux-amd64"] = BuildNativeWorker(t, "")
+	resources["ardents-text-linux-amd64"] = buildNativeProgram(t, "", "internal/application/filetransfer/worker")
 	var legacyCustody [][]byte
 	if predecessor != nil {
 		resources["ardents-linux-amd64"] = predecessor.Program
