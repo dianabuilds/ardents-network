@@ -625,6 +625,18 @@
       "invalid_environment": "Linux root cannot execute the selected permission-denial controls; no passing skips"
     },
     {
+      "id": "clocked-unit",
+      "state": "active",
+      "make_target": "clocked-unit",
+      "surface": "finite component tests using signed Network and Admission in the controlled guest, checked by the full core gate",
+      "prerequisites": [
+        "disposable Ubuntu or hosted guest with the declared Go and controlled UTC before test startup",
+        "original unprivileged account for permission-denial controls"
+      ],
+      "invalid_environment": "guest time or original test prerequisite unavailable",
+      "timeout": "15m"
+    },
+    {
       "id": "heapdump-capture",
       "state": "active",
       "make_target": "heapdump-capture",

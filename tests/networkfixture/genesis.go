@@ -20,7 +20,7 @@ import (
 func PrepareNetworkGenesis(t testing.TB, dir string) (networkfixture.ClosedSpec, issuer.Plan, issuance.Inventory) {
 	t.Helper()
 	start := time.Now().UTC().Truncate(time.Hour)
-	end := start.Add(time.Hour)
+	end := start.Add(2 * time.Hour)
 	_, authorityKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

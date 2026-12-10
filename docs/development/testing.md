@@ -2820,20 +2820,24 @@ prerequisites before running the isolated payload. Within that guest:
 
 | Checks | Command |
 | --- | --- |
-| Ordinary and race inventories | `make unit`, `make e2e`, `make quick-check`, `make check`, `make test-race` |
+| Clocked unit, process and complete inventories | `make clocked-unit`, `make e2e`, `make check`, `make test-race` |
 | Route, Admission and Custody | `make route-check`, `make hosting-check`, `make admission-check`, `make issuance-check`, `make custody-check` |
 | Pinned native Node processes | `make direct-network-check` and the registered `node-*-check` entry points |
 | Installed Endpoint qualification | `make text-worker-network-check`, `make execution-route-check`, the registered `connection-*-check` targets, and `make publication-timing-check` |
 
+`make unit` and `make quick-check` remain local checks. They run the
+clock-independent unit packages. The full gate adds `make clocked-unit` and
+the process profile, retaining the original package inventory and selectors.
+
 These targets use `scripts/test-guest-clock.py` before a group requiring
 hourly permissions. The clock runner accepts the disposable Ubuntu guest
-launched above or a GitHub-hosted Linux/macOS VM. Run cross-host profiles on
+launched above or a GitHub-hosted Linux, macOS or Windows VM. Run cross-host profiles on
 guests on the two required physical hosts with their original reachable
 transport and manager prerequisites. The local single-guest driver covers
 loopback and that guest's manager.
 
-GitHub-hosted Quality runs clock-sensitive groups in its disposable Linux and
-macOS guests. It sets the guest's UTC before each group, preserves the original
+GitHub-hosted Quality runs clock-sensitive groups in its disposable Linux,
+macOS and Windows guests. It sets the guest's UTC before each group, preserves the original
 selectors and timeouts, and restores the guest time after the group. Platform
 prerequisites and ownership stay in the original test drivers. Expiry transitions
 within tests use injected clock observations or the `testing/synctest` clock.
@@ -3523,6 +3527,22 @@ permission, authority, transport or recovery deadline is extended.
 It includes real client blind/finalize and stdlib PSS verification, opaque debit
 confirmation, quota retention, journal pairs/floors, faults, crash/replay and OTLP.
 CIRCL uses the populated reviewed module cache. No power-loss/rollback claim.
+
+For the pinned Docker profiles, launch Docker inside a disposable Ubuntu
+guest. Set UTC on the outer guest before starting Docker and pass the marker
+from the clock runner into the container. The container consumes that UTC
+through the guest kernel.
+
+```sh
+python3 scripts/test-guest-clock.py docker run --rm \
+  --env ARDENTS_TEST_CLOCK_ACTIVE \
+  -v "$PWD:/source:ro" -w /source \
+  golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea \
+  make admission-check
+```
+
+Use the same reviewed module cache and inputs when selecting
+`issuance-check`, `token-issuance-check` or `issuer-profile-check`.
 
 The active `issuer-profile-linux` profile uses `make issuer-profile-check` on the
 pinned Go 1.27.4 Linux image. It exercises Admission, its Issuerprofile/Issuance/Issuer children,

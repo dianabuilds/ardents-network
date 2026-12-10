@@ -17,7 +17,16 @@ def privileged(*args):
     return args if os.geteuid() == 0 else ("sudo", "-n", *args)
 
 
+def powershell(statement):
+    return command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                   "$ErrorActionPreference = 'Stop'; " + statement)
+
+
 def set_clock(at):
+    if sys.platform == "win32":
+        timestamp = at.strftime("%Y-%m-%dT%H:%M:%SZ")
+        powershell(f"Set-Date -Date ([DateTimeOffset]::Parse('{timestamp}').LocalDateTime) | Out-Null")
+        return
     if sys.platform == "darwin":
         date = ("/bin/date", "-u", at.strftime("%m%d%H%M%Y.%S"))
     else:
@@ -33,6 +42,15 @@ def suspension():
                    and Path("/sys/class/dmi/id/product_name").read_text().strip() == "Ardents UTC test guest")
     if not hosted and not local_guest:
         raise ValueError("a disposable Ardents QEMU guest or GitHub-hosted guest is required")
+    if sys.platform == "win32":
+        identity = powershell("$machine = Get-CimInstance Win32_ComputerSystem; "
+                              "'{0}/{1}' -f $machine.Manufacturer, $machine.Model")
+        if identity != "Microsoft Corporation/Virtual Machine":
+            raise ValueError("the Windows runner did not identify a Microsoft virtual machine")
+        running = powershell("(Get-Service W32Time).Status") == "Running"
+        if running:
+            powershell("Stop-Service W32Time")
+        return lambda: powershell("Start-Service W32Time") if running else None
     if sys.platform == "darwin":
         if not command("/usr/sbin/sysctl", "-n", "hw.model").startswith("VirtualMac"):
             raise ValueError("the macOS runner did not identify an Apple virtual machine")
@@ -67,6 +85,10 @@ def suspension():
 def run(args):
     if not args:
         raise ValueError("test command is required")
+    if os.environ.get("ARDENTS_TEST_CLOCK_ACTIVE") == "1":
+        # An outer guest owns time. This is also the handoff to its pinned
+        # Docker process profile, where the container shares guest UTC.
+        return subprocess.run(args, check=False).returncode
     restore_network_time = suspension()
     original = datetime.now(timezone.utc)
     started = time.monotonic()
@@ -79,7 +101,8 @@ def run(args):
         if not planned <= observed <= planned + timedelta(seconds=5):
             raise RuntimeError("guest UTC did not reach the controlled test position")
         print(f"Controlled test guest UTC: {observed.isoformat()}", file=sys.stderr, flush=True)
-        return subprocess.run(args, check=False).returncode
+        return subprocess.run(args, env={**os.environ, "ARDENTS_TEST_CLOCK_ACTIVE": "1"},
+                              check=False).returncode
     finally:
         try:
             set_clock(original + timedelta(seconds=time.monotonic() - started))

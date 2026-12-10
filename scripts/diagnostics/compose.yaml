@@ -23,6 +23,7 @@ x-base: &base
     QUALITY_CACHE_ROOT: /cache/quality
     ARDENTS_DIAGNOSTIC_IMAGE: ${ARDENTS_DIAGNOSTIC_IMAGE:-unrecorded}
     ARDENTS_DIAGNOSTIC_SOURCE_SHA: ${ARDENTS_DIAGNOSTIC_SOURCE_SHA:-unavailable}
+    ARDENTS_TEST_CLOCK_ACTIVE: ${ARDENTS_TEST_CLOCK_ACTIVE:-}
   tmpfs:
     - /tmp:rw,exec,size=1g,mode=1777
     - /run:rw,size=16m

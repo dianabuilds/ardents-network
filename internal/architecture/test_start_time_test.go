@@ -4,8 +4,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -19,11 +21,11 @@ func TestFixturesStartWithoutWallClockHour(t *testing.T) {
 				return
 			}
 			positions := token.NewFileSet()
-			file, err := parser.ParseFile(positions, path, nil, 0)
+			file, err := parser.ParseFile(positions, path, nil, parser.SkipObjectResolution)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, position := range wallClockHourDependencies(file) {
+			for _, position := range wallClockHourDependencies(positions, file) {
 				at := positions.Position(position)
 				t.Errorf("%s:%d: test fixture depends on the real UTC hour; use controlled fixture time", relativePath(t, root, path), at.Line)
 			}
@@ -49,9 +51,39 @@ func TestProfilePrerequisitesDoNotUseWallClockHour(t *testing.T) {
 	}
 }
 
-func wallClockHourDependencies(file *ast.File) []token.Pos {
+func TestProfileScriptsDoNotReadWallClockPhase(t *testing.T) {
+	root := repositoryRoot(t)
+	check := func(path string) {
+		for line, text := range strings.Split(string(readProjectFile(t, root, relativePath(t, root, path))), "\n") {
+			if scriptReadsWallClockPhase(text) {
+				t.Errorf("%s:%d: profile script reads the real clock phase; use controlled fixture time", relativePath(t, root, path), line+1)
+			}
+		}
+	}
+	check(filepath.Join(root, "Makefile"))
+	for _, tree := range []string{"scripts", "tests", ".github/workflows"} {
+		walk(t, filepath.Join(root, tree), func(path string, entry os.DirEntry) {
+			if entry.IsDir() {
+				return
+			}
+			switch filepath.Ext(path) {
+			case ".sh", ".bash", ".ps1", ".py", ".yml", ".yaml":
+				check(path)
+			}
+		})
+	}
+}
+
+var scriptClockPhase = regexp.MustCompile(`\bdate[ \t]+(?:(?:-u|--utc)[ \t]+)?['"]?\+%[HM](?:[ \t)'";]|$)|(?i:\(Get-Date[^)]*\)\.(?:Hour|Minute)\b)|\bdatetime\.now\([^)]*\)\.(?:hour|minute)\b`)
+
+func scriptReadsWallClockPhase(line string) bool {
+	return !strings.HasPrefix(strings.TrimSpace(line), "#") && scriptClockPhase.MatchString(line)
+}
+
+func wallClockHourDependencies(positions *token.FileSet, file *ast.File) []token.Pos {
+	bindings := testClockBindings(positions, file)
 	timePackage := clockImportName(file, "time", "time")
-	synthetic := syntheticTimeBodies(file)
+	synthetic := syntheticTimeBodies(file, bindings)
 	var violations []token.Pos
 	ast.Inspect(file, func(node ast.Node) bool {
 		if synthetic[node] {
@@ -63,8 +95,8 @@ func wallClockHourDependencies(file *ast.File) []token.Pos {
 				violations = append(violations, node.Pos())
 			}
 		case *ast.IfStmt:
-			facts := calendarFactsOf(node.Cond, timePackage)
-			if facts.wall && facts.phase {
+			facts := bindings.calendarFactsOf(node.Cond, timePackage)
+			if facts.wall && (facts.phase || facts.aligned && facts.equal) {
 				violations = append(violations, node.Cond.Pos())
 			}
 		case *ast.CallExpr:
@@ -76,8 +108,8 @@ func wallClockHourDependencies(file *ast.File) []token.Pos {
 			case "WaitAdmissionHour":
 				violations = append(violations, node.Pos())
 			case "Until", "Since":
-				if packageSelector(node.Fun, timePackage, selector.Sel.Name) && len(node.Args) == 1 {
-					facts := calendarFactsOf(node.Args[0], timePackage)
+				if bindings.packageSelector(node.Fun, timePackage, selector.Sel.Name) && len(node.Args) == 1 {
+					facts := bindings.calendarFactsOf(node.Args[0], timePackage)
 					if facts.wall && (facts.aligned || facts.phase) {
 						violations = append(violations, node.Pos())
 					}
@@ -86,12 +118,12 @@ func wallClockHourDependencies(file *ast.File) []token.Pos {
 				if len(node.Args) == 0 {
 					break
 				}
-				if packageSelector(node.Fun, timePackage, selector.Sel.Name) {
-					facts := calendarFactsOf(node.Args[0], timePackage)
+				if bindings.packageSelector(node.Fun, timePackage, selector.Sel.Name) {
+					facts := bindings.calendarFactsOf(node.Args[0], timePackage)
 					if facts.wall && facts.phase {
 						violations = append(violations, node.Pos())
 					}
-				} else if facts := calendarFactsOf(node, timePackage); facts.wall && facts.aligned && facts.addedHour {
+				} else if facts := bindings.calendarFactsOf(node, timePackage); facts.wall && facts.aligned && facts.addedHour {
 					violations = append(violations, node.Pos())
 				}
 			}
@@ -113,36 +145,91 @@ func clockImportName(file *ast.File, path, defaultName string) string {
 	return ""
 }
 
-func packageSelector(expression ast.Expr, packageName, name string) bool {
+type clockBindings struct {
+	uses         map[*ast.Ident]types.Object
+	values       map[types.Object]ast.Expr
+	declarations map[types.Object]*ast.FuncDecl
+}
+
+type clockFixtureImports struct{}
+
+func (clockFixtureImports) Import(path string) (*types.Package, error) {
+	pkg := types.NewPackage(path, filepath.Base(path))
+	pkg.MarkComplete()
+	return pkg, nil
+}
+
+// Resolve local declarations without loading a platform-specific build. Other
+// files and imported members are outside this check's scope. The type checker
+// continues through unresolved declarations and records the local bindings.
+func testClockBindings(positions *token.FileSet, file *ast.File) clockBindings {
+	info := types.Info{Uses: make(map[*ast.Ident]types.Object), Defs: make(map[*ast.Ident]types.Object)}
+	config := types.Config{Importer: clockFixtureImports{}, Error: func(error) {}}
+	_, _ = config.Check("fixture", positions, []*ast.File{file}, &info)
+	bindings := clockBindings{
+		uses:         info.Uses,
+		values:       make(map[types.Object]ast.Expr),
+		declarations: make(map[types.Object]*ast.FuncDecl),
+	}
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.FuncDecl:
+			bindings.declarations[info.Defs[node.Name]] = node
+		case *ast.AssignStmt:
+			if len(node.Lhs) == len(node.Rhs) {
+				for index, left := range node.Lhs {
+					if name, ok := left.(*ast.Ident); ok && info.Defs[name] != nil {
+						bindings.values[info.Defs[name]] = node.Rhs[index]
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			if len(node.Names) == len(node.Values) {
+				for index, name := range node.Names {
+					if obj := info.Defs[name]; obj != nil {
+						bindings.values[obj] = node.Values[index]
+					}
+				}
+			}
+		}
+		return true
+	})
+	return bindings
+}
+
+func (bindings clockBindings) packageSelector(expression ast.Expr, packageName, name string) bool {
 	selector, ok := expression.(*ast.SelectorExpr)
 	if !ok || selector.Sel.Name != name {
 		return false
 	}
 	pkg, ok := selector.X.(*ast.Ident)
-	return ok && pkg.Name == packageName && pkg.Obj == nil
+	if !ok || pkg.Name != packageName {
+		return false
+	}
+	_, imported := bindings.uses[pkg].(*types.PkgName)
+	return imported
 }
 
 // Only the callback passed to synctest owns the synthetic clock. Other
 // functions in the same file may still execute on wall time.
-func syntheticTimeBodies(file *ast.File) map[ast.Node]bool {
+func syntheticTimeBodies(file *ast.File, bindings clockBindings) map[ast.Node]bool {
 	pkg := clockImportName(file, "testing/synctest", "synctest")
 	bodies := make(map[ast.Node]bool)
-	named := make(map[*ast.Object]*ast.FuncDecl)
+	named := make(map[types.Object]*ast.FuncDecl)
 	registered := make(map[*ast.Ident]bool)
 	ast.Inspect(file, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
-		if !ok || !packageSelector(call.Fun, pkg, "Test") || len(call.Args) != 2 {
+		if !ok || !bindings.packageSelector(call.Fun, pkg, "Test") || len(call.Args) != 2 {
 			return true
 		}
 		switch callback := call.Args[1].(type) {
 		case *ast.FuncLit:
 			bodies[callback.Body] = true
 		case *ast.Ident:
-			if callback.Obj != nil {
-				if decl, ok := callback.Obj.Decl.(*ast.FuncDecl); ok && decl.Body != nil {
-					named[callback.Obj] = decl
-					registered[callback] = true
-				}
+			obj := bindings.uses[callback]
+			if decl := bindings.declarations[obj]; obj != nil && decl != nil && decl.Body != nil {
+				named[obj] = decl
+				registered[callback] = true
 			}
 		}
 		return true
@@ -150,8 +237,8 @@ func syntheticTimeBodies(file *ast.File) map[ast.Node]bool {
 	ast.Inspect(file, func(node ast.Node) bool {
 		name, ok := node.(*ast.Ident)
 		if ok {
-			if decl := named[name.Obj]; decl != nil && name != decl.Name && !registered[name] {
-				delete(named, name.Obj)
+			if obj := bindings.uses[name]; named[obj] != nil && !registered[name] {
+				delete(named, obj)
 			}
 		}
 		return true
@@ -163,21 +250,21 @@ func syntheticTimeBodies(file *ast.File) map[ast.Node]bool {
 }
 
 type calendarFacts struct {
-	wall, aligned, phase, addedHour bool
+	wall, aligned, phase, addedHour, equal bool
 }
 
 // Follow simple local bindings so naming a boundary or duration does not
 // hide the same dependency. This check is not an interprocedural analysis.
-func calendarFactsOf(expression ast.Expr, timePackage string) calendarFacts {
+func (bindings clockBindings) calendarFactsOf(expression ast.Expr, timePackage string) calendarFacts {
 	var facts calendarFacts
-	visited := make(map[*ast.Object]bool)
+	visited := make(map[types.Object]bool)
 	var inspect func(ast.Node) bool
 	inspect = func(node ast.Node) bool {
 		switch node := node.(type) {
 		case *ast.Ident:
-			if node.Obj != nil && !visited[node.Obj] {
-				visited[node.Obj] = true
-				if value := localClockValue(node); value != nil {
+			if obj := bindings.uses[node]; obj != nil && !visited[obj] {
+				visited[obj] = true
+				if value := bindings.values[obj]; value != nil {
 					ast.Inspect(value, inspect)
 				}
 			}
@@ -188,11 +275,15 @@ func calendarFactsOf(expression ast.Expr, timePackage string) calendarFacts {
 			}
 			switch selector.Sel.Name {
 			case "Now":
-				facts.wall = facts.wall || packageSelector(node.Fun, timePackage, "Now")
+				facts.wall = facts.wall || bindings.packageSelector(node.Fun, timePackage, "Now")
 			case "Hour", "Minute":
 				facts.phase = true
+			case "Equal":
+				name, identifier := selector.X.(*ast.Ident)
+				_, imported := bindings.uses[name].(*types.PkgName)
+				facts.equal = facts.equal || !identifier || !imported
 			case "Truncate", "Round", "Add":
-				if len(node.Args) == 1 && clockHourDuration(node.Args[0], timePackage) {
+				if len(node.Args) == 1 && bindings.clockHourDuration(node.Args[0], timePackage) {
 					if selector.Sel.Name == "Add" {
 						facts.addedHour = true
 					} else {
@@ -207,45 +298,24 @@ func calendarFactsOf(expression ast.Expr, timePackage string) calendarFacts {
 	return facts
 }
 
-func clockHourDuration(expression ast.Expr, timePackage string) bool {
-	seen := make(map[*ast.Object]bool)
-	for !packageSelector(expression, timePackage, "Hour") {
+func (bindings clockBindings) clockHourDuration(expression ast.Expr, timePackage string) bool {
+	seen := make(map[types.Object]bool)
+	for !bindings.packageSelector(expression, timePackage, "Hour") {
 		switch value := expression.(type) {
 		case *ast.ParenExpr:
 			expression = value.X
 		case *ast.Ident:
-			if value.Obj == nil || seen[value.Obj] {
+			obj := bindings.uses[value]
+			if obj == nil || seen[obj] {
 				return false
 			}
-			seen[value.Obj] = true
-			expression = localClockValue(value)
+			seen[obj] = true
+			expression = bindings.values[obj]
 		default:
 			return false
 		}
 	}
 	return true
-}
-
-func localClockValue(name *ast.Ident) ast.Expr {
-	switch decl := name.Obj.Decl.(type) {
-	case *ast.AssignStmt:
-		if len(decl.Lhs) == len(decl.Rhs) {
-			for i, expression := range decl.Lhs {
-				if identifier, ok := expression.(*ast.Ident); ok && identifier.Obj == name.Obj {
-					return decl.Rhs[i]
-				}
-			}
-		}
-	case *ast.ValueSpec:
-		if len(decl.Names) == len(decl.Values) {
-			for i, identifier := range decl.Names {
-				if identifier.Obj == name.Obj {
-					return decl.Values[i]
-				}
-			}
-		}
-	}
-	return nil
 }
 
 func TestWallClockHourDependencyCases(t *testing.T) {
@@ -269,6 +339,13 @@ func TestWallClockHourDependencyCases(t *testing.T) {
 			clock.Sleep(clock.Until(next))
 		}`, 1},
 		{"current minute gate", `func run() { if clock.Now().UTC().Minute() == 59 { panic("too late") } }`, 1},
+		{"current hour equality gate", `func run(start clock.Time) {
+			if !clock.Now().Truncate(clock.Hour).Equal(start) { panic("too late") }
+		}`, 1},
+		{"wire equality after selecting the current hour", `func run(expected []byte) {
+			wire := prepare(clock.Now().Truncate(clock.Hour))
+			if !bytes.Equal(wire, expected) { panic("changed wire data") }
+		}`, 0},
 		{"arithmetic wait", `func run() {
 			minute := clock.Now().UTC().Minute()
 			clock.Sleep(clock.Duration(60-minute) * clock.Minute)
@@ -290,17 +367,39 @@ func TestWallClockHourDependencyCases(t *testing.T) {
 		}) }`, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			imports := "package fixture\nimport (clock \"time\"; \"testing/synctest\")\n"
+			imports := "package fixture\nimport (clock \"time\"; \"bytes\"; \"testing/synctest\")\n"
 			if test.name == "direct hour wait" {
 				imports = "package fixture\nimport \"time\"\n"
 			}
-			file, err := parser.ParseFile(token.NewFileSet(), "fixture.go", imports+test.source, 0)
+			positions := token.NewFileSet()
+			file, err := parser.ParseFile(positions, "fixture.go", imports+test.source, parser.SkipObjectResolution)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := len(wallClockHourDependencies(file)); got != test.want {
+			if got := len(wallClockHourDependencies(positions, file)); got != test.want {
 				t.Errorf("wall-clock hour dependencies = %d, want %d", got, test.want)
 			}
 		})
+	}
+}
+
+func TestScriptWallClockPhaseCases(t *testing.T) {
+	for _, test := range []struct {
+		line string
+		want bool
+	}{
+		{`minute=$(date -u '+%M')`, true},
+		{`hour=$$(date --utc +%H)`, true},
+		{`if ((Get-Date).Minute -gt 45) { exit 2 }`, true},
+		{`if datetime.now(timezone.utc).minute == 59:`, true},
+		{`date -u -Ins`, false},
+		{`month=$(date -u +%m)`, false},
+		{`date -u -s "$guest_utc" -Ins`, false},
+		{`print(fixture_time.minute)`, false},
+		{`# minute=$(date -u '+%M')`, false},
+	} {
+		if got := scriptReadsWallClockPhase(test.line); got != test.want {
+			t.Errorf("scriptReadsWallClockPhase(%q) = %t, want %t", test.line, got, test.want)
+		}
 	}
 }
