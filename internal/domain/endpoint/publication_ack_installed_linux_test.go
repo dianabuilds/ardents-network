@@ -777,7 +777,7 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 	}
 }
 
-// This separately selected profile keeps real clocks unchanged. Its longer
+// This separately selected profile leaves the guest clock running. Its longer
 // qualification bound grants no additional Stock, Registration lifetime or retry.
 func TestInstalledPublicationElapsedTCP(t *testing.T) {
 	if os.Geteuid() == 0 {

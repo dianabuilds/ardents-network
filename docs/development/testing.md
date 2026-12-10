@@ -1373,12 +1373,12 @@ retirement remains the only erasure boundary. Read-only private observation
 after writer join supplies no new runtime authority or successful substitute.
 
 `make publication-timing-check` separately selects
-`TestInstalledPublicationElapsedTCP` with unchanged real clocks, the
-same fixed artifact and genuine owners, a fifteen-minute test deadline and
-920-second unit bound. TCP/TLS must execute delayed initial ACK,
-automatic creation+300s refresh and bounded overlap subcases. Original finite
-Stock and Registration bounds remain unchanged; missing time in the original
-token hour is an invalid environment. The [profile owner](../../tests/qualification/publication-timing/README.md)
+`TestInstalledPublicationElapsedTCP` in a disposable Ubuntu guest. Set the
+guest's UTC before starting the fixed artifact, then let its clock run through
+the fifteen-minute test deadline and 920-second unit bound. TCP/TLS must execute
+delayed initial ACK, automatic creation+300s refresh and bounded overlap
+subcases. Original finite Stock and Registration bounds remain unchanged.
+The [profile owner](../../tests/qualification/publication-timing/README.md)
 defines independent timing brackets, real capsule success/refusal controls,
 exact retry, required evidence and physical join. It changes no ordinary
 execution-route limit and establishes no full Service or privacy qualification.
