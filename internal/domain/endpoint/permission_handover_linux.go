@@ -295,7 +295,7 @@ func awaitPermissionResponseAnchored(ctx context.Context, path string, digest [3
 				clear(raw)
 				return err
 			}
-			err = holder.ImportBound(bounded, digest, raw, func() error {
+			err = holder.ImportContext(bounded, digest, raw, func() error {
 				return errors.Join(bounded.Err(), check(), parent.current())
 			})
 			clear(raw)

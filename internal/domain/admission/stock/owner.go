@@ -149,26 +149,15 @@ func (o *Owner) Request(maxima [3]uint32) ([]byte, [32]byte, error) {
 }
 
 func (o *Owner) Import(digest [32]byte, raw []byte) error {
-	return o.ImportContext(context.Background(), digest, raw)
+	return o.ImportContext(context.Background(), digest, raw, nil)
 }
 
 // ImportContext verifies the signed response against the retained request and
 // checks the live caller immediately before committing it under the owner lock.
-func (o *Owner) ImportContext(ctx context.Context, digest [32]byte, raw []byte) error {
-	return o.importPermission(ctx, digest, raw, nil)
-}
-
-// ImportBound also requires the original external handover to be current.
-// The check runs after independent authority observation and before acquiring
-// the state lock. It cannot confer authority or reenter Stock.
-func (o *Owner) ImportBound(ctx context.Context, digest [32]byte, raw []byte, checkHandover func() error) error {
-	if checkHandover == nil {
-		return errors.New("permission handover check unavailable")
-	}
-	return o.importPermission(ctx, digest, raw, checkHandover)
-}
-
-func (o *Owner) importPermission(ctx context.Context, digest [32]byte, raw []byte, checkHandover func() error) error {
+// An optional check verifies the original handover after independent authority
+// observation and before acquiring the state lock. It cannot confer authority
+// or reenter Stock.
+func (o *Owner) ImportContext(ctx context.Context, digest [32]byte, raw []byte, checkHandover func() error) error {
 	if ctx == nil {
 		return errors.New("holder unavailable")
 	}
