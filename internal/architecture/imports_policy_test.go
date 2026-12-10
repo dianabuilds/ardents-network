@@ -73,10 +73,10 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 	}
 	local, localImport := strings.CutPrefix(dependency, modulePath+"/")
 	if source == "internal/domain/endpoint/publisher/snapshot_storage_linux.go" && local == "internal/host/artifacts" ||
-		source == "internal/domain/endpoint/publisher/snapshot_unix.go" && local == "internal/application/document" {
+		source == "internal/domain/endpoint/publisher/snapshot_unix.go" && local == "internal/application/filetransfer" {
 		return true
 	}
-	if source == "internal/application/document/localread/presentation_stage_linux.go" && dependency == "golang.org/x/sys/unix" {
+	if source == "internal/application/filetransfer/localread/presentation_stage_linux.go" && dependency == "golang.org/x/sys/unix" {
 		return true
 	}
 	if source == "internal/host/durablefile/lease_windows.go" && dependency == "golang.org/x/sys/windows" {
@@ -96,7 +96,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		}
 		return allowedStandardImport(dependency)
 	}
-	const localRead = "internal/application/document/localread"
+	const localRead = "internal/application/filetransfer/localread"
 	if local == localRead {
 		return source == "cmd/ardents-next/document_command.go" || path.Dir(source) == localRead && strings.HasSuffix(source, "_test.go")
 	}
@@ -106,15 +106,15 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		}
 		switch path.Base(source) {
 		case "read.go":
-			return local == "internal/application/document" || local == "internal/application/endpointstream" || local == "internal/application/endpointstream/client" || local == "internal/application/endpointstream/targetlink"
+			return local == "internal/application/filetransfer" || local == "internal/application/endpointstream" || local == "internal/application/endpointstream/client" || local == "internal/application/endpointstream/targetlink"
 		case "plain_text_test.go":
-			return local == "internal/application/document"
+			return local == "internal/application/filetransfer"
 		case "command_linux_test.go", "command_process_linux_test.go", "presentation_stage_linux_test.go":
-			return local == "internal/application/document" || local == "internal/application/endpointstream"
+			return local == "internal/application/filetransfer" || local == "internal/application/endpointstream"
 		case "socket_linux_test.go":
 			return local == "internal/application/endpointstream" || local == "internal/application/endpointstream/server"
 		case "failure.go", "failure_linux_test.go":
-			return local == "internal/application/document" || local == "internal/application/endpointstream"
+			return local == "internal/application/filetransfer" || local == "internal/application/endpointstream"
 		case "command_outcome_linux_test.go", "failure_test.go", "peer_linux_test.go", "output_cleanup_linux_test.go":
 			return local == "internal/application/endpointstream"
 		}
@@ -142,7 +142,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 	if local == endpointClient {
 		switch source {
 		case "cmd/ardents-next/stream_command.go",
-			"internal/application/document/reader_connection_aai3_linux_test.go",
+			"internal/application/filetransfer/reader_connection_aai3_linux_test.go",
 			"internal/application/endpointstream/server/cleanup_linux_test.go",
 			"internal/application/endpointstream/server/lifecycle_linux_test.go",
 			"internal/application/endpointstream/server/binary_conformance_linux_test.go",
@@ -175,7 +175,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 	if local == endpointServer {
 		switch source {
 		case "internal/application/administration/byte_stream_linux.go",
-			"internal/application/document/reader_connection_aai3_linux_test.go",
+			"internal/application/filetransfer/reader_connection_aai3_linux_test.go",
 			"internal/application/endpointstream/server/lifecycle_linux_test.go",
 			"internal/application/endpointstream/server/binary_conformance_linux_test.go",
 			"internal/application/endpointstream/server/transport_linux_test.go",
@@ -503,7 +503,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 	if zoneDependency {
 		return domainPackageBoundaryPermits(source, dependency, owner)
 	}
-	if (source == "internal/domain/endpoint/reader/operation_unix.go" || source == "internal/domain/endpoint/reader/byte_stream_unix.go") && dependency == modulePath+"/internal/application/document" {
+	if (source == "internal/domain/endpoint/reader/operation_unix.go" || source == "internal/domain/endpoint/reader/byte_stream_unix.go") && dependency == modulePath+"/internal/application/filetransfer" {
 		return true
 	}
 
@@ -523,7 +523,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		case "tests/e2e/endpoint/document_reader_peer_linux_test.go", "tests/e2e/endpoint/document_reader_socket_linux_test.go", "tests/e2e/endpoint/stream_exchange_linux_test.go":
 			return dependency == modulePath+"/internal/application/endpointstream"
 		case "tests/e2e/endpoint/document_reader_process_linux_test.go", "tests/e2e/endpoint/document_reader_linux_test.go":
-			return dependency == modulePath+"/internal/application/endpointstream" || dependency == modulePath+"/internal/application/document"
+			return dependency == modulePath+"/internal/application/endpointstream" || dependency == modulePath+"/internal/application/filetransfer"
 		case "cmd/ardents-next/stream_command.go":
 			return dependency == modulePath+"/internal/application/endpointstream/client"
 		case "cmd/ardents-next/document_command.go":
@@ -532,7 +532,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 	}
 	if source == "internal/domain/endpoint/endpoint_journey_native_linux_test.go" || source == "internal/domain/endpoint/document_command_installed_linux_test.go" {
 		switch dependency {
-		case modulePath + "/internal/application/administration", modulePath + "/internal/application/endpointstream", modulePath + "/internal/application/document":
+		case modulePath + "/internal/application/administration", modulePath + "/internal/application/endpointstream", modulePath + "/internal/application/filetransfer":
 			return true
 		}
 	}
@@ -542,23 +542,23 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 	// the installed reader adapter does. It owns no Application server.
 	if source == "internal/domain/endpoint/latency_native_linux_test.go" {
 		switch dependency {
-		case modulePath + "/internal/application/endpointstream", modulePath + "/internal/application/document":
+		case modulePath + "/internal/application/endpointstream", modulePath + "/internal/application/filetransfer":
 			return true
 		}
 	}
-	if source == "internal/domain/execution/runtime/document_init_linux.go" && dependency == modulePath+"/internal/application/document" {
+	if source == "internal/domain/execution/runtime/document_init_linux.go" && dependency == modulePath+"/internal/application/filetransfer" {
 		return true
 	}
-	if (source == "internal/domain/execution/runtime/document_publisher_linux.go" || source == "internal/domain/execution/runtime/document_publisher_linux_test.go") && dependency == modulePath+"/internal/application/document" {
+	if (source == "internal/domain/execution/runtime/document_publisher_linux.go" || source == "internal/domain/execution/runtime/document_publisher_linux_test.go") && dependency == modulePath+"/internal/application/filetransfer" {
 		return true
 	}
-	if (source == "internal/domain/execution/runtime/byte_stream.go" || source == "internal/domain/execution/runtime/byte_stream_linux.go") && dependency == modulePath+"/internal/application/document" {
+	if (source == "internal/domain/execution/runtime/byte_stream.go" || source == "internal/domain/execution/runtime/byte_stream_linux.go") && dependency == modulePath+"/internal/application/filetransfer" {
 		return true
 	}
 	if (source == "internal/domain/execution/runtime/stream_contract.go" || source == "internal/domain/execution/runtime/stream_contract_test.go") && dependency == modulePath+"/internal/application/endpointstream" {
 		return true
 	}
-	if source == "internal/domain/execution/runtime/document_reader_linux.go" && dependency == modulePath+"/internal/application/document" {
+	if source == "internal/domain/execution/runtime/document_reader_linux.go" && dependency == modulePath+"/internal/application/filetransfer" {
 		return true
 	}
 	if (source == "internal/domain/execution/runtime/document_reader_linux.go" || source == "internal/domain/execution/runtime/document_reader_handoff.go") && dependency == modulePath+"/internal/application/endpointstream" {
@@ -653,16 +653,16 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		}
 	}
 
-	if source == "internal/domain/endpoint/reader/result.go" && (dependency == modulePath+"/internal/application/endpointstream" || dependency == modulePath+"/internal/application/document") {
+	if source == "internal/domain/endpoint/reader/result.go" && (dependency == modulePath+"/internal/application/endpointstream" || dependency == modulePath+"/internal/application/filetransfer") {
 		return true
 	}
-	if (source == "internal/domain/endpoint/publisher/publisher_unix.go" || source == "internal/domain/endpoint/publisher/opening_unix.go" || source == "internal/domain/endpoint/publisher/byte_stream_unix.go") && dependency == modulePath+"/internal/application/document" {
+	if (source == "internal/domain/endpoint/publisher/publisher_unix.go" || source == "internal/domain/endpoint/publisher/opening_unix.go" || source == "internal/domain/endpoint/publisher/byte_stream_unix.go") && dependency == modulePath+"/internal/application/filetransfer" {
 		return true
 	}
 	if source == "internal/domain/endpoint/publisher/byte_stream_unix.go" && dependency == modulePath+"/internal/application/endpointstream" {
 		return true
 	}
-	if source == "internal/domain/endpoint/publisher/contract.go" && dependency == modulePath+"/internal/application/document" {
+	if source == "internal/domain/endpoint/publisher/contract.go" && dependency == modulePath+"/internal/application/filetransfer" {
 		return true
 	}
 	if dependency == modulePath+"/internal/diagnostics/runtimeevent" {

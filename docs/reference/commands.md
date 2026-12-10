@@ -1063,7 +1063,7 @@ Component conformance and installed journey results remain separate evidence;
 command success does not establish full host qualification.
 
 The installed document worker is built from
-`./internal/application/document/worker`. The systemd units invoke its fixed
+`./internal/application/filetransfer/worker`. The systemd units invoke its fixed
 `worker-reader` and `worker-publisher` entrypoints with no additional
 arguments. The worker audits inherited descriptors before the fixed exchange.
 Ordinary failure diagnostics contain no destination, content or underlying

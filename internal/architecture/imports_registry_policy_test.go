@@ -48,11 +48,11 @@ func TestProjectImportRegistryKeepsExactSourceScopes(t *testing.T) {
 	}{
 		{"tests/e2e/service/admission_custody_process_test.go", modulePath + "/internal/domain/admission", true},
 		{"tests/e2e/service/unregistered_test.go", modulePath + "/internal/domain/admission", false},
-		{"tests/e2e/service/unregistered_test.go", modulePath + "/internal/application/document", true},
-		{"tests/e2e/service/production.go", modulePath + "/internal/application/document", false},
-		{"tests/e2e/service/nested/unregistered_test.go", modulePath + "/internal/application/document", true},
+		{"tests/e2e/service/unregistered_test.go", modulePath + "/internal/application/filetransfer", true},
+		{"tests/e2e/service/production.go", modulePath + "/internal/application/filetransfer", false},
+		{"tests/e2e/service/nested/unregistered_test.go", modulePath + "/internal/application/filetransfer", true},
 		{"tests/e2e/service/nested/unregistered_test.go", modulePath + "/internal/domain/admission", false},
-		{"tests/new-scenario/unregistered_test.go", modulePath + "/internal/application/document", true},
+		{"tests/new-scenario/unregistered_test.go", modulePath + "/internal/application/filetransfer", true},
 	} {
 		if got := policy.allows(tc.source, tc.dependency); got != tc.want {
 			t.Errorf("test-only %s -> %s: got %t want %t", tc.source, tc.dependency, got, tc.want)

@@ -8,8 +8,8 @@ import (
 	"errors"
 	"io"
 
-	"github.com/dianabuilds/ardents-network/internal/application/document"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
+	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 )
 
@@ -17,7 +17,7 @@ import (
 // with one bounded selected snapshot. The document Application owns its protocol semantics;
 // Execution retains artifact, Job, operation and original descendant cleanup.
 func (owner *Owner) LaunchPublisher(ctx context.Context, principal [32]byte, snapshot []byte) (*Invocation, error) {
-	if len(snapshot) > document.MaximumBytes {
+	if len(snapshot) > filetransfer.MaximumBytes {
 		return nil, errors.New("document snapshot is invalid")
 	}
 	body := bytes.Clone(snapshot)
@@ -50,11 +50,11 @@ func (invocation *Invocation) servePublisherAttachment(source io.ReaderAt, size 
 	invocation.publisherInput = &publisherConnectionInput{incoming: make(chan endpointstream.Stream)}
 	go func() {
 		defer close(invocation.observationDone)
-		var result document.PublisherWorkerResult
+		var result filetransfer.PublisherWorkerResult
 		if source != nil {
-			result = document.ServeWorkerSnapshot(invocation.job.Context(), invocation.activation.Attachment, invocation.publisherInput.incoming, source, size)
+			result = filetransfer.ServeWorkerSnapshot(invocation.job.Context(), invocation.activation.Attachment, invocation.publisherInput.incoming, source, size)
 		} else {
-			result = document.ServeWorkerConnections(invocation.job.Context(), invocation.activation.Attachment, invocation.publisherInput.incoming)
+			result = filetransfer.ServeWorkerConnections(invocation.job.Context(), invocation.activation.Attachment, invocation.publisherInput.incoming)
 		}
 		wasLive := invocation.job.Retire()
 		invocation.observationError = result.SnapshotRead

@@ -493,7 +493,7 @@ func journeyPrebuildBinaries(t *testing.T, repoRoot string) (string, string) {
 		t.Fatalf("prebuild consumer: %v: %s", err, out)
 	}
 	workerPath := filepath.Join(dir, "ardents-document-worker")
-	worker := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w", "-o", workerPath, "./internal/application/document/worker")
+	worker := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w", "-o", workerPath, "./internal/application/filetransfer/worker")
 	worker.Dir = repoRoot
 	worker.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := worker.CombinedOutput(); err != nil {
@@ -1117,7 +1117,7 @@ func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, st
 	}
 	participant := build("journey.test", "./tests/e2e/endpointinstalled", "test", "-c", "-tags=endpoint_pair_native,document_worker_installed", "-trimpath", "-buildvcs=false", "-ldflags=-w")
 	next := build("ardents-next", "./cmd/ardents-next", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w")
-	workerPath := build("ardents-document-worker", "./internal/application/document/worker", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w")
+	workerPath := build("ardents-document-worker", "./internal/application/filetransfer/worker", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w")
 	return participant, next, workerPath
 }
 

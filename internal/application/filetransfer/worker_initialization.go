@@ -1,0 +1,135 @@
+package filetransfer
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"io"
+)
+
+const workerFrameLimit = 16 << 10
+
+const (
+	snapshotWorkerInit = "ARDSRC01"
+	sourceRequestFrame = 7
+	sourceBlockFrame   = 8
+)
+
+// workerInitialization is volatile, destination-free input. Its nonce is a
+// job correlation guard, never evidence that a launch is confined.
+type workerInitialization struct {
+	mode     WorkerMode
+	nonce    [32]byte
+	digest   [32]byte
+	snapshot []byte
+	sourced  bool
+}
+
+func readWorkerInitialization(input io.Reader, expected WorkerMode) (workerInitialization, error) {
+	var header [77]byte
+	if input == nil || (expected != ReaderWorker && expected != PublisherWorker && expected != ByteStreamWorker) {
+		return workerInitialization{}, errors.New("document worker initialization is invalid")
+	}
+	if _, err := io.ReadFull(input, header[:]); err != nil {
+		return workerInitialization{}, err
+	}
+	length := binary.BigEndian.Uint32(header[41:45])
+	mode := WorkerMode(header[8])
+	switch string(header[:8]) {
+	case "ARDTWP01":
+		if mode != expected || mode == ByteStreamWorker || length > MaximumBytes || (mode != PublisherWorker && length != 0) {
+			return workerInitialization{}, errors.New("document worker initialization is invalid")
+		}
+	case snapshotWorkerInit:
+		if mode != PublisherWorker || expected != PublisherWorker || length != 0 {
+			return workerInitialization{}, errors.New("snapshot source worker initialization is invalid")
+		}
+	case "ARDSWP01":
+		if mode != ByteStreamWorker || length != 0 {
+			return workerInitialization{}, errors.New("byte-stream worker initialization is invalid")
+		}
+	default:
+		return workerInitialization{}, errors.New("worker initialization is invalid")
+	}
+	initial := workerInitialization{mode: mode, sourced: string(header[:8]) == snapshotWorkerInit}
+	copy(initial.nonce[:], header[9:41])
+	copy(initial.digest[:], header[45:77])
+	if initial.nonce == [32]byte{} {
+		return workerInitialization{}, errors.New("document worker identity is invalid")
+	}
+	initial.snapshot = make([]byte, length)
+	if _, err := io.ReadFull(input, initial.snapshot); err != nil {
+		return workerInitialization{}, err
+	}
+	if sha256.Sum256(initial.snapshot) != initial.digest {
+		return workerInitialization{}, errors.New("document worker snapshot is invalid")
+	}
+	return initial, nil
+}
+
+func writeWorkerReadiness(output io.Writer, initial workerInitialization) error {
+	var ready [72]byte
+	copy(ready[:], "ARDTWR01")
+	copy(ready[8:40], initial.nonce[:])
+	copy(ready[40:], initial.digest[:])
+	return writeWorkerBytes(output, ready[:])
+}
+
+type workerFrame struct {
+	current *workerStream
+	kind    byte
+	id      uint32
+	body    []byte
+}
+
+// A supplied scratch buffer backs the body only until it is used again.
+// Without scratch, the returned frame owns its body.
+func readWorkerFrame(input io.Reader, scratch ...*[workerFrameLimit]byte) (workerFrame, error) {
+	var header [9]byte
+	if _, err := io.ReadFull(input, header[:]); err != nil {
+		return workerFrame{}, err
+	}
+	kind, id, size := header[0], binary.BigEndian.Uint32(header[1:5]), binary.BigEndian.Uint32(header[5:])
+	valid := id != 0 && ((kind == 1 || kind == 4) && size == 0 || kind == 2 && size > 0 && size <= workerFrameLimit || kind == 3 && size == 4 || kind == 5 && size == 1 || kind == sourceBlockFrame && size <= workerFrameLimit)
+	if !valid {
+		return workerFrame{}, errors.New("document worker frame is invalid")
+	}
+	var body []byte
+	if len(scratch) == 0 {
+		body = make([]byte, size)
+	} else {
+		body = scratch[0][:size:size]
+	}
+	if _, err := io.ReadFull(input, body); err != nil {
+		return workerFrame{}, err
+	}
+	return workerFrame{kind: kind, id: id, body: body}, nil
+}
+
+func writeWorkerFrame(output io.Writer, frame workerFrame) error {
+	var header [9]byte
+	header[0] = frame.kind
+	binary.BigEndian.PutUint32(header[1:5], frame.id)
+	binary.BigEndian.PutUint32(header[5:], uint32(len(frame.body)))
+	if err := writeWorkerBytes(output, header[:]); err != nil {
+		return err
+	}
+	return writeWorkerBytes(output, frame.body)
+}
+
+func writeWorkerBytes(output io.Writer, body []byte) error {
+	for len(body) > 0 {
+		n, err := output.Write(body)
+		if n < 0 || n > len(body) {
+			return io.ErrShortWrite
+		}
+		body = body[n:]
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
+}

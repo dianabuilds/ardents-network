@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/application/document"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
+	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
@@ -477,7 +477,7 @@ func (p *latencyParticipant) warmLoop(ctx context.Context, t *testing.T, link st
 			return opened, err
 		}
 		readBegan := time.Now()
-		readErr := document.ReceiveFile(bounded, stream, io.Discard)
+		readErr := filetransfer.ReceiveFile(bounded, stream, io.Discard)
 		elapsed := time.Since(began)
 		t.Logf("warm read open=%v exchange=%v total=%v err=%v", opened, time.Since(readBegan), elapsed, readErr)
 		return elapsed, errors.Join(readErr, stream.Close())
@@ -580,7 +580,7 @@ func (p *latencyParticipant) coldAttempt(ctx context.Context, link string, index
 	if err != nil {
 		return time.Since(began), err
 	}
-	readErr := document.ReceiveFile(bounded, stream, io.Discard)
+	readErr := filetransfer.ReceiveFile(bounded, stream, io.Discard)
 	elapsed := time.Since(began)
 	return elapsed, errors.Join(readErr, stream.Close())
 }
@@ -619,7 +619,7 @@ func (p *latencyParticipant) diagnosticOpenTiming(ctx context.Context, t *testin
 		return
 	}
 	readBegan := time.Now()
-	readErr := document.ReceiveFile(bounded, stream, io.Discard)
+	readErr := filetransfer.ReceiveFile(bounded, stream, io.Discard)
 	t.Logf("open-timing open=%v exchange=%v total=%v currents=%d err=%v", opened, time.Since(readBegan), time.Since(began), calls, readErr)
 	_ = stream.Close()
 }

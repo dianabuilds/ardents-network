@@ -9,7 +9,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/application/administration"
 	appconsole "github.com/dianabuilds/ardents-network/internal/application/console"
-	"github.com/dianabuilds/ardents-network/internal/application/document/localread"
+	"github.com/dianabuilds/ardents-network/internal/application/filetransfer/localread"
 	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 

@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/application/document"
+	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
@@ -72,14 +72,14 @@ func (owner *Publisher) Publish(context.Context) error {
 
 // PublishByteStream exposes one authenticated exchange with a locally supplied
 // Application port. The retained Publication still owns readiness and withdrawal.
-func (owner *Publisher) PublishByteStream(caller context.Context, port document.ByteStreamPort) error {
+func (owner *Publisher) PublishByteStream(caller context.Context, port filetransfer.ByteStreamPort) error {
 	if port == nil {
 		return errors.New("local byte-stream Application is unavailable")
 	}
 	return owner.publish(caller, port, nil, nil)
 }
 
-func (owner *Publisher) publish(caller context.Context, port document.ByteStreamPort, source *snapshotSource, prepared *instance.Root) (result error) {
+func (owner *Publisher) publish(caller context.Context, port filetransfer.ByteStreamPort, source *snapshotSource, prepared *instance.Root) (result error) {
 	var pending *publicationSetup
 	defer func() {
 		if source != nil && result != nil {

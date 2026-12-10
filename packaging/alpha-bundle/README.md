@@ -68,7 +68,7 @@ record have been reviewed; GitHub Release/HTTPS is not bootstrap authority.
 ## Protected generation inventory
 
 For the protected linux-amd64 generation, build the document worker from
-`./internal/application/document/worker` and supply it through
+`./internal/application/filetransfer/worker` and supply it through
 `ARDENTS_ALPHA_BUNDLE_TEXT`. The protected inventory records it as
 `ardents-text-linux-amd64`. The installed systemd units launch it. The same
 static root must contain `protected-endpoint.json`, the two worker service

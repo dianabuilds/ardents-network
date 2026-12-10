@@ -8,13 +8,13 @@ import (
 	"io"
 	"sync"
 
-	"github.com/dianabuilds/ardents-network/internal/application/document"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
+	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
 	publicationruntime "github.com/dianabuilds/ardents-network/internal/domain/publication/runtime"
 )
 
-func serveByteStream(ctx context.Context, publisher *publicationruntime.Publisher, operation *executionruntime.Operation, port document.ByteStreamPort) (result error) {
+func serveByteStream(ctx context.Context, publisher *publicationruntime.Publisher, operation *executionruntime.Operation, port filetransfer.ByteStreamPort) (result error) {
 	phase := "Publisher stream admission failed"
 	defer func() {
 		if result != nil {
@@ -152,7 +152,7 @@ func (failure bytePublicationFailure) Unwrap() error { return failure.cause }
 func publishedByteStreamFailureReason(err error) string {
 	if failure, ok := errors.AsType[bytePublicationFailure](err); ok {
 		if failure.phase == "Publisher worker exchange failed" {
-			return document.ByteStreamFailure(failure.cause)
+			return filetransfer.ByteStreamFailure(failure.cause)
 		}
 		return failure.phase
 	}

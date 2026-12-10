@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/dianabuilds/ardents-network/internal/application/document"
+	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
 )
 
 type byteStreamInput struct {
@@ -23,14 +23,14 @@ func (invocation *Invocation) byteStreamRefusal(fallback error) error {
 
 type byteStreamExchange struct {
 	ctx           context.Context
-	local, remote document.ByteStreamPort
+	local, remote filetransfer.ByteStreamPort
 	done          chan error
 }
 
 // ExchangeByteStream hands exactly one pair of ports to the original worker.
 // A successful send transfers their use until the worker result joins. The
 // caller still owns the Service's authenticated terminal result.
-func (operation *Operation) ExchangeByteStream(ctx context.Context, contract StreamContract, local, remote document.ByteStreamPort) error {
+func (operation *Operation) ExchangeByteStream(ctx context.Context, contract StreamContract, local, remote filetransfer.ByteStreamPort) error {
 	if ctx == nil || local == nil || remote == nil || operation == nil || operation.invocation == nil || !operation.UsesByteStream() {
 		return errors.New("qualified byte-stream exchange is unavailable")
 	}
