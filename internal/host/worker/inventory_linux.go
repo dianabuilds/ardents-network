@@ -8,38 +8,41 @@ package worker
 // document and byte-stream jobs. The separate qualification inventory is
 // reachable only through its trusted launch path (ActivateStream).
 type inventory struct {
-	prefix       string
-	root         string
-	manifest     string
-	schema       string
-	rule         string
-	socketDir    string
-	userPrefix   string
-	slice        string
-	cgroupPrefix string
+	prefix        string
+	root          string
+	manifest      string
+	schema        string
+	rule          string
+	socketDir     string
+	readerUser    string
+	publisherUser string
+	slice         string
+	cgroupPrefix  string
 }
 
 var applicationInventory = inventory{
-	prefix:       "ardents-text",
-	root:         "/usr/lib/ardents/text-worker-root",
-	manifest:     "/etc/ardents/text-worker-artifact.json",
-	schema:       "ardents-text-worker-artifact-v1",
-	rule:         "/usr/share/polkit-1/rules.d/50-ardents-text.rules",
-	socketDir:    "/run/ardents-text",
-	userPrefix:   "ardtxt-",
-	slice:        "system.slice",
-	cgroupPrefix: "/system.slice/",
+	prefix:        "ardents-text",
+	root:          "/usr/lib/ardents/text-worker-root",
+	manifest:      "/etc/ardents/text-worker-artifact.json",
+	schema:        "ardents-text-worker-artifact-v1",
+	rule:          "/usr/share/polkit-1/rules.d/50-ardents-text.rules",
+	socketDir:     "/run/ardents-text",
+	readerUser:    "r",
+	publisherUser: "p",
+	slice:         "system.slice",
+	cgroupPrefix:  "/system.slice/",
 }
 
 var streamInventory = inventory{
-	prefix:     "ardents-stream-qualification",
-	root:       "/usr/lib/ardents/network-stream-worker-root",
-	manifest:   "/etc/ardents/network-stream-worker-artifact.json",
-	schema:     "ardents-network-stream-worker-artifact-v1",
-	rule:       "/usr/share/polkit-1/rules.d/50-ardents-stream-qualification.rules",
-	socketDir:  "/run/ardents-stream-qualification",
-	userPrefix: "ardstq-",
-	slice:      "ardents-qualification-owner.slice",
+	prefix:        "ardents-stream-qualification",
+	root:          "/usr/lib/ardents/network-stream-worker-root",
+	manifest:      "/etc/ardents/network-stream-worker-artifact.json",
+	schema:        "ardents-network-stream-worker-artifact-v1",
+	rule:          "/usr/share/polkit-1/rules.d/50-ardents-stream-qualification.rules",
+	socketDir:     "/run/ardents-stream-qualification",
+	readerUser:    "ardstq-r-",
+	publisherUser: "ardstq-p-",
+	slice:         "ardents-qualification-owner.slice",
 	// The qualification owner slice nests under the Ardents qualification
 	// hierarchy (systemd derives the cgroup path from the slice name); the
 	// worker's Slice= leaf name alone does not describe its kernel cgroup.
@@ -50,7 +53,7 @@ func (inv inventory) socket(role string) string { return inv.socketDir + "/" + r
 
 func (inv inventory) user(role string) string {
 	if role == "publisher" {
-		return inv.userPrefix + "p-"
+		return inv.publisherUser
 	}
-	return inv.userPrefix + "r-"
+	return inv.readerUser
 }

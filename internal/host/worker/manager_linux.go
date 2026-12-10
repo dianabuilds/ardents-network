@@ -24,25 +24,49 @@ type value = observation.Value
 type properties observation.Properties
 
 func validUnit(inv inventory, unit, role string) bool {
+	_, _, ok := unitPeer(inv, unit, role)
+	return ok
+}
+
+// unitPeer decodes the AF_UNIX peer recorded by systemd for Accept=yes.
+func unitPeer(inv inventory, unit, role string) (pid, uid string, ok bool) {
 	if role != "reader" && role != "publisher" {
-		return false
+		return "", "", false
 	}
-	prefix := inv.prefix + "-" + role + "@"
-	if !strings.HasPrefix(unit, prefix) || !strings.HasSuffix(unit, ".service") {
-		return false
+	instance, ok := strings.CutPrefix(unit, inv.prefix+"-"+role+"@")
+	if !ok {
+		return "", "", false
 	}
-	instance := strings.TrimSuffix(strings.TrimPrefix(unit, prefix), ".service")
+	instance, ok = strings.CutSuffix(instance, ".service")
+	if !ok || (inv == applicationInventory && len(instance) > 30) {
+		return "", "", false
+	}
 	parts := strings.Split(instance, "-")
-	if len(parts) != 3 {
-		return false
-	}
-	for _, part := range parts {
-		value, err := strconv.ParseUint(part, 10, 32)
-		if err != nil || strconv.FormatUint(value, 10) != part {
-			return false
+	switch len(parts) {
+	case 3:
+		pid, uid = parts[1], parts[2]
+	case 4:
+		if inv != applicationInventory || !canonicalDecimal(parts[1], 64) {
+			return "", "", false
 		}
+		peer, pidfd, hasPidfd := strings.Cut(parts[2], "_")
+		if hasPidfd && (pidfd == "0" || !canonicalDecimal(pidfd, 64)) {
+			return "", "", false
+		}
+		pid, uid = peer, parts[3]
+	default:
+		return "", "", false
 	}
-	return parts[1] != "0" && parts[2] != "0"
+	if !canonicalDecimal(parts[0], 32) || !canonicalDecimal(pid, 32) || pid == "0" ||
+		!canonicalDecimal(uid, 32) || uid == "0" {
+		return "", "", false
+	}
+	return pid, uid, true
+}
+
+func canonicalDecimal(part string, bits int) bool {
+	n, err := strconv.ParseUint(part, 10, bits)
+	return err == nil && strconv.FormatUint(n, 10) == part
 }
 
 func readProperties(ctx context.Context, inv inventory, unit, role string) (properties, properties, error) {

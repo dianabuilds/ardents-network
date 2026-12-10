@@ -97,7 +97,7 @@ RootDirectory=/usr/lib/ardents/text-worker-root
 WorkingDirectory=/
 Environment=GOMAXPROCS=2 GOMEMLIMIT=96MiB
 DynamicUser=yes
-User=ardtxt-r-%i
+User=r%i
 SupplementaryGroups=
 CapabilityBoundingSet=
 AmbientCapabilities=
@@ -145,7 +145,7 @@ RootDirectory=/usr/lib/ardents/text-worker-root
 WorkingDirectory=/
 Environment=GOMAXPROCS=2 GOMEMLIMIT=96MiB
 DynamicUser=yes
-User=ardtxt-p-%i
+User=p%i
 SupplementaryGroups=
 CapabilityBoundingSet=
 AmbientCapabilities=

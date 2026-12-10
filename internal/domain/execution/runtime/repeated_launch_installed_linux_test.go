@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
+	"github.com/dianabuilds/ardents-network/internal/host/worker"
 )
 
 func TestInstalledExecutionRepeatedLaunch(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Fatal("invalid environment: original non-root Endpoint MainPID required")
 	}
+	t.Run("same-role", testInstalledSameRoleWorkerLifetime)
 	ctx, cancel := context.WithTimeout(t.Context(), 110*time.Second)
 	defer cancel()
 	for _, surface := range []execution.Surface{execution.Connection, execution.Administration} {
@@ -101,6 +103,74 @@ func TestInstalledExecutionRepeatedLaunch(t *testing.T) {
 			if next, err := session.BeginJob(); next != nil || err == nil {
 				t.Fatal("retired Session launched a new Job")
 			}
+		})
+	}
+}
+
+// Both Jobs use the normal installed activation and READY exchange. Hold their
+// original kernel descriptors across the first join to distinguish the sibling.
+func testInstalledSameRoleWorkerLifetime(t *testing.T) {
+	for _, surface := range []execution.Surface{execution.Connection, execution.Administration} {
+		t.Run(string(surface), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+			defer cancel()
+			principal := [32]byte{1}
+			owner, err := New(execution.Config{ID: [32]byte{3}, Grants: []execution.Grant{
+				{Principal: principal, Surface: surface},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := owner.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			var invocations [2]*Invocation
+			var observers [2]*hostileExecutionTree
+			for i := range invocations {
+				invocation, err := owner.Launch(ctx, principal, surface)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := invocation.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				instance := invocation.activation.Instance
+				observers[i] = pinInstalledExecutionWorker(t, instance)
+				invocations[i] = invocation
+				t.Logf("unit=%s invocation=%x uid=%d pid=%d cgroup=/system.slice/%s", instance.Name, instance.Invocation, instance.UID, instance.PID, instance.Name)
+			}
+			first, second := invocations[0].activation.Instance, invocations[1].activation.Instance
+			if first.UID == second.UID || first.PID == second.PID || first.CleanupScopeEvidenceID() == second.CleanupScopeEvidenceID() || first.Name == second.Name || first.Invocation == second.Invocation {
+				t.Fatal("two live same-role workers share an identity")
+			}
+			if err := invocations[0].Close(); err != nil {
+				t.Fatal(err)
+			}
+			observers[0].requireJoined(t)
+			actual, err := worker.ObserveInstance(ctx, second.Name, second.Role)
+			if err != nil || actual != second {
+				t.Fatalf("sibling manager identity after first join: %v", err)
+			}
+			if gone, populated, err := observers[1].observe(); err != nil || gone || !populated {
+				t.Fatalf("sibling process after first join: %v", err)
+			}
+			op, err := invocations[1].BeginOperation(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = op.Check()
+			op.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := invocations[1].Close(); err != nil {
+				t.Fatal(err)
+			}
+			observers[1].requireJoined(t)
 		})
 	}
 }

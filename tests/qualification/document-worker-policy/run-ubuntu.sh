@@ -62,6 +62,13 @@ for account in ardents-endpoint nobody; do
     name="ardents-text-publisher@1-123-$endpoint_uid.service"
     check_case stop "$name" "$allow"
     check_case stop "ardents-text-reader@0-123-$endpoint_uid.service" "$allow"
+    for instance in 0-0-12-997 0-1-1485_4869-13100 0-2-1355786_1355630-13100 0-18446744073709551615-123-997 0-1-1_18446744073709551615-1; do
+        check_case stop "ardents-text-reader@$instance.service" "$allow"
+        check_case stop "ardents-text-publisher@$instance.service" "$allow"
+    done
+    for instance in 0-18446744073709551615-1234-997 0-18446744073709551616-12-997 0-1-1_18446744073709551616-1 0-12_1-997 0-1-12_0-997 0-01-12-997 0-1-012-997 0-1-12_01-997 0-1-12-0997 0-1-unknown-997; do
+        check_case stop "ardents-text-reader@$instance.service" "$deny"
+    done
     for verb in start restart reload kill; do check_case "$verb" "$name" "$deny"; done
     check_case stop ardents-text-publisher.socket "$deny"
     check_case stop ardents-text-publisher@.service "$deny"

@@ -90,3 +90,37 @@ func TestStreamWorkerExecutableObservationBindsQualificationProgram(t *testing.T
 		t.Fatal("stream inventory admitted the ordinary text executable")
 	}
 }
+
+func TestDocumentWorkerSocketInstancePeer(t *testing.T) {
+	for _, tc := range []struct{ instance, pid, uid string }{
+		{"0-12-997", "12", "997"},
+		{"0-0-12-997", "12", "997"},
+		{"0-1-1485_4869-13100", "1485", "13100"},
+		{"0-2-1355786_1355630-13100", "1355786", "13100"},
+		{"0-18446744073709551615-123-997", "123", "997"}, // 30 bytes
+		{"0-1-1_18446744073709551615-1", "1", "1"},
+		{"4294967295-4294967295-1", "4294967295", "1"},
+	} {
+		for _, role := range []string{"reader", "publisher"} {
+			name := "ardents-text-" + role + "@" + tc.instance + ".service"
+			pid, uid, ok := unitPeer(applicationInventory, name, role)
+			if !ok || pid != tc.pid || uid != tc.uid || applicationInventory.user(role) != role[:1] {
+				t.Errorf("%s: peer=(%q, %q, %t), user prefix=%q", name, pid, uid, ok, applicationInventory.user(role))
+			}
+		}
+	}
+	for _, instance := range []string{
+		"0-18446744073709551615-1234-997", // 31 bytes
+		"0-18446744073709551616-12-997", "0-1-1_18446744073709551616-1", "4294967296-1-1",
+		"0-1-4294967296-997", "0-1-12-4294967296", "0-12_1-997", "0-1-12_0-997",
+		"0-01-12-997", "0-1-012-997", "0-1-12_01-997", "0-1-12-0997", "0-1-12_-997",
+		"0-1-12_1_2-997", "0-1-unknown-997", "0-1-0-997", "0-1-12-0", "0-1-12-997-1",
+	} {
+		if validUnit(applicationInventory, "ardents-text-reader@"+instance+".service", "reader") {
+			t.Errorf("accepted invalid instance %q", instance)
+		}
+	}
+	if validUnit(streamInventory, "ardents-stream-qualification-reader@0-1-12_34-997.service", "reader") {
+		t.Error("changed independent qualification inventory")
+	}
+}

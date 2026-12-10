@@ -27,16 +27,23 @@ func listInstances(ctx context.Context, inv inventory, role string) (listing, er
 	if role != "reader" && role != "publisher" || os.Getpid() <= 0 || os.Geteuid() <= 0 {
 		return nil, errors.New("document worker activation owner is unavailable")
 	}
-	suffix := "-" + strconv.Itoa(os.Getpid()) + "-" + strconv.Itoa(os.Geteuid()) + ".service"
+	pid, uid := strconv.Itoa(os.Getpid()), strconv.Itoa(os.Geteuid())
+	prefix := inv.prefix + "-" + role + "@*-" + pid
+	suffix := "-" + uid + ".service"
+	patterns := []string{prefix + suffix}
+	if inv == applicationInventory {
+		patterns = append(patterns, prefix+"_*"+suffix)
+	}
+	args := append([]string{"0", strconv.Itoa(len(patterns))}, patterns...)
 	answer, err := managerCall(ctx, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
-		"ListUnitsByPatterns", "asas", "0", "1", inv.prefix+"-"+role+"@*"+suffix)
+		"ListUnitsByPatterns", "asas", args...)
 	if err != nil {
 		return nil, err
 	}
-	return decodeInstances(inv, answer, role, suffix)
+	return decodeInstances(inv, answer, role, pid, uid)
 }
 
-func decodeInstances(inv inventory, answer value, role, suffix string) (listing, error) {
+func decodeInstances(inv inventory, answer value, role, pid, uid string) (listing, error) {
 	var payload [][][]json.RawMessage
 	if answer.Type != "a(ssssssouso)" || json.Unmarshal(answer.Data, &payload) != nil || len(payload) != 1 || payload[0] == nil || len(payload[0]) > 128 {
 		return nil, errors.New("document worker activation inventory is unavailable")
@@ -45,8 +52,11 @@ func decodeInstances(inv inventory, answer value, role, suffix string) (listing,
 	for _, entry := range payload[0] {
 		var name, state, loaded, substate, jobType, jobPath string
 		var jobID uint32
-		if len(entry) != 10 || json.Unmarshal(entry[0], &name) != nil || json.Unmarshal(entry[3], &state) != nil ||
-			!validUnit(inv, name, role) || !strings.HasSuffix(name, suffix) || state == "" {
+		if len(entry) != 10 || json.Unmarshal(entry[0], &name) != nil || json.Unmarshal(entry[3], &state) != nil || state == "" {
+			return nil, errors.New("document worker activation inventory is invalid")
+		}
+		peerPID, peerUID, ok := unitPeer(inv, name, role)
+		if !ok || peerPID != pid || peerUID != uid {
 			return nil, errors.New("document worker activation inventory is invalid")
 		}
 		if json.Unmarshal(entry[2], &loaded) != nil || loaded == "" ||

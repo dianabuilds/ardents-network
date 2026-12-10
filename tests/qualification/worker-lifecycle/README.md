@@ -21,7 +21,11 @@ The service must begin inactive with no drop-ins. Supply independently
 recorded `ARDENTS_TEXT_LIFECYCLE_SHA256` and
 `ARDENTS_TEXT_LIFECYCLE_UNIT_SHA256` to the root driver.
 
-Both local surfaces perform twelve actual qualified launches on one original
+Each local surface first holds two qualified workers of the same role. The test
+checks distinct UIDs and cgroups, joins one worker, checks a new operation on
+the original sibling and joins that sibling.
+
+Both local surfaces then perform twelve actual qualified launches on one original
 Session per surface. Each launch uses a distinct Job nonce and systemd
 invocation. The test observes the original cgroup and process before and
 after joined cleanup. The manager must collect each original worker unit

@@ -6,12 +6,21 @@ polkit.addRule(function(action, subject) {
         subject.user !== "ardents-endpoint") {
         return polkit.Result.NOT_HANDLED;
     }
+    // Compare canonical decimal strings without rounding 64-bit manager IDs.
+    function fits(value, max) {
+        return value.length < max.length || (value.length === max.length && value <= max);
+    }
     var unit = action.lookup("unit");
     var match = typeof unit === "string" &&
-        /^ardents-text-(?:reader|publisher)@(0|[1-9][0-9]{0,9})-([1-9][0-9]{0,9})-([1-9][0-9]{0,9})\.service$/.exec(unit);
-    if (action.lookup("verb") === "stop" && match && match[0] === unit &&
-        Number(match[1]) <= 4294967295 && Number(match[2]) <= 4294967295 &&
-        Number(match[3]) <= 4294967295) {
+        /^ardents-text-(?:reader|publisher)@([0-9_-]{1,30})\.service$/.exec(unit);
+    if (action.lookup("verb") !== "stop" || !match || match[0] !== unit) {
+        return polkit.Result.NO;
+    }
+    var instance = match[1];
+    var peer = /^(0|[1-9][0-9]*)-(?:(0|[1-9][0-9]*)-)?([1-9][0-9]*)(?:_([1-9][0-9]*))?-([1-9][0-9]*)$/.exec(instance);
+    var u32 = "4294967295", u64 = "18446744073709551615";
+    if (peer && fits(peer[1], u32) && fits(peer[3], u32) && fits(peer[5], u32) &&
+        (!peer[2] || fits(peer[2], u64)) && (!peer[4] || (peer[2] && fits(peer[4], u64)))) {
         return polkit.Result.YES;
     }
     return polkit.Result.NO;

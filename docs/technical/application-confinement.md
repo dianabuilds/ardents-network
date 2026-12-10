@@ -141,7 +141,15 @@ and whole-cgroup shutdown still require their installed behavior checks.
 Use two installed socket/service template families: reader and Publisher.
 Their Unix sockets are in a root-owned directory, accessible only to the
 dedicated Endpoint account. Accept=yes creates one bounded worker instance
-for one local job: one reader operation or one publication lifetime. The accepted AF_UNIX descriptor is the only
+for one local job. The product templates use `r%i` for Reader and `p%i` for
+Publisher. Each role retains the full manager-assigned instance identifier in
+its DynamicUser name. An identifier can occupy at most 30 ASCII bytes. The
+Endpoint accepts canonical unsigned decimal `number-PID-UID`,
+`number-cookie-PID-UID` and `number-cookie-PID_pidfdID-UID`. It checks the
+peer PID and UID against its own process when selecting a new activation. A
+longer or unrecognized identity cannot qualify a worker.
+
+The accepted AF_UNIX descriptor is the only
 Ardents attachment inherited by that worker; StandardInput=socket and
 StandardOutput=socket connect the finite framed local exchange. StandardError
 is null. No logging, session bus, credentials, environment strings containing
