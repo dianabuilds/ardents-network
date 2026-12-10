@@ -1283,7 +1283,7 @@ func (rollover installedPermissionRollover) positionGuests(t *testing.T, publish
 	for _, host := range []string{"", publisherSSH} {
 		rollover.run(t, t.Context(), host, checkGuest)
 	}
-	position := rollover.boundary.Add(-50 * time.Second).Format(time.RFC3339)
+	position := rollover.boundary.Add(-210 * time.Second).Format(time.RFC3339)
 	for _, host := range []string{publisherSSH, ""} {
 		rollover.run(t, t.Context(), host, fmt.Sprintf("%s && date -u -s %s -Ins", checkGuest, position))
 	}
@@ -1299,6 +1299,22 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 	approvalRoots [2]string, input endpointfixture.JourneyStream, f *networkAdmissionFixture, proof *installedRecoverySpends,
 	exchange func(int, endpointfixture.PairMessage) endpointfixture.PairMessage) {
 	t.Helper()
+	// Provisioning happens in the preceding window before any active stream.
+	// Start the real workload near the boundary without correcting either live
+	// recipient's clock or extending the original Route deadline.
+	start := rollover.boundary.Add(-35 * time.Second)
+	if time.Now().Before(start) {
+		timer := time.NewTimer(time.Until(start))
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-t.Context().Done():
+			t.Fatal("controlled workload start was canceled", t.Context().Err())
+		}
+	}
+	if !time.Now().Before(rollover.boundary) {
+		t.Fatal("invalid environment: original installed participants were not ready in the first test window")
+	}
 	published := exchange(0, endpointfixture.PairMessage{Operation: "stream-publish", Stream: &input, PermissionRollover: true})
 	if published.Link == "" || published.Original != identities[0] {
 		t.Fatal("original rollover Publisher did not expose its Link")
