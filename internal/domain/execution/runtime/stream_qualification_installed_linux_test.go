@@ -1,4 +1,4 @@
-//go:build linux && amd64 && document_worker_installed
+//go:build linux && amd64 && stream_worker_installed
 
 package runtime
 
@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/application/streamqualification"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 	"github.com/dianabuilds/ardents-network/internal/host/worker"
+	"github.com/dianabuilds/ardents-network/tests/qualification/worker-lifecycle/streamqualification"
 )
 
 // TestInstalledStreamQualificationSeam proves the trusted Stream qualification
@@ -70,16 +70,16 @@ func TestInstalledStreamQualificationSeam(t *testing.T) {
 				t.Fatalf("qualification stream contract refused: %v", err)
 			}
 			// A contract bound to no operation is refused before any handoff.
-			if _, err := operation.RunStreamConnections(ctx, StreamContract{}, nil, nil); err == nil {
+			if _, err := invocation.RunStreamConnections(ctx, operation, StreamContract{}, nil, nil); err == nil {
 				t.Fatal("absent stream contract admitted")
 			}
 			// The bridge entry runs over the retained attachment and fast-fails on
 			// an incomplete stream set; the handoff still occurred and cleanup joins.
-			if _, err := operation.RunStreamConnections(ctx, contract, nil, nil); err == nil {
+			if _, err := invocation.RunStreamConnections(ctx, operation, contract, nil, nil); err == nil {
 				t.Fatal("incomplete qualification stream set admitted")
 			}
 			// The one transfer attempt is consumed; a second handoff is refused.
-			if _, err := operation.RunStreamConnections(ctx, contract, nil, nil); err == nil {
+			if _, err := invocation.RunStreamConnections(ctx, operation, contract, nil, nil); err == nil {
 				t.Fatal("second qualification stream handoff admitted")
 			}
 			operation.Close()

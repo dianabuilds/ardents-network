@@ -1,4 +1,4 @@
-//go:build linux && amd64 && document_worker_installed
+//go:build linux && amd64 && stream_worker_installed
 
 package worker
 
@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/application/streamqualification"
+	"github.com/dianabuilds/ardents-network/tests/qualification/worker-lifecycle/streamqualification"
 )
 
 // TestInstalledStreamWorkerActivation proves the trusted Stream activation

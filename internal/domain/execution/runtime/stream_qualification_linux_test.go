@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && amd64 && stream_worker_installed
 
 package runtime
 
@@ -6,9 +6,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/dianabuilds/ardents-network/internal/application/streamqualification"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 	"github.com/dianabuilds/ardents-network/internal/host/worker"
+	"github.com/dianabuilds/ardents-network/tests/qualification/worker-lifecycle/streamqualification"
 )
 
 // streamProtocol is the fixed Stream qualification inventory. It mirrors the
@@ -53,7 +53,6 @@ func streamRole(role string) streamqualification.Role {
 
 func (protocol streamProtocol) startObservation(invocation *Invocation) {
 	input := protocol.input
-	invocation.qualification = input
 	go func() {
 		defer close(invocation.observationDone)
 		var result streamQualificationResult
@@ -89,7 +88,7 @@ func (protocol streamProtocol) startObservation(invocation *Invocation) {
 // after installed READY reobservation. The caller supplies authenticated Service
 // streams later through Operation.RunStreamConnections; no attachment, Service
 // authentication, Route acquisition or destination is exported or granted here.
-func (owner *Owner) LaunchStreamQualification(ctx context.Context, principal [32]byte, role string, profile streamqualification.Profile, seed [32]byte) (_ *Invocation, result error) {
+func (owner *Owner) LaunchStreamQualification(ctx context.Context, principal [32]byte, role string, profile streamqualification.Profile, seed [32]byte) (_ *streamQualificationInvocation, result error) {
 	if owner == nil || ctx == nil || ctx.Err() != nil {
 		return nil, errors.New("stream qualification launch is unavailable")
 	}
@@ -128,7 +127,17 @@ func (owner *Owner) LaunchStreamQualification(ctx context.Context, principal [32
 			result:  make(chan streamQualificationResult, 1),
 		},
 	}
-	return owner.launchInitializedJob(job, execution.Connection, protocol, false, nil)
+	invocation, err := owner.launchInitializedJob(job, execution.Connection, protocol, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &streamQualificationInvocation{Invocation: invocation, input: protocol.input}, nil
+}
+
+// The installed test owns the one-use handoff alongside the real invocation.
+type streamQualificationInvocation struct {
+	*Invocation
+	input *streamQualificationInput
 }
 
 // RunStreamConnections gives the sole qualification operation its authenticated
@@ -138,7 +147,7 @@ func (owner *Owner) LaunchStreamQualification(ctx context.Context, principal [32
 // 64MiB directional contract remain. One transfer attempt per invocation; the
 // caller closes its Operation and Invocation after Source joins. The returned
 // Report is local evidence, never a worker authority or admission receipt.
-func (operation *Operation) RunStreamConnections(ctx context.Context, contract StreamContract, supplied []streamqualification.BoundStream, observe func(context.Context, streamqualification.Report) error) (streamqualification.Report, error) {
+func (qualified *streamQualificationInvocation) RunStreamConnections(ctx context.Context, operation *Operation, contract StreamContract, supplied []streamqualification.BoundStream, observe func(context.Context, streamqualification.Report) error) (streamqualification.Report, error) {
 	if ctx == nil {
 		return streamqualification.Report{}, errors.New("qualification stream context is unavailable")
 	}
@@ -148,12 +157,12 @@ func (operation *Operation) RunStreamConnections(ctx context.Context, contract S
 	if _, _, err := contract.Limits(operation); err != nil {
 		return streamqualification.Report{}, err
 	}
-	invocation := operation.invocation
-	if invocation == nil {
+	invocation := qualified.Invocation
+	if invocation == nil || operation.invocation != invocation {
 		return streamqualification.Report{}, errors.New("original qualification invocation is absent")
 	}
 	invocation.useMu.Lock()
-	input := invocation.qualification
+	input := qualified.input
 	if invocation.closing || invocation.operation != operation || input == nil || input.attempted {
 		invocation.useMu.Unlock()
 		return streamqualification.Report{}, errors.New("original qualification stream handoff is unavailable or consumed")

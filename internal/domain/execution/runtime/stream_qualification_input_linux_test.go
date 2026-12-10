@@ -1,9 +1,11 @@
+//go:build linux && amd64 && stream_worker_installed
+
 package runtime
 
 import (
 	"context"
 
-	"github.com/dianabuilds/ardents-network/internal/application/streamqualification"
+	"github.com/dianabuilds/ardents-network/tests/qualification/worker-lifecycle/streamqualification"
 )
 
 type streamQualificationRequest struct {

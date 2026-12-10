@@ -141,7 +141,11 @@ func dead(platform string, tests bool) ([]string, error) {
 	if len(parts) != 2 {
 		return nil, fmt.Errorf("invalid deadcode platform %q", platform)
 	}
-	args := []string{"-json", "-tags=" + nativeTags}
+	tags := nativeTags
+	if tests {
+		tags += ",stream_worker_installed"
+	}
+	args := []string{"-json", "-tags=" + tags}
 	if tests {
 		args = append(args, "-test")
 	}

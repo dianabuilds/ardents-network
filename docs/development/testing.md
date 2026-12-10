@@ -995,6 +995,12 @@ The credential projection's callback isolates that mechanism and supplies no
 Installation lifetime. This proves neither a completion exchange nor accepting
 installed startup, Execution effects, Service readiness or privacy qualification.
 
+The installed Stream qualification activation and Execution seam use
+`stream_worker_installed` on Linux amd64. The [worker lifecycle profile](../../tests/qualification/worker-lifecycle/README.md)
+specifies the real manager prerequisite, original test entry points and artifact pins.
+The normal installed compile gate builds both Stream test binaries. Ordinary
+Execution and its Text installation profile select only the Text worker.
+
 `make execution-lifecycle-check` selects `TestInstalledExecutionLifecycle`
 under the shared fixed-worker profile driver, including its original
 selected-snapshot Publisher operation and sole Text protocol reader. Its
@@ -2242,7 +2248,8 @@ selected native build tags enabled (`network_signing_native`,
 `startup_manager_native`, `network_preparation_native`,
 `endpoint_platform_native`, `endpoint_launch_native`, `endpoint_pair_native`,
 `source_installed_native`, `forwarding_platform_native`, `join_platform_native`,
-`descriptor_platform_native`, `heapdumpcapture`). The analyzer only compiles the
+`descriptor_platform_native`, `heapdumpcapture`). The test pass additionally selects
+`stream_worker_installed` on Linux amd64. The analyzer only compiles the
 program; it does not execute the native stands. Including the native tags lets
 native-tagged test coverage count, so a function exercised only by a native test
 is not reported as unreachable. Compile-counted coverage is not executed proof:

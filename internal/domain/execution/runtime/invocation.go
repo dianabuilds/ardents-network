@@ -39,7 +39,6 @@ type Invocation struct {
 	readerCaller     context.Context
 	readerInput      *readerConnectionInput
 	surface          execution.Surface
-	qualification    *streamQualificationInput
 
 	observationCleanup error // Joined physical Service result from the Publisher observer.
 }

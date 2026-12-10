@@ -250,3 +250,9 @@ func TestWorkerBorrowRoleChecksAreDistinct(t *testing.T) {
 		t.Fatal("Reader borrow lost the original caller cancellation", n, err)
 	}
 }
+
+// streamOperationCheck rechecks the exact original Stream qualification
+// operation. It is the qualification bridge's distinct check hook.
+func streamOperationCheck(_ *Invocation, operation *Operation) error {
+	return operation.Check()
+}

@@ -69,7 +69,7 @@ func assertQualityWiring(t *testing.T, root string) {
 	}
 	assertPinnedActions(t, workflow)
 	selection := readProjectFile(t, root, "docs/development/ownership.json")
-	for _, owner := range []string{"tests/qualification/worker-lifecycle/stream-worker", "internal/application/streamqualification"} {
+	for _, owner := range []string{"tests/qualification/worker-lifecycle/stream-worker", "tests/qualification/worker-lifecycle/streamqualification"} {
 		if !bytes.Contains(selection, []byte(owner)) {
 			t.Errorf("PR ownership registry omits qualification packaging consumer %s", owner)
 		}

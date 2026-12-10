@@ -224,6 +224,8 @@ installed-tag-compile-check:
 	$(INSTALLED_TAG_COMPILE_MKDIR)
 	go test -c -tags startup_manager_native -o "$(INSTALLED_TAG_COMPILE_ROOT)/installation-systemd-startup-native.test" ./internal/host/systemd
 	$(foreach package,$(INSTALLED_TAG_COMPILE_PACKAGES),go test -c -tags document_worker_installed -o "$(INSTALLED_TAG_COMPILE_ROOT)/$(subst /,_,$(package)).test" $(package)$(newline))
+	go test -c -tags stream_worker_installed -o "$(INSTALLED_TAG_COMPILE_ROOT)/stream-worker-installed.test" ./internal/host/worker
+	go test -c -tags stream_worker_installed -o "$(INSTALLED_TAG_COMPILE_ROOT)/stream-execution-installed.test" ./internal/domain/execution/runtime
 
 # Platform-installed gates are compile-checked only: their executed proof is a
 # manual root-driver run on an admitted Ubuntu/systemd host (see testing.md), not

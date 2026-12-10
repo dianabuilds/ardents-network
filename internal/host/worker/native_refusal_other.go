@@ -41,7 +41,6 @@ type inventory struct{}
 func (inventory) socket(string) string { return "" }
 
 var applicationInventory = inventory{}
-var streamInventory = inventory{}
 
 // listing is the refusal adapter's empty baseline observation.
 type listing struct{}
@@ -82,10 +81,6 @@ func observeInstance(context.Context, inventory, string, string) (Instance, erro
 }
 
 func ObserveInstance(context.Context, string, string) (Instance, error) {
-	return Instance{}, errNativeUnavailable
-}
-
-func ObserveInstanceStream(context.Context, string, string) (Instance, error) {
 	return Instance{}, errNativeUnavailable
 }
 

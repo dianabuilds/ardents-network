@@ -37,13 +37,6 @@ func Activate(ctx context.Context, role string) (*Activation, error) {
 	return activate(ctx, applicationInventory, role)
 }
 
-// ActivateStream is the trusted qualification activation entry for the Stream
-// inventory. Ordinary Application jobs use Activate; the architecture gate restricts
-// Stream callers to the qualification runner (no caller-visible selector).
-func ActivateStream(ctx context.Context, role string) (*Activation, error) {
-	return activate(ctx, streamInventory, role)
-}
-
 // activate is the portable orchestration skeleton shared by every platform.
 // Each platform step stays behind a capability symbol: the Linux adapter
 // implements them through the installed systemd/cgroup mechanism, while the

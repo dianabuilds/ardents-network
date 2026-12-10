@@ -139,7 +139,7 @@
       "race": true,
       "owners": [
         {"package": "tests/qualification/worker-lifecycle/stream-worker", "test_pattern": "^Test"},
-        {"package": "internal/application/streamqualification", "test_pattern": "^Test"}
+        {"package": "tests/qualification/worker-lifecycle/streamqualification", "test_pattern": "^Test"}
       ]
     }
   ],

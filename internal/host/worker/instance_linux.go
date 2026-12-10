@@ -112,13 +112,6 @@ func ObserveInstance(ctx context.Context, name, role string) (Instance, error) {
 	return observeInstance(ctx, applicationInventory, name, role)
 }
 
-// ObserveInstanceStream is the trusted qualification re-observation entry for the
-// Stream inventory. Ordinary Application jobs use ObserveInstance; the architecture gate
-// restricts Stream callers to the qualification runner (no caller-visible selector).
-func ObserveInstanceStream(ctx context.Context, name, role string) (Instance, error) {
-	return observeInstance(ctx, streamInventory, name, role)
-}
-
 func observeInstance(ctx context.Context, inv inventory, name, role string) (Instance, error) {
 	// The fresh version below selects the policy for this complete instance observation.
 	if err := verifyActivationSocket(ctx, inv, role); err != nil {
