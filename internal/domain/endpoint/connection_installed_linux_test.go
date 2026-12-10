@@ -1513,7 +1513,8 @@ func installedConnectionInitiatorObserved(t *testing.T, f *networkAdmissionFixtu
 			t.Error(err)
 		}
 	})
-	budget, err := hosting.Open(processfixture.ProcessBudget(t))
+	hostingRoot := processfixture.ProcessBudget(t)
+	budget, err := hosting.Open(hostingRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1522,7 +1523,7 @@ func installedConnectionInitiatorObserved(t *testing.T, f *networkAdmissionFixtu
 			t.Error(err)
 		}
 	})
-	routePlan := funding.Declaration{Deadline: end, Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, Exclusions: exclusions}
+	routePlan := funding.Declaration{HostingRoot: hostingRoot, Deadline: end, Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, Exclusions: exclusions}
 	authority := f.authority
 	if afterObservation != nil {
 		current := authority.Current
