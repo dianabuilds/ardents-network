@@ -801,11 +801,14 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 	source := installedConnectionInitiatorObserved(t, readerNetwork, readerOperation, link, readerEnd, readerObservation, installedReaderRecoveryStock{
 		expectCancellation: expectedCancellation, loseSource: sourceLoss, separateSource: sourceLoss || publisherSourceLoss,
 		reserveSource: recoveryStock, exhausted: stockLoss, expectedClose: sourceExpectedClose})
-	publisherContract, err := endpointpublisher.DocumentContract(publisherOperation)
+	// This Text-worker qualification uses the same bounded record profile on
+	// both sides. The ordinary CLI byte stream has its own installed profile.
+	const textDirectionalLimit = 4 << 20
+	publisherContract, err := publisherOperation.BindStreamContract(textDirectionalLimit, textDirectionalLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	readerContract, err := readerOperation.BindStreamContract(4<<20, 4<<20)
+	readerContract, err := readerOperation.BindStreamContract(textDirectionalLimit, textDirectionalLimit)
 	if err != nil {
 		t.Fatal(err)
 	}

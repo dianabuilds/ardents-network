@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sync"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint"
@@ -53,7 +54,10 @@ func Run(ctx context.Context, args []string, diagnostic io.Writer) int {
 }
 
 func installedProgressReporter(out io.Writer) func(context.Context, endpoint.Progress) error {
+	var mu sync.Mutex
 	return func(ctx context.Context, progress endpoint.Progress) error {
+		mu.Lock()
+		defer mu.Unlock()
 		return reportInstalledProgress(ctx, out, progress)
 	}
 }

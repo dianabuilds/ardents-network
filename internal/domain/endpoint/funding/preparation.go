@@ -82,6 +82,9 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 	if len(missing) == 0 {
 		return nil
 	}
+	if err := flow.prepareRenewedIssuerControl(ctx, preparation, missing[0].WindowStart, end); err != nil {
+		return err
+	}
 	receivers := make([][32]byte, 0, len(missing)+1)
 	for _, challenge := range missing {
 		receivers = append(receivers, challenge.ReceiverNodeID)
@@ -120,6 +123,28 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 	}
 	return source.Issue(ctx, end, IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg,
 		uint8(class), receivers, preparation))
+}
+
+// prepareRenewedIssuerControl removes the token cycle for the first ordinary
+// exchange of a new signed window. The admitted Source and JOIN are retained.
+func (flow *Flow) prepareRenewedIssuerControl(ctx context.Context, preparation *stock.Preparation, window, end time.Time) error {
+	if flow.openingHour.IsZero() || !window.After(flow.openingHour) || flow.holder.Status().BootstrapRemaining != 2 {
+		return nil
+	}
+	issuer := [][32]byte{flow.issuer}
+	challenges, err := flow.challenges(nil, uint8(admission.ControlClass), issuer)
+	if err != nil {
+		return err
+	}
+	if challenges[0].WindowStart != window {
+		return errors.New("original refill window changed")
+	}
+	missing, err := preparation.Missing(challenges)
+	if err != nil || len(missing) == 0 {
+		return err
+	}
+	return flow.issueBootstrapStock(ctx, flow.budget, preparation, end,
+		bootstrapStock{class: admission.ControlClass, receivers: issuer})
 }
 
 // PrepareJoin funds the accepted Rendezvous and the exact parents that need

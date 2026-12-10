@@ -4018,6 +4018,20 @@ that participant:
   compiles it so native coverage counts; executed proof is the explicit manual
   root-driver run on the admitted host.
 
+- `TestNativeInstalledEndpointPermissionRollover` uses the same two disposable
+  host managers and controller with `ARDENTS_XH_ROLLOVER_CARRIER` set to the
+  selected TCP/TLS or QUIC Carrier. Run each Carrier in a fresh pair. The
+  controller positions both guest clocks before creating signed Network inputs,
+  pauses the Publisher after its first bounded payload prefix, and verifies that
+  both original JOIN side admissions and original absolute deadlines were
+  established in the preceding window. It approves the same participants'
+  fresh role requests with the independent fixture authority, checks acceptance
+  by their original InvocationIDs, then resumes the same CLI stream. The
+  receiving oracle compares original side identities and deadlines at refill,
+  and the driver checks delivered size and SHA-256, successful Terminal and
+  release of the paid JOIN reserve. The original hour of the physical hosts
+  does not enter this test.
+
 Supporting product defect repair (same change): the fixed worker
 inherited-descriptor audit (`internal/application/filetransfer`) admits and
 CLOSES a manager-passed resource-control descriptor of the worker's OWN unified

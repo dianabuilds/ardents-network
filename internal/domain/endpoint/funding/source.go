@@ -25,6 +25,8 @@ type Flow struct {
 	holder        *stock.Owner
 	plan          Plan
 	leg           selection.Leg
+	budget        *hosting.Budget
+	openingHour   time.Time
 	issuer        [32]byte
 	mu            sync.Mutex
 	presenting    chan struct{}
@@ -75,7 +77,26 @@ func (flow *Flow) bootstrap(ctx context.Context, budget *hosting.Budget, prepara
 	if flow.holder.Status().BootstrapRemaining != 2 {
 		return errors.New("original cold Source bootstrap allowance unavailable")
 	}
-	end := minRouteDeadline(flow.plan.Deadline, flow.leg.NotAfter, time.Now().Add(bootstrap.Lifetime).UTC().Truncate(time.Second))
+	var receivers [][32]byte
+	for _, challenge := range missing {
+		receivers = append(receivers, challenge.ReceiverNodeID)
+	}
+	// The second finite batch funds only the requested Control stock.
+	return flow.issueBootstrapStock(ctx, budget, preparation, flow.plan.Deadline,
+		bootstrapStock{class: admission.ForwardClass, receivers: receivers},
+		bootstrapStock{class: admission.ControlClass, receivers: controlReceivers})
+}
+
+type bootstrapStock struct {
+	class     admission.Class
+	receivers [][32]byte
+}
+
+// issueBootstrapStock owns only the finite, restricted issuer exchange. It
+// cannot return or relabel the opened prefix, and always joins it before
+// handing Stock back to the original caller.
+func (flow *Flow) issueBootstrapStock(ctx context.Context, budget *hosting.Budget, preparation *stock.Preparation, limit time.Time, batches ...bootstrapStock) (result error) {
+	end := minRouteDeadline(limit, flow.leg.NotAfter, time.Now().Add(bootstrap.Lifetime).UTC().Truncate(time.Second))
 	if bound, ok := ctx.Deadline(); ok {
 		end = minRouteDeadline(end, bound.UTC().Truncate(time.Second))
 	}
@@ -108,23 +129,16 @@ func (flow *Flow) bootstrap(ctx context.Context, budget *hosting.Budget, prepara
 		}
 		flow.retain(cleanup)
 	}()
-	issue := func(class admission.Class, receivers [][32]byte) error {
-		prepare := IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg, uint8(class), receivers, preparation)
-		return physical.Issue(ctx, end, func(original prefix.IssuerBinding) (prefix.IssuerBatch, error) {
+	for _, batch := range batches {
+		prepare := IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg, uint8(batch.class), batch.receivers, preparation)
+		if err := physical.Issue(ctx, end, func(original prefix.IssuerBinding) (prefix.IssuerBatch, error) {
 			binding = stock.ExchangeBinding{ID: original.ID, ProfileDigest: original.ProfileDigest}
 			return prepare(original)
-		})
+		}); err != nil {
+			return err
+		}
 	}
-	var receivers [][32]byte
-	for _, challenge := range missing {
-		receivers = append(receivers, challenge.ReceiverNodeID)
-	}
-	if err := issue(admission.ForwardClass, receivers); err != nil {
-		return err
-	}
-	// The second finite batch funds only the requested Control stock. It
-	// reaches the issuer, never the private recipients or an upgraded child.
-	return issue(admission.ControlClass, controlReceivers)
+	return nil
 }
 
 func (flow *Flow) Present(ctx context.Context, hello ardp.Hello) (_ []byte, result error) {
@@ -322,7 +336,7 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 	if err != nil {
 		return nil, selection.Leg{}, nil, err
 	}
-	flow := &Flow{authority: authority, holder: holder, plan: plan, leg: config.Leg, initial: preparation, retain: retain}
+	flow := &Flow{authority: authority, holder: holder, plan: plan, leg: config.Leg, budget: budget, initial: preparation, retain: retain}
 	view, err := authority.Current()
 	if err != nil {
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
@@ -332,6 +346,7 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 	}
 	flow.issuer = issuer.NodeID
+	flow.openingHour = view.ObservedAt().UTC().Truncate(time.Hour)
 	if opening.controls < 1 || opening.controls > admission.MaximumBatchTokens {
 		return nil, selection.Leg{}, nil, errors.Join(errors.New("initial issuer Control stock count invalid"), config.Release())
 	}

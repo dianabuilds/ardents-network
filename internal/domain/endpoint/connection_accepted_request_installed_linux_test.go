@@ -44,17 +44,27 @@ func TestInstalledConnectionAcceptedRequestRecoveryTCP(t *testing.T) {
 }
 
 type installedRecoverySpends struct {
-	presentations   processfixture.AdmissionPresentations
-	joinAccepted    atomic.Int64
-	joinRefilled    atomic.Int64
-	joinRefillSides sync.Map // Local authenticated channel bindings.
-	joinBudget      *hosting.Budget
+	presentations    processfixture.AdmissionPresentations
+	joinAccepted     atomic.Int64
+	joinRefilled     atomic.Int64
+	joinRefillSides  sync.Map // Local authenticated channel bindings.
+	joinBudget       *hosting.Budget
+	rolloverBoundary time.Time
+	joinDeadlines    sync.Map // Only used by the installed rollover profile.
+	invalidWindow    atomic.Bool
 }
 
 func (proof *installedRecoverySpends) observeRefill(refill receiver.Refill, id [32]byte) receiver.Refill {
 	return func(ctx context.Context, channel receiver.Channel, original receiving.Grant, remaining uint64, token []byte) (receiving.Grant, error) {
 		grant, err := refill(ctx, channel, original, remaining, token)
 		if err == nil && id == installedRecoveryRendezvous && channel.Hello.Purpose == ardp.PurposeDataJoin {
+			if !proof.rolloverBoundary.IsZero() {
+				deadline, admitted := proof.joinDeadlines.Load(channel.Binding)
+				if !admitted || grant.Allowance().Deadline() != deadline || original.Allowance().Deadline() != deadline ||
+					time.Now().Before(proof.rolloverBoundary) || !time.Now().Before(proof.rolloverBoundary.Add(time.Hour)) {
+					proof.invalidWindow.Store(true)
+				}
+			}
 			proof.joinRefillSides.Store(channel.Binding, struct{}{})
 			proof.joinRefilled.Add(1)
 		}
@@ -180,6 +190,9 @@ func (proof *installedRecoverySpends) observeAdmission(admit receiver.Admit, id 
 		selected := id == installedRecoveryRendezvous && channel.Hello.Purpose == ardp.PurposeDataJoin
 		proof.presentations.Observe(selected, channel.Binding, digest, err)
 		if selected && err == nil {
+			if !proof.rolloverBoundary.IsZero() {
+				proof.joinDeadlines.Store(channel.Binding, grant.Allowance().Deadline())
+			}
 			proof.joinAccepted.Add(1)
 		}
 		return grant, err

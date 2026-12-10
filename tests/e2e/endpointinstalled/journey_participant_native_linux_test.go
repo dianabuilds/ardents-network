@@ -163,6 +163,10 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				if command.Stream != nil {
 					publisherStream = endpointfixture.NewMeasuredJourneyOutput()
 					process.Stdin = command.Stream.PacedReader(t.Context())
+					if command.PermissionRollover {
+						process.Stdin = io.MultiReader(io.LimitReader(process.Stdin, 256<<10), &continuedJourneyInput{ctx: t.Context(), source: process.Stdin,
+							resume: filepath.Join(participant.Base, "rollover-resume")})
+					}
 					process.Stdout = publisherStream
 				}
 				if err := process.Start(); err != nil {
@@ -211,6 +215,9 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				} else {
 					stream := endpointfixture.NewMeasuredJourneyOutput()
 					process.Stdin, process.Stdout = command.Stream.PacedReader(t.Context()), stream
+					if command.PermissionRollover {
+						process.Stdout = &journeyFirstPayload{out: stream, path: filepath.Join(participant.Base, "rollover-first-byte")}
+					}
 					err = process.Run()
 					stream.Finish()
 					proof := stream.Proof()

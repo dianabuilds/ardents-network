@@ -170,33 +170,24 @@ func retirePermissionHandover(requestPath, responsePath string, check func() err
 		!pathsyntax.IsCleanAbsolute(responsePath) {
 		return errors.New("invalid installed permission handover")
 	}
-	parent := filepath.Dir(requestPath)
-	if filepath.Dir(responsePath) != parent {
-		return errors.New("invalid installed permission handover")
-	}
-	resolved, err := filepath.EvalSymlinks(parent)
-	if err != nil || resolved != parent {
-		return errors.Join(errors.New("permission parent unavailable"), err)
-	}
-	before, err := os.Lstat(parent)
-	if err != nil || !ownsPrivatePermissionPath(before, true) {
-		return errors.Join(errors.New("permission parent unavailable"), err)
-	}
-	root, err := os.OpenRoot(parent)
+	parent, err := openPermissionParent(requestPath)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
+	defer func() { err = errors.Join(err, parent.root.Close()) }()
+	return retirePermissionHandoverAnchored(requestPath, responsePath, check, parent)
+}
+
+func retirePermissionHandoverAnchored(requestPath, responsePath string, check func() error, parent *permissionParent) error {
+	if check == nil || parent.path != filepath.Dir(requestPath) || parent.path != filepath.Dir(responsePath) {
+		return errors.New("invalid installed permission handover")
+	}
+	root := parent.root
 	current := func() error {
 		if err := check(); err != nil {
 			return err
 		}
-		opened, a := root.Stat(".")
-		linked, b := os.Lstat(parent)
-		if a != nil || b != nil || !os.SameFile(before, opened) || !os.SameFile(before, linked) || !ownsPrivatePermissionPath(linked, true) {
-			return errors.Join(errors.New("permission parent changed"), a, b)
-		}
-		return nil
+		return parent.current()
 	}
 	if err := current(); err != nil {
 		return err
@@ -336,7 +327,7 @@ func awaitPermissionResponseAnchored(ctx context.Context, path string, digest [3
 				clear(raw)
 				return err
 			}
-			err = holder.Import(digest, raw)
+			err = holder.ImportContext(bounded, digest, raw)
 			clear(raw)
 			return errors.Join(err, check(), parent.current())
 		}
