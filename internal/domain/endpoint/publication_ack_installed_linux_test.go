@@ -131,8 +131,10 @@ func (g *publicationDeliveryCloseGate) observe(current func() (network.RuntimeVi
 // or make a failure accepting. Only the named durable-profile refusal is
 // recorded, so unknown physical/storage failures cannot pass cleanup checks.
 type publicationACKNetworkFailures struct {
-	mu     sync.Mutex
-	causes []error
+	mu              sync.Mutex
+	causes          []error
+	retiredWitness  error
+	decodedAfterACK bool
 }
 
 func (observed *publicationACKNetworkFailures) current(current func() (network.RuntimeView, error)) (network.RuntimeView, error) {
@@ -150,6 +152,13 @@ func (observed *publicationACKNetworkFailures) current(current func() (network.R
 func (observed *publicationACKNetworkFailures) contains(err error) bool {
 	observed.mu.Lock()
 	defer observed.mu.Unlock()
+	if err == introduction.ErrWithdrawalUnavailable && observed.decodedAfterACK {
+		return true
+	}
+	// CheckCommit allocates its refusal independently on each call.
+	if observed.retiredWitness != nil && reflect.TypeOf(err) == reflect.TypeOf(observed.retiredWitness) && err.Error() == observed.retiredWitness.Error() {
+		return true
+	}
 	for _, cause := range observed.causes {
 		if cause == err {
 			return true
@@ -515,6 +524,14 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 					if publisherCaller.Err() != nil || operation.CheckPublisher() != nil {
 						t.Fatal("original local authority ended before signed Network conflict")
 					}
+					witness, err := f.authority.Witness()
+					if err != nil {
+						t.Fatal("original State witness unavailable before conflict", err)
+					}
+					binding := witness.View().ProfileBinding()
+					if err := witness.CheckCommit(binding); err != nil {
+						t.Fatal("original State witness refused before conflict", err)
+					}
 					if err := f.profileConflict(t); err == nil || err.Error() != "closed profile has a durable conflict" {
 						t.Fatal("signed conflicting profile did not establish durable refusal", err)
 					}
@@ -524,6 +541,13 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 					if publisherCaller.Err() != nil {
 						t.Fatal("caller ended before signed Network-loss observation")
 					}
+					retiredWitness := witness.CheckCommit(binding)
+					if retiredWitness == nil || retiredWitness.Error() != "original Network observation retired" {
+						t.Fatal("signed conflict did not retire the original State witness", retiredWitness)
+					}
+					observedNetwork.mu.Lock()
+					observedNetwork.retiredWitness = retiredWitness
+					observedNetwork.mu.Unlock()
 					networkLost = true
 					if view, err := receivingNetwork.current(); err != nil || view.Profile().Digest != f.profile.Digest {
 						t.Fatal("Publisher conflict revoked independent receiving authority", err)
@@ -581,6 +605,12 @@ func runInstalledPublisherACK(t *testing.T, carrier transport.CarrierProfile, re
 					if !errors.As(err, &acknowledged) || acknowledged.Unwrap() == nil {
 						t.Fatal("Network-loss refusal lacks original decoded successful Store ACK", err)
 					}
+					// The retained post-ACK failure may already have stopped its
+					// original Registration. Its next withdrawal then refuses
+					// before writing, while Close still has to join.
+					observedNetwork.mu.Lock()
+					observedNetwork.decodedAfterACK = true
+					observedNetwork.mu.Unlock()
 				}
 			case <-ctx.Done():
 				t.Fatal("ACK exchange did not join", ctx.Err())

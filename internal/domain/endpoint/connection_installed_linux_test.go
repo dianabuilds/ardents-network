@@ -979,7 +979,7 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 		return
 	}
 	if withdrawal {
-		assertInstalledConnectionPublicationWithdrawal(t, ctx, publisher, publisherOperation, readerOperation, peer.stream, stream)
+		assertInstalledConnectionPublicationWithdrawal(t, ctx, publisher, publisherOperation, readerOperation, publisherContract, peer.stream, stream)
 		expectedPublisherClose = peer.stream.Close()
 		expectedReaderClose = stream.Close()
 		cancelPublisher()

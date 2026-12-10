@@ -15,7 +15,6 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	"github.com/dianabuilds/ardents-network/internal/domain/connection"
-	endpointpublisher "github.com/dianabuilds/ardents-network/internal/domain/endpoint/publisher"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	publicationruntime "github.com/dianabuilds/ardents-network/internal/domain/publication/runtime"
@@ -80,7 +79,7 @@ func TestInstalledConnectionWithdrawalTCP(t *testing.T) {
 	}
 }
 
-func assertInstalledConnectionPublicationWithdrawal(t *testing.T, ctx context.Context, publisher *publicationruntime.Publisher, publisherOperation, readerOperation *executionruntime.Operation, peer, stream *connection.Stream) {
+func assertInstalledConnectionPublicationWithdrawal(t *testing.T, ctx context.Context, publisher *publicationruntime.Publisher, publisherOperation, readerOperation *executionruntime.Operation, contract executionruntime.StreamContract, peer, stream *connection.Stream) {
 	t.Helper()
 	if n, err := peer.Write([]byte("original bytes")); err != nil || n != len("original bytes") {
 		t.Fatal("original accepting Publisher bytes", n, err)
@@ -101,10 +100,6 @@ func assertInstalledConnectionPublicationWithdrawal(t *testing.T, ctx context.Co
 	}
 	if n, err := peer.Write([]byte("late")); n != 0 || err == nil {
 		t.Fatal("withdrawn Publisher accepted Application bytes", n, err)
-	}
-	contract, err := endpointpublisher.DocumentContract(publisherOperation)
-	if err != nil {
-		t.Fatal(err)
 	}
 	if acquired, err := publisher.NextStream(ctx, contract); acquired != nil || err == nil {
 		if acquired != nil {
@@ -307,7 +302,7 @@ func (gate *installedControlWriteGate) observeReceived() {
 	gate.mu.Lock()
 	selected := false
 	if gate.receiver != nil {
-		terminal := reflect.ValueOf(gate.receiver).Elem().FieldByName("terminal")
+		terminal := installedConnectionTerminal(gate.receiver)
 		if !terminal.IsNil() && terminal.Elem().FieldByName("generation").Uint() == 1 {
 			field := "remoteClosed"
 			if gate.kind == "receipt" {
@@ -420,7 +415,7 @@ func (gate *installedControlWriteGate) observe() {
 	gate.mu.Lock()
 	selected := false
 	if gate.target != nil {
-		terminal := reflect.ValueOf(gate.target).Elem().FieldByName("terminal")
+		terminal := installedConnectionTerminal(gate.target)
 		if !terminal.IsNil() && gate.afterFinish {
 			// Only this original writer changes completed-write flags. A
 			// replacement cannot modify its ledger before this actor joins.
@@ -466,6 +461,10 @@ func (gate *installedControlWriteGate) observe() {
 	if selected {
 		<-gate.resume
 	}
+}
+
+func installedConnectionTerminal(stream *connection.Stream) reflect.Value {
+	return reflect.ValueOf(stream).Elem().FieldByName("transfer").Elem().FieldByName("terminal")
 }
 
 // One fixed Text request writes one Data record followed by its Terminal.
