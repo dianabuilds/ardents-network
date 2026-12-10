@@ -2804,8 +2804,9 @@ Ubuntu amd64 guest from a SHA-256-pinned qcow2 image. The prebuilt test
 payload contains its original command, compiled test drivers, source snapshot,
 checksum manifest and a `run.sh` that verifies the manifest and runs the chosen
 profile. QEMU/KVM or QEMU/TCG runs a private overlay with restricted networking.
-The script records the original driver output and exit code on the serial
-console, then shuts down the guest and discards its overlay. For example:
+Cloud-init stages the input and schedules the test driver as a separate guest
+systemd unit. The script records the original driver output and exit code on
+the serial console, then shuts down the guest and discards its overlay. For example:
 
 ```sh
 python3 scripts/test-ubuntu-vm.py --image /external/ubuntu.qcow2 \

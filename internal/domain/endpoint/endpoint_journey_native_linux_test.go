@@ -607,6 +607,26 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 	evidence := transferJourneyEvidence(streams)
 	repoRoot := endpointfixture.RepositoryRoot(t)
 	participantBinary, nextBinary, workerBinary := journeyCrossHostBinaries(t, repoRoot)
+	const participantTimeout = fullInstalledJourneyParticipantTimeout
+	var runNonce [32]byte
+	if _, err := rand.Read(runNonce[:]); err != nil {
+		t.Fatal(err)
+	}
+	remoteDir := "/root/xh-" + hex.EncodeToString(runNonce[:6])
+	crossHostRun(t, t.Context(), publisherSSH, "mkdir -p "+remoteDir+"\n")
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		remove := exec.CommandContext(ctx, "ssh", append(crossHostSSHArgs(), publisherSSH, "bash", "-s")...)
+		remove.Stdin = strings.NewReader("rm -rf " + remoteDir + "\n")
+		if output, err := remove.CombinedOutput(); err != nil {
+			t.Errorf("journey publisher artifact cleanup: %v: %s", err, output)
+		}
+	})
+	crossHostCopy(t, publisherSSH, participantBinary, remoteDir+"/journey.test")
+	crossHostCopy(t, publisherSSH, nextBinary, remoteDir+"/ardents-next")
+	crossHostCopy(t, publisherSSH, workerBinary, remoteDir+"/ardents-document-worker")
+	crossHostRun(t, t.Context(), publisherSSH, "chmod 0555 "+remoteDir+"/journey.test "+remoteDir+"/ardents-next "+remoteDir+"/ardents-document-worker\n")
 	if rollover != nil {
 		carrier = string(rollover.carrier)
 		rollover.positionGuests(t, publisherSSH)
@@ -624,18 +644,6 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 	defer listener.Close()
 	stopListener := context.AfterFunc(t.Context(), func() { _ = listener.Close() })
 	defer stopListener()
-
-	const participantTimeout = fullInstalledJourneyParticipantTimeout
-	var runNonce [32]byte
-	if _, err := rand.Read(runNonce[:]); err != nil {
-		t.Fatal(err)
-	}
-	remoteDir := "/root/xh-" + hex.EncodeToString(runNonce[:6])
-	crossHostRun(t, t.Context(), publisherSSH, "mkdir -p "+remoteDir+"\n")
-	crossHostCopy(t, publisherSSH, participantBinary, remoteDir+"/journey.test")
-	crossHostCopy(t, publisherSSH, nextBinary, remoteDir+"/ardents-next")
-	crossHostCopy(t, publisherSSH, workerBinary, remoteDir+"/ardents-document-worker")
-	crossHostRun(t, t.Context(), publisherSSH, "chmod 0555 "+remoteDir+"/journey.test "+remoteDir+"/ardents-next "+remoteDir+"/ardents-document-worker\n")
 
 	var peers [2]net.Conn
 	var commands [2]*exec.Cmd
@@ -669,15 +677,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 				t.Errorf("journey host cleanup: %v: %s", err, out)
 			}
 			cancel()
-			if i == 0 {
-				removeCtx, removeCancel := context.WithTimeout(context.Background(), 30*time.Second)
-				remove := exec.CommandContext(removeCtx, "ssh", append(crossHostSSHArgs(), publisherSSH, "bash", "-s")...)
-				remove.Stdin = strings.NewReader("rm -rf " + remoteDir + "\n")
-				if out, err := remove.CombinedOutput(); err != nil {
-					t.Errorf("journey publisher artifact cleanup: %v: %s", err, out)
-				}
-				removeCancel()
-			}
+
 			if !joined[i] {
 				if err := commands[i].Wait(); err != nil {
 					t.Errorf("journey participant cleanup: %v\n%s", err, outputs[i].String())

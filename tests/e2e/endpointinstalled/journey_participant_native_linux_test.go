@@ -74,10 +74,14 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 	exercise := func(participant endpointfixture.JourneyParticipant) {
 		original := participant.Original
 		var publisherProcess *exec.Cmd
+		var stopPublisher context.CancelFunc
 		var publisherOutput, publisherDiagnostic bytes.Buffer
 		var publisherDone chan error
 		var publisherStream *endpointfixture.MeasuredJourneyOutput
 		defer func() {
+			if stopPublisher != nil {
+				stopPublisher()
+			}
 			if publisherProcess != nil {
 				_ = publisherProcess.Process.Kill()
 				<-publisherDone
@@ -157,14 +161,16 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 					t.Fatal("invalid byte-stream publication command")
 				}
 				socket := filepath.Join(participant.Base, "administration", "socket")
-				process := exec.CommandContext(t.Context(), os.Getenv("ARDENTS_PREBUILT_NEXT"), "stream", "publish", socket)
+				publisherCtx, cancelPublisher := context.WithCancel(t.Context())
+				stopPublisher = cancelPublisher
+				process := exec.CommandContext(publisherCtx, os.Getenv("ARDENTS_PREBUILT_NEXT"), "stream", "publish", socket)
 				process.Stdin = bytes.NewReader(command.Body)
 				process.Stdout, process.Stderr = &publisherOutput, &publisherDiagnostic
 				if command.Stream != nil {
 					publisherStream = endpointfixture.NewMeasuredJourneyOutput()
-					process.Stdin = command.Stream.PacedReader(t.Context())
+					process.Stdin = command.Stream.PacedReader(publisherCtx)
 					if command.PermissionRollover {
-						process.Stdin = io.MultiReader(io.LimitReader(process.Stdin, 256<<10), &continuedJourneyInput{ctx: t.Context(), source: process.Stdin,
+						process.Stdin = io.MultiReader(io.LimitReader(process.Stdin, 256<<10), &continuedJourneyInput{ctx: publisherCtx, source: process.Stdin,
 							resume: filepath.Join(participant.Base, "rollover-resume")})
 					}
 					process.Stdout = publisherStream
@@ -234,6 +240,8 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 					t.Fatal("invalid byte-stream result command")
 				}
 				err := <-publisherDone
+				stopPublisher()
+				stopPublisher = nil
 				publisherProcess = nil
 				if err != nil {
 					endpointfixture.DumpJourneyJournal(t)
