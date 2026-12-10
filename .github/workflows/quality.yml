@@ -277,6 +277,6 @@ jobs:
         run: python3 scripts/test-guest-clock.py go test ./tests/e2e/node ./tests/e2e/admissioncli -run '^Test(Admission(Fresh|Initialization|OTLP)|Issuance|ConfirmedIssuance|IssuerProfileCLI|ProfileCommandStrict|NetworkCommandsAndAdmissionUseAuthenticatedRoots)' -count=1 -timeout=3m
       - name: Check Windows Custody and Admission on guest UTC
         if: runner.os == 'Windows'
-        run: python scripts/test-guest-clock.py go test ./tests/e2e/service -run '^TestAdmissionCustody(BuiltTerminalIssuesCanonicalPermissionAndRetainsRetry|TerminalInterruptJoinsWithoutRecord)$' -count=1 -timeout=3m
+        run: python scripts/test-guest-clock.py go test ./tests/e2e/service -run '^Test(AdmissionCustody(BuiltTerminalIssuesCanonicalPermissionAndRetainsRetry|TerminalInterruptJoinsWithoutRecord)|ConPTYReceiptSuffix)$' -count=1 -timeout=3m
       - name: Check portable Source refusals against the compiled command
         run: go test ./tests/e2e/source -run '^TestCompiledSourceUnsupportedPlatformRefusesBeforePlanEffects$' -count=1
