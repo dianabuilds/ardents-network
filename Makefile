@@ -173,7 +173,9 @@ package-ubuntu-deb:
 fuzz:
 	go run ./scripts/run-fuzz-targets.go
 
-test: unit clocked-unit e2e
+test: unit
+	$(MAKE) clocked-unit
+	$(MAKE) e2e
 
 RACE_TEST_FLAGS := -short -race -shuffle=on -count=1 -timeout=15m
 test-race:

@@ -211,6 +211,7 @@ func TestTestProfileRegistryIsFactualAndWired(t *testing.T) {
 		"hosting-budget-linux":              false,
 		"developer":                         false,
 		"deterministic":                     false,
+		"clocked-unit":                      false,
 		"fuzz":                              false,
 		"headless-network":                  false,
 		"heapdump-capture":                  false,

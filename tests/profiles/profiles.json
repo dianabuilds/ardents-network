@@ -633,8 +633,7 @@
         "disposable Ubuntu or hosted guest with the declared Go and controlled UTC before test startup",
         "original unprivileged account for permission-denial controls"
       ],
-      "invalid_environment": "guest time or original test prerequisite unavailable",
-      "timeout": "15m"
+      "invalid_environment": "guest time or original test prerequisite unavailable"
     },
     {
       "id": "heapdump-capture",
