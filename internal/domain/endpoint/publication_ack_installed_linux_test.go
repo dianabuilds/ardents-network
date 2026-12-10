@@ -887,7 +887,7 @@ func runInstalledPublisherElapsedPairs(t *testing.T, ctx context.Context, f *net
 		// using the replacement. Its success bounds the actual pair switch.
 		installedPublisherAcceptedNonce(t, f, replacement)
 		switchUpper = time.Now()
-		if _, err := owner.Owner().Refresh(ctx); err == nil || err.Error() != "Publisher predecessor still retained" {
+		if _, err := owner.Owner().Refresh(ctx); err == nil || err.Error() != "publisher predecessor still retained" {
 			t.Fatal("elapsed overlap acquired a third recipient", err)
 		}
 		raw, outcome, err := store.Lookup(target, f.profile.Digest, time.Now())
