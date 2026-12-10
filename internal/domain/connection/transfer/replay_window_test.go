@@ -45,8 +45,11 @@ func TestContinuousSenderExpandsReplayWithoutExpandingApplicationQueue(t *testin
 	for index := 8; index < 12; index++ {
 		queue(index)
 	}
-	if _, replay := state.SendSpace(); replay != 0 || !state.ExpandSendReplay(blockSize) || state.ExpandSendReplay(blockSize) || len(state.receive.data) != logicalQueueLimit {
+	if _, replay := state.SendSpace(); replay != 0 || !state.ExpandSendReplay(blockSize) || state.ExpandSendReplay(blockSize) {
 		t.Fatal("expanded replay must hold the wrapped sender only")
+	}
+	if state.receive.data != nil {
+		t.Fatal("outbound replay allocated receive storage")
 	}
 	queue(12)
 	queue(13)
@@ -77,6 +80,10 @@ func TestContinuousSenderExpandsReplayWithoutExpandingApplicationQueue(t *testin
 	}
 	if _, replay := state.SendSpace(); replay != 0 || !errors.Is(state.Write(block(5+expandedReplayBytes/blockSize)), ErrBackpressure) {
 		t.Fatal("expanded replay growth exceeded the finite reservation")
+	}
+	inbound := wire.Data{AttachmentGeneration: state.Generation(), Payload: []byte{1}}
+	if err := state.AcceptRecord(wire.Record{Data: &inbound}); err != nil || len(state.receive.data) != logicalQueueLimit {
+		t.Fatal("expanded send replay changed the receive window", err)
 	}
 	state.Retire()
 	if state.send.data != nil || state.receive.data != nil {
