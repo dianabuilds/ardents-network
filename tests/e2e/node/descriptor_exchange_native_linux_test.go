@@ -51,7 +51,6 @@ func nativeDescriptorCommandWorkload(t *testing.T, fault string) {
 	binary := processfixture.PinnedCommand(t)
 	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			processfixture.WaitAdmissionHour(t)
 			spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 			listeners, certificates := addForwardingNodes(t, &spec, carrier, 1)
 			for _, id := range []byte{17, 18} {

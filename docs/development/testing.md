@@ -42,10 +42,12 @@ A reference changing by more than 10% is unstable. A paced input compares
 delivery against the offered rate only. Measure elapsed time from the final
 received byte to actual CLI exit separately.
 
-For two dedicated Ubuntu hosts, run the same workload on the reader host with
-`ARDENTS_XH_BIND_HOST` set to its reachable address and
-`ARDENTS_XH_PUBLISHER_SSH` to the publisher's SSH target. The installed
-profile needs root on both machines. Run one workload at a time:
+For the two-host workload, provision one disposable Ubuntu guest on each
+dedicated physical host. Align their UTC positions before creating signed
+inputs, with reachable TCP and UDP between the guests. Run the driver in the
+Reader guest with `ARDENTS_XH_BIND_HOST` set to its reachable address and
+`ARDENTS_XH_PUBLISHER_SSH` to the Publisher guest's SSH target. The installed
+profile needs root in both guests. Run one workload at a time:
 
 ```sh
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuation$' -v -count=1 -timeout=25m
@@ -2790,6 +2792,53 @@ a maintained package inventory.
 
 ## Validity and reruns
 
+Tests must start on demand at any wall-clock time. The current UTC hour,
+remaining time in a Permission window and the next UTC hour are never test
+prerequisites. Tests of expiry, refill or any calendar transition control time
+within the fixture while preserving the same authority, deadlines and evidence
+requirements. An installed test must preserve its stated behavior and artifact
+identity when its fixture controls time.
+
+For exact-binary profiles, `scripts/test-ubuntu-vm.py` starts one disposable
+Ubuntu amd64 guest from a SHA-256-pinned qcow2 image. The prebuilt test
+payload contains its original command, compiled test drivers, source snapshot,
+checksum manifest and a `run.sh` that verifies the manifest and runs the chosen
+profile. QEMU/KVM or QEMU/TCG runs a private overlay with restricted networking.
+The script records the original driver output and exit code on the serial
+console, then shuts down the guest and discards its overlay. For example:
+
+```sh
+python3 scripts/test-ubuntu-vm.py --image /external/ubuntu.qcow2 \
+  --sha256 "$UBUNTU_IMAGE_SHA256" --payload /external/native-test-inputs \
+  --utc 2027-01-02T03:05:00Z --log /external/native-test.log
+```
+
+The guest begins the driver at the selected time. Pick a new guest for another
+clock position. A driver that runs Make targets needs the repository toolchain,
+its selected check tools and dependency cache in the guest. Build those
+prerequisites before running the isolated payload. Within that guest:
+
+| Checks | Command |
+| --- | --- |
+| Ordinary and race inventories | `make unit`, `make e2e`, `make quick-check`, `make check`, `make test-race` |
+| Route, Admission and Custody | `make route-check`, `make hosting-check`, `make admission-check`, `make issuance-check`, `make custody-check` |
+| Pinned native Node processes | `make direct-network-check` and the registered `node-*-check` entry points |
+| Installed Endpoint qualification | `make text-worker-network-check`, `make execution-route-check`, the registered `connection-*-check` targets, and `make publication-timing-check` |
+
+These targets use `scripts/test-guest-clock.py` before a group requiring
+hourly permissions. The clock runner accepts the disposable Ubuntu guest
+launched above or a GitHub-hosted Linux/macOS VM. Run cross-host profiles on
+guests on the two required physical hosts with their original reachable
+transport and manager prerequisites. The local single-guest driver covers
+loopback and that guest's manager.
+
+GitHub-hosted Quality runs clock-sensitive groups in its disposable Linux and
+macOS guests. It sets the guest's UTC before each group, preserves the original
+selectors and timeouts, and restores the guest time after the group. Platform
+prerequisites and ownership stay in the original test drivers. Expiry transitions
+within tests use injected clock observations or the `testing/synctest` clock.
+The controlled UTC position is a property of the fixture environment.
+
 An environment-dependent run has four possible outcomes: product assertion
 failure, harness defect, invalid environment, or nondeterministic/unowned
 result. None is green until resolved.
@@ -3568,11 +3617,11 @@ an already started CREDIT; it requires original CREDIT bounds and refusal of
 subsequent DATA after the correction. Earlier native issuer shutdown failures
 remain in the execution ledger; these passes do not qualify the whole Route.
 
-The shared native Route fixture selects a usable real Permission hour before
-creating owners: when less than one minute remains, it waits for the next hour
-with the original test context. A longer signed profile cannot extend hourly
-Permission validity. This is test preparation, without a clock override, skip,
-operation retry or change to the operation's original bounds.
+The shared native Route fixture creates its owners immediately. Start the
+profile in a disposable guest with controlled UTC before preparing the signed
+Network and Admission inputs. The signed profile and Permission validity
+are checked against the guest's actual clocks, and native operation deadlines
+run normally for the entire test.
 
 Native Context physical-output fixtures live with `context_linux_test.go`;
 Receiver retained-budget/physical-write oracles live with
@@ -3936,8 +3985,10 @@ that participant:
   revision, a fresh slot and recipient key, the original Publication digest,
   and refusal by the predecessor while its signed Descriptor remains valid.
   Both participants keep their original InvocationIDs through the second read
-  and withdrawal. Start with at least sixteen minutes left in the original
-  permission hour. Missing privileges, tools, residual state or an unreachable
+  and withdrawal. For scheduled protocol timing, use independently provisioned
+  guests on the two distinct physical hosts and set their UTC positions before
+  creating signed inputs. Keep the required TCP and UDP path between the guests.
+  Missing privileges, tools, residual state or an unreachable
   fixture path are invalid environments, never a passing skip; the
   finite publication and bootstrap deadlines require a quiet controller host
   (concurrent heavy load is an invalid environment for the timing-sensitive

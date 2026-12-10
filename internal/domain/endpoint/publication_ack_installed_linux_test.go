@@ -783,9 +783,6 @@ func TestInstalledPublicationElapsedTCP(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Fatal("invalid environment: original non-root installed Endpoint required")
 	}
-	if time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)) < 16*time.Minute {
-		t.Fatal("invalid environment: elapsed profile requires sixteen minutes in the original token hour")
-	}
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
 		t.Run(string(carrier), func(t *testing.T) { runInstalledPublisherACK(t, carrier, "elapsed") })
 	}

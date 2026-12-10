@@ -42,7 +42,6 @@ func testNativeNodeForwarding(t *testing.T, retirement string, start func(testin
 	binary := processfixture.PinnedCommand(t)
 	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			processfixture.WaitAdmissionHour(t)
 			spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 			listeners, certificates := addForwardingNodes(t, &spec, carrier, 3)
 			var provisioned map[[32]byte][2]string

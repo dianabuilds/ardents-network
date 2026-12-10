@@ -118,7 +118,6 @@ func testRouteRegistration(t *testing.T, registration, refill bool, special ...s
 				mode = special[0]
 			}
 			binary := buildNodeCommand(t)
-			processfixture.WaitAdmissionHour(t)
 			spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 			spec.Nodes = spec.Nodes[:1]
 			listeners := make(map[[32]byte]func())

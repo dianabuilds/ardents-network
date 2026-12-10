@@ -42,7 +42,6 @@ func TestNetworkCommandsAndAdmissionUseAuthenticatedRoots(t *testing.T) {
 func testNetworkCommandsAdmissionClass(t *testing.T, class admission.Class, selectedBytes uint64) {
 	t.Helper()
 	binary := buildNodeCommand(t)
-	processfixture.WaitAdmissionHour(t)
 	spec, plan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 	if class == admission.RegistrationClass {
 		spec.Nodes[1].RoleDomain, spec.Nodes[1].Subrole = 4, 3

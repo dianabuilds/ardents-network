@@ -25,19 +25,7 @@ func TestAdmissionStandaloneCommandsIssuePresentReceiveAndReopen(t *testing.T) {
 
 func runAdmissionCycle(t *testing.T, check func(*testing.T, admission.AuthorityFacts, receiving.Receiver, string, []byte, []byte, []byte)) {
 	t.Helper()
-	// Finish compilation before selecting the real admission hour. The command
-	// intentionally has no test-clock override; wait at most one minute to give
-	// this multi-process handover a usable real window, never skip or retry it.
 	binary := buildNodeCommand(t)
-	if wait := time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)); wait < time.Minute {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-t.Context().Done():
-			t.Fatal(t.Context().Err())
-		}
-	}
 	now := time.Now().UTC()
 	start := now.Truncate(time.Hour)
 	_, authority, err := ed25519.GenerateKey(rand.Reader)

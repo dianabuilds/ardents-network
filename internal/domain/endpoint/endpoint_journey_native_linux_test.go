@@ -230,9 +230,6 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 	participantTimeout := 6 * time.Minute
 	if streams != nil {
 		participantTimeout = fullInstalledJourneyParticipantTimeout
-		if time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)) < 16*time.Minute {
-			t.Fatal("invalid environment: full installed transfer needs sixteen minutes in the original token hour")
-		}
 	}
 	runID := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
 	var guests [2]*endpointfixture.PairGuest
@@ -617,11 +614,6 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 	repoRoot := endpointfixture.RepositoryRoot(t)
 	participantBinary, nextBinary, workerBinary := journeyCrossHostBinaries(t, repoRoot)
 	const participantTimeout = fullInstalledJourneyParticipantTimeout
-	// The existing refresh oracle needs the original token hour throughout the
-	// refresh and signed-predecessor overlap. Check after the cold build.
-	if time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)) < 16*time.Minute {
-		t.Fatal("invalid environment: cross-host refresh needs sixteen minutes in the original token hour")
-	}
 	var runNonce [32]byte
 	if _, err := rand.Read(runNonce[:]); err != nil {
 		t.Fatal(err)

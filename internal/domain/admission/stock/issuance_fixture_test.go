@@ -24,9 +24,10 @@ import (
 
 type spendHostFixture struct {
 	stockHostFixture
-	root    string
-	plan    admissionissuer.Plan
-	journal *attempts.Journal
+	root                string
+	plan                admissionissuer.Plan
+	journal             *attempts.Journal
+	permissionAuthority ed25519.PrivateKey
 }
 
 func (host *spendHostFixture) Journal() (*attempts.Journal, error) {
@@ -49,7 +50,7 @@ func issuedStockFixture(t *testing.T) (*Owner, *spendHostFixture, Presentation) 
 
 func issuedStockFixtureHours(t *testing.T, hours int) (*Owner, *spendHostFixture, Presentation) {
 	t.Helper()
-	return issuedStockFixtureAt(t, time.Now().UTC().Truncate(time.Second), hours)
+	return issuedStockFixtureAt(t, time.Date(2026, time.January, 2, 3, 30, 0, 0, time.UTC), hours)
 }
 
 func issuedStockFixtureAt(t *testing.T, now time.Time, hours int) (*Owner, *spendHostFixture, Presentation) {
@@ -64,7 +65,7 @@ func issuedStockFixtureAt(t *testing.T, now time.Time, hours int) (*Owner, *spen
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer clear(authority)
+	t.Cleanup(func() { clear(authority) })
 	profile := admission.AuthorityFacts{NetworkID: fixtureID(1), StateGeneration: fixtureID(2), StateDigest: fixtureID(3),
 		Digest: fixtureID(4), IssuerNodeID: fixtureID(5), IssuerDutyGeneration: 7, NotBefore: window, NotAfter: window.Add(time.Duration(hours) * time.Hour)}
 	copy(profile.IssuanceAuthorityKey[:], authority.Public().(ed25519.PublicKey))
@@ -103,7 +104,10 @@ func issuedStockFixtureAt(t *testing.T, now time.Time, hours int) (*Owner, *spen
 		profile.TokenKeys[index].Class = key.Class
 		copy(profile.TokenKeys[index].SPKI[:], key.SPKI)
 	}
-	host := &spendHostFixture{stockHostFixture: stockHostFixture{profile: profile, now: now}, root: t.TempDir(), plan: plan}
+	host := &spendHostFixture{
+		stockHostFixture: stockHostFixture{profile: profile, now: now},
+		root:             t.TempDir(), plan: plan, permissionAuthority: authority,
+	}
 	journal, err := host.Journal()
 	if err != nil {
 		t.Fatal(err)
@@ -120,23 +124,7 @@ func issuedStockFixtureAt(t *testing.T, now time.Time, hours int) (*Owner, *spen
 			}
 		}
 	})
-	raw, digest, err := owner.Request([3]uint32{0, 4, 0})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request, err := admission.DecodePermissionRequest(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	permission := request.Permission
-	copy(permission.Signature[:], ed25519.Sign(authority, admission.PermissionTranscript(permission)))
-	signed, err := admission.EncodePermission(permission)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := owner.Import(digest, signed); err != nil {
-		t.Fatal(err)
-	}
+	host.approvePermission(t, owner)
 	challenge := admissiontoken.ClosedTokenContext{NetworkID: profile.NetworkID, ProfileDigest: profile.Digest, IssuerNodeID: profile.IssuerNodeID,
 		ReceiverNodeID: fixtureID(6), ReceiverDutyGeneration: 8, Class: 2, WindowStart: window}
 	selection := ExchangeBinding{ID: fixtureID(11), ProfileDigest: profile.Digest}
@@ -162,4 +150,26 @@ func issuedStockFixtureAt(t *testing.T, now time.Time, hours int) (*Owner, *spen
 	return owner, host, Presentation{NetworkID: profile.NetworkID, StateGeneration: profile.StateGeneration, StateDigest: profile.StateDigest,
 		ProfileDigest: profile.Digest, RecipientNodeID: challenge.ReceiverNodeID, RecipientDutyGeneration: challenge.ReceiverDutyGeneration,
 		ChannelNonce: fixtureID(10), Deadline: profile.NotAfter}
+}
+
+func (host *spendHostFixture) approvePermission(t *testing.T, owner *Owner) admission.Permission {
+	t.Helper()
+	raw, digest, err := owner.Request([3]uint32{0, 4, 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := admission.DecodePermissionRequest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	permission := request.Permission
+	copy(permission.Signature[:], ed25519.Sign(host.permissionAuthority, admission.PermissionTranscript(permission)))
+	signed, err := admission.EncodePermission(permission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Import(digest, signed); err != nil {
+		t.Fatal(err)
+	}
+	return permission
 }

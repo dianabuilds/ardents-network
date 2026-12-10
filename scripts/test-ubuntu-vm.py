@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Run a selected Ardents test driver in a disposable Ubuntu amd64 guest."""
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import hashlib
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+def utc_time(value):
+    try:
+        at = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("expected YYYY-MM-DDTHH:MM:SSZ") from error
+    return at.replace(tzinfo=timezone.utc)
+
+
+def make_seed(volume, iso):
+    if sys.platform == "darwin":
+        command = ["hdiutil", "makehybrid", "-iso", "-joliet",
+                   "-default-volume-name", "cidata", "-o", str(iso), str(volume)]
+    else:
+        command = ["xorriso", "-as", "mkisofs", "-quiet", "-V", "cidata",
+                   "-J", "-r", "-o", str(iso), str(volume)]
+    subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+
+
+def seed_guest(volume, payload, at, marker):
+    with tarfile.open(volume / "payload.tar", "w") as archive:
+        archive.add(payload, arcname="payload")
+    (volume / "meta-data").write_text("instance-id: ardents-test-vm\nlocal-hostname: ardents-test-vm\n")
+    (volume / "user-data").write_text(
+        "#cloud-config\n"
+        "runcmd:\n"
+        "  - [ sh, -c, 'mkdir -p /mnt/ardents-seed && "
+        "mount -o ro /dev/disk/by-label/cidata /mnt/ardents-seed && "
+        "exec bash /mnt/ardents-seed/guest.sh >/dev/ttyS0 2>&1' ]\n"
+    )
+    (volume / "guest.sh").write_text(f"""#!/bin/bash
+set -euo pipefail
+finish() {{
+    rc=$?
+    printf '\n{marker}=%d\n' "$rc"
+    sync
+    systemctl poweroff --no-block
+}}
+trap finish EXIT
+if systemctl is-active --quiet systemd-timesyncd.service; then
+    systemctl stop systemd-timesyncd.service
+fi
+tar -xf /mnt/ardents-seed/payload.tar -C /var/tmp
+cd /var/tmp/payload
+date -u -s '{at.isoformat()}' -Ins
+export ARDENTS_DISPOSABLE_TEST_GUEST=1
+bash ./run.sh
+""")
+
+
+def run(args):
+    image, payload = args.image.resolve(strict=True), args.payload.resolve(strict=True)
+    if not (payload / "run.sh").is_file():
+        raise ValueError("payload must contain a run.sh test driver")
+    if digest(image) != args.sha256:
+        raise ValueError("Ubuntu image does not match the supplied SHA-256")
+    if args.timeout_seconds <= 0:
+        raise ValueError("guest timeout must be positive")
+    marker = "ARDENTS_VM_RESULT_" + secrets.token_hex(12)
+    print(f"Guest UTC start {args.utc.isoformat()}, Ubuntu image SHA-256 {args.sha256}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="ardents-test-vm-") as scratch:
+        root = Path(scratch)
+        volume, iso, disk = (root / name for name in ("seed", "seed.iso", "guest.qcow2"))
+        volume.mkdir()
+        seed_guest(volume, payload, args.utc, marker)
+        make_seed(volume, iso)
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
+                        "-b", str(image), str(disk)], check=True)
+        rtc = (args.utc - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S")
+        command = [
+            "qemu-system-x86_64", "-machine", "q35", "-accel", args.accelerator,
+            "-m", "4096", "-smp", "4", "-display", "none", "-monitor", "none",
+            "-serial", "stdio", "-no-reboot", "-nic", "user,restrict=on,model=virtio-net-pci",
+            "-rtc", f"base={rtc},clock=rt",
+            "-smbios", "type=1,product=Ardents UTC test guest,serial=ds=nocloud",
+            "-drive", f"file={disk},format=qcow2,if=virtio", "-cdrom", str(iso),
+        ]
+        # Keep boot and test output together while retaining the guest's exact
+        # exit status. A timeout, missing marker or QEMU failure is invalid.
+        with args.log.open("xb") as log:
+            result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=log,
+                                    stderr=subprocess.STDOUT, timeout=args.timeout_seconds)
+        matches = re.findall(rb"^" + marker.encode() + rb"=([0-9]+)\r?$",
+                             args.log.read_bytes(), flags=re.MULTILINE)
+        if result.returncode != 0 or len(matches) != 1:
+            raise RuntimeError(f"guest did not report joined completion; see {args.log}")
+        return int(matches[0])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", type=Path, required=True, help="Ubuntu cloud image in qcow2 format")
+    parser.add_argument("--sha256", required=True, help="independently pinned image SHA-256")
+    parser.add_argument("--payload", type=Path, required=True, help="directory holding run.sh and test artifacts")
+    parser.add_argument("--utc", type=utc_time, required=True, help="controlled UTC before the test driver starts")
+    parser.add_argument("--log", type=Path, required=True, help="new file for the raw serial journal")
+    parser.add_argument("--accelerator", choices=("tcg", "kvm"), default="tcg")
+    parser.add_argument("--timeout-seconds", type=int, default=900)
+    args = parser.parse_args()
+    try:
+        return run(args)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

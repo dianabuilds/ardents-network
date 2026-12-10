@@ -97,7 +97,7 @@ func TestMakeProfileTargetCommandsDoesNotBorrowAnotherProfileTimeout(t *testing.
 func TestMakeProfileSelectorsHaveTests(t *testing.T) {
 	root := repositoryRoot(t)
 	makefile := string(readProjectFile(t, root, "Makefile"))
-	selection := regexp.MustCompile(`^\t(?:sudo .* )?go test (.+) -run '([^'/]+)'`)
+	selection := regexp.MustCompile(`^\t(?:sudo .* )?(?:\$\(TEST_CLOCK_RUNNER\) )?go test (.+) -run '([^'/]+)'`)
 	for index, line := range strings.Split(makefile, "\n") {
 		fields := selection.FindStringSubmatch(line)
 		if fields == nil {

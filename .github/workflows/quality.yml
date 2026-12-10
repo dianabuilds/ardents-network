@@ -118,7 +118,7 @@ jobs:
               if [[ "$TEST_RACE" == true ]]; then args+=(-race); fi
               test_log="$RUNNER_TEMP/selected-test-$TEST_ID.json"
               set +e
-              timeout --signal=QUIT --kill-after=10s 330s go test "${args[@]}" "$TEST_PACKAGE" | tee "$test_log"
+              python3 scripts/test-guest-clock.py timeout --signal=QUIT --kill-after=10s 330s go test "${args[@]}" "$TEST_PACKAGE" | tee "$test_log"
               status=${PIPESTATUS[0]}
               set -e
               if (( status != 0 )); then
@@ -165,7 +165,7 @@ jobs:
       - name: Install pinned quality tools
         run: make tools-install
       - name: Run the core maintained gate
-        run: make check-core UNIT_TEST_FLAGS="-shuffle=on -count=1 -timeout=15m"
+        run: make check-core UNIT_TEST_FLAGS="-shuffle=on -count=1 -timeout=15m" TEST_CLOCK_RUNNER="python3 scripts/test-guest-clock.py"
   full-race:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -192,7 +192,7 @@ jobs:
             make tools-install DIAGNOSTIC_PARSERS_ONLY=1
           fi
       - name: Run serial race shard
-        run: make test-race-shard RACE_SHARD=${{ matrix.shard }} RACE_TEST_FLAGS="-race -shuffle=on -count=1 -timeout=15m"
+        run: make test-race-shard RACE_SHARD=${{ matrix.shard }} RACE_TEST_FLAGS="-race -shuffle=on -count=1 -timeout=15m" TEST_CLOCK_RUNNER="python3 scripts/test-guest-clock.py"
   go:
     if: always()
     needs: [select, qualification-scripts, affected, full, full-race, portable]
@@ -263,13 +263,17 @@ jobs:
           while IFS= read -r package || [[ -n "$package" ]]; do
             if [[ -n "$package" ]]; then packages+=("$package"); fi
           done < tests/profiles/deterministic-packages.txt
-          go test -p 4 "${packages[@]}" -short -shuffle=on -count=1 -timeout=15m
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            python3 scripts/test-guest-clock.py go test -p 4 "${packages[@]}" -short -shuffle=on -count=1 -timeout=15m
+          else
+            go test -p 4 "${packages[@]}" -short -shuffle=on -count=1 -timeout=15m
+          fi
       - name: Check portable Enrollment against the compiled command
         run: go test ./tests/e2e/endpointcli -run '^TestHeadlessEnrollmentAcceptsExactRunningBundleAndRejectsChangedManifest$' -count=1
       - name: Check portable Node dispatch, refusal, and spend evidence
         run: go test ./tests/e2e/node ./tests/e2e/routeprocess -run '^Test(CompiledNode(DispatchRequiresExactOperation|UnsupportedPlatformRefusesBeforePrivateInput)|InfrastructureCompiledRejectsRetiredSourceOperations|InfrastructureUnsupportedPlatformRefusesBeforeEffects|RouteSpendEvidenceRequiresOneCompleteCommittedRecord|CurrentSourceCommandReachesCompiledDiagnosticTimeline|DiagnosticTimelineCommandProjectsStdin|DomainCommandsUseSafeSharedObservationWithoutChangingReceipts|EndpointCommandIdentityReachesSharedTimeline|ApplicationCommandObservationExcludesPrivateArguments|DomainMeasurementsReachTimelineWithoutPrivateArguments)$' -count=1
       - name: Check macOS Network and Admission process scenarios
         if: runner.os == 'macOS'
-        run: go test ./tests/e2e/node ./tests/e2e/admissioncli -run '^Test(Admission(Fresh|Initialization|OTLP)|Issuance|ConfirmedIssuance|IssuerProfileCLI|ProfileCommandStrict|NetworkCommandsAndAdmissionUseAuthenticatedRoots)' -count=1 -timeout=3m
+        run: python3 scripts/test-guest-clock.py go test ./tests/e2e/node ./tests/e2e/admissioncli -run '^Test(Admission(Fresh|Initialization|OTLP)|Issuance|ConfirmedIssuance|IssuerProfileCLI|ProfileCommandStrict|NetworkCommandsAndAdmissionUseAuthenticatedRoots)' -count=1 -timeout=3m
       - name: Check portable Source refusals against the compiled command
         run: go test ./tests/e2e/source -run '^TestCompiledSourceUnsupportedPlatformRefusesBeforePlanEffects$' -count=1

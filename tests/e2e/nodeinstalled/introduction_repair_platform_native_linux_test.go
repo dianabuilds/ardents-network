@@ -148,7 +148,6 @@ func prepareInstalledIntroductionRepair(t *testing.T, unitPath string) installed
 	clock := filepath.Join(roles, "clock")
 	writeIntroductionRepairFile(t, clock, nil, 0644)
 	t.Cleanup(networkinputs.RefreshObservedClock(t, clock))
-	processfixture.WaitAdmissionHour(t)
 	spec, _, _ := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
