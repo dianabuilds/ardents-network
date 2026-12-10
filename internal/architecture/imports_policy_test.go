@@ -120,8 +120,8 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		}
 		return false
 	}
-	const applicationConsole = "internal/application/console"
-	if local == applicationConsole {
+	const hostConsole = "internal/host/console"
+	if local == hostConsole {
 		switch source {
 		case "cmd/ardents-next/document_command.go",
 			"internal/application/administration/local_link_linux.go",
@@ -527,7 +527,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		case "cmd/ardents-next/stream_command.go":
 			return dependency == modulePath+"/internal/application/endpointstream/client"
 		case "cmd/ardents-next/document_command.go":
-			return dependency == modulePath+"/internal/application/console"
+			return dependency == modulePath+"/internal/host/console"
 		}
 	}
 	if source == "internal/domain/endpoint/endpoint_journey_native_linux_test.go" || source == "internal/domain/endpoint/document_command_installed_linux_test.go" {

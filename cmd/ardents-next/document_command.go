@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 
 	"github.com/dianabuilds/ardents-network/internal/application/administration"
-	appconsole "github.com/dianabuilds/ardents-network/internal/application/console"
 	"github.com/dianabuilds/ardents-network/internal/application/filetransfer/localread"
 	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
+	"github.com/dianabuilds/ardents-network/internal/host/console"
 )
 
 var errDocumentUsage = errors.New("invalid document command arguments")
@@ -49,11 +49,11 @@ func executeDocumentCommand(ctx context.Context, arguments []string) error {
 	case len(arguments) == 3 && arguments[0] == "publish" && filepath.IsAbs(arguments[1]) && filepath.IsAbs(arguments[2]):
 		return administration.PublishLocal(ctx, arguments[1], arguments[2])
 	case len(arguments) == 2 && arguments[0] == "read" && filepath.IsAbs(arguments[1]):
-		input, output, err := appconsole.Open()
+		input, output, err := console.Open()
 		if err != nil {
 			return err
 		}
-		if appconsole.IsTerminal(input) {
+		if console.IsTerminal(input) {
 			return localread.RunInteractive(ctx, arguments[1], input, output)
 		}
 		return localread.Run(ctx, arguments[1], input, output)

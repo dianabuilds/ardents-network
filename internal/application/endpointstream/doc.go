@@ -8,7 +8,7 @@
 //   - client owns dial, cancellation handoff, frame I/O and joined closure;
 //   - server owns the Linux listener, admission, refusal and server cleanup;
 //   - transport_frames.go and terminal_outcome.go define their shared bytes
-//     and results; application/console owns local presentation descriptors.
+//     and results; host/console owns local presentation descriptors.
 //
 // Target Link files use no-follow, nonblocking opens on Linux and macOS;
 // other platforms refuse before opening. The server and its request reader
