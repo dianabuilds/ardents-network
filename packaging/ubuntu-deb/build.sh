@@ -108,7 +108,7 @@ for source in "$ARDENTS_PACKAGE_STATIC_ROOT"/* "$ARDENTS_PACKAGE_STATIC_ROOT"/.[
   [ -e "$source" ] || [ -L "$source" ] || continue
   name=$(basename "$source")
   case "$name" in
-    '' | *[!A-Za-z0-9._-]*) echo "package static root has an invalid entry name" >&2; exit 2 ;;
+    '' | *[!A-Za-z0-9._@-]*) echo "package static root has an invalid entry name" >&2; exit 2 ;;
   esac
   if [ "$pinned_bundle" = true ] && [ "$name" = "$endpoint_artifact" ]; then
     continue

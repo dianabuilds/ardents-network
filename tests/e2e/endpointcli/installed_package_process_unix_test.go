@@ -25,9 +25,7 @@ func TestUbuntuDebInstallsOnlyProgramAndStaticEnrollmentBytes(t *testing.T) {
 	if _, err := exec.LookPath("dpkg"); err != nil {
 		t.Fatal("installed Endpoint package process profile requires dpkg")
 	}
-	command := buildArdentsNext(t)
-	bundle, enrolled := packageEnrollmentBundle(t, command)
-	staticRoot := packageStaticEnrollment(t, bundle, filepath.Base(enrolled))
+	bundle, pin, enrolled := signedReleaseProfile(t, "linux-amd64", true)
 	imageRoot, err := os.MkdirTemp("/tmp", "package-image-")
 	if err != nil {
 		t.Fatal(err)
@@ -35,8 +33,8 @@ func TestUbuntuDebInstallsOnlyProgramAndStaticEnrollmentBytes(t *testing.T) {
 	t.Cleanup(func() { removeEndpointProcessTree(t, imageRoot) })
 	packagePath := filepath.Join(t.TempDir(), "ardents.deb")
 	builder := exec.CommandContext(t.Context(), "sh", "-c", `umask 077; exec sh "$1"`, "package-builder", packageBuilder(t))
-	builder.Env = append(os.Environ(), "ARDENTS_PACKAGE_VERSION=0.0.0~alpha1", "ARDENTS_PACKAGE_PROGRAM="+enrolled,
-		"ARDENTS_PACKAGE_STATIC_ROOT="+staticRoot, "ARDENTS_PACKAGE_OUTPUT="+packagePath)
+	builder.Env = append(os.Environ(), "ARDENTS_PACKAGE_VERSION=0.0.0~alpha1", "ARDENTS_PACKAGE_BUNDLE="+bundle,
+		"ARDENTS_PACKAGE_MANIFEST_SHA256="+pin, "ARDENTS_PACKAGE_OUTPUT="+packagePath)
 	if output, err := builder.CombinedOutput(); err != nil {
 		t.Fatalf("build Ubuntu package: %v\n%s", err, output)
 	}
@@ -52,7 +50,14 @@ func TestUbuntuDebInstallsOnlyProgramAndStaticEnrollmentBytes(t *testing.T) {
 	if got, err := os.ReadFile(packagePath); err != nil || !bytes.Equal(got, packageBytes) {
 		t.Fatal("repeat changed the published package", err)
 	}
-	foreign := filepath.Join(staticRoot, "ardents-custody-linux-amd64")
+	wrongPin := exec.CommandContext(t.Context(), "sh", packageBuilder(t))
+	wrongPin.Env = append(append([]string(nil), builder.Env...), "ARDENTS_PACKAGE_OUTPUT="+filepath.Join(t.TempDir(), "wrong-pin.deb"),
+		"ARDENTS_PACKAGE_MANIFEST_SHA256="+strings.Repeat("0", 64))
+	if output, err := wrongPin.CombinedOutput(); err == nil || !strings.Contains(string(output), "manifest pin") {
+		t.Fatalf("expected refusal of wrong manifest pin: %v, %s", err, output)
+	}
+
+	foreign := filepath.Join(bundle, "ardents-custody-linux-amd64")
 	writeEnrollmentFile(t, foreign, []byte("foreign Custody distribution"), 0o600)
 	rejected := filepath.Join(t.TempDir(), "rejected.deb")
 	rejectBuilder := exec.CommandContext(t.Context(), "sh", packageBuilder(t))
