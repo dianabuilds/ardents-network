@@ -563,10 +563,11 @@ its separate `ardents-route-v3` identity. There is no H3 reader,
 record-profile negotiation, direct fallback, Publication private key, or
 Application IPC authorization. The ordinary byte stream permits up to 48 KiB
 of Data per record. Its encrypted Service records use the reserved JOIN TLS
-batch. The fixed qualification stream uses the 16 KiB Data parser and limits
-each write to the available single-frame space after Service framing and TLS
-overhead. Receive limits, replay offsets and accounting apply to the actual
-bytes in each record.
+batch. The fixed qualification stream uses the 16 KiB Data parser. Its sender
+projects the current Attachment's single-frame capacity through the JOIN and
+lower framing layers, then subtracts Service framing and TLS overhead. Live
+credit can still shorten a Route frame. Receive limits, replay offsets and
+accounting apply to the actual bytes in each record.
 
 In the maintained product path, the Reader passes its retained Source and
 qualified contract to `InitiatorSource.OpenStream`. Publication runtime enters

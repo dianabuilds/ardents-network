@@ -212,13 +212,21 @@ func (j *Joined) Write(body []byte) (int, error) {
 	return n, errors.Join(err, j.acquisition.current())
 }
 
-// RecordWriteLimit reports the largest write that fits one BYTES frame at
-// the original lane's framing depth. It grants no credit or authority.
+// RecordWriteLimit reports the original JOIN lane's batch capacity.
 func (j *Joined) RecordWriteLimit() int {
 	if j == nil {
 		return 0
 	}
 	return j.lane.RecordWriteLimit()
+}
+
+// SingleFrameWriteLimit projects the original JOIN lane's unfragmented
+// payload capacity through its lower framing layers.
+func (j *Joined) SingleFrameWriteLimit() int {
+	if j == nil {
+		return 0
+	}
+	return j.lane.SingleFrameWriteLimit()
 }
 
 // RetainTLSBatch borrows the buffer already reserved by this exact JOIN.

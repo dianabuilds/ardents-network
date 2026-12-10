@@ -312,15 +312,23 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 	}
 }
 
-// RecordWriteLimit projects immutable framing capacity, not live credit or
-// authority. Subtract this lane's frame header from its original parent's TLS
-// payload bound so nested records do not create extra small BYTES frames.
+// RecordWriteLimit is the lane's BYTES body limit. A dedicated JOIN can
+// carry a reserved TLS batch in one JOIN frame across several lower frames.
 func (l *Lane) RecordWriteLimit() int {
 	if l == nil || l.s == nil {
 		return 0
 	}
 	if l.s.joinReceiveLane == l {
 		return ardp.MaximumJoinBytes
+	}
+	return l.SingleFrameWriteLimit()
+}
+
+// SingleFrameWriteLimit projects the body size that fits without splitting
+// at a lower framing layer. It grants no live credit or authority.
+func (l *Lane) SingleFrameWriteLimit() int {
+	if l == nil || l.s == nil {
+		return 0
 	}
 	return min(ardp.MaximumBodySize, transport.TLSWriteLimit(l.s.conn)-ardp.HeaderSize)
 }

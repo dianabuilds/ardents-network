@@ -374,13 +374,13 @@ func (service *ServiceAttachment) Context() context.Context {
 	return service.ctx
 }
 
-// RecordWriteLimit describes the immutable framing capacity beneath Service
-// TLS. Write still checks live authority and the original lane's credit.
-func (service *ServiceAttachment) RecordWriteLimit() int {
+// SingleFrameWriteLimit describes the unfragmented payload capacity beneath
+// Service TLS. Write still checks live authority and the original lane's credit.
+func (service *ServiceAttachment) SingleFrameWriteLimit() int {
 	if service == nil || service.self != service {
 		return 0
 	}
-	return service.physical.RecordWriteLimit()
+	return service.physical.SingleFrameWriteLimit()
 }
 
 func (service *ServiceAttachment) Read(body []byte) (int, error) {
