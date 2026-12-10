@@ -23,7 +23,7 @@ func TestNativeNodeRepairRefusalKeepsBoundedReport(t *testing.T) {
 			command.Stdout, command.Stderr = &out, &diagnostic
 			err := command.Run()
 			var exit *exec.ExitError
-			const refusal = `{"operation":"source.serve","phase":"repair","outcome":"failed","first_owner":"state"}` + "\n"
+			refusal := `{"operation":"node.` + role + `","phase":"repair","outcome":"failed","first_owner":"state"}` + "\n"
 			if !errors.As(err, &exit) || exit.ExitCode() != 1 || out.Len() != 0 || diagnostic.String() != refusal {
 				t.Fatalf("repair did not keep its bounded refusal: %v, stdout %q, stderr %q", err, &out, &diagnostic)
 			}
