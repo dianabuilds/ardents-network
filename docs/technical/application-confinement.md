@@ -147,7 +147,9 @@ its DynamicUser name. An identifier can occupy at most 30 ASCII bytes. The
 Endpoint accepts canonical unsigned decimal `number-PID-UID`,
 `number-cookie-PID-UID` and `number-cookie-PID_pidfdID-UID`. It checks the
 peer PID and UID against its own process when selecting a new activation. A
-longer or unrecognized identity cannot qualify a worker.
+longer or unrecognized identity cannot qualify a worker. Both worker templates
+explicitly deny `open_tree` because systemd syscall group membership varies
+across the supported managers. Activation checks the effective denial.
 
 The accepted AF_UNIX descriptor is the only
 Ardents attachment inherited by that worker; StandardInput=socket and
