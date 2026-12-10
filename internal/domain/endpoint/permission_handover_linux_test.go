@@ -30,6 +30,15 @@ func awaitPermissionResponse(ctx context.Context, path string, digest [32]byte, 
 	return awaitPermissionResponseAnchored(ctx, path, digest, deadline, holder, check, nil)
 }
 
+func retirePermissionHandover(requestPath, responsePath string, check func() error) (err error) {
+	parent, err := openPermissionParent(requestPath)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, parent.root.Close()) }()
+	return retirePermissionHandoverAnchored(requestPath, responsePath, check, parent)
+}
+
 func TestInstalledPermissionWaitDistinguishesMissingParent(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "handover")
 	if err := os.Mkdir(parent, 0700); err != nil {
