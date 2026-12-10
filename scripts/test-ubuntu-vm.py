@@ -48,8 +48,9 @@ def seed_guest(volume, payload, at, marker):
         "runcmd:\n"
         "  - [ sh, -c, 'mkdir -p /mnt/ardents-seed && "
         "mount -o ro /dev/disk/by-label/cidata /mnt/ardents-seed && "
-        "exec systemd-run --no-block --unit=ardents-test-driver "
+        "exec systemd-run --no-block --unit=test-guest-driver "
         "--property=Type=exec --property=After=cloud-final.service "
+        "--property=Conflicts=systemd-timesyncd.service --property=After=systemd-timesyncd.service "
         "--property=StandardOutput=append:/dev/ttyS0 --property=StandardError=inherit "
         "/bin/bash /mnt/ardents-seed/guest.sh' ]\n"
     )
@@ -63,9 +64,6 @@ finish() {{
 }}
 trap finish EXIT
 printf 'VM_PAYLOAD_LOAD_START\\n'
-if systemctl is-active --quiet systemd-timesyncd.service; then
-    systemctl stop systemd-timesyncd.service
-fi
 tar -xf /mnt/ardents-seed/payload.tar -C /var/tmp
 printf 'VM_PAYLOAD_LOAD_READY\\n'
 cd /var/tmp/payload
