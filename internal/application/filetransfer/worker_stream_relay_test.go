@@ -391,3 +391,84 @@ func (attachment refusedWorkerHalfClose) Write(body []byte) (int, error) {
 	}
 	return attachment.Conn.Write(body)
 }
+
+func TestByteStreamDestinationReturnsBufferAfterLastPartialWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		incoming := make(chan workerFrame, 2)
+		body := []byte("abcd")
+		incoming <- workerFrame{kind: 2, id: 3, body: body}
+		incoming <- workerFrame{kind: 4, id: 3}
+		free := make(chan []byte, 1)
+		steps := make(chan struct{})
+		defer close(steps)
+		port := &partialRelayDestination{relayPort: &relayPort{}, steps: steps}
+		done := make(chan error, 1)
+		go func() {
+			done <- receiveWorkerBytes(ctx, port, incoming, free, func(frame workerFrame) error {
+				if frame.kind != 3 || frame.id != 3 || binary.BigEndian.Uint32(frame.body) != 4 || port.received.String() != "abcd" {
+					return errors.New("incorrect destination credit")
+				}
+				select {
+				case slot := <-free:
+					if &slot[0] != &body[0] {
+						return errors.New("destination returned a different slot")
+					}
+				default:
+					return errors.New("credit preceded buffer return")
+				}
+				return nil
+			})
+		}()
+		for range body {
+			synctest.Wait()
+			if len(free) != 0 {
+				t.Fatal("pending Write lost exclusive ownership")
+			}
+			select {
+			case steps <- struct{}{}:
+			case err := <-done:
+				t.Fatalf("destination finished before its last write: %v", err)
+			}
+		}
+		if err := <-done; err != nil || !port.eof {
+			t.Fatalf("destination completion = %v, EOF = %v", err, port.eof)
+		}
+	})
+}
+
+type partialRelayDestination struct {
+	*relayPort
+	steps <-chan struct{}
+}
+
+func (p *partialRelayDestination) Write(b []byte) (int, error) {
+	if _, ok := <-p.steps; !ok {
+		return 0, io.ErrClosedPipe
+	}
+	return p.received.Write(b[:1])
+}
+
+func TestByteStreamExcessDATAPreservesBodyReadError(t *testing.T) {
+	var encoded bytes.Buffer
+	if err := writeWorkerFrame(&encoded, workerFrame{kind: 2, id: 1, body: []byte("abcd")}); err != nil {
+		t.Fatal(err)
+	}
+	// All destination slots are still held by earlier DATA.
+	buffers := [2]chan []byte{make(chan []byte, workerRelayFrames), make(chan []byte, workerRelayFrames)}
+	for _, tc := range []struct {
+		name string
+		n    int
+		want error
+	}{
+		{"complete", encoded.Len(), errWorkerRelayProtocol},
+		{"truncated", encoded.Len() - 1, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := readWorkerRelayFrame(bytes.NewReader(encoded.Bytes()[:tc.n]), buffers); !errors.Is(err, tc.want) {
+				t.Fatalf("read exhausted DATA: got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

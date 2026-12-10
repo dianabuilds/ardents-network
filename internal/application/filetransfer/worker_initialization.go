@@ -85,14 +85,9 @@ type workerFrame struct {
 // A supplied scratch buffer backs the body only until it is used again.
 // Without scratch, the returned frame owns its body.
 func readWorkerFrame(input io.Reader, scratch ...*[workerFrameLimit]byte) (workerFrame, error) {
-	var header [9]byte
-	if _, err := io.ReadFull(input, header[:]); err != nil {
+	frame, size, err := readWorkerFrameHeader(input)
+	if err != nil {
 		return workerFrame{}, err
-	}
-	kind, id, size := header[0], binary.BigEndian.Uint32(header[1:5]), binary.BigEndian.Uint32(header[5:])
-	valid := id != 0 && ((kind == 1 || kind == 4) && size == 0 || kind == 2 && size > 0 && size <= workerFrameLimit || kind == 3 && size == 4 || kind == 5 && size == 1 || kind == sourceBlockFrame && size <= workerFrameLimit)
-	if !valid {
-		return workerFrame{}, errors.New("document worker frame is invalid")
 	}
 	var body []byte
 	if len(scratch) == 0 {
@@ -103,7 +98,21 @@ func readWorkerFrame(input io.Reader, scratch ...*[workerFrameLimit]byte) (worke
 	if _, err := io.ReadFull(input, body); err != nil {
 		return workerFrame{}, err
 	}
-	return workerFrame{kind: kind, id: id, body: body}, nil
+	frame.body = body
+	return frame, nil
+}
+
+func readWorkerFrameHeader(input io.Reader) (workerFrame, uint32, error) {
+	var header [9]byte
+	if _, err := io.ReadFull(input, header[:]); err != nil {
+		return workerFrame{}, 0, err
+	}
+	kind, id, size := header[0], binary.BigEndian.Uint32(header[1:5]), binary.BigEndian.Uint32(header[5:])
+	valid := id != 0 && ((kind == 1 || kind == 4) && size == 0 || kind == 2 && size > 0 && size <= workerFrameLimit || kind == 3 && size == 4 || kind == 5 && size == 1 || kind == sourceBlockFrame && size <= workerFrameLimit)
+	if !valid {
+		return workerFrame{}, 0, errors.New("document worker frame is invalid")
+	}
+	return workerFrame{kind: kind, id: id}, size, nil
 }
 
 func writeWorkerFrame(output io.Writer, frame workerFrame) error {
