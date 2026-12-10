@@ -595,7 +595,7 @@
       "make_target": "text-worker-policy-check",
       "surface": "installed local text-worker stop authorization mechanism; not complete host qualification",
       "prerequisites": [
-        "Ubuntu 24.04 x86-64 with systemd 255 and active polkitd",
+        "Ubuntu x86-64 with systemd 249 on 22.04, 255 on 24.04 or 259 on 26.04 and active polkitd",
         "root test driver",
         "installed root:root mode 0644 non-symlink text-worker stop rule matching this source candidate",
         "distinct unprivileged ardents-endpoint and nobody accounts",

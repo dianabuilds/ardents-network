@@ -8,8 +8,12 @@ for program in pkcheck setpriv stat awk sleep timeout id systemctl cmp uname dir
 done
 [ -r /etc/os-release ] || fail 'invalid environment: OS identity unavailable'
 . /etc/os-release
-[ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] && [ "$(uname -m)" = x86_64 ] || fail 'invalid environment: Ubuntu 24.04 x86-64 required'
-[ "$(systemctl --version | awk 'NR == 1 {print $2}')" = 255 ] || fail 'invalid environment: systemd 255 required'
+[ "$ID" = ubuntu ] && [ "$(uname -m)" = x86_64 ] || fail 'invalid environment: Ubuntu x86-64 required'
+manager=$(systemctl --version | awk 'NR == 1 {print $2}')
+case "$VERSION_ID:$manager" in
+    22.04:249|24.04:255|26.04:259) ;;
+    *) fail "invalid environment: unsupported Ubuntu/systemd pair $VERSION_ID/$manager" ;;
+esac
 rule=/usr/share/polkit-1/rules.d/50-ardents-text.rules
 source_rule=$(dirname "$0")/../../../packaging/document-worker/50-ardents-text.rules
 [ -f "$rule" ] && [ ! -L "$rule" ] && [ "$(stat -c %u:%g:%a "$rule")" = 0:0:644 ] || fail 'invalid environment: root-owned mode 0644 installed rule required'
@@ -44,7 +48,7 @@ check_case() {
 for account in ardents-endpoint nobody; do
     uid=$(id -u "$account")
     gid=$(id -g "$account")
-    setpriv --reuid "$uid" --regid "$gid" --clear-groups sleep 120 &
+    setpriv --reuid "$uid" --regid "$gid" --clear-groups sleep 240 &
     subject_pid=$!
     attempt=0
     while [ "$(stat -c %u "/proc/$subject_pid")" != "$uid" ]; do
