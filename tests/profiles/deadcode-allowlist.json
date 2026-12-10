@@ -353,7 +353,8 @@
           "tests/e2e/endpoint.AssertInstalledConnectionAuthorityLoss",
           "tests/e2e/endpoint.InstalledConnectionWorkerIdentity",
           "tests/e2e/endpoint.StopInstalledConnectionWorker",
-          "tests/e2e/endpoint.StopInstalledExecutionWorker"
+          "tests/e2e/endpoint.StopInstalledExecutionWorker",
+          "tests/e2e/endpoint.installedWorkerPeer"
         ],
         "classification": "native Connection authority and Worker observation fixture",
         "rationale": "Installed tests observe the original worker, inject a real retirement and verify guarded reads and physical cleanup.",
