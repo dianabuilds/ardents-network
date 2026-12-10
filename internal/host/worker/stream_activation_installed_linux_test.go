@@ -41,7 +41,7 @@ func TestInstalledStreamWorkerActivation(t *testing.T) {
 			instance := activation.Instance
 			if instance.Role != role || !strings.HasPrefix(instance.Name, "ardents-stream-qualification-"+role+"@") ||
 				instance.PID == 0 || instance.UID == 0 || instance.Invocation == [16]byte{} ||
-				!strings.HasPrefix(instance.Cgroup, "/ardents.slice/ardents-qualification.slice/ardents-qualification-owner.slice/") {
+				!strings.HasPrefix(instance.cgroup, "/ardents.slice/ardents-qualification.slice/ardents-qualification-owner.slice/") {
 				t.Fatalf("stream instance identity is invalid: %+v", instance)
 			}
 			// The ordinary text inventory must never admit the qualification unit.
@@ -53,7 +53,7 @@ func TestInstalledStreamWorkerActivation(t *testing.T) {
 				t.Fatalf("stream re-observation refused: %v", err)
 			}
 			if observed.PID != instance.PID || observed.UID != instance.UID ||
-				observed.Cgroup != instance.Cgroup || observed.Invocation != instance.Invocation {
+				observed.cgroup != instance.cgroup || observed.Invocation != instance.Invocation {
 				t.Fatal("stream re-observation changed the pinned identity")
 			}
 			// Trusted qualification INIT dispatch: fresh invocation nonce and

@@ -68,13 +68,13 @@ func TestInstalledExecutionHostileTree(t *testing.T) {
 			victim, operation := launchHostileExecution(t, ctx, owner, principal, surface)
 			victimTree := pinHostileExecutionTree(t, victim.activation.Instance)
 			instance := victim.activation.Instance
-			seenUIDs, seenGroups := map[uint32]bool{instance.UID: true}, map[string]bool{instance.Cgroup: true}
+			seenUIDs, seenGroups := map[uint32]bool{instance.UID: true}, map[[32]byte]bool{instance.CleanupScopeEvidenceID(): true}
 			for _, sibling := range siblings {
 				identity := sibling.invocation.activation.Instance
-				if seenUIDs[identity.UID] || seenGroups[identity.Cgroup] {
+				if seenUIDs[identity.UID] || seenGroups[identity.CleanupScopeEvidenceID()] {
 					t.Fatal("live hostile siblings share an isolation identity")
 				}
-				seenUIDs[identity.UID], seenGroups[identity.Cgroup] = true, true
+				seenUIDs[identity.UID], seenGroups[identity.CleanupScopeEvidenceID()] = true, true
 			}
 			operation.Close()
 			if err := victim.Close(); err != nil {
@@ -201,12 +201,12 @@ type hostileExecutionTree struct {
 
 func pinHostileExecutionTree(t *testing.T, instance worker.Instance) *hostileExecutionTree {
 	t.Helper()
-	group, err := os.OpenRoot("/sys/fs/cgroup" + instance.Cgroup)
+	group, err := instance.OpenCleanupScopeEvidence()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer group.Close()
-	events, err := group.Open("cgroup.events")
+	events, err := group.Events()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func pinHostileExecutionTree(t *testing.T, instance worker.Instance) *hostileExe
 	if syscall.Fstatfs(int(events.Fd()), &filesystem) != nil || filesystem.Type != 0x63677270 {
 		t.Fatal("original event observer is not a kernel cgroup-v2 descriptor")
 	}
-	procs, err := group.Open("cgroup.procs")
+	procs, err := group.Processes()
 	if err != nil {
 		t.Fatal(err)
 	}

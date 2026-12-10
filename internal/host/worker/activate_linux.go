@@ -4,17 +4,10 @@ package worker
 
 import (
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"syscall"
 )
-
-// newAttachment binds an accepted local socket to the exact worker process
-// identity whose credentials every read must present.
-func newAttachment(connection *net.UnixConn, pid, uid uint32) *Attachment {
-	return &Attachment{connection: connection, pid: pid, uid: uid}
-}
 
 // inspectActivationSocket pins the on-disk activation socket identity. It is a
 // Linux capability step of the portable orchestration in activate.go: the

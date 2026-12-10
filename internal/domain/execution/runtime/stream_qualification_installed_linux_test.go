@@ -54,7 +54,7 @@ func TestInstalledStreamQualificationSeam(t *testing.T) {
 			instance := invocation.activation.Instance
 			if instance.Role != role || !strings.HasPrefix(instance.Name, "ardents-stream-qualification-"+role+"@") ||
 				instance.PID == 0 || instance.UID == 0 || instance.Invocation == [16]byte{} ||
-				!strings.HasPrefix(instance.Cgroup, "/ardents.slice/ardents-qualification.slice/ardents-qualification-owner.slice/") {
+				!instance.IsStreamQualificationScope() {
 				t.Fatalf("stream qualification instance identity is invalid: %+v", instance)
 			}
 			// The ordinary text inventory must never admit the qualification unit.
