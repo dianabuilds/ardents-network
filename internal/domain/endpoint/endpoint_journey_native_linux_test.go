@@ -1339,8 +1339,11 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 	if len(originalEnds) != 2 || !originalEnds[0].After(rollover.boundary) || !originalEnds[1].After(rollover.boundary) {
 		t.Fatal("the original JOIN did not reserve work across the boundary", originalEnds)
 	}
+	t.Logf("original JOIN first payload UTC=%s, original deadlines=%v", prefixAt.Format(time.RFC3339Nano), originalEnds)
+	participants := [...]string{"publisher", "reader"}
 	for i, host := range []string{publisher, ""} {
 		for _, role := range []string{"reader", "publisher"} {
+			t.Logf("awaiting next-window Permission on %s Endpoint for %s allocation", participants[i], role)
 			rollover.approveRunning(t, ctx, host, bases[i], identities[i][1], approvalRoots[i], role, f)
 		}
 	}
@@ -1381,17 +1384,19 @@ func (rollover installedPermissionRollover) approveRunning(t *testing.T, ctx con
 	rollover.wait(t, ctx, func() bool { return !time.Now().Before(rollover.boundary) })
 	response := rollover.approve(t, journal, role, request, f)
 	// Root places only the independently signed response in this fixture's
-	// pre-existing private directory, with atomic no-replace publication.
+	// pre-existing private directory. Use one no-replace rename so a reader
+	// never observes the response with two hard links.
 	script := fmt.Sprintf(`set -eu
 cd %s
 umask 077
 printf '%%s' '%s' | base64 -d > response.rollover-test
 chown --reference=request response.rollover-test
 sync response.rollover-test
-ln response.rollover-test response
-rm response.rollover-test
+mv --no-copy --no-clobber --no-target-directory -- response.rollover-test response
+test ! -e response.rollover-test
 sync -f .`, parent, base64.StdEncoding.EncodeToString(response))
 	rollover.run(t, ctx, host, script)
+	t.Logf("independent %s Permission response published UTC=%s", role, time.Now().UTC().Format(time.RFC3339Nano))
 	digest := sha256.Sum256(request)
 	wantDigest := hex.EncodeToString(digest[:])
 	rollover.wait(t, ctx, func() bool {
@@ -1408,6 +1413,7 @@ sync -f .`, parent, base64.StdEncoding.EncodeToString(response))
 		}
 		return false
 	})
+	t.Logf("original Endpoint accepted next-window %s Permission UTC=%s", role, time.Now().UTC().Format(time.RFC3339Nano))
 }
 
 func (installedPermissionRollover) wait(t *testing.T, ctx context.Context, ready func() bool) {
