@@ -15,7 +15,6 @@ own entry points. The [package map](package-map.md) records concrete imports.
 
 | Product package | Files with direct native use | Responsibility |
 |---|---|---|
-| `internal/application/console` | `descriptors_linux.go` | Interrupt terminal input and verify owned descriptors. |
 | `internal/application/filetransfer/localread` | `presentation_stage_linux.go` | Stage local output until authenticated completion; terminal presentation must not expose provisional bytes. |
 | `internal/application/filetransfer/worker` | `worker_process_linux.go` | Identify the fixed worker process and its local attachment. |
 | `internal/application/endpointstream/client` | `dial.go` | Identify `EPIPE` from writes to the original Unix socket so the console can drain its ordered response and Terminal after sending stops. |

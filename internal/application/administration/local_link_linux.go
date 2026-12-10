@@ -5,12 +5,12 @@ package administration
 import (
 	"context"
 
-	appconsole "github.com/dianabuilds/ardents-network/internal/application/console"
+	"github.com/dianabuilds/ardents-network/internal/host/console"
 )
 
 // PresentLocalLink presents a locally authorized Link on the owned console.
 func PresentLocalLink(ctx context.Context, socket string) error {
-	output, err := appconsole.OpenOutput()
+	output, err := console.OpenOutput()
 	if err != nil {
 		return err
 	}

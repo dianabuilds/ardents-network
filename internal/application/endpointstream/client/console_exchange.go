@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	appconsole "github.com/dianabuilds/ardents-network/internal/application/console"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream/targetlink"
+	"github.com/dianabuilds/ardents-network/internal/host/console"
 )
 
 // ConnectLocalStream opens the private destination and joins the local exchange.
@@ -28,7 +28,7 @@ func ConnectLocalStream(ctx context.Context, socket, linkFile string) error {
 // runConsoleStream owns the descriptors until a successful dial transfers
 // them to the exchange, which also joins their cancellation cleanup.
 func runConsoleStream(ctx context.Context, dialFailure string, dial func() (endpointstream.Stream, error)) (outcome error) {
-	input, output, err := appconsole.Open()
+	input, output, err := console.Open()
 	if err != nil {
 		// Descriptor errors may include local filenames in their messages.
 		return errors.New("local stream input or output is unavailable")

@@ -43,6 +43,11 @@ func hostAuthorityBoundaryPermits(source, dependency string) bool {
 		return true
 	}
 	local, ok := strings.CutPrefix(dependency, modulePath+"/")
+	// Console retained its pre-move host-producer exclusion. The exact source
+	// registry still admits only the original command and Application callers.
+	if ok && local == "internal/host/console" {
+		return false
+	}
 	return !ok || strings.HasPrefix(local, "internal/host/") || local == "internal/encoding/hex32"
 }
 
@@ -98,5 +103,19 @@ func TestDirectNativeCallsHaveRegisteredOwners(t *testing.T) {
 	})
 	for stale := range owners {
 		t.Errorf("obsolete native call entry: %s", stale)
+	}
+}
+
+// Moving console under host must not turn presentation into a capability
+// available to other host producers, even if their registry is later widened.
+func TestConsoleMoveKeepsIndependentHostProducerDenial(t *testing.T) {
+	for _, source := range []string{
+		"internal/host/artifacts/bounded_file.go",
+		"internal/host/commandoutput/writer.go",
+		"internal/host/unregistered/producer.go",
+	} {
+		if hostAuthorityBoundaryPermits(source, modulePath+"/internal/host/console") {
+			t.Errorf("console relocation admitted host producer %s", source)
+		}
 	}
 }
