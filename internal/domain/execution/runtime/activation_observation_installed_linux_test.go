@@ -20,11 +20,11 @@ func pinInstalledExecutionWorker(t *testing.T, instance worker.Instance) *hostil
 	t.Helper()
 	// Retain original kernel/proc descriptors independently of runtime
 	// cleanup. Pathname disappearance or manager MainPID=0 is no join.
-	group, err := os.OpenRoot("/sys/fs/cgroup" + instance.Cgroup)
+	group, err := instance.OpenCleanupScopeEvidence()
 	if err != nil {
 		t.Fatal(err)
 	}
-	events, openErr := group.Open("cgroup.events")
+	events, openErr := group.Events()
 	if err := errors.Join(openErr, group.Close()); err != nil {
 		if events != nil {
 			_ = events.Close()

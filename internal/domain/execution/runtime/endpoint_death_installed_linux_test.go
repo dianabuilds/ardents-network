@@ -29,7 +29,25 @@ type endpointDeathOpening struct {
 	Invocation     string
 	Generation     [32]byte
 	JobCommitments [2][32]byte
-	Workers        [2]worker.Instance
+	Workers        [2]endpointDeathWorkerEvidence
+}
+
+// The journal carries detached evidence. The Root controller independently
+// reobserves the instance and compares the same projection before pinning it.
+type endpointDeathWorkerEvidence struct {
+	Name       string
+	Role       string
+	PID        uint32
+	UID        uint32
+	Invocation [16]byte
+	ScopeID    [32]byte
+}
+
+func endpointDeathWorker(instance worker.Instance) endpointDeathWorkerEvidence {
+	return endpointDeathWorkerEvidence{
+		Name: instance.Name, Role: instance.Role, PID: instance.PID, UID: instance.UID,
+		Invocation: instance.Invocation, ScopeID: instance.CleanupScopeEvidenceID(),
+	}
 }
 
 // The independently pinned temporary Endpoint unit selects only this actor.
@@ -66,11 +84,11 @@ func TestInstalledExecutionEndpointDeathHeldWorkers(t *testing.T) {
 		if operation.Check() != nil {
 			t.Fatal("held operation is unavailable")
 		}
-		opening.Workers[index] = invocation.activation.Instance
+		opening.Workers[index] = endpointDeathWorker(invocation.activation.Instance)
 		nonce := invocation.job.Nonce()
 		opening.JobCommitments[index] = sha256.Sum256(nonce[:])
 	}
-	if opening.Workers[0].UID == opening.Workers[1].UID || opening.Workers[0].Cgroup == opening.Workers[1].Cgroup {
+	if opening.Workers[0].UID == opening.Workers[1].UID || opening.Workers[0].ScopeID == opening.Workers[1].ScopeID {
 		t.Fatal("held workers share an isolation identity")
 	}
 	raw, err := json.Marshal(opening)
@@ -154,7 +172,7 @@ func TestInstalledExecutionEndpointDeath(t *testing.T) {
 			defer cancel()
 			for index, candidate := range opening.Workers {
 				actual, err := worker.ObserveInstance(ctx, candidate.Name, candidate.Role)
-				if err != nil || actual != candidate {
+				if err != nil || endpointDeathWorker(actual) != candidate {
 					t.Fatalf("independent original worker observation: %v", err)
 				}
 				trees[index] = pinHostileExecutionTree(t, actual)

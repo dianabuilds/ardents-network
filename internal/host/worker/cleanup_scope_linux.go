@@ -4,7 +4,6 @@ package worker
 
 import (
 	"errors"
-
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,10 +18,10 @@ const cgroup2Magic = 0x63677270
 // A later pathname lookup cannot substitute another invocation's cgroup.
 // This is cleanup ownership, not evidence authorizing a Principal or Grant.
 func pinCgroup(instance Instance) (*os.File, error) {
-	if !cgroupPath(instance.inv, instance.Cgroup, instance.Name, instance.Role) {
+	if !cgroupPath(instance.inv, instance.cleanupScope, instance.Name, instance.Role) {
 		return nil, errors.New("document worker cgroup identity is invalid")
 	}
-	return pinCgroupPath(instance.Cgroup)
+	return pinCgroupPath(instance.cleanupScope)
 }
 
 func pinCgroupPath(group string) (*os.File, error) {
