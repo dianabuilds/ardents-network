@@ -21,6 +21,23 @@ after activation. Cleanup binds the original invocation and observes the pinned
 cgroup until its descendants retire. Direct Source and Node networking has its
 own [OS call inventory](network-route-node.md#os-calls-on-the-working-path).
 
+## Worker guarantees by platform
+
+| Guarantee | Selected Ubuntu amd64 with systemd and cgroup v2 | macOS | Windows |
+|---|---|---|---|
+| G1 dedicated worker identity | The original unit uses DynamicUser. Manager lookup binds its UID to the actual worker and distinguishes it from Endpoint. | Native launch unavailable. | Native launch unavailable. |
+| G2 confinement | The admitted unit and loaded properties bind the immutable root, namespace isolation, capability and syscall restrictions, and finite memory and task limits. | No selected worker confinement profile. | No selected worker confinement profile. |
+| G3 parent lifetime | BindsTo and After tie the activation to the original Endpoint service. The Endpoint-death test observes this with the Endpoint unable to run cleanup. | No admitted equivalent. | No admitted equivalent. |
+| G4 original invocation | Manager invocation, PID and the private scope are compared together. Cleanup rechecks that identity before requesting a stop. | Refuses before creating a cleanup owner. | Refuses before creating a cleanup owner. |
+| G5 physical retirement | Cleanup waits on the pinned cgroup event descriptor. When the manager observation is lost, removal of the original kernel object is required. The first physical failure remains observable. | Refuses before native effects. | Refuses before native effects. |
+| G6 authenticated attachment | The Unix attachment binds the accepted worker and checks the supplied peer credentials on each read. | The Unix transport can observe connect-time credentials. It refuses the required per-frame check. | Native worker attachment unavailable. |
+
+`host/worker.Instance` is comparable and includes its private platform binding.
+The installed Linux tests open separate read-only evidence descriptors to
+observe existing processes and the original scope before a fault. Execution
+retains the runtime cleanup owner and joins it independently. The test scope
+fingerprint serves only to compare observations and carries no stop authority.
+
 ## Proposed migration of signed worker names
 
 This proposal records the cutover design. Acceptance requires a decision updating [ADR-0119](../adr/0119-bind-protected-endpoint-generation-to-release.md) and the qualification below.

@@ -1187,7 +1187,7 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 	if smoke != nil {
 		originalWorkers[0] = pinInstalledRecoveryWorker(t, ctx, readerWorker, "reader")
 		originalWorkers[1] = pinInstalledRecoveryWorker(t, ctx, publisherWorker, "publisher")
-		if originalWorkers[0].instance.Cgroup == originalWorkers[1].instance.Cgroup {
+		if originalWorkers[0].instance.CleanupScopeEvidenceID() == originalWorkers[1].instance.CleanupScopeEvidenceID() {
 			t.Fatal("original Reader and Publisher share a cgroup")
 		}
 		acceptedObserved = &installedAcceptedRequestStream{observedConnectionOutcome: publisherOutcome, ctx: ctx, writing: make(chan struct{}), resume: make(chan struct{})}

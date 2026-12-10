@@ -2,7 +2,10 @@
 
 package worker
 
-import "time"
+import (
+	"net"
+	"time"
+)
 
 // There is no AF_UNIX peer-credential worker attachment on these platforms. The
 // common real launch composition still consumes local admission and joins its
@@ -16,3 +19,8 @@ type Attachment struct{}
 func (*Attachment) SetDeadline(time.Time) error { return errNativeUnavailable }
 func (*Attachment) Read([]byte) (int, error)    { return 0, errNativeUnavailable }
 func (*Attachment) Close() error                { return errNativeUnavailable }
+
+// The unsupported adapter creates no bound transport.
+func newAttachment(*net.UnixConn, uint32, uint32) *Attachment { return &Attachment{} }
+
+func prepareSocket(*net.UnixConn) error { return errNativeUnavailable }

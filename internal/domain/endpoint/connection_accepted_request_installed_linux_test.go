@@ -211,12 +211,12 @@ func pinInstalledRecoveryWorker(t *testing.T, ctx context.Context, invocation *e
 	if err != nil || role != wantRole || uint64(instance.PID) != pid || uint64(instance.UID) != uid {
 		t.Fatal("original worker manager identity differs", err)
 	}
-	root, err := os.OpenRoot("/sys/fs/cgroup" + instance.Cgroup)
+	root, err := instance.OpenCleanupScopeEvidence()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	events, err := root.Open("cgroup.events")
+	events, err := root.Events()
 	if err != nil {
 		t.Fatal(err)
 	}
