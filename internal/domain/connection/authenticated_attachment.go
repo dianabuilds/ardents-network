@@ -10,7 +10,6 @@ import (
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication/instance"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/join"
-	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
 
 // AuthenticatedAttachment retains one actual initial role authentication
@@ -154,9 +153,10 @@ func (attachment attachmentIO) dataWriteLimit() int {
 	} else {
 		joinLimit = attachment.service.SingleFrameWriteLimit()
 	}
-	// Route has already subtracted its nested framing. Live credit may still
-	// shorten a Route turn.
-	return min(wire.MaximumDataBytes, joinLimit-transport.TLS13RecordOverhead-wire.DataEnvelopeOverhead)
+	// Service TLS adds its own header, content type and AEAD tag. Route has
+	// already subtracted its nested framing. Live credit may shorten a turn.
+	const serviceTLSOverhead = 5 + 1 + 16
+	return min(wire.MaximumDataBytes, joinLimit-serviceTLSOverhead-wire.DataEnvelopeOverhead)
 }
 
 // The concrete transport observes its exact original Source or Instance lease
