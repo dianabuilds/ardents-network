@@ -23,8 +23,12 @@ func explicitImportResult(allowed bool) importPermission {
 }
 
 func sourceImportBoundaryPermits(source, dependency string) bool {
-	if dependency == modulePath+"/internal/diagnostics/runner" {
-		return source == "cmd/ardents-diagnostics/main.go"
+	const diagnosticRunner = "internal/diagnostics/runner"
+	if dependency == modulePath+"/"+diagnosticRunner {
+		// The former command was not importable. Keep the one real caller
+		// and preserve the existing external self-test registration.
+		return source == "cmd/ardents-diagnostics/main.go" ||
+			path.Dir(source) == diagnosticRunner && strings.HasSuffix(source, "_test.go")
 	}
 	const commandOutput = "internal/host/commandoutput"
 	if path.Dir(source) == commandOutput {
