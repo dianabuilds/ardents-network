@@ -1451,8 +1451,10 @@ Use a supported Python 3 release with current vendor security fixes.
 
 `make tools-install TEST_VM_TOOLS_ONLY=1` is the explicit Ubuntu amd64 stand
 bootstrap. The installer takes exact candidates from the configured
-authenticated Ubuntu archive and checks that its installation plan has no
-removals or upgrades. Capture the selected host packages, guest image pin
+authenticated Ubuntu archive and refuses removals and upgrades. On a leased
+Noble lab stand, `ARDENTS_TEST_VM_AGENT_UPDATE=1` explicitly permits the one
+matching `qemu-guest-agent` dependency update. The installer verifies that
+the service state agrees before and after installation. Capture the selected host packages, guest image pin
 and exact artifacts with the receipt. Apply vendor fixes and reassess current
 advisories before treating a host version as supported. An earlier QEMU run
 records the exact tools exercised.

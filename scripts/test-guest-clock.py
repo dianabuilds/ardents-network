@@ -4,9 +4,49 @@
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
+
+
+class Cancellation:
+    def __init__(self):
+        self.signal = None
+
+    def request(self, signum, _frame):
+        self.signal = signum
+
+    def run(self, args, env=None):
+        if self.signal is not None:
+            return 128 + self.signal
+        with subprocess.Popen(args, env=env, start_new_session=os.name == "posix") as child:
+            while True:
+                try:
+                    return child.wait(timeout=0.2)
+                except subprocess.TimeoutExpired:
+                    if self.signal is None:
+                        continue
+                    if os.name == "posix":
+                        try:
+                            os.killpg(child.pid, signal.SIGTERM)
+                        except ProcessLookupError:
+                            pass
+                        try:
+                            child.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            pass
+                        try:
+                            os.killpg(child.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    else:
+                        subprocess.run(("taskkill", "/F", "/T", "/PID", str(child.pid)),
+                                       check=False, stdout=subprocess.DEVNULL)
+                        if child.poll() is None:
+                            child.kill()
+                    child.wait()
+                    return 128 + self.signal
 
 
 def command(*args):
@@ -82,13 +122,20 @@ def suspension():
     return restore
 
 
-def run(args):
+def run(args, cancellation):
     if not args:
         raise ValueError("test command is required")
-    if os.environ.get("ARDENTS_TEST_CLOCK_ACTIVE") == "1":
+    inherited = os.environ.get("ARDENTS_TEST_CLOCK_STARTED")
+    if inherited:
         # An outer guest owns time. This is also the handoff to its pinned
         # Docker process profile, where the container shares guest UTC.
-        return subprocess.run(args, check=False).returncode
+        started = datetime.fromisoformat(inherited)
+        if started.utcoffset() != timedelta(0):
+            raise ValueError("the outer guest must pass a UTC test start")
+        age = datetime.now(timezone.utc) - started
+        if not timedelta(0) <= age <= timedelta(minutes=15):
+            raise ValueError("the outer guest test start is stale or in the future")
+        return cancellation.run(args)
     restore_network_time = suspension()
     original = datetime.now(timezone.utc)
     started = time.monotonic()
@@ -101,8 +148,7 @@ def run(args):
         if not planned <= observed <= planned + timedelta(seconds=5):
             raise RuntimeError("guest UTC did not reach the controlled test position")
         print(f"Controlled test guest UTC: {observed.isoformat()}", file=sys.stderr, flush=True)
-        return subprocess.run(args, env={**os.environ, "ARDENTS_TEST_CLOCK_ACTIVE": "1"},
-                              check=False).returncode
+        return cancellation.run(args, env={**os.environ, "ARDENTS_TEST_CLOCK_STARTED": observed.isoformat()})
     finally:
         try:
             set_clock(original + timedelta(seconds=time.monotonic() - started))
@@ -111,8 +157,11 @@ def run(args):
 
 
 if __name__ == "__main__":
+    cancellation = Cancellation()
+    signal.signal(signal.SIGINT, cancellation.request)
+    signal.signal(signal.SIGTERM, cancellation.request)
     try:
-        sys.exit(run(sys.argv[1:]))
+        sys.exit(run(sys.argv[1:], cancellation))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(error, file=sys.stderr)
         sys.exit(2)

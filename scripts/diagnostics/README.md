@@ -509,10 +509,20 @@ The explicit `gate` profile permits sudo only inside its disposable container
 for the existing package-e2e root prerequisite (including KILL for its
 dropped-UID child signal/join); it is distinct from the default
 no-new-privileges runner. It also has online access for advisory checks.
+On a disposable Ubuntu guest with Docker, prepare the gate image and run
+the complete gate in the same order as `make check`. Give each clock-sensitive
+container its own controlled UTC start and capture each result separately.
 
 ```sh
-docker compose -f scripts/diagnostics/compose.yaml --profile gate run --rm gate \
-  run -raw -out /evidence/check-a -timeout 2h -- make check
+set -e
+for target in check-core-static clocked-unit e2e offline-admission-e2e-race package-e2e local-race clocked-race; do
+  case "$target" in
+    clocked-unit|e2e|offline-admission-e2e-race|clocked-race) set -- python3 scripts/test-guest-clock.py ;;
+    *) set -- ;;
+  esac
+  "$@" docker compose -f scripts/diagnostics/compose.yaml --profile gate run --rm gate \
+    run -raw -out "/evidence/check-a-$target" -timeout 2h -- make "$target"
+done
 ```
 
 Use a fresh cache volume after changing its owning UID; do not recursively

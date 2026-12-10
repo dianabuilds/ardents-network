@@ -178,8 +178,14 @@ test: unit
 	$(MAKE) e2e
 
 RACE_TEST_FLAGS := -short -race -shuffle=on -count=1 -timeout=15m
-test-race:
+.PHONY: local-race clocked-race
+test-race: local-race
+	$(MAKE) clocked-race
+
+local-race:
 	$(RACE_TEST_PREFIX) go test -p 1 $(LOCAL_UNIT_PACKAGES) $(RACE_TEST_FLAGS)
+
+clocked-race:
 	$(RACE_TEST_PREFIX) $(TEST_CLOCK_RUNNER) go test -p 1 $(CLOCKED_UNIT_PACKAGES) $(RACE_TEST_FLAGS)
 
 .PHONY: race-shard-packages test-race-shard
@@ -315,15 +321,17 @@ release-operation-compile-check:
 check: check-core
 	$(MAKE) --output-sync=target test-race
 
-.PHONY: check-core
-check-core:
-	$(MAKE) --output-sync=target -j 4 $(QUICK_CHECK_TARGETS) staticcheck vuln deadcode
+.PHONY: check-core check-core-static
+check-core: check-core-static
 	$(MAKE) --output-sync=target clocked-unit
 	$(MAKE) --output-sync=target e2e
 ifeq ($(HEADLESS_GOOS),linux)
 	$(MAKE) --output-sync=target offline-admission-e2e-race
 	$(MAKE) --output-sync=target package-e2e
 endif
+
+check-core-static:
+	$(MAKE) --output-sync=target -j 4 $(QUICK_CHECK_TARGETS) staticcheck vuln deadcode
 
 DIAGNOSTIC_PARSER_ROOT ?= $(if $(GOBIN),$(GOBIN),$(shell go env GOPATH)/bin)
 

@@ -3529,13 +3529,13 @@ confirmation, quota retention, journal pairs/floors, faults, crash/replay and OT
 CIRCL uses the populated reviewed module cache. No power-loss/rollback claim.
 
 For the pinned Docker profiles, launch Docker inside a disposable Ubuntu
-guest. Set UTC on the outer guest before starting Docker and pass the marker
-from the clock runner into the container. The container consumes that UTC
-through the guest kernel.
+guest. Prepare the pinned image before the run. Set UTC on the outer guest
+before starting each profile and pass the controlled start into the container.
+The container checks that start and consumes UTC through the guest kernel.
 
 ```sh
 python3 scripts/test-guest-clock.py docker run --rm \
-  --env ARDENTS_TEST_CLOCK_ACTIVE \
+  --env ARDENTS_TEST_CLOCK_STARTED \
   -v "$PWD:/source:ro" -w /source \
   golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea \
   make admission-check
