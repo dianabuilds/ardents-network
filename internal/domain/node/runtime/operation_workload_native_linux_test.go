@@ -831,7 +831,6 @@ type operationNetwork struct {
 // State. The measured Node and every Forwarding process open their own State.
 func openOperationNetwork(t *testing.T, carrier, measuredRole string) *operationNetwork {
 	t.Helper()
-	processfixture.WaitAdmissionHour(t)
 	spec, plan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 	spec.Nodes = spec.Nodes[:1]
 	fixture := &operationNetwork{plan: plan, listeners: make(map[[32]byte]func()), certificates: make(map[[32]byte]tls.Certificate)}

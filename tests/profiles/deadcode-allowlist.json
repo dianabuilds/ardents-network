@@ -646,7 +646,6 @@
           "tests/e2e/node/processfixture.StartFreshRole",
           "tests/e2e/node/processfixture.StartOperationProcess",
           "tests/e2e/node/processfixture.StartRetainedRole",
-          "tests/e2e/node/processfixture.WaitAdmissionHour",
           "tests/e2e/node/processfixture.WaitOperationMarker",
           "tests/e2e/node/processfixture.WriteNativeCredential",
           "tests/e2e/node/processfixture.WriteOperationMarker",
@@ -788,7 +787,6 @@
           "tests/e2e/node/processfixture.OpenAdmissionConsole",
           "tests/e2e/node/processfixture.OpenAdmissionConsoleResult",
           "tests/e2e/node/processfixture.TempDir",
-          "tests/e2e/node/processfixture.WaitAdmissionHour",
           "tests/e2e/node/processfixture.openAdmissionConsole"
         ],
         "classification": "Admission command fixtures",
@@ -2718,7 +2716,6 @@
           "internal/domain/endpoint/funding.Flow.PrepareInitialOpening",
           "internal/domain/endpoint/funding.Flow.PrepareJoin",
           "internal/domain/endpoint/funding.Flow.PrepareRoute",
-          "internal/domain/endpoint/funding.Flow.bootstrap",
           "internal/domain/endpoint/funding.OpenParents",
           "internal/domain/endpoint/funding.OpenSource",
           "internal/domain/endpoint/funding.OpenReaderSource",

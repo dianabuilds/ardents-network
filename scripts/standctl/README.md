@@ -55,9 +55,13 @@ location, and `--ref` to select a commit, branch or tag in that checkout.
 
 ```sh
 /absolute/ardents/scripts/standctl/standctl run --repo /absolute/ardents-other --ref HEAD --owner qa -- go version
-scripts/standctl/standctl run --service online -- make quick-check
-scripts/standctl/standctl run --service gate -- ardents-diagnostics run -raw -out /evidence/check -timeout 2h -- make check
+scripts/standctl/standctl run --service online -- make build
 ```
+
+The Docker services share their stand's wall clock. Run checks that use
+hourly Admission in a disposable guest with controlled UTC. The standalone
+Docker service continues to serve clock-independent build and diagnostic
+work. [Guest clock setup](../../docs/development/testing.md#validity-and-reruns).
 
 ## Lease lifecycle
 

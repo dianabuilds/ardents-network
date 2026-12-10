@@ -42,10 +42,12 @@ A reference changing by more than 10% is unstable. A paced input compares
 delivery against the offered rate only. Measure elapsed time from the final
 received byte to actual CLI exit separately.
 
-For two dedicated Ubuntu hosts, run the same workload on the reader host with
-`ARDENTS_XH_BIND_HOST` set to its reachable address and
-`ARDENTS_XH_PUBLISHER_SSH` to the publisher's SSH target. The installed
-profile needs root on both machines. Run one workload at a time:
+For the two-host workload, provision one disposable Ubuntu guest on each
+dedicated physical host. Align their UTC positions before creating signed
+inputs, with reachable TCP and UDP between the guests. Run the driver in the
+Reader guest with `ARDENTS_XH_BIND_HOST` set to its reachable address and
+`ARDENTS_XH_PUBLISHER_SSH` to the Publisher guest's SSH target. The installed
+profile needs root in both guests. Run one workload at a time:
 
 ```sh
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuation$' -v -count=1 -timeout=25m
@@ -1371,12 +1373,12 @@ retirement remains the only erasure boundary. Read-only private observation
 after writer join supplies no new runtime authority or successful substitute.
 
 `make publication-timing-check` separately selects
-`TestInstalledPublicationElapsedTCP` with unchanged real clocks, the
-same fixed artifact and genuine owners, a fifteen-minute test deadline and
-920-second unit bound. TCP/TLS must execute delayed initial ACK,
-automatic creation+300s refresh and bounded overlap subcases. Original finite
-Stock and Registration bounds remain unchanged; missing time in the original
-token hour is an invalid environment. The [profile owner](../../tests/qualification/publication-timing/README.md)
+`TestInstalledPublicationElapsedTCP` in a disposable Ubuntu guest. Set the
+guest's UTC before starting the fixed artifact, then let its clock run through
+the fifteen-minute test deadline and 920-second unit bound. TCP/TLS must execute
+delayed initial ACK, automatic creation+300s refresh and bounded overlap
+subcases. Original finite Stock and Registration bounds remain unchanged.
+The [profile owner](../../tests/qualification/publication-timing/README.md)
 defines independent timing brackets, real capsule success/refusal controls,
 exact retry, required evidence and physical join. It changes no ordinary
 execution-route limit and establishes no full Service or privacy qualification.
@@ -1892,12 +1894,14 @@ to retain its exact lower physical owner. These are framing controls; actual
 Descriptor State/caller retirement uses genuine command composition on both
 selected Carriers.
 
-- `make unit` runs the positive deterministic package inventory, including the
-  canonical Network epoch fixture, with one explicit 15-minute terminal timeout
-  per package. The retained 256-stream
-  Linux Endpoint setup stays in that profile; exceeding the bound fails with
-  the Go runtime's goroutine dump.
-- `make e2e` runs the positive local process package inventory.
+- `make unit` runs the local subset of the deterministic package inventory.
+  `make clocked-unit` runs the packages listed in
+  `tests/profiles/clocked-unit-packages.txt`, including the retained Linux
+  Endpoint setup, in a disposable environment with managed guest time. Both
+  targets give each package 15 minutes. Exceeding that bound fails with the Go
+  runtime's goroutine dump.
+- `make e2e` runs the process package inventory in a disposable environment
+  through the same guest clock runner.
   After the Source command cutover, retained old Endpoint/Node client regressions
   use genuine old State/Source owners over independently prepared fixture roots,
   with actual TLS serving and joined Close. They import no new runtime and do not
@@ -2790,6 +2794,58 @@ a maintained package inventory.
 
 ## Validity and reruns
 
+Tests must start on demand at any wall-clock time. The current UTC hour,
+remaining time in a Permission window and the next UTC hour are never test
+prerequisites. Tests of expiry, refill or any calendar transition control time
+within the fixture while preserving the same authority, deadlines and evidence
+requirements. An installed test must preserve its stated behavior and artifact
+identity when its fixture controls time.
+
+For exact-binary profiles, `scripts/test-ubuntu-vm.py` starts one disposable
+Ubuntu amd64 guest from a SHA-256-pinned qcow2 image. The prebuilt test
+payload contains its original command, compiled test drivers, source snapshot,
+checksum manifest and a `run.sh` that verifies the manifest and runs the chosen
+profile. QEMU/KVM or QEMU/TCG runs a private overlay with restricted networking.
+Cloud-init stages the input and schedules the test driver as a separate guest
+systemd unit. The script records the original driver output and exit code on
+the serial console, then shuts down the guest and discards its overlay. For example:
+
+```sh
+python3 scripts/test-ubuntu-vm.py --image /external/ubuntu.qcow2 \
+  --sha256 "$UBUNTU_IMAGE_SHA256" --payload /external/native-test-inputs \
+  --utc 2027-01-02T03:05:00Z --log /external/native-test.log
+```
+
+The guest begins the driver at the selected time. Pick a new guest for another
+clock position. A driver that runs Make targets needs the repository toolchain,
+its selected check tools and dependency cache in the guest. Build those
+prerequisites before running the isolated payload. Within that guest:
+
+| Checks | Command |
+| --- | --- |
+| Clocked unit, process and complete inventories | `make clocked-unit`, `make e2e`, `make check`, `make test-race` |
+| Route, Admission and Custody | `make route-check`, `make hosting-check`, `make admission-check`, `make issuance-check`, `make custody-check` |
+| Pinned native Node processes | `make direct-network-check` and the registered `node-*-check` entry points |
+| Installed Endpoint qualification | `make text-worker-network-check`, `make execution-route-check`, the registered `connection-*-check` targets, and `make publication-timing-check` |
+
+`make unit` and `make quick-check` remain local checks. They run the
+clock-independent unit packages. The full gate adds `make clocked-unit` and
+the process profile, retaining the original package inventory and selectors.
+
+These targets use `scripts/test-guest-clock.py` before a group requiring
+hourly permissions. The clock runner accepts the disposable Ubuntu guest
+launched above or a GitHub-hosted Linux, macOS or Windows VM. Run cross-host profiles on
+guests on the two required physical hosts with their original reachable
+transport and manager prerequisites. The local single-guest driver covers
+loopback and that guest's manager.
+
+GitHub-hosted Quality runs clock-sensitive groups in its disposable Linux,
+macOS and Windows guests. It sets the guest's UTC before each group, preserves the original
+selectors and timeouts, and restores the guest time after the group. Platform
+prerequisites and ownership stay in the original test drivers. Expiry transitions
+within tests use injected clock observations or the `testing/synctest` clock.
+The controlled UTC position is a property of the fixture environment.
+
 An environment-dependent run has four possible outcomes: product assertion
 failure, harness defect, invalid environment, or nondeterministic/unowned
 result. None is green until resolved.
@@ -3475,6 +3531,22 @@ It includes real client blind/finalize and stdlib PSS verification, opaque debit
 confirmation, quota retention, journal pairs/floors, faults, crash/replay and OTLP.
 CIRCL uses the populated reviewed module cache. No power-loss/rollback claim.
 
+For the pinned Docker profiles, launch Docker inside a disposable Ubuntu
+guest. Prepare the pinned image before the run. Set UTC on the outer guest
+before starting each profile and pass the controlled start into the container.
+The container checks that start and consumes UTC through the guest kernel.
+
+```sh
+python3 scripts/test-guest-clock.py docker run --rm \
+  --env ARDENTS_TEST_CLOCK_STARTED \
+  -v "$PWD:/source:ro" -w /source \
+  golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea \
+  make admission-check
+```
+
+Use the same reviewed module cache and inputs when selecting
+`issuance-check`, `token-issuance-check` or `issuer-profile-check`.
+
 The active `issuer-profile-linux` profile uses `make issuer-profile-check` on the
 pinned Go 1.27.4 Linux image. It exercises Admission, its Issuerprofile/Issuance/Issuer children,
 Issuerprofile/Signing and compiled ardents-next with real files, lease/crash processes,
@@ -3568,11 +3640,11 @@ an already started CREDIT; it requires original CREDIT bounds and refusal of
 subsequent DATA after the correction. Earlier native issuer shutdown failures
 remain in the execution ledger; these passes do not qualify the whole Route.
 
-The shared native Route fixture selects a usable real Permission hour before
-creating owners: when less than one minute remains, it waits for the next hour
-with the original test context. A longer signed profile cannot extend hourly
-Permission validity. This is test preparation, without a clock override, skip,
-operation retry or change to the operation's original bounds.
+The shared native Route fixture creates its owners immediately. Start the
+profile in a disposable guest with controlled UTC before preparing the signed
+Network and Admission inputs. The signed profile and Permission validity
+are checked against the guest's actual clocks, and native operation deadlines
+run normally for the entire test.
 
 Native Context physical-output fixtures live with `context_linux_test.go`;
 Receiver retained-budget/physical-write oracles live with
@@ -3936,8 +4008,10 @@ that participant:
   revision, a fresh slot and recipient key, the original Publication digest,
   and refusal by the predecessor while its signed Descriptor remains valid.
   Both participants keep their original InvocationIDs through the second read
-  and withdrawal. Start with at least sixteen minutes left in the original
-  permission hour. Missing privileges, tools, residual state or an unreachable
+  and withdrawal. For scheduled protocol timing, use independently provisioned
+  guests on the two distinct physical hosts and set their UTC positions before
+  creating signed inputs. Keep the required TCP and UDP path between the guests.
+  Missing privileges, tools, residual state or an unreachable
   fixture path are invalid environments, never a passing skip; the
   finite publication and bootstrap deadlines require a quiet controller host
   (concurrent heavy load is an invalid environment for the timing-sensitive
@@ -3946,6 +4020,28 @@ that participant:
   by `make platform-installed-compile-check`, and `scripts/check-deadcode.go`
   compiles it so native coverage counts; executed proof is the explicit manual
   root-driver run on the admitted host.
+  To avoid packaging a compiler and module cache inside a disposable reader
+  guest, the driver can use the same independently built static `journey.test`,
+  `ardents-next` and `ardents-document-worker` under `ARDENTS_XH_PREBUILT_DIR`.
+  Supply their external digests as `ARDENTS_XH_PARTICIPANT_SHA256`,
+  `ARDENTS_XH_ENDPOINT_SHA256` and `ARDENTS_XH_WORKER_SHA256`. The controller
+  verifies all three pins before it starts either installed participant.
+
+- `TestNativeInstalledEndpointPermissionRollover` uses the same two disposable
+  host managers and controller with `ARDENTS_XH_ROLLOVER_CARRIER` set to the
+  selected TCP/TLS or QUIC Carrier. Run each Carrier in a fresh pair. The
+  controller positions both guest clocks before creating signed Network inputs,
+  pauses the Publisher after its first bounded payload prefix, and verifies that
+  both original JOIN side admissions and original absolute deadlines were
+  established in the preceding window. After the boundary, the same CLI stream
+  sends a second bounded portion from its existing reserve while the fresh
+  Permissions are still pending. The controller then approves the original
+  participants' exact requests with the independent fixture authority, checks
+  acceptance by their original InvocationIDs, and releases the rest of the file. The
+  receiving oracle compares original side identities and deadlines at refill,
+  and the driver checks delivered size and SHA-256, successful Terminal and
+  release of the paid JOIN reserve. The original hour of the physical hosts
+  does not enter this test.
 
 Supporting product defect repair (same change): the fixed worker
 inherited-descriptor audit (`internal/application/filetransfer`) admits and

@@ -67,7 +67,7 @@ type requestScope struct {
 
 func newRequestScope(profile admission.AuthorityFacts, now time.Time,
 	role admission.AllocationRole, maxima [3]uint32) (requestScope, error) {
-	window := now.Truncate(time.Hour)
+	window := now.UTC().Truncate(time.Hour)
 	if window.Before(profile.NotBefore) || window.Add(time.Hour).After(profile.NotAfter) {
 		return requestScope{}, errors.New("admission permission hour is outside current authority")
 	}
@@ -113,7 +113,7 @@ func preparePermission(scope requestScope) (*permission, []byte, [32]byte, error
 // acceptResponse verifies the signed response against this owner's exact
 // retained request and only then changes its accepted permission.
 func (perm *permission) acceptResponse(profile admission.AuthorityFacts, now time.Time,
-	digest [32]byte, permission admission.Permission) error {
+	digest [32]byte, permission admission.Permission, check func() error) error {
 	if perm == nil || digest == [32]byte{} || perm.digest != digest || perm.profile != profile {
 		return errors.New("admission permission response has no matching live request")
 	}
@@ -125,6 +125,9 @@ func (perm *permission) acceptResponse(profile admission.AuthorityFacts, now tim
 	}
 	if perm.accepted != (admission.Permission{}) && perm.accepted != permission {
 		return errors.New("admission permission response conflicts")
+	}
+	if err := check(); err != nil {
+		return err
 	}
 	perm.accepted = permission
 	return nil

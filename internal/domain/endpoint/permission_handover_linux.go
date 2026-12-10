@@ -152,51 +152,21 @@ func publishPermissionRequestAnchored(path string, raw []byte, check func() erro
 	return current()
 }
 
-// retirePermissionHandover removes a prior invocation's permission handover so a
-// fresh platform-led invocation can publish its own fresh holder request. The
-// volatile holder is erased at shutdown, so a restart requires a fresh holder and a
-// fresh external authority approval, never a revival of the preceding allocation.
-// Retirement removes only endpoint-owned regular handover files under the original
-// private parent, response before request so a stale grant can never pair with a
-// fresh request. A foreign, partial or substituted handover is retained as a
-// refusal and never removed. Retirement grants no authority: the external permission
-// authority must still sign the fresh request, and the durable presentation journal
-// retains every prior spend. The within-invocation publish rule
-// (publishPermissionRequest) is unchanged; this is a distinct bootstrap-phase
-// lifecycle step, and at bootstrap any existing handover necessarily belongs to a
-// prior invocation because this process has not published yet.
-func retirePermissionHandover(requestPath, responsePath string, check func() error) (err error) {
-	if check == nil || !pathsyntax.IsCleanAbsolute(requestPath) ||
-		!pathsyntax.IsCleanAbsolute(responsePath) {
+// retirePermissionHandoverAnchored retires the preceding invocation or
+// window after checking the original private parent and every linked entry.
+// The response goes first so old bytes cannot pair with a fresh request.
+// This operation supplies no authority and preserves the Stock journal.
+func retirePermissionHandoverAnchored(requestPath, responsePath string, check func() error, parent *permissionParent) error {
+	if check == nil || !pathsyntax.IsCleanAbsolute(requestPath) || !pathsyntax.IsCleanAbsolute(responsePath) ||
+		parent.path != filepath.Dir(requestPath) || parent.path != filepath.Dir(responsePath) {
 		return errors.New("invalid installed permission handover")
 	}
-	parent := filepath.Dir(requestPath)
-	if filepath.Dir(responsePath) != parent {
-		return errors.New("invalid installed permission handover")
-	}
-	resolved, err := filepath.EvalSymlinks(parent)
-	if err != nil || resolved != parent {
-		return errors.Join(errors.New("permission parent unavailable"), err)
-	}
-	before, err := os.Lstat(parent)
-	if err != nil || !ownsPrivatePermissionPath(before, true) {
-		return errors.Join(errors.New("permission parent unavailable"), err)
-	}
-	root, err := os.OpenRoot(parent)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, root.Close()) }()
+	root := parent.root
 	current := func() error {
 		if err := check(); err != nil {
 			return err
 		}
-		opened, a := root.Stat(".")
-		linked, b := os.Lstat(parent)
-		if a != nil || b != nil || !os.SameFile(before, opened) || !os.SameFile(before, linked) || !ownsPrivatePermissionPath(linked, true) {
-			return errors.Join(errors.New("permission parent changed"), a, b)
-		}
-		return nil
+		return parent.current()
 	}
 	if err := current(); err != nil {
 		return err
@@ -305,20 +275,9 @@ func ownsPrivatePermissionPath(info os.FileInfo, directory bool) bool {
 }
 
 // awaitPermissionResponse reads the original response and asks Stock to admit it for
-// the exact request digest. The participant checks preparation and Network authority around that handoff.
-func awaitPermissionResponseAnchored(ctx context.Context, path string, digest [32]byte, deadline time.Time, holder *stock.Owner, check func() error, parent *permissionParent) (result error) {
-	if parent == nil {
-		var err error
-		parent, err = openPermissionParent(path)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			if closeErr := parent.root.Close(); closeErr != nil {
-				result = errors.Join(result, closeErr)
-			}
-		}()
-	}
+// the exact request digest. The final participant check precedes the Stock
+// commit, so a refused handover cannot make the new permission available.
+func awaitPermissionResponseAnchored(ctx context.Context, path string, digest [32]byte, deadline time.Time, holder *stock.Owner, check func() error, parent *permissionParent) error {
 	bounded, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	tick := time.NewTicker(100 * time.Millisecond)
@@ -336,9 +295,11 @@ func awaitPermissionResponseAnchored(ctx context.Context, path string, digest [3
 				clear(raw)
 				return err
 			}
-			err = holder.Import(digest, raw)
+			err = holder.ImportContext(bounded, digest, raw, func() error {
+				return errors.Join(bounded.Err(), check(), parent.current())
+			})
 			clear(raw)
-			return errors.Join(err, check(), parent.current())
+			return err
 		}
 		if err != errPermissionResponsePending {
 			return err

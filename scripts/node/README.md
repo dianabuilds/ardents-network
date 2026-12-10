@@ -8,10 +8,12 @@ ninety-minute series bound grants no longer runtime/protocol deadline. Multi-cas
 executing that same group under its original timeout. Failed
 cases are retained, never retried, skipped or converted into ordinary success.
 
-This is a development recipe for an actual Linux cgroup-v2/systemd255 manager,
-native temporary storage, reviewed Python3.12 with isolated standard-library
-imports (`-I -S`) and
-the five profiles' existing tools. The tool's dependency/support scope belongs to
+Run the current on-demand recipe in a disposable Ubuntu guest with a Linux
+cgroup-v2/systemd255 manager, native temporary storage and the five profiles'
+existing tools. Each profile starts at a controlled guest UTC position before
+establishing signed inputs. The series uses reviewed Python3.12 with isolated
+standard-library imports (`-I -S`).
+[Guest runner](../../docs/development/testing.md#validity-and-reruns). The tool's dependency/support scope belongs to
 the [dependency owner](../../docs/development/dependencies.md).
 The measured stand is Ubuntu24.04, systemd255.4 and WSL2 kernel6.6.87.2 with
 12 logical CPUs. WSL/host contention can invalidate or fail an attempt; these

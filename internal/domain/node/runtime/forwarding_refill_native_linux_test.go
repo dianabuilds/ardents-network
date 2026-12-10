@@ -69,15 +69,6 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 		t.Run(string(carrier), func(t *testing.T) {
 			for _, mode := range modes {
 				t.Run(mode, func(t *testing.T) {
-					if remaining := time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)); remaining < time.Minute {
-						timer := time.NewTimer(remaining)
-						defer timer.Stop()
-						select {
-						case <-timer.C:
-						case <-t.Context().Done():
-							t.Fatal(t.Context().Err())
-						}
-					}
 					spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 					endpoint, release := processfixture.ReserveCarrierAddress(t, "127.0.0.1", string(carrier))
 					spec.Nodes[1].Endpoint, spec.Nodes[1].Carrier = endpoint, string(carrier)

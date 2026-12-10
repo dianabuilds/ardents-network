@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/administration"
@@ -152,6 +153,7 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		return err
 	}
 	holders := make(map[string]*stock.Owner)
+	permissions := make([]participantPermission, 0, 2)
 	phase = "permission-bootstrap"
 	for index, permission := range []PermissionPlan{plan.ReaderPermission, plan.PublisherPermission} {
 		if index == 1 && plan.Role == "reader" {
@@ -184,68 +186,11 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		defer func() {
 			result = errors.Join(result, holder.Close())
 		}()
-		// A platform-led restart erases the volatile holder; retire the prior
-		// invocation's handover so this fresh invocation can publish its own fresh
-		// holder request for external authority re-approval. First boot has no
-		// handover and this is a no-op; the durable presentation journal is retained.
-		if err := retirePermissionHandover(permission.RequestPath, permission.ResponsePath, check); err != nil {
-			return phase, errors.Join(ErrUnavailable, err)
-		}
-		originalFacts, _, err := observe()
-		if err != nil {
-			return phase, errors.Join(ErrUnavailable, err)
-		}
-		request, digest, err := holder.Request(permission.Maxima)
-		if err != nil {
-			return phase, errors.Join(ErrUnavailable, err)
-		}
-		decoded, err := admission.DecodePermissionRequest(request)
-		if err != nil {
-			return phase, errors.Join(ErrUnavailable, err)
-		}
-		permissionCheck := func() error {
-			if err := preparationCheck(); err != nil {
-				return err
-			}
-			current, _, err := observe()
-			if err != nil {
-				return err
-			}
-			if current != originalFacts {
-				return errors.New("permission request authority changed")
-			}
-			return nil
-		}
-		handoverErr := func() (result error) {
-			parent, err := openPermissionParent(permission.RequestPath)
-			if err != nil {
-				return errors.Join(ErrUnavailable, err)
-			}
-			defer func() {
-				if closeErr := parent.root.Close(); closeErr != nil {
-					result = errors.Join(result, closeErr)
-				}
-			}()
-			if err := publishPermissionRequestAnchored(permission.RequestPath, request, permissionCheck, parent); err != nil {
-				return errors.Join(ErrUnavailable, err)
-			}
-			if err := report(ctx, Progress{Phase: "permission-pending", Role: name, Digest: digest}); err != nil {
-				if err == ctx.Err() {
-					return err
-				}
-				return errors.Join(ErrUnavailable, err)
-			}
-			return awaitPermissionResponseAnchored(ctx, permission.ResponsePath, digest, decoded.Permission.NotAfter, holder, permissionCheck, parent)
-		}()
-		if err := handoverErr; err != nil {
+		grant := participantPermission{plan: permission, name: name, holder: holder}
+		if _, err := grant.exchange(ctx, observe, preparationCheck, report); err != nil {
 			return phase, err
 		}
-		if err := report(ctx, Progress{Phase: "permission-accepted", Role: name, Digest: digest}); err != nil {
-			if err == ctx.Err() {
-				return phase, err
-			}
-			return phase, errors.Join(ErrUnavailable, err)
-		}
+		permissions = append(permissions, grant)
 	}
 	// Wait supervises actual finite Source waves under its durable exposure and
 	// backoff rules. It is not an idle substitute for a missing Service owner.
@@ -337,6 +282,16 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		if err := ctx.Err(); err != nil {
 			return phase, errors.Join(ErrUnavailable, err, server.Close())
 		}
+		// Renewal belongs to the same retained holders and has joined before
+		// their journals, Network observations and original owners are closed.
+		var renewal sync.WaitGroup
+		for _, grant := range permissions {
+			renewal.Go(func() { grant.renew(ctx, observe, ctx.Err, report) })
+		}
+		defer func() {
+			cancel()
+			renewal.Wait()
+		}()
 		startupMeasurement.End()
 		return "running", runParticipant(ctx, cancel, network.Wait, owner.Failed(), server, administrationFailure)
 	}

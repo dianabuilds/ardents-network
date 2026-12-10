@@ -52,7 +52,6 @@ func openRouteReceivingFixture(t *testing.T, profile transport.CarrierProfile, d
 
 func openReceivingFixtureState(t *testing.T, configure func(*networkfixture.ClosedSpec)) (*networkinputs.SignedAdmission, funding.AdmissionAuthority, *atomic.Bool) {
 	t.Helper()
-	processfixture.WaitAdmissionHour(t)
 	clockUnavailable := new(atomic.Bool)
 	fixture := networkinputs.OpenSignedAdmission(t, configure)
 	if err := fixture.State.Close(); err != nil {

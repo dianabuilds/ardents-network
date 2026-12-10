@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"runtime"
 	"testing"
 )
 
@@ -48,7 +49,8 @@ func interactiveProductJSON(t *testing.T, terminal []byte) []byte {
 	if start < 0 {
 		t.Fatalf("interactive product output lacks one JSON receipt: %q", terminal)
 	}
-	decoder := json.NewDecoder(bytes.NewReader(terminal[start:]))
+	content := terminal[start:]
+	decoder := json.NewDecoder(bytes.NewReader(content))
 	var receipt, observation json.RawMessage
 	if err := decoder.Decode(&receipt); err != nil {
 		t.Fatal("terminal receipt", err)
@@ -56,9 +58,50 @@ func interactiveProductJSON(t *testing.T, terminal []byte) []byte {
 	if err := decoder.Decode(&observation); err != nil {
 		t.Fatal("terminal observation", err)
 	}
+	if runtime.GOOS == "windows" && conPTYReceiptSuffix(content[decoder.InputOffset():]) {
+		return receipt
+	}
 	var extra json.RawMessage
 	if err := decoder.Decode(&extra); err != io.EOF {
 		t.Fatalf("unexpected terminal suffix: %v", err)
 	}
 	return receipt
+}
+
+// ConPTY can show the cursor and reset input and focus modes at shutdown.
+// Only those terminal controls may follow the two decoded records.
+func conPTYReceiptSuffix(suffix []byte) bool {
+	for {
+		suffix = bytes.TrimLeft(suffix, " \t\r\n")
+		if len(suffix) == 0 {
+			return true
+		}
+		before := len(suffix)
+		for _, control := range []string{"\x1b[?25h", "\x1b[?9001l", "\x1b[?1004l"} {
+			if rest, ok := bytes.CutPrefix(suffix, []byte(control)); ok {
+				suffix = rest
+				break
+			}
+		}
+		if len(suffix) == before {
+			return false
+		}
+	}
+}
+
+func TestConPTYReceiptSuffix(t *testing.T) {
+	for _, test := range []struct {
+		suffix string
+		valid  bool
+	}{
+		{"\r\n", true},
+		{"\r\n\x1b[?25h\x1b[?9001l\x1b[?1004l", true},
+		{"\x1b[?25h {\"extra\":true}", false},
+		{"\x1b[?9001", false},
+		{"\x1b]0;unexpected title\x07", false},
+	} {
+		if got := conPTYReceiptSuffix([]byte(test.suffix)); got != test.valid {
+			t.Errorf("ConPTY receipt suffix %q accepted = %t, want %t", test.suffix, got, test.valid)
+		}
+	}
 }

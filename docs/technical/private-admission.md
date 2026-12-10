@@ -217,7 +217,13 @@ replacement reservation, publish its prefix, or change the replacement's
 stock. The second batch can fund the selected issuer's class-1 stock.
 Ordinary issuance opens a fresh terminal TLS child under the same admitted
 prefix; its presenter checks the actual issuer HELLO and durably marks the
-Control token before returning its bytes. Each pending batch retains its
+Control token before returning its bytes. A separately signed Permission for the next current
+hour has its own existing allowance. A live retained Source without a current
+issuer Control token may use one of that Permission's Bootstrap batches for
+its initial Control token. The restricted prefix uses the retained Source leg,
+is joined separately and supplies no private admission. The original admitted
+Source and any live JOIN keep their deadlines, reservations and accumulated
+accounting. Earlier permissions and tokens cannot fund new work. Each pending batch retains its
 bootstrap or exact admitted-prefix binding and reserves its whole class count
 once. A pending internal stock refill is resumed as the same batch before the
 original requested work continues. Neither a retry nor a refill creates another

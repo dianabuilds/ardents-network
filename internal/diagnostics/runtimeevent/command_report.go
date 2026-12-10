@@ -51,7 +51,7 @@ var endpointUnavailable = []commandTransition{
 	{"installed-startup", "unavailable"}, {"installed-declarations", "unavailable"},
 	{"reader-preparation", "unavailable"}, {"publisher-preparation", "unavailable"},
 	{"source-configuration", "unavailable"}, {"network-open", "unavailable"},
-	{"network-refresh", "unavailable"}, {"permission-bootstrap", "unavailable"},
+	{"network-refresh", "unavailable"}, {"permission-bootstrap", "unavailable"}, {"permission-renewal", "unavailable"},
 	{"service-route", "unavailable"}, {"administration-listener", "unavailable"},
 	{"reader-listener", "unavailable"}, {"running", "unavailable"},
 	{"permission-pending", "pending"}, {"permission-accepted", "accepted"},

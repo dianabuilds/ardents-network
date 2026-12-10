@@ -62,9 +62,6 @@ func TestInstalledDocumentCommandsThroughJoinedNetworkTCP(t *testing.T) {
 
 func runInstalledDocumentCommandsThroughJoinedNetwork(t *testing.T, snapshot []byte, binary bool, scenario string) {
 	t.Helper()
-	if scenario == "refresh" && time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)) < 16*time.Minute {
-		t.Fatal("invalid environment: installed document command test needs sixteen minutes in the original token hour")
-	}
 	f, store := installedServiceNetwork(t, string(transport.ClosedCarrierTCP))
 	instance, target := installedRecoveryInstance(t, f.profile.NetworkID)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)

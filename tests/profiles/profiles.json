@@ -367,16 +367,16 @@
       "id": "publication-timing",
       "state": "active",
       "make_target": "publication-timing-check",
-      "surface": "genuine qualified Publisher automatic refresh at original registration creation+300s and bounded predecessor overlap on TCP/TLS with unchanged clocks; no complete installed Service or privacy qualification",
+      "surface": "genuine qualified Publisher automatic refresh at original registration creation+300s and bounded predecessor overlap on TCP/TLS with a controlled guest start and real elapsed refresh; no complete installed Service or privacy qualification",
       "prerequisites": [
         "dedicated Ubuntu24.04 x86-64/systemd255/cgroup-v2 manager",
         "genuine fixed root-installed Text snapshot artifact and activation units",
         "original non-root Endpoint MainPID running independently pinned document_worker_installed internal/domain/endpoint binary at execution-command.test",
         "root driver and pinned temporary unit selecting only TestInstalledPublicationElapsedTCP with test timeout15m, RuntimeMaxSec920s and TimeoutStopSec30s",
-        "sixteen minutes remaining in the original token hour before admission",
+        "disposable Ubuntu guest whose UTC is set by the driver before the original admission",
         "private temporary durable roots, loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios and independent original process/cgroup join observers"
       ],
-      "invalid_environment": "elapsed Publication prerequisites unavailable; no clock override, deadline reset or passing skip",
+      "invalid_environment": "elapsed Publication prerequisites unavailable; no operation deadline reset or passing skip",
       "timeout": "15m"
     },
     {
@@ -623,6 +623,17 @@
         "unprivileged Linux caller for caller-owned enrollment and chmod-denial controls when running on Linux"
       ],
       "invalid_environment": "Linux root cannot execute the selected permission-denial controls; no passing skips"
+    },
+    {
+      "id": "clocked-unit",
+      "state": "active",
+      "make_target": "clocked-unit",
+      "surface": "finite component tests using signed Network and Admission in the controlled guest, checked by the full core gate",
+      "prerequisites": [
+        "disposable Ubuntu or hosted guest with the declared Go and controlled UTC before test startup",
+        "original unprivileged account for permission-denial controls"
+      ],
+      "invalid_environment": "guest time or original test prerequisite unavailable"
     },
     {
       "id": "heapdump-capture",
