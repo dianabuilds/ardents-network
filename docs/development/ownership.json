@@ -75,7 +75,7 @@
         "tests/compatibility/",
         "internal/application/endpointstream/",
         "internal/application/console/",
-        "internal/application/document/",
+        "internal/application/filetransfer/",
         "packaging/document-worker/",
         "tests/qualification/document-worker-policy/"
       ],
@@ -95,7 +95,7 @@
       "id": "text-application",
       "owner": "text-application",
       "include_prefixes": [
-        "internal/application/document/",
+        "internal/application/filetransfer/",
         "packaging/document-worker/",
         "tests/qualification/document-worker-policy/"
       ],

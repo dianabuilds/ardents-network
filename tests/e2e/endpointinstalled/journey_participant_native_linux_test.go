@@ -19,9 +19,9 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/administration"
-	"github.com/dianabuilds/ardents-network/internal/application/document"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	endpointclient "github.com/dianabuilds/ardents-network/internal/application/endpointstream/client"
+	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
 	endpointfixture "github.com/dianabuilds/ardents-network/tests/e2e/endpoint"
 )
 
@@ -145,7 +145,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				stream, err := endpointclient.Dial(ctx, filepath.Join(participant.Base, "application", "reader"), endpointstream.Request{Destination: endpointstream.TargetLink, Value: command.Link})
 				if err == nil {
 					var output bytes.Buffer
-					err = document.ReceiveFile(ctx, stream, &output)
+					err = filetransfer.ReceiveFile(ctx, stream, &output)
 					response.Body = output.Bytes()
 				}
 				cancel()

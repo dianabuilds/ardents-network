@@ -544,7 +544,7 @@ entrypoints. This is a real local client; it does not supply a launch receipt,
 grant, authenticated State, or a replacement for protected Endpoint composition.
 
 The local client retains the bounded setup refusal class in
-`endpointstream.SetupRefusalError`. After opening, `document.ReceiveFile` retains
+`endpointstream.SetupRefusalError`. After opening, `filetransfer.ReceiveFile` retains
 the failed terminal class. In both phases the trusted `read` command reports a
 timeout, capacity refusal or indeterminate outcome with its corresponding local
 message. Setup can also report local cancellation or attachment failure.
@@ -565,11 +565,11 @@ surviving-boundary claim; testing a sibling worker does not prove otherwise.
 | Owner | Responsibility / permitted imports when implemented |
 |---|---|
 | internal/application/endpointstream | Version-2 local Connection grammar, typed destination, bounded stream and conformance; standard library only |
-| internal/application/document | Bounded document exchange, worker framing and attachment lifetime. |
-| internal/application/document/localread | Read the Target Link, join the document exchange and render escaped UTF-8 on the caller’s terminal. |
+| internal/application/filetransfer | Bounded document exchange, worker framing and attachment lifetime. |
+| internal/application/filetransfer/localread | Read the Target Link, join the document exchange and render escaped UTF-8 on the caller’s terminal. |
 | internal/domain/endpoint | Verified installed-unit/socket identity, local job lifecycle, opaque launch receipt, Broker composition and existing Network/Service orchestration; use existing owned imports and the two selected Application contracts |
 | cmd/ardents-next | The read command opens terminal descriptors and transfers ownership to localread. Publication and Link retrieval use the Administration client. |
-| internal/application/document/worker | The installed `ardents-text` artifact accepts only fixed worker entrypoints and audits the inherited descriptors. |
+| internal/application/filetransfer/worker | The installed `ardents-text` artifact accepts only fixed worker entrypoints and audits the inherited descriptors. |
 | Existing installation/Release owners | Verified worker/root/unit artifacts, separate service identities and controlled install/update/remove; no unverified execution |
 
 These are selected future package additions under ADR-0081.

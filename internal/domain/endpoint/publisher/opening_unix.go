@@ -7,7 +7,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/dianabuilds/ardents-network/internal/application/document"
+	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
@@ -28,7 +28,7 @@ func Open(ctx context.Context, plan Plan, routePlan funding.Plan, authority fund
 
 // openPublication takes ownership of the snapshot's original Instance root,
 // or opens one here for other Publisher entry points.
-func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, authority funding.Authority, holder *stock.Owner, operation *executionruntime.Operation, port document.ByteStreamPort, prepared *instance.Root, shared ...*funding.Parents) (_ Publication, result error) {
+func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, authority funding.Authority, holder *stock.Owner, operation *executionruntime.Operation, port filetransfer.ByteStreamPort, prepared *instance.Root, shared ...*funding.Parents) (_ Publication, result error) {
 	defer func() { result = errors.Join(result, prepared.Close()) }()
 	if ctx == nil || operation == nil || ctx != operation.Context() || operation.CheckPublisher() != nil || !authority.Available() || holder == nil || routePlan.Domain != 4 || !routePlan.DisjointRoots(plan.InstanceRoot, plan.Root, routePlan.EntryRoot, routePlan.InteriorRoot, routePlan.SourceInteriorRoot, routePlan.ResponderInteriorRoot) {
 		return Publication{}, errors.New("publisher composition unavailable")

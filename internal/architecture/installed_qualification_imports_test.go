@@ -53,7 +53,7 @@ func installedQualificationImport(source, dependency, local string, localImport 
 			}
 		case "internal/domain/endpoint/document_command_installed_linux_test.go":
 			switch local {
-			case "internal/domain/admission", "internal/application/administration", "internal/application/endpointstream", "internal/application/document",
+			case "internal/domain/admission", "internal/application/administration", "internal/application/endpointstream", "internal/application/filetransfer",
 				"internal/domain/endpoint/funding", "internal/domain/endpoint/publisher", "internal/domain/endpoint/reader", "internal/domain/execution",
 				"internal/domain/execution/runtime", "internal/domain/hosting", "internal/domain/reachability", "internal/domain/route/selection",
 				"internal/domain/route/transport", "tests/e2e/endpoint":

@@ -53,7 +53,7 @@ func TestEndpointReleaseNativeSigning(t *testing.T) {
 	keygen := build("keygen", "./scripts/prepare-qualification-release-keys.go")
 	signer := build("signer", "./scripts/sign-qualification-release.go")
 	program := build("ardents-linux-amd64", "./cmd/ardents-next")
-	worker := build("ardents-text-linux-amd64", "./internal/application/document/worker")
+	worker := build("ardents-text-linux-amd64", "./internal/application/filetransfer/worker")
 	keys := filepath.Join(root, "keys")
 	run := func(binary string, args ...string) ([]byte, error) {
 		t.Helper()

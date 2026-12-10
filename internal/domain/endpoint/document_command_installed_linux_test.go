@@ -18,9 +18,9 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/administration"
-	"github.com/dianabuilds/ardents-network/internal/application/document"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	endpointserver "github.com/dianabuilds/ardents-network/internal/application/endpointstream/server"
+	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	endpointpublisher "github.com/dianabuilds/ardents-network/internal/domain/endpoint/publisher"
@@ -44,7 +44,7 @@ func TestInstalledDocumentCommandsThroughJoinedNetworkTCP(t *testing.T) {
 			name string
 			size int
 		}{
-			{"empty", 0}, {"reference", 64 << 10}, {"maximum", document.MaximumBytes}, {"refresh", 64 << 10}, {"stream-withdraw", 0},
+			{"empty", 0}, {"reference", 64 << 10}, {"maximum", filetransfer.MaximumBytes}, {"refresh", 64 << 10}, {"stream-withdraw", 0},
 		} {
 			t.Run(scenario.name, func(t *testing.T) {
 				binary := scenario.name == "reference"

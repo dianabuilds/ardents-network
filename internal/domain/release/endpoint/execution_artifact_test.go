@@ -18,7 +18,7 @@ import (
 // root completion peer or accepting worker is substituted by this fixture.
 func TestExecutionSignedInstalledResources(t *testing.T) {
 	program := buildLinuxReleaseArtifact(t, "ardents", "./cmd/ardents-next")
-	worker := buildLinuxReleaseArtifact(t, "ardents-text", "./internal/application/document/worker")
+	worker := buildLinuxReleaseArtifact(t, "ardents-text", "./internal/application/filetransfer/worker")
 	resources := make(map[string][]byte)
 	var err error
 	resources["ardents-text-linux-amd64"], err = os.ReadFile(worker)

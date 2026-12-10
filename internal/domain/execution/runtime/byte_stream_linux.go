@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/dianabuilds/ardents-network/internal/application/document"
+	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
 	"github.com/dianabuilds/ardents-network/internal/domain/execution"
 	"github.com/dianabuilds/ardents-network/internal/host/worker"
 )
@@ -22,7 +22,7 @@ type byteStreamAttachment interface {
 }
 
 func (byteStreamProtocol) initialize(ctx context.Context, attachment *worker.Attachment, nonce [32]byte, _ string) error {
-	return document.InitializeWorker(ctx, attachment, document.ByteStreamWorker, nonce, nil)
+	return filetransfer.InitializeWorker(ctx, attachment, filetransfer.ByteStreamWorker, nonce, nil)
 }
 
 func (byteStreamProtocol) startObservation(invocation *Invocation) {
@@ -69,7 +69,7 @@ func (invocation *Invocation) observeByteStream(input *byteStreamInput, attachme
 		ctx, cancel := context.WithCancel(invocation.job.Context())
 		finished := make(chan struct{})
 		stop := context.AfterFunc(exchange.ctx, func() { defer close(finished); cancel() })
-		err = document.BridgeByteStreamWorker(ctx, attachment, exchange.local, exchange.remote)
+		err = filetransfer.BridgeByteStreamWorker(ctx, attachment, exchange.local, exchange.remote)
 		if !stop() {
 			<-finished
 		}

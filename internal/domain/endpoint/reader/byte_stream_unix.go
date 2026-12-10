@@ -7,8 +7,8 @@ import (
 	"errors"
 	"io"
 
-	"github.com/dianabuilds/ardents-network/internal/application/document"
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
+	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
 	"github.com/dianabuilds/ardents-network/internal/domain/connection"
 )
 
@@ -26,7 +26,7 @@ func (port localByteStreamPort) Close() error {
 
 // serviceByteStreamPort marks failed I/O on the Service side of the bridge.
 // The local worker transport can return the same underlying errors.
-type serviceByteStreamPort struct{ document.ByteStreamPort }
+type serviceByteStreamPort struct{ filetransfer.ByteStreamPort }
 
 func (port serviceByteStreamPort) Read(body []byte) (int, error) {
 	n, err := port.ByteStreamPort.Read(body)
@@ -58,12 +58,12 @@ func markServiceByteStreamFailure(err error) error {
 }
 
 func byteStreamFailureReason(err error) string {
-	if failure, ok := errors.AsType[serviceByteStreamFailure](document.ByteStreamCause(err)); ok {
+	if failure, ok := errors.AsType[serviceByteStreamFailure](filetransfer.ByteStreamCause(err)); ok {
 		if reason := connection.StreamFailureReason(failure.cause); reason != "" {
 			return reason
 		}
 	}
-	return document.ByteStreamFailure(err)
+	return filetransfer.ByteStreamFailure(err)
 }
 
 // Late failures have a stable client-safe priority; the complete result retains

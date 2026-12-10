@@ -3039,7 +3039,7 @@ symbols are already portable: the Reader local Text result projection
 (`endpoint/publisher/contract.go`), and the Endpoint network presentation guard
 (`endpoint/authority.go`). Each file was re-verified pure at `origin/dev`: zero
 native mechanism and every composed symbol portable (`application/endpointstream`
-and `application/document` projections, `pathsyntax.IsCleanAbsolute`, the portable
+and `application/filetransfer` projections, `pathsyntax.IsCleanAbsolute`, the portable
 `Operation.BindStreamContract`, and `stock`/`network`/`funding` facts). The Reader
 projection test was de-tagged (`result_test.go`) and a new portable root-isolation
 test (`roots_test.go`) added; both execute in the portable deterministic inventory
@@ -3280,7 +3280,7 @@ durable behavior tests. The other 21 files keep their Linux constraint:
   `route_composition_linux_test.go` (session `Open*` keep `!linux` refusals),
   `publication_registration_linux_test.go` (also composes Linux-only Instance
   custody), `issuance_telemetry_linux_test.go`, and
-  `application/document/reader_connection_fixture_test.go` (serves only the Linux
+  `application/filetransfer/reader_connection_fixture_test.go` (serves only the Linux
   AAI4 listener control).
 - Tests that open Linux-only production seams and refuse at runtime on other
   platforms: `internal/domain/hosting/counters/read_linux_test.go` (Hosting platform lease
@@ -3941,7 +3941,7 @@ that participant:
   root-driver run on the admitted host.
 
 Supporting product defect repair (same change): the fixed worker
-inherited-descriptor audit (`internal/application/document`) admits and
+inherited-descriptor audit (`internal/application/filetransfer`) admits and
 CLOSES a manager-passed resource-control descriptor of the worker's OWN unified
 cgroup — systemd 255 hands `cpu.max` to a resource-limited service without
 close-on-exec (default behavior for units carrying MemoryMax/TasksMax; systemd 249
@@ -4256,7 +4256,7 @@ qualification.
 
 `make worker-descriptor-audit-check` (`worker-descriptor-audit-linux`) executes
 `TestVerifyWorkerDescriptors{ClosesManagerCgroupControl,IgnoresCloseOnExecForeign,RefusesForeignAuthority}`
-(`internal/application/document/worker`, `document_worker_installed`) against a real
+(`internal/application/filetransfer/worker`, `document_worker_installed`) against a real
 unified cgroup v2. The audit replaces process stdio with the fixed worker's
 inherited socket/null shape, opens the caller's own-cgroup `cpu.max`, and proves
 the manager-passed resource control is verified and closed, foreign authority

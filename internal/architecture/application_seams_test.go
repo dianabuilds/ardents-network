@@ -240,8 +240,8 @@ func TestSelectedApplicationSeamsMatchTheirAdapters(t *testing.T) {
 			t.Setenv("GOOS", target)
 			t.Setenv("GOARCH", "amd64")
 			t.Setenv("CGO_ENABLED", "0")
-			worker := listedDependencies(t, root, "./internal/application/document/worker")
-			for _, trusted := range []string{administration, ardentsModulePath + "/internal/domain/endpoint", ardentsModulePath + "/internal/host/snapshot", ardentsModulePath + "/internal/application/document/localread"} {
+			worker := listedDependencies(t, root, "./internal/application/filetransfer/worker")
+			for _, trusted := range []string{administration, ardentsModulePath + "/internal/domain/endpoint", ardentsModulePath + "/internal/host/snapshot", ardentsModulePath + "/internal/application/filetransfer/localread"} {
 				if worker[trusted] {
 					t.Errorf("worker reaches trusted package %s", trusted)
 				}
