@@ -765,7 +765,21 @@ validation and rechecked by the file handover.
 The handover retains its original private parent from request publication until
 response import. An absent response remains pending only while that parent is
 still linked at its original path. Loss or replacement of the parent is a
-refusal, not a missing response.
+refusal. The parent and participant lifetime are checked after Stock's
+independent authority observation and before Stock adopts the response.
+
+After an accepted Permission's hourly window ends, the same installed
+participant may publish one request for the new current window for each local
+role. It uses the original Stock and its existing private handover paths. It
+retires the preceding response before the preceding request under the checked
+parent anchor. The independent Admission Authority approves and signs the new
+request. Stock independently validates its exact digest, role, maxima, current
+window and authority before adopting it. A Stock Preparation already in
+progress defers a new request. Once Stock retains the new request, its signed
+response can be imported before another Preparation starts. Pending, absent, expired or refused
+permission supplies no new Stock. An already paid JOIN can continue within its
+remaining reserve and original deadline. Endpoint cancellation stops and joins
+each pending handover before the original Stock and Network are released.
 Once Administration is
 listening, an authorized snapshot request starts the Publication. Bodyless
 Publish refuses.
@@ -810,8 +824,14 @@ Stock preparation excludes unrelated issuance during those batches/opening.
 Already funded Source stock consumes no additional bootstrap batch. Exhausted
 cold bootstrap refuses rather than renewing permission or rebinding another Job.
 Subsequent requested Control, Forward and Registration presentations obtain a
-missing token through that same admitted Source's real issuer exchange. Issuer
-Control must already be funded and cannot recursively issue itself. Original
+missing token through that same admitted Source's real issuer exchange. If a
+live Source crosses into a separately approved window with no current issuer
+Control, one issuer-only Bootstrap batch may obtain the initial Control token
+under the fresh Permission's existing allowance and original deadline. It
+uses the retained Source leg and joins its own reservation before ordinary
+issuance proceeds through the still-admitted Source. It neither selects a new
+peer nor upgrades a restricted channel. Issuer Control cannot recursively
+issue itself. Original
 Operation/Startup/Network checks, exact challenge/window, whole-result deposit,
 irreversible allocation/presentation and physical reservation joins still apply.
 These mechanisms require source-matched installed Publisher/Reader exchange and

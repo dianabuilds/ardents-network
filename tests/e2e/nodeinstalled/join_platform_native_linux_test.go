@@ -286,7 +286,6 @@ func provisionJoinPlatformStandForCarrier(t *testing.T, metered, tcp bool, hosti
 	}()
 	t.Cleanup(func() { close(clockStop); <-clockJoined })
 
-	processfixture.WaitAdmissionHour(t)
 	spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 	stand.sockets = make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)

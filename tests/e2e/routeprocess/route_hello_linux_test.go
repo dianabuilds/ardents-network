@@ -68,7 +68,6 @@ func TestRouteReceiverRejectsUndercoveredClassBeforeSpend(t *testing.T) {
 func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	t.Helper()
 	nodeBinary := buildNodeCommand(t)
-	processfixture.WaitAdmissionHour(t)
 	spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -626,7 +625,6 @@ func waitForCommittedSpend(t *testing.T, path string, before, token []byte, wind
 // process with authenticated Node TLS and independently encoded wire frames.
 func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 	binaryPath := buildNodeCommand(t)
-	processfixture.WaitAdmissionHour(t)
 	spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

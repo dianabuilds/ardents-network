@@ -6,7 +6,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -234,9 +238,6 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 	participantTimeout := 6 * time.Minute
 	if streams != nil {
 		participantTimeout = fullInstalledJourneyParticipantTimeout
-		if time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)) < 16*time.Minute {
-			t.Fatal("invalid environment: full installed transfer needs sixteen minutes in the original token hour")
-		}
 	}
 	runID := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
 	var guests [2]*endpointfixture.PairGuest
@@ -580,6 +581,10 @@ func TestNativeInstalledEndpointUnidirectionalByteStream(t *testing.T) {
 }
 
 func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream, filePublication bool) {
+	runCrossHostJourney(t, streams, filePublication, nil)
+}
+
+func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream, filePublication bool, rollover *installedPermissionRollover) {
 	if os.Geteuid() != 0 {
 		t.Fatal("cross-host journey qualification requires a root driver on the controller host")
 	}
@@ -604,6 +609,34 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 
 	carrier := string(transport.ClosedCarrierTCP)
 	evidence := transferJourneyEvidence(streams)
+	repoRoot := endpointfixture.RepositoryRoot(t)
+	participantBinary, nextBinary, workerBinary, lifetimeBinary := journeyCrossHostBinaries(t, repoRoot)
+	const participantTimeout = fullInstalledJourneyParticipantTimeout
+	var runNonce [32]byte
+	if _, err := rand.Read(runNonce[:]); err != nil {
+		t.Fatal(err)
+	}
+	remoteDir := "/root/xh-" + hex.EncodeToString(runNonce[:6])
+	crossHostRun(t, t.Context(), publisherSSH, "mkdir -p "+remoteDir+"\n")
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		remove := exec.CommandContext(ctx, "ssh", append(crossHostSSHArgs(), publisherSSH, "bash", "-s")...)
+		remove.Stdin = strings.NewReader("rm -rf " + remoteDir + "\n")
+		if output, err := remove.CombinedOutput(); err != nil {
+			t.Errorf("journey publisher artifact cleanup: %v: %s", err, output)
+		}
+	})
+	crossHostCopy(t, publisherSSH, participantBinary, remoteDir+"/journey.test")
+	crossHostCopy(t, publisherSSH, nextBinary, remoteDir+"/ardents-next")
+	crossHostCopy(t, publisherSSH, lifetimeBinary, remoteDir+"/ardents-worker-lifetime")
+	crossHostCopy(t, publisherSSH, workerBinary, remoteDir+"/ardents-document-worker")
+	crossHostRun(t, t.Context(), publisherSSH, "chmod 0555 "+remoteDir+"/journey.test "+remoteDir+"/ardents-next "+remoteDir+"/ardents-document-worker "+remoteDir+"/ardents-worker-lifetime\n")
+	if rollover != nil {
+		carrier = string(rollover.carrier)
+		rollover.positionGuests(t, publisherSSH)
+		evidence.recovery.rolloverBoundary = rollover.boundary
+	}
 	f, store := installedServiceNetwork(t, carrier, evidence)
 	network := endpointfixture.BuildSignedNetwork(t, f.spec)
 	for _, node := range f.spec.Nodes {
@@ -616,26 +649,6 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 	defer listener.Close()
 	stopListener := context.AfterFunc(t.Context(), func() { _ = listener.Close() })
 	defer stopListener()
-
-	repoRoot := endpointfixture.RepositoryRoot(t)
-	participantBinary, nextBinary, workerBinary, lifetimeBinary := journeyCrossHostBinaries(t, repoRoot)
-	const participantTimeout = fullInstalledJourneyParticipantTimeout
-	// The existing refresh oracle needs the original token hour throughout the
-	// refresh and signed-predecessor overlap. Check after the cold build.
-	if time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)) < 16*time.Minute {
-		t.Fatal("invalid environment: cross-host refresh needs sixteen minutes in the original token hour")
-	}
-	var runNonce [32]byte
-	if _, err := rand.Read(runNonce[:]); err != nil {
-		t.Fatal(err)
-	}
-	remoteDir := "/root/xh-" + hex.EncodeToString(runNonce[:6])
-	crossHostRun(t, t.Context(), publisherSSH, "mkdir -p "+remoteDir+"\n")
-	crossHostCopy(t, publisherSSH, participantBinary, remoteDir+"/journey.test")
-	crossHostCopy(t, publisherSSH, nextBinary, remoteDir+"/ardents-next")
-	crossHostCopy(t, publisherSSH, lifetimeBinary, remoteDir+"/ardents-worker-lifetime")
-	crossHostCopy(t, publisherSSH, workerBinary, remoteDir+"/ardents-document-worker")
-	crossHostRun(t, t.Context(), publisherSSH, "chmod 0555 "+remoteDir+"/journey.test "+remoteDir+"/ardents-next "+remoteDir+"/ardents-document-worker "+remoteDir+"/ardents-worker-lifetime\n")
 
 	var peers [2]net.Conn
 	var commands [2]*exec.Cmd
@@ -669,15 +682,7 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 				t.Errorf("journey host cleanup: %v: %s", err, out)
 			}
 			cancel()
-			if i == 0 {
-				removeCtx, removeCancel := context.WithTimeout(context.Background(), 30*time.Second)
-				remove := exec.CommandContext(removeCtx, "ssh", append(crossHostSSHArgs(), publisherSSH, "bash", "-s")...)
-				remove.Stdin = strings.NewReader("rm -rf " + remoteDir + "\n")
-				if out, err := remove.CombinedOutput(); err != nil {
-					t.Errorf("journey publisher artifact cleanup: %v: %s", err, out)
-				}
-				removeCancel()
-			}
+
 			if !joined[i] {
 				if err := commands[i].Wait(); err != nil {
 					t.Errorf("journey participant cleanup: %v\n%s", err, outputs[i].String())
@@ -774,13 +779,18 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 		}
 	}
 	var declared [2][3]string
+	var approvalRoots [2]string
 	admit := func(i int) [3]string {
 		conn := peers[i]
 		approvalRoot := filepath.Join(t.TempDir(), roles[i])
 		if err := os.MkdirAll(approvalRoot, 0700); err != nil {
 			t.Fatal(err)
 		}
+		approvalRoots[i] = approvalRoot
 		admitted := endpointfixture.AdmitJourneyParticipant(t, conn, func(role string, request []byte) []byte {
+			if rollover != nil {
+				return rollover.approve(t, approvalRoot, role, request, f)
+			}
 			return installedServiceApproval(t, approvalRoot, role, request, f)
 		})
 		declared[i] = admitted.Principals
@@ -809,6 +819,21 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 		if declared[0][j] == "" || declared[1][j] == "" || declared[0][j] == declared[1][j] {
 			t.Fatal("participants share a declared principal")
 		}
+	}
+	if rollover != nil {
+		rollover.transfer(t, publisherSSH, peers, bases, identities, approvalRoots, streams[0], f, evidence.recovery, exchange)
+		for i := range peers {
+			exchange(i, endpointfixture.PairMessage{Operation: "finish"})
+			_ = peers[i].Close()
+			peers[i] = nil
+			waitErr := commands[i].Wait()
+			joined[i] = true
+			if waitErr != nil {
+				t.Fatalf("original rollover participant did not join: %v\n%s", waitErr, outputs[i].String())
+			}
+		}
+		requireTransferAccounting(t, evidence.recovery, streams[0].Bytes)
+		return
 	}
 	if streams != nil {
 
@@ -1102,11 +1127,36 @@ func crossHostRequireAbsentEndpoint(t *testing.T, publisherSSH string) {
 }
 
 // journeyCrossHostBinaries compiles the participant and prebuilds the canonical
-// consumer and document worker as STATIC executables, so the controller-host build
+// consumer, document worker and lifetime service as static executables. The build
 // runs unchanged on both admitted platform releases without a glibc
 // forward-compatibility assumption across hosts.
 func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, string, string) {
 	t.Helper()
+	if staged := os.Getenv("ARDENTS_XH_PREBUILT_DIR"); staged != "" {
+		if !filepath.IsAbs(staged) {
+			t.Fatal("invalid environment: installed Journey artifact directory must be absolute")
+		}
+		paths := [4]string{}
+		for i, name := range [...]string{"journey.test", "ardents-next", "ardents-document-worker", "ardents-worker-lifetime"} {
+			paths[i] = filepath.Join(staged, name)
+			want := os.Getenv([...]string{"ARDENTS_XH_PARTICIPANT_SHA256", "ARDENTS_XH_ENDPOINT_SHA256", "ARDENTS_XH_WORKER_SHA256", "ARDENTS_XH_LIFETIME_SHA256"}[i])
+			info, err := os.Lstat(paths[i])
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || len(want) != sha256.Size*2 {
+				t.Fatal("invalid environment: missing pinned installed Journey artifact", name)
+			}
+			file, err := os.Open(paths[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.New()
+			_, readErr := io.Copy(digest, file)
+			if closeErr := file.Close(); readErr != nil || closeErr != nil || hex.EncodeToString(digest.Sum(nil)) != want {
+				t.Fatal("invalid environment: installed Journey artifact differs from its pin", name, readErr, closeErr)
+			}
+			t.Logf("installed Journey %s SHA-256=%s", name, want)
+		}
+		return paths[0], paths[1], paths[2], paths[3]
+	}
 	dir := t.TempDir()
 	build := func(name, pkg string, args ...string) string {
 		path := filepath.Join(dir, name)
@@ -1210,4 +1260,230 @@ func logJourneyTiming(t *testing.T, label string, m *endpointfixture.JourneyTimi
 	if m.AfterLast > 0 {
 		t.Logf("%s: last payload byte to CLI exit %s", label, m.AfterLast)
 	}
+}
+
+// The controller and publisher must be disposable guests on separate hosts.
+// Each run selects exactly one Carrier and positions both guest clocks itself.
+func TestNativeInstalledEndpointPermissionRollover(t *testing.T) {
+	carrier := transport.CarrierProfile(os.Getenv("ARDENTS_XH_ROLLOVER_CARRIER"))
+	if carrier != transport.ClosedCarrierTCP && carrier != transport.ClosedCarrierQUIC {
+		t.Fatal("invalid environment: select the TCP/TLS or QUIC rollover Carrier")
+	}
+	streams := continuationFile()
+	rollover := &installedPermissionRollover{carrier: carrier, boundary: time.Date(2027, 1, 2, 4, 0, 0, 0, time.UTC)}
+	t.Run(string(carrier), func(t *testing.T) { runCrossHostJourney(t, &streams, false, rollover) })
+}
+
+type installedPermissionRollover struct {
+	carrier  transport.CarrierProfile
+	boundary time.Time
+}
+
+func (rollover installedPermissionRollover) positionGuests(t *testing.T, publisherSSH string) {
+	t.Helper()
+	if os.Getenv("ARDENTS_DISPOSABLE_TEST_GUEST") != "1" {
+		t.Fatal("invalid environment: disposable controller guest required")
+	}
+	const checkGuest = "test \"$(cat /sys/class/dmi/id/product_name)\" = 'Ardents UTC test guest' && systemd-detect-virt --vm --quiet"
+	for _, host := range []string{"", publisherSSH} {
+		rollover.run(t, t.Context(), host, checkGuest)
+	}
+	position := rollover.boundary.Add(-210 * time.Second).Format(time.RFC3339)
+	for _, host := range []string{publisherSSH, ""} {
+		rollover.run(t, t.Context(), host, fmt.Sprintf("%s && date -u -s %s -Ins", checkGuest, position))
+	}
+	t.Logf("controlled guest position %s, rollout boundary %s", position, rollover.boundary.Format(time.RFC3339))
+}
+
+func (rollover installedPermissionRollover) approve(t *testing.T, root, role string, request []byte, f *networkAdmissionFixture) []byte {
+	t.Helper()
+	return endpointfixture.ApproveFixturePermission(t, filepath.Join(root, "allocation-"+role), request, f.profile, f.spec.Authority, time.Now(), true)
+}
+
+func (rollover installedPermissionRollover) transfer(t *testing.T, publisher string, peers [2]net.Conn, bases [2]string, identities [2][3]string,
+	approvalRoots [2]string, input endpointfixture.JourneyStream, f *networkAdmissionFixture, proof *installedRecoverySpends,
+	exchange func(int, endpointfixture.PairMessage) endpointfixture.PairMessage) {
+	t.Helper()
+	// Provisioning happens in the preceding window before any active stream.
+	// Start the real workload near the boundary without correcting either live
+	// recipient's clock or extending the original Route deadline.
+	start := rollover.boundary.Add(-35 * time.Second)
+	if time.Now().Before(start) {
+		timer := time.NewTimer(time.Until(start))
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-t.Context().Done():
+			t.Fatal("controlled workload start was canceled", t.Context().Err())
+		}
+	}
+	if !time.Now().Before(rollover.boundary) {
+		t.Fatal("invalid environment: original installed participants were not ready in the first test window")
+	}
+	published := exchange(0, endpointfixture.PairMessage{Operation: "stream-publish", Stream: &input, PermissionRollover: true})
+	if published.Link == "" || published.Original != identities[0] {
+		t.Fatal("original rollover Publisher did not expose its Link")
+	}
+	empty := endpointfixture.JourneyStream{}
+	endpointfixture.SendPairMessage(t, peers[1], endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &empty, PermissionRollover: true})
+	ctx, cancel := context.WithTimeout(t.Context(), 65*time.Second)
+	defer cancel()
+	prefixAt := rollover.payloadAt(t, ctx, filepath.Join(bases[1], "rollover-first-payload"))
+	if !prefixAt.Before(rollover.boundary) || proof.joinAccepted.Load() != 2 || proof.joinRefilled.Load() != 0 {
+		t.Fatal("no original paid JOIN payload before the controlled boundary", prefixAt)
+	}
+	var originalEnds []time.Time
+	proof.joinDeadlines.Range(func(_, value any) bool {
+		originalEnds = append(originalEnds, value.(time.Time))
+		return true
+	})
+	if len(originalEnds) != 2 || !originalEnds[0].After(rollover.boundary) || !originalEnds[1].After(rollover.boundary) {
+		t.Fatal("the original JOIN did not reserve work across the boundary", originalEnds)
+	}
+	t.Logf("original JOIN first %d payload bytes UTC=%s, original deadlines=%v", endpointfixture.RolloverProbeBytes, prefixAt.Format(time.RFC3339Nano), originalEnds)
+	participants := [...]string{"publisher", "reader"}
+	hosts := [...]string{publisher, ""}
+	roles := [...]string{"reader", "publisher"}
+	var requests [2][2][]byte
+	for i, host := range hosts {
+		for j, role := range roles {
+			t.Logf("awaiting next-window Permission on %s Endpoint for %s allocation", participants[i], role)
+			requests[i][j] = rollover.pendingRequest(t, ctx, host, bases[i], role)
+		}
+	}
+	rollover.run(t, ctx, publisher, "touch "+filepath.Join(bases[0], "rollover-reserve"))
+	reserveAt := rollover.payloadAt(t, ctx, filepath.Join(bases[1], "rollover-reserve-payload"))
+	if reserveAt.Before(rollover.boundary) || proof.joinAccepted.Load() != 2 || proof.joinRefilled.Load() != 0 {
+		t.Fatal("existing JOIN reserve did not deliver payload while fresh Permissions were pending", reserveAt)
+	}
+	t.Logf("original JOIN delivered %d additional payload bytes from existing reserve UTC=%s, with fresh Permissions pending and zero refills",
+		endpointfixture.RolloverProbeBytes, reserveAt.Format(time.RFC3339Nano))
+	for i, host := range hosts {
+		for j, role := range roles {
+			rollover.approveRunning(t, ctx, host, bases[i], identities[i][1], approvalRoots[i], role, requests[i][j], f)
+		}
+	}
+	rollover.run(t, ctx, publisher, "touch "+filepath.Join(bases[0], "rollover-resume"))
+	reader := endpointfixture.ReceivePairMessage(t, peers[1])
+	writer := exchange(0, endpointfixture.PairMessage{Operation: "stream-result"})
+	expected := endpointfixture.NewJourneyStreamOutput()
+	if _, err := io.Copy(expected, input.Reader()); err != nil {
+		t.Fatal(err)
+	}
+	if reader.Original != identities[1] || writer.Original != identities[0] || reader.Failure != "" || writer.Failure != "" ||
+		reader.Proof == nil || *reader.Proof != expected.Proof() || writer.Proof == nil || writer.Proof.Bytes != 0 ||
+		proof.invalidWindow.Load() || proof.joinRefilled.Load() < 2 {
+		t.Fatalf("original JOIN rollover differs: Reader=%v %s Publisher=%v %s refills=%d invalid=%v",
+			reader.Proof, reader.Failure, writer.Proof, writer.Failure, proof.joinRefilled.Load(), proof.invalidWindow.Load())
+	}
+	t.Logf("original JOIN payload UTC=%s, original deadlines=%v, Terminal UTC=%s, bytes=%d SHA-256=%x",
+		prefixAt.Format(time.RFC3339Nano), originalEnds, time.Now().UTC().Format(time.RFC3339Nano), reader.Proof.Bytes, reader.Proof.SHA256)
+}
+
+func rolloverHandoverParent(base, role string) string {
+	dir := "permission"
+	if role == "publisher" {
+		dir = "publisher-permission"
+	}
+	return filepath.Join(base, dir)
+}
+
+func (rollover installedPermissionRollover) pendingRequest(t *testing.T, ctx context.Context, host, base, role string) []byte {
+	t.Helper()
+	parent := rolloverHandoverParent(base, role)
+	var request []byte
+	rollover.wait(t, ctx, func() bool {
+		raw := rollover.run(t, ctx, host, "if test -f "+parent+"/request && test ! -e "+parent+"/response; then cat "+parent+"/request 2>/dev/null || test ! -e "+parent+"/request; fi")
+		decoded, err := admission.DecodePermissionRequest(raw)
+		if err == nil && decoded.Permission.NotBefore.Equal(rollover.boundary) {
+			request = raw
+			return true
+		}
+		return false
+	})
+	rollover.wait(t, ctx, func() bool { return !time.Now().Before(rollover.boundary) })
+	return request
+}
+
+func (rollover installedPermissionRollover) payloadAt(t *testing.T, ctx context.Context, path string) time.Time {
+	t.Helper()
+	var at time.Time
+	rollover.wait(t, ctx, func() bool {
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+		if err == nil {
+			at, err = time.Parse(time.RFC3339Nano, string(raw))
+		}
+		if err != nil {
+			t.Fatal("read original CLI payload time", err)
+		}
+		return true
+	})
+	return at
+}
+
+func (rollover installedPermissionRollover) approveRunning(t *testing.T, ctx context.Context, host, base, invocation, journal, role string, request []byte, f *networkAdmissionFixture) {
+	t.Helper()
+	parent := rolloverHandoverParent(base, role)
+	response := rollover.approve(t, journal, role, request, f)
+	// Root places only the independently signed response in this fixture's
+	// pre-existing private directory. Use one no-replace rename so a reader
+	// never observes the response with two hard links.
+	script := fmt.Sprintf(`set -eu
+cd %s
+umask 077
+printf '%%s' '%s' | base64 -d > response.rollover-test
+chown --reference=request response.rollover-test
+sync response.rollover-test
+mv --no-copy --no-clobber --no-target-directory -- response.rollover-test response
+test ! -e response.rollover-test
+sync -f .`, parent, base64.StdEncoding.EncodeToString(response))
+	rollover.run(t, ctx, host, script)
+	t.Logf("independent %s Permission response published UTC=%s", role, time.Now().UTC().Format(time.RFC3339Nano))
+	digest := sha256.Sum256(request)
+	wantDigest := hex.EncodeToString(digest[:])
+	rollover.wait(t, ctx, func() bool {
+		raw := rollover.run(t, ctx, host, "journalctl --no-pager -o cat _SYSTEMD_INVOCATION_ID="+invocation)
+		for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
+			var event struct {
+				Phase  string
+				Role   string
+				Digest string `json:"request_digest"`
+			}
+			if json.Unmarshal(line, &event) == nil && event.Phase == "permission-accepted" && event.Role == role && event.Digest == wantDigest {
+				return true
+			}
+		}
+		return false
+	})
+	t.Logf("original Endpoint accepted next-window %s Permission UTC=%s", role, time.Now().UTC().Format(time.RFC3339Nano))
+}
+
+func (installedPermissionRollover) wait(t *testing.T, ctx context.Context, ready func() bool) {
+	t.Helper()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for !ready() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("rollover fixture observation exceeded its bound", ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
+func (installedPermissionRollover) run(t *testing.T, ctx context.Context, host, script string) []byte {
+	t.Helper()
+	if host != "" {
+		return crossHostRun(t, ctx, host, script+"\n")
+	}
+	command := exec.CommandContext(ctx, "bash", "-s")
+	command.Stdin = strings.NewReader(script + "\n")
+	out, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("original controlled controller: %v: %s", err, out)
+	}
+	return out
 }

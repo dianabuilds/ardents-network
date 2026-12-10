@@ -74,10 +74,14 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 	exercise := func(participant endpointfixture.JourneyParticipant) {
 		original := participant.Original
 		var publisherProcess *exec.Cmd
+		var stopPublisher context.CancelFunc
 		var publisherOutput, publisherDiagnostic bytes.Buffer
 		var publisherDone chan error
 		var publisherStream *endpointfixture.MeasuredJourneyOutput
 		defer func() {
+			if stopPublisher != nil {
+				stopPublisher()
+			}
 			if publisherProcess != nil {
 				_ = publisherProcess.Process.Kill()
 				<-publisherDone
@@ -157,12 +161,21 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 					t.Fatal("invalid byte-stream publication command")
 				}
 				socket := filepath.Join(participant.Base, "administration", "socket")
-				process := exec.CommandContext(t.Context(), os.Getenv("ARDENTS_PREBUILT_NEXT"), "stream", "publish", socket)
+				publisherCtx, cancelPublisher := context.WithCancel(t.Context())
+				stopPublisher = cancelPublisher
+				process := exec.CommandContext(publisherCtx, os.Getenv("ARDENTS_PREBUILT_NEXT"), "stream", "publish", socket)
 				process.Stdin = bytes.NewReader(command.Body)
 				process.Stdout, process.Stderr = &publisherOutput, &publisherDiagnostic
 				if command.Stream != nil {
 					publisherStream = endpointfixture.NewMeasuredJourneyOutput()
-					process.Stdin = command.Stream.PacedReader(t.Context())
+					process.Stdin = command.Stream.PacedReader(publisherCtx)
+					if command.PermissionRollover {
+						source := process.Stdin
+						reserve := &continuedJourneyInput{ctx: publisherCtx, source: source, resume: filepath.Join(participant.Base, "rollover-reserve")}
+						refill := &continuedJourneyInput{ctx: publisherCtx, source: source, resume: filepath.Join(participant.Base, "rollover-resume")}
+						process.Stdin = io.MultiReader(io.LimitReader(source, endpointfixture.RolloverProbeBytes),
+							io.LimitReader(reserve, endpointfixture.RolloverProbeBytes), refill)
+					}
 					process.Stdout = publisherStream
 				}
 				if err := process.Start(); err != nil {
@@ -211,6 +224,9 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				} else {
 					stream := endpointfixture.NewMeasuredJourneyOutput()
 					process.Stdin, process.Stdout = command.Stream.PacedReader(t.Context()), stream
+					if command.PermissionRollover {
+						process.Stdout = &journeyRolloverOutput{out: stream, parent: participant.Base, partBytes: endpointfixture.RolloverProbeBytes}
+					}
 					err = process.Run()
 					stream.Finish()
 					proof := stream.Proof()
@@ -227,6 +243,8 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 					t.Fatal("invalid byte-stream result command")
 				}
 				err := <-publisherDone
+				stopPublisher()
+				stopPublisher = nil
 				publisherProcess = nil
 				if err != nil {
 					endpointfixture.DumpJourneyJournal(t)

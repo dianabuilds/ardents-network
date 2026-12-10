@@ -801,11 +801,14 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 	source := installedConnectionInitiatorObserved(t, readerNetwork, readerOperation, link, readerEnd, readerObservation, installedReaderRecoveryStock{
 		expectCancellation: expectedCancellation, loseSource: sourceLoss, separateSource: sourceLoss || publisherSourceLoss,
 		reserveSource: recoveryStock, exhausted: stockLoss, expectedClose: sourceExpectedClose})
-	publisherContract, err := endpointpublisher.DocumentContract(publisherOperation)
+	// This Text-worker qualification uses the same bounded record profile on
+	// both sides. The ordinary CLI byte stream has its own installed profile.
+	const textDirectionalLimit = 4 << 20
+	publisherContract, err := publisherOperation.BindStreamContract(textDirectionalLimit, textDirectionalLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	readerContract, err := readerOperation.BindStreamContract(4<<20, 4<<20)
+	readerContract, err := readerOperation.BindStreamContract(textDirectionalLimit, textDirectionalLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -976,7 +979,7 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 		return
 	}
 	if withdrawal {
-		assertInstalledConnectionPublicationWithdrawal(t, ctx, publisher, publisherOperation, readerOperation, peer.stream, stream)
+		assertInstalledConnectionPublicationWithdrawal(t, ctx, publisher, publisherOperation, readerOperation, publisherContract, peer.stream, stream)
 		expectedPublisherClose = peer.stream.Close()
 		expectedReaderClose = stream.Close()
 		cancelPublisher()
@@ -1513,7 +1516,8 @@ func installedConnectionInitiatorObserved(t *testing.T, f *networkAdmissionFixtu
 			t.Error(err)
 		}
 	})
-	budget, err := hosting.Open(processfixture.ProcessBudget(t))
+	hostingRoot := processfixture.ProcessBudget(t)
+	budget, err := hosting.Open(hostingRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1522,7 +1526,7 @@ func installedConnectionInitiatorObserved(t *testing.T, f *networkAdmissionFixtu
 			t.Error(err)
 		}
 	})
-	routePlan := funding.Declaration{Deadline: end, Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, Exclusions: exclusions}
+	routePlan := funding.Declaration{HostingRoot: hostingRoot, Deadline: end, Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}, Exclusions: exclusions}
 	authority := f.authority
 	if afterObservation != nil {
 		current := authority.Current

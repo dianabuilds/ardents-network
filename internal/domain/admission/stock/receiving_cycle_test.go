@@ -3,6 +3,7 @@
 package stock
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
@@ -201,4 +202,164 @@ func TestReceivingRefillPreservesDeadlineAndTransferredReservations(t *testing.T
 	if released != 2 {
 		t.Fatal("refill release lost")
 	}
+}
+
+func TestPermissionHourRolloverPreservesOriginalGrant(t *testing.T) {
+	ctx := t.Context()
+	boundary := time.Date(2026, time.January, 2, 4, 0, 0, 0, time.UTC)
+	holder, host, presentation := issuedStockFixtureAt(t, boundary.Add(-2*time.Second), 2)
+	presentation.Deadline = boundary.Add(time.Minute)
+
+	prepare := func(id byte) (Attempt, []byte) {
+		t.Helper()
+		intent := nextIntent(host)
+		intent.Selection.ID = fixtureID(id)
+		intent.Bootstrap = false
+		trial, err := holder.Begin(intent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, _, err := trial.Request()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return trial, request
+	}
+	issue := func(request []byte) []byte {
+		t.Helper()
+		result := issuer.IssueCurrent(ctx, host.plan, request, quota.Admitted, host.ProfileLocked)
+		response, err := result.BatchResponse(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	take := func(id byte) []byte {
+		t.Helper()
+		presentation.ChannelNonce = fixtureID(id)
+		raw, err := holder.Take(ctx, presentation, uint8(admission.ForwardClass))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { clear(raw) })
+		return raw
+	}
+
+	initialToken := take(20)
+	expiring, raw := prepare(21)
+	if err := expiring.Complete(issue(raw), nil); err != nil {
+		t.Fatal(err)
+	}
+	unspent := take(22)
+	oldAttempt, oldRequest := prepare(23)
+
+	root := t.TempDir()
+	observation := receiverFixture(host, presentation)
+	if window, err := receiving.VerifyToken(observation.Profile, observation.Receiver, admission.ForwardClass, unspent, observation.Now); err != nil || !window.Equal(boundary.Add(-time.Hour)) {
+		t.Fatal("unspent refill token was never valid before the boundary", window, err)
+	}
+	receiver, err := receiving.Open(root, observation.Receiver, func() (receiving.Observation, error) {
+		return receiverFixture(host, presentation), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := receiver.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	reserved, reserveCalls := 0, 0
+	reserve := func() (func() error, error) {
+		reserved++
+		reserveCalls++
+		return func() error { reserved--; return nil }, nil
+	}
+	initial, err := receiver.Accept(ctx, admission.ForwardClass, initialToken, presentation.Deadline, reserve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = initial.Release() })
+	if allowance := initial.Allowance(); allowance.Deadline() != presentation.Deadline || allowance.Bytes() != admission.ForwardClass.ByteLimit() {
+		t.Fatal("initial allowance differs from the paid grant", allowance)
+	}
+
+	journals := [...]string{
+		filepath.Join(host.root, "attempts"),
+		filepath.Join(host.plan.AdmissionRoot, "admission.journal"),
+		filepath.Join(host.plan.ResultRoot, "results.journal"),
+		filepath.Join(root, "closed-token-spends"),
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	snapshots := make([][]byte, len(journals))
+	for i, path := range journals {
+		snapshots[i] = read(path)
+	}
+
+	host.now = boundary
+	if reserved != 1 || !host.now.Before(initial.Allowance().Deadline()) {
+		t.Fatal("token expiry retired the original paid reserve")
+	}
+	presentation.ChannelNonce = fixtureID(24)
+	if _, err := holder.Take(ctx, presentation, uint8(admission.ForwardClass)); TransferFailureStage(err) != "permission" {
+		t.Fatal("expired holder failed outside the pre-presentation Permission gate", err)
+	}
+	rejected, err := admission.DecodeClosedTokenBatchResult(issue(oldRequest))
+	if err != nil || rejected.Status != admission.ClosedTokenUnavailable || len(rejected.Signatures) != 0 {
+		t.Fatal("Issuer did not return a canonical refusal without signatures", rejected.Status, err)
+	}
+	if _, err := receiver.Refill(ctx, initial, 1<<20, unspent, reserve); err == nil || err.Error() != "admission token is unavailable" {
+		t.Fatal("expired token failed outside current-hour verification", err)
+	}
+	for i, path := range journals {
+		if !bytes.Equal(snapshots[i], read(path)) {
+			t.Fatalf("refused rights changed %s", filepath.Base(path))
+		}
+	}
+	if reserved != 1 || reserveCalls != 1 {
+		t.Fatal("expired token attempted to reserve additional work")
+	}
+
+	if err := oldAttempt.Complete(nil, nil); err == nil {
+		t.Fatal("previous hour's pending attempt completed")
+	}
+	permission := host.approvePermission(t, holder)
+	if !permission.NotBefore.Equal(boundary) || !permission.NotAfter.Equal(boundary.Add(time.Hour)) {
+		t.Fatal("fresh approval did not bind exactly the next UTC hour")
+	}
+	current, raw := prepare(25)
+	if err := current.Complete(issue(raw), nil); err != nil {
+		t.Fatal(err)
+	}
+	currentToken := take(26)
+	if window, err := receiving.VerifyToken(observation.Profile, observation.Receiver, admission.ForwardClass, currentToken, host.now); err != nil || !window.Equal(boundary) {
+		t.Fatal("refill token did not bind the new hour", window, err)
+	}
+	refilled, err := receiver.Refill(ctx, initial, 1<<20, currentToken, reserve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = refilled.Release() })
+	if refilled.Allowance() != initial.Allowance() || reserved != 2 || reserveCalls != 2 ||
+		bytes.Equal(snapshots[1], read(journals[1])) || bytes.Equal(snapshots[3], read(journals[3])) {
+		t.Fatal("current-hour refill changed the deadline or lacked its own reserve and durable debits")
+	}
+	if err := refilled.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := initial.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if reserved != 0 {
+		t.Fatal("joined grants retained reservation", reserved)
+	}
+	t.Logf("Permission %s expired at %s; current-hour refill retained the original deadline %s and returned all reservations",
+		boundary.Add(-time.Hour), boundary, presentation.Deadline)
 }

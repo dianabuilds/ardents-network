@@ -26,8 +26,9 @@ Provide the independent `ARDENTS_RECOVERY_INSTANCE_SHA256` and
 Provide `ARDENTS_TEXT_LIFECYCLE_SHA256` and `ARDENTS_TEXT_LIFECYCLE_UNIT_SHA256`
 to the root runner. It verifies the original invocation and requires terminal
 success, no live MainPID and one PASS receipt each for the root, TCP/TLS and
-all four cases. Begin with sufficient real time in the original token hour for
-all exchanges and at least sixteen minutes remaining at the refresh case.
+all four cases. Set the test's UTC at the start of the disposable Ubuntu guest,
+before generating signed inputs and provisioning either role.
+[Guest runner](../../../docs/development/testing.md#validity-and-reruns).
 
 Each case independently obtains a Service Credential through the installed
 Instance command and Custody with a no-echo PTY. The pinned ordinary CLI uses

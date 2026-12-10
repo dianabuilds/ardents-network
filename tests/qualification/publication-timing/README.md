@@ -14,9 +14,9 @@ The independent temporary Endpoint unit selects only this test root with
 The driver admits at most 9000 polls of 100ms and requires TCP/TLS and
 every named subcase exactly once. This is a separate finite qualification
 profile; the ordinary execution-route profile keeps its original limits.
-Before admission at least sixteen minutes must remain in the current token
-hour. An unsuitable hour is an invalid environment, never a skip or a reset
-of existing tokens or operation deadlines.
+Run the profile in a disposable Ubuntu guest with controlled UTC set before
+admission. The original grant, refresh and predecessor deadlines then run on
+the guest's elapsed clocks. [Guest runner](../../../docs/development/testing.md#validity-and-reruns).
 
 Each Carrier retains one original qualified Publisher, genuine signed Network,
 independent Stock/Admission/Hosting owners and actual receiving Store. Its

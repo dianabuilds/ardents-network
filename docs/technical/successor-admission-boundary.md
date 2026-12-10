@@ -49,7 +49,9 @@ acceptance by a receiver must not be collapsed into one journal.
 
 Holder `Preparation` reserves one original stock/opening sequence across its
 ordered bootstrap batches and physical Source opening. Unrelated issuance and
-permission replacement refuse while it is retained. Its ordered deficit query
+permission replacement refuse while it is retained. An exact Permission
+request awaiting a signature excludes another Preparation until Stock imports
+a current signed Permission. Its ordered deficit query
 counts duplicate requested receiver challenges against actual retained stock;
 it grants no token or transport authority and consumes/refunds no rights.
 Each batch still uses normal current-authority verification and irreversible
@@ -164,6 +166,9 @@ Stock retains an original operation/journal borrow before external authority
 observation. These observations and presentation journal writes run outside its
 state mutex; local effects compare current admission, exact original preparation,
 attempt and permission after returning.
+Permission import independently reobserves authority. The original handover
+check runs after that observation and before local Stock commit. Stock checks
+the exact signed response and caller again at commit.
 Fresh Stock observations are serialized through acquisition of the local state
 lock, so concurrent callbacks cannot commit their time observations in reverse
 order and manufacture a rollback refusal. The separate observation lock grants

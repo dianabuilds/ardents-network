@@ -122,7 +122,7 @@ func (o *Owner) Request(maxima [3]uint32) ([]byte, [32]byte, error) {
 	defer o.users.Done()
 	profile, at, observedErr := o.observeAndLock()
 	defer o.mu.Unlock()
-	if o.preparing != nil {
+	if o.preparing != nil || o.active != nil {
 		return nil, [32]byte{}, errors.New("original stock opening is in progress")
 	}
 	p, now, err := o.current(profile, at, observedErr)
@@ -149,6 +149,21 @@ func (o *Owner) Request(maxima [3]uint32) ([]byte, [32]byte, error) {
 }
 
 func (o *Owner) Import(digest [32]byte, raw []byte) error {
+	return o.ImportContext(context.Background(), digest, raw, nil)
+}
+
+// ImportContext verifies the signed response against the retained request and
+// checks the live caller immediately before committing it under the owner lock.
+// An optional check verifies the original handover after independent authority
+// observation and before acquiring the state lock. It cannot confer authority
+// or reenter Stock.
+func (o *Owner) ImportContext(ctx context.Context, digest [32]byte, raw []byte, checkHandover func() error) error {
+	if ctx == nil {
+		return errors.New("holder unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := o.beginUse(); err != nil {
 		return err
 	}
@@ -157,7 +172,16 @@ func (o *Owner) Import(digest [32]byte, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	profile, at, observedErr := o.observeAndLock()
+	o.observationMu.Lock()
+	profile, at, observedErr := o.observe()
+	if observedErr == nil && checkHandover != nil {
+		if err := checkHandover(); err != nil {
+			o.observationMu.Unlock()
+			return err
+		}
+	}
+	o.mu.Lock()
+	o.observationMu.Unlock()
 	defer o.mu.Unlock()
 	if o.preparing != nil {
 		return errors.New("original stock opening is in progress")
@@ -166,7 +190,7 @@ func (o *Owner) Import(digest [32]byte, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	return o.permission.acceptResponse(p, now, digest, grant)
+	return o.permission.acceptResponse(p, now, digest, grant, ctx.Err)
 }
 
 // CheckPermission refuses unless the retained, signed permission is current

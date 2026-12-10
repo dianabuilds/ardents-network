@@ -80,7 +80,6 @@ func openJoinReceivingFixture(t *testing.T, profile transport.CarrierProfile) (*
 	}
 	reservations := make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
-	processfixture.WaitAdmissionHour(t)
 	fixture := networkinputs.OpenSignedAdmission(t, func(spec *networkfixture.ClosedSpec) {
 		processfixture.AddJoinFixtureNodes(t, spec, reservations, certificates, profile == transport.ClosedCarrierTCP)
 	})

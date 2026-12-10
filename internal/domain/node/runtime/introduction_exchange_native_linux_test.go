@@ -53,7 +53,6 @@ func nativeIntroductionCommandWorkload(t *testing.T, mode string) {
 	commandBinary := processfixture.PinnedCommand(t)
 	for _, carrier := range []string{epoch.CarrierClosedTCP, epoch.CarrierClosedQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			processfixture.WaitAdmissionHour(t)
 			spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, t.TempDir())
 			spec.Nodes = spec.Nodes[:1]
 			listeners := make(map[[32]byte]func())

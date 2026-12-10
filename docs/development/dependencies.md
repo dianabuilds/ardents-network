@@ -1438,6 +1438,34 @@ artifact qualification runner. Any version or runtime use repeats this review.
 `make tools-install` is the only documented installation command. Normal build
 and quick-check targets never install or upgrade tools implicitly.
 
+### Controlled UTC test guests
+
+The test-only Ubuntu guest runner uses QEMU and qemu-img from the same
+maintained vendor build, the Ubuntu cloud image pinned by an independently
+authenticated SHA-256, and xorriso on Ubuntu or the OS-supplied hdiutil on
+macOS. It builds a local read-only seed, starts a fresh qcow2 overlay without
+host filesystem or device sharing, and uses a restricted user network.
+The fixture has no runtime dependency or product privilege. GitHub-hosted
+guest clock setup uses the runner's maintained Python and OS clock tools.
+Use a supported Python 3 release with current vendor security fixes.
+
+`make tools-install TEST_VM_TOOLS_ONLY=1` is the explicit Ubuntu amd64 stand
+bootstrap. The installer takes exact candidates from the configured
+authenticated Ubuntu archive and refuses removals and upgrades. On a leased
+Noble lab stand, `ARDENTS_TEST_VM_AGENT_UPDATE=1` explicitly permits the one
+matching `qemu-guest-agent` dependency update. The installer verifies that
+the service state agrees before and after installation. Capture the selected host packages, guest image pin
+and exact artifacts with the receipt. Apply vendor fixes and reassess current
+advisories before treating a host version as supported. An earlier QEMU run
+records the exact tools exercised.
+
+Primary sources checked 2026-12-10 include
+[QEMU stable releases](https://www.qemu.org/download/),
+[Ubuntu QEMU security maintenance](https://ubuntu.com/security/notices/USN-8161-1),
+[Ubuntu xorriso](https://packages.ubuntu.com/noble/xorriso),
+[Python support status](https://devguide.python.org/versions/) and
+[GitHub-hosted guest privileges](https://docs.github.com/en/enterprise-cloud@latest/actions/reference/runners/github-hosted-runners#administrative-privileges).
+
 The bounded Ubuntu 24.04 amd64 native Node driver may bootstrap its missing
 GNU Make through `make tools-install NODE_NATIVE_HOST_TOOLS_ONLY=1`. A Windows
 invocation uses the existing `Ubuntu-24.04` WSL distribution; a Linux invocation

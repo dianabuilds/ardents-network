@@ -25,6 +25,8 @@ type Flow struct {
 	holder        *stock.Owner
 	plan          Plan
 	leg           selection.Leg
+	budget        *hosting.Budget
+	openingHour   time.Time
 	issuer        [32]byte
 	mu            sync.Mutex
 	presenting    chan struct{}
@@ -60,26 +62,35 @@ func (flow *Flow) challenges(view *network.RuntimeView, class uint8, receivers [
 	return result, nil
 }
 
-func (flow *Flow) bootstrap(ctx context.Context, budget *hosting.Budget, preparation *stock.Preparation, controlReceivers [][32]byte) (result error) {
+// bootstrap owns only the finite issuer exchange and joins its restricted
+// prefix before handing Stock back to the original caller. A new Source may
+// request its Forward pair first. A retained Source needs only first Control.
+func (flow *Flow) bootstrap(ctx context.Context, preparation *stock.Preparation, limit time.Time, controlReceivers [][32]byte, renewed bool) (result error) {
 	if len(controlReceivers) < 1 || len(controlReceivers) > admission.MaximumBatchTokens {
 		return errors.New("initial issuer Control stock count invalid")
 	}
-	requested, err := flow.challenges(nil, uint8(admission.ForwardClass), [][32]byte{flow.leg.Entry.NodeID, flow.leg.Interior.NodeID})
-	if err != nil {
-		return err
-	}
-	missing, err := preparation.Missing(requested)
-	if err != nil || len(missing) == 0 {
-		return err
+	var forwardReceivers [][32]byte
+	if !renewed {
+		requested, err := flow.challenges(nil, uint8(admission.ForwardClass), [][32]byte{flow.leg.Entry.NodeID, flow.leg.Interior.NodeID})
+		if err != nil {
+			return err
+		}
+		missing, err := preparation.Missing(requested)
+		if err != nil || len(missing) == 0 {
+			return err
+		}
+		for _, challenge := range missing {
+			forwardReceivers = append(forwardReceivers, challenge.ReceiverNodeID)
+		}
 	}
 	if flow.holder.Status().BootstrapRemaining != 2 {
 		return errors.New("original cold Source bootstrap allowance unavailable")
 	}
-	end := minRouteDeadline(flow.plan.Deadline, flow.leg.NotAfter, time.Now().Add(bootstrap.Lifetime).UTC().Truncate(time.Second))
+	end := minRouteDeadline(limit, flow.leg.NotAfter, time.Now().Add(bootstrap.Lifetime).UTC().Truncate(time.Second))
 	if bound, ok := ctx.Deadline(); ok {
 		end = minRouteDeadline(end, bound.UTC().Truncate(time.Second))
 	}
-	reservation, err := flow.plan.ReserveTraffic(ctx, budget, end)
+	reservation, err := flow.plan.ReserveTraffic(ctx, flow.budget, end)
 	if err != nil {
 		return err
 	}
@@ -115,15 +126,11 @@ func (flow *Flow) bootstrap(ctx context.Context, budget *hosting.Budget, prepara
 			return prepare(original)
 		})
 	}
-	var receivers [][32]byte
-	for _, challenge := range missing {
-		receivers = append(receivers, challenge.ReceiverNodeID)
+	if len(forwardReceivers) != 0 {
+		if err := issue(admission.ForwardClass, forwardReceivers); err != nil {
+			return err
+		}
 	}
-	if err := issue(admission.ForwardClass, receivers); err != nil {
-		return err
-	}
-	// The second finite batch funds only the requested Control stock. It
-	// reaches the issuer, never the private recipients or an upgraded child.
 	return issue(admission.ControlClass, controlReceivers)
 }
 
@@ -322,7 +329,7 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 	if err != nil {
 		return nil, selection.Leg{}, nil, err
 	}
-	flow := &Flow{authority: authority, holder: holder, plan: plan, leg: config.Leg, initial: preparation, retain: retain}
+	flow := &Flow{authority: authority, holder: holder, plan: plan, leg: config.Leg, budget: budget, initial: preparation, retain: retain}
 	view, err := authority.Current()
 	if err != nil {
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
@@ -332,6 +339,7 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 	}
 	flow.issuer = issuer.NodeID
+	flow.openingHour = view.ObservedAt().UTC().Truncate(time.Hour)
 	if opening.controls < 1 || opening.controls > admission.MaximumBatchTokens {
 		return nil, selection.Leg{}, nil, errors.Join(errors.New("initial issuer Control stock count invalid"), config.Release())
 	}
@@ -348,7 +356,7 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		}
 		controlReceivers = append(controlReceivers, duty.NodeID)
 	}
-	if err := flow.bootstrap(ctx, budget, preparation, controlReceivers); err != nil {
+	if err := flow.bootstrap(ctx, preparation, plan.Deadline, controlReceivers, false); err != nil {
 		cleanup := config.Release()
 		if cleanup != nil {
 			retain(cleanup)

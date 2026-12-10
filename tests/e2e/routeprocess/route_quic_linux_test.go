@@ -23,7 +23,6 @@ import (
 // Route scenarios above carry the joined QUIC traffic.
 func TestRouteReceivesSignedQUICWithoutTCPFallback(t *testing.T) {
 	binary := buildNodeCommand(t)
-	processfixture.WaitAdmissionHour(t)
 	spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 	tcp, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

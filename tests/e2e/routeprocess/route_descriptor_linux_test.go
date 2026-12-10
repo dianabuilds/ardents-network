@@ -33,7 +33,6 @@ func TestRouteDescriptorSurvivesReceiverRestart(t *testing.T) {
 	for _, carrier := range routeScenarioCarriers {
 		t.Run(carrier, func(t *testing.T) {
 			binary := buildNodeCommand(t)
-			processfixture.WaitAdmissionHour(t)
 			spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 			spec.Nodes = spec.Nodes[:1]
 			listeners := make(map[[32]byte]func())

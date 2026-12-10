@@ -85,7 +85,6 @@ func runInstalledExecutionRoute(t *testing.T, carrier transport.CarrierProfile, 
 			return ctx.Err()
 		}
 	})
-	// The independent fixture may wait for a usable real permission hour.
 	// Start the consumer bound after that pre-operation preparation, as
 	// other maintained Route scenarios do; no runtime deadline is reset.
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)

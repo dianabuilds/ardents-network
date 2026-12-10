@@ -27,7 +27,6 @@ import (
 // issuer commands. It does not claim that a network response was interrupted.
 func TestIssuerLostResultDoesNotReconstructHolder(t *testing.T) {
 	binary := buildNodeCommand(t)
-	processfixture.WaitAdmissionHour(t)
 	spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 	bundle, err := networkfixture.BuildClosed(spec)
 	if err != nil {

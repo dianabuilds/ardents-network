@@ -265,18 +265,18 @@ Use the selected task page before exporting a verbose process-wide text dump:
    They remain process-wide observations, without this task's operation binding.
 
 A small reproducible Linux regression uses existing owner tests; it is not an
-installed deployment or successful worker-launch qualification. Run in the checked
-Linux environment with a new private output directory outside the source tree:
+installed deployment or successful worker-launch qualification. Run in a
+disposable Ubuntu guest with a new private output directory outside the source tree:
 
 ```sh
 umask 077
 mkdir /private/reader-cancel-a
 # Real Open admission/activation, cancellation while actual launch gate is held.
-go test ./internal/domain/endpoint -run '^TestTextConnectionObservationsJoinRealCancelledLaunch$' \
+python3 scripts/test-guest-clock.py go test ./internal/domain/endpoint -run '^TestTextConnectionObservationsJoinRealCancelledLaunch$' \
   -count=1 -timeout=30s -trace=/private/reader-cancel-a/runtime.trace
 # Real Service authentication/request/cleanup; only launch qualification is fixture supplied.
 mkdir /private/reader-service-cancel-a
-go test ./internal/domain/endpoint \
+python3 scripts/test-guest-clock.py go test ./internal/domain/endpoint \
   -run '^TestTextConnectionObservationsThroughRealServiceAndCleanup$/^cancel-before-request$' \
   -count=1 -timeout=30s -trace=/private/reader-service-cancel-a/runtime.trace
 ```
@@ -462,11 +462,11 @@ docker compose -f scripts/diagnostics/compose.yaml --profile debug run --rm \
 For loss/delay tests, `network` opts into NET_ADMIN/NET_RAW in **its own**
 namespace. Build the image from the selected source first so its read-only Go
 module cache contains that revision's dependencies. The root container uses a
-temporary writable build cache. A supplied subprocess starts the real local
-network fixture there:
+temporary writable build cache. From the disposable Ubuntu guest, start the
+real local network fixture in that namespace on controlled UTC:
 
 ```sh
-docker compose -f scripts/diagnostics/compose.yaml --profile network run --rm network \
+python3 scripts/test-guest-clock.py docker compose -f scripts/diagnostics/compose.yaml --profile network run --rm network \
   run -raw -out /evidence/delay-a -timeout 5m -- sh -c \
   'export GOCACHE=/tmp/ardents-diagnostics-go-build; tc qdisc add dev lo root netem delay 20ms || exit $?; go test ./tests/e2e/routeprocess -run "^TestRouteBootstrapAndOrdinaryIssuer$" -count=1; result=$?; tc qdisc del dev lo root; cleanup=$?; [ "$result" -eq 0 ] || exit "$result"; exit "$cleanup"'
 ```
@@ -509,10 +509,20 @@ The explicit `gate` profile permits sudo only inside its disposable container
 for the existing package-e2e root prerequisite (including KILL for its
 dropped-UID child signal/join); it is distinct from the default
 no-new-privileges runner. It also has online access for advisory checks.
+On a disposable Ubuntu guest with Docker, prepare the gate image and run
+the complete gate in the same order as `make check`. Give each clock-sensitive
+container its own controlled UTC start and capture each result separately.
 
 ```sh
-docker compose -f scripts/diagnostics/compose.yaml --profile gate run --rm gate \
-  run -raw -out /evidence/check-a -timeout 2h -- make check
+set -e
+for target in check-core-static clocked-unit e2e offline-admission-e2e-race package-e2e local-race clocked-race; do
+  case "$target" in
+    clocked-unit|e2e|offline-admission-e2e-race|clocked-race) set -- python3 scripts/test-guest-clock.py ;;
+    *) set -- ;;
+  esac
+  "$@" docker compose -f scripts/diagnostics/compose.yaml --profile gate run --rm gate \
+    run -raw -out "/evidence/check-a-$target" -timeout 2h -- make "$target"
+done
 ```
 
 Use a fresh cache volume after changing its owning UID; do not recursively
@@ -524,7 +534,7 @@ run unprivileged product tests with `setpriv --reuid=10001 --regid=10001 --clear
 ## Find slow tests before changing the checked workload
 
 ```sh
-diag run -raw -out /evidence/endpoint-timing-a -timeout 20m -- \
+python3 scripts/test-guest-clock.py diag run -raw -out /evidence/endpoint-timing-a -timeout 20m -- \
   go test -json ./internal/domain/endpoint -short -shuffle=on -count=1 -timeout=15m
 diag timings -input /evidence/endpoint-timing-a/stdout.log
 ```

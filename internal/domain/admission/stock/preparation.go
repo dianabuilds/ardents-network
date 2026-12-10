@@ -25,6 +25,11 @@ func (o *Owner) Prepare(ctx context.Context) (*Preparation, error) {
 	if o.closed || o.failure != nil || o.preparing != nil || o.active != nil {
 		return nil, errors.New("stock preparation unavailable")
 	}
+	// Request and preparation exclude each other. A retained but unsigned
+	// request must be able to adopt its response before another opening.
+	if o.permission != nil && !o.permission.HasAccepted() {
+		return nil, errors.New("stock preparation requires the retained permission")
+	}
 	p := &Preparation{owner: o, ctx: ctx}
 	p.self = p
 	o.preparing = p

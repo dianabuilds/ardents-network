@@ -245,10 +245,6 @@ func prepareForwardingIssuedStock(t *testing.T, parent string, vault *custody.Va
 		}
 	}
 	deadline := time.Now().UTC().Add(30 * time.Second).Truncate(time.Second)
-	permissionHourEnd := now.UTC().Truncate(time.Hour).Add(time.Hour)
-	if deadline.After(permissionHourEnd) {
-		deadline = permissionHourEnd
-	}
 	challenge := token.ClosedTokenContext{NetworkID: facts.NetworkID, ProfileDigest: facts.Digest, IssuerNodeID: facts.IssuerNodeID, ReceiverNodeID: member.NodeID, ReceiverDutyGeneration: member.DutyGeneration, Class: uint8(admission.ForwardClass), WindowStart: now.Truncate(time.Hour)}
 	var exchange [32]byte
 	if _, err := rand.Read(exchange[:]); err != nil {

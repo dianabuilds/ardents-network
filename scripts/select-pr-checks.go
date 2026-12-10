@@ -94,9 +94,8 @@ func main() {
 	}
 	var failures []error
 	for _, check := range checks {
-		// Endpoint network fixtures may deliberately wait up to two minutes for
-		// the next complete Permission hour before starting their bounded work.
-		// Keep that admission wait inside, rather than consuming, the test budget.
+		// The caller supplies the profile environment, including the guest clock
+		// for command tests that use an hourly Permission.
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 		args := []string{"test", "-count=1", "-timeout=5m", "-run", check.run}
 		if check.race {

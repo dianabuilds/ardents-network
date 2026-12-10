@@ -42,6 +42,22 @@ func TestPackageProfileMembershipIsComplete(t *testing.T) {
 	}
 }
 
+func TestClockedUnitGroupsRemainInTheCheckedInventory(t *testing.T) {
+	root := repositoryRoot(t)
+	unit := listedProfilePackages(t, root, "tests/profiles/deterministic-packages.txt")
+	clocked := listedProfilePackages(t, root, "tests/profiles/clocked-unit-packages.txt")
+	for name := range clocked {
+		if !unit[name] {
+			t.Errorf("clocked unit package %s is outside the maintained unit inventory", name)
+		}
+	}
+	makefile := string(readProjectFile(t, root, "Makefile"))
+	core, found := makeProfileTargetCommands(makefile, "check-core")
+	if !found || !strings.Contains(core, "$(MAKE) --output-sync=target clocked-unit") {
+		t.Fatal("the full core gate must run the clocked unit group")
+	}
+}
+
 func TestEndToEndPackageProfileMembershipIsComplete(t *testing.T) {
 	root := repositoryRoot(t)
 	actual := listedPackages(t, root, "./tests/e2e/...")
@@ -195,6 +211,7 @@ func TestTestProfileRegistryIsFactualAndWired(t *testing.T) {
 		"hosting-budget-linux":              false,
 		"developer":                         false,
 		"deterministic":                     false,
+		"clocked-unit":                      false,
 		"fuzz":                              false,
 		"headless-network":                  false,
 		"heapdump-capture":                  false,

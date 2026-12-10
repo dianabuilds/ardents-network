@@ -18,15 +18,6 @@ import (
 func admissionConsoleFixture(t *testing.T) (string, string, string) {
 	t.Helper()
 	binary := buildNodeCommand(t)
-	if wait := time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)); wait < time.Minute {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-t.Context().Done():
-			t.Fatal(t.Context().Err())
-		}
-	}
 	start := time.Now().UTC().Truncate(time.Hour)
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

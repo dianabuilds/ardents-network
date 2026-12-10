@@ -145,7 +145,6 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 			stateTransition := stateAfterSigning || stateBeforeSpend
 			lostResult := len(special) != 0 && (special[0] == "lost-route-result" || liveRetry)
 			binary := buildNodeCommand(t)
-			processfixture.WaitAdmissionHour(t)
 			spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 			spec.Nodes = spec.Nodes[:1]
 			listeners := make(map[[32]byte]func())

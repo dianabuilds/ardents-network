@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 	"testing"
-	"time"
 
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 )
@@ -19,19 +18,6 @@ var routeFixtureBindHost = "127.0.0.1"
 
 func newRoleRouteFixtureConfigured(t *testing.T, profile transport.CarrierProfile, domain byte, introduction, issuerNetwork bool, configure func(*networkAdmissionFixture, map[[32]byte]func(), map[[32]byte]tls.Certificate)) (*networkAdmissionFixture, map[[32]byte]func(), map[[32]byte]tls.Certificate) {
 	t.Helper()
-	// Select a usable real permission hour before constructing any owner or
-	// operation. Extending the signed profile does not extend an hourly token.
-	// This mirrors the standalone Admission profile: wait, never retry or skip.
-	if wait := time.Until(time.Now().UTC().Truncate(time.Hour).Add(time.Hour)); wait < time.Minute {
-		t.Log("waiting for a usable real permission hour before Route fixture creation")
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-t.Context().Done():
-			t.Fatal(t.Context().Err())
-		}
-	}
 	reservations := make(map[[32]byte]func())
 	certificates := make(map[[32]byte]tls.Certificate)
 	f := newNetworkAdmissionFixture(t, func(f *networkAdmissionFixture) {

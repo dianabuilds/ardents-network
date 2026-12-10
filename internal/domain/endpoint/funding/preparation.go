@@ -82,6 +82,29 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 	if len(missing) == 0 {
 		return nil
 	}
+	// A retained Source crossing a window needs one fresh issuer Control
+	// before it can use ordinary issuance. Bootstrap is restricted and joined
+	// separately. The accepted new Permission supplies its existing allowance.
+	window := missing[0].WindowStart
+	if !flow.openingHour.IsZero() && window.After(flow.openingHour) && flow.holder.Status().BootstrapRemaining == 2 {
+		issuer := [][32]byte{flow.issuer}
+		challenges, err := flow.challenges(nil, uint8(admission.ControlClass), issuer)
+		if err != nil {
+			return err
+		}
+		if challenges[0].WindowStart != window {
+			return errors.New("original refill window changed")
+		}
+		firstControl, err := preparation.Missing(challenges)
+		if err != nil {
+			return err
+		}
+		if len(firstControl) != 0 {
+			if err := flow.bootstrap(ctx, preparation, end, issuer, true); err != nil {
+				return err
+			}
+		}
+	}
 	receivers := make([][32]byte, 0, len(missing)+1)
 	for _, challenge := range missing {
 		receivers = append(receivers, challenge.ReceiverNodeID)

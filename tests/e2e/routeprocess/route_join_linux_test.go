@@ -140,7 +140,6 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 			retiredHandle := len(mismatch) != 0 && (mismatch[0] == "retired-handle" || cancelAfterSpend || cancelOpen || networkChange || cancelRefill)
 			trackPair := sharedPeers || reopen || networkChange || cancelRefill
 			binary := buildNodeCommand(t)
-			processfixture.WaitAdmissionHour(t)
 			spec, issuerPlan, inventory := networkinputs.PrepareNetworkGenesis(t, processfixture.TempDir(t))
 			spec.Nodes = spec.Nodes[:1]
 			listeners := make(map[[32]byte]func())

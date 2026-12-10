@@ -5,6 +5,11 @@ SHELL := /bin/sh
 # environment.
 
 QUALITY_CACHE_ROOT ?= $(if $(TEMP),$(TEMP),/tmp)/ardents-network-quality
+ifeq ($(OS),Windows_NT)
+TEST_CLOCK_RUNNER ?= python "$(CURDIR)/scripts/test-guest-clock.py"
+else
+TEST_CLOCK_RUNNER ?= python3 "$(CURDIR)/scripts/test-guest-clock.py"
+endif
 export GOENV := off
 export GOTOOLCHAIN := local
 export GOFLAGS := -mod=readonly
@@ -28,6 +33,8 @@ read-profile-list = $(or $(strip $(file <$1)),$(error Cannot read $1. Check the 
 # Read inventories only when the selected target uses them. Tool bootstrap
 # can run before the registered Make is available.
 UNIT_PACKAGES = $(call read-profile-list,tests/profiles/deterministic-packages.txt)
+CLOCKED_UNIT_PACKAGES = $(call read-profile-list,tests/profiles/clocked-unit-packages.txt)
+LOCAL_UNIT_PACKAGES = $(filter-out $(CLOCKED_UNIT_PACKAGES),$(UNIT_PACKAGES))
 PROCESS_PACKAGES = $(call read-profile-list,tests/profiles/process-packages.txt)
 NODE_ROLE_PACKAGES := ./internal/domain/node/admission ./internal/domain/node/plan ./internal/domain/node/receive ./internal/domain/node/runtime
 HEADLESS_COMMANDS = $(call read-profile-list,tests/profiles/headless-commands.txt)
@@ -87,7 +94,11 @@ vet:
 
 UNIT_TEST_FLAGS := -short -shuffle=on -count=1 -timeout=15m
 unit:
-	go test -p 1 $(UNIT_PACKAGES) $(UNIT_TEST_FLAGS)
+	go test -p 1 $(LOCAL_UNIT_PACKAGES) $(UNIT_TEST_FLAGS)
+
+.PHONY: clocked-unit
+clocked-unit:
+	$(TEST_CLOCK_RUNNER) go test -p 1 $(CLOCKED_UNIT_PACKAGES) $(UNIT_TEST_FLAGS)
 
 .PHONY: quic-go-source-test
 # third_party/quic-go is the published quic-go module with one retained patch
@@ -124,7 +135,7 @@ heapdump-role-map:
 	go test -tags heapdumpcapture ./tests/diagnostics/heapdump -run '^TestHeapDumpRoleMapObservation$$' -count=1 -timeout=5m
 
 e2e:
-	go test -p 1 $(PROCESS_PACKAGES) -shuffle=on -count=1
+	$(TEST_CLOCK_RUNNER) go test -p 1 $(PROCESS_PACKAGES) -shuffle=on -count=1
 
 package-e2e:
 	sudo env "PATH=$$PATH" "GOTOOLCHAIN=$(GOTOOLCHAIN)" "GOENV=$(GOENV)" "GOFLAGS=$(GOFLAGS)" "GOCACHE=$(GOCACHE)" "GOMODCACHE=$(GOMODCACHE)" go test -tags packagee2e ./tests/e2e/endpointcli -run '^TestUbuntuDebInstallsOnlyProgramAndStaticEnrollmentBytes$$' -shuffle=on -count=1
@@ -162,11 +173,20 @@ package-ubuntu-deb:
 fuzz:
 	go run ./scripts/run-fuzz-targets.go
 
-test: unit e2e
+test: unit
+	$(MAKE) clocked-unit
+	$(MAKE) e2e
 
 RACE_TEST_FLAGS := -short -race -shuffle=on -count=1 -timeout=15m
-test-race:
-	$(RACE_TEST_PREFIX) go test -p 1 $(UNIT_PACKAGES) $(RACE_TEST_FLAGS)
+.PHONY: local-race clocked-race
+test-race: local-race
+	$(MAKE) clocked-race
+
+local-race:
+	$(RACE_TEST_PREFIX) go test -p 1 $(LOCAL_UNIT_PACKAGES) $(RACE_TEST_FLAGS)
+
+clocked-race:
+	$(RACE_TEST_PREFIX) $(TEST_CLOCK_RUNNER) go test -p 1 $(CLOCKED_UNIT_PACKAGES) $(RACE_TEST_FLAGS)
 
 .PHONY: race-shard-packages test-race-shard
 # Each shard remains serial and runs on its own CI host. Keep the two most
@@ -180,7 +200,7 @@ test-race-shard:
 	@set -eu; \
 	packages=$$($(MAKE) --no-print-directory race-shard-packages RACE_SHARD=$(RACE_SHARD)); \
 	test -n "$$packages"; \
-	$(RACE_TEST_PREFIX) go test -p 1 $$packages $(RACE_TEST_FLAGS)
+	$(RACE_TEST_PREFIX) $(TEST_CLOCK_RUNNER) go test -p 1 $$packages $(RACE_TEST_FLAGS)
 
 build:
 	go build ./...
@@ -255,27 +275,27 @@ node-development-check:
 
 node-process-check:
 	@test "$(HEADLESS_GOOS)" = linux || (echo "node-process-check requires Linux"; exit 2)
-	sh ./scripts/node/run-native.sh -timeout=3m
+	$(TEST_CLOCK_RUNNER) sh ./scripts/node/run-native.sh -timeout=3m
 
 .PHONY: node-issuer-check
 node-issuer-check:
 	@test "$(HEADLESS_GOOS)" = linux || (echo "node-issuer-check requires Linux"; exit 2)
-	sh ./scripts/node/run-issuer-native.sh -timeout=3m
+	$(TEST_CLOCK_RUNNER) sh ./scripts/node/run-issuer-native.sh -timeout=3m
 
 .PHONY: node-descriptor-check
 node-descriptor-check:
 	@test "$(HEADLESS_GOOS)" = linux || (echo "node-descriptor-check requires Linux"; exit 2)
-	sh ./scripts/node/run-descriptor-native.sh -timeout=3m
+	$(TEST_CLOCK_RUNNER) sh ./scripts/node/run-descriptor-native.sh -timeout=3m
 
 .PHONY: node-introduction-check
 node-introduction-check:
 	@test "$(HEADLESS_GOOS)" = linux || (echo "node-introduction-check requires Linux"; exit 2)
-	sh ./scripts/node/run-introduction-native.sh -timeout=3m
+	$(TEST_CLOCK_RUNNER) sh ./scripts/node/run-introduction-native.sh -timeout=3m
 
 .PHONY: node-join-check
 node-join-check:
 	@test "$(HEADLESS_GOOS)" = linux || (echo "node-join-check requires Linux"; exit 2)
-	sh ./scripts/node/run-join-native.sh -timeout=3m
+	$(TEST_CLOCK_RUNNER) sh ./scripts/node/run-join-native.sh -timeout=3m
 
 quick-check:
 	$(MAKE) --output-sync=target -j 4 $(QUICK_CHECK_TARGETS)
@@ -301,18 +321,24 @@ release-operation-compile-check:
 check: check-core
 	$(MAKE) --output-sync=target test-race
 
-.PHONY: check-core
-check-core:
-	$(MAKE) --output-sync=target -j 4 $(QUICK_CHECK_TARGETS) staticcheck vuln deadcode
+.PHONY: check-core check-core-static
+check-core: check-core-static
+	$(MAKE) --output-sync=target clocked-unit
 	$(MAKE) --output-sync=target e2e
 ifeq ($(HEADLESS_GOOS),linux)
 	$(MAKE) --output-sync=target offline-admission-e2e-race
 	$(MAKE) --output-sync=target package-e2e
 endif
 
+check-core-static:
+	$(MAKE) --output-sync=target -j 4 $(QUICK_CHECK_TARGETS) staticcheck vuln deadcode
+
 DIAGNOSTIC_PARSER_ROOT ?= $(if $(GOBIN),$(GOBIN),$(shell go env GOPATH)/bin)
 
 tools-install:
+ifeq ($(TEST_VM_TOOLS_ONLY),1)
+	sh ./scripts/install-test-vm-tools.sh
+else
 ifeq ($(NODE_NATIVE_HOST_TOOLS_ONLY),1)
 ifeq ($(OS),Windows_NT)
 	wsl --distribution Ubuntu-24.04 --user root --cd "$(CURDIR)" -- env "ARDENTS_NODE_NATIVE_MAKE_PACKAGE=$(NODE_NATIVE_MAKE_PACKAGE)" sh ./scripts/node/install-host-tools.sh
@@ -334,6 +360,7 @@ ifeq ($(DIAGNOSTIC_TOOLS),1)
 endif
 endif
 endif
+endif
 
 .PHONY: text-worker-policy-check
 text-worker-policy-check:
@@ -345,7 +372,7 @@ text-worker-lifecycle-check:
 
 .PHONY: text-worker-network-check
 text-worker-network-check:
-	sh ./tests/qualification/document-worker-network/run-ubuntu.sh
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/document-worker-network/run-ubuntu.sh
 
 .PHONY: execution-lifecycle-check
 execution-lifecycle-check:
@@ -353,7 +380,7 @@ execution-lifecycle-check:
 
 .PHONY: execution-route-check
 execution-route-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh execution-route
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh execution-route
 
 .PHONY: connection-stream-check
 .PHONY: startup-manager-check
@@ -361,44 +388,44 @@ startup-manager-check:
 	sh ./tests/qualification/installation-startup-manager/run-ubuntu.sh -timeout=20s
 
 connection-stream-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-stream
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-stream
 
 .PHONY: connection-request-recovery-check
 connection-request-recovery-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-request-recovery
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-request-recovery
 
 .PHONY: connection-control-check connection-control-received-check connection-control-delivery-check connection-authority-check
 
 connection-authority-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-authority
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-authority
 
 connection-control-delivery-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-control-delivery
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-control-delivery
 
 connection-control-received-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-control-received
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-control-received
 .PHONY: connection-reopen-check
 connection-reopen-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-reopen
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-reopen
 
 connection-control-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-control
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-control
 
 .PHONY: connection-refresh-check
 connection-refresh-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-refresh
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-refresh
 
 .PHONY: connection-withdrawal-check
 connection-withdrawal-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-withdrawal
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-withdrawal
 
 .PHONY: connection-nonce-check
 connection-nonce-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-nonce
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh connection-nonce
 
 .PHONY: publication-timing-check
 publication-timing-check:
-	sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh publication-timing -timeout=15m
+	$(TEST_CLOCK_RUNNER) sh ./tests/qualification/worker-lifecycle/run-ubuntu.sh publication-timing -timeout=15m
 
 .PHONY: execution-tree-check
 execution-tree-check:
@@ -441,37 +468,37 @@ installation-native-compile-check:
 # Hosting measures whole interfaces shared by these packages.
 .PHONY: route-check
 route-check:
-	$(if $(filter linux,$(shell go env GOOS)),go test -p 1 -race ./internal/domain/network/... ./internal/domain/admission/... ./internal/domain/hosting/... ./internal/domain/publication/... ./internal/domain/connection/... ./internal/domain/reachability/... ./internal/domain/enrollment/... ./internal/domain/release/... ./internal/host/... ./internal/encoding/strictjson ./internal/encoding/utctime ./internal/domain/execution/... ./internal/domain/route/... ./internal/domain/endpoint/... $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=5m,$(error route-check requires Linux))
-	go test -race ./tests/e2e/routeprocess -run '^TestRoute' -count=1 -timeout=5m
+	$(if $(filter linux,$(shell go env GOOS)),$(TEST_CLOCK_RUNNER) go test -p 1 -race ./internal/domain/network/... ./internal/domain/admission/... ./internal/domain/hosting/... ./internal/domain/publication/... ./internal/domain/connection/... ./internal/domain/reachability/... ./internal/domain/enrollment/... ./internal/domain/release/... ./internal/host/... ./internal/encoding/strictjson ./internal/encoding/utctime ./internal/domain/execution/... ./internal/domain/route/... ./internal/domain/endpoint/... $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=5m,$(error route-check requires Linux))
+	$(TEST_CLOCK_RUNNER) go test -race ./tests/e2e/routeprocess -run '^TestRoute' -count=1 -timeout=5m
 	go test ./internal/architecture -run '^(TestRouteMigration(ImportIsolation|IsolationPolicy)|TestSuccessor.*|TestPackageProfileMembershipIsComplete|TestProfilePackageEntriesAreCurrent|TestLinuxOnlyProfileNamesActualPlatformPackages|TestTestProfileRegistryIsFactualAndWired|TestMakeProfileSelectorsHaveTests)$$' -count=1
 
 hosting-check:
-	$(if $(filter linux,$(shell go env GOOS)),go test -race ./internal/domain/hosting/... ./internal/domain/admission/receiving $(NODE_ROLE_PACKAGES) -count=1 -timeout=3m,$(error hosting-check requires Linux))
-	go test -race ./tests/e2e/node -run '^Test(AdmissionHostingReservationAndWork|HostingPlanExactFields|HostingCompiledCLIInitializationAndObservation|HostingOTLPContainsOnlyFiniteAttributes|HostingCollectorFailurePreservesCommittedResult|CanceledSocketChildRetainsReservationUntilJoined)' -count=1 -timeout=3m
+	$(if $(filter linux,$(shell go env GOOS)),$(TEST_CLOCK_RUNNER) go test -race ./internal/domain/hosting/... ./internal/domain/admission/receiving $(NODE_ROLE_PACKAGES) -count=1 -timeout=3m,$(error hosting-check requires Linux))
+	$(TEST_CLOCK_RUNNER) go test -race ./tests/e2e/node -run '^Test(AdmissionHostingReservationAndWork|HostingPlanExactFields|HostingCompiledCLIInitializationAndObservation|HostingOTLPContainsOnlyFiniteAttributes|HostingCollectorFailurePreservesCommittedResult|CanceledSocketChildRetainsReservationUntilJoined)' -count=1 -timeout=3m
 
 .PHONY: admission-check
 admission-check:
-	$(if $(filter linux,$(shell go env GOOS)),go test -race ./internal/domain/admission/... ./internal/domain/endpoint/session $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=5m,$(error admission-check requires Linux))
+	$(if $(filter linux,$(shell go env GOOS)),$(TEST_CLOCK_RUNNER) go test -race ./internal/domain/admission/... ./internal/domain/endpoint/session $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=5m,$(error admission-check requires Linux))
 	$(MAKE) --no-print-directory offline-admission-e2e-race
 
 # Keep compiled offline command scenarios in the race inventory after their move
 # out of the command's unit-test package.
 .PHONY: offline-admission-e2e-race
 offline-admission-e2e-race:
-	go test -race ./tests/e2e/node ./tests/e2e/admissioncli -run '^Test(Admission(Fresh|Initialization|OTLP|StandaloneCommands|Consoles|ConsoleInput|HolderInterrupt|HostingReservationAndWork)|Issuance|ConfirmedIssuance|IssuerProfileCLI|ProfileCommandStrict)' -count=1 -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race ./tests/e2e/node ./tests/e2e/admissioncli -run '^Test(Admission(Fresh|Initialization|OTLP|StandaloneCommands|Consoles|ConsoleInput|HolderInterrupt|HostingReservationAndWork)|Issuance|ConfirmedIssuance|IssuerProfileCLI|ProfileCommandStrict)' -count=1 -timeout=3m
 
 .PHONY: issuance-check
 issuance-check:
-	$(if $(filter linux,$(shell go env GOOS)),go test -race ./internal/domain/admission/issuance ./internal/domain/admission/operator ./internal/domain/endpoint/session $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=3m,$(error issuance-check requires Linux))
+	$(if $(filter linux,$(shell go env GOOS)),$(TEST_CLOCK_RUNNER) go test -race ./internal/domain/admission/issuance ./internal/domain/admission/operator ./internal/domain/endpoint/session $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=3m,$(error issuance-check requires Linux))
 	$(MAKE) --no-print-directory offline-admission-e2e-race
 
 .PHONY: token-issuance-check
 token-issuance-check:
-	$(if $(filter linux,$(shell go env GOOS)),go test -race ./internal/domain/admission ./internal/domain/admission/issuerprofile ./internal/domain/admission/issuance ./internal/domain/admission/issuer ./internal/domain/admission/operator ./internal/domain/endpoint/session $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=5m,$(error token-issuance-check requires Linux))
+	$(if $(filter linux,$(shell go env GOOS)),$(TEST_CLOCK_RUNNER) go test -race ./internal/domain/admission ./internal/domain/admission/issuerprofile ./internal/domain/admission/issuance ./internal/domain/admission/issuer ./internal/domain/admission/operator ./internal/domain/endpoint/session $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=5m,$(error token-issuance-check requires Linux))
 
 .PHONY: issuer-profile-check
 issuer-profile-check:
-	$(if $(filter linux,$(shell go env GOOS)),go test -race ./internal/domain/admission ./internal/domain/admission/issuerprofile ./internal/domain/admission/issuerprofile/signing ./internal/domain/admission/issuance ./internal/domain/admission/issuer ./internal/domain/admission/operator $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=5m,$(error issuer-profile-check requires Linux))
+	$(if $(filter linux,$(shell go env GOOS)),$(TEST_CLOCK_RUNNER) go test -race ./internal/domain/admission ./internal/domain/admission/issuerprofile ./internal/domain/admission/issuerprofile/signing ./internal/domain/admission/issuance ./internal/domain/admission/issuer ./internal/domain/admission/operator $(NODE_ROLE_PACKAGES) ./tests/networkfixture -count=1 -timeout=5m,$(error issuer-profile-check requires Linux))
 	go test ./internal/domain/admission/issuerprofile -run '^$$' -fuzz '^FuzzIssuerProfile$$' -fuzztime=30s -parallel=2 -timeout=90s
 	go test ./internal/domain/admission/issuerprofile/signing -run '^$$' -fuzz '^FuzzNodeIdentityPEM$$' -fuzztime=30s -parallel=2 -timeout=90s
 
@@ -486,18 +513,18 @@ direct-network-check:
 	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
 	go test -c -race -tags node_process_native -o "$$dir/direct.test" ./tests/e2e/node; \
 	go test -c -race -tags node_process_native -o "$$dir/runtime.test" ./internal/domain/node/runtime; \
-	(cd internal/domain/node/runtime && sh ../../../../scripts/node/run-test-group.sh "$$dir/runtime.test" -timeout=3m TestDirectForwardingJoinedReturn TestDirectForwardingJournalRetirement TestDirectForwardingRetirementNotice); \
-	(cd tests/e2e/node && sh ../../../scripts/node/run-test-group.sh "$$dir/direct.test" -timeout=3m TestDirectForwardingCommands TestNativeSourceAuthenticatedDistributionAndJoinedRetirement)
+	(cd internal/domain/node/runtime && $(TEST_CLOCK_RUNNER) sh ../../../../scripts/node/run-test-group.sh "$$dir/runtime.test" -timeout=3m TestDirectForwardingJoinedReturn TestDirectForwardingJournalRetirement TestDirectForwardingRetirementNotice); \
+	(cd tests/e2e/node && $(TEST_CLOCK_RUNNER) sh ../../../scripts/node/run-test-group.sh "$$dir/direct.test" -timeout=3m TestDirectForwardingCommands TestNativeSourceAuthenticatedDistributionAndJoinedRetirement)
 
 .PHONY: custody-check
 custody-check:
-	$(if $(filter linux,$(shell go env GOOS)),go test -race ./internal/domain/custody ./internal/domain/custody/delivery ./internal/domain/custody/command ./tests/e2e/service -count=1 -timeout=3m,$(error custody-check requires Linux))
+	$(if $(filter linux,$(shell go env GOOS)),$(TEST_CLOCK_RUNNER) go test -race ./internal/domain/custody ./internal/domain/custody/delivery ./internal/domain/custody/command ./tests/e2e/service -count=1 -timeout=3m,$(error custody-check requires Linux))
 	go test golang.org/x/crypto/argon2 -run '^(TestArgon2|TestVectors)$$' -count=1
 
 .PHONY: source-process-check
 source-process-check:
 	@test "$(HEADLESS_GOOS)" = linux || (echo "source-process-check requires Linux"; exit 2)
-	sh scripts/node/run-source-native.sh -timeout=3m
+	$(TEST_CLOCK_RUNNER) sh scripts/node/run-source-native.sh -timeout=3m
 
 .PHONY: network-preparation-check network-preparation-compile-check
 network-preparation-check:
@@ -519,25 +546,25 @@ network-preparation-compile-check:
 network-signing-check:
 	@test "$(HEADLESS_GOOS)" = linux || (echo "network-signing-check requires Linux root and root-controlled TMPDIR"; exit 2)
 	go test -race ./internal/host/commandoutput -run '^TestWriteReportJoinsCanceledFullPipe$$' -count=1 -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/endpoint -run '^TestSourcePreparationNative(CommittedPublicInputs|CommitmentsAndCustody|OriginalProcessCuts|PartialWrite|ReferenceExpiry|Child)$$' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure -run '^Test(NetworkSigning|SourcePreparationNative)' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./tests/e2e/node -run '^Test(NetworkSigning(NodeCertificate(Command|Receipt)|StaticNativeRefusals|CommandsGenuineStateChain|Infrastructure(Preparation|RoleInventories)|InitialKeys(Command|StateChain|ReceiptFailure|BlockedReceipt|StaticRefusals))|SourcePreparationNative(PublicOnlyCommand|ReceiptFailure))$$' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/network/state -run '^TestSourceInspectionNative' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/network/source/preparation -run '^TestSourcePreparationNativeStateCommand$$' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/launch -run '^TestIntroductionRepairRootsNative' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/network/duty -run '^TestSourceInspectionNative' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/endpoint -run '^TestSourcePreparationNative(CommittedPublicInputs|CommitmentsAndCustody|OriginalProcessCuts|PartialWrite|ReferenceExpiry|Child)$$' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure -run '^Test(NetworkSigning|SourcePreparationNative)' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./tests/e2e/node -run '^Test(NetworkSigning(NodeCertificate(Command|Receipt)|StaticNativeRefusals|CommandsGenuineStateChain|Infrastructure(Preparation|RoleInventories)|InitialKeys(Command|StateChain|ReceiptFailure|BlockedReceipt|StaticRefusals))|SourcePreparationNative(PublicOnlyCommand|ReceiptFailure))$$' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/network/state -run '^TestSourceInspectionNative' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/network/source/preparation -run '^TestSourcePreparationNativeStateCommand$$' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/launch -run '^TestIntroductionRepairRootsNative' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/network/duty -run '^TestSourceInspectionNative' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false ./internal/domain/admission/spending -run '^TestRetained(OpeningRefusesEmptiedOriginalHistory|OpeningPreservesDamagedHistoryAndReturnsOwnLease|EmptyHeaderHasNoCreationFactAndKeepsExclusiveLease)$$' -count=1 -v -timeout=3m
 	go test -race -trimpath -buildvcs=false ./internal/domain/hosting -run '^Test(HostingReopenDoesNotRefundAbandonedWork|HostingCorruptStateIsNeverInitializedAgain|ForeignAndPendingStateRefusedWithoutMutation|SharedSnapshotFreshnessAndReservationVisibility|HostingLeaseIsExclusiveAcrossOpens|HostingReservationAcrossProcesses)$$' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/host/systemd -run '^TestSourceReferenceLibraryCloseCause' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/host/artifacts -run '^Test(PlatformRuntimeKeyOwner|SourcePreparationNativeOutputSubstitutionRefuses)$$' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning -run '^Test(NetworkSigning(InitialKeys|OriginalCancellationBeforeEffects|OriginalTimeAfterIO|OriginalInputCustody|OriginalRefusalCannotRevive|InterruptedChild|ActualPartialAndProcessCuts|Profile(NativeCommit|ActualExpiry|ReceiptExpiry|Contention)|NodeCertificate(LateTime|FinalOutputAndPhysicalFailure|Contention)))' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning/infrastructure -run '^Test(ControlProvisioningKeysNativeRoleAndPurpose|Role(NodeProvision|EpochProvision|Profile|TokenMaterial)Native|Forwarding(TokenAuthority|TokenMaterial)Native)' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^TestControlReleaseKeyReceiptsNative' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^TestReleaseKeySetNativeInterruptedCustody$$' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^Test(Forwarding|Join)PreparationNative(InitialReleasePurposeAndKeyCustody|ForwardReleasePreservesRootAndRaisesFloors)$$|^TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody$$' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^TestSourcePreparationNativeInitialReleasePurposeAndKeyCustody$$' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning -run '^TestSourcePreparationNativeInitialNetworkAndNonrootState$$' -count=1 -v -timeout=3m
-	go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning/networksigning -run '^TestNetworkSigning(DurableInventory|ConcurrentOutput)$$' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/host/systemd -run '^TestSourceReferenceLibraryCloseCause' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/host/artifacts -run '^Test(PlatformRuntimeKeyOwner|SourcePreparationNativeOutputSubstitutionRefuses)$$' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning -run '^Test(NetworkSigning(InitialKeys|OriginalCancellationBeforeEffects|OriginalTimeAfterIO|OriginalInputCustody|OriginalRefusalCannotRevive|InterruptedChild|ActualPartialAndProcessCuts|Profile(NativeCommit|ActualExpiry|ReceiptExpiry|Contention)|NodeCertificate(LateTime|FinalOutputAndPhysicalFailure|Contention)))' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning/infrastructure -run '^Test(ControlProvisioningKeysNativeRoleAndPurpose|Role(NodeProvision|EpochProvision|Profile|TokenMaterial)Native|Forwarding(TokenAuthority|TokenMaterial)Native)' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^TestControlReleaseKeyReceiptsNative' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^TestReleaseKeySetNativeInterruptedCustody$$' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^Test(Forwarding|Join)PreparationNative(InitialReleasePurposeAndKeyCustody|ForwardReleasePreservesRootAndRaisesFloors)$$|^TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody$$' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/release/infrastructure/signing -run '^TestSourcePreparationNativeInitialReleasePurposeAndKeyCustody$$' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning -run '^TestSourcePreparationNativeInitialNetworkAndNonrootState$$' -count=1 -v -timeout=3m
+	$(TEST_CLOCK_RUNNER) go test -race -trimpath -buildvcs=false -tags network_signing_native ./internal/domain/node/provisioning/networksigning -run '^TestNetworkSigning(DurableInventory|ConcurrentOutput)$$' -count=1 -v -timeout=3m
 
 network-signing-compile-check: export GOOS := linux
 network-signing-compile-check: export GOARCH := amd64
