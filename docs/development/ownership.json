@@ -116,12 +116,19 @@
       "path_prefix": "scripts/diagnostics/",
       "race": true,
       "owners": [
-        { "package": "internal/diagnostics/command", "test_pattern": "^Test" },
+        { "package": "internal/diagnostics/runner", "test_pattern": "^Test" },
         { "package": "tests/diagnostics/heapdump", "test_pattern": "^Test" }
       ]
     },
     {
-      "path_prefix": "internal/diagnostics/command/",
+      "path_prefix": "cmd/ardents-diagnostics/",
+      "race": true,
+      "owners": [
+        { "package": "internal/diagnostics/runner", "test_pattern": "^Test" }
+      ]
+    },
+    {
+      "path_prefix": "internal/diagnostics/runner/",
       "race": true,
       "owners": [
         { "package": "tests/diagnostics/heapdump", "test_pattern": "^Test" }

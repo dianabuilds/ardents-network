@@ -60,6 +60,7 @@ a child or sibling package an import.
 | internal/storage/generation | internal/encoding/hex32 | `generation_grammar_test.go`, `watermark.go` |
 | internal/storage/generation | internal/host/durablefile | `generation_cleanup.go`, `watermark.go`, `watermark_test.go` |
 | cmd/ardents-custody | internal/host/process | `main.go` |
+| cmd/ardents-diagnostics | internal/diagnostics/runner | `main.go` |
 | cmd/ardents-next | internal/application/administration | `document_command.go`, `endpoint_administration_client.go` |
 | cmd/ardents-next | internal/host/console | `document_command.go` |
 | cmd/ardents-next | internal/application/filetransfer/localread | `document_command.go` |
@@ -104,7 +105,7 @@ a child or sibling package an import.
 | internal/application/endpointstream/server | internal/application/endpointstream/client | `cleanup_linux_test.go`, `lifecycle_linux_test.go`, `binary_conformance_linux_test.go`, `transport_linux_test.go` |
 | internal/application/endpointstream/server | internal/application/internal/socketfile | `listener_linux.go` |
 | internal/application/endpointstream/targetlink | internal/application/endpointstream | `input.go`, `input_test.go` |
-| internal/diagnostics/command | internal/diagnostics/logstore | `monitor.go`, `monitor_test.go` |
+| internal/diagnostics/runner | internal/diagnostics/logstore | `monitor.go`, `monitor_test.go` |
 | internal/domain/admission/issuance | internal/encoding/utctime | `result_declaration.go` |
 | internal/domain/admission/issuance | internal/host/artifacts | `artifact_export_unix.go`, `result_declaration.go` |
 | internal/domain/admission/issuer | internal/encoding/hex32 | `profile_declaration.go` |
@@ -296,7 +297,7 @@ Independent source restrictions still apply.
 | internal/architecture | all tests |
 | internal/encoding/hex32 | all tests |
 | internal/command/launch | all tests |
-| internal/diagnostics/command | all tests |
+| internal/diagnostics/runner | all tests |
 | internal/diagnostics/measurement | all tests |
 | internal/diagnostics/runtimeevent | all tests |
 | internal/diagnostics/telemetry | all tests |
@@ -1063,7 +1064,8 @@ Git history; no current package may import or start a lab Module.
 
 | `internal/architecture` | `package architecture` | Class: engineering check. Test repository structure, ownership inventory, package/import boundaries, artifact-lane separation, extraction rehearsals, names, dependencies, formatting, and quality wiring. It owns the bounded AAI2 retirement closure guard whose exact receipt and scope are defined by [Testing](testing.md#reachability-audit). | standard library |
 | `tests/diagnostics/heapdump` | `package heapdump` | Class: engineering check. Receipt-bound heap dump verification and parsing test harness; no runtime implementation. | Standard library. Heap dump role-map tests consume `internal/domain/admission`. |
-| `internal/diagnostics/command` | `package main` | Class: engineering command. Linux entry point for the Docker diagnostic image and the `ardents-diagnostics` executable. Composes explicit capture, monitor, report, panel and evidence operations. The manifest and tool installation remain with `scripts/diagnostics`; log segment custody remains with the store. | standard library; `internal/diagnostics/logstore`, `internal/diagnostics/runtimeevent` |
+| `cmd/ardents-diagnostics` | `package main` | Class: engineering command. Linux diagnostic image entry point. Passes argv to runner and renders the terminal error and exit status. | standard library; `internal/diagnostics/runner` |
+| `internal/diagnostics/runner` | `package runner` | Class: engineering runner. Runs the Linux diagnostic operations for `cmd/ardents-diagnostics`. Composes explicit capture, monitor, report, panel and evidence operations. The manifest and tool installation remain with `scripts/diagnostics`; log segment custody remains with the store. | standard library; `internal/diagnostics/logstore`, `internal/diagnostics/runtimeevent` |
 | `internal/diagnostics/logstore` | `package logstore` | Class: supporting mechanism. The Linux monitor's original owner-private directory, writer lease and segment identities bound retained size, count and age. Continues the same monitor session's counters after joined Close and inventory reopening. The monitor retains subprocess and panel ownership, Console output and its own status snapshot. The package grants no domain authority or capture capability. | standard library |
 | `internal/diagnostics/measurement` | `package measurement` | Class: supporting mechanism. Own explicitly activated, bounded capture-local aggregate recording and detached sample history. Domain producers perform no I/O and supply only finite runtimeevent instruments. Capture composition in both binaries joins its sampler after original work; only ardents-next can lend the existing bounded telemetry exporter. No domain authority, identity, root, SDK or network dependency. | standard library; `internal/diagnostics/runtimeevent` |
 | `internal/diagnostics/runtimeevent` | `package runtimeevent` | Class: supporting mechanism. Own the shared finite OTLP/local operation catalogue and canonical command-report writer. Adapt current owner/command reports through a finite operation/phase/outcome catalogue, preserving absent event time and excluding private details. Decode detached facts from the three retained local event formats and journal envelopes, validate shared field grammar and Source reason rules, and supply the finite category/numeric-name catalogue to timeline and engineering projections. No runtime authority, exporter, independent runtime sampler or raw input retention. | standard library |
@@ -1457,6 +1459,6 @@ Imports of `internal/diagnostics/runtimeevent` are permitted only from:
 - `internal/domain/route/channel/measurement_test.go`
 - `internal/domain/route/channel/queue_budget.go`
 - `internal/domain/route/channel/session.go`
-- `internal/diagnostics/command/capture.go`
-- `internal/diagnostics/command/report.go`
-- `internal/diagnostics/command/view.go`
+- `internal/diagnostics/runner/capture.go`
+- `internal/diagnostics/runner/report.go`
+- `internal/diagnostics/runner/view.go`

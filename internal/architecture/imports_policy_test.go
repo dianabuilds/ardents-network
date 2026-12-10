@@ -23,6 +23,13 @@ func explicitImportResult(allowed bool) importPermission {
 }
 
 func sourceImportBoundaryPermits(source, dependency string) bool {
+	const diagnosticRunner = "internal/diagnostics/runner"
+	if dependency == modulePath+"/"+diagnosticRunner {
+		// The former command was not importable. Keep the one real caller
+		// and preserve the existing external self-test registration.
+		return source == "cmd/ardents-diagnostics/main.go" ||
+			path.Dir(source) == diagnosticRunner && strings.HasSuffix(source, "_test.go")
+	}
 	const commandOutput = "internal/host/commandoutput"
 	if path.Dir(source) == commandOutput {
 		return allowedStandardImport(dependency) || dependency == "golang.org/x/sys/unix" &&
@@ -218,7 +225,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 	}
 	const logStore = "internal/diagnostics/logstore"
 	if local == logStore {
-		return source == "internal/diagnostics/command/monitor.go" || source == "internal/diagnostics/command/monitor_test.go"
+		return source == "internal/diagnostics/runner/monitor.go" || source == "internal/diagnostics/runner/monitor_test.go"
 	}
 	if path.Dir(source) == logStore {
 		return allowedStandardImport(dependency)
@@ -674,9 +681,9 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 			"internal/domain/custody/command/command.go", "internal/domain/endpoint/command/installed_command_linux.go",
 			"internal/domain/endpoint/command/installed_command_other.go", "internal/domain/endpoint/command/preparation_command_linux.go",
 			"internal/domain/endpoint/command/progress_report_linux_test.go",
-			"internal/diagnostics/timeline/project.go", "internal/diagnostics/command/capture.go",
-			"internal/diagnostics/command/report.go", "internal/diagnostics/command/view.go",
-			"internal/diagnostics/command/monitor.go", "internal/diagnostics/command/monitor_panel.go":
+			"internal/diagnostics/timeline/project.go", "internal/diagnostics/runner/capture.go",
+			"internal/diagnostics/runner/report.go", "internal/diagnostics/runner/view.go",
+			"internal/diagnostics/runner/monitor.go", "internal/diagnostics/runner/monitor_panel.go":
 			return true
 		}
 	}

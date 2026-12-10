@@ -1,7 +1,6 @@
 //go:build linux
 
-// Local Linux diagnostic runner. This is engineering tooling, not a product command.
-package main
+package runner
 
 import (
 	"context"
@@ -17,14 +16,8 @@ import (
 	"time"
 )
 
-func main() {
-	if err := dispatch(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-}
-
-func dispatch(args []string) error {
+// Run dispatches one explicit engineering diagnostic operation.
+func Run(args []string) error {
 	if len(args) == 0 {
 		return errors.New("use doctor, bundle, monitor, run, test, static, analyze, snapshot, connection, timings, report, or serve; see scripts/diagnostics/README.md")
 	}
