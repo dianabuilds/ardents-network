@@ -14,7 +14,6 @@ var errNativeUnavailable = errors.New("ordinary Execution native platform is una
 
 type Artifact struct{}
 type Cleanup struct{}
-type instanceBinding struct{}
 
 // inventory is the refusal adapter’s empty selector: no inventory is admitted.
 type inventory struct{}

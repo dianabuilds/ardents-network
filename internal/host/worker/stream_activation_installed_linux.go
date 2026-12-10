@@ -21,5 +21,5 @@ func ObserveInstanceStream(ctx context.Context, name, role string) (Instance, er
 // IsStreamQualificationScope checks the fixed qualification scope bound to
 // the original observed invocation, for the installed Stream test.
 func (instance Instance) IsStreamQualificationScope() bool {
-	return instance.inv == streamInventory && cgroupPath(streamInventory, instance.cgroup, instance.Name, instance.Role)
+	return instance.inv == streamInventory && cgroupPath(streamInventory, instance.cleanupScope, instance.Name, instance.Role)
 }

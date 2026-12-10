@@ -14,11 +14,6 @@ import (
 // listing is a system-manager observation, not a launch receipt.
 // Keep failed and activating units too: filtering to active units would let a
 // delayed previous activation masquerade as the next job's new worker.
-type instanceBinding struct {
-	inv    inventory
-	cgroup string
-}
-
 type listing map[string]unitState
 
 type unitState struct {
@@ -114,12 +109,12 @@ func observeInstance(ctx context.Context, inv inventory, name, role string) (Ins
 	if err != nil {
 		return Instance{}, err
 	}
-	observed := Instance{instanceBinding: instanceBinding{inv: inv}, Name: name, Role: role}
+	observed := Instance{inv: inv, Name: name, Role: role}
 	pid, pidOK := service["MainPID"]
 	group, groupOK := service["ControlGroup"]
 	id, idOK := unit["InvocationID"]
 	if !pidOK || pid.Type != "u" || json.Unmarshal(pid.Data, &observed.PID) != nil ||
-		!groupOK || group.Type != "s" || json.Unmarshal(group.Data, &observed.cgroup) != nil ||
+		!groupOK || group.Type != "s" || json.Unmarshal(group.Data, &observed.cleanupScope) != nil ||
 		!idOK || !decodeInvocation(id, &observed.Invocation) {
 		return Instance{}, errors.New("document worker invocation is unavailable")
 	}
@@ -130,7 +125,7 @@ func observeInstance(ctx context.Context, inv inventory, name, role string) (Ins
 	if err != nil {
 		return Instance{}, err
 	}
-	if err := verifyPropertiesVersion(inv, unit, service, name, role, observed.cgroup, observed.PID, version); err != nil {
+	if err := verifyPropertiesVersion(inv, unit, service, name, role, observed.cleanupScope, observed.PID, version); err != nil {
 		return Instance{}, err
 	}
 	user := inv.user(role) + strings.TrimSuffix(strings.TrimPrefix(name, inv.prefix+"-"+role+"@"), ".service")

@@ -14,7 +14,7 @@ import (
 
 func sameCleanupInstance(instance Instance, unit, service properties) bool {
 	var invocation [16]byte
-	if !cgroupPath(instance.inv, instance.cgroup, instance.Name, instance.Role) || instance.PID == 0 ||
+	if !cgroupPath(instance.inv, instance.cleanupScope, instance.Name, instance.Role) || instance.PID == 0 ||
 		!unit.exact("Id", "s", instance.Name) || !unit.exact("LoadState", "s", "loaded") ||
 		!decodeInvocation(unit["InvocationID"], &invocation) || invocation != instance.Invocation {
 		return false
@@ -24,7 +24,7 @@ func sameCleanupInstance(instance Instance, unit, service properties) bool {
 	var currentGroup string
 	if pid.Type != "u" || group.Type != "s" || pidErr != nil || strings.TrimSpace(string(group.Data)) == "null" ||
 		json.Unmarshal(group.Data, &currentGroup) != nil ||
-		(currentPID != 0 && currentPID != uint64(instance.PID)) || (currentGroup != "" && currentGroup != instance.cgroup) {
+		(currentPID != 0 && currentPID != uint64(instance.PID)) || (currentGroup != "" && currentGroup != instance.cleanupScope) {
 		return false
 	}
 	return service.exact("Restart", "s", "no") && service.exact("KillMode", "s", "control-group") &&

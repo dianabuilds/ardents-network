@@ -11,7 +11,7 @@ import (
 // CleanupScopeEvidenceID identifies the scoped name for the installed tests'
 // independent comparisons. The digest grants no cleanup or process authority.
 func (instance Instance) CleanupScopeEvidenceID() [32]byte {
-	return sha256.Sum256([]byte(instance.cgroup))
+	return sha256.Sum256([]byte(instance.cleanupScope))
 }
 
 // cleanupScopeEvidence owns a separate test observation of an original
@@ -23,10 +23,10 @@ type cleanupScopeEvidence struct {
 // OpenCleanupScopeEvidence pins the directory for independent installed
 // observations. Production cleanup retains its own original events descriptor.
 func (instance Instance) OpenCleanupScopeEvidence() (*cleanupScopeEvidence, error) {
-	if !cgroupPath(instance.inv, instance.cgroup, instance.Name, instance.Role) {
+	if !cgroupPath(instance.inv, instance.cleanupScope, instance.Name, instance.Role) {
 		return nil, errors.New("document worker cgroup identity is invalid")
 	}
-	root, err := os.OpenRoot("/sys/fs/cgroup" + instance.cgroup)
+	root, err := os.OpenRoot("/sys/fs/cgroup" + instance.cleanupScope)
 	if err != nil {
 		return nil, err
 	}

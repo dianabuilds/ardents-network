@@ -85,8 +85,8 @@ func TestDocumentWorkerCleanupRejectsChangedOrUnknownInvocation(t *testing.T) {
 
 func cleanupObservation(t *testing.T) (Instance, properties, properties) {
 	t.Helper()
-	instance := Instance{instanceBinding: instanceBinding{inv: applicationInventory}, Name: "ardents-text-reader@0-12-997.service", Role: "reader", PID: 42, UID: 61234, Invocation: [16]byte{1}}
-	instance.cgroup = "/system.slice/" + instance.Name
+	instance := Instance{inv: applicationInventory, Name: "ardents-text-reader@0-12-997.service", Role: "reader", PID: 42, UID: 61234, Invocation: [16]byte{1}}
+	instance.cleanupScope = "/system.slice/" + instance.Name
 	value := func(signature string, data any) value {
 		body, err := json.Marshal(data)
 		if err != nil {
@@ -96,7 +96,7 @@ func cleanupObservation(t *testing.T) (Instance, properties, properties) {
 	}
 	unit := properties{"Id": value("s", instance.Name), "LoadState": value("s", "loaded"),
 		"InvocationID": value("ay", []int{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})}
-	service := properties{"MainPID": value("u", instance.PID), "ControlGroup": value("s", instance.cgroup),
+	service := properties{"MainPID": value("u", instance.PID), "ControlGroup": value("s", instance.cleanupScope),
 		"Restart": value("s", "no"), "KillMode": value("s", "control-group"), "Delegate": value("b", false),
 		"TimeoutStopUSec": value("t", uint64(2_000_000)), "ExecStop": value("a(sasbttttuii)", []any{}), "ExecStopPost": value("a(sasbttttuii)", []any{})}
 	return instance, unit, service
@@ -106,9 +106,9 @@ func TestStreamWorkerCleanupBindsOnlyQualificationInvocation(t *testing.T) {
 	instance, unit, service := cleanupObservation(t)
 	instance.inv = streamInventory
 	instance.Name = "ardents-stream-qualification-reader@0-12-997.service"
-	instance.cgroup = "/ardents.slice/ardents-qualification.slice/ardents-qualification-owner.slice/" + instance.Name
+	instance.cleanupScope = "/ardents.slice/ardents-qualification.slice/ardents-qualification-owner.slice/" + instance.Name
 	unit["Id"] = value{Type: "s", Data: json.RawMessage(`"` + instance.Name + `"`)}
-	service["ControlGroup"] = value{Type: "s", Data: json.RawMessage(`"` + instance.cgroup + `"`)}
+	service["ControlGroup"] = value{Type: "s", Data: json.RawMessage(`"` + instance.cleanupScope + `"`)}
 	if !sameCleanupInstance(instance, unit, service) {
 		t.Fatal("exact live qualification cleanup invocation refused")
 	}
