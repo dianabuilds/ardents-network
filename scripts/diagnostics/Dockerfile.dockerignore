@@ -12,9 +12,12 @@
 !scripts/diagnostics/install-powershell.sh
 !internal/
 !internal/diagnostics/
-!internal/diagnostics/command/
-!internal/diagnostics/command/*.go
+!internal/diagnostics/runner/
+!internal/diagnostics/runner/*.go
 !internal/diagnostics/runtimeevent/
 !internal/diagnostics/runtimeevent/*.go
 !internal/diagnostics/logstore/
 !internal/diagnostics/logstore/*.go
+!cmd/
+!cmd/ardents-diagnostics/
+!cmd/ardents-diagnostics/*.go

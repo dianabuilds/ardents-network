@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package runner
 
 import (
 	"context"
@@ -35,7 +35,7 @@ func TestMonitorFollowsSourceAndRestartsRetention(t *testing.T) {
 	const stdoutInput = "\n \t\r\nprivate-stdout\n"
 	run := func() monitorState {
 		t.Helper()
-		if err := dispatch([]string{"monitor", "-out", out, "-console=false", "-raw", "--", "/bin/sh", "-c", "printf '%s' \"$1\"; printf 'private-stderr\\n' >&2", "monitor-fixture", stdoutInput}); err != nil {
+		if err := Run([]string{"monitor", "-out", out, "-console=false", "-raw", "--", "/bin/sh", "-c", "printf '%s' \"$1\"; printf 'private-stderr\\n' >&2", "monitor-fixture", stdoutInput}); err != nil {
 			t.Fatal(err)
 		}
 		body, err := os.ReadFile(filepath.Join(out, "monitor.json"))
@@ -125,7 +125,7 @@ func TestMonitorTimeoutJoinsSourceAndWritesTerminalState(t *testing.T) {
 
 func TestMonitorStartFailureHasTerminalEvidence(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "monitor")
-	err := dispatch([]string{"monitor", "-out", out, "-console=false", "--", "/no-such-ardents-monitor-fixture"})
+	err := Run([]string{"monitor", "-out", out, "-console=false", "--", "/no-such-ardents-monitor-fixture"})
 	if err == nil {
 		t.Fatal("missing source became success")
 	}
@@ -328,7 +328,7 @@ func TestMonitorLivePanelSurvivesFileFailureAndShowsSourceExit(t *testing.T) {
 
 func TestMonitorProjectsStructuredStderrWithoutRawContent(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "monitor")
-	err := dispatch([]string{"monitor", "-out", out, "-console=false", "--", "/bin/sh", "-c", `printf '%s\n' '{"schema":"ardents-node-event-v1","kind":"lifecycle","state":"FAILED","reason":"private-reason","target":"private-target"}' >&2`})
+	err := Run([]string{"monitor", "-out", out, "-console=false", "--", "/bin/sh", "-c", `printf '%s\n' '{"schema":"ardents-node-event-v1","kind":"lifecycle","state":"FAILED","reason":"private-reason","target":"private-target"}' >&2`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +403,7 @@ func TestMonitorKeepsRetentionActiveForTerminalPanel(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "monitor")
 	done := make(chan error, 1)
 	go func() {
-		done <- dispatch([]string{"monitor", "-out", out, "-console=false", "-listen", address, "-timeout", "3s", "-rotate-after", "100ms", "-retain-for", "200ms", "--", "/bin/sh", "-c", "printf 'terminal-fixture\\n'"})
+		done <- Run([]string{"monitor", "-out", out, "-console=false", "-listen", address, "-timeout", "3s", "-rotate-after", "100ms", "-retain-for", "200ms", "--", "/bin/sh", "-c", "printf 'terminal-fixture\\n'"})
 	}()
 	defer func() {
 		select {

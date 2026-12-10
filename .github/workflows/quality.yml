@@ -188,7 +188,7 @@ jobs:
       - name: Install parsers for the diagnostic command tests
         run: |
           packages="$(make --no-print-directory race-shard-packages RACE_SHARD=${{ matrix.shard }})"
-          if printf '%s\n' "$packages" | grep -qx 'github.com/dianabuilds/ardents-network/internal/diagnostics/command'; then
+          if printf '%s\n' "$packages" | grep -qx 'github.com/dianabuilds/ardents-network/internal/diagnostics/runner'; then
             make tools-install DIAGNOSTIC_PARSERS_ONLY=1
           fi
       - name: Run serial race shard

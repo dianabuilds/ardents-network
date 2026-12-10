@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package runner
 
 import (
 	"context"
@@ -30,7 +30,7 @@ func TestEvidencePackagePreservesCommandFailureAndMissingOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(parent, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out}); err != nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out}); err != nil {
 		t.Fatalf("assemble complete capture of failed command: %v", err)
 	}
 	body, err := os.ReadFile(out)
@@ -80,7 +80,7 @@ func TestEvidencePackagePreservesCommandFailureAndMissingOwner(t *testing.T) {
 	if info.Mode().Perm() != 0600 {
 		t.Fatal("package not private")
 	}
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out}); err == nil {
 		t.Fatal("overwrote existing evidence package")
 	}
 	after, err := os.ReadFile(out)
@@ -114,7 +114,7 @@ func TestEvidencePackageMarksMissingCaptureRowsIncomplete(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := filepath.Join(parent, "evidence.json")
-			assemblyErr := dispatch([]string{"bundle", "-dir", source, "-out", out})
+			assemblyErr := Run([]string{"bundle", "-dir", source, "-out", out})
 			body, err := os.ReadFile(out)
 			if err != nil {
 				t.Fatalf("read partial package: %v (assembly error: %v)", err, assemblyErr)
@@ -152,7 +152,7 @@ func TestEvidencePackageRefusesOversizedCaptureFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(parent, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out}); err == nil {
 		t.Fatal("accepted event evidence beyond collector's 4 MiB budget")
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
@@ -177,7 +177,7 @@ func TestEvidencePackageInventoriesToolVersionsUsedByReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(parent, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out}); err != nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out}); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(out)
@@ -227,7 +227,7 @@ func TestEvidencePackageIncludesSelectedReaderObservationWithoutInventingAssocia
 	out := filepath.Join(private, "evidence.json")
 	socket := filepath.Join(private, "process.sock")
 	serveReaderFixture(t, socket, connectionSnapshotFixture)
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-connection-socket", socket}); err != nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-connection-socket", socket}); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(out)
@@ -308,7 +308,7 @@ func TestEvidencePackageRefusesCaptureMutationDuringReaderSelection(t *testing.T
 		}
 	})
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-connection-socket", socket}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-connection-socket", socket}); err == nil {
 		t.Fatal("capture changed during Reader retrieval but package claimed complete")
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
@@ -326,7 +326,7 @@ func TestEvidencePackageRetainsPartialReceiptWhenSelectedReaderIsUnavailable(t *
 		t.Fatal(err)
 	}
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-connection-socket", filepath.Join(private, "missing.sock")}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-connection-socket", filepath.Join(private, "missing.sock")}); err == nil {
 		t.Fatal("missing selected Reader reported as successful assembly")
 	}
 	body, err := os.ReadFile(out)
@@ -365,7 +365,7 @@ func TestEvidencePackageIndexesOnlyExplicitPrivateArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-artifact", "cpu.pprof", "-artifact", "command.json"}); err != nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-artifact", "cpu.pprof", "-artifact", "command.json"}); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(out)
@@ -409,7 +409,7 @@ func TestEvidencePackagePreservesFailureWhenSelectedProfileCannotBeParsed(t *tes
 		t.Fatal(err)
 	}
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-profile", "broken.pprof"}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-profile", "broken.pprof"}); err == nil {
 		t.Fatal("unparseable selected profile accepted")
 	}
 	body, err := os.ReadFile(out)
@@ -462,7 +462,7 @@ func TestEvidencePackageAcceptsRealHeapProfileWithoutClaimingOperationAssociatio
 		t.Fatal(err)
 	}
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-profile", "heap.pprof"}); err != nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-profile", "heap.pprof"}); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(out)
@@ -502,7 +502,7 @@ func TestEvidencePackageRefusesAssemblyAfterSelectedTimeBudgetExpires(t *testing
 		t.Fatal(err)
 	}
 	out := filepath.Join(private, "evidence.json")
-	err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-timeout", "1ns"})
+	err := Run([]string{"bundle", "-dir", source, "-out", out, "-timeout", "1ns"})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected explicit assembly deadline: %v", err)
 	}
@@ -558,7 +558,7 @@ func TestEvidencePackageRefusesReplacedCaptureRootDuringReaderSelection(t *testi
 		}
 	})
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-connection-socket", socket}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-connection-socket", socket}); err == nil {
 		t.Fatal("capture root replaced during Reader retrieval but package claimed complete")
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
@@ -589,7 +589,7 @@ func TestEvidencePackageValidatesRealAndBrokenRuntimeTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-trace", "runtime.trace"}); err != nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-trace", "runtime.trace"}); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(out)
@@ -621,7 +621,7 @@ func TestEvidencePackageValidatesRealAndBrokenRuntimeTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused := filepath.Join(private, "broken.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", refused, "-trace", "runtime.trace"}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", refused, "-trace", "runtime.trace"}); err == nil {
 		t.Fatal("broken trace accepted")
 	}
 	body, err = os.ReadFile(refused)
@@ -661,7 +661,7 @@ func TestEvidencePackageDoesNotClaimCompleteAssemblyForIncompatibleCaptureSchema
 		t.Fatal(err)
 	}
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out}); err == nil {
 		t.Fatal("unsupported schema reported complete assembly")
 	}
 	receipt, err := os.ReadFile(out)
@@ -696,7 +696,7 @@ func TestEvidencePackageSelectsCommandReceiptWithoutExportingArguments(t *testin
 		t.Fatal(err)
 	}
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-command", "command.json"}); err != nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-command", "command.json"}); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(out)
@@ -734,7 +734,7 @@ func TestEvidencePackageRetainsFailedOutputWithoutOverwriting(t *testing.T) {
 		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
 			t.Fatal(err)
 		}
-		err := dispatch([]string{"bundle", "-dir", os.Getenv("ARDENTS_EVIDENCE_WRITE_SOURCE"), "-out", os.Getenv("ARDENTS_EVIDENCE_WRITE_OUTPUT")})
+		err := Run([]string{"bundle", "-dir", os.Getenv("ARDENTS_EVIDENCE_WRITE_SOURCE"), "-out", os.Getenv("ARDENTS_EVIDENCE_WRITE_OUTPUT")})
 		if !errors.Is(err, syscall.EFBIG) {
 			t.Fatalf("expected actual kernel file-size refusal: %v", err)
 		}
@@ -760,7 +760,7 @@ func TestEvidencePackageRetainsFailedOutputWithoutOverwriting(t *testing.T) {
 	if err != nil || info.Size() != 0 {
 		t.Fatalf("failed output not retained: %v", err)
 	}
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out}); err == nil {
 		t.Fatal("silently overwrote failed output")
 	}
 	info, err = os.Stat(out)
@@ -785,7 +785,7 @@ func TestEvidencePackageRejectsNullCommandArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-command", "command.json"}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-command", "command.json"}); err == nil {
 		t.Fatal("null argv silently became an empty string")
 	}
 	body, err := os.ReadFile(out)
@@ -873,7 +873,7 @@ func TestEvidencePackageRefusesUnsafeAndOverBudgetInputs(t *testing.T) {
 			}
 			out := filepath.Join(private, "evidence.json")
 			args := append([]string{"bundle", "-dir", source, "-out", out}, c.args...)
-			if err := dispatch(args); err == nil {
+			if err := Run(args); err == nil {
 				t.Fatal("unsafe or over-budget input admitted")
 			}
 			if _, err := os.Stat(out); !os.IsNotExist(err) {
@@ -899,7 +899,7 @@ func TestEvidencePackageRejectsInvalidUTF8CommandArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-command", "command.json"}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-command", "command.json"}); err == nil {
 		t.Fatal("invalid UTF8 argv silently became replacement characters")
 	}
 	body, err := os.ReadFile(out)
@@ -959,7 +959,7 @@ func TestEvidencePackageCancelsInFlightReaderAtAssemblyDeadline(t *testing.T) {
 		}
 	})
 	out := filepath.Join(private, "evidence.json")
-	err = dispatch([]string{"bundle", "-dir", source, "-out", out, "-connection-socket", socket, "-timeout", "200ms"})
+	err = Run([]string{"bundle", "-dir", source, "-out", out, "-connection-socket", socket, "-timeout", "200ms"})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected actual Reader cancellation at assembly deadline: %v", err)
 	}
@@ -998,7 +998,7 @@ func TestEvidencePackageIncludesExplicitPrivateProfileTop(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(private, "evidence.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", out, "-profile", "heap.pprof", "-profile-top"}); err != nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", out, "-profile", "heap.pprof", "-profile-top"}); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(out)
@@ -1030,7 +1030,7 @@ func TestEvidencePackageIncludesExplicitPrivateProfileTop(t *testing.T) {
 		t.Fatal("private top table missing or original command FAIL lost")
 	}
 	refused := filepath.Join(private, "unselected.json")
-	if err := dispatch([]string{"bundle", "-dir", source, "-out", refused, "-profile-top"}); err == nil {
+	if err := Run([]string{"bundle", "-dir", source, "-out", refused, "-profile-top"}); err == nil {
 		t.Fatal("profile top without explicit profile selection accepted")
 	}
 	if _, err := os.Stat(refused); !errors.Is(err, os.ErrNotExist) {

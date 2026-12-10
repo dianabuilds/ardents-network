@@ -414,7 +414,7 @@ execution-recovery-check:
 .PHONY: diagnostics-check
 diagnostics-check:
 	@test "$$(go env GOOS)" = linux || (echo "diagnostics-check requires Linux"; exit 2)
-	go test ./internal/diagnostics/command -count=1 -timeout=1m
+	go test ./internal/diagnostics/runner -count=1 -timeout=1m
 
 .PHONY: hosting-check
 .PHONY: installation-native-check installation-native-compile-check

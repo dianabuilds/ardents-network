@@ -15,8 +15,9 @@ RUN make tools-install DIAGNOSTIC_TOOLS=1
 RUN go mod download && go mod verify
 COPY internal/diagnostics/runtimeevent/ ./internal/diagnostics/runtimeevent/
 COPY internal/diagnostics/logstore/ ./internal/diagnostics/logstore/
-COPY internal/diagnostics/command/ ./internal/diagnostics/command/
-RUN go build -trimpath -buildvcs=false -o /usr/local/bin/ardents-diagnostics ./internal/diagnostics/command \
+COPY internal/diagnostics/runner/ ./internal/diagnostics/runner/
+COPY cmd/ardents-diagnostics/ ./cmd/ardents-diagnostics/
+RUN go build -trimpath -buildvcs=false -o /usr/local/bin/ardents-diagnostics ./cmd/ardents-diagnostics \
     && mkdir -p /opt/ardents-diagnostics \
     && (go version; staticcheck -version; govulncheck -version; dlv version; pwsh --version; dpkg-query -W; go version -m /go/bin/dlv; go version -m /go/bin/errcheck; go version -m /go/bin/pprof; go version -m /go/bin/trace) > /opt/ardents-diagnostics/inventory.txt
 RUN groupadd -g 10001 diagnostic && useradd -m -u 10001 -g diagnostic diagnostic \

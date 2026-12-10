@@ -277,8 +277,8 @@ source label and actual PID identify the selected local process; no Network
 readiness or cross-owner attribution is inferred. Collector heartbeat and last
 producer output have separate ages. A quiet stream is not a failed Node verdict.
 
-`internal/diagnostics/command` is the Linux source of the tool built by
-the diagnostic Docker image. `internal/diagnostics/logstore` owns the
+The diagnostic Docker image builds `cmd/ardents-diagnostics`.
+`internal/diagnostics/runner` owns the Linux engineering operations. `internal/diagnostics/logstore` owns the
 monitor's Linux writer lease and
 segment inventory. It verifies the original owner-private files and reopens
 them under the same retention policy after the active sinks join. The monitor
@@ -457,6 +457,27 @@ Queue-free verification/codec operations have no queue metric. This is
 non-applicability, not measured empty capacity. Actual unobserved instruments
 remain named unavailable in the selected run; this table does not claim that
 one command exercises all domains or every method is traced.
+
+## Diagnostic coverage by entry point
+
+The production import inventory locates OpenTelemetry SDK and OTLP HTTP exporter
+imports in [telemetry](../../internal/diagnostics/telemetry/observation.go).
+The [command catalogue](../../internal/diagnostics/runtimeevent/command_report.go)
+and [measurement catalogue](../../internal/diagnostics/runtimeevent/measurement.go)
+supply the finite local vocabulary. Coverage differs by entry point.
+
+| Entry point | Current source and signal | Coverage limit |
+|---|---|---|
+| Admission, Issuance and Hosting command adapters | [Admission](../../internal/domain/admission/operator/admission.go), [Issuance](../../internal/domain/admission/operator/issuance.go) and [Hosting](../../cmd/ardents-next/hosting.go) use the shared optional OTLP exporter. | Only registered operations and selected internal measurements reach the configured collector. Early input refusal can precede exporter setup. |
+| Endpoint, Node and Source | [Endpoint progress](../../internal/domain/endpoint/command/installed_command_linux.go), [Node role](../../internal/domain/node/command/role_command.go) and [Source reports](../../internal/domain/network/source/command) emit local owner results. The shared timeline and runner project recognized reports. | Runtime lifecycle and resource coverage are the selected observations above. The local report alone supplies no OTLP export or readiness evidence. |
+| File and byte-stream commands, Network commands and other registered operations | [Command dispatch](../../cmd/ardents-next/command.go) projects finite completion categories. Domain measurements are available only at the instrumented boundaries above. | CLI stderr and stdout also carry human errors and domain results. The safe projection accepts only its known records. Worker entry points retain fixed protocol I/O and denial messages. |
+| Offline Authority Custody | [Custody command](../../internal/domain/custody/command/command.go) writes a finite local report. Envelope measurements are available through selected capture. | The offline command opens no collector connection. |
+| Engineering capture and monitor | [Runner](../../internal/diagnostics/runner) uses the common safe projection and serves the opt-in [monitor metrics endpoint](../../internal/diagnostics/runner/monitor_metrics.go). | The endpoint describes the selected local source and collector. Qualification receipts and private profiles have their own scope. |
+
+The in-tree production Go import scan found no second SDK or structured logging
+library. The runner uses the standard HTTP server logger with a discard sink.
+The remaining gaps are coverage gaps, including operations with only a local
+completion and internal phases outside the registered measurements.
 
 ## Existing observations and gaps
 
