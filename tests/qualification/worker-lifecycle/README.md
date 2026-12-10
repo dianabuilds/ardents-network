@@ -23,7 +23,10 @@ recorded `ARDENTS_TEXT_LIFECYCLE_SHA256` and
 
 Each local surface first holds two qualified workers of the same role. The test
 checks distinct UIDs and cgroups, joins one worker, checks a new operation on
-the original sibling and joins that sibling.
+the original sibling and joins that sibling. The held-attachment check uses the distribution's
+`/usr/bin/python3` for a child with the Endpoint UID and a different PID.
+It observes refusal, keeps the document socket open, releases the original
+lifetime connection and independently observes an empty or removed cgroup.
 
 Both local surfaces then perform twelve actual qualified launches on one original
 Session per surface. Each launch uses a distinct Job nonce and systemd

@@ -5,6 +5,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 type Cleanup struct {
 	instance     Instance
 	events       *os.File
+	lifetime     *net.UnixConn
 	once         sync.Once
 	err          error
 	failureOnce  sync.Once
@@ -39,7 +41,16 @@ func NewCleanup(instance Instance, firstFailure func(error)) (*Cleanup, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Cleanup{instance: instance, events: events, firstFailure: firstFailure}, nil
+	owner := &Cleanup{instance: instance, events: events, firstFailure: firstFailure}
+	if instance.inv == applicationInventory {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		owner.lifetime, err = retainLifetime(ctx, instance)
+		if err != nil {
+			return nil, errors.Join(err, events.Close())
+		}
+	}
+	return owner, nil
 }
 
 func (owner *Cleanup) reportFailure(err error) {
@@ -73,11 +84,26 @@ func (owner *Cleanup) join() error {
 	// selected two-second stop is inside this independent finite join bound.
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	return owner.joinObserved(ctx, cgroupevents.Read, func(ctx context.Context, _, _ string) (properties, properties, error) {
+	// Only the qualification inventory uses a manager stop. The protected
+	// worker holds a connection to its original lifetime service. Release it
+	// even when the manager can no longer resolve the original invocation.
+	var releaseErr error
+	var stop func(context.Context, string, string) error
+	if owner.instance.inv == applicationInventory {
+		if owner.lifetime == nil {
+			return errLifetime
+		}
+		releaseErr = owner.lifetime.Close()
+		owner.reportFailure(releaseErr)
+	} else {
+		stop = func(ctx context.Context, name, role string) error {
+			return stopInstance(ctx, owner.instance.inv, name, role)
+		}
+	}
+	joined := owner.joinObserved(ctx, cgroupevents.Read, func(ctx context.Context, _, _ string) (properties, properties, error) {
 		return readCleanupProperties(ctx, owner.instance, managerCall)
-	}, func(ctx context.Context, name, role string) error {
-		return stopInstance(ctx, owner.instance.inv, name, role)
-	})
+	}, stop)
+	return errors.Join(releaseErr, joined)
 }
 
 func (owner *Cleanup) joinObserved(
@@ -106,8 +132,11 @@ func (owner *Cleanup) joinObserved(
 	}
 	// A failed manager Stop is not an original-descendant join. Preserve that
 	// failure while continuing to observe only the pinned kernel object.
-	stopErr := stop(ctx, owner.instance.Name, owner.instance.Role)
-	owner.reportFailure(stopErr)
+	var stopErr error
+	if stop != nil {
+		stopErr = stop(ctx, owner.instance.Name, owner.instance.Role)
+		owner.reportFailure(stopErr)
+	}
 	return owner.waitOriginalCgroup(ctx, read, errors.Join(initialErr, stopErr), nil, false)
 }
 

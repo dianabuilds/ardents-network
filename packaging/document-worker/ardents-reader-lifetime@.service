@@ -1,0 +1,34 @@
+[Unit]
+Description=Ardents reader worker lifetime
+BindsTo=ardents-text-reader@%i.service
+PartOf=ardents-text-reader@%i.service
+StopWhenUnneeded=yes
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+Slice=system.slice
+User=ardents-worker-lifetime
+Group=ardents-worker-lifetime
+RuntimeDirectory=ardents-reader-lifetime-%i
+RuntimeDirectoryMode=0711
+ExecStart=/usr/lib/ardents/worker-lifetime reader %i
+Restart=no
+KillMode=control-group
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictNamespaces=yes
+MemoryMax=64M
+TasksMax=24
+TimeoutStopSec=2s

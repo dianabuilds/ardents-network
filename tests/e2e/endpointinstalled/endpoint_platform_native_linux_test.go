@@ -241,7 +241,7 @@ func TestNativeEndpointPlatformStagesGeneration(t *testing.T) {
 	}
 	sealed := filepath.Join(decl.InstallationRoot, "generations", digest)
 	entries, err := os.ReadDir(sealed)
-	if err != nil || len(entries) != 15 {
+	if err != nil || len(entries) != 19 {
 		t.Fatalf("sealed inventory incomplete: entries=%d err=%v", len(entries), err)
 	}
 	for _, path := range []string{"writer.lock", "preparation", "journals", "transition.json", "start-guard.json", "start-socket.json", "start-completion.socket"} {
@@ -291,7 +291,7 @@ func TestNativeEndpointPlatformStagesGeneration(t *testing.T) {
 	if out, err := prestart(); err != nil {
 		t.Fatalf("binding v1 pre-start: %v %s", err, out)
 	}
-	inconsistent, _, _ := releasefixture.SignedPolicyMismatch(t, stand.binary, "build_safety_no_new_work_after", endpointfixture.NativeResources(), stand.authority, 2)
+	inconsistent, _, _ := releasefixture.SignedPolicyMismatch(t, stand.binary, "build_safety_no_new_work_after", endpointfixture.NativeResources(t), stand.authority, 2)
 	if err := os.Rename(decl.BundleRoot, decl.BundleRoot+"-coherent"); err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func provisionEndpointPlatformNativeStand(t *testing.T) *endpointPlatformNativeS
 	}
 	ref := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	authority := releasefixture.NewReleaseAuthority(t, ref.Add(365*24*time.Hour))
-	resources := endpointfixture.NativeResources()
+	resources := endpointfixture.NativeResources(t)
 
 	// Version 1 establishes complete retained Release floors through genuine
 	// initial-pin provenance and the actual two-target authorization.

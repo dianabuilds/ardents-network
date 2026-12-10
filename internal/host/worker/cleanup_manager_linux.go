@@ -33,7 +33,7 @@ func sameCleanupInstance(instance Instance, unit, service properties) bool {
 }
 
 func stopInstance(ctx context.Context, inv inventory, name, role string) error {
-	if ctx == nil || ctx.Err() != nil || !validUnit(inv, name, role) {
+	if ctx == nil || ctx.Err() != nil || inv != streamInventory || !validUnit(inv, name, role) {
 		return errors.New("document worker stop identity is invalid")
 	}
 	// systemctl waits for the manager's stop job by default. The fixed command

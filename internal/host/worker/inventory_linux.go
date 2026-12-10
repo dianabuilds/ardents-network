@@ -24,7 +24,7 @@ var applicationInventory = inventory{
 	prefix:        "ardents-text",
 	root:          "/usr/lib/ardents/text-worker-root",
 	manifest:      "/etc/ardents/text-worker-artifact.json",
-	schema:        "ardents-text-worker-artifact-v1",
+	schema:        "ardents-text-worker-artifact-v2",
 	rule:          "/usr/share/polkit-1/rules.d/50-ardents-text.rules",
 	socketDir:     "/run/ardents-text",
 	readerUser:    "r",

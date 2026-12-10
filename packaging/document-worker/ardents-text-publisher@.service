@@ -1,8 +1,8 @@
 [Unit]
 Description=Ardents fixed text publisher worker
 
-BindsTo=ardents-endpoint.service
-After=ardents-endpoint.service
+BindsTo=ardents-endpoint.service ardents-publisher-lifetime@%i.service
+After=ardents-endpoint.service ardents-publisher-lifetime@%i.service
 CollectMode=inactive-or-failed
 
 [Service]

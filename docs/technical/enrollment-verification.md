@@ -44,7 +44,7 @@ in the order stated by ADR-0119 and `files` keys in lexical order. Re-encoding
 must reproduce the exact input; unknown/duplicate fields, alternate whitespace
 or ordering refuse. The maximum is 16 KiB, version is a positive int64, platform
 is `linux-amd64`, and release identity matches the enrolled release. Exactly
-nine lowercase SHA-256 digests bind the actual program/resource bytes. The
+thirteen lowercase SHA-256 digests bind the actual program/resource bytes. The
 protected group is optional in v6. Enrollment rejects a partial group.
 
 `Verify(Request)` accepts one local Bundle Root, current executable path,

@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ func TestInstalledExecutionRepeatedLaunch(t *testing.T) {
 		t.Fatal("invalid environment: original non-root Endpoint MainPID required")
 	}
 	t.Run("same-role", testInstalledSameRoleWorkerLifetime)
+	t.Run("held-attachment", testInstalledWorkerLifetimeRelease)
 	ctx, cancel := context.WithTimeout(t.Context(), 110*time.Second)
 	defer cancel()
 	for _, surface := range []execution.Surface{execution.Connection, execution.Administration} {
@@ -181,4 +184,48 @@ func testInstalledSameRoleWorkerLifetime(t *testing.T) {
 			observers[1].requireJoined(t)
 		})
 	}
+}
+
+// Keep the application socket open while releasing the lifetime. A worker
+// waiting for INIT cannot have exited in response to EOF on that socket.
+func testInstalledWorkerLifetimeRelease(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	a, err := worker.Activate(ctx, "reader")
+	if a != nil && a.Attachment != nil {
+		t.Cleanup(func() { _ = a.Attachment.Close() })
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := pinInstalledExecutionWorker(t, a.Instance)
+	instance := strings.TrimSuffix(strings.TrimPrefix(a.Instance.Name, "ardents-text-reader@"), ".service")
+	path := "/run/ardents-reader-lifetime-" + instance + "/control"
+	// The child inherits Endpoint's UID, but has a distinct PID. It must receive
+	// EOF without any invocation proof. It cannot claim the original's channel.
+	const foreignPeer = `import socket,sys
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+    peer.settimeout(3)
+    peer.connect(sys.argv[1])
+    if peer.recv(32) != b"": raise SystemExit(1)
+`
+	if out, err := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-c", foreignPeer, path).CombinedOutput(); err != nil {
+		t.Fatalf("foreign process refusal: %v: %s", err, out)
+	}
+	owner, err := worker.NewCleanup(a.Instance, func(err error) { t.Errorf("original lifetime: %v", err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := owner.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if gone, live, err := original.observe(); err != nil || gone || !live {
+		t.Fatalf("worker unavailable before release: %v", err)
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	original.requireJoined(t)
 }

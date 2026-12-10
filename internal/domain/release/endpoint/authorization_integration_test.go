@@ -353,7 +353,7 @@ func TestReleaseInitialProtectedInventoryUsesOnlyMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	facts, ok := bundle.Facts()
-	if !ok || !facts.Protected || len(bundle.Names()) != 15 {
+	if !ok || !facts.Protected || len(bundle.Names()) != 19 {
 		t.Fatal("fixture lacks genuinely verified protected inventory")
 	}
 	input, ok := endpointrelease.InitialInputs(bundle, time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC))

@@ -98,7 +98,7 @@ authority или права перехода поколения.
    [ADR-0131](../../../docs/adr/0131-distribute-authority-custody-separately.md)
    Custody доставляется отдельно и исключён из Endpoint inventory.
    Если в комплекте есть protected group, он должен быть полным. Пятиполевой
-   descriptor до 16 KiB связывает девять именованных файлов с их digest и
+   descriptor до 16 KiB связывает тринадцать именованных файлов с их digest и
    заданными program/platform/release. Отсутствие группы никогда
    не означает protected readiness. Linux platform в descriptor — проверяемый
    факт формата, а не причина ограничивать парсер Linux build tag.

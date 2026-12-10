@@ -28,6 +28,7 @@ qualification worker has a separate installed verification lane.
 | Endpoint participant | ardents | participant distribution | Enrollment and platform-led Endpoint runtime. The document Application uses `publish`, `link` and `read`. |
 | Source and Node operator | ardents source, ardents node | installed infrastructure | Distinct pinned role inventories use the same command build for serving and retained role duties. |
 | Installed document worker | signed worker artifact `ardents-text` | automatic | Fixed confined Reader/Publisher worker entrypoints invoked by systemd. |
+| Installed worker lifetime | signed `ardents-worker-lifetime` executable | automatic | systemd runs one monitor for the original activation. |
 | Installed qualification | ardents-stream-qualification | keep as verification tooling | Fixed NET-14 stream-test Application worker entrypoints, built from the qualification fixture. |
 | Local engineering diagnostics | ardents-diagnostics | Linux diagnostic image | Monitor, capture and detached evidence through the explicitly selected tool and evidence directory. The entry point is `cmd/ardents-diagnostics` and the operations live in `internal/diagnostics/runner`. |
 

@@ -85,6 +85,10 @@ func TestNativeEndpointRealHostPublication(t *testing.T) {
 			"/etc/systemd/system/ardents-text-reader.socket",
 			"/etc/systemd/system/ardents-text-publisher.socket",
 			"/usr/share/polkit-1/rules.d/50-ardents-text.rules",
+			"/etc/systemd/system/ardents-reader-lifetime@.service",
+			"/etc/systemd/system/ardents-publisher-lifetime@.service",
+			"/usr/lib/ardents/worker-lifetime",
+			"/usr/lib/sysusers.d/ardents-worker-lifetime.conf",
 			"/usr/lib/tmpfiles.d/ardents-text.conf",
 			"/etc/ardents/text-worker-artifact.json",
 		} {
@@ -226,7 +230,7 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 	// Prebuild the canonical consumer and static worker on the host so the guests
 	// do not repeat Go builds under shared-host load; the publication deadlines
 	// are finite and must not be weakened to absorb build contention.
-	nextBinary, workerBinary := journeyPrebuildBinaries(t, repoRoot)
+	nextBinary, workerBinary, lifetimeBinary := journeyPrebuildBinaries(t, repoRoot)
 	participantTimeout := 6 * time.Minute
 	if streams != nil {
 		participantTimeout = fullInstalledJourneyParticipantTimeout
@@ -287,6 +291,7 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 		guest := guests[i]
 		journeyCopyIntoGuest(t, guestBinary, filepath.Join(guest.Rootfs(), "root", "journey.test"))
 		journeyCopyIntoGuest(t, nextBinary, filepath.Join(guest.Rootfs(), "root", "ardents-next"))
+		journeyCopyIntoGuest(t, lifetimeBinary, filepath.Join(guest.Rootfs(), "root", "ardents-worker-lifetime"))
 		journeyCopyIntoGuest(t, workerBinary, filepath.Join(guest.Rootfs(), "root", "ardents-document-worker"))
 		// Keep the mutable root short: the application/administration Unix socket
 		// paths below it must fit the kernel sun_path bound (108 bytes).
@@ -299,6 +304,7 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 			"--setenv=GOCACHE="+buildCache,
 			"--setenv=GOFLAGS=-buildvcs=false",
 			"--setenv=ARDENTS_PREBUILT_NEXT=/root/ardents-next",
+			"--setenv=ARDENTS_PREBUILT_WORKER_LIFETIME=/root/ardents-worker-lifetime",
 			"--setenv=ARDENTS_PREBUILT_DOCUMENT_WORKER=/root/ardents-document-worker",
 			"--setenv="+endpointfixture.JourneyRootEnv+"="+guestRoot,
 			"--setenv="+endpointfixture.JourneyRoleEnv+"="+role,
@@ -483,23 +489,20 @@ func journeyCopyIntoGuest(t *testing.T, source, destination string) {
 	}
 }
 
-func journeyPrebuildBinaries(t *testing.T, repoRoot string) (string, string) {
+func journeyPrebuildBinaries(t *testing.T, repoRoot string) (string, string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	next := filepath.Join(dir, "ardents-next")
-	build := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w", "-o", next, "./cmd/ardents-next")
-	build.Dir = repoRoot
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("prebuild consumer: %v: %s", err, out)
+	build := func(name, source string) string {
+		path := filepath.Join(dir, name)
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w", "-o", path, source)
+		cmd.Dir = repoRoot
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("prebuild %s: %v: %s", name, err, out)
+		}
+		return path
 	}
-	workerPath := filepath.Join(dir, "ardents-document-worker")
-	worker := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w", "-o", workerPath, "./internal/application/filetransfer/worker")
-	worker.Dir = repoRoot
-	worker.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := worker.CombinedOutput(); err != nil {
-		t.Fatalf("prebuild worker: %v: %s", err, out)
-	}
-	return next, workerPath
+	return build("ardents-next", "./cmd/ardents-next"), build("ardents-document-worker", "./internal/application/filetransfer/worker"), build("ardents-worker-lifetime", "./cmd/ardents-worker-lifetime")
 }
 
 func journeyCompileParticipant(t *testing.T, repoRoot string) string {
@@ -615,7 +618,7 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 	defer stopListener()
 
 	repoRoot := endpointfixture.RepositoryRoot(t)
-	participantBinary, nextBinary, workerBinary := journeyCrossHostBinaries(t, repoRoot)
+	participantBinary, nextBinary, workerBinary, lifetimeBinary := journeyCrossHostBinaries(t, repoRoot)
 	const participantTimeout = fullInstalledJourneyParticipantTimeout
 	// The existing refresh oracle needs the original token hour throughout the
 	// refresh and signed-predecessor overlap. Check after the cold build.
@@ -630,8 +633,9 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 	crossHostRun(t, t.Context(), publisherSSH, "mkdir -p "+remoteDir+"\n")
 	crossHostCopy(t, publisherSSH, participantBinary, remoteDir+"/journey.test")
 	crossHostCopy(t, publisherSSH, nextBinary, remoteDir+"/ardents-next")
+	crossHostCopy(t, publisherSSH, lifetimeBinary, remoteDir+"/ardents-worker-lifetime")
 	crossHostCopy(t, publisherSSH, workerBinary, remoteDir+"/ardents-document-worker")
-	crossHostRun(t, t.Context(), publisherSSH, "chmod 0555 "+remoteDir+"/journey.test "+remoteDir+"/ardents-next "+remoteDir+"/ardents-document-worker\n")
+	crossHostRun(t, t.Context(), publisherSSH, "chmod 0555 "+remoteDir+"/journey.test "+remoteDir+"/ardents-next "+remoteDir+"/ardents-document-worker "+remoteDir+"/ardents-worker-lifetime\n")
 
 	var peers [2]net.Conn
 	var commands [2]*exec.Cmd
@@ -695,10 +699,10 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 		address := listener.Addr().String()
 		if remote {
 			script := fmt.Sprintf("exec env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"+
-				" ARDENTS_PREBUILT_NEXT=%s/ardents-next ARDENTS_PREBUILT_DOCUMENT_WORKER=%s/ardents-document-worker"+
+				" ARDENTS_PREBUILT_WORKER_LIFETIME=%s/ardents-worker-lifetime ARDENTS_PREBUILT_NEXT=%s/ardents-next ARDENTS_PREBUILT_DOCUMENT_WORKER=%s/ardents-document-worker"+
 				" %s=%s %s=%s %s=%s %s=%s"+
 				" %s/journey.test -test.run='^TestNativeEndpointPlatformLedJourneyParticipant$' -test.v -test.timeout=%s\n",
-				remoteDir, remoteDir,
+				remoteDir, remoteDir, remoteDir,
 				endpointfixture.JourneyRootEnv, bases[i], endpointfixture.JourneyRoleEnv, role, endpointfixture.JourneyNonceEnv, nonces[i], endpointfixture.JourneyAddressEnv, address,
 				remoteDir, participantTimeout)
 			command := exec.CommandContext(t.Context(), "ssh", append(crossHostSSHArgs(), publisherSSH, "bash", "-s")...)
@@ -715,6 +719,7 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 		command.Env = append(os.Environ(),
 			"ARDENTS_PREBUILT_NEXT="+nextBinary,
 			"ARDENTS_PREBUILT_DOCUMENT_WORKER="+workerBinary,
+			"ARDENTS_PREBUILT_WORKER_LIFETIME="+lifetimeBinary,
 			endpointfixture.JourneyRootEnv+"="+bases[i],
 			endpointfixture.JourneyRoleEnv+"="+role,
 			endpointfixture.JourneyNonceEnv+"="+nonces[i],
@@ -1100,7 +1105,7 @@ func crossHostRequireAbsentEndpoint(t *testing.T, publisherSSH string) {
 // consumer and document worker as STATIC executables, so the controller-host build
 // runs unchanged on both admitted platform releases without a glibc
 // forward-compatibility assumption across hosts.
-func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, string) {
+func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	build := func(name, pkg string, args ...string) string {
@@ -1116,9 +1121,8 @@ func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, st
 		return path
 	}
 	participant := build("journey.test", "./tests/e2e/endpointinstalled", "test", "-c", "-tags=endpoint_pair_native,document_worker_installed", "-trimpath", "-buildvcs=false", "-ldflags=-w")
-	next := build("ardents-next", "./cmd/ardents-next", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w")
-	workerPath := build("ardents-document-worker", "./internal/application/filetransfer/worker", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w")
-	return participant, next, workerPath
+	next, workerPath, lifetime := journeyPrebuildBinaries(t, repoRoot)
+	return participant, next, workerPath, lifetime
 }
 
 // crossHostCleanupScript mirrors the single-real-host publication cleanup: the
@@ -1134,7 +1138,7 @@ func crossHostCleanupScript(base, etcDir string) string {
 pkill -9 -f ardents-linux-amd64 2>/dev/null
 pkill -9 -f ardents-text 2>/dev/null
 for i in $(seq 1 20); do if ! pgrep -f ardents-linux-amd64 >/dev/null 2>&1 && ! pgrep -f ardents-text >/dev/null 2>&1; then break; fi; sleep 0.5; done
-rm -f /etc/systemd/system/ardents-endpoint.service /etc/systemd/system/ardents-text-reader@.service /etc/systemd/system/ardents-text-publisher@.service /etc/systemd/system/ardents-text-reader.socket /etc/systemd/system/ardents-text-publisher.socket /usr/share/polkit-1/rules.d/50-ardents-text.rules /usr/lib/tmpfiles.d/ardents-text.conf /etc/ardents/text-worker-artifact.json
+rm -f /etc/systemd/system/ardents-endpoint.service /etc/systemd/system/ardents-text-reader@.service /etc/systemd/system/ardents-text-publisher@.service /etc/systemd/system/ardents-text-reader.socket /etc/systemd/system/ardents-text-publisher.socket /usr/share/polkit-1/rules.d/50-ardents-text.rules /etc/systemd/system/ardents-reader-lifetime@.service /etc/systemd/system/ardents-publisher-lifetime@.service /usr/lib/ardents/worker-lifetime /usr/lib/sysusers.d/ardents-worker-lifetime.conf /usr/lib/tmpfiles.d/ardents-text.conf /etc/ardents/text-worker-artifact.json
 rm -rf /usr/lib/ardents/text-worker-root /run/ardents-text
 systemctl daemon-reload
 systemctl reset-failed ardents-endpoint.service 2>/dev/null

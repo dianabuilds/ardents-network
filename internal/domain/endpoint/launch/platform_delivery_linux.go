@@ -17,7 +17,7 @@ import (
 	generationauthorization "github.com/dianabuilds/ardents-network/internal/domain/release/endpoint"
 	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/host/process"
+	"github.com/dianabuilds/ardents-network/internal/host/process/account"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 	endpointunit "github.com/dianabuilds/ardents-network/internal/host/systemd/unit"
 )
@@ -180,7 +180,7 @@ func verifyEndpointPlatformPrestart(ctx context.Context, files *artifacts.Platfo
 	if err != nil {
 		return err
 	}
-	if _, _, ok := process.DedicatedAccountIDs(passwd, group, "ardents-endpoint"); !ok {
+	if _, _, ok := account.DedicatedIDs(passwd, group, "ardents-endpoint"); !ok {
 		return errPlatformInput
 	}
 	installed, err := files.Read("/etc/systemd/system/ardents-endpoint.service", 64<<10, false)

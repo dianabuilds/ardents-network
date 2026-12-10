@@ -28,8 +28,8 @@ own [OS call inventory](network-route-node.md#os-calls-on-the-working-path).
 | G1 dedicated worker identity | The original unit uses DynamicUser. Manager lookup binds its UID to the actual worker and distinguishes it from Endpoint. | Native launch unavailable. | Native launch unavailable. |
 | G2 confinement | The admitted unit and loaded properties bind the immutable root, namespace isolation, capability and syscall restrictions, and finite memory and task limits. | No selected worker confinement profile. | No selected worker confinement profile. |
 | G3 parent lifetime | BindsTo and After tie the activation to the original Endpoint service. The Endpoint-death test observes this with the Endpoint unable to run cleanup. | No admitted equivalent. | No admitted equivalent. |
-| G4 original invocation | Manager invocation, PID and the private scope are compared together. Cleanup rechecks that identity before requesting a stop. | Refuses before creating a cleanup owner. | Refuses before creating a cleanup owner. |
-| G5 physical retirement | Cleanup waits on the pinned cgroup event descriptor. When the manager observation is lost, removal of the original kernel object is required. The first physical failure remains observable. | Refuses before native effects. | Refuses before native effects. |
+| G4 original invocation | Manager invocation, PID and the private scope are compared together. A lifetime connection binds the original monitor and worker invocations before handoff. | Refuses before creating a cleanup owner. | Refuses before creating a cleanup owner. |
+| G5 physical retirement | Cleanup waits on the pinned cgroup event descriptor. Closing the original connection triggers retirement. Loss of the manager observation requires removal of the original cgroup. The first physical failure remains observable. | Refuses before native effects. | Refuses before native effects. |
 | G6 authenticated attachment | The Unix attachment binds the accepted worker and checks the supplied peer credentials on each read. | The Unix transport can observe connect-time credentials. It refuses the required per-frame check. | Native worker attachment unavailable. |
 
 `host/worker.Instance` is comparable and includes its private platform binding.
@@ -38,64 +38,16 @@ observe existing processes and the original scope before a fault. Execution
 retains the runtime cleanup owner and joins it independently. The test scope
 fingerprint serves only to compare observations and carries no stop authority.
 
-## Proposed migration of signed worker names
+## Signed worker generation
 
-This proposal records the cutover design. Acceptance requires a decision updating [ADR-0119](../adr/0119-bind-protected-endpoint-generation-to-release.md) and the qualification below.
-
-The nine-file protected group is nested in v6 Enrollment. Its descriptor is
-`ardents-protected-endpoint-artifact-v1`. Enrollment, Release authorization,
-the sealed-generation inventory and installed-file verification independently
-bind its file names. The installed worker artifact document
-`ardents-text-worker-artifact-v1` binds the executable, four systemd units and
-polkit rule by installed path and digest. The chroot, Endpoint unit
-dependencies and tmpfiles declaration bind related paths.
-
-The proposed v2 inventory uses one worker executable for the document and
-byte-stream profiles. Each row below must change together at cutover.
-
-| Resource | v1 identity | Proposed v2 identity |
-|---|---|---|
-| Protected descriptor schema | `ardents-protected-endpoint-artifact-v1` | `ardents-protected-endpoint-artifact-v2` |
-| Worker artifact file and schema | `/etc/ardents/text-worker-artifact.json`, `ardents-text-worker-artifact-v1` | `/etc/ardents/application-worker-artifact.json`, `ardents-application-worker-artifact-v2` |
-| Worker archive member | `ardents-text-linux-amd64` | `ardents-application-worker-linux-amd64` |
-| Worker chroot and executable | `/usr/lib/ardents/text-worker-root/ardents-text` | `/usr/lib/ardents/application-worker-root/ardents-application-worker` |
-| Four worker units | `ardents-text-{reader,publisher}.socket and ardents-text-{reader,publisher}@.service` | `ardents-application-{reader,publisher}.socket and ardents-application-{reader,publisher}@.service` |
-| Runtime socket directory | `/run/ardents-text` | `/run/ardents-application-worker` |
-| Dynamic worker user prefixes | `ardtxt-r-`, `ardtxt-p-` | `ardapp-r-`, `ardapp-p-` |
-| polkit and tmpfiles members | `50-ardents-text.rules`, `ardents-text.conf` | `50-ardents-application-worker.rules`, `ardents-application-worker.conf` |
-| Endpoint systemd unit | `ardents-endpoint.service` with v1 activation dependencies and description | `ardents-endpoint.service` with v2 activation dependencies and description `Ardents protected Endpoint` |
-
-The Endpoint executable member and the `protected-endpoint.json` member
-retain their names. The signed Release target inventory, archive, Debian
-payload and installed pre-start project the exact v2 name set, paths, unit
-contents and file digests. Update polkit unit matches, tmpfiles and the
-runtime verification of socket paths, dynamic users and cgroups against that
-same inventory. Reject mixed groups even when individual file digests verify.
-
-Authorize a forward transition from an independently verified exact v1
-predecessor. Retain the original systemd unit reference through successful
-stop. Require stopped original activation sockets, empty job inventory and
-empty worker cgroups. Under the retained Release lease, authenticate a strictly
-newer v2 generation, preserve root identity and authority floors, and stage
-its complete resource set in a distinct immutable generation. Keep the
-predecessor evidence until the successor's first use has been verified.
-
-The host delivery must record the transition durably before replacing shared
-unit resources. Staging prepares the new files before switching the Endpoint
-unit. At activation, require the predecessor sockets and units to be
-unstartable and the loaded successor to match the complete v2 inventory,
-including sockets, rule and worker chroot. An interrupted cutover stays
-unavailable while resources are partial. Recovery reobserves the original
-stopped generation and exact staged bytes before resuming, or admits a newly
-authorized forward generation. Previously committed Release floors and the
-original mutable root identities survive both paths.
-
-Acceptance requires positive and mixed-inventory controls in packaging,
-portable signed-grammar tests, and an Ubuntu/systemd transition from the exact
-deployed v1. The native test covers live, uncertain and tampered predecessor
-refusal, interruptions during staging and activation, retained root identities
-and floors, authenticated first use, the document journey, the bidirectional
-byte-stream journey and joined stop.
+Ubuntu 22.04, 24.04 and 26.04 use the same thirteen-member protected generation.
+The signed descriptor binds the worker, its original activation resources, both
+lifetime templates, the lifetime executable and the dedicated account declaration.
+The fixed reader and publisher socket paths, service names and DynamicUser
+prefixes retain their installed spellings. The v2 verifier rejects v1 and
+mixed inventories. A fresh protected installation starts from v2. Replacements
+between v2 generations follow the existing checks for stopped original units,
+retained roots and Release floors. [ADR-0119](../adr/0119-bind-protected-endpoint-generation-to-release.md)
 
 File content uses the sole byte stream under ADR-0134. The serialized
 `text_token_root` remains a local declaration field, with no content-format
@@ -128,15 +80,22 @@ an Application, shell command template, container daemon or AppContainer
 implementation in this profile. Installation remains an explicit operator
 action using the verified artifact and root-owned configuration.
 
-The installed policy additionally grants only account `ardents-endpoint` the
-systemd `manage-units` action with verb `stop` for canonical instances of the
-fixed reader/Publisher families. It grants no start, restart, reload, unit-file
-editing or arbitrary helper execution. The root-owned package rule resides at
-`/usr/share/polkit-1/rules.d/50-ardents-text.rules`, mode 0644, so Endpoint can
-verify its bytes without access to the private administrator rule directory.
-Its digest is the sixth required installed-artifact entry. A missing, unreadable
-or substituted rule makes that artifact unavailable. Effective authorization
-and whole-cgroup shutdown still require their installed behavior checks.
+Each activation also starts a lifetime service under the separate static
+non-login account `ardents-worker-lifetime`. It has no capabilities. The
+worker binds to and starts after this service. The lifetime service binds to
+that same worker and stops with it. A Unix connection in its runtime directory
+records the Endpoint's kernel PID and UID. The monitor verifies both against
+the accepted activation and the manager's current Endpoint MainPID. Endpoint
+checks the monitor's UID, GID, MainPID and invocation, both unit dependencies
+and the original worker invocation before retaining the connection.
+
+Closing this connection retires the monitor. PID 1 stops the bound worker and
+its descendants under the existing two-second stop policy. Endpoint observes
+the pinned original cgroup until it is empty or removed. A new activation
+requires a separate connection. Direct systemd unit management by Endpoint
+must be unavailable on all three Ubuntu versions. The signed, root-owned
+`/usr/share/polkit-1/rules.d/50-ardents-text.rules` denies the action on
+JavaScript backends. Jammy's stock Local Authority supplies no grant.
 
 Use two installed socket/service template families: reader and Publisher.
 Their Unix sockets are in a root-owned directory, accessible only to the
@@ -377,22 +336,14 @@ alive. Failure to join cleanup is a failure result, not permission to reuse a
 Principal, socket, private root or Grant.
 
 Endpoint cleanup retains the original cgroup v2 `cgroup.events` descriptor
-before readiness. It rechecks the exact systemd InvocationID and fixed
-control-group stop policy, uses noninteractive `systemctl stop` with a finite
-join deadline, and verifies that the pinned subtree has no live processes.
-Cleanup reads typed properties through the original InvocationID bus path.
-The [systemd 255 path resolver](https://github.com/systemd/systemd/blob/v255/src/core/manager.c#L3013-L3052)
-can reload a collected unit's configuration through its name path, but an
-unknown invocation path remains unavailable. Neither a reloaded name nor an
-empty InvocationID grants original identity or Stop permission.
-If manager properties are unavailable or identify another invocation, cleanup
-keeps observing the original pinned cgroup through that deadline without
-stopping the replacement. A changed invocation remains a cleanup failure even
-after the original cgroup empties; manager unavailability can be accepted only
-when the original pinned cgroup itself is observed removed before the deadline
-and the original observation had no error. In that branch, `populated=0` is
-intermediate. Cleanup polls the same descriptor every 20 ms within the
-independent eight-second join deadline.
+before readiness, along with the authenticated connection to that activation's
+lifetime service. Cleanup releases the connection and reads the original
+InvocationID bus path. If the manager still confirms the original identity,
+an empty or removed subtree establishes physical retirement. If the manager
+can no longer observe the invocation, cleanup requires removal of the pinned
+kernel object. An observed different invocation or a failed release remains
+a failure. The eight-second deadline covers the join, with cgroup events
+checked every 20 ms. No step addresses a replacement by its unit name.
 The [kernel populated field](https://docs.kernel.org/admin-guide/cgroup-v2.html#un-populated-notification)
 includes descendants. Removal is recognized only by `ENODEV` on that already
 verified core events file, including its seek operation; a missing pathname,
