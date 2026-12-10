@@ -144,7 +144,15 @@ func testInstalledSameRoleWorkerLifetime(t *testing.T) {
 				t.Logf("unit=%s invocation=%x uid=%d pid=%d cgroup=/system.slice/%s", instance.Name, instance.Invocation, instance.UID, instance.PID, instance.Name)
 			}
 			first, second := invocations[0].activation.Instance, invocations[1].activation.Instance
-			if first.UID == second.UID || first.PID == second.PID || first.CleanupScopeEvidenceID() == second.CleanupScopeEvidenceID() || first.Name == second.Name || first.Invocation == second.Invocation {
+			firstEvents, err := observers[0].events.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			secondEvents, err := observers[1].events.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if os.SameFile(firstEvents, secondEvents) || first.UID == second.UID || first.PID == second.PID || first.Name == second.Name || first.Invocation == second.Invocation {
 				t.Fatal("two live same-role workers share an identity")
 			}
 			if err := invocations[0].Close(); err != nil {
