@@ -53,7 +53,7 @@ python3 packaging/ubuntu-deb/candidate.py prepare "$release" "$generation" "$inp
 (cd "$inputs" && sha256sum --strict --check INPUTS.sha256)
 ```
 
-The manual **Ubuntu candidate inputs** workflow performs two clean builds of
+The manual **Ubuntu candidate** workflow performs two clean builds of
 the dispatch commit and compares the outputs. Its archive contains the Endpoint,
 the confined worker, the public resources and descriptor, plus the separately
 delivered Custody executable. Keep Custody outside the Endpoint package.
@@ -74,3 +74,11 @@ sha256sum "$deb_path"
 Use the same package digest in the Ubuntu 22.04, 24.04 and 26.04 guest runs.
 Record the guest release, kernel and systemd versions alongside package and
 installed-service results. Bootstrap acceptance precedes installed execution.
+
+
+For the Debian CI operation, select the GitHub release tag matching the protected
+release identity. That release must already contain the public asset
+`ubuntu-bundle.tar.gz`. Supply its SHA-256, the accepted manifest SHA-256 and
+the Debian version in the dispatch form. The job retains `ardents.deb` and its
+checksum as a workflow artifact. The local packaging command above also works
+before publishing a release asset.

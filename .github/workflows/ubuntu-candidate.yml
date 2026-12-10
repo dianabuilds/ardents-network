@@ -1,4 +1,4 @@
-name: Ubuntu candidate inputs
+name: Ubuntu candidate
 
 on:
   workflow_dispatch:
@@ -11,6 +11,15 @@ on:
         description: Protected release generation
         required: true
         default: '1'
+        type: string
+      archive_sha256:
+        description: Optional SHA-256 of ubuntu-bundle.tar.gz on the GitHub release with the selected identity
+        type: string
+      manifest_sha256:
+        description: Accepted SHA-256 of SHA256SUMS for Debian packaging
+        type: string
+      deb_version:
+        description: Debian version for the pinned package
         type: string
 
 permissions:
@@ -29,7 +38,22 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Select qualification operation
+        env:
+          RELEASE: ${{ inputs.release }}
+          ARCHIVE_PIN: ${{ inputs.archive_sha256 }}
+          MANIFEST_PIN: ${{ inputs.manifest_sha256 }}
+          DEB_VERSION: ${{ inputs.deb_version }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+          if [[ -n "$ARCHIVE_PIN$MANIFEST_PIN$DEB_VERSION" ]]; then
+            [[ "$ARCHIVE_PIN" =~ ^[0-9a-f]{64}$ && "$MANIFEST_PIN" =~ ^[0-9a-f]{64}$ ]]
+            dpkg --validate-version "$DEB_VERSION"
+            test -n "$DEB_VERSION"
+          fi
       - name: Rebuild and compare public inputs
+        if: inputs.archive_sha256 == ''
         env:
           RELEASE: ${{ inputs.release }}
           GENERATION: ${{ inputs.generation }}
@@ -45,9 +69,62 @@ jobs:
           go version -m "$RUNNER_TEMP/first/ardents-linux-amd64" > "$RUNNER_TEMP/first/endpoint-build.txt"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/first/SOURCE"
           tar -C "$RUNNER_TEMP/first" -czf "$RUNNER_TEMP/ubuntu-inputs.tar.gz" .
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: inputs.archive_sha256 == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ubuntu-inputs-${{ github.sha }}
           path: ${{ runner.temp }}/ubuntu-inputs.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Download the selected public bundle
+        if: inputs.archive_sha256 != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern ubuntu-bundle.tar.gz --dir "$RUNNER_TEMP"
+      - name: Package the pinned bundle
+        if: inputs.archive_sha256 != ''
+        env:
+          ARCHIVE_PIN: ${{ inputs.archive_sha256 }}
+          MANIFEST_PIN: ${{ inputs.manifest_sha256 }}
+          DEB_VERSION: ${{ inputs.deb_version }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          printf '%s  ubuntu-bundle.tar.gz\n' "$ARCHIVE_PIN" | sha256sum --strict --check -
+          mkdir unpacked deb
+          python3 - <<'PY'
+          import os, shutil, tarfile
+          from pathlib import Path
+          root = "ardents-alpha-" + os.environ["RELEASE"] + "-linux-amd64"
+          destination = Path("unpacked") / root
+          destination.mkdir()
+          with tarfile.open("ubuntu-bundle.tar.gz", "r:gz") as archive:
+              for item in archive:
+                  parent, _, name = item.name.rpartition("/")
+                  if item.isdir() and item.name == root:
+                      continue
+                  if not (item.isfile() and parent == root and name not in ("", ".", "..")):
+                      raise ValueError("unexpected archive entry")
+                  with archive.extractfile(item) as source, (destination / name).open("xb") as target:
+                      shutil.copyfileobj(source, target)
+              directory = archive.getmember(root)
+              if not directory.isdir():
+                  raise ValueError("missing bundle directory")
+              os.utime(destination, (directory.mtime, directory.mtime))
+          PY
+          bundle="$RUNNER_TEMP/unpacked/ardents-alpha-$RELEASE-linux-amd64"
+          export SOURCE_DATE_EPOCH
+          SOURCE_DATE_EPOCH="$(stat -c %Y "$bundle")"
+          python3 "$GITHUB_WORKSPACE/packaging/ubuntu-deb/candidate.py" package "$bundle" \
+            "$MANIFEST_PIN" "$DEB_VERSION" "$RUNNER_TEMP/deb/ardents.deb"
+          (cd "$RUNNER_TEMP/deb" && sha256sum ardents.deb > SHA256SUMS)
+      - if: inputs.archive_sha256 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ubuntu-deb-${{ github.sha }}
+          path: ${{ runner.temp }}/deb/
           if-no-files-found: error
           retention-days: 7
