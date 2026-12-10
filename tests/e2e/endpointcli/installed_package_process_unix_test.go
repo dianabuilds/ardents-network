@@ -34,7 +34,7 @@ func TestUbuntuDebInstallsOnlyProgramAndStaticEnrollmentBytes(t *testing.T) {
 	}
 	t.Cleanup(func() { removeEndpointProcessTree(t, imageRoot) })
 	packagePath := filepath.Join(t.TempDir(), "ardents.deb")
-	builder := exec.CommandContext(t.Context(), "sh", packageBuilder(t))
+	builder := exec.CommandContext(t.Context(), "sh", "-c", `umask 077; exec sh "$1"`, "package-builder", packageBuilder(t))
 	builder.Env = append(os.Environ(), "ARDENTS_PACKAGE_VERSION=0.0.0~alpha1", "ARDENTS_PACKAGE_PROGRAM="+enrolled,
 		"ARDENTS_PACKAGE_STATIC_ROOT="+staticRoot, "ARDENTS_PACKAGE_OUTPUT="+packagePath)
 	if output, err := builder.CombinedOutput(); err != nil {
@@ -69,6 +69,12 @@ func TestUbuntuDebInstallsOnlyProgramAndStaticEnrollmentBytes(t *testing.T) {
 	installUbuntuPackage(t, packagePath, imageRoot)
 	if err := os.Chmod(imageRoot, 0o755); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"usr", "usr/bin", "usr/lib/ardents", "usr/share/ardents/enrollment/0.0.0~alpha1"} {
+		info, err := os.Stat(filepath.Join(imageRoot, name))
+		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o755 {
+			t.Fatalf("installed traversal mode for %s: %v, %v", name, info, err)
+		}
 	}
 	installed := filepath.Join(imageRoot, "usr", "lib", "ardents", "ardents")
 	launcher := filepath.Join(imageRoot, "usr", "bin", "ardents")

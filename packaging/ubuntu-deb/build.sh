@@ -4,8 +4,18 @@ set -eu
 repository=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 
 : "${ARDENTS_PACKAGE_VERSION:?ARDENTS_PACKAGE_VERSION is required}"
-: "${ARDENTS_PACKAGE_PROGRAM:?ARDENTS_PACKAGE_PROGRAM is required}"
-: "${ARDENTS_PACKAGE_STATIC_ROOT:?ARDENTS_PACKAGE_STATIC_ROOT is required}"
+pinned_bundle=false
+if [ -n "${ARDENTS_PACKAGE_BUNDLE:-}" ]; then
+  pinned_bundle=true
+  : "${ARDENTS_PACKAGE_MANIFEST_SHA256:?manifest pin required for a protected bundle}"
+  ARDENTS_PACKAGE_STATIC_ROOT=$ARDENTS_PACKAGE_BUNDLE
+else
+  : "${ARDENTS_PACKAGE_PROGRAM:?ARDENTS_PACKAGE_PROGRAM is required}"
+  : "${ARDENTS_PACKAGE_STATIC_ROOT:?ARDENTS_PACKAGE_STATIC_ROOT is required}"
+  if [ -n "${ARDENTS_PACKAGE_MANIFEST_SHA256:-}" ]; then
+    echo "a manifest pin requires an unpacked protected bundle" >&2; exit 2
+  fi
+fi
 : "${ARDENTS_PACKAGE_OUTPUT:?ARDENTS_PACKAGE_OUTPUT is required}"
 
 case "$ARDENTS_PACKAGE_VERSION" in
@@ -53,6 +63,10 @@ check_output_parent() {
 check_output_parent
 package_output="$output_parent_fd/$output_name"
 
+endpoint_artifact=$(cd "$repository" && go run -buildvcs=false ./cmd/ardents-next enrollment artifact-name ardents linux-amd64)
+if [ "$pinned_bundle" = true ]; then
+  ARDENTS_PACKAGE_PROGRAM=$ARDENTS_PACKAGE_BUNDLE/$endpoint_artifact
+fi
 if [ ! -f "$ARDENTS_PACKAGE_PROGRAM" ] || [ -L "$ARDENTS_PACKAGE_PROGRAM" ]; then
   echo "package program must be a direct regular file" >&2
   exit 2
@@ -86,15 +100,19 @@ trap 'exit 1' HUP INT TERM
 package_stage=$(mktemp -d "${TMPDIR:-/tmp}/ardents-ubuntu-deb.XXXXXX")
 output_stage=$(mktemp -d "$output_parent_fd/.ardents-deb.XXXXXX")
 
-static_destination="$package_stage/usr/share/ardents/enrollment/$ARDENTS_PACKAGE_VERSION"
-mkdir -p "$package_stage/DEBIAN" "$package_stage/usr/bin" "$package_stage/usr/lib/ardents" "$static_destination"
-printf 'Package: ardents\nVersion: %s\nSection: net\nPriority: optional\nArchitecture: amd64\nMaintainer: Ardents Network <noreply@invalid>\nDescription: Ardents Endpoint (closed alpha)\n' "$ARDENTS_PACKAGE_VERSION" > "$package_stage/DEBIAN/control"
-endpoint_artifact=$(cd "$repository" && go run -buildvcs=false ./cmd/ardents-next enrollment artifact-name ardents linux-amd64)
-for source in "$ARDENTS_PACKAGE_STATIC_ROOT"/*; do
+payload="$package_stage/payload"
+static_destination="$payload/usr/share/ardents/enrollment/$ARDENTS_PACKAGE_VERSION"
+mkdir -p "$payload/DEBIAN" "$payload/usr/bin" "$payload/usr/lib/ardents" "$static_destination"
+printf 'Package: ardents\nVersion: %s\nSection: net\nPriority: optional\nArchitecture: amd64\nMaintainer: Ardents Network <noreply@invalid>\nDescription: Ardents Endpoint (closed alpha)\n' "$ARDENTS_PACKAGE_VERSION" > "$payload/DEBIAN/control"
+for source in "$ARDENTS_PACKAGE_STATIC_ROOT"/* "$ARDENTS_PACKAGE_STATIC_ROOT"/.[!.]* "$ARDENTS_PACKAGE_STATIC_ROOT"/..?*; do
+  [ -e "$source" ] || [ -L "$source" ] || continue
   name=$(basename "$source")
   case "$name" in
     '' | *[!A-Za-z0-9._-]*) echo "package static root has an invalid entry name" >&2; exit 2 ;;
   esac
+  if [ "$pinned_bundle" = true ] && [ "$name" = "$endpoint_artifact" ]; then
+    continue
+  fi
   if [ "$name" = "$endpoint_artifact" ] || [ ! -f "$source" ] || [ -L "$source" ]; then
     echo "package static root has an invalid entry" >&2
     exit 2
@@ -104,16 +122,26 @@ done
 
 # Verify the exact staged bytes as a private, single-link Enrollment snapshot.
 # Only after validation assign the package's installation paths and modes.
+if [ "$pinned_bundle" = true ]; then
+  if [ ! -f "$static_destination/protected-endpoint.json" ] ||
+     [ "$(sha256sum "$static_destination/SHA256SUMS" | cut -d ' ' -f 1)" != "$ARDENTS_PACKAGE_MANIFEST_SHA256" ]; then
+    echo "expected a protected bundle matching the supplied manifest pin" >&2; exit 2
+  fi
+fi
 program="$static_destination/$endpoint_artifact"
 install -m 0700 "$ARDENTS_PACKAGE_PROGRAM" "$program"
 (cd "$repository" && go run -buildvcs=false ./cmd/ardents-next enrollment check-candidate "$static_destination")
-mv "$program" "$package_stage/usr/lib/ardents/ardents"
-chmod 0755 "$package_stage/usr/lib/ardents/ardents"
+mv "$program" "$payload/usr/lib/ardents/ardents"
+chmod 0755 "$payload/usr/lib/ardents/ardents"
 chmod 0644 "$static_destination"/*
-printf '%s\n' '#!/bin/sh' 'exec /usr/lib/ardents/ardents "$@"' > "$package_stage/usr/bin/ardents"
-chmod 0755 "$package_stage/usr/bin/ardents"
+printf '%s\n' '#!/bin/sh' 'exec /usr/lib/ardents/ardents "$@"' > "$payload/usr/bin/ardents"
+chmod 0755 "$payload/usr/bin/ardents"
 
-dpkg-deb --build --root-owner-group "$package_stage" "$output_stage/package.deb"
+# Package traversal modes must also work when the builder uses umask 077.
+# The enclosing temporary directory keeps the build tree private.
+find "$payload" -type d -exec chmod 0755 {} +
+chmod 0644 "$payload/DEBIAN/control"
+dpkg-deb --build --root-owner-group "$payload" "$output_stage/package.deb"
 sync -- "$output_stage/package.deb"
 check_output_parent
 # -T requires the exact output leaf and rejects every existing destination.

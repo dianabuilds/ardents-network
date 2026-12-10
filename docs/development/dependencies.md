@@ -1428,6 +1428,12 @@ artifact qualification runner. Any version or runtime use repeats this review.
 
 ## Development tools
 
+The manual Ubuntu candidate workflow uses GitHub's
+[upload-artifact v7.0.2](https://github.com/actions/upload-artifact/releases/tag/v7.0.2)
+at `cf430e030ddbb5b0abf93d22962f4752f3646cd9` to retain the public
+build inputs for seven days. The job has read-only repository access and no
+Release keys. Review the upstream action and its runtime before changing the pin.
+
 | Tool | Version | Purpose |
 |---|---:|---|
 | Go | 1.27.4 | compiler, formatter, tests, vet |
