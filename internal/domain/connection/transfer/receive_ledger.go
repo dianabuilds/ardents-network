@@ -20,7 +20,7 @@ type receiveLedger struct {
 	queueMetric        measurement.Gauge
 	generation, limit  uint64
 	base, next, readAt uint64
-	data               []byte
+	data               []byte // Allocated on first accepted Data, retained for replay.
 	dataLimit          int
 	pending            []byte // Fresh decoded bytes beyond next, in wire order.
 	terminal           bool   // The peer closed this direction and nothing is deferred.
@@ -33,7 +33,7 @@ func newReceiveLedger(generation, limit uint64) (*receiveLedger, error) {
 		return nil, ErrIntegrity
 	}
 	return &receiveLedger{queueMetric: measurement.Track(runtimeevent.ConnectionReceiveBytes), generation: generation, limit: limit,
-		data: make([]byte, logicalQueueLimit), dataLimit: wire.MaximumDataBytes}, nil
+		dataLimit: wire.MaximumDataBytes}, nil
 }
 
 // The same absolute offset addresses the same slot across Attachments. A wire
@@ -85,6 +85,9 @@ func (ledger *receiveLedger) accept(value wire.Data) error {
 		return ErrBackpressure
 	}
 	// The unread-capacity check permits overwriting only consumed history.
+	if ledger.data == nil {
+		ledger.data = make([]byte, logicalQueueLimit)
+	}
 	first, second := windowSpans(ledger.data, ledger.next, len(fresh))
 	copy(first, fresh)
 	copy(second, fresh[len(first):])
@@ -132,6 +135,9 @@ func (ledger *receiveLedger) admit() {
 func (ledger *receiveLedger) read(destination []byte) (int, error) {
 	ledger.admit()
 	n, err := ledger.readSize(len(destination))
+	if n == 0 {
+		return 0, err
+	}
 	first, second := windowSpans(ledger.data, ledger.readAt, n)
 	copy(destination, first)
 	copy(destination[len(first):], second)

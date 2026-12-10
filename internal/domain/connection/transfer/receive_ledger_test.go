@@ -9,6 +9,69 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 )
 
+func TestReceiveAllocatesWindowOnFirstAcceptedData(t *testing.T) {
+	flow, err := NewContinuous(1, 16, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, 1)
+	if n, err := flow.Read(body); n != 0 || err != nil || flow.ReadReady() {
+		t.Fatal("empty active stream supplied bytes or EOF", n, err)
+	}
+	peer := wire.Continuity{AttachmentGeneration: 2, SendEnd: 1}
+	replacement, err := flow.PrepareReplacement(2, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement.Commit()
+	stale := wire.Data{AttachmentGeneration: 1, Payload: []byte("x")}
+	if err := flow.AcceptRecord(wire.Record{Data: &stale}); !errors.Is(err, ErrIntegrity) {
+		t.Fatal("replaced Attachment admitted Data", err)
+	}
+	if flow.receive.data != nil {
+		t.Fatal("receive window allocated before first accepted Data")
+	}
+	data := wire.Data{AttachmentGeneration: 2, Payload: []byte("x")}
+	if err := flow.AcceptRecord(wire.Record{Data: &data}); err != nil {
+		t.Fatal(err)
+	}
+	if len(flow.receive.data) != logicalQueueLimit {
+		t.Fatal("first Data did not allocate the full receive window")
+	}
+	if n, err := flow.Read(body); n != 1 || err != nil || body[0] != 'x' {
+		t.Fatal("first accepted byte was not delivered", n, err, body)
+	}
+}
+
+func TestEmptyReceiveTerminalDoesNotAllocateWindow(t *testing.T) {
+	flow, err := NewContinuous(1, 16, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal := wire.Terminal{AttachmentGeneration: 1}
+	if err := flow.AcceptRecord(wire.Record{Terminal: &terminal}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := flow.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Fatal("authenticated empty Terminal did not yield EOF", n, err)
+	}
+	record, ticket, err := flow.BeginRecordWrite(wire.MaximumContinuousDataBytes)
+	want := wire.Acknowledgement{AttachmentGeneration: 1, Terminal: true}
+	if err != nil || ticket == nil || record.Acknowledgement == nil || *record.Acknowledgement != want {
+		t.Fatal("empty Terminal did not yield its receipt", record, err)
+	}
+	if err := flow.FinishRecordWrite(ticket, nil); err != nil {
+		t.Fatal(err)
+	}
+	data := wire.Data{AttachmentGeneration: 1, Payload: []byte("x")}
+	if err := flow.AcceptRecord(wire.Record{Data: &data}); !errors.Is(err, ErrIntegrity) {
+		t.Fatal("stream admitted Data after empty Terminal", err)
+	}
+	if flow.receive.data != nil {
+		t.Fatal("empty Terminal path allocated the receive window")
+	}
+}
+
 func TestReceiveReplayAcrossReplacementHasOneApplicationEffect(t *testing.T) {
 	ledger, err := newReceiveLedger(1, 12)
 	if err != nil {

@@ -886,8 +886,9 @@ delivery goes directly to its original logical Stream for the finite recovery
 proposal. The initial queue preserves completed delivery order when obsolete
 entries are removed.
 
-The Connection retains unread bytes and recent replay history in one bounded
-circular buffer. The send direction has its own bounded circular buffer for
+The Connection allocates its 256 KiB receive ring when it first admits Data.
+The ring retains unread bytes and recent replay history across Attachment
+replacement. The send direction has its own bounded circular buffer for
 unconfirmed bytes. A separate first-send cursor limits unsent Application
 data to 256 KiB. Physical completion or an authenticated acknowledgement
 advances that cursor. Only an authenticated acknowledgement releases replay
