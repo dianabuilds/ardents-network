@@ -47,6 +47,18 @@ func retainLifetime(ctx context.Context, instance Instance) (*net.UnixConn, erro
 	if err != nil || endpointUID != addr.uid || monitorUID == instance.UID {
 		return nil, errLifetime
 	}
+	// Connecting starts the monitor's independent checks. We retain the
+	// connection only when its kernel peer and both manager invocations match.
+	conn, err := connectLifetime(ctx, addr)
+	if err != nil {
+		return nil, err
+	}
+	accepted := false
+	defer func() {
+		if !accepted {
+			_ = conn.Close()
+		}
+	}()
 	unit, svc, err := readFixedUnitProperties(ctx, addr.unit, "Service", managerCall)
 	var invocation [16]byte
 	if err != nil {
@@ -62,16 +74,6 @@ func retainLifetime(ctx context.Context, instance Instance) (*net.UnixConn, erro
 		!svc.exact("CapabilityBoundingSet", "t", uint64(0)) || !svc.exact("AmbientCapabilities", "t", uint64(0)) || !svc.exact("Restart", "s", "no") {
 		return nil, errors.New("worker lifetime service identity differs")
 	}
-	conn, err := connectLifetime(ctx, addr)
-	if err != nil {
-		return nil, err
-	}
-	accepted := false
-	defer func() {
-		if !accepted {
-			_ = conn.Close()
-		}
-	}()
 	peer, err := lifetimePeer(conn)
 	if err != nil || peer.Pid <= 0 || peer.Uid != monitorUID || peer.Gid != monitorGID || !svc.exact("MainPID", "u", uint32(peer.Pid)) {
 		return nil, errLifetime

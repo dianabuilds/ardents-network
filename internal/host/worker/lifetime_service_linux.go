@@ -72,7 +72,11 @@ func serveOriginalLifetime(ctx context.Context, addr lifetimeAddress, invocation
 		!svc.exact("MainPID", "u", addr.pid) || !svc.exact("User", "s", "ardents-endpoint") || !svc.exact("Group", "s", "ardents-endpoint") {
 		return errLifetime
 	}
-	unit, _, err = readFixedUnitProperties(ctx, addr.worker, "Service", managerCall)
+	path, err := loadedUnitPath(ctx, addr.worker, managerCall)
+	if err != nil {
+		return err
+	}
+	unit, err = interfaceProperties(ctx, path, "Unit", managerCall)
 	var original [16]byte
 	if err != nil || !unit.exact("Id", "s", addr.worker) || !decodeInvocation(unit["InvocationID"], &original) || !unitDependencyList(unit, "BindsTo", "ardents-endpoint.service", addr.unit) {
 		return errLifetime

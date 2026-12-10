@@ -90,25 +90,53 @@ func readCleanupProperties(ctx context.Context, instance Instance, query manager
 }
 
 func readFixedUnitProperties(ctx context.Context, unit, kind string, query managerQuery) (properties, properties, error) {
+	// The Endpoint and its two public activation sockets have fixed manager
+	// object paths. A name-path read can load inactive configuration. Each
+	// caller independently requires the exact active service or listening socket.
+	const root = "/org/freedesktop/systemd1/unit/"
+	switch unit {
+	case "ardents-endpoint.service":
+		return readPropertiesAtPath(ctx, root+"ardents_2dendpoint_2eservice", kind, query)
+	case "ardents-text-reader.socket":
+		return readPropertiesAtPath(ctx, root+"ardents_2dtext_2dreader_2esocket", kind, query)
+	case "ardents-text-publisher.socket":
+		return readPropertiesAtPath(ctx, root+"ardents_2dtext_2dpublisher_2esocket", kind, query)
+	}
+	path, err := loadedUnitPath(ctx, unit, query)
+	if err != nil {
+		return nil, nil, err
+	}
+	return readPropertiesAtPath(ctx, path, kind, query)
+}
+
+func loadedUnitPath(ctx context.Context, unit string, query managerQuery) (string, error) {
 	var paths []string
 	answer, err := query(ctx, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "GetUnit", "s", unit)
 	if err != nil || answer.Type != "o" || json.Unmarshal(answer.Data, &paths) != nil || len(paths) != 1 || !strings.HasPrefix(paths[0], "/org/freedesktop/systemd1/unit/") {
-		return nil, nil, errors.New("document worker system manager binding is unavailable")
+		return "", errors.New("document worker system manager binding is unavailable")
 	}
-	return readPropertiesAtPath(ctx, paths[0], kind, query)
+	return paths[0], nil
 }
 
 func readPropertiesAtPath(ctx context.Context, path, kind string, query managerQuery) (properties, properties, error) {
-	var observations [2]properties
-	for index, iface := range []string{"Unit", kind} {
-		answer, err := query(ctx, path, "org.freedesktop.DBus.Properties", "GetAll", "s", "org.freedesktop.systemd1."+iface)
-		var payload []properties
-		if err != nil || answer.Type != "a{sv}" || json.Unmarshal(answer.Data, &payload) != nil || len(payload) != 1 || payload[0] == nil {
-			return nil, nil, errors.New("document worker effective properties are unavailable")
-		}
-		observations[index] = payload[0]
+	unit, err := interfaceProperties(ctx, path, "Unit", query)
+	if err != nil {
+		return nil, nil, err
 	}
-	return observations[0], observations[1], nil
+	service, err := interfaceProperties(ctx, path, kind, query)
+	if err != nil {
+		return nil, nil, err
+	}
+	return unit, service, nil
+}
+
+func interfaceProperties(ctx context.Context, path, kind string, query managerQuery) (properties, error) {
+	answer, err := query(ctx, path, "org.freedesktop.DBus.Properties", "GetAll", "s", "org.freedesktop.systemd1."+kind)
+	var payload []properties
+	if err != nil || answer.Type != "a{sv}" || json.Unmarshal(answer.Data, &payload) != nil || len(payload) != 1 || payload[0] == nil {
+		return nil, errors.Join(errors.New("document worker effective properties are unavailable"), err)
+	}
+	return payload[0], nil
 }
 
 // managerCall reaches only the installed system manager on the local system
