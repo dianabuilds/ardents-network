@@ -14,7 +14,7 @@
 //   - Byte Stream: LaunchByteStreamReader and LaunchByteStreamPublisher in
 //     byte_stream_linux.go bind Byte Stream INIT and its own observer. The
 //     original qualified Operation transfers one pair of ports in byte_stream.go.
-//   - Stream Qualification: stream_qualification_linux.go owns its fixed
+//   - Stream Qualification: stream_qualification_linux_test.go owns its fixed
 //     inventory, INIT/READY and single transfer. The installed qualification
 //     test is the only admitted caller.
 //

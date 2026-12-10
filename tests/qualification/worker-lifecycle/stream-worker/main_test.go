@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/dianabuilds/ardents-network/internal/application/streamqualification"
+	"github.com/dianabuilds/ardents-network/tests/qualification/worker-lifecycle/streamqualification"
 )
 
 func TestWorkerEntrypointsAcceptOnlyTheirFixedRole(t *testing.T) {

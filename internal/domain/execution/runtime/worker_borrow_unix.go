@@ -64,12 +64,6 @@ func (borrow *workerBorrow) Close() error {
 	return borrow.closeErr
 }
 
-// streamOperationCheck rechecks the exact original Stream qualification
-// operation. It is the qualification bridge's distinct check hook.
-func streamOperationCheck(_ *Invocation, operation *Operation) error {
-	return operation.Check()
-}
-
 // readerOperationCheck rechecks the original reader caller and the exact original
 // ordinary Reader operation. It is the Text reader bridge's distinct check hook;
 // it consults the reader caller, which the Stream qualification check never does.

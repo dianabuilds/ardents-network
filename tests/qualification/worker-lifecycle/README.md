@@ -36,7 +36,7 @@ invoked as `sh run-ubuntu.sh stream-activation` with the same independent
 ARDENTS_TEXT_LIFECYCLE_SHA256 and ARDENTS_TEXT_LIFECYCLE_UNIT_SHA256 digests.
 It runs TestInstalledStreamWorkerActivation from the successor worker package
 test binary: build it outside the repository with
-go test -c -tags document_worker_installed -trimpath -buildvcs=false -o OUTPUT ./internal/host/worker
+go test -c -tags stream_worker_installed -trimpath -buildvcs=false -o OUTPUT ./internal/host/worker
 and install it root:root mode 0555 at
 /usr/lib/ardents/qualification/worker-stream.test. The temporary unit has the
 same shape and ExecStart flags with
@@ -66,11 +66,11 @@ invoked as `sh run-ubuntu.sh stream-qualification` with the same independent
 digests and the same installed stream qualification inventory prerequisite. It
 runs TestInstalledStreamQualificationSeam from the successor execution/runtime
 package test binary: build it outside the repository with
-go test -c -tags document_worker_installed -trimpath -buildvcs=false -o OUTPUT ./internal/domain/execution/runtime
+go test -c -tags stream_worker_installed -trimpath -buildvcs=false -o OUTPUT ./internal/domain/execution/runtime
 and install it root:root mode 0555 at
 /usr/lib/ardents/qualification/execution-runtime.test. The temporary unit has the
 same shape and ExecStart flags with
--test.run=^TestInstalledStreamQualificationSeam$. The test proves the trusted
+-test.run=^TestInstalledStreamQualificationSeam$. The tagged test harness owns the single-use observation and reuses the real Execution launch. It proves the trusted
 LaunchStreamQualification seam (stream worker activation, fixed INIT/READY,
 installed reobservation), the text inventory's refusal of the qualification
 unit, the one-use RunStreamConnections handoff guards, the bridge entry over the

@@ -23,6 +23,19 @@ func explicitImportResult(allowed bool) importPermission {
 }
 
 func sourceImportBoundaryPermits(source, dependency string) bool {
+	const streamQualification = "tests/qualification/worker-lifecycle/streamqualification"
+	if dependency == modulePath+"/"+streamQualification {
+		switch source {
+		case "tests/qualification/worker-lifecycle/stream-worker/main.go",
+			"tests/qualification/worker-lifecycle/stream-worker/main_test.go",
+			"internal/host/worker/stream_activation_installed_linux_test.go",
+			"internal/domain/execution/runtime/stream_qualification_installed_linux_test.go",
+			"internal/domain/execution/runtime/stream_qualification_linux_test.go",
+			"internal/domain/execution/runtime/stream_qualification_input_linux_test.go":
+			return true
+		}
+		return path.Dir(source) == streamQualification && strings.HasSuffix(source, "_test.go")
+	}
 	const diagnosticRunner = "internal/diagnostics/runner"
 	if dependency == modulePath+"/"+diagnosticRunner {
 		// The former command was not importable. Keep the one real caller
@@ -572,12 +585,6 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		return true
 	}
 	if (source == "internal/domain/execution/runtime/document_publisher_linux.go" || source == "internal/domain/execution/runtime/document_publisher_handoff.go" || source == "internal/domain/execution/runtime/hostile_snapshot_installed_linux_test.go") && dependency == modulePath+"/internal/application/endpointstream" {
-		return true
-	}
-	if source == "internal/host/worker/stream_activation_installed_linux_test.go" && dependency == modulePath+"/internal/application/streamqualification" {
-		return true
-	}
-	if (source == "internal/domain/execution/runtime/stream_qualification_input.go" || source == "internal/domain/execution/runtime/stream_qualification_linux.go" || source == "internal/domain/execution/runtime/stream_qualification_other.go" || source == "internal/domain/execution/runtime/stream_qualification_installed_linux_test.go") && dependency == modulePath+"/internal/application/streamqualification" {
 		return true
 	}
 	if (source == "internal/domain/connection/stream.go" || source == "internal/domain/connection/stream_retirement.go" || source == "internal/domain/connection/stream_handoff_test.go" || source == "internal/domain/connection/stream_retirement_test.go" || source == "internal/domain/connection/stream_read_ahead_test.go") && dependency == modulePath+"/internal/application/endpointstream" {

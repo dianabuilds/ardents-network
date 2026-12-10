@@ -14,9 +14,8 @@ import (
 
 // workerProtocol selects one fixed root-installed worker inventory and its INIT
 // and reobservation protocol. It is private: ordinary document composition uses the
-// document protocol through Launch/LaunchReader/LaunchPublisher, and the trusted
-// qualification composition uses the stream protocol through
-// LaunchStreamQualification. No caller-visible inventory selector exists.
+// document protocol through Launch/LaunchReader/LaunchPublisher, and the installed
+// qualification test uses the same lifecycle with its fixed test protocol. No caller-visible inventory selector exists.
 type workerProtocol interface {
 	activate(ctx context.Context, role string) (*worker.Activation, error)
 	initialize(ctx context.Context, attachment *worker.Attachment, nonce [32]byte, role string) error

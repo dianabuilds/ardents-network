@@ -21,8 +21,8 @@ func TestStreamWorkerActivationHasOnlyTrustedCallers(t *testing.T) {
 	root := repositoryRoot(t)
 	workerPackage := modulePath + "/internal/host/worker"
 	allowed := map[string]bool{
-		"internal/host/worker/stream_activation_installed_linux_test.go":  true,
-		"internal/domain/execution/runtime/stream_qualification_linux.go": true,
+		"internal/host/worker/stream_activation_installed_linux_test.go":       true,
+		"internal/domain/execution/runtime/stream_qualification_linux_test.go": true,
 	}
 	walk(t, root, func(filename string, entry os.DirEntry) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
@@ -72,6 +72,20 @@ func TestStreamWorkerActivationHasOnlyTrustedCallers(t *testing.T) {
 			return true
 		})
 	})
+}
+
+// TestStreamQualificationIsExcludedFromOrdinaryBuilds checks source selection
+// without requiring either native systemd or execution of a foreign binary.
+func TestStreamQualificationIsExcludedFromOrdinaryBuilds(t *testing.T) {
+	const host = "internal/host/worker/stream_activation_installed_linux.go"
+	const runtime = "internal/domain/execution/runtime/stream_qualification_linux_test.go"
+	const constraint = "//go:build linux && amd64 && stream_worker_installed\n"
+	root := repositoryRoot(t)
+	for _, source := range []string{host, runtime} {
+		if !strings.HasPrefix(string(readProjectFile(t, root, source)), constraint) {
+			t.Errorf("%s escaped its installed Stream profile", source)
+		}
+	}
 }
 
 // The trusted Stream qualification runtime seams (LaunchStreamQualification /
