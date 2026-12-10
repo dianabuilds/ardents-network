@@ -402,6 +402,7 @@ func TestByteStreamDestinationReturnsBufferAfterLastPartialWrite(t *testing.T) {
 		incoming <- workerFrame{kind: 4, id: 3}
 		free := make(chan []byte, 1)
 		steps := make(chan struct{})
+		defer close(steps)
 		port := &partialRelayDestination{relayPort: &relayPort{}, steps: steps}
 		done := make(chan error, 1)
 		go func() {
@@ -425,7 +426,11 @@ func TestByteStreamDestinationReturnsBufferAfterLastPartialWrite(t *testing.T) {
 			if len(free) != 0 {
 				t.Fatal("pending Write lost exclusive ownership")
 			}
-			steps <- struct{}{}
+			select {
+			case steps <- struct{}{}:
+			case err := <-done:
+				t.Fatalf("destination finished before its last write: %v", err)
+			}
 		}
 		if err := <-done; err != nil || !port.eof {
 			t.Fatalf("destination completion = %v, EOF = %v", err, port.eof)
@@ -439,6 +444,31 @@ type partialRelayDestination struct {
 }
 
 func (p *partialRelayDestination) Write(b []byte) (int, error) {
-	<-p.steps
+	if _, ok := <-p.steps; !ok {
+		return 0, io.ErrClosedPipe
+	}
 	return p.received.Write(b[:1])
+}
+
+func TestByteStreamExcessDATAPreservesBodyReadError(t *testing.T) {
+	var encoded bytes.Buffer
+	if err := writeWorkerFrame(&encoded, workerFrame{kind: 2, id: 1, body: []byte("abcd")}); err != nil {
+		t.Fatal(err)
+	}
+	// All destination slots are still held by earlier DATA.
+	buffers := [2]chan []byte{make(chan []byte, workerRelayFrames), make(chan []byte, workerRelayFrames)}
+	for _, tc := range []struct {
+		name string
+		n    int
+		want error
+	}{
+		{"complete", encoded.Len(), errWorkerRelayProtocol},
+		{"truncated", encoded.Len() - 1, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := readWorkerRelayFrame(bytes.NewReader(encoded.Bytes()[:tc.n]), buffers); !errors.Is(err, tc.want) {
+				t.Fatalf("read exhausted DATA: got %v, want %v", err, tc.want)
+			}
+		})
+	}
 }
