@@ -26,8 +26,13 @@ func readPermissionResponse(path string) ([]byte, error) {
 	return readPermissionResponseAnchored(path, nil)
 }
 
-func awaitPermissionResponse(ctx context.Context, path string, digest [32]byte, deadline time.Time, holder *stock.Owner, check func() error) error {
-	return awaitPermissionResponseAnchored(ctx, path, digest, deadline, holder, check, nil)
+func awaitPermissionResponse(ctx context.Context, path string, digest [32]byte, deadline time.Time, holder *stock.Owner, check func() error) (result error) {
+	parent, err := openPermissionParent(path)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, parent.root.Close()) }()
+	return awaitPermissionResponseAnchored(ctx, path, digest, deadline, holder, check, parent)
 }
 
 func retirePermissionHandover(requestPath, responsePath string, check func() error) (err error) {
@@ -141,6 +146,12 @@ func TestInstalledPermissionWaitRefusesParentReplacedAfterPublication(t *testing
 }
 
 func TestInstalledPermissionHandoverImportsSignedResponse(t *testing.T) {
+	t.Run("original-parent", func(t *testing.T) { verifyPermissionHandoverCommit(t, false) })
+	t.Run("parent-replaced-during-stock-observation", func(t *testing.T) { verifyPermissionHandoverCommit(t, true) })
+}
+
+func verifyPermissionHandoverCommit(t *testing.T, replaceParent bool) {
+	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
 	facts, _ := participantStockFactsAt(t, now, 1)
 	public, key, err := ed25519.GenerateKey(rand.Reader)
@@ -149,7 +160,22 @@ func TestInstalledPermissionHandoverImportsSignedResponse(t *testing.T) {
 	}
 	defer clear(key)
 	copy(facts.IssuanceAuthorityKey[:], public)
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	replaceOnObservation := false
 	holder, err := stock.Open(t.TempDir(), admission.AllocationUser, func() (admission.AuthorityFacts, time.Time, error) {
+		if replaceOnObservation {
+			replaceOnObservation = false
+			if err := os.Rename(directory, directory+"-original"); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(directory + "-original") })
+			if err := os.Mkdir(directory, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
 		return facts, now, nil
 	})
 	if err != nil {
@@ -170,10 +196,6 @@ func TestInstalledPermissionHandoverImportsSignedResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	directory := t.TempDir()
-	if err := os.Chmod(directory, 0700); err != nil {
-		t.Fatal(err)
-	}
 	parent, err := openPermissionParent(filepath.Join(directory, "request"))
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +208,18 @@ func TestInstalledPermissionHandoverImportsSignedResponse(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(directory, "response"), response, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := awaitPermissionResponseAnchored(t.Context(), filepath.Join(directory, "response"), digest, permission.NotAfter, holder, check, parent); err != nil {
+	replaceOnObservation = replaceParent
+	err = awaitPermissionResponseAnchored(t.Context(), filepath.Join(directory, "response"), digest, permission.NotAfter, holder, check, parent)
+	if replaceParent {
+		if err == nil || !strings.Contains(err.Error(), "permission parent changed") || replaceOnObservation {
+			t.Fatalf("handover replacement at commit was not refused: %v", err)
+		}
+		if holder.Status().Accepted || holder.CheckPermission(t.Context(), facts, now) == nil {
+			t.Fatal("refused handover left a live permission in the original Stock")
+		}
+		return
+	}
+	if err != nil {
 		t.Fatalf("signed Permission was refused: %v", err)
 	}
 	if err := holder.CheckPermission(t.Context(), facts, now); err != nil {

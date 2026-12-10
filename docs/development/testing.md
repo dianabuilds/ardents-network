@@ -1894,12 +1894,14 @@ to retain its exact lower physical owner. These are framing controls; actual
 Descriptor State/caller retirement uses genuine command composition on both
 selected Carriers.
 
-- `make unit` runs the positive deterministic package inventory, including the
-  canonical Network epoch fixture, with one explicit 15-minute terminal timeout
-  per package. The retained 256-stream
-  Linux Endpoint setup stays in that profile; exceeding the bound fails with
-  the Go runtime's goroutine dump.
-- `make e2e` runs the positive local process package inventory.
+- `make unit` runs the local subset of the deterministic package inventory.
+  `make clocked-unit` runs the packages listed in
+  `tests/profiles/clocked-unit-packages.txt`, including the retained Linux
+  Endpoint setup, in a disposable environment with managed guest time. Both
+  targets give each package 15 minutes. Exceeding that bound fails with the Go
+  runtime's goroutine dump.
+- `make e2e` runs the process package inventory in a disposable environment
+  through the same guest clock runner.
   After the Source command cutover, retained old Endpoint/Node client regressions
   use genuine old State/Source owners over independently prepared fixture roots,
   with actual TLS serving and joined Close. They import no new runtime and do not
@@ -4031,9 +4033,11 @@ that participant:
   controller positions both guest clocks before creating signed Network inputs,
   pauses the Publisher after its first bounded payload prefix, and verifies that
   both original JOIN side admissions and original absolute deadlines were
-  established in the preceding window. It approves the same participants'
-  fresh role requests with the independent fixture authority, checks acceptance
-  by their original InvocationIDs, then resumes the same CLI stream. The
+  established in the preceding window. After the boundary, the same CLI stream
+  sends a second bounded portion from its existing reserve while the fresh
+  Permissions are still pending. The controller then approves the original
+  participants' exact requests with the independent fixture authority, checks
+  acceptance by their original InvocationIDs, and releases the rest of the file. The
   receiving oracle compares original side identities and deadlines at refill,
   and the driver checks delivered size and SHA-256, successful Terminal and
   release of the paid JOIN reserve. The original hour of the physical hosts

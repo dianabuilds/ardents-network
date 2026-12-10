@@ -170,8 +170,11 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 					publisherStream = endpointfixture.NewMeasuredJourneyOutput()
 					process.Stdin = command.Stream.PacedReader(publisherCtx)
 					if command.PermissionRollover {
-						process.Stdin = io.MultiReader(io.LimitReader(process.Stdin, 256<<10), &continuedJourneyInput{ctx: publisherCtx, source: process.Stdin,
-							resume: filepath.Join(participant.Base, "rollover-resume")})
+						source := process.Stdin
+						reserve := &continuedJourneyInput{ctx: publisherCtx, source: source, resume: filepath.Join(participant.Base, "rollover-reserve")}
+						refill := &continuedJourneyInput{ctx: publisherCtx, source: source, resume: filepath.Join(participant.Base, "rollover-resume")}
+						process.Stdin = io.MultiReader(io.LimitReader(source, endpointfixture.RolloverProbeBytes),
+							io.LimitReader(reserve, endpointfixture.RolloverProbeBytes), refill)
 					}
 					process.Stdout = publisherStream
 				}
@@ -222,7 +225,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 					stream := endpointfixture.NewMeasuredJourneyOutput()
 					process.Stdin, process.Stdout = command.Stream.PacedReader(t.Context()), stream
 					if command.PermissionRollover {
-						process.Stdout = &journeyFirstPayload{out: stream, path: filepath.Join(participant.Base, "rollover-first-byte")}
+						process.Stdout = &journeyRolloverOutput{out: stream, parent: participant.Base, partBytes: endpointfixture.RolloverProbeBytes}
 					}
 					err = process.Run()
 					stream.Finish()

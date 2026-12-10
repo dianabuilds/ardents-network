@@ -7,11 +7,12 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 )
 
-// continuedJourneyInput holds later bytes until the same installed participants
-// have imported their next-window permissions. The prefix bytes travel first.
+// continuedJourneyInput holds the next segment of the same input until the
+// controller finishes observing the preceding phase.
 type continuedJourneyInput struct {
 	ctx    context.Context
 	source io.Reader
@@ -42,18 +43,32 @@ func (input *continuedJourneyInput) Read(body []byte) (int, error) {
 	return input.source.Read(body)
 }
 
-// journeyFirstPayload signals the controller only after the installed CLI
-// has delivered genuine body bytes from its original Stream.
-type journeyFirstPayload struct {
-	out  io.Writer
-	path string
+// journeyRolloverOutput records genuine CLI output at both probe boundaries.
+type journeyRolloverOutput struct {
+	out       io.Writer
+	parent    string
+	partBytes int
+	written   int
 }
 
-func (output *journeyFirstPayload) Write(body []byte) (int, error) {
+func (output *journeyRolloverOutput) Write(body []byte) (int, error) {
 	n, err := output.out.Write(body)
-	if err == nil && n != 0 && output.path != "" {
-		err = os.WriteFile(output.path, nil, 0600)
-		output.path = ""
+	before := output.written
+	output.written += n
+	if err == nil {
+		for i, phase := range []string{"rollover-first-payload", "rollover-reserve-payload"} {
+			boundary := (i + 1) * output.partBytes
+			if before < boundary && output.written >= boundary {
+				stamp := time.Now().UTC().Format(time.RFC3339Nano)
+				path := filepath.Join(output.parent, phase)
+				if err := os.WriteFile(path+".pending", []byte(stamp), 0600); err != nil {
+					return n, err
+				}
+				if err := os.Rename(path+".pending", path); err != nil {
+					return n, err
+				}
+			}
+		}
 	}
 	return n, err
 }

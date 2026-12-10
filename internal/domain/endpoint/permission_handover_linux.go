@@ -275,20 +275,9 @@ func ownsPrivatePermissionPath(info os.FileInfo, directory bool) bool {
 }
 
 // awaitPermissionResponse reads the original response and asks Stock to admit it for
-// the exact request digest. The participant checks preparation and Network authority around that handoff.
-func awaitPermissionResponseAnchored(ctx context.Context, path string, digest [32]byte, deadline time.Time, holder *stock.Owner, check func() error, parent *permissionParent) (result error) {
-	if parent == nil {
-		var err error
-		parent, err = openPermissionParent(path)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			if closeErr := parent.root.Close(); closeErr != nil {
-				result = errors.Join(result, closeErr)
-			}
-		}()
-	}
+// the exact request digest. The final participant check precedes the Stock
+// commit, so a refused handover cannot make the new permission available.
+func awaitPermissionResponseAnchored(ctx context.Context, path string, digest [32]byte, deadline time.Time, holder *stock.Owner, check func() error, parent *permissionParent) error {
 	bounded, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	tick := time.NewTicker(100 * time.Millisecond)
@@ -306,9 +295,11 @@ func awaitPermissionResponseAnchored(ctx context.Context, path string, digest [3
 				clear(raw)
 				return err
 			}
-			err = holder.ImportContext(bounded, digest, raw)
+			err = holder.ImportBound(bounded, digest, raw, func() error {
+				return errors.Join(bounded.Err(), check(), parent.current())
+			})
 			clear(raw)
-			return errors.Join(err, check(), parent.current())
+			return err
 		}
 		if err != errPermissionResponsePending {
 			return err

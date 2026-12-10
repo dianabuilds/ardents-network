@@ -74,7 +74,7 @@ func TestProfileScriptsDoNotReadWallClockPhase(t *testing.T) {
 	}
 }
 
-var scriptClockPhase = regexp.MustCompile(`\bdate[ \t]+(?:(?:-u|--utc)[ \t]+)?['"]?\+%[HM](?:[ \t)'";]|$)|(?i:\(Get-Date[^)]*\)\.(?:Hour|Minute)\b)|\bdatetime\.now\([^)]*\)\.(?:hour|minute)\b`)
+var scriptClockPhase = regexp.MustCompile(`\bdate[ \t]+(?:(?:-u|--utc)[ \t]+)?['"]?\+%[HM](?:[:.]?%[HMSN])*(?:[ \t)'";]|$)|(?i:\(Get-Date[^)]*\)\.(?:Hour|Minute)\b)|\bdatetime\.now\([^)]*\)\.(?:hour|minute)\b`)
 
 func scriptReadsWallClockPhase(line string) bool {
 	return !strings.HasPrefix(strings.TrimSpace(line), "#") && scriptClockPhase.MatchString(line)
@@ -89,16 +89,16 @@ func wallClockHourDependencies(positions *token.FileSet, file *ast.File) []token
 		if synthetic[node] {
 			return false
 		}
+		var condition ast.Expr
 		switch node := node.(type) {
 		case *ast.FuncDecl:
 			if node.Name.Name == "WaitAdmissionHour" {
 				violations = append(violations, node.Pos())
 			}
 		case *ast.IfStmt:
-			facts := bindings.calendarFactsOf(node.Cond, timePackage)
-			if facts.wall && (facts.phase || facts.aligned && facts.equal) {
-				violations = append(violations, node.Cond.Pos())
-			}
+			condition = node.Cond
+		case *ast.ForStmt:
+			condition = node.Cond
 		case *ast.CallExpr:
 			selector, ok := node.Fun.(*ast.SelectorExpr)
 			if !ok {
@@ -126,6 +126,13 @@ func wallClockHourDependencies(positions *token.FileSet, file *ast.File) []token
 				} else if facts := bindings.calendarFactsOf(node, timePackage); facts.wall && facts.aligned && facts.addedHour {
 					violations = append(violations, node.Pos())
 				}
+			}
+		}
+		if condition != nil {
+			facts := bindings.calendarFactsOf(condition, timePackage)
+			if facts.wall && (facts.phase || facts.aligned && facts.equal) ||
+				bindings.comparesAlignedClock(condition, timePackage) {
+				violations = append(violations, condition.Pos())
 			}
 		}
 		return true
@@ -253,6 +260,27 @@ type calendarFacts struct {
 	wall, aligned, phase, addedHour, equal bool
 }
 
+func (bindings clockBindings) comparesAlignedClock(condition ast.Expr, timePackage string) bool {
+	comparison, ok := condition.(*ast.BinaryExpr)
+	if !ok || comparison.Op != token.EQL && comparison.Op != token.NEQ {
+		return false
+	}
+	for _, operand := range []ast.Expr{comparison.X, comparison.Y} {
+		call, ok := operand.(*ast.CallExpr)
+		if !ok {
+			continue
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if ok && (selector.Sel.Name == "Truncate" || selector.Sel.Name == "Round") {
+			facts := bindings.calendarFactsOf(operand, timePackage)
+			if facts.wall && facts.aligned {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Follow simple local bindings so naming a boundary or duration does not
 // hide the same dependency. This check is not an interprocedural analysis.
 func (bindings clockBindings) calendarFactsOf(expression ast.Expr, timePackage string) calendarFacts {
@@ -342,6 +370,16 @@ func TestWallClockHourDependencyCases(t *testing.T) {
 		{"current hour equality gate", `func run(start clock.Time) {
 			if !clock.Now().Truncate(clock.Hour).Equal(start) { panic("too late") }
 		}`, 1},
+		{"current UTC minute loop", `func run() {
+			for clock.Now().UTC().Minute() == 59 { clock.Sleep(clock.Second) }
+		}`, 1},
+		{"current UTC hour loop", `func run(start clock.Time) {
+			for clock.Now().UTC().Truncate(clock.Hour) == start { clock.Sleep(clock.Second) }
+		}`, 1},
+		{"controlled minute loop", `func run() {
+			fixtureNow := clock.Unix(1800000000, 0)
+			for fixtureNow.UTC().Minute() == 59 { fixtureNow = fixtureNow.Add(clock.Minute) }
+		}`, 0},
 		{"wire equality after selecting the current hour", `func run(expected []byte) {
 			wire := prepare(clock.Now().Truncate(clock.Hour))
 			if !bytes.Equal(wire, expected) { panic("changed wire data") }
@@ -390,6 +428,9 @@ func TestScriptWallClockPhaseCases(t *testing.T) {
 	}{
 		{`minute=$(date -u '+%M')`, true},
 		{`hour=$$(date --utc +%H)`, true},
+		{`while test "$(date -u +%H:%M)" = "03:59"; do sleep 1; done`, true},
+		{`clock=$(date --utc '+%H:%M:%S')`, true},
+		{`date -u +%Y-%m-%dT%H:%M:%SZ`, false},
 		{`if ((Get-Date).Minute -gt 45) { exit 2 }`, true},
 		{`if datetime.now(timezone.utc).minute == 59:`, true},
 		{`date -u -Ins`, false},

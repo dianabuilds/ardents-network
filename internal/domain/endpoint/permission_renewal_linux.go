@@ -20,7 +20,7 @@ type participantPermission struct {
 
 // exchange uses the same anchored handover for startup and a later window.
 // Only the original Stock can verify the response and adopt the signed grant.
-func (grant *participantPermission) exchange(ctx context.Context, observe func() (admission.AuthorityFacts, time.Time, error), check func() error, report func(context.Context, Progress) error) (requested bool, result error) {
+func (grant *participantPermission) exchange(ctx context.Context, observe func() (admission.AuthorityFacts, time.Time, error), check func() error, report func(context.Context, Progress) error) (refused bool, result error) {
 	original, observedAt, err := observe()
 	if err != nil {
 		return false, errors.Join(ErrUnavailable, err)
@@ -71,9 +71,9 @@ func (grant *participantPermission) exchange(ctx context.Context, observe func()
 		return true, err
 	}
 	if err := report(bounded, Progress{Phase: "permission-accepted", Role: grant.name, Digest: digest}); err != nil {
-		return true, permissionProgressError(ctx, err)
+		return false, permissionProgressError(ctx, err)
 	}
-	return true, nil
+	return false, nil
 }
 
 func permissionProgressError(ctx context.Context, err error) error {
@@ -97,8 +97,8 @@ func (grant *participantPermission) renew(ctx context.Context, observe func() (a
 		if time.Now().Before(grant.end) {
 			continue
 		}
-		requested, err := grant.exchange(ctx, observe, check, report)
-		if requested && err != nil && ctx.Err() == nil {
+		refused, err := grant.exchange(ctx, observe, check, report)
+		if refused && err != nil && ctx.Err() == nil {
 			// The refused exchange supplies no Stock. Existing work may still
 			// finish from its already-admitted reserve under the original bounds.
 			_ = report(ctx, Progress{Phase: "permission-renewal"})

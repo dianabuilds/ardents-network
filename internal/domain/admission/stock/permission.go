@@ -67,7 +67,7 @@ type requestScope struct {
 
 func newRequestScope(profile admission.AuthorityFacts, now time.Time,
 	role admission.AllocationRole, maxima [3]uint32) (requestScope, error) {
-	window := now.Truncate(time.Hour)
+	window := now.UTC().Truncate(time.Hour)
 	if window.Before(profile.NotBefore) || window.Add(time.Hour).After(profile.NotAfter) {
 		return requestScope{}, errors.New("admission permission hour is outside current authority")
 	}

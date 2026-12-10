@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -1323,11 +1324,7 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 	endpointfixture.SendPairMessage(t, peers[1], endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &empty, PermissionRollover: true})
 	ctx, cancel := context.WithTimeout(t.Context(), 65*time.Second)
 	defer cancel()
-	rollover.wait(t, ctx, func() bool {
-		_, err := os.Stat(filepath.Join(bases[1], "rollover-first-byte"))
-		return err == nil
-	})
-	prefixAt := time.Now().UTC()
+	prefixAt := rollover.payloadAt(t, ctx, filepath.Join(bases[1], "rollover-first-payload"))
 	if !prefixAt.Before(rollover.boundary) || proof.joinAccepted.Load() != 2 || proof.joinRefilled.Load() != 0 {
 		t.Fatal("no original paid JOIN payload before the controlled boundary", prefixAt)
 	}
@@ -1339,12 +1336,27 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 	if len(originalEnds) != 2 || !originalEnds[0].After(rollover.boundary) || !originalEnds[1].After(rollover.boundary) {
 		t.Fatal("the original JOIN did not reserve work across the boundary", originalEnds)
 	}
-	t.Logf("original JOIN first payload UTC=%s, original deadlines=%v", prefixAt.Format(time.RFC3339Nano), originalEnds)
+	t.Logf("original JOIN first %d payload bytes UTC=%s, original deadlines=%v", endpointfixture.RolloverProbeBytes, prefixAt.Format(time.RFC3339Nano), originalEnds)
 	participants := [...]string{"publisher", "reader"}
-	for i, host := range []string{publisher, ""} {
-		for _, role := range []string{"reader", "publisher"} {
+	hosts := [...]string{publisher, ""}
+	roles := [...]string{"reader", "publisher"}
+	var requests [2][2][]byte
+	for i, host := range hosts {
+		for j, role := range roles {
 			t.Logf("awaiting next-window Permission on %s Endpoint for %s allocation", participants[i], role)
-			rollover.approveRunning(t, ctx, host, bases[i], identities[i][1], approvalRoots[i], role, f)
+			requests[i][j] = rollover.pendingRequest(t, ctx, host, bases[i], role)
+		}
+	}
+	rollover.run(t, ctx, publisher, "touch "+filepath.Join(bases[0], "rollover-reserve"))
+	reserveAt := rollover.payloadAt(t, ctx, filepath.Join(bases[1], "rollover-reserve-payload"))
+	if reserveAt.Before(rollover.boundary) || proof.joinAccepted.Load() != 2 || proof.joinRefilled.Load() != 0 {
+		t.Fatal("existing JOIN reserve did not deliver payload while fresh Permissions were pending", reserveAt)
+	}
+	t.Logf("original JOIN delivered %d additional payload bytes from existing reserve UTC=%s, with fresh Permissions pending and zero refills",
+		endpointfixture.RolloverProbeBytes, reserveAt.Format(time.RFC3339Nano))
+	for i, host := range hosts {
+		for j, role := range roles {
+			rollover.approveRunning(t, ctx, host, bases[i], identities[i][1], approvalRoots[i], role, requests[i][j], f)
 		}
 	}
 	rollover.run(t, ctx, publisher, "touch "+filepath.Join(bases[0], "rollover-resume"))
@@ -1364,16 +1376,20 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 		prefixAt.Format(time.RFC3339Nano), originalEnds, time.Now().UTC().Format(time.RFC3339Nano), reader.Proof.Bytes, reader.Proof.SHA256)
 }
 
-func (rollover installedPermissionRollover) approveRunning(t *testing.T, ctx context.Context, host, base, invocation, journal, role string, f *networkAdmissionFixture) {
-	t.Helper()
+func rolloverHandoverParent(base, role string) string {
 	dir := "permission"
 	if role == "publisher" {
 		dir = "publisher-permission"
 	}
-	parent := filepath.Join(base, dir)
+	return filepath.Join(base, dir)
+}
+
+func (rollover installedPermissionRollover) pendingRequest(t *testing.T, ctx context.Context, host, base, role string) []byte {
+	t.Helper()
+	parent := rolloverHandoverParent(base, role)
 	var request []byte
 	rollover.wait(t, ctx, func() bool {
-		raw := rollover.run(t, ctx, host, "if test -f "+parent+"/request; then cat "+parent+"/request 2>/dev/null || test ! -e "+parent+"/request; fi")
+		raw := rollover.run(t, ctx, host, "if test -f "+parent+"/request && test ! -e "+parent+"/response; then cat "+parent+"/request 2>/dev/null || test ! -e "+parent+"/request; fi")
 		decoded, err := admission.DecodePermissionRequest(raw)
 		if err == nil && decoded.Permission.NotBefore.Equal(rollover.boundary) {
 			request = raw
@@ -1382,6 +1398,31 @@ func (rollover installedPermissionRollover) approveRunning(t *testing.T, ctx con
 		return false
 	})
 	rollover.wait(t, ctx, func() bool { return !time.Now().Before(rollover.boundary) })
+	return request
+}
+
+func (rollover installedPermissionRollover) payloadAt(t *testing.T, ctx context.Context, path string) time.Time {
+	t.Helper()
+	var at time.Time
+	rollover.wait(t, ctx, func() bool {
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+		if err == nil {
+			at, err = time.Parse(time.RFC3339Nano, string(raw))
+		}
+		if err != nil {
+			t.Fatal("read original CLI payload time", err)
+		}
+		return true
+	})
+	return at
+}
+
+func (rollover installedPermissionRollover) approveRunning(t *testing.T, ctx context.Context, host, base, invocation, journal, role string, request []byte, f *networkAdmissionFixture) {
+	t.Helper()
+	parent := rolloverHandoverParent(base, role)
 	response := rollover.approve(t, journal, role, request, f)
 	// Root places only the independently signed response in this fixture's
 	// pre-existing private directory. Use one no-replace rename so a reader

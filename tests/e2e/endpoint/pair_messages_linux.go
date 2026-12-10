@@ -15,6 +15,10 @@ import (
 	"testing"
 )
 
+// RolloverProbeBytes is the size of each of the two short payloads delivered
+// before the fixture releases the remainder of the file.
+const RolloverProbeBytes = 256 << 10
+
 // PairMessage belongs to the local test controller.
 // It carries public signed inputs, actual permission requests/responses and
 // explicit fixture commands. No private key, live owner or accepting flag is sent.
