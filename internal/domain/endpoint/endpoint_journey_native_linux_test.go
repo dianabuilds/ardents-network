@@ -1126,6 +1126,31 @@ func crossHostRequireAbsentEndpoint(t *testing.T, publisherSSH string) {
 // forward-compatibility assumption across hosts.
 func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, string) {
 	t.Helper()
+	if staged := os.Getenv("ARDENTS_XH_PREBUILT_DIR"); staged != "" {
+		if !filepath.IsAbs(staged) {
+			t.Fatal("invalid environment: installed Journey artifact directory must be absolute")
+		}
+		paths := [3]string{}
+		for i, name := range [...]string{"journey.test", "ardents-next", "ardents-document-worker"} {
+			paths[i] = filepath.Join(staged, name)
+			want := os.Getenv([...]string{"ARDENTS_XH_PARTICIPANT_SHA256", "ARDENTS_XH_ENDPOINT_SHA256", "ARDENTS_XH_WORKER_SHA256"}[i])
+			info, err := os.Lstat(paths[i])
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || len(want) != sha256.Size*2 {
+				t.Fatal("invalid environment: missing pinned installed Journey artifact", name)
+			}
+			file, err := os.Open(paths[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.New()
+			_, readErr := io.Copy(digest, file)
+			if closeErr := file.Close(); readErr != nil || closeErr != nil || hex.EncodeToString(digest.Sum(nil)) != want {
+				t.Fatal("invalid environment: installed Journey artifact differs from its pin", name, readErr, closeErr)
+			}
+			t.Logf("installed Journey %s SHA-256=%s", name, want)
+		}
+		return paths[0], paths[1], paths[2]
+	}
 	dir := t.TempDir()
 	build := func(name, pkg string, args ...string) string {
 		path := filepath.Join(dir, name)

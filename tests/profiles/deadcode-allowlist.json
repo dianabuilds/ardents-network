@@ -2716,7 +2716,6 @@
           "internal/domain/endpoint/funding.Flow.PrepareInitialOpening",
           "internal/domain/endpoint/funding.Flow.PrepareJoin",
           "internal/domain/endpoint/funding.Flow.PrepareRoute",
-          "internal/domain/endpoint/funding.Flow.bootstrap",
           "internal/domain/endpoint/funding.OpenParents",
           "internal/domain/endpoint/funding.OpenSource",
           "internal/domain/endpoint/funding.OpenReaderSource",

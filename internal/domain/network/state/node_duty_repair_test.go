@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/duty"
@@ -336,50 +337,54 @@ func TestNodeDutyRepairLeaseAndCancellationRefusals(t *testing.T) {
 		t.Run(entry.name, func(t *testing.T) {
 			for _, held := range []string{"state", "participation", "cancellation"} {
 				t.Run(held, func(t *testing.T) {
-					s := nodeDutyRepairFixture(t, entry.name)
-					ctx, cancel := context.WithCancel(t.Context())
-					defer cancel()
-					var closeHeld func() error
-					switch held {
-					case "state":
-						owner, err := durable.OpenRetainedReader(s.config.root, storageLimits())
+					// The fixture pins both authority observations. Its monotonic
+					// anchor must share that clock during the real lease probes.
+					synctest.Test(t, func(t *testing.T) {
+						s := nodeDutyRepairFixture(t, entry.name)
+						ctx, cancel := context.WithCancel(t.Context())
+						defer cancel()
+						var closeHeld func() error
+						switch held {
+						case "state":
+							owner, err := durable.OpenRetainedReader(s.config.root, storageLimits())
+							if err != nil {
+								t.Fatal(err)
+							}
+							closeHeld = owner.Close
+						case "participation":
+							owner, err := duty.OpenRetainedOperation(ctx, duty.Config{Root: s.config.localRoles, Clock: s.config.clock})
+							if err != nil {
+								t.Fatal(err)
+							}
+							closeHeld = owner.Close
+						case "cancellation":
+							cancel()
+						}
+						before := repairHistoryBytes(t, s.config.root, s.config.localRoles)
+						r, err := openNodeDutyRepair(ctx, s.config, entry.role)
+						if err == nil {
+							_ = r.close()
+							t.Fatal("unavailable original admitted")
+						}
+						if held == "cancellation" && (!errors.Is(err, context.Canceled) || !errors.Is(err, entry.role.unavailable)) {
+							t.Fatal("original cancellation or role refusal lost", err)
+						}
+						if closeHeld != nil {
+							if err := closeHeld(); err != nil {
+								t.Fatal(err)
+							}
+						}
+						if after := repairHistoryBytes(t, s.config.root, s.config.localRoles); !reflect.DeepEqual(before, after) {
+							t.Fatal("refusal changed bytes")
+						}
+						r, err = openNodeDutyRepair(t.Context(), s.config, entry.role)
 						if err != nil {
+							t.Fatal("refusal leaked original leases", err)
+						}
+						if err := r.close(); err != nil {
 							t.Fatal(err)
 						}
-						closeHeld = owner.Close
-					case "participation":
-						owner, err := duty.OpenRetainedOperation(ctx, duty.Config{Root: s.config.localRoles, Clock: s.config.clock})
-						if err != nil {
-							t.Fatal(err)
-						}
-						closeHeld = owner.Close
-					case "cancellation":
-						cancel()
-					}
-					before := repairHistoryBytes(t, s.config.root, s.config.localRoles)
-					r, err := openNodeDutyRepair(ctx, s.config, entry.role)
-					if err == nil {
-						_ = r.close()
-						t.Fatal("unavailable original admitted")
-					}
-					if held == "cancellation" && (!errors.Is(err, context.Canceled) || !errors.Is(err, entry.role.unavailable)) {
-						t.Fatal("original cancellation or role refusal lost", err)
-					}
-					if closeHeld != nil {
-						if err := closeHeld(); err != nil {
-							t.Fatal(err)
-						}
-					}
-					if after := repairHistoryBytes(t, s.config.root, s.config.localRoles); !reflect.DeepEqual(before, after) {
-						t.Fatal("refusal changed bytes")
-					}
-					r, err = openNodeDutyRepair(t.Context(), s.config, entry.role)
-					if err != nil {
-						t.Fatal("refusal leaked original leases", err)
-					}
-					if err := r.close(); err != nil {
-						t.Fatal(err)
-					}
+					})
 				})
 			}
 		})

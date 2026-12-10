@@ -4017,6 +4017,12 @@ that participant:
   by `make platform-installed-compile-check`, and `scripts/check-deadcode.go`
   compiles it so native coverage counts; executed proof is the explicit manual
   root-driver run on the admitted host.
+  To avoid packaging a compiler and module cache inside a disposable reader
+  guest, the driver can use the same independently built static `journey.test`,
+  `ardents-next` and `ardents-document-worker` under `ARDENTS_XH_PREBUILT_DIR`.
+  Supply their external digests as `ARDENTS_XH_PARTICIPANT_SHA256`,
+  `ARDENTS_XH_ENDPOINT_SHA256` and `ARDENTS_XH_WORKER_SHA256`. The controller
+  verifies all three pins before it starts either installed participant.
 
 - `TestNativeInstalledEndpointPermissionRollover` uses the same two disposable
   host managers and controller with `ARDENTS_XH_ROLLOVER_CARRIER` set to the
