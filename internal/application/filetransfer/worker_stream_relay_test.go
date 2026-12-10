@@ -391,3 +391,54 @@ func (attachment refusedWorkerHalfClose) Write(body []byte) (int, error) {
 	}
 	return attachment.Conn.Write(body)
 }
+
+func TestByteStreamDestinationReturnsBufferAfterLastPartialWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		incoming := make(chan workerFrame, 2)
+		body := []byte("abcd")
+		incoming <- workerFrame{kind: 2, id: 3, body: body}
+		incoming <- workerFrame{kind: 4, id: 3}
+		free := make(chan []byte, 1)
+		steps := make(chan struct{})
+		port := &partialRelayDestination{relayPort: &relayPort{}, steps: steps}
+		done := make(chan error, 1)
+		go func() {
+			done <- receiveWorkerBytes(ctx, port, incoming, free, func(frame workerFrame) error {
+				if frame.kind != 3 || frame.id != 3 || binary.BigEndian.Uint32(frame.body) != 4 || port.received.String() != "abcd" {
+					return errors.New("incorrect destination credit")
+				}
+				select {
+				case slot := <-free:
+					if &slot[0] != &body[0] {
+						return errors.New("destination returned a different slot")
+					}
+				default:
+					return errors.New("credit preceded buffer return")
+				}
+				return nil
+			})
+		}()
+		for range body {
+			synctest.Wait()
+			if len(free) != 0 {
+				t.Fatal("pending Write lost exclusive ownership")
+			}
+			steps <- struct{}{}
+		}
+		if err := <-done; err != nil || !port.eof {
+			t.Fatalf("destination completion = %v, EOF = %v", err, port.eof)
+		}
+	})
+}
+
+type partialRelayDestination struct {
+	*relayPort
+	steps <-chan struct{}
+}
+
+func (p *partialRelayDestination) Write(b []byte) (int, error) {
+	<-p.steps
+	return p.received.Write(b[:1])
+}

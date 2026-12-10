@@ -932,6 +932,9 @@ delivery and output still cross the original authority fences.
 The local byte-stream bridge reads up to the worker credit available in one
 call and splits the result into the existing bounded frames. Every frame
 retains its individual credit until the original destination consumes it.
+The bridge borrows one DATA body from the destination’s four-slot window
+(up to 64 KiB per direction) and returns it after the last partial write,
+before sending CREDIT. The buffers belong to one exchange.
 Orderly source EOF drains that credit before the bridge forwards directional
 EOF. A failed source read aborts the exchange with its original cause before
 sending bytes from that read or waiting for outstanding credit.
