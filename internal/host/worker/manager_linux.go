@@ -90,7 +90,60 @@ func readCleanupProperties(ctx context.Context, instance Instance, query manager
 }
 
 func readFixedUnitProperties(ctx context.Context, unit, kind string, query managerQuery) (properties, properties, error) {
-	return readPropertiesAtPath(ctx, liveUnitPath(unit), kind, query)
+	if (kind != "Service" || !strings.HasSuffix(unit, ".service")) && (kind != "Socket" || !strings.HasSuffix(unit, ".socket")) {
+		return nil, nil, errors.New("document worker manager object kind is invalid")
+	}
+	// PID 1 implements GetAll("") for all interfaces of ONE object. The
+	// signed service/socket name fixes the object kind. Reject a repeated
+	// property name across interfaces before consulting any policy. The
+	// caller still checks every required typed Unit and Service/Socket fact.
+	answer, err := query(ctx, liveUnitPath(unit), "org.freedesktop.DBus.Properties", "GetAll", "s", "")
+	if err != nil {
+		return nil, nil, err
+	}
+	snapshot, err := liveProperties(answer)
+	if err != nil || !snapshot.exact("Id", "s", unit) {
+		return nil, nil, errors.New("document worker live manager snapshot is unavailable")
+	}
+	return snapshot, snapshot, nil
+}
+
+// Parse the bounded busctl dictionary once. A map unmarshal would silently
+// overwrite same-named properties from different interfaces.
+func liveProperties(answer value) (properties, error) {
+	invalid := errors.New("invalid live manager properties")
+	if answer.Type != "a{sv}" {
+		return nil, invalid
+	}
+	d := json.NewDecoder(bytes.NewReader(answer.Data))
+	d.DisallowUnknownFields()
+	for _, delimiter := range []json.Delim{'[', '{'} {
+		if token, err := d.Token(); err != nil || token != delimiter {
+			return nil, invalid
+		}
+	}
+	snapshot := make(properties)
+	for d.More() {
+		key, err := d.Token()
+		name, ok := key.(string)
+		if err != nil || !ok || name == "" {
+			return nil, invalid
+		}
+		var property value
+		if _, duplicate := snapshot[name]; duplicate || d.Decode(&property) != nil || property.Type == "" || len(property.Data) == 0 {
+			return nil, invalid
+		}
+		snapshot[name] = property
+	}
+	for _, delimiter := range []json.Delim{'}', ']'} {
+		if token, err := d.Token(); err != nil || token != delimiter {
+			return nil, invalid
+		}
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return nil, invalid
+	}
+	return snapshot, nil
 }
 
 // Only fixed installed names or instances admitted by unitPeer reach this

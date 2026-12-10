@@ -138,3 +138,21 @@ func TestLiveUnitPathPreservesSocketInstanceIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveManagerSnapshotRefusesAmbiguousProperties(t *testing.T) {
+	const property = `"Id":{"type":"s","data":"ardents-endpoint.service"}`
+	valid := value{Type: "a{sv}", Data: json.RawMessage(`[{` + property + `,"MainPID":{"type":"u","data":412}}]`)}
+	snapshot, err := liveProperties(valid)
+	if err != nil || !snapshot.exact("Id", "s", "ardents-endpoint.service") || !snapshot.exact("MainPID", "u", uint32(412)) {
+		t.Fatal("typed live service snapshot refused", err)
+	}
+	for _, malformed := range []string{
+		`[{` + property + `,` + property + `}]`, `[{` + property + `},{` + property + `}]`,
+		`[{"Id":null}]`, `[{"Id":{"data":"name"}}]`, `[{"Id":{"type":"s"}}]`,
+		`[{` + property + `}] null`, `[]`, `{}`,
+	} {
+		if _, err := liveProperties(value{Type: "a{sv}", Data: json.RawMessage(malformed)}); err == nil {
+			t.Fatalf("accepted malformed or ambiguous manager snapshot %s", malformed)
+		}
+	}
+}
