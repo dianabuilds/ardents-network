@@ -17,6 +17,19 @@ The command emits a public certificate. An Issuer must verify it against the
 current State's offline authority and independently pinned signer and duty
 before accepting short Permissions.
 
+The delegated closed profile (`ARDCPR04`) binds a single authorization
+destination (rendezvous subrole 7), distinct from the Issuer (subrole 6).
+Both Node records must match the signed Epoch, with distinct families and
+Node keys. The State signature covers the offline delegation certificate,
+its Permission key, a separate schedule key and an initial ordered
+30-minute inventory. The verifier reconstructs the delegation scope from
+the Network, actual Issuer assignment and independent signer pin. Profile
+preparation uses `ardents-delegated-profile-plan-v1` with the additional
+hex fields `permission_signer_key`, `schedule_signer_key` and
+`permission_delegation`. Each cohort carries one distinct public key for
+each of the three classes. The ordinary hourly Admission projection
+refuses this profile.
+
 ## Actual authority and provisioned inputs
 
 The existing independently pinned closed Network identity, State authority and

@@ -35,7 +35,7 @@ func (vault *Vault) delegateAdmissionSigner(ctx context.Context, operation Opera
 		return Receipt{}, err
 	}
 	key := ed25519.PrivateKey(source.RootMaterial)
-	certificate, err := scope.Delegate(key)
+	certificate, err := admission.DelegatePermissionSigner(scope, key)
 	if err != nil {
 		return Receipt{}, err
 	}

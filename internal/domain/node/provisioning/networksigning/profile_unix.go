@@ -44,7 +44,7 @@ func admitClosedProfileSigning(raw, prepared []byte, pin string) (*networkSignin
 	if err != nil || pin != hex.EncodeToString(digest[:]) || !bytes.Equal(body, prepared) {
 		return nil, errNetworkSigning
 	}
-	if bytes.Equal(authority, input.IssuanceAuthorityKey[:]) {
+	if bytes.Equal(authority, input.IssuanceAuthorityKey[:]) || bytes.Equal(authority, input.PermissionSignerKey[:]) || bytes.Equal(authority, input.ScheduleSignerKey[:]) {
 		return nil, errNetworkSigning
 	}
 	context := &closedprofile.Context{NetworkID: input.NetworkID, StateGeneration: input.StateGeneration,

@@ -88,3 +88,14 @@ func TestOversizedNetworkInventoryCannotBecomeAdmissionFacts(t *testing.T) {
 		t.Fatal("over-capacity inventory yielded authority")
 	}
 }
+
+func TestHourlyAuthorityRefusesDelegatedProfile(t *testing.T) {
+	profile := network.ProfileFacts{Network: [32]byte{1}, IssuanceAuthorityKey: [32]byte{2}, TokenKeys: []network.TokenKey{{Class: 1}}}
+	if FactsFromNetworkProfile(profile).NetworkID != profile.Network {
+		t.Fatal("missing original profile")
+	}
+	profile.PermissionSignerKey = [32]byte{3}
+	if FactsFromNetworkProfile(profile) != (AuthorityFacts{}) {
+		t.Fatal("delegated signer accepted for hourly allocation")
+	}
+}

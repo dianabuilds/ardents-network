@@ -234,7 +234,7 @@ func (s *State) stageSourceProfile(tip *epoch.Decision, offers [][]byte, now tim
 }
 
 func sameRecoveredDuties(previous, next membership) bool {
-	if previous.profile.AuthorityKey != next.profile.AuthorityKey || previous.profile.IssuerNodeID != next.profile.IssuerNodeID {
+	if previous.profile.PermissionSignerKey != next.profile.PermissionSignerKey || previous.profile.ScheduleSignerKey != next.profile.ScheduleSignerKey || previous.profile.AuthorizationNodeID != next.profile.AuthorizationNodeID || previous.profile.AuthorityKey != next.profile.AuthorityKey || previous.profile.IssuerNodeID != next.profile.IssuerNodeID {
 		return false
 	}
 	old, members := previous.participants.Members(), next.participants.Members()

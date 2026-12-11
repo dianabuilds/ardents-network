@@ -308,3 +308,48 @@ func TestRuntimeIdentityAccessorsEqualCopiedProfileFacts(t *testing.T) {
 		t.Fatal("zero observation exposed identity facts")
 	}
 }
+
+func TestDelegatedStatePinsIssuerAndAuthorizationToDistinctDuties(t *testing.T) {
+	now := time.Unix(1800000000, 0).UTC()
+	binding := membershipProfile(now)
+	roles, records := membershipInputs(now)
+	records[0].Assignment = "rendezvous"
+	roles[0].RoleDomain = 2
+	roles[0].Subrole = 6
+	auth := records[0]
+	auth.NodeID = [32]byte{5}
+	auth.FamilyID = [32]byte{6}
+	auth.PublicKey = [32]byte{7}
+	auth.RecordDigest = [32]byte{8}
+	records = append(records, auth)
+	roles = append(roles, network.Assignment{NodeID: auth.NodeID, RecordDigest: auth.RecordDigest, Generation: auth.Generation, RoleDomain: 2, Subrole: 7})
+	profile := network.ProfileFacts{ProfileBinding: binding, IssuerNodeID: records[0].NodeID, IssuerDutyGeneration: 1, IssuanceAuthorityKey: [32]byte{10}, PermissionSignerKey: [32]byte{11}, ScheduleSignerKey: [32]byte{12}, AuthorizationNodeID: auth.NodeID, TokenKeys: []network.TokenKey{{WindowStart: now, Class: 1}}}
+	epoch := network.EpochFacts{Network: binding.Network, Number: binding.Epoch, Digest: binding.EpochDigest, ValidFrom: binding.NotBefore, ValidUntil: binding.NotAfter}
+	for _, defect := range []string{"valid", "shared-family", "shared-node-key", "schedule-is-transport", "wrong-role", "unknown-destination"} {
+		t.Run(defect, func(t *testing.T) {
+			r := append([]network.NodeRecord(nil), records...)
+			a := append([]network.Assignment(nil), roles...)
+			p := profile
+			switch defect {
+			case "shared-family":
+				r[1].FamilyID = r[0].FamilyID
+			case "shared-node-key":
+				r[1].PublicKey = r[0].PublicKey
+			case "schedule-is-transport":
+				p.ScheduleSignerKey = r[0].PublicKey
+			case "wrong-role":
+				a[1].Subrole = 5
+			case "unknown-destination":
+				p.AuthorizationNodeID = [32]byte{99}
+			}
+			m, err := network.BindMembership(binding, a, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = network.BindAcceptedState(epoch, binding.Generation, p, m)
+			if (err == nil) != (defect == "valid") {
+				t.Fatal("unexpected mandate binding", err)
+			}
+		})
+	}
+}

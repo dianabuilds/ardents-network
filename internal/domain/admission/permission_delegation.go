@@ -1,73 +1,32 @@
 package admission
 
 import (
-	"bytes"
 	"crypto/ed25519"
-	"encoding/binary"
 	"errors"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile"
 )
 
-// PermissionSignerScope identifies the single public key allowed to sign short
-// Permissions for one Issuer duty. Eligibility follows the authenticated duty
-// and signer pin. The scope carries no holder or enrollment identifier.
-type PermissionSignerScope struct {
-	Network, Issuer [32]byte
-	Duty            uint64
-	Signer          [32]byte
-}
+// PermissionSignerScope names the public signer scope Custody certifies.
+type PermissionSignerScope = issuerprofile.PermissionSignerScope
 
-const (
-	signerScopeMagic       = "ARDAPS01"
-	signerScopeSize        = len(signerScopeMagic) + 32 + 32 + 8 + 32
-	signerDelegationDomain = "ardents-short-permission-delegation-v1\x00"
-)
-
-// Encode returns the exact public scope whose commitment is approved offline.
-func (s PermissionSignerScope) Encode() ([]byte, error) {
-	if s.Network == [32]byte{} || s.Issuer == [32]byte{} || s.Duty == 0 || s.Signer == [32]byte{} {
-		return nil, errors.New("incomplete permission signer scope")
-	}
-	raw := make([]byte, 0, signerScopeSize)
-	raw = append(raw, signerScopeMagic...)
-	raw = append(raw, s.Network[:]...)
-	raw = append(raw, s.Issuer[:]...)
-	raw = binary.BigEndian.AppendUint64(raw, s.Duty)
-	return append(raw, s.Signer[:]...), nil
-}
-
-// DecodePermissionSignerScope reads one exact delegation request.
+// DecodePermissionSignerScope validates the exact public request to Custody.
 func DecodePermissionSignerScope(raw []byte) (PermissionSignerScope, error) {
-	if len(raw) != signerScopeSize || string(raw[:8]) != signerScopeMagic {
-		return PermissionSignerScope{}, errors.New("invalid permission signer scope")
-	}
-	s := PermissionSignerScope{Network: [32]byte(raw[8:40]), Issuer: [32]byte(raw[40:72]), Duty: binary.BigEndian.Uint64(raw[72:80]), Signer: [32]byte(raw[80:112])}
-	_, err := s.Encode()
-	return s, err
+	return issuerprofile.DecodePermissionSignerScope(raw)
 }
 
-// Delegate signs only the canonical short-Permission signer purpose.
-func (s PermissionSignerScope) Delegate(authority ed25519.PrivateKey) ([]byte, error) {
-	raw, err := s.Encode()
+// DelegatePermissionSigner authenticates the purpose-bound public scope.
+func DelegatePermissionSigner(scope PermissionSignerScope, key ed25519.PrivateKey) ([]byte, error) {
+	if len(key) != ed25519.PrivateKeySize || [32]byte(key[ed25519.SeedSize:]) == scope.Signer {
+		return nil, errors.New("invalid permission signer separation")
+	}
+	raw, err := scope.Encode()
 	if err != nil {
 		return nil, err
 	}
-	if len(authority) != ed25519.PrivateKeySize || bytes.Equal(authority[ed25519.SeedSize:], s.Signer[:]) {
-		return nil, errors.New("invalid permission signer separation")
-	}
-	return append(raw, ed25519.Sign(authority, append([]byte(signerDelegationDomain), raw...))...), nil
-}
-
-// VerifyDelegation binds an offline signature to the exact scope selected by
-// the caller from current authority, independently of the certificate bytes.
-func (s PermissionSignerScope) VerifyDelegation(raw []byte, authority ed25519.PublicKey) error {
-	expected, err := s.Encode()
+	transcript, err := scope.DelegationTranscript()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(raw) != signerScopeSize+ed25519.SignatureSize || len(authority) != ed25519.PublicKeySize ||
-		bytes.Equal(authority, s.Signer[:]) || !bytes.Equal(expected, raw[:signerScopeSize]) ||
-		!ed25519.Verify(authority, append([]byte(signerDelegationDomain), expected...), raw[signerScopeSize:]) {
-		return errors.New("invalid permission signer delegation")
-	}
-	return nil
+	return append(raw, ed25519.Sign(key, transcript)...), nil
 }

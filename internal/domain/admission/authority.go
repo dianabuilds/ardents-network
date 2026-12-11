@@ -48,6 +48,10 @@ func (p AuthorityFacts) ValidateAt(now time.Time) error {
 // authority. Callers must observe the original State at each required effect.
 // An oversized inventory yields zero, non-accepting facts.
 func FactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts {
+	// The hourly allocation projection cannot consume a delegated mandate.
+	if profile.PermissionSignerKey != [32]byte{} || profile.ScheduleSignerKey != [32]byte{} || profile.AuthorizationNodeID != [32]byte{} {
+		return AuthorityFacts{}
+	}
 	if len(profile.TokenKeys) > len((AuthorityFacts{}).TokenKeys) {
 		return AuthorityFacts{}
 	}
