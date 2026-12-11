@@ -789,6 +789,9 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		approvalRoots[i] = approvalRoot
 		admitted := endpointfixture.AdmitJourneyParticipant(t, conn, func(role string, request []byte) []byte {
 			if rollover != nil {
+				if !time.Now().Before(rollover.boundary) {
+					t.Fatalf("invalid environment: initial %s admission for %s missed the setup window ending %s", role, roles[i], rollover.boundary.Format(time.RFC3339))
+				}
 				return rollover.approve(t, approvalRoot, role, request, f)
 			}
 			return installedServiceApproval(t, approvalRoot, role, request, f)
@@ -1279,7 +1282,9 @@ type installedPermissionRollover struct {
 	boundary time.Time
 }
 
-const rolloverSetupLead = 210 * time.Second
+// Cold installation and initial admission on a software-emulated guest must
+// finish before the original stream starts in the preceding hour.
+const rolloverSetupLead = 7 * time.Minute
 
 // Select a whole UTC hour that leaves the full setup interval in front of it.
 func nextRolloverBoundary(now time.Time) time.Time {
