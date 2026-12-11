@@ -9,6 +9,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/connection"
 )
 
@@ -57,8 +58,20 @@ func markServiceByteStreamFailure(err error) error {
 	return serviceByteStreamFailure{cause: err}
 }
 
+// The Reader can identify its own holder's typed refusal. Use the original
+// Attachment cause because a later attempt can fail for a different reason.
+func admissionControlFailureReason(err error) string {
+	if errors.Is(connection.RecoveryAttachmentCause(err), admission.ErrControlIssuanceExhausted) {
+		return "Service Connection recovery bound reached after its Admission Control budget was exhausted"
+	}
+	return ""
+}
+
 func byteStreamFailureReason(err error) string {
 	if failure, ok := errors.AsType[serviceByteStreamFailure](filetransfer.ByteStreamCause(err)); ok {
+		if reason := admissionControlFailureReason(failure.cause); reason != "" {
+			return reason
+		}
 		if reason := connection.StreamFailureReason(failure.cause); reason != "" {
 			return reason
 		}
@@ -110,6 +123,9 @@ func newByteStreamResult(original context.Context, check func() error, pending *
 					err = errors.New("authenticated byte stream did not complete")
 					if open && outcome.Reason != "" {
 						reason = outcome.Reason
+					}
+					if joinedReason := admissionControlFailureReason(pending.service.Close()); joinedReason != "" {
+						reason = joinedReason
 					}
 				}
 			case <-ctx.Done():
