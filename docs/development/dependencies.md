@@ -400,6 +400,41 @@ renewal; unsupported or applicable unresolved findings block changed use.
 This registration supplies no full-host, installed, independent-security or
 anonymity qualification.
 
+## Go 1.27.5 and HTTP dependency renewal
+
+The [Go 1.27.5 release of 2026-12-08](https://go.dev/doc/devel/release#go1.27.5)
+and [x/net v0.64.0](https://proxy.golang.org/golang.org/x/net/@v/v0.64.0.info)
+supersede the November pins. The source-with-tests scanner found
+GO-2026-7052 and GO-2026-7051 in both the Go standard library and x/net.
+It also reported GO-2026-7049, GO-2026-7039, GO-2026-7038 and GO-2026-7037
+in the standard library. The original [Quality run](https://github.com/dianabuilds/ardents-network/actions/runs/48719069178)
+retains the affected versions and call paths.
+
+Verified on 2026-12-11 against the [official download inventory](https://go.dev/dl/?mode=json&include=all)
+and [official Bookworm image](https://hub.docker.com/_/golang).
+The Linux/amd64 SDK archive has SHA-256
+`174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91`.
+The Bookworm OCI index digest is
+`sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f`.
+Its Linux/amd64 manifest digest is
+`sha256:98a349c745bacbe5a9d82c4bdf1547eae9ce476a7e40a950b9b3fde86dc958f4`
+and its docker-library/golang revision is `6a281cfd65917e30ce60ab1398cf98e1e661c124`.
+Comparison with the previous SDK found identical source for the Linux
+os.File, internal/poll, internal/abi and internal/runtime/cgroup implementation
+used by native observers. The Windows internal/poll implementation changed.
+Rebuild tools and binaries and repeat the applicable native and portable checks.
+
+The upstream x/net tag resolves to `65c284c7f939c05cc59a39ffb1ce2d420c74c273`.
+Its [module file](https://proxy.golang.org/golang.org/x/net/@v/v0.64.0.mod)
+requires [x/crypto v0.60.0](https://proxy.golang.org/golang.org/x/crypto/@v/v0.60.0.info),
+revision `988db5b9fb6ef97414c924ef49936378bcf0ca9c`. The root already selects
+the required x/sys v0.50.0, x/term v0.48.0 and x/text v0.44.0.
+The Go checksum database authenticates both module downloads as recorded in
+`go.sum`. Both BSD licenses and the x/crypto Argon2 implementation match the
+previous selections byte for byte. The Go project's support and vulnerability
+reporting policies apply. Existing signed artifacts retain their original
+compiler and dependency evidence.
+
 ## Go standard-library security renewal
 
 Reviewed 2026-11-12 after the normal vulnerability gate reported
@@ -963,7 +998,7 @@ opaque blinding State is never serialized and no other CIRCL scheme or private
 cryptographic fork is admitted. Route capsule uses the selected standard-library
 HPKE mechanism; it does not restore the removed OHTTP/Naming importer.
 
-The current compiler is Go 1.27.4, with the candidate x/net v0.62.0 closure and
+The current compiler is Go 1.27.5, with the x/net v0.64.0 closure and
 exact compatibility tool builds specified above. Sigstore v1.11.0 and
 go-containerregistry v0.22.1 replace their earlier selections. `go.mod` and
 `go.sum` pin the full present closure; table entries below identify the same
@@ -1036,10 +1071,10 @@ use requires the fixing release and normal dependency admission first.
 | `github.com/cloudflare/circl` | `v1.6.5` | BSD-3-Clause; exact reviewed blindrsa token mechanisms, separate holder/receiver/issuer owners |
 | `github.com/godbus/dbus/v5` | `v5.2.4` | BSD-2-Clause; private original system-manager connection, reviewed above |
 | `github.com/quic-go/quic-go` | `v0.66.0` | MIT; the Carrier QUIC adapter of ADR-0136, built from the dependency source `third_party/quic-go` with the retained reply-budget patch; reviewed above |
-| `golang.org/x/crypto` | `v0.59.0` | BSD-3-Clause; selected support closure and purpose-scoped Custody Argon2 |
+| `golang.org/x/crypto` | `v0.60.0` | BSD-3-Clause; selected support closure and purpose-scoped Custody Argon2 |
 | `golang.org/x/sys` | `v0.50.0` | BSD-3-Clause; native platform observations, ACL/locking and atomic file mechanisms |
 | `golang.org/x/term` | `v0.48.0` | BSD-3-Clause; separate interactive no-echo Custody adapter |
-| `golang.org/x/net` | `v0.62.0` | BSD-3-Clause; reviewed network/HTTP support closure, fixing renewal and exact source identities above |
+| `golang.org/x/net` | `v0.64.0` | BSD-3-Clause; reviewed network/HTTP support closure, fixing renewal and exact source identities above |
 | `golang.org/x/text` | `v0.44.0` | BSD-3-Clause; transitive Go text support in the reviewed library graph; version required by the current x/net closure |
 
 The former quic-go v0.63.0 pin and runtime adapters were removed under ADR-0122.
@@ -1268,7 +1303,7 @@ under its own behavior tests, callers and exact package-map imports.
 | `github.com/sigstore/protobuf-specs` | `v0.5.2` | Apache-2.0 | signature verification type closure |
 | `github.com/sigstore/sigstore` | `v1.11.0` | Apache-2.0 | public-key verification adapter used by maintained Release verification and its behavior fixtures |
 | `github.com/youmark/pkcs8` | `v0.0.0-20240726163527-a2c0da244d78` | MIT | PKCS#8 parsing closure required by Sigstore |
-| `golang.org/x/crypto` | `v0.59.0` | BSD-3-Clause | raised cryptographic support closure |
+| `golang.org/x/crypto` | `v0.60.0` | BSD-3-Clause | raised cryptographic support closure |
 | `golang.org/x/sys` | `v0.50.0` | BSD-3-Clause | raised platform support closure; already selected elsewhere |
 | `golang.org/x/term` | `v0.48.0` | BSD-3-Clause | no-echo terminal secret input for `cmd/ardents-custody`; also present in the reviewed sigstore closure |
 | `google.golang.org/genproto/googleapis/api` | `v0.0.0-20260928230214-8a89bd6388cc` | Apache-2.0 | protobuf API type closure |
@@ -1320,7 +1355,7 @@ belongs in the repository.
 
 Status: **current maintained dependency under ADR-0021.** Password-derived
 Authority Custody uses `golang.org/x/crypto/argon2` from module
-`golang.org/x/crypto v0.59.0` (BSD-3-Clause). Other maintained cryptographic
+`golang.org/x/crypto v0.60.0` (BSD-3-Clause). Other maintained cryptographic
 owners select the same module version; integration must produce one shared
 exact root-module version, never parallel copies.
 
@@ -1430,7 +1465,7 @@ artifact qualification runner. Any version or runtime use repeats this review.
 
 | Tool | Version | Purpose |
 |---|---:|---|
-| Go | 1.27.4 | compiler, formatter, tests, vet |
+| Go | 1.27.5 | compiler, formatter, tests, vet |
 | Staticcheck | v0.8.1 with exact PR1834 compatibility source above | additional correctness analysis; temporary reviewed build candidate |
 | govulncheck | v1.8.0 | reachable Go vulnerability analysis |
 | deadcode | v0.50.0 (`golang.org/x/tools`) | reachability analysis for reviewed production code and test-only code |
@@ -1592,8 +1627,8 @@ before accepting its run. The continuing native preflight retains the original
 interpreter identity; it does not claim an ongoing host vulnerability scan.
 
 The engineering diagnostics owner is [local-diagnostics.md](local-diagnostics.md).
-The image uses Go 1.27.4 and the digest-pinned official Debian Bookworm Go image
-`sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea`.
+The image uses Go 1.27.5 and the digest-pinned official Debian Bookworm Go image
+`sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f`.
 The existing accepted quality tools retain their reviewed pins; normal gates do
 not install additional tools. Explicit `make tools-install DIAGNOSTIC_TOOLS=1`
 adds **Delve v1.27.2**, module `github.com/go-delve/delve/cmd/dlv`, MIT, solely
@@ -1689,7 +1724,7 @@ Rebuild on upstream/security fixes; validate the actual required scripts.
 
 ### Prebuilt standard Go diagnostic parsers
 
-The local diagnostics owner uses the selected Go 1.27.4 source packages
+The local diagnostics owner uses the selected Go 1.27.5 source packages
 `cmd/pprof` and `cmd/trace`, with the Go distribution license, to parse explicitly
 selected private profiles offline. Explicit `make tools-install` builds them into
 `GOBIN` or `GOPATH/bin`; `DIAGNOSTIC_PARSERS_ONLY=1` installs only this pair. They

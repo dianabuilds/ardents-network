@@ -7,7 +7,7 @@
       "make_target": "direct-network-check",
       "surface": "Source authenticated distribution and Forwarding admission, pre-spend refusal and joined shutdown with both local manager sockets absent",
       "prerequisites": [
-        "Linux root test driver, isolated loopback, readable interface counters, Go 1.27.4 and race-capable C compiler",
+        "Linux root test driver, isolated loopback, readable interface counters, Go 1.27.5 and race-capable C compiler",
         "source-matched canonical ARDENTS_NODE_NATIVE_COMMAND and independent ARDENTS_NODE_NATIVE_COMMAND_SHA256"
       ],
       "invalid_environment": "available system bus or systemd private socket, missing artifact or digest mismatch fails",
@@ -32,7 +32,7 @@
       "surface": "live Store retained signed history, refusal of missing or uncertain history without creation, bounded stage repair after committed floors validate, exclusive lease and joined original users; no installed/runtime/Release or original-retirement claim",
       "prerequisites": [
         "Linux root and absolute, canonical root-owned TMPDIR and ancestors with no group/other write access; TMPDIR on writable storage",
-        "Go 1.27.4, race-capable C compiler, findmnt and same-source fixtures; no systemd manager or installed role is claimed"
+        "Go 1.27.5, race-capable C compiler, findmnt and same-source fixtures; no systemd manager or installed role is claimed"
       ],
       "invalid_environment": "missing native prerequisites fail; no skips",
       "timeout": "3m"
@@ -45,7 +45,7 @@
       "prerequisites": [
         "Linux unified cgroup v2 with the caller's own-cgroup resource control (cpu.max) readable",
         "clean inherited descriptor table; the audit replaces process stdio with the fixed worker socket/null shape and restores it",
-        "selected Go1.27.4 and race-capable C compiler"
+        "selected Go1.27.5 and race-capable C compiler"
       ],
       "invalid_environment": "missing unified cgroup placement or own-cgroup control fails; no passing skips",
       "timeout": "1m"
@@ -59,7 +59,7 @@
         "Linux root and root-owned non-group/other-writable direct ancestors; private 0700 TMPDIR",
         "public infrastructure artifact preparation executes the same-source ardents-next for the closed roles, with independently encoded output bytes and native refusal controls",
         "Node/State key preparation, Release key receipts for all four roles and Forwarding consumer tests require the same-source canonical ARDENTS_FORWARDING_CONTROL_PROGRAM and ARDENTS_FORWARDING_CONTROL_PROGRAM_SHA256",
-        "selected Go1.27.4, immutable populated dependencies and race-capable C compiler",
+        "selected Go1.27.5, immutable populated dependencies and race-capable C compiler",
         "same external development lock, complete source/artifact/config pins; isolated test authorities only",
         "JOIN Release signing additionally requires independently pinned ARDENTS_JOIN_CONTROL_PROGRAM/_SHA256 and static ARDENTS_JOIN_NEXT_PROGRAM/_SHA256; the canonical infrastructure unit template is internal/host/systemd/infrastructure.service.in",
         "original delivery-file custody additionally requires the root preparation marker /etc/ardents-join-preparation-native-stand containing ardents-join-preparation-native-v1 plus LF",
@@ -76,7 +76,7 @@
       "surface": "actual public Record/Epoch/profile commands, independent byte oracles, isolated test-only exact-message signatures to genuine new State commands, native original-descriptor durability/refusal and actual writer interruption; no product private signer or installed qualification",
       "prerequisites": [
         "Linux with private caller-owned 0700 TMPDIR, directory fsync, openat NOFOLLOW, exclusive publication and replacement refusal and isolated child file-size limit/process kill/join",
-        "selected Go1.27.4, populated immutable dependencies and race-capable C compiler",
+        "selected Go1.27.5, populated immutable dependencies and race-capable C compiler",
         "same external development exclusive lock, pinned complete source and recorded actual canonical command/test artifact identities"
       ],
       "invalid_environment": "missing selected native durability or build prerequisite fails; no passing skips",
@@ -175,7 +175,7 @@
       "prerequisites": [
         "Linux cgroup v2 and actual systemd manager with root driver outside the measured Node services",
         "separate original sole-process leaf with approved CPU/memory/PID/FD/Go limits",
-        "independently SHA-256-pinned canonical Node command, node_process_native command, Node owner, Node e2e and resource test binaries from checked source; race-capable Go1.27.4 build",
+        "independently SHA-256-pinned canonical Node command, node_process_native command, Node owner, Node e2e and resource test binaries from checked source; race-capable Go1.27.5 build",
         "private local durable roots, proc/cgroup/PSI counters and loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios"
       ],
       "invalid_environment": "selected Forwarding native environment or artifact unavailable; no passing skips",
@@ -203,7 +203,7 @@
       "prerequisites": [
         "Linux root with chown and UID/GID switching capability",
         "writable /tmp with traversal for the selected numeric UIDs",
-        "Go 1.27.4 and race-capable C compiler"
+        "Go 1.27.5 and race-capable C compiler"
       ],
       "invalid_environment": "root, ownership or credential switching unavailable; no passing skips",
       "timeout": "3m"
@@ -215,7 +215,7 @@
       "surface": "encrypted Admission birth, new Allocation issuance/retry, retained floors, real native partial-write/floor refusals, original cancellation/join, quarantine lifecycle, official Argon2 vectors and canonical built terminal commands including genuine new Instance request/acceptance and Service issuance, Service expiry/generation/pending-floor checks; no platform/crash qualification",
       "prerequisites": [
         "Linux private local filesystem with flock, hardlinks, atomic rename and directory fsync",
-        "Go 1.27.4 and race-capable C compiler",
+        "Go 1.27.5 and race-capable C compiler",
         "256 MiB fixed Argon2 workspace per original serialized operation",
         "real PTY and populated immutable module cache"
       ],
@@ -457,7 +457,7 @@
       "prerequisites": [
         "Linux amd64 root test driver",
         "ARDENTS_RELEASE_NATIVE_ROOT naming an existing root-owned direct executable temporary directory with trusted non-writable ancestors outside the repository",
-        "Go 1.27.4, a race-capable C compiler and preinstalled module dependencies"
+        "Go 1.27.5, a race-capable C compiler and preinstalled module dependencies"
       ],
       "invalid_environment": "selected native Endpoint Release signing environment unavailable; no passing skips",
       "timeout": "5m"
@@ -470,7 +470,7 @@
       "prerequisites": [
         "Linux root test driver",
         "ARDENTS_INSTALLATION_NATIVE_ROOT naming an existing root:root direct directory with trusted non-writable ancestors outside the repository",
-        "Go 1.27.4 with a race-capable C compiler",
+        "Go 1.27.5 with a race-capable C compiler",
         "executable local filesystem with hardlinks, symlinks and native ownership",
         "permission to chroot and drop to UID/GID 65534"
       ],
@@ -484,7 +484,7 @@
       "surface": "new Network, Admission, Hosting, Publication, Connection, Reachability, Enrollment, Release, Installation, Execution and Route regression; Connection initial binding and isolated v3 mechanisms do not supply an authenticated stream; genuine signed-state prefix, Introduction registration and paired JOIN on TCP/TLS; compiled consumers, retained selection/reopen, bounded framing, pool, scheduling, revocation and joined physical cleanup",
       "prerequisites": [
         "Linux with proc/sys counters and loopback TCP; the QUIC receiver control observes UDP and both selected Carriers run their scenarios",
-        "Go 1.27.4 with a race-capable C compiler",
+        "Go 1.27.5 with a race-capable C compiler",
         "writable private temporary filesystem with flock, atomic rename and directory fsync"
       ],
       "invalid_environment": "selected Route Linux environment unavailable; no passing skips",
@@ -498,8 +498,8 @@
       "prerequisites": [
         "Linux local durable filesystem and flock",
         "proc/sys and loopback for shared CLI tests",
-        "Go1.27.4 race-capable C compiler",
-        "pinned golang:1.27.4-bookworm Docker image"
+        "Go1.27.5 race-capable C compiler",
+        "pinned golang:1.27.5-bookworm Docker image"
       ],
       "invalid_environment": "selected issuer profile Linux environment unavailable",
       "timeout": "5m"
@@ -512,8 +512,8 @@
       "prerequisites": [
         "Linux local durable filesystem and flock",
         "proc/sys and loopback for shared CLI tests",
-        "Go1.27.4 race-capable C compiler",
-        "pinned golang:1.27.4-bookworm Docker image"
+        "Go1.27.5 race-capable C compiler",
+        "pinned golang:1.27.5-bookworm Docker image"
       ],
       "invalid_environment": "selected offline issuance Linux profile unavailable",
       "timeout": "5m"
@@ -526,8 +526,8 @@
       "prerequisites": [
         "Linux with flock and durable local filesystem",
         "proc/sys network counters and loopback for shared command tests",
-        "Go 1.27.4 and C compiler for race",
-        "pinned golang:1.27.4-bookworm image for Docker acceptance"
+        "Go 1.27.5 and C compiler for race",
+        "pinned golang:1.27.5-bookworm image for Docker acceptance"
       ],
       "invalid_environment": "selected issuer material Linux environment is unavailable",
       "timeout": "3m"
@@ -539,8 +539,8 @@
       "surface": "all successor Admission owners and standalone holder/allocation/issuer/receiver processes, durable reopen and Hosting integration",
       "prerequisites": [
         "Linux with flock and durable local filesystem",
-        "Go 1.27.4 and C compiler for race",
-        "pinned golang:1.27.4-bookworm image for Docker acceptance"
+        "Go 1.27.5 and C compiler for race",
+        "pinned golang:1.27.5-bookworm image for Docker acceptance"
       ],
       "invalid_environment": "selected Admission Linux environment is unavailable",
       "timeout": "5m"
@@ -552,7 +552,7 @@
       "surface": "isolated durable Hosting accounting, native counters, physical process interruption and reservation retention, and compiled initialization and observation under race",
       "prerequisites": [
         "Linux amd64 with readable proc/sys network counters and loopback",
-        "Go 1.27.4 and C compiler for race",
+        "Go 1.27.5 and C compiler for race",
         "writable temporary filesystem with flock, atomic rename and directory fsync"
       ],
       "invalid_environment": "the selected Linux Hosting profile is unavailable; non-Linux refuses without storage effects",

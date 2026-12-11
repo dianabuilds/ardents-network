@@ -637,7 +637,7 @@ func TestPRSelectionUsesTheActualMergeBaseParent(t *testing.T) {
 		}
 		return strings.TrimSpace(string(output))
 	}
-	write("go.mod", "module example.com/selection\n\ngo 1.27.4\n")
+	write("go.mod", "module example.com/selection\n\ngo 1.27.5\n")
 	write("docs/development/ownership.json", "{\"pr_check_mappings\":[]}\n")
 	write("cmd/tool/main.go", "package main\nfunc main() {}\n")
 	write("tests/probe/probe.go", "package probe\n")

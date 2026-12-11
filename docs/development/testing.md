@@ -2624,7 +2624,7 @@ execution requires no second Go installation on that driver host.
 `hosting-budget-linux` runs `make hosting-check`: isolated durable Hosting and
 test-only Admission/Hosting I/O composition and compiled command lifecycle with race checks on Linux amd64.
 It covers shared persisted samples, deadline/cancellation handoff, independent
-concurrent owners, join-before-release, genuine token spending and replay refusal. The pinned Go 1.27.4
+concurrent owners, join-before-release, genuine token spending and replay refusal. The pinned Go 1.27.5
 bookworm image already selected for diagnostics can provide this component
 environment with read-only sources and caches outside Git. It requires actual
 proc/sys counters, loopback, flock, rename, fsync and a race-capable C compiler;
@@ -3504,7 +3504,7 @@ through `make offline-admission-e2e-race`.
 The separate `issuer-key-material-linux` profile runs `make issuance-check`:
 real RSA keys, owner-only files, exclusive lifetime leases, fault/crash/reopen,
 compiled initialize/inspect/export commands, Admission SPKI compatibility and
-actual OTLP. It uses the same pinned Go 1.27.4 bookworm image and shares the
+actual OTLP. It uses the same pinned Go 1.27.5 bookworm image and shares the
 immutable command build. It requires proc/sys/loopback for the existing command
 tests. Windows cannot replace Linux acceptance; filesystem tests do not qualify
 power loss, full storage rollback or network security.
@@ -3516,7 +3516,7 @@ crash/reopen and concurrency tests. Compiled `ardents-next` commands exercise
 holder/allocation/current-issuer/receiver operations, SIGINT with inherited stdin,
 exact replay and refill, plus actual Hosting budget and OTLP checks. The checked
 profile is `admission-ledger-linux`; the Docker acceptance image is
-`golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea`.
+`golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f`.
 Each command suite reuses an immutable executable and keeps separate mutable
 roots. The common build fixture also accepts the same prebuilt artifact. The
 selected profile requires Linux. These tests provide no live issuer/State, power-loss storage or whole
@@ -3540,7 +3540,7 @@ The container checks that start and consumes UTC through the guest kernel.
 python3 scripts/test-guest-clock.py docker run --rm \
   --env ARDENTS_TEST_CLOCK_STARTED \
   -v "$PWD:/source:ro" -w /source \
-  golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea \
+  golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f \
   make admission-check
 ```
 
@@ -3548,7 +3548,7 @@ Use the same reviewed module cache and inputs when selecting
 `issuance-check`, `token-issuance-check` or `issuer-profile-check`.
 
 The active `issuer-profile-linux` profile uses `make issuer-profile-check` on the
-pinned Go 1.27.4 Linux image. It exercises Admission, its Issuerprofile/Issuance/Issuer children,
+pinned Go 1.27.5 Linux image. It exercises Admission, its Issuerprofile/Issuance/Issuer children,
 Issuerprofile/Signing and compiled ardents-next with real files, lease/crash processes,
 race detection, actual OTLP and the prior durable token cycle. It also mutation-
 fuzzes FuzzIssuerProfile and FuzzNodeIdentityPEM for 30 seconds each, two workers
@@ -4099,7 +4099,7 @@ The operator supplies storage that enforces those permissions.
 
 ## Bounded Authority Custody native lane
 
-`make custody-check` requires Linux, Go 1.27.4, a race-capable compiler,
+`make custody-check` requires Linux, Go 1.27.5, a race-capable compiler,
 private actual filesystem with flock/hardlinks/rename/directory fsync, a PTY
 and the fixed 256 MiB Argon2 workspace. It exercises the new encrypted Custody
 owner and real Allocation, original Close/cancel/join, canonical envelope vector,
