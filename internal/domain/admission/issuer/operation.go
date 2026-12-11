@@ -97,14 +97,16 @@ func (p Plan) valid() bool {
 
 // Initialize creates only a fresh result root against existing ledger and keys.
 func Initialize(ctx context.Context, p Plan) Result {
-	return execute(ctx, p, nil, admission.Facts{}, 0, true)
+	return execute(ctx, p, true)
 }
 
-// Issue opens all owners before any debit and closes them in reverse order.
-func Issue(ctx context.Context, p Plan, raw []byte, f admission.Facts, kind quota.Kind) Result {
-	return execute(ctx, p, raw, f, kind, false)
+// Issue retains the finite offline refusal for declarations without a live
+// Issuer time observation. It checks and joins the original owners.
+func Issue(ctx context.Context, p Plan, _ []byte, _ admission.Facts, _ quota.Kind) Result {
+	return execute(ctx, p, false)
 }
-func execute(ctx context.Context, p Plan, raw []byte, f admission.Facts, kind quota.Kind, initialize bool, checks ...func() (time.Time, error)) (r Result) {
+
+func execute(ctx context.Context, p Plan, initialize bool) (r Result) {
 	r = Result{Phase: "input", Outcome: "invalid-input"}
 	if !issuance.Supported() {
 		r.Outcome = "unsupported-platform"
@@ -116,19 +118,6 @@ func execute(ctx context.Context, p Plan, raw []byte, f admission.Facts, kind qu
 	if ctx.Err() != nil {
 		r.Outcome = "canceled"
 		return r
-	}
-	if len(checks) > 0 {
-		defer func() {
-			if r.Response == nil {
-				return
-			}
-			if _, err := checks[0](); err != nil {
-				clear(r.Response)
-				r.Response = nil
-				r.Phase = "authority"
-				r.Outcome = "authority-unavailable"
-			}
-		}()
 	}
 	r.Phase = "open-admission"
 	ledger, err := quota.Open(p.AdmissionRoot, p.AdmissionBinding)
@@ -159,20 +148,25 @@ func execute(ctx context.Context, p Plan, raw []byte, f admission.Facts, kind qu
 		return r
 	}
 	defer r.closeOwner(0, "close-results", results.Close)
-	return issueWithOwners(ctx, ledger, results, raw, f, kind, checks...)
+	r.Phase = "debit"
+	r.Outcome = string(quota.Unavailable)
+	if ctx.Err() != nil {
+		r.Outcome = string(admission.Canceled)
+	}
+	return r
 }
 
-// One debit/sign/result path is shared by finite offline and retained live use.
-// All external observations occur outside the owners' transaction locks.
-func issueWithOwners(ctx context.Context, ledger *quota.Ledger, results issuance.ResultStore, raw []byte, f admission.Facts, kind quota.Kind, checks ...func() (time.Time, error)) (r Result) {
+// The retained debit uses duty time. Request authorization separately gates
+// signing and response. Both observations run outside transaction locks.
+func issueWithOwners(ctx context.Context, ledger *quota.Ledger, results issuance.ResultStore, raw []byte, f admission.Facts, kind quota.Kind, checkRequest, observeDuty func() (time.Time, error)) (r Result) {
 	recheck := func() bool {
-		if len(checks) == 0 {
-			return true
-		}
-		now, err := checks[0]()
+		now, err := checkRequest()
 		if err != nil {
 			r.Phase = "authority"
 			r.Outcome = "authority-unavailable"
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				r.Outcome = string(admission.Canceled)
+			}
 			clear(r.Response)
 			r.Response = nil
 			return false
@@ -184,13 +178,7 @@ func issueWithOwners(ctx context.Context, ledger *quota.Ledger, results issuance
 		return r
 	}
 	r.Phase = "debit"
-	debit := ledger.DebitVerified
-	if len(checks) != 0 {
-		debit = func(ctx context.Context, raw []byte, facts admission.Facts, kind quota.Kind) (admission.Outcome, quota.DebitConfirmation) {
-			return ledger.DebitObserved(ctx, raw, facts, kind, checks[0])
-		}
-	}
-	outcome, confirmation := debit(ctx, raw, f, kind)
+	outcome, confirmation := ledger.DebitObserved(ctx, raw, f, kind, observeDuty)
 	if outcome != quota.Debited && outcome != quota.AlreadyDebited {
 		r.Outcome = string(outcome)
 		return r

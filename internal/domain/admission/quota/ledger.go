@@ -78,7 +78,6 @@ type ledgerState struct {
 	used        map[quotaKey]uint64
 	permissions map[[32]byte]permissionQuota
 	failure     error
-	pin         *writerPin
 	pending     *unsealedDebit
 	observing   chan struct{}
 	lastSeal    time.Time
@@ -131,9 +130,6 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 	if s.pending != nil {
 		return Busy
 	}
-	if s.pin != nil && (observe == nil || s.pin.records != 0) {
-		return Unavailable
-	}
 	if ctx.Err() != nil {
 		return admission.Canceled
 	}
@@ -165,7 +161,7 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 		if prior.batch.digest != b.digest || prior.kind != kind {
 			return Conflict
 		}
-		if s.pin != nil && ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return admission.Canceled
 		}
 		mint()
@@ -183,16 +179,16 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 		return Uncertain
 	}
 	s.accept(record)
-	if s.pin != nil {
-		s.pending = &unsealedDebit{record: record, end: uint64(s.files["admission.journal"].Size()), hash: s.tail}
-		if err := s.completeSeal(ctx, observe); err != nil {
-			return Uncertain
-		}
-		if s.closing || ctx.Err() != nil {
-			return admission.Canceled
-		}
-	} else {
-		s.duty.add(now, uint64(b.count))
+	s.pending = &unsealedDebit{record: record, end: uint64(s.files["admission.journal"].Size()), hash: s.tail}
+	if err := s.completeSeal(observe); err != nil {
+		return Uncertain
+	}
+	if s.closing || ctx.Err() != nil {
+		return admission.Canceled
+	}
+	// The batch's v1 Permission starts at its authenticated key window.
+	if !s.lastSeal.Before(time.Unix(int64(b.window), 0).Add(time.Hour)) {
+		return admission.Validity
 	}
 	mint()
 	return Debited

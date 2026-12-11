@@ -167,13 +167,6 @@ func TestIssuerCurrentV2RecoversBeforeSigningExactBatch(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 3, 30, 0, 0, time.UTC)
 	holder, host := preparedStockFixtureAt(t, now, 1)
 	p := host.plan
-	q, err := quota.Open(p.AdmissionRoot, p.AdmissionBinding)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(q.PromoteWriterV2(), q.Close()); err != nil {
-		t.Fatal(err)
-	}
 	intent := nextIntent(host)
 	intent.Bootstrap = false
 	attempt, err := holder.Begin(intent)
@@ -229,7 +222,7 @@ func TestIssuerCurrentV2RecoversBeforeSigningExactBatch(t *testing.T) {
 		t.Fatal(started)
 	}
 	t.Cleanup(func() { issuer.Close(context.Background()) })
-	if issued := issuer.IssueCurrent(ctx, raw, quota.Admitted); issued.Response != nil || issued.Outcome != string(quota.Uncertain) || !errors.Is(issuer.Err(), cause) {
+	if issued := issuer.IssueCurrent(ctx, raw, quota.Admitted); issued.Response != nil || issued.Outcome != "authority-unavailable" || !errors.Is(issuer.Err(), cause) {
 		t.Fatalf("issuer lost the post-commit authority failure: %+v, %v", issued, issuer.Err())
 	}
 	issuer.Close(context.Background())
@@ -264,6 +257,127 @@ func TestIssuerCurrentV2RecoversBeforeSigningExactBatch(t *testing.T) {
 	}
 	if data, err := os.ReadFile(resultsPin); err != nil || !bytes.Equal(data, originalPin) {
 		t.Fatal("quota transition changed result binding", err)
+	}
+}
+
+func TestIssuerCurrentV2RequestRefusalAfterCommitKeepsIssuerLive(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"canceled", string(admission.Canceled)},
+		{"permission expired", string(admission.Validity)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2026, time.January, 2, 3, 59, 58, 0, time.UTC)
+			holder, host := preparedStockFixtureAt(t, now, 2)
+			p := host.plan
+
+			begin := func() (Attempt, []byte) {
+				t.Helper()
+				intent := nextIntent(host)
+				intent.Bootstrap = false
+				attempt, err := holder.Begin(intent)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, _, err := attempt.Request()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { clear(raw) })
+				return attempt, raw
+			}
+			read := func(root, name string) []byte {
+				t.Helper()
+				raw, err := os.ReadFile(filepath.Join(root, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return raw
+			}
+			attempt, raw := begin()
+			ctx := t.Context()
+			request, cancel := context.WithCancel(ctx)
+			defer cancel()
+			original := read(p.AdmissionRoot, "admission.journal")
+			results := read(p.ResultRoot, "results.journal")
+			var committed []byte
+			observe := func() (admission.AuthorityFacts, time.Time, error) {
+				if committed == nil {
+					data, err := os.ReadFile(filepath.Join(p.AdmissionRoot, "admission.journal"))
+					if err != nil {
+						return admission.AuthorityFacts{}, time.Time{}, err
+					}
+					if len(data) > len(original) {
+						committed = data
+						if tc.name == "canceled" {
+							cancel()
+						} else {
+							host.now = now.Truncate(time.Hour).Add(time.Hour)
+						}
+					}
+				}
+				return host.ProfileLocked()
+			}
+			issuing, opened := admissionissuer.OpenCurrent(ctx, p, observe)
+			if opened.Outcome != "opened" {
+				t.Fatal(opened)
+			}
+			defer issuing.Close(context.Background())
+			got := issuing.IssueCurrent(request, raw, quota.Admitted)
+			if committed == nil || got.Response != nil || got.Outcome != tc.want {
+				t.Fatalf("refusal after commit: committed=%v outcome=%s/%s want=%s, owner=%v",
+					committed != nil, got.Phase, got.Outcome, tc.want, issuing.Err())
+			}
+			sealed := read(p.AdmissionRoot, "admission.journal")
+			if len(sealed) <= len(committed) || !bytes.HasPrefix(sealed, committed) ||
+				!bytes.Equal(read(p.ResultRoot, "results.journal"), results) {
+				t.Fatal("debit was not sealed or the refused request reached signing")
+			}
+			if err := issuing.Check(); err != nil {
+				t.Fatalf("request refusal retired the original Issuer: %v", err)
+			}
+
+			if tc.name == "canceled" {
+				recovered := issuing.IssueCurrent(ctx, raw, quota.Admitted)
+				repeated := issuing.IssueCurrent(ctx, raw, quota.Admitted)
+				if recovered.Outcome != "issued-offline" || repeated.Outcome != "already-issued" ||
+					!bytes.Equal(repeated.Response, recovered.Response) {
+					t.Fatalf("exact retry outcomes changed: %s, %s", recovered.Outcome, repeated.Outcome)
+				}
+				if err := attempt.Complete(recovered.Response, nil); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				repeated := issuing.IssueCurrent(ctx, raw, quota.Admitted)
+				if repeated.Outcome != "authority-unavailable" || repeated.Response != nil ||
+					!bytes.Equal(read(p.ResultRoot, "results.journal"), results) {
+					t.Fatal("a repeated expired Permission reached signing")
+				}
+				attempt.Discard()
+				host.approvePermission(t, holder)
+			}
+			if !bytes.Equal(read(p.AdmissionRoot, "admission.journal"), sealed) {
+				t.Fatal("retry changed the retained debit or seal")
+			}
+
+			later, next := begin()
+			if bytes.Equal(raw, next) {
+				t.Fatal("success control must be a distinct request")
+			}
+			ok := issuing.IssueCurrent(ctx, next, quota.Admitted)
+			if ok.Outcome != "issued-offline" || issuing.Err() != nil {
+				t.Fatalf("the same Issuer could not serve a later valid request: %s, %v", ok.Outcome, issuing.Err())
+			}
+			if err := later.Complete(ok.Response, nil); err != nil {
+				t.Fatal(err)
+			}
+			final := read(p.AdmissionRoot, "admission.journal")
+			if !bytes.HasPrefix(final, sealed) || len(final)-len(sealed) != len(sealed)-len(original) {
+				t.Fatal("new live request did not append exactly one debit and seal")
+			}
+		})
 	}
 }
 

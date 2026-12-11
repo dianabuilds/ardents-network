@@ -87,12 +87,15 @@ func (l *Ledger) RecoverObserved(ctx context.Context, observe func() (time.Time,
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.completeSeal(ctx, observe)
+	if err := s.completeSeal(observe); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // completeSeal enters and returns with the mutex held. The pending journal
 // record and observer slot retain custody while the original owner reobserves.
-func (s *ledgerState) completeSeal(ctx context.Context, observe func() (time.Time, error)) (err error) {
+func (s *ledgerState) completeSeal(observe func() (time.Time, error)) (err error) {
 	p := s.pending
 	done := make(chan struct{})
 	s.observing = done
@@ -112,9 +115,6 @@ func (s *ledgerState) completeSeal(ctx context.Context, observe func() (time.Tim
 		return s.failure
 	}
 	if err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if p != s.pending || p.hash != s.tail || p.end != uint64(s.files["admission.journal"].Size()) {
@@ -151,9 +151,9 @@ func (s *ledgerState) validNewRecord(r debitRecord) bool {
 	return s.permissionCapacity(b, r.kind)
 }
 
-func (s *ledgerState) replayObserved(journal []byte, offset int) error {
-	last := s.pin.floor
-	for offset < len(journal) {
+func (s *ledgerState) replayObserved(journal []byte) error {
+	last := uint64(s.binding.Start.Unix())
+	for offset := sha256.Size; offset < len(journal); {
 		if len(journal)-offset < recordSize {
 			return ErrUnavailable
 		}

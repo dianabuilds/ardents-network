@@ -46,73 +46,8 @@ func writerBytes(t *testing.T, root, name string) []byte {
 	return raw
 }
 
-func TestWriterV2PreservesLegacyAndRecoversPinTransition(t *testing.T) {
-	for _, phase := range []string{"writer-stage", "writer-rename", "writer-sync", ""} {
-		t.Run(phase, func(t *testing.T) {
-			l, root, binding, raw, facts := writerFixture(t)
-			if got := debitOutcome(l, t.Context(), raw, facts, Admitted); got != Debited {
-				t.Fatal(got)
-			}
-			legacy := writerBytes(t, root, "admission.journal")
-			oldPin := writerBytes(t, root, "admission.pin")
-			l.state.fault = func(at string) error {
-				if at == phase {
-					return errors.New("interrupted pin transition")
-				}
-				return nil
-			}
-			err := l.PromoteWriterV2()
-			if phase == "" && err != nil || phase != "" && !errors.Is(err, ErrUncertain) {
-				t.Fatal(err)
-			}
-			if other, err := Open(root, binding); !errors.Is(err, ErrBusy) {
-				if other != nil {
-					_ = other.Close()
-				}
-				t.Fatalf("concurrent open: %v", err)
-			}
-			if err := l.Close(); err != nil {
-				t.Fatal(err)
-			}
-			l = reopenWriter(t, root, binding)
-			if phase == "writer-stage" {
-				if !bytes.Equal(writerBytes(t, root, "admission.pin"), oldPin) {
-					t.Fatal("failed before staging but changed pin")
-				}
-				if err := l.PromoteWriterV2(); err != nil {
-					t.Fatal(err)
-				}
-			}
-			pin := writerBytes(t, root, "admission.pin")
-			if !bytes.HasPrefix(pin, []byte(observedLedgerMarker)) || l.state.pin.end != uint64(len(legacy)) ||
-				l.state.pin.records != 1 || !bytes.Equal(writerBytes(t, root, "admission.journal"), legacy) {
-				t.Fatal("reopen failed to retain the exact v1 prefix behind the v2 pin")
-			}
-			if _, err := os.Lstat(filepath.Join(root, pendingFile)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("transition stage was not retired", err)
-			}
-			observe := func() (time.Time, error) {
-				t.Error("entered observer before legacy-retention policy was decided")
-				return facts.Now, nil
-			}
-			if got, _ := l.DebitObserved(t.Context(), raw, facts, Admitted, observe); got != Unavailable {
-				t.Fatalf("the pinned legacy history granted a v2 retry: %s", got)
-			}
-			if !bytes.Equal(writerBytes(t, root, "admission.journal"), legacy) {
-				t.Fatal("legacy prefix was modified")
-			}
-		})
-	}
-}
-
 func TestWriterV2CloseJoinsSealAndBlocksEveryOtherDebit(t *testing.T) {
 	l, root, binding, raw, facts := writerFixture(t)
-	if err := l.PromoteWriterV2(); err != nil {
-		t.Fatal(err)
-	}
-	if got := debitOutcome(l, t.Context(), raw, facts, Admitted); got != Unavailable {
-		t.Fatalf("offline facts debited v2: %s", got)
-	}
 	type response struct {
 		outcome admission.Outcome
 		proof   DebitConfirmation
@@ -213,9 +148,6 @@ func TestWriterV2RecoversExactDebitAfterObservationAndSyncFailures(t *testing.T)
 	for _, phase := range []string{"observer", "cancel", "rollback", "custody lost", "commit-sync", "floor-sync", "floor-rename", "seal-journal-write", "seal-commit-sync", "seal-journal-commit"} {
 		t.Run(phase, func(t *testing.T) {
 			l, root, binding, raw, facts := writerFixture(t)
-			if err := l.PromoteWriterV2(); err != nil {
-				t.Fatal(err)
-			}
 			cause := errors.New(phase)
 			l.state.fault = func(at string) error {
 				if at == phase {
@@ -240,9 +172,22 @@ func TestWriterV2RecoversExactDebitAfterObservationAndSyncFailures(t *testing.T)
 				}
 				return facts.Now.Add(7*time.Second + time.Nanosecond), nil
 			})
+			if phase == "cancel" {
+				_, _, _, _, minted := grant.Snapshot()
+				if got != admission.Canceled || minted || l.Check() != nil {
+					t.Fatalf("canceled request affected healthy custody: %s, confirmation %t, error %v", got, minted, l.Check())
+				}
+				facts.Now = facts.Now.Add(7 * time.Second)
+				got, _ := l.DebitObserved(t.Context(), raw, facts, Admitted, func() (time.Time, error) {
+					t.Error("cancellation retry tried to reseal")
+					return time.Time{}, ErrUnavailable
+				})
+				if got != AlreadyDebited {
+					t.Fatal(got)
+				}
+				return
+			}
 			switch phase {
-			case "cancel":
-				cause = context.Canceled
 			case "rollback":
 				cause = ErrInvalid
 			case "custody lost":
@@ -319,14 +264,12 @@ func TestWriterV2RecoversExactDebitAfterObservationAndSyncFailures(t *testing.T)
 
 func TestWriterV2UsesPostSyncRollingCapacityInLiveDebitAndReplay(t *testing.T) {
 	const (
-		firstAt = 3900
-		sealAt  = firstAt + 7
-		expires = sealAt + 1 + issuerDutyWindowSeconds
+		firstAt    = 3900
+		sealAt     = firstAt + 7
+		expires    = sealAt + 1 + issuerDutyWindowSeconds
+		lastSealAt = sealAt + 3
 	)
 	l, root, binding, _, _ := writerFixture(t)
-	if err := l.PromoteWriterV2(); err != nil {
-		t.Fatal(err)
-	}
 	chain, header := l.state.tail, l.state.header
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
@@ -339,6 +282,9 @@ func TestWriterV2UsesPostSyncRollingCapacityInLiveDebitAndReplay(t *testing.T) {
 	for i := range uint32(65536 / 32) {
 		if i == 1 {
 			facts.Now = coin.Truncate(time.Second)
+		}
+		if i == 65536/32-1 {
+			coin = time.Unix(lastSealAt, 0).UTC()
 		}
 		binary.BigEndian.PutUint32(raw[237:241], i+1)
 		resignPermissionBatch(t, raw)
@@ -399,5 +345,11 @@ func TestWriterV2UsesPostSyncRollingCapacityInLiveDebitAndReplay(t *testing.T) {
 	l = reopenWriter(t, root, binding)
 	if got, _ := l.DebitObserved(t.Context(), second, nextFacts, Admitted, observe); got != AlreadyDebited {
 		t.Fatalf("v2 replay lost the valid row: %s", got)
+	}
+	if before := l.state.duty.usedAt(lastSealAt + issuerDutyWindowSeconds - 1); before != 33 {
+		t.Fatalf("same-hour later debit aged with the first group: remaining %d", before)
+	}
+	if after := l.state.duty.usedAt(lastSealAt + issuerDutyWindowSeconds); after != 1 {
+		t.Fatalf("same-hour later debit did not age at its own boundary: remaining %d", after)
 	}
 }

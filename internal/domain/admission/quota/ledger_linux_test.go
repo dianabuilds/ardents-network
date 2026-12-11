@@ -215,11 +215,14 @@ func TestStorageFailuresTerminalizeAndRetainCommit(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer reopened.Close()
-				got := debitOutcome(reopened, t.Context(), raw, f, Admitted)
 				want := Debited
 				if phase == "commit-sync" || phase == "journal-close" {
+					if err := reopened.RecoverObserved(t.Context(), func() (time.Time, error) { return f.Now, nil }); err != nil {
+						t.Fatal(err)
+					}
 					want = AlreadyDebited
 				}
+				got := debitOutcome(reopened, t.Context(), raw, f, Admitted)
 				if got != want {
 					t.Fatalf("reopen %s want %s", got, want)
 				}
@@ -238,8 +241,8 @@ func TestCancellationAfterCommitAndCloseResult(t *testing.T) {
 		}
 		return nil
 	}
-	if got := debitOutcome(l, ctx, raw, f, Admitted); got != Debited {
-		t.Fatal(got)
+	if got := debitOutcome(l, ctx, raw, f, Admitted); got != admission.Canceled || l.Check() != nil {
+		t.Fatalf("canceled request outcome %s, ledger %v", got, l.Check())
 	}
 	failure := errors.New("close injected")
 	l.state.fault = func(phase string) error {
@@ -300,6 +303,9 @@ func TestAmbiguousCommitNeedsSuccessfulReopenSync(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer opened.Close()
+			if err := opened.RecoverObserved(t.Context(), func() (time.Time, error) { return facts.Now, nil }); err != nil {
+				t.Fatal(err)
+			}
 			if got := debitOutcome(opened, t.Context(), raw, facts, Admitted); got != AlreadyDebited {
 				t.Fatal(got)
 			}

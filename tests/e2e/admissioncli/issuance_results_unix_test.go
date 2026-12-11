@@ -32,11 +32,11 @@ import (
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 )
 
-func issuanceResultCommandPlan(t *testing.T) (issuancePlan, map[string]any, map[string]any, func([]byte)) {
+func issuanceResultCommandPlan(t *testing.T) (issuancePlan, map[string]any, map[string]any) {
 	return issuanceResultCommandPlanWithSigner(t, [32]byte{3})
 }
 
-func issuanceResultCommandPlanWithSigner(t *testing.T, signer [32]byte) (issuancePlan, map[string]any, map[string]any, func([]byte)) {
+func issuanceResultCommandPlanWithSigner(t *testing.T, signer [32]byte) (issuancePlan, map[string]any, map[string]any) {
 	t.Helper()
 	p, _ := issuanceCommandPlan(t)
 	p.Binding.Signer = signer
@@ -77,28 +77,19 @@ func issuanceResultCommandPlanWithSigner(t *testing.T, signer [32]byte) (issuanc
 	if e != nil {
 		t.Fatal(e)
 	}
-	var checks []func([]byte)
 	for i := 0; i < 2; i++ {
 		prepared, e := client.Prepare(rand.Reader, []byte{byte(i)})
 		if e != nil {
 			t.Fatal(e)
 		}
-		blinded, state, e := client.Blind(rand.Reader, prepared)
+		blinded, _, e := client.Blind(rand.Reader, prepared)
 		if e != nil {
 			t.Fatal(e)
 		}
 		id := sha256.Sum256(b.Keys[1].SPKI)
 		raw[627+i*259] = id[31]
 		copy(raw[628+i*259:884+i*259], blinded)
-		checks = append(checks, func(sig []byte) {
-			final, e := client.Finalize(state, sig)
-			if e != nil {
-				t.Fatal(e)
-			}
-			if e = client.Verify(prepared, final); e != nil {
-				t.Fatal(e)
-			}
-		})
+
 	}
 	seed := make([]byte, 32)
 	seed[0] = 1
@@ -128,15 +119,7 @@ func issuanceResultCommandPlanWithSigner(t *testing.T, signer [32]byte) (issuanc
 	issue["facts"] = admissionFactsConfig(f)
 	issue["kind"] = "bootstrap"
 	issue["response_file"] = filepath.Join(parent, "response")
-	verify := func(response []byte) {
-		if len(response) != 16347 || string(response[:8]) != "ARDIOR01" || response[8] != 1 || response[9] != 2 {
-			t.Fatal("grammar")
-		}
-		for i, check := range checks {
-			check(response[10+i*256 : 10+(i+1)*256])
-		}
-	}
-	return p, init, issue, verify
+	return p, init, issue
 }
 
 func resultCommand(t *testing.T, operation string, plan map[string]any, collector string) (issuanceResult, error) {
@@ -160,8 +143,8 @@ func resultCommand(t *testing.T, operation string, plan map[string]any, collecto
 	assertIssuanceDelivery(t, log.Bytes(), collector, r.Phase)
 	return r, err
 }
-func TestConfirmedIssuanceCompiledCLI(t *testing.T) {
-	p, init, issue, verify := issuanceResultCommandPlan(t)
+func TestOfflineIssuanceRequiresCurrentAuthority(t *testing.T) {
+	p, init, issue := issuanceResultCommandPlan(t)
 	if r, e := resultCommand(t, "initialize-results", init, ""); e != nil || r.Outcome != "initialized-results" {
 		t.Fatal(r, e)
 	}
@@ -173,47 +156,20 @@ func TestConfirmedIssuanceCompiledCLI(t *testing.T) {
 		t.Fatal(r, e)
 	}
 	_ = s.Close()
-	if r, e := resultCommand(t, "issue", issue, "http://127.0.0.1:1"); e != nil || r.Outcome != "issued-offline" {
+	before := offlineIssuerJournals(t, issue)
+	if r, e := resultCommand(t, "issue", issue, "http://127.0.0.1:1"); e == nil || r.Phase != "debit" || r.Outcome != "storage-unavailable" {
 		t.Fatal(r, e)
 	}
-	saved, e := os.ReadFile(issue["response_file"].(string))
-	if e != nil {
-		t.Fatal(e)
-	}
-	verify(saved)
-	if r, e := resultCommand(t, "issue", issue, ""); e != nil || r.Outcome != "already-issued" {
-		t.Fatal(r, e)
-	}
-	again, _ := os.ReadFile(issue["response_file"].(string))
-	if !bytes.Equal(saved, again) {
-		t.Fatal("replay changed")
-	}
-	if e = os.WriteFile(issue["response_file"].(string), []byte("conflicting"), 0600); e != nil {
-		t.Fatal(e)
-	}
-	if r, e := resultCommand(t, "issue", issue, ""); e == nil || r.Outcome != "storage-unavailable" {
-		t.Fatal(r, e)
-	}
-	issue["response_file"] = filepath.Join(filepath.Dir(p.Root), "new-response")
-	if r, e := resultCommand(t, "issue", issue, ""); e != nil || r.Outcome != "already-issued" {
-		t.Fatal(r, e)
-	}
-	again, _ = os.ReadFile(issue["response_file"].(string))
-	if !bytes.Equal(saved, again) {
-		t.Fatal("export loss")
-	}
-	issue["kind"] = "admitted"
-	if r, e := resultCommand(t, "issue", issue, ""); e == nil || r.Outcome != "request-conflict" {
-		t.Fatal(r, e)
-	}
+	checkOfflineIssuerRefusal(t, issue, before)
 }
-func TestConfirmedIssuanceCLIOTLPAndCrash(t *testing.T) {
+func TestOfflineIssuanceRefusalSurvivesTelemetryShutdown(t *testing.T) {
 	for _, episode := range []string{"otlp", "kill", "interrupt"} {
 		t.Run(episode, func(t *testing.T) {
-			p, init, issue, verify := issuanceResultCommandPlan(t)
+			p, init, issue := issuanceResultCommandPlan(t)
 			if r, e := resultCommand(t, "initialize-results", init, ""); e != nil {
 				t.Fatal(r, e)
 			}
+			before := offlineIssuerJournals(t, issue)
 			var mu sync.Mutex
 			seen := map[string][]byte{}
 			entered := make(chan struct{}, 2)
@@ -254,34 +210,54 @@ func TestConfirmedIssuanceCLIOTLPAndCrash(t *testing.T) {
 				}
 			}
 			err := command.Wait()
-			if episode != "kill" && err != nil {
-				t.Fatal(err, out.String())
+			if err == nil {
+				t.Fatal("offline issue succeeded", out.String())
 			}
-			saved, e := os.ReadFile(issue["response_file"].(string))
-			if e != nil {
-				t.Fatal(e)
-			}
-			verify(saved)
-			if r, e := resultCommand(t, "issue", issue, ""); e != nil || r.Outcome != "already-issued" {
+			checkOfflineIssuerRefusal(t, issue, before)
+			if r, e := resultCommand(t, "issue", issue, ""); e == nil || r.Outcome != "storage-unavailable" {
 				t.Fatal(r, e)
 			}
-			again, _ := os.ReadFile(issue["response_file"].(string))
-			if !bytes.Equal(saved, again) {
-				t.Fatal("crash changed")
-			}
+			checkOfflineIssuerRefusal(t, issue, before)
 			if episode == "otlp" {
 				mu.Lock()
-				assertIssuanceOTLP(t, seen, p, "issuance.issue", "export", "issued-offline")
+				assertIssuanceOTLP(t, seen, p, "issuance.issue", "debit", "storage-unavailable")
 				mu.Unlock()
 			}
 		})
 	}
 }
 
+func offlineIssuerJournals(t *testing.T, issue map[string]any) [2][]byte {
+	t.Helper()
+	var snapshot [2][]byte
+	for i, path := range []string{
+		filepath.Join(issue["admission_root"].(string), "admission.journal"),
+		filepath.Join(issue["result_root"].(string), "results.journal"),
+	} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot[i] = raw
+	}
+	return snapshot
+}
+
+func checkOfflineIssuerRefusal(t *testing.T, issue map[string]any, before [2][]byte) {
+	t.Helper()
+	after := offlineIssuerJournals(t, issue)
+	if !bytes.Equal(before[0], after[0]) || !bytes.Equal(before[1], after[1]) {
+		t.Fatal("offline refusal modified a journal")
+	}
+	if _, err := os.Stat(issue["response_file"].(string)); !os.IsNotExist(err) {
+		t.Fatal("offline response exported", err)
+	}
+}
+
 // TestConfirmedIssuanceRefusesMalformedDeclarations uses the real issuer
 // command and verifies that malformed input cannot initialize result history.
 func TestConfirmedIssuanceRefusesMalformedDeclarations(t *testing.T) {
-	_, _, issue, _ := issuanceResultCommandPlan(t)
+	_, _, issue := issuanceResultCommandPlan(t)
 	binary := buildNodeCommand(t)
 	raw, err := json.Marshal(issue)
 	if err != nil {

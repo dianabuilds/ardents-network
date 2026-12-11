@@ -14,7 +14,7 @@ import (
 func TestConfirmedIssuanceOutputCannotChangeOwnedRoots(t *testing.T) {
 	for _, target := range []string{"result_root", "key_root", "admission_root"} {
 		t.Run(target, func(t *testing.T) {
-			_, init, issue, verify := issuanceResultCommandPlan(t)
+			_, init, issue := issuanceResultCommandPlan(t)
 			if r, err := resultCommand(t, "initialize-results", init, ""); err != nil {
 				t.Fatal(r, err)
 			}
@@ -37,20 +37,17 @@ func TestConfirmedIssuanceOutputCannotChangeOwnedRoots(t *testing.T) {
 				t.Fatal("invalid output consumed quota", err)
 			}
 			issue["response_file"] = outside
-			if r, err := resultCommand(t, "issue", issue, ""); err != nil || r.Outcome != "issued-offline" {
-				t.Fatal("owners no longer usable", r, err)
+			snapshot := offlineIssuerJournals(t, issue)
+			if r, err := resultCommand(t, "issue", issue, ""); err == nil || r.Phase != "debit" || r.Outcome != "storage-unavailable" {
+				t.Fatal("valid output must reach the live authority refusal", r, err)
 			}
-			response, err := os.ReadFile(outside.(string))
-			if err != nil {
-				t.Fatal(err)
-			}
-			verify(response)
+			checkOfflineIssuerRefusal(t, issue, snapshot)
 		})
 	}
 }
 
 func TestIssuanceOutputRefusesOtherOwnedRootBeforeDebit(t *testing.T) {
-	_, init, issue, _ := issuanceResultCommandPlan(t)
+	_, init, issue := issuanceResultCommandPlan(t)
 	if r, err := resultCommand(t, "initialize-results", init, ""); err != nil {
 		t.Fatal(r, err)
 	}

@@ -21,7 +21,7 @@ func TestUncertainDebitNeverCreatesConfirmation(t *testing.T) {
 		}
 		return nil
 	}
-	outcome, c := l.DebitVerified(t.Context(), raw, f, Bootstrap)
+	outcome, c := l.DebitObserved(t.Context(), raw, f, Bootstrap, func() (time.Time, error) { return f.Now, nil })
 	if outcome != Uncertain {
 		t.Fatal(outcome)
 	}
@@ -36,14 +36,14 @@ func TestDebitConfirmationRequiresDurableCommit(t *testing.T) {
 	raw, f, _ := batchFixture(t, 2, 1, 1, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	outcome, c := l.DebitVerified(ctx, raw, f, Bootstrap)
+	outcome, c := l.DebitObserved(ctx, raw, f, Bootstrap, func() (time.Time, error) { return f.Now, nil })
 	if outcome != admission.Canceled {
 		t.Fatal(outcome)
 	}
 	if _, _, _, _, ok := c.Snapshot(); ok {
 		t.Fatal("canceled grant")
 	}
-	outcome, c = l.DebitVerified(t.Context(), raw, f, Bootstrap)
+	outcome, c = l.DebitObserved(t.Context(), raw, f, Bootstrap, func() (time.Time, error) { return f.Now, nil })
 	if outcome != Debited {
 		t.Fatal(outcome)
 	}
@@ -58,7 +58,7 @@ func TestDebitConfirmationRequiresDurableCommit(t *testing.T) {
 	if !ok || owned[0] == raw[0] || b2.Keys[0].SPKI[0] == b.Keys[0].SPKI[0] {
 		t.Fatal("mutable grant")
 	}
-	outcome, repeat := l.DebitVerified(t.Context(), owned, f, Bootstrap)
+	outcome, repeat := l.DebitObserved(t.Context(), owned, f, Bootstrap, func() (time.Time, error) { return f.Now, nil })
 	if outcome != AlreadyDebited {
 		t.Fatal(outcome)
 	}
@@ -66,7 +66,7 @@ func TestDebitConfirmationRequiresDurableCommit(t *testing.T) {
 		t.Fatal("missing retry grant")
 	}
 	f.Now = f.Now.Add(time.Hour)
-	outcome, c = l.DebitVerified(t.Context(), owned, f, Bootstrap)
+	outcome, c = l.DebitObserved(t.Context(), owned, f, Bootstrap, func() (time.Time, error) { return f.Now, nil })
 	if outcome != admission.Validity {
 		t.Fatal(outcome)
 	}

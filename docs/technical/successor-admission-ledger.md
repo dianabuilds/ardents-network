@@ -1,9 +1,9 @@
-# Independent offline Admission accounting
+# Issuer Admission accounting
 
-This completed slice design owns offline verification and durable issuance-right
-accounting in `internal/domain/admission/quota`, consumed by the Issuer and the initialization command. It does
-not authorize network work, sign tokens, authenticate live State/time, provision
-permissions or migrate existing issuer roots. Hosting remains independent.
+Quota owns durable issuance accounting in
+`internal/domain/admission/quota`. The current Issuer supplies Network-backed
+observations of its original duty. Signed permissions and token issuance
+material remain independently owned. Hosting stays outside this ledger.
 
 ## Transfer and behavioral oracle
 
@@ -12,64 +12,62 @@ permissions or migrate existing issuer roots. Hosting remains independent.
 | Permission signature, hour, maxima and binding | successor/admission inspection; private-admission contract | shared inspection and independently signed batch fixtures |
 | ARDIBR01, holder transcript, 1..32 elements | route/credential closed_token_batch.go | canonical framing, tampering, unsigned-time overflow |
 | Exact 346-byte PSS SPKI and element range | network/closedprofile token_spki.go; credential closed_token_key.go | canonical re-encoding and independent DER fixtures |
-| Shared 65536/hour, permission/class maxima, two bootstrap batches | credential closed_token_issuer_ledger.go | boundary, mixed classes/kinds/permissions and concurrency |
+| Shared 65,536 in a rolling 60 minutes, permission/class maxima, two bootstrap batches | credential closed_token_issuer_ledger.go | boundary, mixed classes/kinds/permissions and concurrency |
 | Request ID + SHA256(full wire) + kind | credential issuer issue/reserve | changed-body refusal and exact retry after reopen |
 | Debit before signing; never refund | private-admission; credential issuer issue | cancellation, crash and ambiguous storage |
 
 ## Interface and authority
 
-Initialize(root, Binding), Open(root, Binding), Ledger.DebitVerified(ctx, wire, Facts,
-Kind), Ledger.Close. The confirmed debit supplies the Issuer with evidence of
-a committed transaction before it can produce an issuance result. Binding pins Network, issuer, duty generation, authority,
-profile digest, aligned one-to-six-hour interval and sorted unique class/hour
-SPKI inventory (all three classes per hour). Inputs are explicit offline
-assertions. Facts select holder, now, class and count independently of wire;
-all duty facts must match the immutable binding. No callback supplies authority.
-Inspection remains in the Admission root. Quota imports that root and its
-public `admission/issuerprofile` contract for cohort/SPKI validation; the
-[profile owner](successor-issuer-profile.md) defines that authority-free boundary.
-The exported binding type is `LedgerBinding`, preserving the existing `Binding`
-inspection outcome name. Initialization returns `initialized-offline`; it does
-not report an issuance debit.
+`Initialize` prepares a fresh root and `Open` checks its retained state.
+`Ledger.DebitObserved` verifies the signed batch against the exact original
+binding, current request facts and class limits. Its live observer supplies
+a duty-time point after the journal's successful commit.
+`RecoverObserved` completes a retained debit under the same current duty.
+`Ledger.Close` joins retained activity before returning the lease.
+
+A `DebitConfirmation` is opaque evidence of a durable debit and seal.
+Network owns currentness and the observed time; the Issuer checks those
+facts around debit, private signing and retained response.
 
 ## Persistence and refusal
 
-Fresh canonical absolute owner-only Linux root: marker `ardents-admission-ledger-v1`,
-`admission.pin` (canonical binding), `admission.lock`, `admission.journal`,
-`admission.floor`, and temporary `admission.pending`. Initialization refuses
-existing directories. Open requires exact inventory, pin and file identities;
-old issuer roots refuse before writes. Linux nonblocking exclusive flock stays
-held until Close. Other platforms refuse before file effects.
+Fresh canonical absolute owner-only root uses marker
+`ardents-admission-ledger-v2`, canonical `admission.pin`,
+`admission.lock`, `admission.journal`, `admission.floor` and the
+temporary floor replacement `admission.pending`. Initialization refuses
+existing directories. Open requires exact inventory, pin and file identities.
+The nonblocking exclusive lease stays held until Close.
 
-The journal has a binding digest header and fixed hash-chained debit records,
-at most 6*65536. Each record carries request ID/digest, permission ID/class/hour,
-kind/count, signed permission commitment/maxima and observation time. Data is
-flushed before its final commit marker; the marker is flushed before success.
-Any incomplete/corrupt tail refuses without truncation. Reopen rebuilds and
-validates quotas and permission commitments rather than trusting totals.
-Before returning an opened owner, flush the verified files, root and parent
-directory again: a marker visible after a prior failed sync cannot be
-acknowledged by an exact retry until that durability barrier succeeds.
-No pruning, rebinding, reset or legacy conversion exists.
+The hash-chained journal has a versioned binding digest header, 193-byte debit
+records and 93-byte seals. A seal links to its debit's exact end position and
+hash. Its observation is made after the debit's marker has been flushed.
+The count is bounded to 393,216 logical debits and 112,459,808 bytes.
 
-The separate checked floor is atomically replaced via exclusive pending file,
-flush, rename, directory flush and readback before a valid request's quota/retry
-decision. Pending or journal/floor inconsistency refuses. Whole-root rollback
-and malicious root access are outside the surviving-storage claim. Syscalls
-cannot be hard time-bounded by context under stalled storage.
+The duty limit applies to 65,536 tokens in the rolling 60 minutes, measured
+using the accepted observation and persistent floor. Each batch also obeys
+signed class maxima and the two-batch Bootstrap allowance. Reopen validates
+and rebuilds the decisions against the same limits. An incomplete or corrupt
+frame refuses. A complete visible debit with no seal is synchronized and
+held for recovery. New debit or replay waits for its seal.
 
-Before mutation cancellation leaves bytes unchanged. Once mutation starts,
-failure terminalizes the open owner and returns storage-uncertain; no automatic
-retry/refund. Success may be reported after cancellation if commit completed.
-Exact retries still require currently valid permission/facts. Changed body/kind
-refuses. A copied Ledger handle shares one private state and Close identity.
+The separate floor uses exclusive pending creation, flush, rename, directory
+flush and readback. An interrupted replacement or journal/floor conflict
+refuses with evidence retained. Whole-root rollback and malicious root access
+are outside the surviving-storage claim. Stalled filesystem calls retain the
+original lease until they join.
+
+Request cancellation before the debit refuses. After a durable debit the
+healthy duty completes its seal while the canceled or expired request receives
+a refusal. Loss of duty/time or an uncertain write remains fail-closed.
+Exact retry checks the current Permission, original request digest and kind.
+A copied Ledger shares its private state and retained Close result.
 
 ## Command and evidence
 
 `admission initialize --config PATH [collector]` takes root and binding.
-`issuance issue --config PATH [collector]` performs the confirmed debit and
-produces the issuance result. The retained Issuer also uses the confirmed
-transaction. Configuration and batch each have a 16 KiB bound and exact
+Current issuance uses `admission issue-current --config PATH` and the retained
+Issuer's authenticated Network path. `issuance issue --config PATH [collector]`
+provides a finite refusal for an offline declaration without current duty time. Configuration and batch each have a 16 KiB bound and exact
 required fields. IDs and SPKI use lowercase hex. Times use UTC RFC3339
 seconds. Duty, class and count use canonical decimal strings. Admitted is
 an accounting category. Authenticated lane authority remains with its owner.
@@ -97,8 +95,7 @@ Every cohort uses a different exact SPKI. The issuance plan supplies
 `duty_not_after`, `now`, `class`, `count`, each encoded as a string.
 The batch path is an explicit canonical absolute regular-file input.
 Signature/class/count failures are finite refusals (exit 1); malformed CLI
-configuration uses exit 2. A committed operation remains successful after
-SIGINT during bounded telemetry shutdown; ambiguous cleanup returns exit 1.
+configuration uses exit 2. Ambiguous cleanup returns exit 1.
 
 The old issuer root opener has a narrowly scoped pre-lease refusal for
 `admission.pin`, preventing creation of its lock inside the new owner's root.

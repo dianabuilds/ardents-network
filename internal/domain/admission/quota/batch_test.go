@@ -85,7 +85,7 @@ func batchFixtureAt(t *testing.T, window, dutyEnd int64, class uint8, count uint
 }
 
 func debitOutcome(ledger *Ledger, ctx context.Context, raw []byte, facts admission.Facts, kind Kind) admission.Outcome {
-	outcome, _ := ledger.DebitVerified(ctx, raw, facts, kind)
+	outcome, _ := ledger.DebitObserved(ctx, raw, facts, kind, func() (time.Time, error) { return facts.Now, nil })
 	return outcome
 }
 

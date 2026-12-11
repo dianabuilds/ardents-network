@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
@@ -122,7 +123,7 @@ func TestAdmissionFreshInitializationCannotResetSpentHistory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		outcome, _ := ledger.DebitVerified(t.Context(), raw, facts, quota.Bootstrap)
+		outcome, _ := ledger.DebitObserved(t.Context(), raw, facts, quota.Bootstrap, func() (time.Time, error) { return facts.Now, nil })
 		if err := ledger.Close(); err != nil || outcome != want {
 			t.Fatal(outcome, err)
 		}
@@ -199,7 +200,7 @@ func TestAdmissionFreshAuthorityRefusesPredecessorPermission(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		outcome, confirmation := ledger.DebitVerified(t.Context(), raw, facts, quota.Bootstrap)
+		outcome, confirmation := ledger.DebitObserved(t.Context(), raw, facts, quota.Bootstrap, func() (time.Time, error) { return facts.Now, nil })
 		if err := ledger.Close(); err != nil {
 			t.Fatal(err)
 		}

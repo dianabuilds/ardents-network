@@ -1,12 +1,12 @@
-# Offline durable token issuance
+# Durable token issuance
 
-This owner composes already selected offline Admission with immutable issuer
-material. It grants no live State, time authority, network duty or admitted lane.
-The selected implementation remains one local dev slice; no legacy migration.
+This owner composes committed Admission debits with immutable issuer material.
+Network owns current State, time and the Issuer duty. Route owns admitted lanes.
+The ledger is prepared on a fresh root.
 
 ## Completed interface design
 
-Admission quota exposes `DebitVerified`, returning an outcome and an opaque
+Admission quota exposes `DebitObserved`, returning an outcome and an opaque
 `DebitConfirmation` from one locked transaction. Only a successful durable debit
 or currently revalidated exact retry mints a confirmation. Snapshot returns
 defensive copies of raw batch, exact ledger binding, kind and checked-at time;
@@ -77,48 +77,32 @@ the last failing close phase taking precedence. Any close failure clears
 The composition regression cancels after all three real leases are held and
 removes two pins; it checks retained outcomes and released leases under race.
 
-## Versioned Issuer quota writer
+## Issuer quota journal
 
-Quota can prepare a writer v2 through an explicit transition under the retained
-exclusive Admission lease. The transition verifies and syncs the original
-journal, then atomically replaces the original pin through the staged entry.
-The v2 pin binds the unchanged canonical binding, original floor, count and
-byte end of the v1 prefix, and last prefix hash. Reopen validates and
-synchronizes a complete staged transition before publishing the new pin.
-A complete visible pin with uncertain directory sync is verified and
-resynchronized before use. Partial or conflicting stages retain their evidence
-and refuse. The v1 prefix remains byte for byte. Old openers refuse the new pin,
-including a caller that read its preceding inode before acquiring the lease.
+Fresh initialization writes the canonical binding pin and the new journal
+header and floor. Existing roots are inspected by Open using the exact
+selected format. The journal has one debit record and one linked seal per
+logical debit. The 193-byte debit and 93-byte seal are bounded to 393,216
+logical debits and 112,459,808 journal bytes including the header. The
+binding and format of retained results stay the same.
 
-Reopen checks v1 records under the historical hourly grammar and v2 records
-under their rolling policy from the pinned position. This component can issue
-from an explicitly prepared v2 root with an empty v1 prefix. A preserved
-nonempty prefix keeps issuance closed pending approval of its retention
-policy. This transition is never selected by ordinary startup on a v1 root.
+After a durable debit, one exact pending record retains the quota owner's
+operation through the post-sync duty observation outside its mutex.
+Competing calls refuse and Close joins the observer before releasing its
+lease. The seal holds the accepted point from the existing Network owner.
+Counts age from that point's rounded-up second against the accepted whole
+second and persistent floor.
 
-A v2 debit is one 193-byte committed record followed by a 93-byte committed
-seal tied to that record's journal offset and hash. The total is bounded to
-393,216 logical debits and 112,459,808 journal bytes including the header.
-The binding and the format and identity of retained issuance results stay the
-same. One exact unsealed debit may be retained. During the post-sync live
-authority observation, competing calls refuse, the observer runs outside the
-ledger mutex, and Close joins it before releasing the original lease.
-Only a sealed live operation can mint its debit confirmation. The seal records
-the existing authenticated Network owner's post-sync observation. Debit counts
-age from its rounded-up second, against the current accepted whole second and
-durable time floor.
+Request cancellation or Permission expiry after commit lets a healthy duty
+finish its seal and denies confirmation and signing for the refused request.
+Verified reopen synchronizes a complete visible debit before its sealing
+observation, or synchronizes and reuses a complete visible seal. Partial
+frames refuse. Loss of current duty or time during sealing keeps the debit
+in custody and denies issuance until recovery under the matching duty.
 
-Verified reopen syncs a complete visible debit before the current Issuer
-obtains the sealing observation. An already visible complete seal is synced
-and reused. A partial frame has an explicit refusal. Clock loss or cancellation
-leaves the debit in custody without a result and permits recovery under a
-fresh, matching original duty. It grants no second debit.
-
-Existing offline issue continues on its unchanged v1 preparation. A v2 root
-requires the current Issuer operation and its actual Network observations.
-The offline command's single supplied time cannot mint a v2 confirmation or
-substitute for that observation. The result initializer retains the same
-binding on either preparation.
+Offline initialization prepares the result store with the same binding.
+The offline issue command yields a bounded refusal for a single supplied
+time. Current issuance uses the Network-backed Issuer operation.
 
 ## Original retained issuing lifetime
 
@@ -133,9 +117,9 @@ earlier process/State approval.
 
 `Owner.IssueCurrent` admits one finite issuing call; a concurrent call returns
 busy before observation, debit or private crypto. It uses the same
-`issueWithOwners` debit/sign/result path as offline issuance. Current authority
-and permission time are rechecked before debit, after debit, after durable result
-and before return. Route separately checks before physical output and retains
+retained debit/sign/result path. Current duty seals the debit. Request authority
+and Permission time separately gate issuance before debit, after debit, after
+durable result and before return. Route separately checks before physical output and retains
 its work slot through output/half-close/join; Admission's call completion cannot
 release that Route slot. Quotas and exact retry semantics stay with quota and
 ResultStore, without a second ledger or signer. The finite `issuer.IssueCurrent`
