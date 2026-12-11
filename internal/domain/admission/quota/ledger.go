@@ -40,7 +40,11 @@ var (
 	ErrUnsupported = errors.New("admission unsupported platform")
 )
 
-const maximumDebits = 6 * 65536
+const (
+	issuerDutyLimit         = 65536
+	issuerDutyWindowSeconds = 3600
+	maximumDebits           = 6 * issuerDutyLimit
+)
 
 type quotaKey struct {
 	permission [32]byte
@@ -69,7 +73,7 @@ type ledgerState struct {
 	tail        [32]byte
 	floor       uint64
 	records     map[[32]byte]debitRecord
-	duty        map[uint64]uint64
+	duty        dutyWindow
 	used        map[quotaKey]uint64
 	permissions map[[32]byte]permissionQuota
 	failure     error
@@ -155,7 +159,7 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 	if prior, ok := s.permissions[b.permission]; ok && prior.commitment != b.commitment {
 		return Conflict
 	}
-	if !s.capacity(b, kind) {
+	if !s.permissionCapacity(b, kind) || s.duty.usedAt(now) > issuerDutyLimit-uint64(b.count) {
 		return Exhausted
 	}
 	record := debitRecord{b, kind, now}
@@ -164,18 +168,21 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 		return Uncertain
 	}
 	s.accept(record)
+	s.duty.add(now, uint64(b.count))
 	mint()
 	return Debited
 }
 
-func (s *ledgerState) capacity(b verifiedBatch, kind Kind) bool {
+func (s *ledgerState) permissionCapacity(b verifiedBatch, kind Kind) bool {
 	q := s.permissions[b.permission]
-	return len(s.records) < maximumDebits && s.duty[b.window] <= 65536-uint64(b.count) && uint64(b.count) <= uint64(b.maxima[b.class-1]) && s.used[quotaKey{b.permission, b.window, b.class}] <= uint64(b.maxima[b.class-1])-uint64(b.count) && (kind != Bootstrap || q.bootstrap < 2)
+	count, maximum := uint64(b.count), uint64(b.maxima[b.class-1])
+	return len(s.records) < maximumDebits && count <= maximum &&
+		s.used[quotaKey{b.permission, b.window, b.class}] <= maximum-count &&
+		(kind != Bootstrap || q.bootstrap < 2)
 }
 func (s *ledgerState) accept(r debitRecord) {
 	b := r.batch
 	s.records[b.request] = r
-	s.duty[b.window] += uint64(b.count)
 	s.used[quotaKey{b.permission, b.window, b.class}] += uint64(b.count)
 	q := s.permissions[b.permission]
 	q.commitment = b.commitment

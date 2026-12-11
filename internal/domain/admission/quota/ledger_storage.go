@@ -128,7 +128,7 @@ func openLedger(path string, binding LedgerBinding, fault func(string) error) (_
 	if err != nil {
 		return nil, err
 	}
-	s := &ledgerState{root: root, path: path, identity: identity, binding: binding, files: map[string]os.FileInfo{}, records: map[[32]byte]debitRecord{}, duty: map[uint64]uint64{}, used: map[quotaKey]uint64{}, permissions: map[[32]byte]permissionQuota{}, fault: fault}
+	s := &ledgerState{root: root, path: path, identity: identity, binding: binding, files: map[string]os.FileInfo{}, records: map[[32]byte]debitRecord{}, used: map[quotaKey]uint64{}, permissions: map[[32]byte]permissionQuota{}, fault: fault}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, releaseAdmissionLock(s.lock), root.Close())
@@ -191,6 +191,7 @@ func openLedger(path string, binding LedgerBinding, fault func(string) error) (_
 	}
 	s.files["admission.journal"] = info
 	var last uint64
+	hourly := make(map[uint64]uint64)
 	for offset := 32; offset < len(journal); offset += recordSize {
 		raw := journal[offset : offset+recordSize]
 		r, ok := decodeDebit(raw, s.tail)
@@ -204,10 +205,17 @@ func openLedger(path string, binding LedgerBinding, fault func(string) error) (_
 		if prior, found := s.permissions[b.permission]; found && prior.commitment != b.commitment {
 			return nil, ErrUnavailable
 		}
-		if !s.capacity(b, r.kind) {
+		// A retained v1 journal may contain two individually valid hourly
+		// peaks in the same rolling window. Keep both for live admission.
+		count := uint64(b.count)
+		if !s.permissionCapacity(b, r.kind) || hourly[b.window] > issuerDutyLimit-count {
 			return nil, ErrUnavailable
 		}
+		hourly[b.window] += count
 		s.accept(r)
+		if s.floor-r.now < issuerDutyWindowSeconds {
+			s.duty.add(r.now, count)
+		}
 		copy(s.tail[:], raw[len(raw)-33:len(raw)-1])
 		last = r.now
 	}

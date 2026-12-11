@@ -24,31 +24,40 @@ import (
 // synthetic test inputs, not keys used for signing or a qualification claim.
 func batchFixture(t *testing.T, class uint8, count uint16, max uint32, id byte) ([]byte, admission.Facts, LedgerBinding) {
 	t.Helper()
+	return batchFixtureAt(t, 3600, 7200, class, count, max, id)
+}
+
+func batchFixtureAt(t *testing.T, window, dutyEnd int64, class uint8, count uint16, max uint32, id byte) ([]byte, admission.Facts, LedgerBinding) {
+	t.Helper()
 	authority := ed25519.NewKeyFromSeed(make([]byte, 32))
 	seed := make([]byte, 32)
 	seed[0] = 1
 	holder := ed25519.NewKeyFromSeed(seed)
-	f := admission.Facts{Network: [32]byte{1}, Issuer: [32]byte{2}, Duty: 7, DutyNotBefore: time.Unix(3600, 0).UTC(), DutyNotAfter: time.Unix(7200, 0).UTC(), Now: time.Unix(3600, 0).UTC(), Class: class, Count: uint32(count)}
+	f := admission.Facts{Network: [32]byte{1}, Issuer: [32]byte{2}, Duty: 7, DutyNotBefore: time.Unix(3600, 0).UTC(), DutyNotAfter: time.Unix(dutyEnd, 0).UTC(), Now: time.Unix(window, 0).UTC(), Class: class, Count: uint32(count)}
 	copy(f.Authority[:], authority.Public().(ed25519.PublicKey))
 	copy(f.Holder[:], holder.Public().(ed25519.PublicKey))
 	binding := LedgerBinding{Network: f.Network, Issuer: f.Issuer, Authority: f.Authority, Profile: [32]byte{9}, Duty: f.Duty, Start: f.DutyNotBefore, End: f.DutyNotAfter}
-	for c := uint8(1); c <= 3; c++ {
-		binding.Keys = append(binding.Keys, issuerprofile.Key{Window: 3600, Class: c, SPKI: fixtureSPKI(t, c)})
+	for hour := int64(3600); hour < dutyEnd; hour += 3600 {
+		for c := uint8(1); c <= 3; c++ {
+			keyID := uint8(len(binding.Keys) + 1)
+			binding.Keys = append(binding.Keys, issuerprofile.Key{Window: uint64(hour), Class: c, SPKI: fixtureSPKI(t, keyID)})
+		}
 	}
 	p := make([]byte, 228)
 	copy(p[:32], f.Network[:])
 	copy(p[32:64], f.Issuer[:])
 	binary.BigEndian.PutUint64(p[64:72], 7)
 	p[72] = 4
+	p[73] = byte((window - 3600) / 3600)
 	copy(p[104:136], f.Holder[:])
-	binary.BigEndian.PutUint64(p[136:144], 3600)
-	binary.BigEndian.PutUint64(p[144:152], 7200)
+	binary.BigEndian.PutUint64(p[136:144], uint64(window))
+	binary.BigEndian.PutUint64(p[144:152], uint64(window+3600))
 	for i := range 3 {
 		binary.BigEndian.PutUint32(p[152+i*4:156+i*4], max)
 	}
 	copy(p[164:], ed25519.Sign(authority, append([]byte("ardents-issuance-permission-v1\x00"), p[:164]...)))
 	request := [32]byte{id}
-	spki := binding.Keys[class-1].SPKI
+	spki := binding.Keys[(window-3600)/3600*3+int64(class-1)].SPKI
 	keyID := sha256.Sum256(spki)
 	elements := make([]byte, int(count)*259)
 	for i := 0; i < int(count); i++ {
@@ -60,19 +69,39 @@ func batchFixture(t *testing.T, class uint8, count uint16, max uint32, id byte) 
 	raw := append([]byte("ARDIBR01"), p...)
 	raw = append(raw, request[:]...)
 	raw = append(raw, class)
-	raw = binary.BigEndian.AppendUint64(raw, 3600)
+	raw = binary.BigEndian.AppendUint64(raw, uint64(window))
 	raw = append(raw, spki...)
 	raw = binary.BigEndian.AppendUint16(raw, count)
 	raw = append(raw, elements...)
 	transcript := append([]byte("ardents-issuance-request-v1\x00"), p[72:104]...)
 	transcript = append(transcript, request[:]...)
 	transcript = append(transcript, class)
-	transcript = binary.BigEndian.AppendUint64(transcript, 3600)
+	transcript = binary.BigEndian.AppendUint64(transcript, uint64(window))
 	transcript = binary.BigEndian.AppendUint16(transcript, count)
 	sum := sha256.Sum256(elements)
 	transcript = append(transcript, sum[:]...)
 	raw = append(raw, ed25519.Sign(holder, transcript)...)
 	return raw, f, binding
+}
+
+func debitOutcome(ledger *Ledger, ctx context.Context, raw []byte, facts admission.Facts, kind Kind) admission.Outcome {
+	outcome, _ := ledger.DebitVerified(ctx, raw, facts, kind)
+	return outcome
+}
+
+func resignPermissionBatch(t *testing.T, raw []byte) {
+	t.Helper()
+	authority := ed25519.NewKeyFromSeed(make([]byte, 32))
+	seed := make([]byte, 32)
+	seed[0] = 1
+	holder := ed25519.NewKeyFromSeed(seed)
+	copy(raw[172:236], ed25519.Sign(authority, append([]byte("ardents-issuance-permission-v1\x00"), raw[8:172]...)))
+	transcript := append([]byte("ardents-issuance-request-v1\x00"), raw[80:112]...)
+	transcript = append(transcript, raw[236:277]...)
+	transcript = append(transcript, raw[623:625]...)
+	sum := sha256.Sum256(raw[625 : len(raw)-64])
+	transcript = append(transcript, sum[:]...)
+	copy(raw[len(raw)-64:], ed25519.Sign(holder, transcript))
 }
 
 func fixtureSPKI(t testing.TB, id uint8) []byte {
