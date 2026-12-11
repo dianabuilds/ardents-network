@@ -44,15 +44,18 @@ func TestInstalledConnectionAcceptedRequestRecoveryTCP(t *testing.T) {
 }
 
 type installedRecoverySpends struct {
-	presentations     processfixture.AdmissionPresentations
-	joinAccepted      atomic.Int64
-	joinRefilled      atomic.Int64
-	joinRefillSides   sync.Map // Local authenticated channel bindings.
-	joinBudget        *hosting.Budget
-	rolloverBoundary  time.Time
-	joinDeadlines     sync.Map // Only used by the installed rollover profile.
-	rolloverBootstrap sync.Map // [Permission ID, Request ID] to the committed fresh-window batch.
-	invalidWindow     atomic.Bool
+	presentations           processfixture.AdmissionPresentations
+	joinAccepted            atomic.Int64
+	joinRefilled            atomic.Int64
+	joinRefillSides         sync.Map // Local authenticated channel bindings.
+	joinBudget              *hosting.Budget
+	rolloverBoundary        time.Time
+	joinDeadlines           sync.Map // Only used by the installed rollover profile.
+	rolloverBootstrap       sync.Map // [Permission ID, Request ID] to the committed fresh-window batch.
+	rolloverEntryBootstraps atomic.Int32
+	rolloverFirstRefill     chan struct{}
+	rolloverUnblock         sync.Once
+	invalidWindow           atomic.Bool
 }
 
 type rolloverBootstrapBatch struct {
@@ -73,6 +76,9 @@ func (proof *installedRecoverySpends) observeRefill(refill receiver.Refill, id [
 			}
 			proof.joinRefillSides.Store(channel.Binding, struct{}{})
 			proof.joinRefilled.Add(1)
+			if proof.rolloverFirstRefill != nil {
+				proof.rolloverUnblock.Do(func() { close(proof.rolloverFirstRefill) })
+			}
 		}
 		return grant, err
 	}

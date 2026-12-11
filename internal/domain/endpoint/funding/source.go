@@ -189,7 +189,7 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 	// recursively issue its own missing token or reset bootstrap allowance.
 	issuerControl := class == admission.ControlClass && hello.RecipientNodeID == flow.issuer
 	if keepIssuerControl && (!issuerControl || hello.Purpose != ardp.PurposeIssuer) {
-		return nil, errors.New("Reader refill issuer presentation differs")
+		return nil, errors.New("issuer presentation differs for Reader refill")
 	}
 	if issuerControl {
 		presentation.KeepIssuerControl = keepIssuerControl

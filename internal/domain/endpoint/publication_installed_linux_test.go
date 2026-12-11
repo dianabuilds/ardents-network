@@ -643,6 +643,19 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 		}
 		if reservations[f.profile.IssuerNodeID] != nil {
 			config.ReserveBootstrap = func(ctx context.Context, end time.Time) (func() error, error) {
+				if evidence != nil && evidence.recovery != nil && member.RoleDomain == 1 && member.Subrole == 1 {
+					proof := evidence.recovery
+					// Schedule the two fresh Entry arrivals independently of
+					// the issuer's deliberate busy refusal for Bootstrap.
+					if proof.rolloverFirstRefill != nil && !time.Now().Before(proof.rolloverBoundary) &&
+						proof.rolloverEntryBootstraps.Add(1) > 1 {
+						select {
+						case <-proof.rolloverFirstRefill:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					}
+				}
 				return networkTestReservation(t, budget, end)
 			}
 		}

@@ -632,6 +632,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		carrier = string(rollover.carrier)
 		rollover.positionGuests(t, publisherSSH)
 		evidence.recovery.rolloverBoundary = rollover.boundary
+		evidence.recovery.rolloverFirstRefill = make(chan struct{})
 	}
 	f, store := installedServiceNetwork(t, carrier, evidence)
 	network := endpointfixture.BuildSignedNetwork(t, f.spec)
@@ -1372,7 +1373,7 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 	}
 	if reader.Original != identities[1] || writer.Original != identities[0] || reader.Failure != "" || writer.Failure != "" ||
 		reader.Proof == nil || *reader.Proof != expected.Proof() || writer.Proof == nil || writer.Proof.Bytes != 0 ||
-		proof.invalidWindow.Load() || proof.joinRefilled.Load() < 2 {
+		proof.invalidWindow.Load() || proof.joinAccepted.Load() != 2 || proof.joinRefilled.Load() < 2 {
 		t.Fatalf("original JOIN rollover differs: Reader=%v %s Publisher=%v %s refills=%d invalid=%v",
 			reader.Proof, reader.Failure, writer.Proof, writer.Failure, proof.joinRefilled.Load(), proof.invalidWindow.Load())
 	}
@@ -1385,6 +1386,9 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 	})
 	if len(readerBootstrap) != 1 || readerBootstrap[0] != (rolloverBootstrapBatch{class: uint8(admission.ControlClass), count: 2}) {
 		t.Fatalf("fresh Reader Permission must fund two issuer Control in one Bootstrap batch: %v", readerBootstrap)
+	}
+	if calls := proof.rolloverEntryBootstraps.Load(); calls != 2 {
+		t.Fatalf("fresh Source Bootstrap Entry calls = %d, want two original sides", calls)
 	}
 	t.Log("original Reader JOIN resumed after one fresh Bootstrap batch of two Control")
 	t.Logf("original JOIN payload UTC=%s, original deadlines=%v, Terminal UTC=%s, bytes=%d SHA-256=%x",
