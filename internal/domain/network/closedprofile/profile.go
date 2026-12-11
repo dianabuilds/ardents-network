@@ -87,10 +87,6 @@ func verify(raw []byte, context Context, historical bool) (Profile, error) {
 	return profile, nil
 }
 
-func parseBody(body []byte, stateGeneration, networkID, epochDigest [32]byte, epoch uint64, now time.Time) (Profile, error) {
-	return parseAt(body, stateGeneration, networkID, epochDigest, epoch, now, false)
-}
-
 func parseAt(body []byte, stateGeneration, networkID, epochDigest [32]byte, epoch uint64, now time.Time, historical bool) (Profile, error) {
 	d := canonicalcursor.NewDecoder(body)
 	magic, err := d.Bytes(len(profileMagic))

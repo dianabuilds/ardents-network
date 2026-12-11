@@ -78,7 +78,7 @@ func Prepare(input Input) ([]byte, error) {
 	if len(body)+ed25519.SignatureSize > MaxSize {
 		return nil, errors.New("closed profile exceeds its public bound")
 	}
-	if _, err := parseBody(body, input.StateGeneration, input.NetworkID, input.EpochDigest, input.Epoch, input.NotBefore); err != nil {
+	if _, err := parseAt(body, input.StateGeneration, input.NetworkID, input.EpochDigest, input.Epoch, input.NotBefore, false); err != nil {
 		return nil, errors.New("closed profile preparation is invalid")
 	}
 	return body, nil

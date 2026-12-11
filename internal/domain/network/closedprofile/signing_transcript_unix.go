@@ -17,7 +17,7 @@ func SigningTranscript(body []byte, context Context) ([]byte, error) {
 	if len(body)+ed25519.SignatureSize > MaxSize || len(context.Authority) != ed25519.PublicKeySize {
 		return nil, errors.New("closed profile framing is invalid")
 	}
-	if _, err := parseBody(body, context.StateGeneration, context.NetworkID, context.EpochDigest, context.Epoch, context.Now.UTC()); err != nil {
+	if _, err := parseAt(body, context.StateGeneration, context.NetworkID, context.EpochDigest, context.Epoch, context.Now.UTC(), false); err != nil {
 		return nil, err
 	}
 	return signingTranscript(body), nil

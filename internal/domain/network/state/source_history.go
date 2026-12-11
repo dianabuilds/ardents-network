@@ -80,7 +80,7 @@ func (s *State) fetchEpochHistory(ctx context.Context, index int, base, tip *epo
 		}
 		h, err := epoch.Inspect(bundle.Epoch)
 		if err != nil || h.Digest != digest || h.Number != tip.Header.Number-uint64(len(chain))-1 {
-			return chain, errors.New("Source history does not continue advertised Epoch")
+			return chain, errors.New("source history does not continue advertised epoch")
 		}
 		idx, idxErr := epoch.InspectMaterializationIndex(bundle.Materials[0])
 		if idxErr != nil || idx != s.config.sourceInfo.MaterialIndex {
