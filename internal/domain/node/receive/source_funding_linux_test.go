@@ -343,8 +343,21 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			admittedBeforeLookup := x.issuerAdmissions.Load()
 			raw, err = next.Flow.Present(nextCaller, lookup, nil)
 			clear(raw)
-			if err != nil {
+			if err != nil || len(raw) == 0 {
 				t.Fatal("next lookup presentation after retiring the original batch:", err)
+			}
+			if after := holder.Status(); x.issuerAdmissions.Load() != admittedBeforeLookup ||
+				after.Remaining != before.Remaining || after.BootstrapRemaining != 0 {
+				t.Fatal("prepaid resolution lookup charged the allocation again", before, after)
+			}
+
+			// Only one resolution Control was retained. A subsequent lookup
+			// must still fund its missing right through the retained issuer.
+			lookup.ChannelNonce = [32]byte{3}
+			raw, err = next.Flow.Present(nextCaller, lookup, nil)
+			clear(raw)
+			if err != nil || len(raw) == 0 {
+				t.Fatal("subsequent lookup through the retained issuer Control:", err)
 			}
 			if after := holder.Status(); x.issuerAdmissions.Load() != admittedBeforeLookup+1 ||
 				after.Remaining[0] != before.Remaining[0]-2 || after.Remaining[1] != before.Remaining[1] ||
