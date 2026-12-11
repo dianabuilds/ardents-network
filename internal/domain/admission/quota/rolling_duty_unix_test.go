@@ -29,7 +29,8 @@ func TestRollingDutyRetainsLegacyDebitsAndSerializesNewCredit(t *testing.T) {
 	}
 	// Both peaks satisfy the v1 per-hour rule. At reopen their combined
 	// rolling debit is 131071. The retained current-hour batch can still retry.
-	journal, retry := writeHourlyPeaks(t, root, binding, previousAt, currentHour, limit, limit-1)
+	journal, retry := writeLegacyDebits(t, root, binding,
+		legacyDebitGroup{previousAt, limit}, legacyDebitGroup{currentHour, limit - 1})
 
 	ledger, err := Open(root, binding)
 	if err != nil {
@@ -134,9 +135,59 @@ func TestRollingDutyRetainsLegacyDebitsAndSerializesNewCredit(t *testing.T) {
 	}
 }
 
+func TestRollingDutyAgesDebitsFromSameHourSeparately(t *testing.T) {
+	const (
+		firstAt  = 7170
+		secondAt = 7180
+		hour     = 7200
+		dutyEnd  = 10800
+		limit    = 65_536
+	)
+	first, facts, binding := batchFixtureAt(t, hour, dutyEnd, 1, 1, limit, 1)
+	second, _, _ := batchFixtureAt(t, hour, dutyEnd, 1, 1, limit, 2)
+	both, bothFacts, _ := batchFixtureAt(t, hour, dutyEnd, 1, 2, limit, 3)
+	root := filepath.Join(t.TempDir(), "ledger")
+	if err := Initialize(root, binding); err != nil {
+		t.Fatal(err)
+	}
+	writeLegacyDebits(t, root, binding, legacyDebitGroup{firstAt, 1},
+		legacyDebitGroup{secondAt, 1}, legacyDebitGroup{hour, limit - 2})
+	ledger, err := Open(root, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ledger.Close() })
+	expect := func(ledger *Ledger, at int64, raw []byte, facts admission.Facts, want admission.Outcome) {
+		t.Helper()
+		facts.Now = time.Unix(at, 0).UTC()
+		if got := debitOutcome(ledger, t.Context(), raw, facts, Admitted); got != want {
+			t.Fatalf("at %d: got %s, want %s", at, got, want)
+		}
+	}
+	expect(ledger, firstAt+3599, first, facts, Exhausted)
+	expect(ledger, firstAt+3600, both, bothFacts, Exhausted)
+	expect(ledger, firstAt+3600, first, facts, Debited)
+	if err := ledger.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(root, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	expect(reopened, secondAt+3599, second, facts, Exhausted)
+	expect(reopened, secondAt+3600, second, facts, Debited)
+	expect(reopened, secondAt+3600, both, bothFacts, Exhausted)
+}
+
+type legacyDebitGroup struct {
+	at    int64
+	count int
+}
+
 // Write a committed v1 snapshot in one operation, using signed, verified
 // batches and the v1 record format. This avoids thousands of fsyncs per test.
-func writeHourlyPeaks(t *testing.T, root string, binding LedgerBinding, previousAt, currentAt int64, previousCount, currentCount int) ([]byte, []byte) {
+func writeLegacyDebits(t *testing.T, root string, binding LedgerBinding, groups ...legacyDebitGroup) ([]byte, []byte) {
 	t.Helper()
 	path := filepath.Join(root, "admission.journal")
 	journal, err := os.ReadFile(path)
@@ -148,10 +199,7 @@ func writeHourlyPeaks(t *testing.T, root string, binding LedgerBinding, previous
 	header := tail
 	var retry []byte
 	var id uint32
-	for _, peak := range []struct {
-		at    int64
-		count int
-	}{{previousAt, previousCount}, {currentAt, currentCount}} {
+	for _, peak := range groups {
 		hour := peak.at / 3600 * 3600
 		raw, facts, _ := batchFixtureAt(t, hour, binding.End.Unix(), 2, 32, 65_536, 0xff)
 		facts.Now = time.Unix(peak.at, 0).UTC()
@@ -177,7 +225,7 @@ func writeHourlyPeaks(t *testing.T, root string, binding LedgerBinding, previous
 	if err := os.WriteFile(path, journal, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "admission.floor"), floorBytes(uint64(currentAt), header), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "admission.floor"), floorBytes(uint64(groups[len(groups)-1].at), header), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return journal, retry
