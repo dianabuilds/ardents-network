@@ -240,11 +240,13 @@ unpresented Forward for each original Source parent so a later Reader Job can
 open its own Source through the retained pair. A live Reader parent refill
 uses a separate Forward for the same recipient, issuing it through that exact
 Source if needed. Stock leaves the successor token unpresented even when the
-refill lacks allocation. Preparation neither presents a recipient token nor
-replaces the later HELLO and live-authority checks. Automatic Reader issuance
-discards its canceled batch after the original issuer exchange joins. The
-reserved allocation stays consumed. Uncanceled transport failure retains
-the exact batch for ordinary retry.
+refill lacks allocation. A Reader keeps issuer Control for the successor
+while obtaining the Control needed by its live Forward refills. Those rights
+use the same signed allocation. Preparation neither presents a recipient token nor
+replaces the later HELLO and live-authority checks. The live Source retains
+the exact batch for ordinary retry after a failed issuer exchange. Reader
+retirement discards its own incomplete batch after the Source and its issuer
+exchanges join. The reserved allocation stays consumed.
 
 Endpoint context composition serializes issuance admission with its retained
 Source-operation reservation, but one private issuance operation owns each

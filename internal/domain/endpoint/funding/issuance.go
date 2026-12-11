@@ -14,9 +14,8 @@ import (
 // IssuerPreparation binds the issuance request to its original owners.
 // Stock owns permission, request/retry identity and verified token deposit.
 // Route supplies the actual mode, exact opening binding and final local guard.
-// Automatic Reader issuance retires its canceled request after the exchange
-// joins. Other failures preserve the original batch for its permitted retry.
-func IssuerPreparation(ctx context.Context, authority Authority, holder *stock.Owner, leg selection.Leg, class uint8, receivers [][32]byte, preparation *stock.Preparation, retireCanceled bool) func(prefix.IssuerBinding) (prefix.IssuerBatch, error) {
+// A Reader Job may retain an attempt for discard after its Source joins.
+func IssuerPreparation(ctx context.Context, authority Authority, holder *stock.Owner, leg selection.Leg, class uint8, receivers [][32]byte, preparation *stock.Preparation, retainAttempt func(stock.Attempt)) func(prefix.IssuerBinding) (prefix.IssuerBatch, error) {
 	return func(binding prefix.IssuerBinding) (prefix.IssuerBatch, error) {
 		if class < 1 || class > 3 || ctx.Err() != nil {
 			return prefix.IssuerBatch{}, errors.New("route issuance intent invalid")
@@ -59,20 +58,13 @@ func IssuerPreparation(ctx context.Context, authority Authority, holder *stock.O
 		if err != nil {
 			return prefix.IssuerBatch{}, err
 		}
-		complete := attempt.CompleteBound
-		if retireCanceled {
-			complete = func(payload []byte, exchangeErr error, check func() error) error {
-				if exchangeErr != nil && errors.Is(ctx.Err(), context.Canceled) {
-					attempt.Discard()
-					return exchangeErr
-				}
-				return attempt.CompleteBound(payload, exchangeErr, check)
-			}
+		if retainAttempt != nil {
+			retainAttempt(attempt)
 		}
 		raw, end, err := attempt.Request()
 		if err != nil {
-			return prefix.IssuerBatch{}, errors.Join(err, complete(nil, err, ctx.Err))
+			return prefix.IssuerBatch{}, errors.Join(err, attempt.Complete(nil, err))
 		}
-		return prefix.IssuerBatch{Request: raw, Deadline: end, Complete: complete}, nil
+		return prefix.IssuerBatch{Request: raw, Deadline: end, Complete: attempt.CompleteBound}, nil
 	}
 }

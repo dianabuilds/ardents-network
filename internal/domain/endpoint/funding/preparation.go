@@ -105,6 +105,14 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			}
 		}
 	}
+	var retainAttempt func(stock.Attempt)
+	if flow.reader {
+		retainAttempt = func(attempt stock.Attempt) {
+			flow.mu.Lock()
+			flow.lastIssuance = attempt
+			flow.mu.Unlock()
+		}
+	}
 	receivers := make([][32]byte, 0, len(missing)+1)
 	for _, challenge := range missing {
 		receivers = append(receivers, challenge.ReceiverNodeID)
@@ -114,12 +122,10 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 		receivers = append(receivers, flow.issuer)
 	} else {
 		controlsNeeded := [][32]byte{flow.issuer, flow.issuer}
-		if class == admission.RegistrationClass {
-			// Registration consumes one Control, then an incoming JOIN needs
-			// Forward issuance while retaining the next issuing path. Preserve
-			// the same two-Control margin as initial Publication preparation;
-			// a refresh must not move its missing Control refill into capsule
-			// setup. All three rights are charged to the original permission.
+		// A Publisher registration retains enough Control for an incoming
+		// JOIN. A Reader retains an issuer Control for its next Source even
+		// if shutting down interrupts a live refill after its presentation.
+		if class == admission.RegistrationClass || flow.reader {
 			controlsNeeded = append(controlsNeeded, flow.issuer)
 		}
 		issuerChallenges, err := flow.challenges(nil, uint8(admission.ControlClass), controlsNeeded)
@@ -136,13 +142,13 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 				controls[index] = flow.issuer
 			}
 			if err := source.Issue(ctx, end, IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg,
-				uint8(admission.ControlClass), controls, preparation, flow.reader)); err != nil {
+				uint8(admission.ControlClass), controls, preparation, retainAttempt)); err != nil {
 				return err
 			}
 		}
 	}
 	return source.Issue(ctx, end, IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg,
-		uint8(class), receivers, preparation, flow.reader))
+		uint8(class), receivers, preparation, retainAttempt))
 }
 
 // PrepareJoin funds the accepted Rendezvous and the exact parents that need
@@ -250,12 +256,16 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 		return err
 	}
 	controls := [][32]byte{introduction.NodeID, flow.issuer}
+	if flow.reader {
+		controls = append(controls, flow.issuer)
+	}
 	if len(missingForward) != 0 {
 		controls = append(controls, flow.issuer)
 	}
 	// Control funds the selected Introduction and the next Forward issuance,
-	// retaining one issuer Control afterward. These are the same needed rights,
-	// obtained in two class-specific exchanges rather than a third refill.
+	// retaining issuer Control afterward. A live Reader top-up can present one
+	// while preserving the other for the next Source. Each right is drawn from
+	// the original signed allocation in the existing class-specific exchanges.
 	for _, request := range []struct {
 		class admission.Class
 		nodes [][32]byte

@@ -17,4 +17,5 @@ type batch struct {
 	Challenges []admissiontoken.ClosedTokenContext
 	Selection  ExchangeBinding
 	Pending    *admissiontoken.PendingClosedTokenBatch
+	latest     *attemptState
 }

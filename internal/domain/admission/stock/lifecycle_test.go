@@ -154,6 +154,7 @@ func TestHolderRetryRevocationAndSingleCompletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.Discard()
 	again, retryEnd, err := retry.Request()
 	if err != nil || string(again) != string(raw) || retryEnd != end || o.Status().Remaining != before.Remaining {
 		t.Fatal("retry changed reservation/request/deadline", err)

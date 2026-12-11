@@ -73,7 +73,7 @@ func TestRegistrationStockRetainsIssuerControlForNextForwardBothCarriers(t *test
 			// Two actual admitted exchanges leave one original issuer Control,
 			// matching the stock entering a later Publication refresh.
 			for range 2 {
-				if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil, nil, false)); err != nil {
+				if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil, nil, nil)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -201,6 +201,14 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
+			lookup := ardp.Hello{NetworkID: f.profile.NetworkID, StateGeneration: f.profile.StateGeneration, StateDigest: f.profile.StateDigest,
+				ProfileDigest: f.profile.Digest, RecipientNodeID: other.NodeID, RecipientDutyGeneration: other.RecordGeneration,
+				ChannelNonce: [32]byte{1}, Deadline: workUntil, Purpose: ardp.PurposeReachability}
+			raw, err := opening.Flow.Present(ctx, lookup, nil)
+			clear(raw)
+			if err != nil {
+				t.Fatal("cold lookup presentation:", err)
+			}
 			if err := opening.Flow.PrepareRoute(ctx, handle, opening.Leg.Interior, other); err != nil {
 				t.Fatal(err)
 			}
@@ -254,14 +262,20 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			if err := <-finished; !errors.Is(err, context.Canceled) {
 				t.Fatal("canceled refill lost its original result", err)
 			}
-			if retired := holder.Status(); retired.Pending || retired.Busy || retired.Remaining != reserved.Remaining || retired.BootstrapRemaining != reserved.BootstrapRemaining {
-				t.Fatal("joined cancellation must erase only its own batch and retain the debit", retired, reserved)
+			if retained := holder.Status(); !retained.Pending || retained.Busy {
+				t.Fatal("live Source lost its exact retry", retained)
 			}
 			assertPair()
-			if err := scope.Close(); err != nil {
-				t.Fatal(err)
+			closeErr := scope.Close()
+			cleanup, joined := scope.CleanupResult()
+			if cleanup != nil || !joined {
+				t.Fatal("original canceled scope did not join:", errors.Join(closeErr, cleanup))
 			}
+			opening.RetireIssuance()
 			before := holder.Status()
+			if before.Pending || before.Busy || before.Remaining != reserved.Remaining || before.BootstrapRemaining != reserved.BootstrapRemaining {
+				t.Fatal("joined Source must erase only its own incomplete batch and retain the debit", before, reserved)
+			}
 			if before.BootstrapRemaining != 0 {
 				t.Fatal("original bootstrap was not consumed")
 			}
@@ -272,9 +286,7 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			if err != nil {
 				t.Fatal("next Source attempted exhausted cold bootstrap", err)
 			}
-			if err := next.Physical.Close(); err != nil {
-				t.Fatal(err)
-			}
+			defer next.Physical.Close()
 			if next.WorkUntil != workUntil || !sameRetainedReaderPair(next.Leg, opening.Leg) {
 				t.Fatal("funded Reader changed its bounds or retained pair")
 			}
@@ -283,6 +295,15 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			}
 			if x.bootstrapIssues.Load() != 2 || holder.Status().BootstrapRemaining != 0 || holder.Status().Remaining != before.Remaining {
 				t.Fatal("next admitted Source reset bootstrap or allocated more quota", holder.Status())
+			}
+			lookup.ChannelNonce = [32]byte{2}
+			raw, err = next.Flow.Present(nextCaller, lookup, nil)
+			clear(raw)
+			if err != nil {
+				t.Fatal("next lookup presentation after retiring the original batch:", err)
+			}
+			if err := next.Physical.Close(); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
@@ -383,7 +404,7 @@ func TestFundedSourceBootstrapAndAdmittedIssuanceBothCarriers(t *testing.T) {
 				t.Fatal("two prepared openings repeated issuance or changed finite allowance", x.ordinaryIssues.Load(), holder.Status())
 			}
 			// Replenish the consumed rights through a separate genuine exchange.
-			if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil, nil, false)); err != nil {
+			if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil, nil, nil)); err != nil {
 				t.Fatal("actual admitted issuer exchange", err)
 			}
 			if x.ordinaryIssues.Load() != 2 || x.bootstrapIssues.Load() != 2 || holder.Status().Remaining[1] != 2 {

@@ -117,7 +117,7 @@ func OpenPrefix(ctx context.Context, plan funding.Plan, authority funding.Author
 			return proof.Bytes(), nil
 		}, issue: func(ctx context.Context, class uint8, receivers [][32]byte) error {
 			end := minRouteDeadline(plan.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
-			return prefix.Issue(ctx, end, funding.IssuerPreparation(ctx, authority, holder, leg, class, receivers, nil, false))
+			return prefix.Issue(ctx, end, funding.IssuerPreparation(ctx, authority, holder, leg, class, receivers, nil, nil))
 		}, register: func(ctx context.Context, revision uint64) (Registration, error) {
 			view, err := authority.Current()
 			if err != nil {

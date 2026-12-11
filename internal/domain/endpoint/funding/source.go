@@ -38,6 +38,7 @@ type Flow struct {
 	source        *prefix.Prefix
 	currentSource func(context.Context) (*prefix.SourceHandle, error)
 	initial       *stock.Preparation
+	lastIssuance  stock.Attempt
 	retain        func(error)
 }
 
@@ -125,7 +126,7 @@ func (flow *Flow) bootstrap(ctx context.Context, preparation *stock.Preparation,
 		flow.retain(cleanup)
 	}()
 	issue := func(class admission.Class, receivers [][32]byte) error {
-		prepare := IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg, uint8(class), receivers, preparation, false)
+		prepare := IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg, uint8(class), receivers, preparation, nil)
 		return physical.Issue(ctx, end, func(original prefix.IssuerBinding) (prefix.IssuerBatch, error) {
 			binding = stock.ExchangeBinding{ID: original.ID, ProfileDigest: original.ProfileDigest}
 			return prepare(original)
@@ -278,6 +279,8 @@ type ReaderSource struct {
 	Flow                          *Flow
 	WorkUntil, NoNewRecoveryAfter time.Time
 	PrepareSource                 func(context.Context) (prefix.Config, error)
+	// RetireIssuance runs after the whole original Reader Source joins.
+	RetireIssuance func()
 }
 
 const readerRecoveryMargin = 5 * time.Second
@@ -294,6 +297,13 @@ func OpenReaderSource(operation, setup context.Context, plan Plan, selected *sel
 	}
 	return ReaderSource{Physical: physical, Leg: leg, Flow: flow,
 		WorkUntil: flow.plan.Deadline, NoNewRecoveryAfter: flow.plan.Deadline.Add(-readerRecoveryMargin),
+		RetireIssuance: func() {
+			flow.mu.Lock()
+			attempt := flow.lastIssuance
+			flow.lastIssuance = stock.Attempt{}
+			flow.mu.Unlock()
+			attempt.Discard()
+		},
 		PrepareSource: func(ctx context.Context) (prefix.Config, error) {
 			config, err := PrepareSelectedPrefix(ctx, flow.plan, leg, budget, authority, holder)
 			config.PresentParentRefill = flow.Present

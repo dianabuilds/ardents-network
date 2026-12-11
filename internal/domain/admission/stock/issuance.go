@@ -66,6 +66,7 @@ func (o *Owner) begin(intent IssuanceIntent, preparation *Preparation) (Attempt,
 		return Attempt{}, errors.New("original issuance deadline expired")
 	}
 	a := &attemptState{owner: o, permission: o.permission, profile: p, batch: b, deadline: end}
+	b.latest = a
 	o.active = a
 	return Attempt{a}, nil
 }
@@ -159,7 +160,9 @@ func (a Attempt) complete(payload []byte, exchangeErr error, check func() error)
 	return s.permission.acceptIssuedBatch(s.batch, payload, finalCheck)
 }
 
-// Discard retires the exact pending request without restoring quota.
+// Discard retires the exact pending request without restoring quota. After
+// failed completion the latest attempt may still discard it. Starting an
+// exact retry transfers that right to the new attempt.
 func (a Attempt) Discard() {
 	if a.state == nil {
 		return
@@ -168,12 +171,12 @@ func (a Attempt) Discard() {
 	o := s.owner
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if s.done {
+	if o.permission != s.permission || s.permission.pending != s.batch || s.batch.latest != s {
 		return
 	}
 	s.done = true
 	if o.active == s {
 		o.active = nil
-		s.permission.discardPendingBatch(s.batch)
 	}
+	s.permission.discardPendingBatch(s.batch)
 }
