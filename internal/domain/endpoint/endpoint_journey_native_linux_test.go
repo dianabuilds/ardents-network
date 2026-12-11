@@ -875,7 +875,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		if profile.loss == nil {
 			read = performRead()
 		} else {
-			read = readThroughAttachmentLoss(t, profile.loss, evidence.recovery, performRead)
+			readThroughAttachmentLoss(t, profile.loss, evidence.recovery, func() { read = performRead() })
 		}
 		if read.Failure != "" && read.Proof != nil {
 			logJourneyTiming(t, "interrupted Reader", read.Timing)
