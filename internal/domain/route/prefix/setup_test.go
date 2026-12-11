@@ -388,7 +388,7 @@ func terminalPhysicalPrefix(t *testing.T, original ...context.Context) (*Prefix,
 	entry, entryPeer := net.Pipe()
 	interior, interiorPeer := net.Pipe()
 	queues := framing.NewBudget(4 << 20)
-	p := &Prefix{ctx: ctx, caller: caller, cancel: cancel, done: make(chan struct{}), closing: make(chan struct{}), activity: make(chan struct{}, 1)}
+	p := &Prefix{ctx: ctx, caller: caller, cancel: cancel, done: make(chan struct{}), closing: make(chan struct{}), activity: make(chan struct{}, 1), queues: queues}
 	p.entry = framing.Prepare(ctx, entry, end, 32<<20, nil, false, queues, framing.Handlers{})
 	p.interior = framing.Prepare(ctx, interior, end, 32<<20, nil, false, queues, framing.Handlers{})
 	p.entry.Start()

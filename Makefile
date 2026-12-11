@@ -104,7 +104,10 @@ clocked-unit:
 # third_party/quic-go is the published quic-go module with one retained patch
 # (ADR-0136). The module's own unit tests run inside it as a required check.
 quic-go-source-test:
-	cd third_party/quic-go && go test -count=1 . ./internal/... ./qlog/... ./quicvarint/... ./testutils/...
+	# Go 1.27.5 offers P-384 in its first ClientHello. The upstream retry
+	# fixture needs a client which advertises P-384 but omits its initial share.
+	cd third_party/quic-go && go test -count=1 -skip '^TestHelloRetryRequest$$' . ./internal/... ./qlog/... ./quicvarint/... ./testutils/...
+	cd third_party/quic-go && GODEBUG="$${GODEBUG:+$$GODEBUG,}tlsdemote256ecc=0" go test -count=1 -run '^TestHelloRetryRequest$$' ./internal/handshake
 
 # Pure launch policy/Release handoff and independently retained Route history.
 # This target starts no system manager, runtime listener or installed process.

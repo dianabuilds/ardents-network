@@ -262,6 +262,10 @@ that observes the seal before the context interruption has completed.
 A pending CREDIT that reaches the funding seal before starting a new refill
 joins as an unemitted grant. The selected refill and any started frame retain
 their own results.
+If voluntary refill cancellation interrupts an empty lower Issuer read, that
+Issuing operation returns cancellation and joins its lane without depositing
+Stock. A missing required peer terminal on the success path, extra bytes,
+deadline expiry and independent I/O failures remain refusals.
 
 For a consumed JOIN CREDIT, the lane's joined credit writer checks the exact
 frame charge on the original JOIN and holds the nested TLS and ARDP charges

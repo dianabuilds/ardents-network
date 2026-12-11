@@ -1,15 +1,191 @@
 package prefix
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
+	"io"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
+	roletls "github.com/dianabuilds/ardents-network/internal/domain/route/transport/tls"
 )
+
+func TestIssueLowerTerminal(t *testing.T) {
+	for _, terminal := range []string{"cancel", "peer-eof-and-close", "peer-refusal", "extra-byte"} {
+		t.Run(terminal, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { testIssueLowerTerminal(t, terminal) })
+		})
+	}
+}
+
+// The pipe carries actual multiplexed Route frames and inner role TLS. The
+// test peer returns canonical Unavailable, so no Stock or token is accepted.
+func testIssueLowerTerminal(t *testing.T, terminal string) {
+	t.Helper()
+	prefix, _, peer, _, cleanup := terminalPhysicalPrefix(t)
+	defer cleanup()
+	certificate, key := roleLaneCertificate(t)
+	leg, _, view := recipientResolutionFixture(t, key)
+	end := time.Now().Add(20 * time.Second).UTC().Truncate(time.Second)
+	prefix.config = Config{
+		Deadline: end,
+		Leg:      leg,
+		Current:  func() (network.RuntimeView, error) { return view, nil },
+		Present:  func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil },
+	}
+	request := []byte("Issuer transport fixture request")
+	payload, err := admission.EncodeClosedTokenBatchResult(admission.ClosedTokenBatchResult{Status: admission.ClosedTokenUnavailable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lowerEOF := make(chan error, 1)
+	finish := make(chan struct{})
+	retirePeer := make(chan struct{})
+	receiver := framing.Prepare(t.Context(), peer, end, 32<<20, nil, true, framing.NewBudget(4<<20), framing.Handlers{
+		Open: func(ctx context.Context, lane *framing.Lane, _ []byte) error {
+			err := exchangeIssuerFixture(ctx, lane, certificate, end, request, payload)
+			lowerEOF <- err
+			if err != nil {
+				return err
+			}
+			<-finish
+			switch terminal {
+			case "peer-eof-and-close":
+				return errors.Join(lane.CloseWrite(), lane.Close())
+			case "peer-refusal":
+				return lane.CloseRefused()
+			case "extra-byte":
+				_, err := lane.Write([]byte{1})
+				<-retirePeer
+				return err
+			default:
+				return nil
+			}
+		},
+	})
+	receiver.Start()
+	defer receiver.Close()
+	defer close(retirePeer)
+	finishPeer := sync.OnceFunc(func() { close(finish) })
+	defer finishPeer()
+	caller, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	type completion struct {
+		payload []byte
+		err     error
+	}
+	completed := make(chan completion, 1)
+	result := make(chan error, 1)
+	go func() {
+		result <- prefix.Issue(caller, end, func(IssuerBinding) (IssuerBatch, error) {
+			return IssuerBatch{
+				Request: bytes.Clone(request), Deadline: end,
+				Complete: func(body []byte, exchangeErr error, _ func() error) error {
+					completed <- completion{bytes.Clone(body), exchangeErr}
+					return nil
+				},
+			}, nil
+		})
+	}()
+	select {
+	case err := <-lowerEOF:
+		if err != nil {
+			t.Fatal("did not observe the holder's lower EOF after the TLS exchange", err)
+		}
+	case err := <-result:
+		t.Fatal("Issuer returned before the holder's lower EOF was observed", err)
+	}
+	synctest.Wait()
+	select {
+	case err := <-result:
+		t.Fatal("Issue returned before the peer sent its terminal", err)
+	case <-completed:
+		t.Fatal("Issue called Stock completion before the peer sent its terminal")
+	default:
+	}
+	if terminal == "cancel" {
+		cancel()
+	} else {
+		finishPeer()
+	}
+	if err := <-result; !validIssuerTerminalResult(terminal, err) {
+		t.Errorf("Issue result for %s = %v", terminal, err)
+	}
+	if got := <-completed; !bytes.Equal(got.payload, payload) || !validIssuerTerminalResult(terminal, got.err) {
+		t.Errorf("Stock completion for %s: expected payload=%t, error=%v", terminal, bytes.Equal(got.payload, payload), got.err)
+	}
+}
+
+func validIssuerTerminalResult(terminal string, err error) bool {
+	switch terminal {
+	case "cancel":
+		return framing.OnlyCancellation(err, context.Canceled)
+	case "peer-eof-and-close":
+		return err == nil
+	case "peer-refusal":
+		return err != nil && strings.Contains(err.Error(), "route peer refused lane")
+	case "extra-byte":
+		return err != nil && strings.Contains(err.Error(), "route issuer lower peer terminal required")
+	}
+	return false
+}
+
+func exchangeIssuerFixture(ctx context.Context, lane *framing.Lane, certificate tls.Certificate, end time.Time, request, payload []byte) error {
+	if err := lane.BeginRole(); err != nil {
+		return err
+	}
+	secured, err := roletls.AcceptRole(ctx, lane, certificate, end)
+	if err != nil {
+		return err
+	}
+	hello, err := framing.ReadHello(secured)
+	if err != nil || hello.Purpose != ardp.PurposeIssuer {
+		return errors.Join(errors.New("expected Issuer HELLO"), err)
+	}
+	if frame, err := ardp.ReadFrame(secured); err != nil || frame.Kind != ardp.KindAdmit || len(frame.Body) != 355 {
+		return errors.Join(errors.New("expected Issuer ADMIT"), err)
+	}
+	if err := framing.Accept(secured); err != nil {
+		return err
+	}
+	frame, err := ardp.ReadFrame(secured)
+	if err != nil || frame.Kind != ardp.KindOperation {
+		return errors.Join(errors.New("expected Issuer operation"), err)
+	}
+	nonce, padded, err := ardp.DecodeIssuerRequest(frame.Body)
+	if err != nil || !bytes.Equal(bytes.TrimRight(padded, "\x00"), request) {
+		return errors.Join(errors.New("Issuer operation changed request bytes"), err)
+	}
+	body, err := ardp.EncodeIssuerResult(nonce, 1, payload)
+	if err != nil {
+		return err
+	}
+	if err := ardp.WriteFrame(secured, ardp.Frame{Kind: ardp.KindResult, Body: body}); err != nil {
+		return err
+	}
+	if err := secured.CloseWrite(); err != nil {
+		return err
+	}
+	var extra [1]byte
+	if n, err := secured.Read(extra[:]); n != 0 || err != io.EOF {
+		return errors.Join(errors.New("expected holder TLS close-notify"), err)
+	}
+	if n, err := lane.Read(extra[:]); n != 0 || err != io.EOF {
+		return errors.Join(errors.New("expected holder lower EOF"), err)
+	}
+	return nil
+}
 
 // These refusal controls exercise the portable original lifetime; they supply
 // no successful Network observation, permission, token or issuer response.
