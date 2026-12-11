@@ -88,12 +88,23 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 	authority = funding.Observe(current, authority.Witness, authority.Presentation)
 	pending, err := read.prepare(plan, authority, owner.holder, request.Value, owner.route, route, &owner.replay)
 	if err != nil {
-		return nil, err
+		switch {
+		case errors.Is(err, funding.ErrSourceBootstrapUnavailable):
+			return nil, readerCapacityRefusal(err, endpointstream.ReaderSourceBootstrapUnavailable)
+		case errors.Is(err, admission.ErrForwardIssuanceExhausted):
+			return nil, readerCapacityRefusal(err, endpointstream.ReaderForwardExhausted)
+		default:
+			return nil, err
+		}
 	}
 	if err := errors.Join(ctx.Err(), owner.check(), read.check()); err != nil {
 		return nil, errors.Join(err, pending.close())
 	}
 	return newByteStreamResult(ctx, owner.check, pending), nil
+}
+
+func readerCapacityRefusal(cause error, reason string) error {
+	return errors.Join(endpointstream.Refuse(endpointstream.Outcome{Class: endpointstream.CapacityUnavailable, Reason: reason}), cause)
 }
 
 // Config binds one original participant's retained owners. Reader borrows them;

@@ -5,10 +5,18 @@ import (
 	"errors"
 	"net"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
 
 type prefixRefill struct{ cancel context.CancelFunc }
+
+func (p *Prefix) presentParentRefill(ctx context.Context, hello ardp.Hello) ([]byte, error) {
+	if present := p.config.PresentParentRefill; present != nil {
+		return present(ctx, p, hello)
+	}
+	return p.config.Present(ctx, hello)
+}
 
 // Replenish requests fresh admission on the retained Entry and Interior parents.
 // It preserves each original HELLO and does not create or retry a channel.
@@ -94,7 +102,7 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 		return err
 	}
 	if threshold == 0 || !p.entry.HasRemaining(threshold) {
-		if err := replenishParent(p.entry, op, ctx, p.entryHello, p.config.Present, hold); err != nil {
+		if err := replenishParent(p.entry, op, ctx, p.entryHello, p.presentParentRefill, hold); err != nil {
 			return err
 		}
 	}
@@ -102,7 +110,7 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 		return err
 	}
 	if threshold == 0 || !p.interior.HasRemaining(threshold) {
-		if err := replenishParent(p.interior, op, ctx, p.interiorHello, p.config.Present); err != nil {
+		if err := replenishParent(p.interior, op, ctx, p.interiorHello, p.presentParentRefill); err != nil {
 			return err
 		}
 	}

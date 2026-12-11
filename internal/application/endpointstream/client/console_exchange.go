@@ -44,6 +44,14 @@ func runConsoleStream(ctx context.Context, dialFailure string, dial func() (endp
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if refusal, ok := errors.AsType[endpointstream.SetupRefusalError](err); ok {
+			if outcome := refusal.Outcome(); outcome.Class == endpointstream.CapacityUnavailable {
+				switch outcome.Reason {
+				case endpointstream.ReaderForwardExhausted, endpointstream.ReaderSourceBootstrapUnavailable:
+					return errors.New(outcome.Reason)
+				}
+			}
+		}
 		return errors.New(dialFailure)
 	}
 	handedOff = true

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -144,8 +145,8 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			defer cancel()
 			root := t.TempDir()
 			plan := funding.Declaration{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"),
-				HostingRoot: processfixture.ProcessBudget(t), Domain: 1, Deadline: f.profile.NotAfter,
-				Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()}}
+				HostingRoot: processfixture.ProcessBudgetWithCapacity(t, 256), Domain: 1, Deadline: f.profile.NotAfter,
+				Work: hosting.Traffic{Tx: admission.ForwardClass.ByteLimit(), Rx: admission.ForwardClass.ByteLimit()}, Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()}}
 			installation, err := selection.OpenInstallation(selection.InstallationConfig{EntryRoot: plan.EntryRoot, Current: f.current})
 			if err != nil {
 				t.Fatal(err)
@@ -182,10 +183,43 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := opening.Flow.PrepareRoute(ctx, handle, opening.Leg.Interior, opening.Leg.Entry); err != nil {
+			view, err := f.current()
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := view.RetainDuty([32]byte{77}, view.ObservedAt())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := opening.Flow.PrepareRoute(ctx, handle, opening.Leg.Interior, other); err != nil {
 				t.Fatal(err)
 			}
 			handle.Close()
+			pair, err := fundingChallenges(t, f, uint8(admission.ForwardClass), [][32]byte{opening.Leg.Entry.NodeID, opening.Leg.Interior.NodeID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertPair := func() {
+				t.Helper()
+				preparation, err := holder.Prepare(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer preparation.Close()
+				twice := append(append([]token.ClosedTokenContext(nil), pair...), pair...)
+				if missing, err := preparation.Missing(twice); err != nil || !slices.Equal(missing, pair) {
+					t.Fatalf("wanted one unpresented Forward per original parent, deficit %d of %d: %v", len(missing), len(twice), err)
+				}
+			}
+			assertPair()
+			beforeRefill := holder.Status()
+			if err := opening.Physical.Replenish(ctx); err != nil {
+				t.Fatal("refill of original Reader parents:", err)
+			}
+			assertPair()
+			if remaining := holder.Status().Remaining[1]; remaining != beforeRefill.Remaining[1]-2 {
+				t.Fatalf("two actual refills must issue exactly two Forward rights, used %d", beforeRefill.Remaining[1]-remaining)
+			}
 			if err := scope.Close(); err != nil {
 				t.Fatal(err)
 			}

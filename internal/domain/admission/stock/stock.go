@@ -64,6 +64,9 @@ func (perm *permission) reserveBatch(profile admission.AuthorityFacts, now time.
 		if class == uint8(admission.ControlClass) {
 			return nil, admission.ErrControlIssuanceExhausted
 		}
+		if class == uint8(admission.ForwardClass) {
+			return nil, admission.ErrForwardIssuanceExhausted
+		}
 		return nil, errors.New("admission issuance allocation is exhausted")
 	}
 	pending, err := admissiontoken.PrepareClosedTokenBatch(admissiontoken.ClosedTokenBatchConfig{Profile: profile, Contexts: challenges,
@@ -129,7 +132,7 @@ func (perm *permission) acceptIssuedBatch(batch *batch, body []byte, check func(
 // consumeToken burns one exact stock entry under the holder owner lock
 // before verifying its signature. An invalid token is never returned or
 // restored.
-func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.Time, hello Presentation, class uint8) ([]byte, error) {
+func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.Time, hello Presentation, class uint8, keep int) ([]byte, error) {
 	defer measurement.Begin(runtimeevent.AdmissionPresent).End()
 
 	if !perm.CurrentFor(profile, now) {
@@ -149,7 +152,7 @@ func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.
 			spki = key.SPKI[:]
 		}
 	}
-	if stock := perm.stock[challenge]; stock != nil && len(stock.Tokens) > 0 {
+	if stock := perm.stock[challenge]; stock != nil && len(stock.Tokens) > keep {
 		token := stock.Tokens[0]
 		stock.Tokens[0] = nil
 		stock.Tokens = stock.Tokens[1:]

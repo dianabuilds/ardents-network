@@ -235,8 +235,13 @@ selected recipients through that same acquired Source before constructing the
 capsule and starting its short setup deadline. Command composition retains
 issuance policy and the original whole-operation deadline. Existing Forward
 Stock requires no additional issuer Control reserve; missing Forward is funded
-through the existing class-specific exchanges. Preparation neither presents a
-recipient token nor replaces the later HELLO and live-authority checks.
+through the existing class-specific exchanges. Preparation also leaves one
+unpresented Forward for each original Source parent so a later Reader Job can
+open its own Source through the retained pair. A live Reader parent refill
+uses a separate Forward for the same recipient, issuing it through that exact
+Source if needed. Stock leaves the successor token unpresented even when the
+refill lacks allocation. Preparation neither presents a recipient token nor
+replaces the later HELLO and live-authority checks.
 
 Endpoint context composition serializes issuance admission with its retained
 Source-operation reservation, but one private issuance operation owns each
