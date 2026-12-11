@@ -14,7 +14,7 @@ import (
 // IssuerPreparation binds the issuance request to its original owners.
 // Stock owns permission, request/retry identity and verified token deposit.
 // Route supplies the actual mode, exact opening binding and final local guard.
-// A Reader Job may retain an attempt for discard after its Source joins.
+// An automatic Source may retain an attempt for retirement after its exchange joins.
 func IssuerPreparation(ctx context.Context, authority Authority, holder *stock.Owner, leg selection.Leg, class uint8, receivers [][32]byte, preparation *stock.Preparation, retainAttempt func(stock.Attempt)) func(prefix.IssuerBinding) (prefix.IssuerBatch, error) {
 	return func(binding prefix.IssuerBinding) (prefix.IssuerBatch, error) {
 		if class < 1 || class > 3 || ctx.Err() != nil {

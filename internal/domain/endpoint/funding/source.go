@@ -38,8 +38,13 @@ type Flow struct {
 	source        *prefix.Prefix
 	currentSource func(context.Context) (*prefix.SourceHandle, error)
 	initial       *stock.Preparation
-	lastIssuance  stock.Attempt
+	lastIssuance  sourceIssuance
 	retain        func(error)
+}
+
+type sourceIssuance struct {
+	attempt stock.Attempt
+	caller  context.Context
 }
 
 // A supplied observation is local to the current preparation effect.
@@ -263,6 +268,17 @@ func (flow *Flow) beginPresentation(ctx context.Context) (func(), error) {
 		<-presenting
 		return nil, err
 	}
+	// The previous owner released the turn after joining its issuer exchange.
+	// Only a retired caller loses the right to retry the exact pending batch.
+	flow.mu.Lock()
+	last := flow.lastIssuance
+	flow.mu.Unlock()
+	if last.caller != nil && last.caller.Err() != nil {
+		last.attempt.Discard()
+		flow.mu.Lock()
+		flow.lastIssuance = sourceIssuance{}
+		flow.mu.Unlock()
+	}
 	return func() { <-presenting }, nil
 }
 
@@ -299,10 +315,10 @@ func OpenReaderSource(operation, setup context.Context, plan Plan, selected *sel
 		WorkUntil: flow.plan.Deadline, NoNewRecoveryAfter: flow.plan.Deadline.Add(-readerRecoveryMargin),
 		RetireIssuance: func() {
 			flow.mu.Lock()
-			attempt := flow.lastIssuance
-			flow.lastIssuance = stock.Attempt{}
+			last := flow.lastIssuance
+			flow.lastIssuance = sourceIssuance{}
 			flow.mu.Unlock()
-			attempt.Discard()
+			last.attempt.Discard()
 		},
 		PrepareSource: func(ctx context.Context) (prefix.Config, error) {
 			config, err := PrepareSelectedPrefix(ctx, flow.plan, leg, budget, authority, holder)

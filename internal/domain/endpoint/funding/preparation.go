@@ -105,13 +105,10 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			}
 		}
 	}
-	var retainAttempt func(stock.Attempt)
-	if flow.reader {
-		retainAttempt = func(attempt stock.Attempt) {
-			flow.mu.Lock()
-			flow.lastIssuance = attempt
-			flow.mu.Unlock()
-		}
+	retainAttempt := func(attempt stock.Attempt) {
+		flow.mu.Lock()
+		flow.lastIssuance = sourceIssuance{attempt: attempt, caller: ctx}
+		flow.mu.Unlock()
 	}
 	receivers := make([][32]byte, 0, len(missing)+1)
 	for _, challenge := range missing {

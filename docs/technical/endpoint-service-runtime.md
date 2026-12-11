@@ -259,9 +259,12 @@ existing reservation and bootstrap allowance.
 
 The command's shared on-demand token flow serializes terminal-role Stock
 preparations through joined issuance and each final token presentation. Waiting
-callers retain their original cancellation and deadlines. An issuer exchange
-uses its already funded Control directly within that preparation; it cannot
-recursively acquire the same preparation or obtain missing issuer Control.
+callers retain their original cancellation and deadlines. Before starting the
+next preparation on a retained Source, the automatic flow can discard its
+own incomplete batch for a retired caller after the issuer exchange joins.
+A live caller keeps its original retry. An issuer exchange uses its already
+funded Control directly within that preparation; it cannot recursively
+acquire the same preparation or obtain missing issuer Control.
 
 One private Source lifecycle owns the stock-to-opening reservation, the exact
 published Route prefix and its cancellation through joined retirement. It alone
