@@ -94,13 +94,16 @@ func openedRecipient(t *testing.T, frames <-chan ardp.Frame, duty network.Retain
 // A read interrupted locally must retain that cause. An earlier peer EOF
 // remains observable even when the same interruption subsequently closes the lane.
 func TestIssuerLaneReadDuringSetupInterruption(t *testing.T) {
+	independent := errors.New("original issuer input failure")
 	for _, tc := range []struct {
-		name    string
-		peerEOF bool
-		want    error
+		name        string
+		peerEOF     bool
+		interrupted error
+		want        error
 	}{
-		{"interrupt", false, context.Canceled},
-		{"peer-eof-first", true, io.EOF},
+		{name: "interrupt", want: context.Canceled},
+		{name: "peer-eof-first", peerEOF: true, want: io.EOF},
+		{name: "independent-failure-first", interrupted: errors.Join(context.Canceled, independent), want: independent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -132,16 +135,18 @@ func TestIssuerLaneReadDuringSetupInterruption(t *testing.T) {
 					}
 				}
 				read := make(chan error, 1)
-				go func() {
-					_, err := lane.Read(b[:])
-					read <- err
-				}()
+				go func() { read <- requireIssuerLowerEOF(caller, lane) }()
 				synctest.Wait()
 				if !tc.peerEOF {
 					select {
 					case err := <-read:
 						t.Fatalf("read returned before interruption: %v", err)
 					default:
+					}
+				}
+				if tc.interrupted != nil {
+					if err := lane.CloseInterrupted(tc.interrupted); err != nil {
+						t.Fatal("join original lane interruption", err)
 					}
 				}
 				cancel()
@@ -151,10 +156,21 @@ func TestIssuerLaneReadDuringSetupInterruption(t *testing.T) {
 				if err := <-done; err != nil {
 					t.Fatal(err)
 				}
-				if err := <-read; err != tc.want {
-					t.Fatalf("pending read = %v, want %v", err, tc.want)
+				switch err := <-read; {
+				case tc.peerEOF:
+					if err != nil {
+						t.Fatal("decoded peer EOF was lost", err)
+					}
+				case tc.interrupted != nil:
+					if !errors.Is(err, independent) || framing.OnlyCancellation(err, context.Canceled) {
+						t.Fatal("cancellation hid the original failure", err)
+					}
+				default:
+					if !framing.OnlyCancellation(err, context.Canceled) {
+						t.Fatal("Issuer lower terminal added a failure to cancellation", err)
+					}
 				}
-				if _, err := lane.Read(b[:]); err != tc.want {
+				if _, err := lane.Read(b[:]); !errors.Is(err, tc.want) {
 					t.Fatalf("read after interruption = %v, want %v", err, tc.want)
 				}
 			})

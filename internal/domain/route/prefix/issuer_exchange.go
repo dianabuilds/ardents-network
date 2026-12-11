@@ -8,6 +8,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	issuertransport "github.com/dianabuilds/ardents-network/internal/domain/route/issuer"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 )
@@ -174,9 +175,8 @@ func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerB
 			return err
 		}
 	}
-	var extra [1]byte
-	if n, err := lane.Read(extra[:]); n != 0 || !errors.Is(err, io.EOF) {
-		return errors.Join(errors.New("route issuer lower peer terminal required"), err)
+	if err := requireIssuerLowerEOF(caller, lane); err != nil {
+		return err
 	}
 	if !p.bootstrap {
 		if err := lane.WaitPeerRetirement(ctx); err != nil {
@@ -184,4 +184,20 @@ func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerB
 		}
 	}
 	return check()
+}
+
+func requireIssuerLowerEOF(caller context.Context, lane *framing.Lane) error {
+	var extra [1]byte
+	n, err := lane.Read(extra[:])
+	if n == 0 {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		// A voluntarily canceled caller can interrupt an empty read. Return
+		// that refusal without adding a second failure to the owning refill.
+		if caller.Err() == context.Canceled && framing.OnlyCancellation(err, context.Canceled) {
+			return err
+		}
+	}
+	return errors.Join(errors.New("route issuer lower peer terminal required"), err)
 }
