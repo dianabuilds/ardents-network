@@ -58,12 +58,8 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 	if err != nil {
 		return err
 	}
-	missing, err := preparation.Missing(challenges)
-	if err != nil {
-		return err
-	}
 	end := minRouteDeadline(flow.plan.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
-	if err := flow.fundMissing(ctx, preparation, source, admission.ForwardClass, missing, end); err != nil {
+	if err := flow.fundMissing(ctx, preparation, source, admission.ForwardClass, challenges, end); err != nil {
 		return err
 	}
 	view, err = flow.authority.Current()
@@ -78,9 +74,42 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 	return errors.Join(source.Current(), ctx.Err())
 }
 
-func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparation, source routeStockIssuer, class admission.Class, missing []token.ClosedTokenContext, end time.Time) error {
-	if len(missing) == 0 {
+func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparation, source routeStockIssuer, class admission.Class, requested []token.ClosedTokenContext, end time.Time) error {
+	caller := ctx
+	if request, ok := ctx.(interface{ OriginalRequest() context.Context }); ok {
+		caller = request.OriginalRequest()
+	}
+	flow.mu.Lock()
+	last := flow.lastIssuance
+	flow.mu.Unlock()
+	retainAttempt := func(attempt stock.Attempt) {
+		flow.mu.Lock()
+		flow.lastIssuance = sourceIssuance{attempt: attempt, caller: caller}
+		flow.mu.Unlock()
+	}
+	if original := flow.holder.Status(last.attempt).Retry; original != nil {
+		// The turn belongs to this originating request. Retry its exact
+		// exchange first, without provisioning fresh issuer Control.
+		if source == nil {
+			return errors.New("original Source stock unavailable before admission")
+		}
+		if original.Deadline.After(end) {
+			return errors.New("original issuance retry exceeds current bounds")
+		}
+		if err := source.Issue(ctx, original.Deadline, IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg,
+			0, nil, preparation, retainAttempt, *original)); err != nil {
+			return err
+		}
+	}
+	if len(requested) == 0 {
 		return nil
+	}
+	missing, err := preparation.Missing(requested)
+	if err != nil || len(missing) == 0 {
+		return err
+	}
+	if source == nil {
+		return errors.New("original Source stock unavailable before admission")
 	}
 	// A retained Source crossing a window needs one fresh issuer Control
 	// before it can use ordinary issuance. Bootstrap is restricted and joined
@@ -104,11 +133,6 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 				return err
 			}
 		}
-	}
-	retainAttempt := func(attempt stock.Attempt) {
-		flow.mu.Lock()
-		flow.lastIssuance = sourceIssuance{attempt: attempt, caller: ctx}
-		flow.mu.Unlock()
 	}
 	receivers := make([][32]byte, 0, len(missing)+1)
 	for _, challenge := range missing {
@@ -185,12 +209,8 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 	if err != nil {
 		return err
 	}
-	missing, err := preparation.Missing(challenges)
-	if err != nil {
-		return err
-	}
 	end := minRouteDeadline(flow.plan.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
-	if err := flow.fundMissing(ctx, preparation, source, admission.ForwardClass, missing, end); err != nil {
+	if err := flow.fundMissing(ctx, preparation, source, admission.ForwardClass, challenges, end); err != nil {
 		return err
 	}
 	view, err = flow.authority.Current()
@@ -248,6 +268,9 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	if err != nil {
 		return err
 	}
+	if err := flow.fundMissing(ctx, preparation, source, admission.ForwardClass, nil, end); err != nil {
+		return err
+	}
 	missingForward, err := preparation.Missing(forward)
 	if err != nil {
 		return err
@@ -274,11 +297,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 		if err != nil {
 			return err
 		}
-		missing, err := preparation.Missing(challenges)
-		if err != nil {
-			return err
-		}
-		if err := flow.fundMissing(ctx, preparation, source, request.class, missing, end); err != nil {
+		if err := flow.fundMissing(ctx, preparation, source, request.class, challenges, end); err != nil {
 			return err
 		}
 	}

@@ -262,9 +262,12 @@ preparations through joined issuance and each final token presentation. Waiting
 callers retain their original cancellation and deadlines. Before starting the
 next preparation on a retained Source, the automatic flow can discard its
 own incomplete batch for a retired caller after the issuer exchange joins.
-A live caller keeps its original retry. An issuer exchange uses its already
-funded Control directly within that preparation; it cannot recursively
-acquire the same preparation or obtain missing issuer Control.
+The originating caller keeps its exact batch and deadline across internal
+refill or preparation cancellation. Only that live caller may retry, and the
+retained batch is attempted before recalculating missing Stock. This preserves
+the original class allocation debit even if another issuer exchange needs
+a fresh presentation of already funded Control. That exchange cannot
+recursively acquire the same preparation or obtain missing issuer Control.
 
 One private Source lifecycle owns the stock-to-opening reservation, the exact
 published Route prefix and its cancellation through joined retirement. It alone

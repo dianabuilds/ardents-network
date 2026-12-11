@@ -105,7 +105,7 @@ func present(ctx, caller context.Context, conn net.Conn, a Authority, h ardp.Hel
 			return errors.New("route forwarding receive capacity retired")
 		}
 	}
-	raw, err := presentation(ctx, h)
+	raw, err := presentation(channel.WithRequest(caller, ctx), h)
 	if err != nil {
 		return err
 	}

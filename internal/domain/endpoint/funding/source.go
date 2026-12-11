@@ -3,6 +3,7 @@ package funding
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"time"
 
@@ -216,31 +217,23 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 	if err != nil {
 		return nil, err
 	}
-	missing, err := preparation.Missing(requested)
-	if err != nil {
-		return nil, err
-	}
-	if len(missing) != 0 {
-		var issuingSource routeStockIssuer
-		switch {
-		case refilling != nil:
-			issuingSource = refilling
-		case source == nil:
-			return nil, errors.New("original Source stock unavailable before admission")
-		case currentSource == nil:
-			issuingSource = source
-		default:
-			handle, err := currentSource(ctx)
-			if err != nil {
-				return nil, err
-			}
-			defer handle.Close()
-			issuingSource = handle
-		}
-		end := minRouteDeadline(flow.plan.Deadline, hello.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
-		if err := flow.fundMissing(ctx, preparation, issuingSource, class, missing, end); err != nil {
+	var issuingSource routeStockIssuer
+	switch {
+	case refilling != nil:
+		issuingSource = refilling
+	case currentSource != nil:
+		handle, err := currentSource(ctx)
+		if err != nil {
 			return nil, err
 		}
+		defer handle.Close()
+		issuingSource = handle
+	case source != nil:
+		issuingSource = source
+	}
+	end := minRouteDeadline(flow.plan.Deadline, hello.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
+	if err := flow.fundMissing(ctx, preparation, issuingSource, class, requested, end); err != nil {
+		return nil, err
 	}
 	return flow.holder.Take(ctx, presentation, uint8(class))
 }
@@ -273,11 +266,22 @@ func (flow *Flow) beginPresentation(ctx context.Context) (func(), error) {
 	flow.mu.Lock()
 	last := flow.lastIssuance
 	flow.mu.Unlock()
-	if last.caller != nil && last.caller.Err() != nil {
-		last.attempt.Discard()
-		flow.mu.Lock()
-		flow.lastIssuance = sourceIssuance{}
-		flow.mu.Unlock()
+	if flow.holder.Status(last.attempt).Retry != nil {
+		if last.caller.Err() != nil {
+			last.attempt.Discard()
+			flow.mu.Lock()
+			flow.lastIssuance = sourceIssuance{}
+			flow.mu.Unlock()
+		} else {
+			caller := ctx
+			if request, ok := ctx.(interface{ OriginalRequest() context.Context }); ok {
+				caller = request.OriginalRequest()
+			}
+			if !reflect.ValueOf(caller).Comparable() || caller != last.caller {
+				<-presenting
+				return nil, errors.New("original issuance retry belongs to another live request")
+			}
+		}
 	}
 	return func() { <-presenting }, nil
 }

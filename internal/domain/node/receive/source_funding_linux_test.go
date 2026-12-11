@@ -136,14 +136,34 @@ func TestRegistrationStockRetainsIssuerControlForNextForwardBothCarriers(t *test
 	}
 }
 
+type issuanceReceipt struct {
+	request  []byte
+	deadline time.Time
+}
+
 func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T) {
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			var cancelNext atomic.Bool
+			var cancelNext, observeForward atomic.Bool
+			var dropForward atomic.Bool
+			forwardIssuance := make(chan issuanceReceipt, 4)
 			signed, returnResult := make(chan struct{}), make(chan struct{})
 			finishIssue := sync.OnceFunc(func() { close(returnResult) })
 			defer finishIssue()
-			x := newRouteIssuerFixture(t, carrier, func(_ context.Context, bootstrap bool, _, _ []byte) error {
+			x := newRouteIssuerFixture(t, carrier, func(ctx context.Context, bootstrap bool, request, _ []byte) error {
+				if !bootstrap && observeForward.Load() {
+					batch, err := admission.DecodeClosedTokenBatch(request)
+					if err != nil {
+						return err
+					}
+					if batch.Class == uint8(admission.ForwardClass) {
+						deadline, _ := ctx.Deadline()
+						forwardIssuance <- issuanceReceipt{bytes.Clone(request), deadline}
+						if dropForward.CompareAndSwap(true, false) {
+							return io.ErrUnexpectedEOF
+						}
+					}
+				}
 				if !bootstrap && cancelNext.CompareAndSwap(true, false) {
 					close(signed)
 					<-returnResult
@@ -232,8 +252,28 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			}
 			assertPair()
 			beforeRefill := holder.Status()
+			issuerAdmissions := x.issuerAdmissions.Load()
+			observeForward.Store(true)
+			dropForward.Store(true)
+			if err := opening.Physical.Replenish(ctx); err == nil {
+				t.Fatal("first parent refill unexpectedly completed")
+			}
+			pending := holder.Status()
+			if ctx.Err() != nil || !pending.Pending || pending.Busy ||
+				pending.Remaining[1] != beforeRefill.Remaining[1]-1 || x.issuerAdmissions.Load() <= issuerAdmissions {
+				t.Fatalf("failed exchange did not retain an already admitted Forward request: %+v", pending)
+			}
 			if err := opening.Physical.Replenish(ctx); err != nil {
-				t.Fatal("refill of original Reader parents:", err)
+				t.Fatal("retry of original Reader parent refill:", err)
+			}
+			observeForward.Store(false)
+			if len(forwardIssuance) != 3 {
+				t.Fatalf("want failed request, its retry and the other parent, got %d", len(forwardIssuance))
+			}
+			first, retry, otherParent := <-forwardIssuance, <-forwardIssuance, <-forwardIssuance
+			if !bytes.Equal(first.request, retry.request) || first.deadline.IsZero() ||
+				!first.deadline.Equal(retry.deadline) || bytes.Equal(first.request, otherParent.request) {
+				t.Fatal("Reader did not retry the exact Forward request under its original deadline")
 			}
 			assertPair()
 			if remaining := holder.Status().Remaining[1]; remaining != beforeRefill.Remaining[1]-2 {
@@ -313,10 +353,21 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 func TestPublisherJoinedFailedIssuanceDoesNotBlockNextPreparation(t *testing.T) {
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			var drop atomic.Bool
-			x := newRouteIssuerFixture(t, carrier, func(_ context.Context, bootstrap bool, _, _ []byte) error {
-				if !bootstrap && drop.CompareAndSwap(true, false) {
-					return io.ErrUnexpectedEOF
+			var drop, observe atomic.Bool
+			forwardIssuance := make(chan issuanceReceipt, 4)
+			x := newRouteIssuerFixture(t, carrier, func(ctx context.Context, bootstrap bool, request, _ []byte) error {
+				if !bootstrap && observe.Load() {
+					batch, err := admission.DecodeClosedTokenBatch(request)
+					if err != nil {
+						return err
+					}
+					if batch.Class == uint8(admission.ForwardClass) {
+						deadline, _ := ctx.Deadline()
+						forwardIssuance <- issuanceReceipt{bytes.Clone(request), deadline}
+						if drop.CompareAndSwap(true, false) {
+							return io.ErrUnexpectedEOF
+						}
+					}
 				}
 				return nil
 			}, nil, nil, nil, true)
@@ -372,28 +423,59 @@ func TestPublisherJoinedFailedIssuanceDoesNotBlockNextPreparation(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			first, retireFirst := context.WithCancel(ctx)
+			firstEnd := time.Now().Add(17 * time.Second).UTC().Truncate(time.Second)
+			first, retireFirst := context.WithDeadline(ctx, firstEnd)
 			defer retireFirst()
+			before := holder.Status()
+			observe.Store(true)
 			drop.Store(true)
 			if err := flow.PrepareJoin(first, handle, other, nil); err == nil {
 				t.Fatal("first issuer unexpectedly delivered its signed result")
 			}
 			refused := holder.Status()
-			if !refused.Pending || refused.Busy || first.Err() != nil {
+			if !refused.Pending || refused.Busy || first.Err() != nil || refused.Remaining[1] != before.Remaining[1]-1 {
 				t.Fatal("first live caller did not retain its physically joined request", refused, first.Err())
 			}
-			if err := flow.PrepareJoin(ctx, handle, leg.Entry, nil); err == nil || holder.Status() != refused {
-				t.Fatal("a different request displaced the live caller's exact retry", err)
+			competing, cancelCompeting := context.WithDeadline(ctx, firstEnd)
+			defer cancelCompeting()
+			if err := flow.PrepareJoin(competing, handle, other, nil); err == nil || holder.Status() != refused {
+				t.Fatal("identical intent displaced the live caller's exact retry", err)
+			}
+			cancelCompeting()
+			if err := flow.PrepareJoin(first, handle, other, nil); err != nil {
+				t.Fatal("live Publisher issuer retry:", err)
+			}
+			if after := holder.Status(); after.Pending || after.Remaining[1] != refused.Remaining[1] {
+				t.Fatal("exact Publisher retry changed its Forward debit", refused, after)
+			}
+
+			drop.Store(true)
+			if err := flow.PrepareJoin(first, handle, leg.Entry, nil); err == nil {
+				t.Fatal("another issuer response unexpectedly delivered")
+			}
+			retained := holder.Status()
+			if !retained.Pending || retained.Busy || retained.Remaining[1] != refused.Remaining[1]-1 {
+				t.Fatal("retired request did not leave its original debit", retained)
 			}
 			retireFirst()
-			second, retireSecond := context.WithCancel(ctx)
+			secondEnd := firstEnd.Add(3 * time.Second)
+			second, retireSecond := context.WithDeadline(ctx, secondEnd)
 			defer retireSecond()
-			err = flow.PrepareJoin(second, handle, leg.Entry, nil)
-			if err != nil {
+			if err := flow.PrepareJoin(second, handle, leg.Entry, nil); err != nil {
 				t.Fatal("the next Publisher request could not issue on the retained Source:", err)
 			}
-			if after := holder.Status(); after.Pending || after.Remaining[1] != refused.Remaining[1]-1 || after.BootstrapRemaining != refused.BootstrapRemaining {
-				t.Fatal("new issue did not preserve both debits and Bootstrap allowance", refused, after)
+			if after := holder.Status(); after.Pending || after.Remaining[1] != retained.Remaining[1]-1 || after.BootstrapRemaining != refused.BootstrapRemaining {
+				t.Fatal("new issue did not preserve both debits and Bootstrap allowance", retained, after)
+			}
+			if len(forwardIssuance) != 4 {
+				t.Fatalf("expected four Forward exchanges, got %d", len(forwardIssuance))
+			}
+			original, retry := <-forwardIssuance, <-forwardIssuance
+			retired, replacement := <-forwardIssuance, <-forwardIssuance
+			if !bytes.Equal(original.request, retry.request) || !original.deadline.Equal(firstEnd) ||
+				!retry.deadline.Equal(firstEnd) || !retired.deadline.Equal(firstEnd) ||
+				!replacement.deadline.Equal(secondEnd) || bytes.Equal(retired.request, replacement.request) {
+				t.Fatal("Publisher retry or replacement changed its request ownership or deadline")
 			}
 		})
 	}
