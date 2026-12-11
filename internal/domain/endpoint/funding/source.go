@@ -44,8 +44,9 @@ type Flow struct {
 }
 
 type sourceIssuance struct {
-	attempt stock.Attempt
-	caller  context.Context
+	attempt           stock.Attempt
+	caller            context.Context
+	keepIssuerControl bool
 }
 
 // A supplied observation is local to the current preparation effect.
@@ -153,7 +154,7 @@ func (flow *Flow) Present(ctx context.Context, hello ardp.Hello, refilling *pref
 	if refilling != nil {
 		recipients = append(recipients, hello.RecipientNodeID)
 	}
-	return flow.presentRequested(ctx, hello, recipients, refilling)
+	return flow.presentRequested(ctx, hello, recipients, refilling, false)
 }
 
 // OpeningPresentation funds the exact two retained forwarding recipients when
@@ -169,14 +170,14 @@ func (flow *Flow) OpeningPresentation(leg selection.Leg) role.Presentation {
 		if _, err := interior.Member(); err != nil {
 			return nil, err
 		}
-		return flow.presentRequested(ctx, hello, [][32]byte{leg.Entry.NodeID, leg.Interior.NodeID}, nil)
+		return flow.presentRequested(ctx, hello, [][32]byte{leg.Entry.NodeID, leg.Interior.NodeID}, nil, false)
 	}
 }
 
-func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, requestedReceivers [][32]byte, refilling *prefix.Prefix) (_ []byte, result error) {
+func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, requestedReceivers [][32]byte, refilling *prefix.Prefix, keepIssuerControl bool) (_ []byte, result error) {
 	presentation := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration,
 		StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID,
-		RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline, KeepForward: refilling != nil}
+		RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
 	if err := flow.authority.presentation(presentation); err != nil {
 		return nil, err
 	}
@@ -186,9 +187,15 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 	}
 	// An admitted issuer exchange consumes already funded Control. It cannot
 	// recursively issue its own missing token or reset bootstrap allowance.
-	if class == admission.ControlClass && hello.RecipientNodeID == flow.issuer {
+	issuerControl := class == admission.ControlClass && hello.RecipientNodeID == flow.issuer
+	if keepIssuerControl && (!issuerControl || hello.Purpose != ardp.PurposeIssuer) {
+		return nil, errors.New("Reader refill issuer presentation differs")
+	}
+	if issuerControl {
+		presentation.KeepIssuerControl = keepIssuerControl
 		return flow.holder.Take(ctx, presentation, uint8(class))
 	}
+	presentation.KeepForward = refilling != nil
 	// Stock owns atomic consumption and allows already funded presentation
 	// while another original preparation issues different missing rights.
 	// Every Take independently observes authority and durably marks the token.
@@ -232,7 +239,7 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 		issuingSource = source
 	}
 	end := minRouteDeadline(flow.plan.Deadline, hello.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
-	if err := flow.fundMissing(ctx, preparation, issuingSource, class, requested, end); err != nil {
+	if err := flow.fundMissing(ctx, preparation, issuingSource, class, requested, end, flow.reader && refilling != nil); err != nil {
 		return nil, err
 	}
 	return flow.holder.Take(ctx, presentation, uint8(class))

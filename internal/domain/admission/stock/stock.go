@@ -159,7 +159,14 @@ func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.
 		}
 		keep = 1
 	}
-	if stock := perm.stock[challenge]; stock != nil && len(stock.Tokens) > keep {
+	if hello.KeepIssuerControl {
+		if class != uint8(admission.ControlClass) || hello.RecipientNodeID != profile.IssuerNodeID {
+			return nil, errors.New("retained issuer Control requires an issuer Control presentation")
+		}
+		keep = 1
+	}
+	stock := perm.stock[challenge]
+	if stock != nil && len(stock.Tokens) > keep {
 		token := stock.Tokens[0]
 		stock.Tokens[0] = nil
 		stock.Tokens = stock.Tokens[1:]
@@ -169,6 +176,9 @@ func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.
 			return nil, TransferFailureAt("verification", err)
 		}
 		return token, nil
+	}
+	if hello.KeepIssuerControl && stock != nil && len(stock.Tokens) == keep {
+		return nil, TransferFailureAt("stock", ErrRetainedIssuerControl)
 	}
 	return nil, TransferFailureAt("stock", errors.New("admission token stock unavailable"))
 }

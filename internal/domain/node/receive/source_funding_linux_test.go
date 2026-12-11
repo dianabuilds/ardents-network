@@ -144,12 +144,8 @@ type issuanceReceipt struct {
 func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T) {
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			var cancelNext, observeForward atomic.Bool
-			var dropForward atomic.Bool
+			var observeForward, dropForward, dropControl atomic.Bool
 			forwardIssuance := make(chan issuanceReceipt, 4)
-			signed, returnResult := make(chan struct{}), make(chan struct{})
-			finishIssue := sync.OnceFunc(func() { close(returnResult) })
-			defer finishIssue()
 			x := newRouteIssuerFixture(t, carrier, func(ctx context.Context, bootstrap bool, request, _ []byte) error {
 				if !bootstrap && observeForward.Load() {
 					batch, err := admission.DecodeClosedTokenBatch(request)
@@ -163,10 +159,9 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 							return io.ErrUnexpectedEOF
 						}
 					}
-				}
-				if !bootstrap && cancelNext.CompareAndSwap(true, false) {
-					close(signed)
-					<-returnResult
+					if batch.Class == uint8(admission.ControlClass) && dropControl.CompareAndSwap(true, false) {
+						return io.ErrUnexpectedEOF
+					}
 				}
 				return nil
 			}, nil, nil, nil, true)
@@ -251,6 +246,29 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 				}
 			}
 			assertPair()
+			issuer := f.profile.IssuerNodeID
+			controls, err := fundingChallenges(t, f, uint8(admission.ControlClass), [][32]byte{issuer, issuer, issuer})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertControlDeficit := func(want int) {
+				t.Helper()
+				preparation, err := holder.Prepare(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer preparation.Close()
+				if missing, err := preparation.Missing(controls); err != nil || len(missing) != want {
+					t.Fatalf("issuer Control deficit = %d, want %d: %v", len(missing), want, err)
+				}
+			}
+			assertControlDeficit(1)
+			// Add one genuine issuer Control before the measured sequence.
+			if err := opening.Physical.Issue(ctx, workUntil, funding.IssuerPreparation(ctx, fundingAuthority(f.authority),
+				holder, opening.Leg, uint8(admission.ControlClass), [][32]byte{issuer, issuer}, nil, nil)); err != nil {
+				t.Fatal(err)
+			}
+			assertControlDeficit(0)
 			beforeRefill := holder.Status()
 			issuerAdmissions := x.issuerAdmissions.Load()
 			observeForward.Store(true)
@@ -260,57 +278,41 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			}
 			pending := holder.Status()
 			if ctx.Err() != nil || !pending.Pending || pending.Busy ||
-				pending.Remaining[1] != beforeRefill.Remaining[1]-1 || x.issuerAdmissions.Load() <= issuerAdmissions {
-				t.Fatalf("failed exchange did not retain an already admitted Forward request: %+v", pending)
+				pending.Remaining[1] != beforeRefill.Remaining[1]-1 || x.issuerAdmissions.Load() != issuerAdmissions+1 {
+				t.Fatalf("failed exchange did not retain one admitted Forward request: %+v", pending)
 			}
-			if err := opening.Physical.Replenish(ctx); err != nil {
-				t.Fatal("retry of original Reader parent refill:", err)
+			assertControlDeficit(1)
+
+			// The exact Forward retry spends the second Control. If the next
+			// parent can spend the last one on its top-up, lose that response.
+			dropControl.Store(true)
+			refillErr := opening.Physical.Replenish(ctx)
+			reserved := holder.Status()
+			if len(forwardIssuance) != 2 {
+				t.Fatalf("want failed Forward request and its retry, got %d", len(forwardIssuance))
 			}
-			observeForward.Store(false)
-			if len(forwardIssuance) != 3 {
-				t.Fatalf("want failed request, its retry and the other parent, got %d", len(forwardIssuance))
-			}
-			first, retry, otherParent := <-forwardIssuance, <-forwardIssuance, <-forwardIssuance
-			if !bytes.Equal(first.request, retry.request) || first.deadline.IsZero() ||
-				!first.deadline.Equal(retry.deadline) || bytes.Equal(first.request, otherParent.request) {
+			first, retry := <-forwardIssuance, <-forwardIssuance
+			if !bytes.Equal(first.request, retry.request) || first.deadline.IsZero() || !first.deadline.Equal(retry.deadline) {
 				t.Fatal("Reader did not retry the exact Forward request under its original deadline")
 			}
-			assertPair()
-			if remaining := holder.Status().Remaining[1]; remaining != beforeRefill.Remaining[1]-2 {
-				t.Fatalf("two actual refills must issue exactly two Forward rights, used %d", beforeRefill.Remaining[1]-remaining)
+			if !reserved.Pending || reserved.Busy || reserved.Remaining[0] != pending.Remaining[0]-3 ||
+				reserved.Remaining[1] != pending.Remaining[1] {
+				t.Fatal("retry or top-up changed the wrong allocation debit", pending, reserved)
 			}
-
-			beforeCanceled := holder.Status()
-			refill, cancelRefill := context.WithCancel(ctx)
-			defer cancelRefill()
-			cancelNext.Store(true)
-			finished := make(chan error, 1)
-			go func() { finished <- opening.Physical.Replenish(refill) }()
-			defer finishIssue()
-			select {
-			case <-signed:
-			case err := <-finished:
-				t.Fatal("refill returned before the issuer signed", err)
-			case <-ctx.Done():
-				t.Fatal("refill never reached the issuer", ctx.Err())
+			// The live owner can reenter, but its retained top-up cannot bypass
+			// the presentation floor or reserve another allocation.
+			retryErr := opening.Physical.Replenish(ctx)
+			if !errors.Is(refillErr, stock.ErrRetainedIssuerControl) || !errors.Is(retryErr, stock.ErrRetainedIssuerControl) ||
+				x.issuerAdmissions.Load() != issuerAdmissions+2 || !dropControl.Load() || holder.Status() != reserved {
+				t.Error("refill top-up or its retry spent the successor Control", refillErr, retryErr, holder.Status())
 			}
-			reserved := holder.Status()
-			if !reserved.Pending || reserved.Remaining[0] >= beforeCanceled.Remaining[0] {
-				t.Fatal("issued batch lacks its original pending allocation", reserved)
-			}
-			cancelRefill()
-			finishIssue()
-			if err := <-finished; !errors.Is(err, context.Canceled) {
-				t.Fatal("canceled refill lost its original result", err)
-			}
-			if retained := holder.Status(); !retained.Pending || retained.Busy {
-				t.Fatal("live Source lost its exact retry", retained)
-			}
+			observeForward.Store(false)
+			assertControlDeficit(2)
 			assertPair()
 			closeErr := scope.Close()
 			cleanup, joined := scope.CleanupResult()
 			if cleanup != nil || !joined {
-				t.Fatal("original canceled scope did not join:", errors.Join(closeErr, cleanup))
+				t.Fatal("original refused scope did not join:", errors.Join(closeErr, cleanup))
 			}
 			opening.RetireIssuance()
 			before := holder.Status()
@@ -338,10 +340,16 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 				t.Fatal("next admitted Source reset bootstrap or allocated more quota", holder.Status())
 			}
 			lookup.ChannelNonce = [32]byte{2}
+			admittedBeforeLookup := x.issuerAdmissions.Load()
 			raw, err = next.Flow.Present(nextCaller, lookup, nil)
 			clear(raw)
 			if err != nil {
 				t.Fatal("next lookup presentation after retiring the original batch:", err)
+			}
+			if after := holder.Status(); x.issuerAdmissions.Load() != admittedBeforeLookup+1 ||
+				after.Remaining[0] != before.Remaining[0]-2 || after.Remaining[1] != before.Remaining[1] ||
+				after.BootstrapRemaining != 0 {
+				t.Fatal("successor lookup did not issue through the retained Control exactly once", before, after)
 			}
 			if err := next.Physical.Close(); err != nil {
 				t.Fatal(err)

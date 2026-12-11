@@ -35,7 +35,7 @@ func (p *Prefix) openRoleLane(ctx, caller context.Context, recipient network.Ret
 // handshake and the retained connection; end bounds the HELLO. A connection is
 // returned only once it has been retained, including after a later failure, so
 // its owner closes it on every path.
-func (p *Prefix) presentRoleLane(ctx, caller context.Context, lane *framing.Lane, authority role.Authority, member network.Member, purpose ardp.Purpose, end, setup time.Time, bootstrap bool) (net.Conn, ardp.Hello, error) {
+func (p *Prefix) presentRoleLane(ctx, caller context.Context, lane *framing.Lane, authority role.Authority, member network.Member, purpose ardp.Purpose, end, setup time.Time, bootstrap bool, presenter ...role.Presentation) (net.Conn, ardp.Hello, error) {
 	open := roletls.OpenRole
 	if purpose == ardp.PurposeDataJoin {
 		open = roletls.OpenJoinRole
@@ -52,5 +52,9 @@ func (p *Prefix) presentRoleLane(ctx, caller context.Context, lane *framing.Lane
 	if err != nil {
 		return conn, ardp.Hello{}, err
 	}
-	return conn, hello, presentPrefixRole(ctx, caller, conn, authority, hello, p.config.Present, bootstrap)
+	present := p.config.Present
+	if len(presenter) == 1 && presenter[0] != nil {
+		present = presenter[0]
+	}
+	return conn, hello, presentPrefixRole(ctx, caller, conn, authority, hello, present, bootstrap)
 }

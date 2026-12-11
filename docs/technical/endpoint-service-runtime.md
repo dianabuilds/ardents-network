@@ -241,8 +241,10 @@ open its own Source through the retained pair. A live Reader parent refill
 uses a separate Forward for the same recipient, issuing it through that exact
 Source if needed. Stock leaves the successor token unpresented even when the
 refill lacks allocation. A Reader keeps issuer Control for the successor
-while obtaining the Control needed by its live Forward refills. Those rights
-use the same signed allocation. Preparation neither presents a recipient token nor
+while obtaining the Control needed by its live Forward refills. When a live
+refill presents issuer Control, Stock atomically leaves one token for the
+exact issuer challenge. This applies to the refill's ordinary issuance,
+exact retry and Control top-up. Those rights use the same signed allocation. Preparation neither presents a recipient token nor
 replaces the later HELLO and live-authority checks. The live Source retains
 the exact batch for ordinary retry after a failed issuer exchange. Reader
 retirement discards its own incomplete batch after the Source and its issuer
