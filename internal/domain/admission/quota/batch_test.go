@@ -84,26 +84,6 @@ func batchFixtureAt(t *testing.T, window, dutyEnd int64, class uint8, count uint
 	return raw, f, binding
 }
 
-func debitOutcome(ledger *Ledger, ctx context.Context, raw []byte, facts admission.Facts, kind Kind) admission.Outcome {
-	outcome, _ := ledger.DebitObserved(ctx, raw, facts, kind, func() (time.Time, error) { return facts.Now, nil })
-	return outcome
-}
-
-func resignPermissionBatch(t *testing.T, raw []byte) {
-	t.Helper()
-	authority := ed25519.NewKeyFromSeed(make([]byte, 32))
-	seed := make([]byte, 32)
-	seed[0] = 1
-	holder := ed25519.NewKeyFromSeed(seed)
-	copy(raw[172:236], ed25519.Sign(authority, append([]byte("ardents-issuance-permission-v1\x00"), raw[8:172]...)))
-	transcript := append([]byte("ardents-issuance-request-v1\x00"), raw[80:112]...)
-	transcript = append(transcript, raw[236:277]...)
-	transcript = append(transcript, raw[623:625]...)
-	sum := sha256.Sum256(raw[625 : len(raw)-64])
-	transcript = append(transcript, sum[:]...)
-	copy(raw[len(raw)-64:], ed25519.Sign(holder, transcript))
-}
-
 func fixtureSPKI(t testing.TB, id uint8) []byte {
 	t.Helper()
 	type algorithm struct {

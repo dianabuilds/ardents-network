@@ -40,6 +40,11 @@ func TestSeparatePermissionsAndChangedAllocation(t *testing.T) {
 	}
 }
 
+func debitOutcome(ledger *Ledger, ctx context.Context, raw []byte, facts admission.Facts, kind Kind) admission.Outcome {
+	outcome, _ := ledger.DebitObserved(ctx, raw, facts, kind, func() (time.Time, error) { return facts.Now, nil })
+	return outcome
+}
+
 func newTestLedger(t *testing.T, max uint32) (*Ledger, string, LedgerBinding) {
 	t.Helper()
 	_, _, b := batchFixture(t, 2, 1, max, 1)
