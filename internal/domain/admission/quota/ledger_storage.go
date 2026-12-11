@@ -134,17 +134,22 @@ func openLedger(path string, binding LedgerBinding, fault func(string) error) (_
 			err = errors.Join(err, releaseAdmissionLock(s.lock), root.Close())
 		}
 	}()
-	// Refuse foreign roots and pending transactions before acquiring/mutating.
+	// Admit only the original files and a known writer transition stage.
 	entries, err := root.Open(".")
 	if err != nil {
 		return nil, ErrUnavailable
 	}
 	names, readErr := entries.Readdirnames(-1)
 	closeErr := entries.Close()
-	if readErr != nil || closeErr != nil || len(names) != len(ledgerFiles) {
+	if readErr != nil || closeErr != nil || len(names) < len(ledgerFiles) || len(names) > len(ledgerFiles)+1 {
 		return nil, ErrUnavailable
 	}
+	var staged bool
 	for _, name := range names {
+		if name == pendingFile {
+			staged = true
+			continue
+		}
 		ok := false
 		for _, want := range ledgerFiles {
 			ok = ok || name == want
@@ -153,13 +158,19 @@ func openLedger(path string, binding LedgerBinding, fault func(string) error) (_
 			return nil, ErrUnavailable
 		}
 	}
-	pin, info, err := readLedgerFile(root, "admission.pin", 16<<10)
+	pin, info, err := readLedgerFile(root, "admission.pin", pinLimit)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
 	canonical, err := json.Marshal(binding)
-	if err != nil || !bytes.Equal(pin, append([]byte(ledgerMarker), canonical...)) {
+	if err != nil {
 		return nil, ErrUnavailable
+	}
+	if !bytes.Equal(pin, append([]byte(ledgerMarker), canonical...)) {
+		s.pin, err = decodeWriterPin(pin, canonical)
+		if err != nil || staged {
+			return nil, ErrUnavailable
+		}
 	}
 	s.files["admission.pin"] = info
 	s.header = sha256.Sum256(canonical)
@@ -185,31 +196,94 @@ func openLedger(path string, binding LedgerBinding, fault func(string) error) (_
 	if s.floor < uint64(binding.Start.Unix()) || s.floor >= uint64(binding.End.Unix()) {
 		return nil, ErrUnavailable
 	}
-	journal, info, err := readLedgerFile(root, "admission.journal", 32+maximumDebits*recordSize)
-	if err != nil || len(journal) < 32 || !bytes.Equal(journal[:32], s.header[:]) || (len(journal)-32)%recordSize != 0 {
+	limit := int64(sha256.Size + maximumDebits*recordSize)
+	if s.pin != nil {
+		limit = int64(maxObservedJournal)
+	}
+	journal, info, err := readLedgerFile(root, "admission.journal", limit)
+	if err != nil || len(journal) < sha256.Size || !bytes.Equal(journal[:sha256.Size], s.header[:]) {
 		return nil, ErrUnavailable
 	}
 	s.files["admission.journal"] = info
+	prefixEnd := len(journal)
+	if s.pin != nil {
+		if s.pin.end > uint64(prefixEnd) || s.floor < s.pin.floor || s.pin.floor < uint64(binding.Start.Unix()) {
+			return nil, ErrUnavailable
+		}
+		prefixEnd = int(s.pin.end)
+	}
+	if err := s.replayLegacy(journal[:prefixEnd]); err != nil {
+		return nil, err
+	}
+	if s.pin != nil {
+		if s.tail != s.pin.tail || s.pin.records != uint32(len(s.records)) ||
+			(s.pin.records != 0 && prefixEnd != len(journal)) {
+			return nil, ErrUnavailable
+		}
+		s.tail = s.pin.chain
+		if err := s.replayObserved(journal, prefixEnd); err != nil {
+			return nil, err
+		}
+	}
+
+	var next *writerPin
+	var nextBytes []byte
+	if staged {
+		var stagedInfo os.FileInfo
+		nextBytes, stagedInfo, err = readLedgerFile(root, pendingFile, pinLimit)
+		if err != nil {
+			return nil, ErrUnavailable
+		}
+		next, err = decodeWriterPin(nextBytes, canonical)
+		if err != nil || next.end != uint64(len(journal)) || next.tail != s.tail ||
+			next.floor != s.floor || next.records != uint32(len(s.records)) {
+			return nil, ErrUnavailable
+		}
+		s.files[pendingFile] = stagedInfo
+	}
+	if err = s.checkFiles(); err != nil {
+		return nil, ErrUnavailable
+	}
+	// A complete marker can remain visible after an earlier failed fsync.
+	// Synchronize the validated files before using this debit or pin.
+	if err = s.syncRetained(); err != nil {
+		return nil, ErrUnavailable
+	}
+	if next != nil {
+		if err = s.publishWriterPin(nextBytes); err != nil {
+			return nil, errors.Join(ErrUncertain, err)
+		}
+		s.pin, s.tail = next, next.chain
+	}
+	return &Ledger{s}, nil
+}
+
+func (s *ledgerState) replayLegacy(journal []byte) error {
+	if (len(journal)-sha256.Size)%recordSize != 0 {
+		return ErrUnavailable
+	}
+	binding := s.binding
+	floor := s.floor
+	if s.pin != nil {
+		floor = s.pin.floor
+	}
 	var last uint64
 	hourly := make(map[uint64]uint64)
 	for offset := 32; offset < len(journal); offset += recordSize {
 		raw := journal[offset : offset+recordSize]
 		r, ok := decodeDebit(raw, s.tail)
 		b := r.batch
-		if !ok || r.now < last || r.now > s.floor || r.now < b.window || r.now >= b.window+3600 || b.window < uint64(binding.Start.Unix()) || b.window >= uint64(binding.End.Unix()) {
-			return nil, ErrUnavailable
+		if !ok || r.now < last || r.now > floor || r.now < b.window || r.now >= b.window+3600 || b.window < uint64(binding.Start.Unix()) || b.window >= uint64(binding.End.Unix()) {
+			return ErrUnavailable
 		}
-		if _, found := s.records[b.request]; found {
-			return nil, ErrUnavailable
-		}
-		if prior, found := s.permissions[b.permission]; found && prior.commitment != b.commitment {
-			return nil, ErrUnavailable
+		if !s.validNewRecord(r) {
+			return ErrUnavailable
 		}
 		// A retained v1 journal may contain two individually valid hourly
 		// peaks in the same rolling window. Keep both for live admission.
 		count := uint64(b.count)
-		if !s.permissionCapacity(b, r.kind) || hourly[b.window] > issuerDutyLimit-count {
-			return nil, ErrUnavailable
+		if hourly[b.window] > issuerDutyLimit-count {
+			return ErrUnavailable
 		}
 		hourly[b.window] += count
 		s.accept(r)
@@ -219,20 +293,15 @@ func openLedger(path string, binding LedgerBinding, fault func(string) error) (_
 		copy(s.tail[:], raw[len(raw)-33:len(raw)-1])
 		last = r.now
 	}
-	if err = s.checkFiles(); err != nil {
-		return nil, ErrUnavailable
-	}
-	// A complete marker can remain visible after an earlier failed fsync. A
-	// verified reopen must flush it (and any completed floor rename/root
-	// creation) before an exact retry can acknowledge the retained debit.
-	if err = s.syncRetained(); err != nil {
-		return nil, ErrUnavailable
-	}
-	return &Ledger{s}, nil
+	return nil
 }
 
 func (s *ledgerState) syncRetained() error {
-	for _, name := range ledgerFiles {
+	names := ledgerFiles
+	if s.files[pendingFile] != nil {
+		names = append([]string{pendingFile}, names...)
+	}
+	for _, name := range names {
 		file, err := s.root.Open(name)
 		if err != nil {
 			return err
@@ -314,8 +383,10 @@ func (s *ledgerState) checkFiles() error {
 	if err != nil || !os.SameFile(s.identity, current) || !privateAdmissionFile(current, true) {
 		return ErrUnavailable
 	}
-	if _, err := s.root.Lstat("admission.pending"); !errors.Is(err, os.ErrNotExist) {
-		return ErrUnavailable
+	if s.files[pendingFile] == nil {
+		if _, err := s.root.Lstat(pendingFile); !errors.Is(err, os.ErrNotExist) {
+			return ErrUnavailable
+		}
 	}
 	for name, prior := range s.files {
 		current, err := s.root.Lstat(name)
@@ -354,7 +425,11 @@ func (s *ledgerState) saveFloor(now uint64) error {
 	return nil
 }
 
-func (s *ledgerState) appendRecord(r debitRecord) (err error) {
+func (s *ledgerState) appendRecord(r debitRecord) error {
+	return s.appendFrame(recordBytes(r, s.tail), "")
+}
+
+func (s *ledgerState) appendFrame(raw []byte, phasePrefix string) (err error) {
 	if err = s.checkFiles(); err != nil {
 		return err
 	}
@@ -362,7 +437,7 @@ func (s *ledgerState) appendRecord(r debitRecord) (err error) {
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, s.inject("journal-close"), f.Close()) }()
+	defer func() { err = errors.Join(err, s.inject(phasePrefix+"journal-close"), f.Close()) }()
 	info, err := f.Stat()
 	if err != nil || !os.SameFile(info, s.files["admission.journal"]) {
 		return ErrUnavailable
@@ -370,8 +445,7 @@ func (s *ledgerState) appendRecord(r debitRecord) (err error) {
 	if _, err = f.Seek(0, io.SeekEnd); err != nil {
 		return err
 	}
-	raw := recordBytes(r, s.tail)
-	if err = s.inject("journal-write"); err != nil {
+	if err = s.inject(phasePrefix + "journal-write"); err != nil {
 		return err
 	}
 	n, err := f.Write(raw)
@@ -381,13 +455,13 @@ func (s *ledgerState) appendRecord(r debitRecord) (err error) {
 	if n != len(raw) {
 		return io.ErrShortWrite
 	}
-	if err = s.inject("journal-sync"); err != nil {
+	if err = s.inject(phasePrefix + "journal-sync"); err != nil {
 		return err
 	}
 	if err = f.Sync(); err != nil {
 		return err
 	}
-	if err = s.inject("journal-commit"); err != nil {
+	if err = s.inject(phasePrefix + "journal-commit"); err != nil {
 		return err
 	}
 	if n, err = f.WriteAt([]byte{1}, info.Size()+int64(len(raw))-1); err != nil {
@@ -396,7 +470,7 @@ func (s *ledgerState) appendRecord(r debitRecord) (err error) {
 	if n != 1 {
 		return io.ErrShortWrite
 	}
-	if err = s.inject("commit-sync"); err != nil {
+	if err = s.inject(phasePrefix + "commit-sync"); err != nil {
 		return err
 	}
 	if err = f.Sync(); err != nil {

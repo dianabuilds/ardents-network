@@ -108,6 +108,10 @@ func OpenCurrent(ctx context.Context, p Plan, observe func() (admission.Authorit
 		// No borrower is published yet. The creator owns joined partial cleanup.
 		return o, o.Close(context.Background())
 	}
+	if err := s.ledger.RecoverObserved(ctx, o.current); err != nil {
+		o.fail("open-admission", err)
+		return o, o.Close(context.Background())
+	}
 	return o, Result{Phase: "startup", Outcome: "opened"}
 }
 
@@ -316,7 +320,7 @@ func (o Owner) IssueCurrent(ctx context.Context, raw []byte, kind quota.Kind) Re
 			return time.Time{}, issuance.ErrValidity
 		}
 		floor = at
-		return at.UTC().Truncate(time.Second), ctx.Err()
+		return at, ctx.Err()
 	}
 	r := issueWithOwners(work, s.ledger, s.results, raw, f, kind, check)
 	// Owner-local definite failure is distinct from request-specific refusal.

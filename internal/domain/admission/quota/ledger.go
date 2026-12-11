@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"time"
 )
 
 // Kind separates bootstrap accounting from admitted accounting. Neither
@@ -77,6 +78,11 @@ type ledgerState struct {
 	used        map[quotaKey]uint64
 	permissions map[[32]byte]permissionQuota
 	failure     error
+	pin         *writerPin
+	pending     *unsealedDebit
+	observing   chan struct{}
+	lastSeal    time.Time
+	closing     bool
 	closed      bool
 	closeErr    error
 	// Fault controls stay private and instance-local; tests still use real files.
@@ -109,7 +115,7 @@ func Open(path string, binding LedgerBinding) (*Ledger, error) {
 	return openLedger(path, cloneBinding(binding), nil)
 }
 
-func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind Kind, mint func()) admission.Outcome {
+func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind Kind, observe func() (time.Time, error), mint func()) admission.Outcome {
 	if l == nil || l.state == nil || ctx == nil || kind != Bootstrap && kind != Admitted {
 		return admission.InvalidInput
 	}
@@ -119,7 +125,13 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 	if s.failure != nil {
 		return Uncertain
 	}
-	if s.closed {
+	if s.closing || s.closed {
+		return Unavailable
+	}
+	if s.pending != nil {
+		return Busy
+	}
+	if s.pin != nil && (observe == nil || s.pin.records != 0) {
 		return Unavailable
 	}
 	if ctx.Err() != nil {
@@ -153,6 +165,9 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 		if prior.batch.digest != b.digest || prior.kind != kind {
 			return Conflict
 		}
+		if s.pin != nil && ctx.Err() != nil {
+			return admission.Canceled
+		}
 		mint()
 		return AlreadyDebited
 	}
@@ -168,7 +183,17 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 		return Uncertain
 	}
 	s.accept(record)
-	s.duty.add(now, uint64(b.count))
+	if s.pin != nil {
+		s.pending = &unsealedDebit{record: record, end: uint64(s.files["admission.journal"].Size()), hash: s.tail}
+		if err := s.completeSeal(ctx, observe); err != nil {
+			return Uncertain
+		}
+		if s.closing || ctx.Err() != nil {
+			return admission.Canceled
+		}
+	} else {
+		s.duty.add(now, uint64(b.count))
+	}
 	mint()
 	return Debited
 }
@@ -201,6 +226,12 @@ func (l *Ledger) Close() error {
 	s := l.state
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closing = true
+	if done := s.observing; done != nil {
+		s.mu.Unlock()
+		<-done
+		s.mu.Lock()
+	}
 	if s.closed {
 		return s.closeErr
 	}

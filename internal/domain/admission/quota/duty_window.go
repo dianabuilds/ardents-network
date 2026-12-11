@@ -13,7 +13,7 @@ type dutyDebit struct {
 }
 
 func (w *dutyWindow) usedAt(now uint64) uint64 {
-	for len(w.debits) != 0 && now-w.debits[0].at >= issuerDutyWindowSeconds {
+	for len(w.debits) != 0 && now >= w.debits[0].at+issuerDutyWindowSeconds {
 		w.total -= w.debits[0].count
 		w.debits = w.debits[1:]
 	}

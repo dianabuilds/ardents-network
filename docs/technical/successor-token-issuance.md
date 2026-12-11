@@ -77,6 +77,49 @@ the last failing close phase taking precedence. Any close failure clears
 The composition regression cancels after all three real leases are held and
 removes two pins; it checks retained outcomes and released leases under race.
 
+## Versioned Issuer quota writer
+
+Quota can prepare a writer v2 through an explicit transition under the retained
+exclusive Admission lease. The transition verifies and syncs the original
+journal, then atomically replaces the original pin through the staged entry.
+The v2 pin binds the unchanged canonical binding, original floor, count and
+byte end of the v1 prefix, and last prefix hash. Reopen validates and
+synchronizes a complete staged transition before publishing the new pin.
+A complete visible pin with uncertain directory sync is verified and
+resynchronized before use. Partial or conflicting stages retain their evidence
+and refuse. The v1 prefix remains byte for byte. Old openers refuse the new pin,
+including a caller that read its preceding inode before acquiring the lease.
+
+Reopen checks v1 records under the historical hourly grammar and v2 records
+under their rolling policy from the pinned position. This component can issue
+from an explicitly prepared v2 root with an empty v1 prefix. A preserved
+nonempty prefix keeps issuance closed pending approval of its retention
+policy. This transition is never selected by ordinary startup on a v1 root.
+
+A v2 debit is one 193-byte committed record followed by a 93-byte committed
+seal tied to that record's journal offset and hash. The total is bounded to
+393,216 logical debits and 112,459,808 journal bytes including the header.
+The binding and the format and identity of retained issuance results stay the
+same. One exact unsealed debit may be retained. During the post-sync live
+authority observation, competing calls refuse, the observer runs outside the
+ledger mutex, and Close joins it before releasing the original lease.
+Only a sealed live operation can mint its debit confirmation. The seal records
+the existing authenticated Network owner's post-sync observation. Debit counts
+age from its rounded-up second, against the current accepted whole second and
+durable time floor.
+
+Verified reopen syncs a complete visible debit before the current Issuer
+obtains the sealing observation. An already visible complete seal is synced
+and reused. A partial frame has an explicit refusal. Clock loss or cancellation
+leaves the debit in custody without a result and permits recovery under a
+fresh, matching original duty. It grants no second debit.
+
+Existing offline issue continues on its unchanged v1 preparation. A v2 root
+requires the current Issuer operation and its actual Network observations.
+The offline command's single supplied time cannot mint a v2 confirmation or
+substitute for that observation. The result initializer retains the same
+binding on either preparation.
+
 ## Original retained issuing lifetime
 
 `issuer.OpenCurrent(ctx, Plan, observe)` opens prepared quota, immutable keys

@@ -177,14 +177,20 @@ func issueWithOwners(ctx context.Context, ledger *quota.Ledger, results issuance
 			r.Response = nil
 			return false
 		}
-		f.Now = now
+		f.Now = now.UTC().Truncate(time.Second)
 		return true
 	}
 	if !recheck() {
 		return r
 	}
 	r.Phase = "debit"
-	outcome, confirmation := ledger.DebitVerified(ctx, raw, f, kind)
+	debit := ledger.DebitVerified
+	if len(checks) != 0 {
+		debit = func(ctx context.Context, raw []byte, facts admission.Facts, kind quota.Kind) (admission.Outcome, quota.DebitConfirmation) {
+			return ledger.DebitObserved(ctx, raw, facts, kind, checks[0])
+		}
+	}
+	outcome, confirmation := debit(ctx, raw, f, kind)
 	if outcome != quota.Debited && outcome != quota.AlreadyDebited {
 		r.Outcome = string(outcome)
 		return r
