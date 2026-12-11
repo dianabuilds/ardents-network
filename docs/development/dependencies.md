@@ -404,7 +404,7 @@ anonymity qualification.
 
 The [Go 1.27.5 release of 2026-12-08](https://go.dev/doc/devel/release#go1.27.5)
 and [x/net v0.64.0](https://proxy.golang.org/golang.org/x/net/@v/v0.64.0.info)
-supersede the November pins. The source-with-tests scanner found
+supersede the November pins. The source scan (`govulncheck ./...`) found
 GO-2026-7052 and GO-2026-7051 in both the Go standard library and x/net.
 It also reported GO-2026-7049, GO-2026-7039, GO-2026-7038 and GO-2026-7037
 in the standard library. The original [Quality run](https://github.com/dianabuilds/ardents-network/actions/runs/48719069178)
@@ -433,7 +433,9 @@ The Go checksum database authenticates both module downloads as recorded in
 `go.sum`. Both BSD licenses and the x/crypto Argon2 implementation match the
 previous selections byte for byte. The Go project's support and vulnerability
 reporting policies apply. Existing signed artifacts retain their original
-compiler and dependency evidence.
+compiler and dependency evidence. On macOS/arm64 with the selected SDK,
+`go mod verify` passed, and govulncheck v1.8.0 found no vulnerabilities
+with either `govulncheck ./...` or `govulncheck -test ./...`.
 
 ## Go standard-library security renewal
 
