@@ -44,7 +44,7 @@ func (s *State) sourceConnectionActive(delta int) {
 	s.servingPredecessors = nil
 }
 
-func (s *State) resolveDistributionRequest(_ context.Context, request source2.Message) source2.Message {
+func (s *State) resolveDistributionRequest(ctx context.Context, request source2.Message) source2.Message {
 	if s.config.permitWork != nil && s.config.permitWork() != nil {
 		return source2.Message{Status: "busy"}
 	}
@@ -59,6 +59,9 @@ func (s *State) resolveDistributionRequest(_ context.Context, request source2.Me
 	decision := *s.current
 	digest := decision.Header.Digest
 	s.mu.RUnlock()
+	if request.Operation == "history" {
+		return s.serveEpochHistory(ctx, request, &decision)
+	}
 	if request.Operation == "by-digest" && request.ObjectDigest != digest {
 		return source2.Message{Status: "not-found"}
 	}

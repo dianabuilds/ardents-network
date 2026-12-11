@@ -77,3 +77,64 @@ func (s *State) publishSelectedEpoch(selection networkdomain.EpochSelection, now
 		return s.commitActiveSourceWave(now, selected, summary)
 	}
 }
+
+func (s *State) selectSourceHistory(summary sourceWaveSummary, results []sourceResult) (*epoch.Decision, networkdomain.EpochSelection, *sourceResult, error) {
+	selected, selection, err := s.selectEpochHistory(summary.valid)
+	if !errors.Is(err, networkdomain.ErrEpochSequence) {
+		return selected, selection, nil, err
+	}
+	recovered, historyErr := s.recoveredSourceTip(results, summary)
+	if recovered != nil || historyErr != nil {
+		return nil, selection, recovered, historyErr
+	}
+	return selected, selection, nil, err
+}
+
+// Keep one digest per signed height across both responses and retained
+// decisions. Only a complete branch anchored at the retained current can win.
+func (s *State) recoveredSourceTip(results []sourceResult, summary sourceWaveSummary) (*sourceResult, error) {
+	if s.current == nil || len(summary.valid) == 0 {
+		return nil, nil
+	}
+	known := map[uint64][32]byte{s.current.Header.Number: s.current.Header.Digest}
+	if s.pendingDecision != nil {
+		known[s.pendingDecision.Header.Number] = s.pendingDecision.Header.Digest
+	}
+	var tip *sourceResult
+	for i := range results {
+		r := &results[i]
+		if r.err != nil {
+			continue
+		}
+		for _, d := range append([]*epoch.Decision{&r.decision}, r.history...) {
+			if prior, exists := known[d.Header.Number]; exists && prior != d.Header.Digest {
+				return nil, networkdomain.ErrEpochConflict
+			}
+			known[d.Header.Number] = d.Header.Digest
+		}
+		if len(r.history) > 0 && r.historyErr == nil && (tip == nil || r.decision.Header.Number > tip.decision.Header.Number) {
+			tip = r
+		}
+	}
+	if tip == nil {
+		return nil, nil
+	}
+	links := map[uint64][32]byte{s.current.Header.Number: s.current.Header.Digest, tip.decision.Header.Number: tip.decision.Header.Digest}
+	child := &tip.decision
+	for _, ancestor := range tip.history {
+		if child.Header.Previous != ancestor.Header.Digest || child.Header.Number-1 != ancestor.Header.Number {
+			return nil, networkdomain.ErrEpochSequence
+		}
+		links[ancestor.Header.Number] = ancestor.Header.Digest
+		child = ancestor
+	}
+	if child.Header.Previous != s.current.Header.Digest || child.Header.Number-1 != s.current.Header.Number {
+		return nil, networkdomain.ErrEpochSequence
+	}
+	for number, digest := range known {
+		if links[number] != digest {
+			return nil, networkdomain.ErrEpochSequence
+		}
+	}
+	return tip, nil
+}

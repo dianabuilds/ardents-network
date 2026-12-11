@@ -64,7 +64,10 @@ func (s *State) completeSourceWaveWithConflictCommit(started time.Time, base *ep
 		}
 		return Snapshot{}, summary.collisionErr
 	}
-	selected, selection, selectionErr := s.selectEpochHistory(summary.valid)
+	selected, selection, recovered, selectionErr := s.selectSourceHistory(summary, results)
+	if recovered != nil {
+		return s.commitRecoveredTip(recovered, summary)
+	}
 	if len(summary.valid) > 0 && selectionErr != nil {
 		if isEpochHistoryConflict(selectionErr) {
 			if err := s.recordSourceConflictWithControl(started, summary.outcomes, summary.observedEpochs, summary.observedDigests, commit); err != nil {
@@ -150,6 +153,9 @@ func summarizeSourceWave(state journal.Record, results []sourceResult) sourceWav
 				summary.outcomes[slot] = outcome
 			}
 		}
+		if errors.Is(result.historyErr, errSourceRoleCollision) {
+			summary.collisionErr = result.historyErr
+		}
 		if errors.Is(result.err, errSourceRoleCollision) && summary.collisionErr == nil {
 			summary.collisionErr = result.err
 		}
@@ -195,6 +201,10 @@ func (s *State) commitPendingSourceWave(now time.Time, selected *epoch.Decision,
 }
 
 func (s *State) commitActiveSourceWave(now time.Time, selected *epoch.Decision, summary sourceWaveSummary) (Snapshot, error) {
+	return s.commitSourceTip(now, selected, summary, selected != nil && s.distribution.PendingDigest == selected.Header.Digest)
+}
+
+func (s *State) commitSourceTip(now time.Time, selected *epoch.Decision, summary sourceWaveSummary, consumesPending bool) (Snapshot, error) {
 	if selected == nil {
 		// Preserve the historical zero-value floor and digest comparison.
 		selected = &epoch.Decision{}
@@ -206,7 +216,7 @@ func (s *State) commitActiveSourceWave(now time.Time, selected *epoch.Decision, 
 	}
 	state.EpochFloor, state.EpochDigest = selected.Header.Number, selected.Header.Digest
 	state.TrustedTimeFloor = max(state.TrustedTimeFloor, now.Unix())
-	if state.PendingDigest == selected.Header.Digest {
+	if consumesPending {
 		state.PendingDigest, state.PendingValidFrom = [32]byte{}, 0
 	}
 	if s.current == nil || selected.Header.Digest != s.current.Snapshot.Digest {
@@ -216,7 +226,7 @@ func (s *State) commitActiveSourceWave(now time.Time, selected *epoch.Decision, 
 	} else if err := s.commitDistribution(state); err != nil {
 		return Snapshot{}, err
 	}
-	if s.pendingDecision != nil && s.pendingDecision.Header.Digest == selected.Header.Digest {
+	if consumesPending {
 		s.pendingDecision = nil
 	}
 	return s.snapshotWithDistribution(now), nil

@@ -38,6 +38,18 @@ joined erasure remain unexported command responsibilities. Custody, Admission,
 Source and Release acquire no new rights. The precise protected-file and retained
 failure rules belong to the [operation](../operations/qualification-release.md#initial-state-and-node-keys).
 
+## Recovering missed Epochs after idle time
+
+An Endpoint with an expired, retained closed Epoch can use its existing
+digest-attempt budget to fetch the advertised predecessor history. Sources
+serve signed ancestry of their current tip within the original materialization,
+identity/family guard, chain-length and 1 MiB response bounds. The request
+names the predecessor of the advertised tip. Each historical Epoch verifies at
+its signed opening and links by number and digest to the retained current.
+Only a current verified tip can advance the active floor. A missing link
+leaves the previous floor in place. Application work also needs the tip's
+current authenticated closed profile.
+
 ## Model and invariants
 
 Canonical Control's `forwarding prepare-profile` and `sign-profile` are fixed

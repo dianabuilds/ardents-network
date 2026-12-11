@@ -49,6 +49,12 @@ confirmed offsets and replay missing bytes. Keep the existing three-proposal,
 15-second recovery episode within confirmed authority. Cold Admission after
 process loss is a fresh operation.
 
+After idle time, an Endpoint may verify missing signed Epochs as historical
+links from its retained digest to the current Epoch. Historical links grant
+no runtime authority. Only the current Epoch and its current signed profile
+can admit work. If the configured Sources lack the necessary history, the
+send waits for recovery under the existing Source retry and exposure limits.
+
 ## Consequences and qualification
 
 New availability dependencies and the residual exposure of issued rights are

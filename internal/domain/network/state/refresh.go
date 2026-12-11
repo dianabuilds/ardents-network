@@ -16,6 +16,8 @@ type sourceResult struct {
 	index        int
 	slot         int
 	decision     epoch.Decision
+	history      []*epoch.Decision
+	historyErr   error
 	observations [4]byte
 	err          error
 }
@@ -176,7 +178,11 @@ func (s *State) fetchAndVerify(ctx context.Context, index int, current *epoch.De
 			fmt.Errorf("%w: source header digest disagrees with its authenticated Epoch", errSourceObjectMismatch))
 	}
 	observations[outcomeIndex] = journal.OutcomeValid
-	return sourceResult{index: resultIndex, slot: outcomeIndex, decision: decision, observations: observations}
+	result := sourceResult{index: resultIndex, slot: outcomeIndex, decision: decision, observations: observations}
+	if s.config.acceptedProfile == closedRouteProfile && current != nil && !s.config.clock().Before(current.Header.ValidUntil) && outcomeIndex == index {
+		s.collectEpochHistory(ctx, index, current, &result)
+	}
+	return result
 }
 
 func validateByDigestResponse(requested, returned [32]byte) error {
