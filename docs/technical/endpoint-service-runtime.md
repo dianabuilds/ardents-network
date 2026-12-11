@@ -841,9 +841,11 @@ Already funded Source stock consumes no additional bootstrap batch. Exhausted
 cold bootstrap refuses rather than renewing permission or rebinding another Job.
 Subsequent requested Control, Forward and Registration presentations obtain a
 missing token through that same admitted Source's real issuer exchange. If a
-live Source crosses into a separately approved window with no current issuer
-Control, one issuer-only Bootstrap batch may obtain the initial Control token
-under the fresh Permission's existing allowance and original deadline. It
+live Source crosses into a separately approved window, one issuer-only
+Bootstrap batch may obtain any missing initial issuer Control under the fresh
+Permission's existing allowance and original deadline. It funds up to one
+issuer Control for ordinary issuance or up to two for a protected Reader
+refill that must keep one unpresented. It
 uses the retained Source leg and joins its own reservation before ordinary
 issuance proceeds through the still-admitted Source. It neither selects a new
 peer nor upgrades a restricted channel. Issuer Control cannot recursively

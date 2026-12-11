@@ -672,7 +672,24 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 					if bootstrap {
 						kind = quota.Bootstrap
 					}
-					return issuing.IssueCurrent(ctx, batch, kind).BatchResponse(ctx)
+					result := issuing.IssueCurrent(ctx, batch, kind)
+					if proof := evidence.recovery; bootstrap && result.Response != nil && !proof.rolloverBoundary.IsZero() {
+						request, err := admission.DecodeClosedTokenBatch(batch)
+						if err != nil {
+							return nil, err
+						}
+						if request.WindowStart.Equal(proof.rolloverBoundary) {
+							issued, err := admission.DecodeClosedTokenBatchResult(result.Response)
+							if err != nil {
+								return nil, err
+							}
+							if issued.Status == admission.ClosedTokenIssued {
+								key := [2][32]byte{request.Permission.PermissionID, request.RequestID}
+								proof.rolloverBootstrap.Store(key, rolloverBootstrapBatch{class: request.Class, count: len(issued.Signatures)})
+							}
+						}
+					}
+					return result.BatchResponse(ctx)
 				}
 			}
 		}

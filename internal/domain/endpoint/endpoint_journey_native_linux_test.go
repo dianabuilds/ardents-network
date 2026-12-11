@@ -1354,9 +1354,13 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 	}
 	t.Logf("original JOIN delivered %d additional payload bytes from existing reserve UTC=%s, with fresh Permissions pending and zero refills",
 		endpointfixture.RolloverProbeBytes, reserveAt.Format(time.RFC3339Nano))
+	var readerPermission [32]byte
 	for i, host := range hosts {
 		for j, role := range roles {
-			rollover.approveRunning(t, ctx, host, bases[i], identities[i][1], approvalRoots[i], role, requests[i][j], f)
+			permission := rollover.approveRunning(t, ctx, host, bases[i], identities[i][1], approvalRoots[i], role, requests[i][j], f)
+			if i == 1 && role == "reader" {
+				readerPermission = permission
+			}
 		}
 	}
 	rollover.run(t, ctx, publisher, "touch "+filepath.Join(bases[0], "rollover-resume"))
@@ -1372,6 +1376,17 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 		t.Fatalf("original JOIN rollover differs: Reader=%v %s Publisher=%v %s refills=%d invalid=%v",
 			reader.Proof, reader.Failure, writer.Proof, writer.Failure, proof.joinRefilled.Load(), proof.invalidWindow.Load())
 	}
+	var readerBootstrap []rolloverBootstrapBatch
+	proof.rolloverBootstrap.Range(func(key, value any) bool {
+		if key.([2][32]byte)[0] == readerPermission {
+			readerBootstrap = append(readerBootstrap, value.(rolloverBootstrapBatch))
+		}
+		return true
+	})
+	if len(readerBootstrap) != 1 || readerBootstrap[0] != (rolloverBootstrapBatch{class: uint8(admission.ControlClass), count: 2}) {
+		t.Fatalf("fresh Reader Permission must fund two issuer Control in one Bootstrap batch: %v", readerBootstrap)
+	}
+	t.Log("original Reader JOIN resumed after one fresh Bootstrap batch of two Control")
 	t.Logf("original JOIN payload UTC=%s, original deadlines=%v, Terminal UTC=%s, bytes=%d SHA-256=%x",
 		prefixAt.Format(time.RFC3339Nano), originalEnds, time.Now().UTC().Format(time.RFC3339Nano), reader.Proof.Bytes, reader.Proof.SHA256)
 }
@@ -1420,10 +1435,14 @@ func (rollover installedPermissionRollover) payloadAt(t *testing.T, ctx context.
 	return at
 }
 
-func (rollover installedPermissionRollover) approveRunning(t *testing.T, ctx context.Context, host, base, invocation, journal, role string, request []byte, f *networkAdmissionFixture) {
+func (rollover installedPermissionRollover) approveRunning(t *testing.T, ctx context.Context, host, base, invocation, journal, role string, request []byte, f *networkAdmissionFixture) [32]byte {
 	t.Helper()
 	parent := rolloverHandoverParent(base, role)
 	response := rollover.approve(t, journal, role, request, f)
+	permission, err := admission.DecodePermission(response)
+	if err != nil {
+		t.Fatal("decode freshly approved Permission", err)
+	}
 	// Root places only the independently signed response in this fixture's
 	// pre-existing private directory. Use one no-replace rename so a reader
 	// never observes the response with two hard links.
@@ -1455,6 +1474,7 @@ sync -f .`, parent, base64.StdEncoding.EncodeToString(response))
 		return false
 	})
 	t.Logf("original Endpoint accepted next-window %s Permission UTC=%s", role, time.Now().UTC().Format(time.RFC3339Nano))
+	return permission.PermissionID
 }
 
 func (installedPermissionRollover) wait(t *testing.T, ctx context.Context, ready func() bool) {

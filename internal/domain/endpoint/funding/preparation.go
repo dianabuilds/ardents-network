@@ -123,12 +123,15 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 	if source == nil {
 		return errors.New("original Source stock unavailable before admission")
 	}
-	// A retained Source crossing a window needs one fresh issuer Control
-	// before it can use ordinary issuance. Bootstrap is restricted and joined
-	// separately. The accepted new Permission supplies its existing allowance.
+	// A retained Source crossing a window needs fresh issuer Control before
+	// ordinary issuance. A protected Reader refill needs one to present and
+	// one to retain. The new Permission funds one restricted Bootstrap batch.
 	window := missing[0].WindowStart
 	if !flow.openingHour.IsZero() && window.After(flow.openingHour) && flow.holder.Status().BootstrapRemaining == 2 {
 		issuer := [][32]byte{flow.issuer}
+		if keepIssuerControl {
+			issuer = append(issuer, flow.issuer)
+		}
 		challenges, err := flow.challenges(nil, uint8(admission.ControlClass), issuer)
 		if err != nil {
 			return err
@@ -141,7 +144,7 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			return err
 		}
 		if len(firstControl) != 0 {
-			if err := flow.bootstrap(ctx, preparation, end, issuer, true); err != nil {
+			if err := flow.bootstrap(ctx, preparation, end, issuer[:len(firstControl)], true); err != nil {
 				return err
 			}
 		}
