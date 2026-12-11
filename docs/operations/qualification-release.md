@@ -38,7 +38,7 @@ reference. After the Descriptor retirement (#604 FJD stage D, ADR-0125) its
 new-path candidate build and release plan builder is a separate follow-up. The
 complete read-only
 source manifest records each file's `sha256` and Git `mode` (`100644` or
-`100755`). The tool checks both bytes and modes, the selected Go1.27.4
+`100755`). The tool checks both bytes and modes, the selected Go1.27.5
 Linux-amd64 toolchain, module integrity and actual compiled dependency closure.
 When the compiled closure contains the selected local QUIC dependency, the
 builder admits only the registered module path, version and source directory.
@@ -158,7 +158,7 @@ binary; a new-path Source candidate build and release plan builder is a
 follow-up. Until it lands, no deleted script may be invoked, and the ordinary
 canonical command build gates plus the retained Forwarding builder's
 build-scope discipline (double execution under the development lock, complete
-read-only source manifest with `sha256`/Git `mode` pins, checked Go1.27.4
+read-only source manifest with `sha256`/Git `mode` pins, checked Go1.27.5
 Linux-amd64 toolchain/module integrity, scoped SBOM, retained unfinished output
 and committed-exact-revision delivery) remain the reference for Source build
 commitments. A preliminary dirty snapshot still uses the explicit revision

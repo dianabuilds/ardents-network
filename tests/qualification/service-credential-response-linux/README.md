@@ -9,7 +9,9 @@ non-root numeric user in one disposable `golang:1.26.8` container. The
 container is network-disabled, read-only outside its temporary directory, and
 capability-dropped. It needs a POSIX shell with `id`, `mktemp`, and `rm`, an
 accessible Docker daemon, the already-present `golang:1.26.8` image, a local Go
-toolchain, and the immutable module cache.
+toolchain satisfying the root `go.mod`, and the immutable module cache. The
+local toolchain builds all three artifacts with `GOTOOLCHAIN=local`. The
+container runs the prebuilt test and commands.
 Missing prerequisites fail the profile as an invalid environment; the runner
 never skips or pulls an image or module.
 
