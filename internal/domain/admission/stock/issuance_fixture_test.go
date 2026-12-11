@@ -189,22 +189,6 @@ func TestIssuerCurrentV2RecoversBeforeSigningExactBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts := admission.Facts{
-		Network: p.AdmissionBinding.Network, Issuer: p.AdmissionBinding.Issuer, Authority: p.AdmissionBinding.Authority,
-		Duty: p.AdmissionBinding.Duty, DutyNotBefore: p.AdmissionBinding.Start, DutyNotAfter: p.AdmissionBinding.End,
-		Now: now, Class: intent.Challenges[0].Class, Count: uint32(len(intent.Challenges)),
-	}
-	request, err := admission.DecodeClosedTokenBatch(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	facts.Holder = request.Permission.HolderKey
-	if issued := admissionissuer.Issue(ctx, p, raw, facts, quota.Admitted); issued.Response != nil || issued.Outcome != string(quota.Unavailable) {
-		t.Fatalf("one offline time observation authorized a v2 debit: %+v", issued)
-	}
-	if data, err := os.ReadFile(journal); err != nil || !bytes.Equal(data, original) {
-		t.Fatal("offline refusal changed the v2 journal", err)
-	}
 
 	cause := errors.New("test current Network observation lost after debit")
 	unavailable := func() (admission.AuthorityFacts, time.Time, error) {

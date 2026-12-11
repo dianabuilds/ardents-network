@@ -49,7 +49,7 @@ func profileCommand(t *testing.T, operation string, plan map[string]any, collect
 func TestIssuerProfileCLIAndLedgerPreparation(t *testing.T) {
 	private := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{11}, 32))
 	signer := [32]byte(private.Public().(ed25519.PublicKey))
-	p, init, issue := issuanceResultCommandPlanWithSigner(t, signer)
+	p, init := issuanceResultCommandPlanWithSigner(t, signer)
 	base := filepath.Dir(p.Root)
 	source := filepath.Join(base, "node.pem")
 	der, e := x509.MarshalPKCS8PrivateKey(private)
@@ -179,18 +179,11 @@ func TestIssuerProfileCLIAndLedgerPreparation(t *testing.T) {
 	}
 	init["admission_root"] = ledgerRoot
 	init["admission_binding"] = json.RawMessage(raw)
-	issue["admission_root"] = ledgerRoot
-	issue["admission_binding"] = json.RawMessage(raw)
 	r, e = resultCommand(t, "initialize-results", init, "")
 	if e != nil {
 		t.Fatal(r, e)
 	}
-	before := offlineIssuerJournals(t, issue)
-	r, e = resultCommand(t, "issue", issue, "")
-	if e == nil || r.Outcome != "storage-unavailable" {
-		t.Fatal(r, e)
-	}
-	checkOfflineIssuerRefusal(t, issue, before)
+
 	identity, e := signing.Open(t.Context(), identityRoot, signing.Binding{Network: p.Binding.Network, Node: p.Binding.Issuer, Signer: signer})
 	if e != nil {
 		t.Fatal(e)

@@ -1,12 +1,13 @@
 # Standalone Admission commands
 
 The local consumer is `ardents-next admission`. It operates the successor domain
-without the existing Node, Endpoint or Route. These commands do not authenticate
-Network state, open a transport or grant physical Hosting capacity. Profile files
-are explicit operator assertions for this independent local execution, read anew
-at every authority boundary with the current UTC wall clock. Removing/changing
-the file withdraws subsequent admission; reading signed bytes alone is never
-promoted into trusted Network authority.
+without the existing Node, Endpoint or Route. `issue-current` authenticates
+retained signed Network State and observes current time through Network before
+using the Issuer duty. Holder and receiver also support detached profile files
+for independent local execution. A detached profile is an operator assertion
+read anew with the current UTC wall clock. Removing or changing it withdraws
+subsequent detached admission. These commands open no Route transport and grant
+no physical Hosting capacity.
 
 Local quota and issuer key/profile/result command adapters support Linux and
 macOS through their native Unix storage and owner-only export mechanisms.
@@ -43,13 +44,19 @@ holder or issuer key is accepted by or emitted from these commands.
 | --- | --- | --- |
 | `holder` | `root`, `profile`, `role` (1 User, 2 Publisher) | Own one volatile holder and the durable presentation journal |
 | `allocate` | `request`, `journal`, `network`, `authority` | Produce an unsigned allocation decision and candidate journal |
-| `issue-current` | `plan`, `profile`, `batch`, `kind` | Re-observe facts around the single durable quota/result issuance operation |
+| `issue-current` | `plan`, `network`, `batch`, `kind` | Re-observe authenticated Network duty around one durable quota and result issuance operation |
 | `receiver` | `root`, `profile`, `receiver`, `not_after` | Spend exact tokens and retain one finite allowance receipt |
 
 `profile` names a file containing `admission.AuthorityFacts`, including its complete
 class/hour public-key inventory. `plan` is `issuer.Plan`: AdmissionRoot,
-AdmissionBinding, KeyRoot, KeyBinding and ResultRoot. Roots are initialized using
-the existing quota/key/result commands. `receiver` is `receiving.Receiver`, pinned
+AdmissionBinding, KeyRoot, KeyBinding and ResultRoot. Use the existing
+quota, key and result commands to prepare those roots. For `issue-current`,
+`network` is the required `state.AuthorityDeclaration` with `root`, `network_id`,
+`authorities`, `threshold`, `profile_authority` and `clock_observation_file`.
+The State root must be separate from the Issuer roots. The
+original authority authenticates the retained State, profile and Issuer signer
+and obtains fresh time from the Network observer. `kind` is 1 for Bootstrap or 2
+for Admitted. `batch` and the returned `response` use base64. `receiver` is `receiving.Receiver`, pinned
 to the exact profile, State generation/digest, Node ID and duty generation.
 Holder and receiver require existing private empty roots on first use. Holder
 journal durability supports Linux and macOS; Windows refuses opening it.
@@ -84,7 +91,8 @@ or rebuilds an expired request with a new deadline.
    and read back the candidate before purpose-specific signing. The command
    neither signs nor maintains a second unencrypted authoritative journal.
 3. Send the externally signed response to holder `import`; send `begin` with
-   exact receiver challenges. Pass its batch to `issue-current`.
+   exact receiver challenges. Pass its batch and the Issuer’s retained `network`
+   declaration to `issue-current`.
 4. Send the issuer response to holder `complete`, then `take` with the exact
    receiver and presentation nonce. Present the returned token to `receiver`.
 5. Receiver `accept` takes `token`, `class`, `deadline`. `refill` takes another
@@ -96,6 +104,7 @@ or rebuilds an expired request with a new deadline.
 The compiled-process scenario is
 `TestAdmissionStandaloneCommandsIssuePresentReceiveAndReopen` in
 `tests/e2e/node/admission_cycle_test.go`. It checks unsigned allocation,
-external commit-before-sign sequencing, exact issuance replay, holder restart,
+external commit-before-sign sequencing, rejection without Network before debit,
+exact issuance replay, holder restart,
 foreign receiver duty refusal, positive redemption, refill and spend replay after
 restart. Its external signing fixture is not encrypted Custody qualification.

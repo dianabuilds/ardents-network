@@ -25,11 +25,13 @@ Issue(ctx,DebitConfirmation,now) returns defensive response bytes and category;
 Close retains the shared result. Store must remain open until ResultStore closes.
 Admission -> key Store -> ResultStore is the fixed command lease order, reverse
 cleanup with retained errors. The real operation owner is
-`internal/domain/admission/issuer`: `Initialize(ctx, Plan)` and
-`Issue(ctx, Plan, raw, Facts, Kind)` open those owners before debit and close in
-reverse order. Its project imports are Admission contracts, quota, issuance and issuer-profile signing. The current-authority operation IssueCurrent reuses the same debit/sign/result path with fresh authority and permission-time checks before and after durable work. The command handles strict configuration, response export and OTel;
-quota and signing rules remain within their respective domains. No arbitrary
-signing or private-key API is added.
+`internal/domain/admission/issuer`. `Initialize(ctx, Plan)` prepares the result
+store against the existing quota and key roots. `IssueCurrent` uses
+`OpenCurrent` and the retained current-authority debit, signing and result path.
+It checks duty and Permission time before and after durable work and joins
+custody in reverse lease order before projecting the finite command result.
+The command handles strict configuration and output. Quota and signing rules
+remain within their respective domains. No private-key API is exposed.
 
 ## Durable format and transitions
 
@@ -101,8 +103,7 @@ frames refuse. Loss of current duty or time during sealing keeps the debit
 in custody and denies issuance until recovery under the matching duty.
 
 Offline initialization prepares the result store with the same binding.
-The offline issue command yields a bounded refusal for a single supplied
-time. Current issuance uses the Network-backed Issuer operation.
+Current issuance uses the Network-backed Issuer operation.
 
 ## Original retained issuing lifetime
 
@@ -153,21 +154,21 @@ Node duty or qualify either Carrier or native process protection.
 
 ## Command and evidence
 
-issuance initialize-results config fields: admission_root, admission_binding,
-key_root, key_binding, result_root. issue additionally: batch_file, facts, kind,
-response_file. All three roots are canonical absolute and distinct/non-nested;
-strict JSON16KiB, batch16KiB, lowercase hex, whole-second UTC. The CLI parses
-the original Admission and key bindings in place. Initialization opens the
-existing Admission and key stores and creates the result store. Issue debits only after
-all three owners open. Export uses exclusive/idempotent owner-only file adapter;
-export failure retains result. Finite diagnostics and bounded OTel contain only
-operation/phase/outcome and duration; no secret or binding metadata.
+`issuance initialize-results --config PATH` takes `admission_root`,
+`admission_binding`, `key_root`, `key_binding` and `result_root`. The roots are
+canonical, absolute and distinct, with no nesting. Its strict 16 KiB JSON uses
+lowercase hex and whole-second UTC times. It opens the existing quota and key
+roots before creating the result store. Its optional OTel reports only bounded
+operation, phase, outcome and duration. Inventory and profile file exports
+continue to use the shared exclusive, owner-only output adapter.
 
-Response destinations cannot be any configured state root or its descendant.
-Before opening owners or debiting, the command also refuses output directories
-inside another recognized state root. The shared output adapter repeats this
-check immediately before writing. Inventory and profile exports use the same
-rule; initialization checks destinations before creating persistent state.
+`admission issue-current --config PATH` takes `plan`, `network`, `batch` and
+`kind`. The retained Network owner authenticates the current profile and Issuer
+duty against the configured signer and trusted time observation. The command
+returns the retained response in its JSON report after cleanup. A detached
+profile and the retired `issuance issue` command are refused before Issuer
+storage is opened. Offline Permission preparation and signing stay with
+Custody. See [the Admission command contract](successor-admission-commands.md).
 
 | Rule | Current dev source | New independent evidence |
 |---|---|---|
@@ -176,7 +177,7 @@ rule; initialization checks destinations before creating persistent state.
 | Exact result bytes | route/credential/closed_token_outcome.go | grammar/status/count/zero-tail independent assertions |
 | Immutable key binding | successor/admission/issuance Store | mismatched cohort/ledger/inventory refuses |
 | Shared lifecycle/durability | successor Admission/Issuance filesystem | faults, pending/partial, links/substitution, lease/crash |
-| Actual operation | ardents-next composition | compiled issue/retry/export/conflict/collector OTLP |
+| Actual operation | ardents-next composition | compiled Network issuance and replay; malformed authority refusal; preparation OTLP |
 
 Before commit: quick/full checks and pinned Go1.27.2 Docker Linux race/process
 profile, with real files and independent crypto client. Preserve every attempt

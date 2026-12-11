@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
@@ -72,18 +73,27 @@ func TestIssueRetainsPrimaryResultWhenMultipleOwnersFailClose(t *testing.T) {
 		locks: []string{filepath.Join(p.AdmissionRoot, "admission.lock"), filepath.Join(p.KeyRoot, "issuer.lock"), filepath.Join(p.ResultRoot, "results.lock")},
 		pins:  []string{filepath.Join(p.KeyRoot, "issuer.pin"), filepath.Join(p.ResultRoot, "results.pin")},
 	}
-	got := Issue(interrupted, p, nil, admission.Facts{}, quota.Bootstrap)
+	facts := planAuthority(p)
+	owner, opened := OpenCurrent(t.Context(), p, func() (admission.AuthorityFacts, time.Time, error) {
+		return facts, facts.NotBefore, nil
+	})
+	if opened.Outcome != "opened" {
+		t.Fatal(opened)
+	}
+	defer owner.Close(context.Background())
+	got := owner.IssueCurrent(interrupted, nil, quota.Bootstrap)
 	if ctx.Err() == nil {
 		t.Fatal("operation did not reach the acquired-root boundary")
 	}
-	if got.Phase != "debit" || got.Outcome != "canceled" || got.Response != nil {
+	if got.Phase != "input" || got.Outcome != "canceled" || got.Response != nil {
 		t.Fatalf("primary operation result was erased by cleanup: %+v", got)
 	}
 	want := [3]Completion{{"close-results", "storage-unavailable"}, {"close-keys", "storage-unavailable"}, {"close-admission", "closed"}}
-	if got.Cleanup != want {
-		t.Fatalf("cleanup results = %+v, want %+v", got.Cleanup, want)
+	closed := owner.Close(context.Background())
+	if closed.Cleanup != want {
+		t.Fatalf("cleanup results = %+v, want %+v", closed.Cleanup, want)
 	}
-	if phase, outcome := got.Status(); phase != "close-keys" || outcome != "storage-uncertain" {
+	if phase, outcome := closed.Status(); phase != "close-keys" || outcome != "storage-uncertain" {
 		t.Fatalf("command projection = %s/%s", phase, outcome)
 	}
 	for _, path := range interrupted.locks {

@@ -34,10 +34,10 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 		case "tests/e2e/admissioncli/admission_interrupt_unix_test.go", "tests/e2e/admissioncli/admission_console_input_test.go":
 			return explicitImportResult(local == "tests/e2e/node")
 		case "tests/e2e/node/admission_cycle_test.go":
-			return explicitImportResult(local == "internal/domain/admission" || local == "internal/domain/admission/issuance" ||
-				local == "internal/domain/admission/issuer" || local == "internal/domain/admission/quota" ||
+			return explicitImportResult(local == "internal/domain/admission" || local == "internal/domain/admission/quota" ||
 				local == "internal/domain/admission/receiving" || local == "internal/domain/admission/stock" ||
-				local == "internal/domain/admission/token" || local == "tests/e2e/node")
+				local == "internal/domain/admission/token" || local == "internal/domain/endpoint/funding" ||
+				local == "tests/e2e/node" || local == "tests/epochfixture/network" || local == "tests/networkfixture")
 		case "tests/e2e/routeprocess/route_bootstrap_linux_test.go":
 			return explicitImportResult(local == "internal/domain/admission" || local == "internal/domain/admission/quota" || local == "internal/domain/admission/stock" || local == "internal/domain/endpoint/funding" || local == "internal/domain/endpoint/session" || local == "internal/domain/hosting" ||
 				local == "internal/domain/network" || local == "internal/domain/network/epoch" || local == "internal/domain/network/state" || local == "tests/epochfixture/network")
@@ -419,9 +419,6 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 		default:
 			return importDenied
 		}
-	}
-	if source == "tests/e2e/admissioncli/issuance_results_unix_test.go" && dependency == "github.com/cloudflare/circl/blindsign/blindrsa" {
-		return importAllowed
 	}
 	if source == "tests/e2e/admissioncli/issuance_telemetry_unix_test.go" || source == "tests/e2e/admissioncli/admission_unix_test.go" {
 		switch dependency {

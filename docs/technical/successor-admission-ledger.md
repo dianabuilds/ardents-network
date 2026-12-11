@@ -65,12 +65,12 @@ A copied Ledger shares its private state and retained Close result.
 ## Command and evidence
 
 `admission initialize --config PATH [collector]` takes root and binding.
-Current issuance uses `admission issue-current --config PATH` and the retained
-Issuer's authenticated Network path. `issuance issue --config PATH [collector]`
-provides a finite refusal for an offline declaration without current duty time. Configuration and batch each have a 16 KiB bound and exact
-required fields. IDs and SPKI use lowercase hex. Times use UTC RFC3339
-seconds. Duty, class and count use canonical decimal strings. Admitted is
-an accounting category. Authenticated lane authority remains with its owner.
+Quota initialization uses exact fields in a strict 16 KiB JSON declaration with
+lowercase hex, whole-second UTC RFC3339 and canonical decimal strings. Current
+issuance uses `admission issue-current --config PATH` and the retained Issuer's
+authenticated Network path. Its input is described in the
+[Admission command contract](successor-admission-commands.md). Admitted is an
+accounting category. Authenticated lane authority remains with its owner.
 
 OTel has finite operation/phase/outcome and duration only, no IDs, paths,
 permissions, keys, counters or file contents; collector refusal cannot change
@@ -89,13 +89,11 @@ Initialize requires exactly `root` and `binding`. Binding contains exactly
 `network`, `issuer`, `authority`, `profile`, `duty`, `start`, `end`, `keys`;
 each key contains `window`, `class`, `spki`. Identifiers are 64 hex characters,
 SPKI is 692 hex characters, and keys are ordered by hour then class 1,2,3.
-Every cohort uses a different exact SPKI. The issuance plan supplies
-`batch_file`, `kind` and `facts` alongside the Admission binding. Facts retain the ten inspection fields:
-`network`, `issuer`, `authority`, `holder`, `duty`, `duty_not_before`,
-`duty_not_after`, `now`, `class`, `count`, each encoded as a string.
-The batch path is an explicit canonical absolute regular-file input.
-Signature/class/count failures are finite refusals (exit 1); malformed CLI
-configuration uses exit 2. Ambiguous cleanup returns exit 1.
+Every cohort uses a different exact SPKI. The current issuance command takes
+an inline blinded batch and a retained Network declaration. Malformed CLI
+configuration returns exit 2. Authority and issuance refusals, including
+ambiguous cleanup, return exit 1. Cancellation returns exit 130 when observed
+in the current Issuer call.
 
 The old issuer root opener has a narrowly scoped pre-lease refusal for
 `admission.pin`, preventing creation of its lock inside the new owner's root.

@@ -96,17 +96,7 @@ func (p Plan) valid() bool {
 }
 
 // Initialize creates only a fresh result root against existing ledger and keys.
-func Initialize(ctx context.Context, p Plan) Result {
-	return execute(ctx, p, true)
-}
-
-// Issue retains the finite offline refusal for declarations without a live
-// Issuer time observation. It checks and joins the original owners.
-func Issue(ctx context.Context, p Plan, _ []byte, _ admission.Facts, _ quota.Kind) Result {
-	return execute(ctx, p, false)
-}
-
-func execute(ctx context.Context, p Plan, initialize bool) (r Result) {
+func Initialize(ctx context.Context, p Plan) (r Result) {
 	r = Result{Phase: "input", Outcome: "invalid-input"}
 	if !issuance.Supported() {
 		r.Outcome = "unsupported-platform"
@@ -134,24 +124,10 @@ func execute(ctx context.Context, p Plan, initialize bool) (r Result) {
 	}
 	defer r.closeOwner(1, "close-keys", store.Close)
 	r.Phase = "open-results"
-	if initialize {
-		err = issuance.InitializeResults(ctx, p.ResultRoot, store, p.AdmissionBinding)
-		r.Outcome = "initialized-results"
-		if err != nil {
-			r.Outcome = category(err)
-		}
-		return r
-	}
-	results, err := issuance.OpenResults(ctx, p.ResultRoot, store, p.AdmissionBinding)
+	err = issuance.InitializeResults(ctx, p.ResultRoot, store, p.AdmissionBinding)
+	r.Outcome = "initialized-results"
 	if err != nil {
 		r.Outcome = category(err)
-		return r
-	}
-	defer r.closeOwner(0, "close-results", results.Close)
-	r.Phase = "debit"
-	r.Outcome = string(quota.Unavailable)
-	if ctx.Err() != nil {
-		r.Outcome = string(admission.Canceled)
 	}
 	return r
 }
