@@ -15,6 +15,7 @@ type AuthorityFacts struct {
 	NetworkID, StateGeneration, StateDigest [32]byte
 	Digest, IssuanceAuthorityKey            [32]byte
 	IssuerNodeID                            [32]byte
+	PermissionSignerKey                     [32]byte
 	IssuerDutyGeneration                    uint64
 	Epoch                                   uint64
 	NotBefore, NotAfter                     time.Time
@@ -40,6 +41,12 @@ func (p AuthorityFacts) ValidateAt(now time.Time) error {
 	for i, k := range p.TokenKeys[:p.TokenKeyCount] {
 		keys[i] = issuerprofile.Key{Class: k.Class, Window: uint64(k.WindowStart.Unix()), SPKI: k.SPKI[:]}
 	}
+	if p.PermissionSignerKey != [32]byte{} {
+		if p.PermissionSignerKey == p.IssuanceAuthorityKey {
+			return errors.New("delegated signer equals offline authority")
+		}
+		return issuerprofile.ValidateShortCohorts(p.NotBefore, p.NotAfter, keys)
+	}
 	return issuerprofile.ValidateCohorts(p.NotBefore, p.NotAfter, keys)
 }
 
@@ -52,11 +59,31 @@ func FactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts {
 	if profile.PermissionSignerKey != [32]byte{} || profile.ScheduleSignerKey != [32]byte{} || profile.AuthorizationNodeID != [32]byte{} {
 		return AuthorityFacts{}
 	}
+	return issuerFacts(profile)
+}
+
+// IssuerFactsFromNetworkProfile carries the independent signer pin to the
+// Issuer. The retained ledger verifies the original offline certificate.
+// Callers obtain the profile from their current Network observation.
+func IssuerFactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts {
+	if profile.PermissionSignerKey == [32]byte{} {
+		return FactsFromNetworkProfile(profile)
+	}
+	if profile.ScheduleSignerKey == [32]byte{} || profile.AuthorizationNodeID == [32]byte{} ||
+		profile.AuthorizationNodeID == profile.IssuerNodeID || profile.ScheduleSignerKey == profile.PermissionSignerKey ||
+		profile.ScheduleSignerKey == profile.IssuanceAuthorityKey {
+		return AuthorityFacts{}
+	}
+	return issuerFacts(profile)
+}
+
+func issuerFacts(profile network.ProfileFacts) AuthorityFacts {
 	if len(profile.TokenKeys) > len((AuthorityFacts{}).TokenKeys) {
 		return AuthorityFacts{}
 	}
 	authority := AuthorityFacts{
 		NetworkID:            profile.Network,
+		PermissionSignerKey:  profile.PermissionSignerKey,
 		StateGeneration:      profile.Generation,
 		StateDigest:          profile.EpochDigest,
 		Digest:               profile.Digest,

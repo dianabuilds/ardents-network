@@ -42,7 +42,7 @@ func IssueCurrent(ctx context.Context, p Plan, raw []byte, kind quota.Kind, obse
 	}
 	if r.Response != nil {
 		current, at, err := observe()
-		if err != nil || current != o.state.initial || current.ValidateAt(at) != nil || at.Before(o.state.lastIssueAt) || at.Before(request.Permission.NotBefore) || !at.Before(request.Permission.NotAfter) || ctx.Err() != nil {
+		if err != nil || current != o.state.initial || current.ValidateAt(at) != nil || at.Before(o.state.lastIssueAt) || !request.IssuableAt(at) || ctx.Err() != nil {
 			clear(r.Response)
 			r.Response = nil
 			r.Phase = "authority"
@@ -53,7 +53,7 @@ func IssueCurrent(ctx context.Context, p Plan, raw []byte, kind quota.Kind, obse
 }
 
 func matchesAuthority(b quota.LedgerBinding, current admission.AuthorityFacts) bool {
-	if current.NetworkID != b.Network || current.IssuerNodeID != b.Issuer || current.IssuanceAuthorityKey != b.Authority || current.Digest != b.Profile ||
+	if current.PermissionSignerKey != b.PermissionSigner || current.NetworkID != b.Network || current.IssuerNodeID != b.Issuer || current.IssuanceAuthorityKey != b.Authority || current.Digest != b.Profile ||
 		current.IssuerDutyGeneration != b.Duty || !current.NotBefore.Equal(b.Start) || !current.NotAfter.Equal(b.End) || int(current.TokenKeyCount) != len(b.Keys) {
 		return false
 	}

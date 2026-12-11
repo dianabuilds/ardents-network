@@ -39,6 +39,12 @@ The `ARDIBR02` holder proof uses `ardents-short-permission-batch-v1` and a
 zero byte, then the SHA-256 of the entire signed Permission and SHA-256 of
 the exact cohort SPKI before the original batch transcript fields.
 
+The Issuer creates three independent RSA blind-signing keys per half-hour
+cohort. Its retained result store releases signatures only against the
+debit confirmation for the exact short grant and key. Reopening verifies the
+stored signatures before replay. The initial key inventory belongs to the
+selected State profile and duty.
+
 A fresh Issuer quota root can pin the delegated signer, offline certificate
 and complete half-hour key inventory. Debit checks both signatures and the
 intersection of the grant and cohort issue intervals. The Permission ID

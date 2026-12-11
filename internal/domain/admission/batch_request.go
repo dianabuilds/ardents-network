@@ -183,6 +183,18 @@ func decodeBatch(raw []byte) (ClosedTokenBatchRequest, error) {
 	return request, nil
 }
 
+// IssuableAt bounds signing and release of a verified request to the
+// intersection of its original Permission and key issuance intervals.
+func (r ClosedTokenBatchRequest) IssuableAt(at time.Time) bool {
+	if at.Before(r.Permission.NotBefore) || !at.Before(r.Permission.NotAfter) {
+		return false
+	}
+	if r.Permission.Delegated {
+		return !at.Before(r.WindowStart) && at.Before(r.WindowStart.Add(31*time.Minute))
+	}
+	return true
+}
+
 // ValidateTokenBatchRequest checks the canonical batch and holder proof.
 // Permission authority and currentness are independently checked by the quota owner.
 func ValidateTokenBatchRequest(request ClosedTokenBatchRequest) error {

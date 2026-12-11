@@ -108,3 +108,12 @@ func TestShortGrantBindsSignerAndHolderAtNonAlignedStart(t *testing.T) {
 		})
 	}
 }
+
+func TestBlindSignatureReleaseEndsAtOriginalKeyOverlap(t *testing.T) {
+	window := time.Unix(4971, 0).UTC()
+	end := window.Add(31 * time.Minute)
+	req := admission.ClosedTokenBatchRequest{WindowStart: window, Permission: admission.Permission{Delegated: true, NotBefore: end.Add(-time.Minute), NotAfter: end.Add(time.Minute)}}
+	if !req.IssuableAt(end.Add(-time.Nanosecond)) || req.IssuableAt(end) {
+		t.Fatal("release outside cohort issue overlap")
+	}
+}

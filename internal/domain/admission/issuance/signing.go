@@ -23,7 +23,7 @@ func matchingInventory(store Store, b quota.LedgerBinding) (Inventory, error) {
 	if _, err = quota.BindingDigest(b); err != nil {
 		return Inventory{}, ErrInvalid
 	}
-	if b.Network != v.Binding.Network || b.Issuer != v.Binding.Issuer || !b.Start.Equal(v.Binding.Start) || !b.End.Equal(v.Binding.End) || len(b.Keys) != len(v.Keys) {
+	if (b.PermissionSigner != [32]byte{}) != v.Binding.ShortCohorts || b.Network != v.Binding.Network || b.Issuer != v.Binding.Issuer || !b.Start.Equal(v.Binding.Start) || !b.End.Equal(v.Binding.End) || len(b.Keys) != len(v.Keys) {
 		return Inventory{}, ErrInvalid
 	}
 	for i, k := range b.Keys {
@@ -76,7 +76,7 @@ func (store Store) sign(ctx context.Context, batch []byte) ([]byte, error) {
 	if target < 0 {
 		return nil, ErrInvalid
 	}
-	offset := 122
+	offset := 8 + len(bindingBytes(s.inventory.Binding)) + 2
 	for i := 0; i < target; i++ {
 		offset += 11 + int(binary.BigEndian.Uint16(raw[offset+9:]))
 	}

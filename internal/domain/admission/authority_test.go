@@ -99,3 +99,17 @@ func TestHourlyAuthorityRefusesDelegatedProfile(t *testing.T) {
 		t.Fatal("delegated signer accepted for hourly allocation")
 	}
 }
+
+func TestIssuerProjectionRequiresDistinctDelegatedRoles(t *testing.T) {
+	p := network.ProfileFacts{Network: [32]byte{1}, IssuerNodeID: [32]byte{2}, PermissionSignerKey: [32]byte{3}, ScheduleSignerKey: [32]byte{4}, AuthorizationNodeID: [32]byte{5}, IssuanceAuthorityKey: [32]byte{6}}
+	if facts := IssuerFactsFromNetworkProfile(p); facts.NetworkID != p.Network || facts.PermissionSignerKey != p.PermissionSignerKey {
+		t.Fatal("lost Issuer signer pin")
+	}
+	if FactsFromNetworkProfile(p) != (AuthorityFacts{}) {
+		t.Fatal("delegated facts reached hourly holders")
+	}
+	p.ScheduleSignerKey = p.PermissionSignerKey
+	if IssuerFactsFromNetworkProfile(p) != (AuthorityFacts{}) {
+		t.Fatal("schedule signed by Permission key")
+	}
+}

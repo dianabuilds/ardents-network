@@ -164,11 +164,12 @@ type admissionKeyInput struct {
 	SPKI   string `json:"spki"`
 }
 type issuanceBindingInput struct {
-	Network string `json:"network"`
-	Issuer  string `json:"issuer"`
-	Signer  string `json:"signer"`
-	Start   string `json:"start"`
-	End     string `json:"end"`
+	CohortSeconds string `json:"cohort_seconds"`
+	Network       string `json:"network"`
+	Issuer        string `json:"issuer"`
+	Signer        string `json:"signer"`
+	Start         string `json:"start"`
+	End           string `json:"end"`
 }
 
 // DecodeLedgerBinding parses a declaration whose caller has checked its exact outer fields.
@@ -243,12 +244,19 @@ func DecodeLedgerBinding(raw []byte, fields map[string]json.RawMessage) (quota.L
 
 func DecodeKeyBinding(raw []byte) (Binding, error) {
 	var binding Binding
-	if !exactJSONFields(raw, "network", "issuer", "signer", "start", "end") {
+	short := exactJSONFields(raw, "network", "issuer", "signer", "start", "end", "cohort_seconds")
+	if !short && !exactJSONFields(raw, "network", "issuer", "signer", "start", "end") {
 		return binding, ErrInvalid
 	}
 	var b issuanceBindingInput
 	if json.Unmarshal(raw, &b) != nil {
 		return binding, ErrInvalid
+	}
+	if short {
+		if b.CohortSeconds != "1800" {
+			return binding, ErrInvalid
+		}
+		binding.ShortCohorts = true
 	}
 	for _, item := range []struct {
 		value  string

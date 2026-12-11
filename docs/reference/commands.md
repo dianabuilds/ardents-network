@@ -460,6 +460,12 @@ distinct public inputs for that signer's Network and Issuer duty and publishes
 them once into its fixed enrollment directory. Repeating either preparation
 refuses the existing output.
 
+For a fresh Issuer key store under a delegated duty, `ardents issuance initialize`
+accepts `cohort_seconds` set to the string `1800` in the key binding. Start
+and end must span one to six complete half-hour cohorts. The public inventory
+contains the three independently generated class keys for each cohort. Use
+these public keys when preparing the initial State profile.
+
 For a fresh delegated Issuer quota root, `ardents admission initialize --config FILE`
 accepts the ordinary ledger declaration with two additional hex fields in
 `binding`, `permission_signer_key` and `permission_delegation`. Supply the
