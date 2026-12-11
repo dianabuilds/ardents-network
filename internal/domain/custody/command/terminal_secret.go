@@ -84,7 +84,7 @@ func (input terminalSecretInput) readRequestCommitment(ctx context.Context, name
 		return [32]byte{}, errors.New(name + " commitment requires an interactive terminal")
 	}
 	raw, err := readTerminalLine(ctx, input.terminal, false, func() error {
-		_, err := fmt.Fprintf(commandoutput.Writer(ctx, input.prompts), "%s SHA-256 from the requesting Endpoint: ", name)
+		_, err := fmt.Fprintf(commandoutput.Writer(ctx, input.prompts), "%s SHA-256 from the independent approval channel: ", name)
 		return err
 	})
 	line := string(raw)

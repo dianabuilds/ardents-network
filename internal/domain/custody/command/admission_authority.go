@@ -23,7 +23,7 @@ func admissionAuthority(ctx context.Context, mode string, arguments []string, ou
 	var root, record, requestPath, permissionPath, environment, network, authorityRoot, kind, identity string
 	flags.StringVar(&root, "vault-root", "", "exclusive custody vault root")
 	flags.StringVar(&record, "record", "", "current opaque admission Authority record identifier")
-	flags.StringVar(&requestPath, "request", "", "holder-signed admission allocation request")
+	flags.StringVar(&requestPath, "request", "", "public request for the selected admission operation")
 	flags.StringVar(&permissionPath, "permission-output", "", "owner-only admission permission destination")
 	flags.StringVar(&environment, "environment-commitment", "", "environment SHA-256 commitment")
 	flags.StringVar(&network, "network-commitment", "", "Network identifier")
@@ -47,16 +47,20 @@ func admissionAuthority(ctx context.Context, mode string, arguments []string, ou
 			return err
 		}
 		operation = custody.Operation{Kind: custody.OperationCreateAdmissionAuthority, Binding: binding}
-	case "issue-admission-permission":
-		if record == "" || requestPath == "" || permissionPath == "" {
-			return errors.New("issue-admission-permission requires record, request, and permission-output")
+	case "issue-admission-permission", "delegate-admission-signer":
+		if record == "" || requestPath == "" {
+			return errors.New(mode + " requires a record and public request")
 		}
-		if err := delivery.CheckAdmissionPermissionDestination(permissionPath); err != nil {
-			return err
+		if mode == "issue-admission-permission" {
+			if err := delivery.CheckAdmissionPermissionDestination(permissionPath); err != nil {
+				return err
+			}
+		} else if permissionPath != "" {
+			return errors.New("delegate-admission-signer returns the public certificate on stdout")
 		}
 		binding, err := commandBinding(environment, network, authorityRoot, kind, identity)
 		if err != nil || binding.Kind != custody.AuthorityAdmission {
-			return errors.New("issue-admission-permission requires one exact admission Authority binding")
+			return errors.New(mode + " requires one exact admission Authority binding")
 		}
 		request, err := readAuthorityRequest(requestPath, 512, "admission permission request")
 		if err != nil {
@@ -64,7 +68,7 @@ func admissionAuthority(ctx context.Context, mode string, arguments []string, ou
 		}
 		commitmentInput, ok := input.(admissionRequestCommitmentInput)
 		if !ok {
-			return errors.New("issue-admission-permission requires an independently transferred request commitment")
+			return errors.New(mode + " requires an independently transferred request commitment")
 		}
 		approved, err := commitmentInput.ReadAdmissionRequestCommitment(ctx)
 		if err != nil {
@@ -73,7 +77,7 @@ func admissionAuthority(ctx context.Context, mode string, arguments []string, ou
 		if approved != sha256.Sum256(request) {
 			return errors.New("admission request does not match the independently transferred commitment")
 		}
-		operation = custody.Operation{Kind: custody.OperationIssueAdmissionPermission, RecordID: record, Expected: binding,
+		operation = custody.Operation{Kind: custody.OperationKind(mode), RecordID: record, Expected: binding,
 			AdmissionRequest: request, AdmissionRequestCommitment: approved}
 	default:
 		return errors.New("unsupported admission Authority operation")
@@ -85,6 +89,12 @@ func admissionAuthority(ctx context.Context, mode string, arguments []string, ou
 	receipt, executeErr := vault.Execute(ctx, operation, input)
 	if err := errors.Join(executeErr, vault.Close()); err != nil {
 		return err
+	}
+	if mode == "delegate-admission-signer" {
+		return json.NewEncoder(output).Encode(struct {
+			Schema      string `json:"schema"`
+			Certificate string `json:"certificate"`
+		}{"ardents-permission-signer-delegation-v1", hex.EncodeToString(receipt.AdmissionDelegation)})
 	}
 	if mode == "create-admission-authority" {
 		return json.NewEncoder(output).Encode(struct {

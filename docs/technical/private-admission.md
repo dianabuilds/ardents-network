@@ -8,6 +8,15 @@ Public entitlement and autonomous issuer eligibility remain R-149.
 Use the [common architecture](common-privacy-architecture.md) and
 [protected forwarding contract](protected-route-protocol.md).
 
+## Delegation for short Permissions
+
+Offline Custody can certify a distinct Ed25519 signer for one Network,
+Issuer and duty generation using `delegate-admission-signer`. The operator
+approves the SHA-256 of the exact public scope through an independent channel.
+The command emits a public certificate. An Issuer must verify it against the
+current State's offline authority and independently pinned signer and duty
+before accepting short Permissions.
+
 ## Actual authority and provisioned inputs
 
 The existing independently pinned closed Network identity, State authority and

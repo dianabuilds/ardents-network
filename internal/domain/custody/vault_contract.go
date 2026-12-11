@@ -16,6 +16,8 @@ const (
 	// OperationCreateAdmissionAuthority generates one separate offline
 	// permission authority inside a new encrypted Vault record.
 	OperationCreateAdmissionAuthority OperationKind = "create-admission-authority"
+	// OperationDelegateAdmissionSigner certifies the pinned short-Permission signer for one duty.
+	OperationDelegateAdmissionSigner OperationKind = "delegate-admission-signer"
 	// OperationIssueAdmissionPermission signs one exact holder-proof-bound
 	// allocation and atomically advances the encrypted allocation ledger.
 	OperationIssueAdmissionPermission OperationKind = "issue-admission-permission"
@@ -112,6 +114,7 @@ type Receipt struct {
 	Authority           AuthorityReceipt
 	AdmissionAuthority  AdmissionAuthorityReceipt
 	AdmissionPermission []byte
+	AdmissionDelegation []byte
 	ServiceAuthority    ServiceAuthorityReceipt
 	ServiceResponse     []byte
 	TestRestored        bool
