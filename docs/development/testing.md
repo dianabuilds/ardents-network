@@ -23,7 +23,7 @@ isolation, replacement and explicit repair.
 
 ### Installed stream throughput
 
-The installed TCP pair checks a 33 MiB published file, a deliberately paced
+The installed TCP/TLS and QUIC file scenarios use the same 33 MiB published file and verification. The installed TCP pair also checks a deliberately paced
 reverse stream and a separate unpaced duplex case. For each active direction
 the fixture compares the SHA-256 of the delivered payload and reports its
 first-byte delay, sustained MiB/s, slowest one-MiB window, longest gap and its
@@ -51,6 +51,7 @@ profile needs root in both guests. Run one workload at a time:
 
 ```sh
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuation$' -v -count=1 -timeout=25m
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuationQUIC$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointUnidirectionalByteStream$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointUnpacedDuplexContinuation$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointByteStreamContinuation$' -v -count=1 -timeout=25m
