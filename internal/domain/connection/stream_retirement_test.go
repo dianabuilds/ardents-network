@@ -347,11 +347,91 @@ func TestStreamFailureReasonRetainsOriginalLossWithoutPrivateError(t *testing.T)
 	}
 }
 
+func TestExpiredRecoveryRetainsOriginalLossThroughJoinedRetirement(t *testing.T) {
+	for _, test := range []struct {
+		name                 string
+		cutoff, lastProgress time.Duration
+	}{
+		{"idle deadline", time.Minute, -20 * time.Second},
+		{"absolute cutoff after last progress", -time.Second, -2 * time.Second},
+		{"absolute cutoff before last progress", -2 * time.Second, -time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				now := time.Now()
+				owner := &AuthenticatedAttachment{
+					identity: wire.LogicalIdentity{NoNewRecoveryAfter: now.Add(test.cutoff).Unix()},
+					// Only the original record actors need to join in this fixture.
+					role: wire.RolePublisher,
+				}
+				owner.self = owner
+				stream := newContinuousTestStream(t, t.Context(), owner, nil)
+				stream.lastProgress = now.Add(test.lastProgress)
+				records := stream.records
+				original := fmt.Errorf("private original detail: %w", io.ErrUnexpectedEOF)
+				stream.mu.Lock()
+				err := stream.beginRecoveryEpisodeLocked(records.generation, original)
+				stream.mu.Unlock()
+				if !errors.Is(err, errRecoveryExhausted) || RecoveryAttachmentCause(err) != original {
+					t.Fatalf("expired recovery did not retain the original loss: %v", err)
+				}
+				// The record actor submits the refusal to the ordinary failure path.
+				stream.failRecord(records, errors.Join(original, err))
+				close(records.readerDone)
+				go stream.watchLifetime()
+				writerHeld := true
+				defer func() {
+					if writerHeld {
+						close(records.writerDone)
+					}
+				}()
+				synctest.Wait()
+				select {
+				case outcome := <-stream.Done():
+					t.Fatal("terminal result preceded the writer join", outcome)
+				default:
+				}
+				close(records.writerDone)
+				writerHeld = false
+				if outcome := <-stream.Done(); outcome.Class != endpointstream.IndeterminateFailure ||
+					outcome.Reason != "Service Connection recovery bound reached after the original attachment was truncated" {
+					t.Fatal("terminal result lost the safe original cause", outcome)
+				}
+				if err := stream.Close(); RecoveryAttachmentCause(err) != original || !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatal("joined Close lost the original cause", err)
+				}
+				if err := stream.JoinedCleanup(); err != nil {
+					t.Fatal("logical refusal changed the physical cleanup result", err)
+				}
+				if _, open := <-stream.Done(); open {
+					t.Fatal("terminal result published twice")
+				}
+			})
+		})
+	}
+}
+
 func TestRecoveryFailureKeepsOriginalAttachmentCause(t *testing.T) {
 	original := errors.New("original attachment refused")
 	err := recoveryFailure(original, errRecoveryExhausted)
 	if !errors.Is(err, original) || !errors.Is(err, errRecoveryExhausted) {
 		t.Fatal(err)
+	}
+}
+
+func TestRecoveryAttachmentCauseExcludesReplacementRefusal(t *testing.T) {
+	original := errors.New("original attachment refused")
+	err := recoveryFailure(original, errRecoveryExhausted)
+	if !errors.Is(err, original) || !errors.Is(err, errRecoveryExhausted) || RecoveryAttachmentCause(err) != original {
+		t.Fatal(err)
+	}
+	attempt := errors.New("replacement attempt refused")
+	err = recoveryFailure(original, errors.Join(errRecoveryExhausted, attempt))
+	if !errors.Is(err, attempt) || RecoveryAttachmentCause(err) != original {
+		t.Fatal(err)
+	}
+	if cause := RecoveryAttachmentCause(recoveryFailure(nil, errors.Join(errRecoveryExhausted, attempt))); cause != nil {
+		t.Fatal("replacement refusal became the original loss", cause)
 	}
 }
 

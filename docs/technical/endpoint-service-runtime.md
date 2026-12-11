@@ -1785,9 +1785,8 @@ After a physical interruption, the Reader attempts to attach again to the
 original Target, Instance and publication. The endpoints authenticate the
 replacement and reconcile byte positions under the original Connection
 identity. File length and queue boundaries cannot initiate this recovery.
-When recovery ends and the original Attachment failed because its holder
-could not reserve a complete Control issuance batch within the current
-Permission, the Reader CLI reports the Admission Control budget as the
-cause. The diagnostic includes neither the quota balance nor private
-Admission material. A refusal during a later recovery attempt does not
-replace the cause of the original Attachment loss.
+The Reader CLI reports the Admission Control budget when the original
+Attachment failed because its holder could not reserve a complete Control
+issuance batch and the original recovery bound prevents or ends recovery.
+The CLI emits a fixed diagnostic. A refusal during a later recovery attempt
+leaves the cause of the original Attachment loss intact.
