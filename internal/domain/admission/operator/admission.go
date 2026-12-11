@@ -20,6 +20,16 @@ type admissionResult struct {
 
 // RunAdmission handles offline quota initialization and its command report.
 func RunAdmission(ctx context.Context, args []string, out, diagnostic io.Writer) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "inspect-permission-inputs":
+			return inspectPermissionInputs(ctx, args[1:], out)
+		case "prepare-permission-signer":
+			return preparePermissionSigner(ctx, args[1:], out)
+		case "enroll-permission-inputs":
+			return enrollPermissionInputs(ctx, args[1:], out)
+		}
+	}
 	r := admissionResult{"admission", "input", admission.InvalidInput}
 	write := func() int {
 		return writeAdmissionReport(out, r, string(r.Outcome), string(quota.Initialized))

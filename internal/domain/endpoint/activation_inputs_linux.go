@@ -14,19 +14,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 )
 
-// The registration contains only public input for the authorization role.
-// The protected seeds remain separate so activation can consume one slot
-// without reading or rewriting its spare.
-type activationRegistration struct {
-	Schema         string    `json:"schema"`
-	Network        string    `json:"network"`
-	Issuer         string    `json:"issuer"`
-	DutyGeneration uint64    `json:"duty_generation"`
-	Role           string    `json:"role"`
-	PublicKeys     [2]string `json:"public_keys"`
-}
-
-func prepareActivationInputs(ctx context.Context, directory *os.File, roles []string, facts admission.AuthorityFacts) (result error) {
+func prepareActivationInputs(ctx context.Context, directory *os.File, roles []string, scope admission.PermissionSignerScope) (result error) {
 	root, err := os.OpenRoot(directory.Name())
 	if err != nil {
 		return err
@@ -41,8 +29,8 @@ func prepareActivationInputs(ctx context.Context, directory *os.File, roles []st
 		return errors.New("admission activation directory changed")
 	}
 	for _, role := range roles {
-		registration := activationRegistration{Schema: "ardents-admission-registration-v1", Network: hex.EncodeToString(facts.NetworkID[:]),
-			Issuer: hex.EncodeToString(facts.IssuerNodeID[:]), DutyGeneration: facts.IssuerDutyGeneration, Role: role}
+		registration := admission.ActivationRegistration{Schema: "ardents-admission-registration-v1", Network: hex.EncodeToString(scope.Network[:]),
+			Issuer: hex.EncodeToString(scope.Issuer[:]), DutyGeneration: scope.Duty, Role: role}
 		for i, slot := range []string{"first", "spare"} {
 			if err := ctx.Err(); err != nil {
 				return err

@@ -3,6 +3,7 @@
 package endpoint
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/attempts"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/duty"
@@ -25,6 +27,10 @@ import (
 )
 
 func historyPreparationPlan(t *testing.T, role string) (HeadlessPlan, source.Bundle, []byte) {
+	t.Helper()
+	return historyPlanWithSigner(t, role, false)
+}
+func historyPlanWithSigner(t *testing.T, role string, delegated bool) (HeadlessPlan, source.Bundle, []byte) {
 	t.Helper()
 	root := t.TempDir()
 	encoded := func(n byte) string { key := [32]byte{n}; return hex.EncodeToString(key[:]) }
@@ -38,6 +44,32 @@ func historyPreparationPlan(t *testing.T, role string) (HeadlessPlan, source.Bun
 			ValidFrom: facts.NotBefore, ValidUntil: facts.NotAfter, Endpoint: "127.0.0.1:4401", Carrier: "ardents-carrier-tcp-tls-v2", Capability: 2, Capacity: 3, PrivateKey: nodeKey}, RoleDomain: 2, Subrole: 6}}}
 	for _, key := range facts.TokenKeys[:facts.TokenKeyCount] {
 		spec.Keys = append(spec.Keys, networkfixture.ClosedTokenKey{WindowStart: key.WindowStart, Class: key.Class, SPKI: key.SPKI[:]})
+	}
+	if delegated {
+		offline := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{51}, 32))
+		scope := admission.PermissionSignerScope{Network: facts.NetworkID, Issuer: facts.IssuerNodeID, Duty: 1, Signer: [32]byte{52}}
+		certificate, err := admission.DelegatePermissionSigner(scope, offline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec.IssuanceAuthority = [32]byte(offline.Public().(ed25519.PublicKey))
+		spec.Delegated = &networkfixture.DelegatedAdmission{PermissionSigner: scope.Signer, ScheduleSigner: [32]byte{53}, Certificate: certificate}
+		auth := spec.Nodes[0]
+		auth.NodeID = [32]byte{54}
+		auth.Subrole = 7
+		auth.Endpoint = "127.0.0.1:4402"
+		auth.PrivateKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{55}, 32))
+		spec.Nodes = append(spec.Nodes, auth)
+		spec.NotBefore = time.Now().UTC().Truncate(time.Second).Add(-time.Minute)
+		spec.NotAfter = spec.NotBefore.Add(30 * time.Minute)
+		spec.Keys = spec.Keys[:3]
+		for i := range spec.Keys {
+			spec.Keys[i].WindowStart = spec.NotBefore
+		}
+		for i := range spec.Nodes {
+			spec.Nodes[i].ValidFrom = spec.NotBefore
+			spec.Nodes[i].ValidUntil = spec.NotAfter
+		}
 	}
 	signed, err := networkfixture.BuildClosed(spec)
 	if err != nil {
@@ -191,7 +223,7 @@ func TestUnopenedActivationInputsBoundToPreparedRoles(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var reg activationRegistration
+				var reg admission.ActivationRegistration
 				if err := json.Unmarshal(raw, &reg); err != nil {
 					t.Fatal(err)
 				}
@@ -478,5 +510,30 @@ func TestParticipantFundingRefusesErasedEntryWithoutReinitializing(t *testing.T)
 	entries, err = os.ReadDir(entryRoot)
 	if err != nil || len(entries) != 0 {
 		t.Fatal("participant funding recreated lost Entry history", entries, err)
+	}
+}
+
+func TestDelegatedProfilePreparesFreshEndpointBeforeRegistration(t *testing.T) {
+	plan, bundle, profile := historyPlanWithSigner(t, "", true)
+	activation := filepath.Join(filepath.Dir(plan.NetworkStateRoot), "activation")
+	if err := os.Mkdir(activation, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareHistories(t.Context(), plan, bundle, profile, activation); err != nil {
+		t.Fatal(err)
+	}
+	read := func(role string) []byte {
+		raw, err := os.ReadFile(filepath.Join(activation, role+"-registration.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	scope, err := admission.RegisteredInputs(read("reader"), read("publisher"), [32]byte{52})
+	if err != nil || scope.Network != [32]byte{1} || scope.Issuer != [32]byte{6} || scope.Duty != 1 {
+		t.Fatal("unexpected new Endpoint enrollment", err)
+	}
+	if err := PrepareHistories(t.Context(), plan, bundle, profile, activation); err == nil {
+		t.Fatal("adopted existing preparation")
 	}
 }

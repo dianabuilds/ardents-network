@@ -441,6 +441,25 @@ Ed25519 seeds in owner-only files. Transfer only the role's
 authorization role through protected provisioning. It contains the Network,
 Issuer duty and generation, local role and both public keys. The private seed
 files stay with the Endpoint. Registration data alone grants no Permission.
+On the protected Linux authorization host, first run
+`ardents admission prepare-permission-signer NETWORK ISSUER DUTY NEW_ROOT`.
+Send the resulting public `delegation-request.bin` to offline Custody for
+`delegate-admission-signer` and transfer its reported SHA-256 independently.
+Use the certificate when preparing the closed profile for the Endpoints.
+The independent signer seed stays in its root-only inventory.
+
+On the provisioning side, inspect the original public exports with
+`ardents admission inspect-permission-inputs DELEGATION_REQUEST READER_REGISTRATION PUBLISHER_REGISTRATION`.
+It verifies the shared scope and distinct keys, then reports the SHA-256 of each
+file for transfer over the independent approval channel.
+
+On the signer host, run
+`ardents admission enroll-permission-inputs SIGNER_ROOT READER_REGISTRATION READER_SHA256 PUBLISHER_REGISTRATION PUBLISHER_SHA256`.
+Supply the two independently approved commitments. The command admits four
+distinct public inputs for that signer's Network and Issuer duty and publishes
+them once into its fixed enrollment directory. Repeating either preparation
+refuses the existing output.
+
 Partial/completed preparation refuses retry without cleanup or reset. Ordinary
 `endpoint start-installed` requires retained State and role Stock, including
 the role child directory. Shared Entry and each role Interior also open retained.
