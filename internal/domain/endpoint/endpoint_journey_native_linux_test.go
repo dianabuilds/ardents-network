@@ -222,7 +222,7 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 	modCache := endpointfixture.GoEnv(t, "GOMODCACHE")
 	buildCache := endpointfixture.GoEnv(t, "GOCACHE")
 	base := endpointfixture.EnsurePairBaseRootfs(t)
-	carrier := string(selectedCarrier)
+	carrier := string(transport.ClosedCarrierTCP)
 	evidence := transferJourneyEvidence(streams)
 	f, _ := installedServiceNetwork(t, carrier, evidence)
 	network := endpointfixture.BuildSignedNetwork(t, f.spec)
