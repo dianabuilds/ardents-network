@@ -424,7 +424,7 @@ Use [the fixed infrastructure unit template](../../internal/host/systemd/infrast
 pre-start verification use the admitted Ubuntu system manager. Existing installation data remains on disk.
 
 Before first Endpoint runtime, the actual runtime principal runs
-`ardents endpoint prepare-history HEADLESS_PLAN BUNDLE SIGNED_PROFILE`.
+`ardents endpoint prepare-history HEADLESS_PLAN BUNDLE SIGNED_PROFILE [ACTIVATION_ROOT]`.
 The bounded v2 Headless declaration supplies only trust, clock and storage
 targets here; it is not accepting runtime-plan validation. `BUNDLE` uses the
 existing Source bundle framing and `SIGNED_PROFILE` the signed closed profile.
@@ -434,6 +434,13 @@ initialization of participation, empty Entry/role Interior histories and
 Reader[/Publisher] Stock. No Route member is drawn. No permission,
 worker, Source transport, Service or Startup is created. All owners join before
 the fixed `history-preparation` diagnostic reports `prepared`; stdout is empty.
+For cold Admission provisioning, supply a separate vacant owner-only (0700)
+`ACTIVATION_ROOT`. Each prepared role gets independent `first` and `spare`
+Ed25519 seeds in owner-only files. Transfer only the role's
+`reader-registration.json` or `publisher-registration.json` to the
+authorization role through protected provisioning. It contains the Network,
+Issuer duty and generation, local role and both public keys. The private seed
+files stay with the Endpoint. Registration data alone grants no Permission.
 Partial/completed preparation refuses retry without cleanup or reset. Ordinary
 `endpoint start-installed` requires retained State and role Stock, including
 the role child directory. Shared Entry and each role Interior also open retained.

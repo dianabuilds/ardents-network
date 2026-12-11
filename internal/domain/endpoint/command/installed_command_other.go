@@ -21,7 +21,7 @@ func Run(ctx context.Context, args []string, diagnostic io.Writer) int {
 		}
 		operation = "endpoint.start-installed"
 	case "prepare-history":
-		if len(args) != 4 {
+		if len(args) != 4 && len(args) != 5 {
 			return 2
 		}
 		operation = "endpoint.prepare-history"

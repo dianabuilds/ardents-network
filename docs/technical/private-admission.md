@@ -16,6 +16,14 @@ issuer duty, a finite set of receiving duties and offline issuance permissions.
 The issuer never possesses State, Name, Service Authority or Release keys.
 A Source distributes evidence; it does not grant permission or accept State.
 
+During initial preparation, the Endpoint owner can create the protected
+one-use inputs for cold Admission. Signed State supplies the Network and
+Issuer duty binding. Each role has two independently generated Ed25519
+public keys for registration and a separate owner-only seed for each key.
+The seeds stay in a dedicated Endpoint directory. Only the public
+registration goes to the authorization role. File transfer and presentation
+journals do not read this directory. See the [preparation command](../reference/commands.md#protected-endpoint-platform-delivery).
+
 The closed State authenticates a profile digest and the exact issuer Node,
 issuer Ed25519 duty key, common token keys, duty generation, time window and
 receiver/resource classes. There is no client-selected issuer URL or trust root.

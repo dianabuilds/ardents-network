@@ -24,17 +24,23 @@ import (
 
 // PrepareHistories explicitly prepares the first signed State, participation,
 // Entry and potential-spend histories in four existing vacant private directories. It
-// authenticates public State/profile bytes through Network and creates no
-// permission, key, Service or installed startup. It is never recovery:
-// every partial or completed earlier attempt is preserved and
-// refuses a second preparation. Hosting and Service initialization are separate.
-func PrepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bundle, profile []byte) error {
-	return prepareHistories(ctx, plan, bundle, profile, nil)
+// authenticates public State/profile bytes through Network. An optional fifth
+// private directory receives the unopened Admission inputs for the selected roles.
+// An existing or incomplete preparation refuses a new initialization. Hosting and Service initialization are separate.
+func PrepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bundle, profile []byte, activationRoots ...string) error {
+	if len(activationRoots) > 1 || len(activationRoots) == 1 && activationRoots[0] == "" {
+		return errors.New("invalid Admission activation directory")
+	}
+	var activationRoot string
+	if len(activationRoots) == 1 {
+		activationRoot = activationRoots[0]
+	}
+	return prepareHistories(ctx, plan, bundle, profile, activationRoot, nil)
 }
 
 // afterState only schedules interruption after the actual exclusive State
 // claim in tests. It cannot provide successful storage, authority or startup.
-func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bundle, profile []byte, afterState func()) (result error) {
+func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bundle, profile []byte, activationRoot string, afterState func()) (result error) {
 	if ctx == nil || plan.Schema != "ardents-headless-runtime-v2" || plan.Role != "" && plan.Role != "reader" {
 		return errors.New("invalid participant history preparation")
 	}
@@ -46,6 +52,15 @@ func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bund
 		return err
 	}
 	paths := []string{plan.NetworkStateRoot, plan.LocalRoleStateRoot, plan.ApplicationTokenRoot, plan.EntryStateRoot}
+	if activationRoot != "" {
+		for _, other := range []string{plan.SnapshotRoot, plan.PublicationRoot, plan.ServiceInstanceRoot, plan.ApplicationSocket, plan.AdministrationSocket,
+			plan.ReaderPermission.RequestPath, plan.ReaderPermission.ResponsePath, plan.PublisherPermission.RequestPath, plan.PublisherPermission.ResponsePath} {
+			if other != "" && !pathsyntax.DisjointRoots(activationRoot, other) {
+				return errors.New("Admission activation directory overlaps a participant path")
+			}
+		}
+		paths = append(paths, activationRoot)
+	}
 	// These are only preparation targets, not an accepting runtime-plan check.
 	// They must not overlap one another or the declared independent clock file.
 	isolated := append(append([]string(nil), paths...), plan.TimeConfidenceFile)
@@ -195,6 +210,15 @@ func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bund
 			return err
 		}
 		if err := errors.Join(holder.Close(), check()); err != nil {
+			return err
+		}
+	}
+	if activationRoot != "" {
+		facts, _, err := observe()
+		if err != nil {
+			return err
+		}
+		if err := prepareActivationInputs(ctx, roots[len(roots)-1], names, facts); err != nil {
 			return err
 		}
 	}

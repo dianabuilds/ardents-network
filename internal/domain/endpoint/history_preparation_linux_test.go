@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -165,10 +166,90 @@ func TestParticipantInitialHistoriesAreExplicitAndRetained(t *testing.T) {
 	}
 }
 
+func TestUnopenedActivationInputsBoundToPreparedRoles(t *testing.T) {
+	for _, role := range []string{"reader", ""} {
+		t.Run("role="+role, func(t *testing.T) {
+			plan, bundle, profile := historyPreparationPlan(t, role)
+			root := filepath.Join(filepath.Dir(plan.NetworkStateRoot), "activation")
+			if err := os.Mkdir(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := PrepareHistories(t.Context(), plan, bundle, profile, root); err != nil {
+				t.Fatal(err)
+			}
+			roles := []string{"reader"}
+			if role == "" {
+				roles = append(roles, "publisher")
+			}
+			entries, err := os.ReadDir(root)
+			if err != nil || len(entries) != 3*len(roles) {
+				t.Fatalf("unexpected activation inventory: %d entries, %v", len(entries), err)
+			}
+			seen := make(map[string]bool)
+			for _, name := range roles {
+				raw, err := os.ReadFile(filepath.Join(root, name+"-registration.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var reg activationRegistration
+				if err := json.Unmarshal(raw, &reg); err != nil {
+					t.Fatal(err)
+				}
+				if reg.Schema != "ardents-admission-registration-v1" || reg.Role != name || reg.Network != plan.NetworkID ||
+					reg.DutyGeneration == 0 || len(reg.Issuer) != 64 {
+					t.Fatal("registration differs from the prepared binding")
+				}
+				for i, slot := range []string{"first", "spare"} {
+					path := filepath.Join(root, name+"-"+slot+".seed")
+					info, err := os.Lstat(path)
+					if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+						t.Fatal("activation input is not private", err)
+					}
+					seed, err := os.ReadFile(path)
+					if err != nil || len(seed) != ed25519.SeedSize {
+						t.Fatal("invalid protected input", err)
+					}
+					key := ed25519.NewKeyFromSeed(seed)
+					clear(seed)
+					public := hex.EncodeToString(key.Public().(ed25519.PublicKey))
+					clear(key)
+					if seen[public] || public != reg.PublicKeys[i] {
+						t.Fatal("reused or mismatched activation key")
+					}
+					seen[public] = true
+				}
+			}
+			before := historyInventory(t, root)
+			if err := PrepareHistories(t.Context(), plan, bundle, profile, root); err == nil {
+				t.Fatal("second preparation accepted")
+			}
+			if !reflect.DeepEqual(before, historyInventory(t, root)) {
+				t.Fatal("activation inputs changed on retry")
+			}
+		})
+	}
+}
+
+func TestActivationPreparationRefusesOverlapBeforeStateClaim(t *testing.T) {
+	plan, bundle, profile := historyPreparationPlan(t, "reader")
+	root := filepath.Join(filepath.Dir(plan.NetworkStateRoot), "activation")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	plan.ReaderPermission.RequestPath = filepath.Join(root, "request")
+	if err := PrepareHistories(t.Context(), plan, bundle, profile, root); err == nil {
+		t.Fatal("overlapping authorization inputs accepted")
+	}
+	entries, err := os.ReadDir(plan.NetworkStateRoot)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("refused preparation changed State", err)
+	}
+}
+
 func TestParticipantPartialPreparationCannotReplayOrInitializeLostHistory(t *testing.T) {
 	plan, bundle, profile := historyPreparationPlan(t, "reader")
 	ctx, cancel := context.WithCancel(t.Context())
-	err := prepareHistories(ctx, plan, bundle, profile, cancel)
+	err := prepareHistories(ctx, plan, bundle, profile, "", cancel)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal("interruption after State claim not retained", err)
 	}

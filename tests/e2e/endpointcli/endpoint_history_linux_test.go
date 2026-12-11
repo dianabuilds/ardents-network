@@ -57,7 +57,12 @@ func TestEndpointHistoryCommandPreparesGenuineStateOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	activation := filepath.Join(root, "activation")
+	if err := os.Mkdir(activation, 0700); err != nil {
+		t.Fatal(err)
+	}
 	args := append([]string{"endpoint", "prepare-history"}, paths...)
+	args = append(args, activation)
 	var output, diagnostic bytes.Buffer
 	runCommand := func() int {
 		command := exec.CommandContext(t.Context(), binary, args...)
@@ -75,6 +80,9 @@ func TestEndpointHistoryCommandPreparesGenuineStateOnce(t *testing.T) {
 	}
 	if code := runCommand(); code != 0 || output.Len() != 0 || diagnostic.String() != "{\"operation\":\"endpoint.prepare-history\",\"phase\":\"history-preparation\",\"outcome\":\"prepared\"}\n" {
 		t.Fatal("first preparation", code, output.String(), diagnostic.String())
+	}
+	if info, err := os.Stat(filepath.Join(activation, "reader-registration.json")); err != nil || info.Size() == 0 {
+		t.Fatal("missing public enrollment input", err)
 	}
 	diagnostic.Reset()
 	if code := runCommand(); code != 1 || diagnostic.String() != "{\"operation\":\"endpoint.prepare-history\",\"phase\":\"history-preparation\",\"outcome\":\"unavailable\"}\n" {
