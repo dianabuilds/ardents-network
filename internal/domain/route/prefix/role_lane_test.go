@@ -135,7 +135,10 @@ func TestIssuerLaneReadDuringSetupInterruption(t *testing.T) {
 					}
 				}
 				read := make(chan error, 1)
-				go func() { read <- requireIssuerLowerEOF(caller, lane) }()
+				go func() {
+					_, err := lane.Read(b[:])
+					read <- err
+				}()
 				synctest.Wait()
 				if !tc.peerEOF {
 					select {
@@ -158,7 +161,7 @@ func TestIssuerLaneReadDuringSetupInterruption(t *testing.T) {
 				}
 				switch err := <-read; {
 				case tc.peerEOF:
-					if err != nil {
+					if err != io.EOF {
 						t.Fatal("decoded peer EOF was lost", err)
 					}
 				case tc.interrupted != nil:
@@ -167,7 +170,7 @@ func TestIssuerLaneReadDuringSetupInterruption(t *testing.T) {
 					}
 				default:
 					if !framing.OnlyCancellation(err, context.Canceled) {
-						t.Fatal("Issuer lower terminal added a failure to cancellation", err)
+						t.Fatal("Issuer lower read did not retain a pure cancellation", err)
 					}
 				}
 				if _, err := lane.Read(b[:]); !errors.Is(err, tc.want) {
