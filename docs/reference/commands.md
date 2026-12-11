@@ -460,6 +460,13 @@ distinct public inputs for that signer's Network and Issuer duty and publishes
 them once into its fixed enrollment directory. Repeating either preparation
 refuses the existing output.
 
+For a fresh delegated Issuer quota root, `ardents admission initialize --config FILE`
+accepts the ordinary ledger declaration with two additional hex fields in
+`binding`, `permission_signer_key` and `permission_delegation`. Supply the
+offline authority, profile digest and complete ordered half-hour keys of the
+same duty. Initialization verifies the delegation and creates the empty
+quota journal. It refuses an existing root.
+
 Partial/completed preparation refuses retry without cleanup or reset. Ordinary
 `endpoint start-installed` requires retained State and role Stock, including
 the role child directory. Shared Entry and each role Interior also open retained.

@@ -15,6 +15,7 @@ import (
 
 const (
 	closedTokenBatchMagic = "ARDIBR01"
+	shortTokenBatchMagic  = "ARDIBR02"
 	// BlindSignatureSize is the selected RSA blind-signature width in bytes.
 	BlindSignatureSize = 256
 	// TokenBatchElementSize includes the two-byte type, key hint and blinded value.
@@ -94,8 +95,15 @@ func UnpadClosedTokenBatch(raw []byte) ([]byte, error) {
 }
 
 func closedTokenBatchSize(raw []byte) (int, error) {
-	base := TokenBatchBaseSize()
-	if len(raw) < base+TokenBatchElementSize || len(raw) > maximumClosedTokenBatchSize || string(raw[:8]) != closedTokenBatchMagic {
+	if len(raw) < 8 || len(raw) > maximumClosedTokenBatchSize {
+		return 0, errors.New("closed token batch framing is invalid")
+	}
+	size, ok := batchPermissionSize(raw[:8])
+	if !ok {
+		return 0, errors.New("closed token batch framing is invalid")
+	}
+	base := TokenBatchBaseSize() + size - PermissionSize
+	if len(raw) < base+TokenBatchElementSize {
 		return 0, errors.New("closed token batch framing is invalid")
 	}
 	countOffset := base - ed25519.SignatureSize - 2
@@ -104,6 +112,17 @@ func closedTokenBatchSize(raw []byte) (int, error) {
 		return 0, errors.New("closed token batch count is invalid")
 	}
 	return base + count*TokenBatchElementSize, nil
+}
+
+func batchPermissionSize(magic []byte) (int, bool) {
+	switch string(magic) {
+	case closedTokenBatchMagic:
+		return PermissionSize, true
+	case shortTokenBatchMagic:
+		return ShortPermissionSize, true
+	default:
+		return 0, false
+	}
 }
 
 // InspectClosedTokenBatch preserves permission refusal categories while sharing
@@ -116,7 +135,8 @@ func InspectClosedTokenBatch(ctx context.Context, raw []byte, facts Facts) (Clos
 	if facts.Class != r.Class || facts.Count != uint32(len(r.BlindedRequests)) {
 		return ClosedTokenBatchRequest{}, Binding
 	}
-	if outcome := Inspect(ctx, raw[8:8+PermissionSize], facts); outcome != Accepted {
+	size, _ := batchPermissionSize(raw[:8])
+	if outcome := Inspect(ctx, raw[8:8+size], facts); outcome != Accepted {
 		return ClosedTokenBatchRequest{}, outcome
 	}
 	if err := ValidateTokenBatchRequest(r); err != nil {
@@ -134,11 +154,12 @@ func decodeBatch(raw []byte) (ClosedTokenBatchRequest, error) {
 		return ClosedTokenBatchRequest{}, errors.New("closed token batch framing is invalid")
 	}
 	offset := 8
-	permission, err := decodePermission(raw[offset:offset+PermissionSize], false)
+	permissionSize, _ := batchPermissionSize(raw[:8])
+	permission, err := decodePermission(raw[offset:offset+permissionSize], false)
 	if err != nil {
 		return ClosedTokenBatchRequest{}, err
 	}
-	offset += PermissionSize
+	offset += permissionSize
 	request := ClosedTokenBatchRequest{Permission: permission}
 	copy(request.RequestID[:], raw[offset:offset+32])
 	offset += 32
@@ -165,11 +186,22 @@ func decodeBatch(raw []byte) (ClosedTokenBatchRequest, error) {
 // ValidateTokenBatchRequest checks the canonical batch and holder proof.
 // Permission authority and currentness are independently checked by the quota owner.
 func ValidateTokenBatchRequest(request ClosedTokenBatchRequest) error {
-	if request.Permission.Signature == [ed25519.SignatureSize]byte{} || request.RequestID == [32]byte{} || request.Class < 1 || request.Class > 3 || request.WindowStart.IsZero() || request.WindowStart != request.Permission.NotBefore ||
-		request.WindowStart != request.WindowStart.UTC() || request.WindowStart.Truncate(time.Hour) != request.WindowStart ||
+	if request.Permission.Signature == [ed25519.SignatureSize]byte{} || request.RequestID == [32]byte{} || request.Class < 1 || request.Class > 3 || request.WindowStart.IsZero() || request.WindowStart != request.WindowStart.UTC() || request.WindowStart.Nanosecond() != 0 ||
 		len(request.BlindedRequests) < 1 || len(request.BlindedRequests) > MaximumBatchTokens ||
 		request.Permission.Maxima[request.Class-1] < uint32(len(request.BlindedRequests)) {
 		return errors.New("closed token batch facts are invalid")
+	}
+	if request.Permission.Delegated {
+		if err := validatePermission(request.Permission); err != nil {
+			return err
+		}
+		// The effect owner selects the exact live key from its current schedule.
+		// A signed request can name only a cohort intersecting this short grant.
+		if !request.WindowStart.Before(request.Permission.NotAfter) || !request.WindowStart.Add(30*time.Minute+60*time.Second).After(request.Permission.NotBefore) {
+			return errors.New("short permission and issuance cohort do not overlap")
+		}
+	} else if request.WindowStart != request.Permission.NotBefore || request.WindowStart.Truncate(time.Hour) != request.WindowStart {
+		return errors.New("closed token batch window is invalid")
 	}
 	public, err := issuerprofile.ParseKey(request.SPKI[:])
 	if err != nil {
@@ -191,7 +223,15 @@ func ValidateTokenBatchRequest(request ClosedTokenBatchRequest) error {
 // TokenBatchTranscript returns the exact holder-signature input.
 func TokenBatchTranscript(request ClosedTokenBatchRequest) []byte {
 	transcript := make([]byte, 0, len(closedTokenRequestDomain)+32+32+1+8+2+sha256.Size)
-	transcript = append(transcript, closedTokenRequestDomain...)
+	if request.Permission.Delegated {
+		transcript = append(transcript, "ardents-short-permission-batch-v1\x00"...)
+		commitment := sha256.Sum256(append(permissionUnsigned(request.Permission), request.Permission.Signature[:]...))
+		transcript = append(transcript, commitment[:]...)
+		keyDigest := sha256.Sum256(request.SPKI[:])
+		transcript = append(transcript, keyDigest[:]...)
+	} else {
+		transcript = append(transcript, closedTokenRequestDomain...)
+	}
 	transcript = append(transcript, request.Permission.PermissionID[:]...)
 	transcript = append(transcript, request.RequestID[:]...)
 	transcript = append(transcript, request.Class)
@@ -233,7 +273,11 @@ func EncodeClosedTokenBatch(request ClosedTokenBatchRequest) ([]byte, error) {
 		return nil, err
 	}
 	raw := make([]byte, 0, TokenBatchBaseSize()+len(request.BlindedRequests)*TokenBatchElementSize)
-	raw = append(raw, closedTokenBatchMagic...)
+	if request.Permission.Delegated {
+		raw = append(raw, shortTokenBatchMagic...)
+	} else {
+		raw = append(raw, closedTokenBatchMagic...)
+	}
 	raw = append(raw, permission...)
 	raw = append(raw, request.RequestID[:]...)
 	raw = append(raw, request.Class)

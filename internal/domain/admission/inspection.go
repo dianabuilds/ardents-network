@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile"
 	"time"
 )
 
@@ -13,6 +14,8 @@ type Facts struct {
 	Network, Issuer, Authority, Holder [32]byte
 	Duty                               uint64
 	DutyNotBefore, DutyNotAfter, Now   time.Time
+	PermissionSigner                   [32]byte                                     `json:",omitzero"`
+	SignerCertificate                  [issuerprofile.PermissionDelegationSize]byte `json:",omitzero"`
 	Class                              uint8
 	Count                              uint32
 }
@@ -31,7 +34,7 @@ const (
 	Canceled     Outcome = "canceled"
 )
 
-// Inspect checks a fixed 228-byte permission. Accepted does not authenticate a
+// Inspect checks the signed permission in its selected authority scope. Accepted does not authenticate a
 // live holder or account for preceding requests. All inputs remain caller-owned.
 func Inspect(ctx context.Context, raw []byte, facts Facts) Outcome {
 	return inspectPermission(ctx, raw, facts)
@@ -52,7 +55,17 @@ func inspectPermission(ctx context.Context, raw []byte, facts Facts) Outcome {
 	if err != nil {
 		return Malformed
 	}
-	if !ed25519.Verify(facts.Authority[:], PermissionTranscript(permission), permission.Signature[:]) {
+	verificationKey := facts.Authority[:]
+	if permission.Delegated {
+		scope := PermissionSignerScope{Network: facts.Network, Issuer: facts.Issuer, Duty: facts.Duty, Signer: facts.PermissionSigner}
+		if err := scope.VerifyDelegation(facts.SignerCertificate[:], facts.Authority[:]); err != nil {
+			return Binding
+		}
+		verificationKey = scope.Signer[:]
+	} else if facts.PermissionSigner != zero || facts.SignerCertificate != [issuerprofile.PermissionDelegationSize]byte{} {
+		return Binding
+	}
+	if !ed25519.Verify(verificationKey, PermissionTranscript(permission), permission.Signature[:]) {
 		return Signature
 	}
 	if ctx.Err() != nil {

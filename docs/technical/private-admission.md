@@ -30,6 +30,24 @@ hex fields `permission_signer_key`, `schedule_signer_key` and
 each of the three classes. The ordinary hourly Admission projection
 refuses this profile.
 
+A delegated Permission encodes `ARDSPM01`, one Bootstrap batch limit
+(0 or 2), then the hourly document's fields in their original order. Its
+Ed25519 signature uses the purpose `ardents-short-permission-v1` followed by
+a zero byte and the complete unsigned document. Its second-resolution interval
+lasts at most 120 seconds. Its class maxima are bounded by 32, 32 and 2.
+The `ARDIBR02` holder proof uses `ardents-short-permission-batch-v1` and a
+zero byte, then the SHA-256 of the entire signed Permission and SHA-256 of
+the exact cohort SPKI before the original batch transcript fields.
+
+A fresh Issuer quota root can pin the delegated signer, offline certificate
+and complete half-hour key inventory. Debit checks both signatures and the
+intersection of the grant and cohort issue intervals. The Permission ID
+and class share one remaining allowance across all eligible cohort keys.
+The journal retains the signed grant commitment, its interval and Bootstrap
+limit. A repeat after reopen returns the original charge within validity.
+A grant expiring during a durable debit consumes capacity. The independent
+rolling-hour duty ceiling applies to every charge.
+
 ## Actual authority and provisioned inputs
 
 The existing independently pinned closed Network identity, State authority and

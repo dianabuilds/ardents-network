@@ -119,7 +119,8 @@ func (r ResultStore) Issue(ctx context.Context, c quota.DebitConfirmation, now t
 	if now.Nanosecond() != 0 || now.Unix() < 0 || now.Before(checked) || uint64(now.Unix()) < s.floor {
 		return nil, false, ErrValidity
 	}
-	if outcome := quota.ValidateBatch(ctx, raw, b, now); outcome != admission.Accepted {
+	id, count, outcome := quota.ValidateBatch(ctx, raw, b, now)
+	if outcome != admission.Accepted {
 		if outcome == admission.Canceled {
 			return nil, false, ctx.Err()
 		}
@@ -129,8 +130,6 @@ func (r ResultStore) Issue(ctx context.Context, c quota.DebitConfirmation, now t
 		s.failure = err
 		return nil, false, ErrUncertain
 	}
-	var id [32]byte
-	copy(id[:], raw[236:268])
 	prior, exists := s.records[id]
 	if exists && (sha256.Sum256(prior.raw) != sha256.Sum256(raw) || prior.kind != kind) {
 		return nil, false, ErrConflict
@@ -139,7 +138,7 @@ func (r ResultStore) Issue(ctx context.Context, c quota.DebitConfirmation, now t
 	if exists {
 		response = prior.response
 	} else {
-		if len(s.records) >= maximumResults || s.signatures+int(raw[624]) > maximumResults {
+		if len(s.records) >= maximumResults || s.signatures+count > maximumResults {
 			return nil, false, ErrCapacity
 		}
 		response, err = s.store.sign(ctx, raw)
@@ -172,7 +171,7 @@ func (r ResultStore) Issue(ctx context.Context, c quota.DebitConfirmation, now t
 		}
 		s.tail = last
 		s.size += int64(len(first) + len(second))
-		s.signatures += int(raw[624])
+		s.signatures += count
 		s.records[id] = savedResult{raw: raw, response: append([]byte(nil), response...), kind: kind, checked: checked}
 	}
 	return append([]byte(nil), response...), exists, nil

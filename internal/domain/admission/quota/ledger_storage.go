@@ -244,7 +244,7 @@ func (s *ledgerState) syncRetained() error {
 
 func decodeDebit(raw []byte, tail [32]byte) (debitRecord, bool) {
 	var r debitRecord
-	if len(raw) != recordSize || raw[len(raw)-1] != 1 {
+	if len(raw) != recordSize && len(raw) != shortRecordSize || raw[len(raw)-1] != 1 {
 		return r, false
 	}
 	offset := 0
@@ -263,7 +263,7 @@ func decodeDebit(raw []byte, tail [32]byte) (debitRecord, bool) {
 	offset += 2
 	b.count = binary.BigEndian.Uint16(raw[offset:])
 	offset += 2
-	if b.class < 1 || b.class > 3 || b.count < 1 || b.count > 32 || b.window%3600 != 0 || r.kind != Bootstrap && r.kind != Admitted {
+	if b.class < 1 || b.class > 3 || b.count < 1 || b.count > 32 || len(raw) == recordSize && b.window%3600 != 0 || r.kind != Bootstrap && r.kind != Admitted {
 		return r, false
 	}
 	for i := range b.maxima {
@@ -274,6 +274,16 @@ func decodeDebit(raw []byte, tail [32]byte) (debitRecord, bool) {
 		}
 	}
 	r.now = binary.BigEndian.Uint64(raw[offset:])
+	if len(raw) == shortRecordSize {
+		offset += 8
+		b.grantStart = binary.BigEndian.Uint64(raw[offset:])
+		b.grantEnd = binary.BigEndian.Uint64(raw[offset+8:])
+		b.bootstrapLimit = raw[offset+16]
+		if b.grantEnd <= b.grantStart || b.grantEnd-b.grantStart > 120 ||
+			(b.bootstrapLimit != 0 && b.bootstrapLimit != 2) || b.maxima[0] > 32 || b.maxima[1] > 32 || b.maxima[2] > 2 {
+			return r, false
+		}
+	}
 	canonical := recordBytes(r, tail)
 	return r, bytes.Equal(canonical[:len(canonical)-1], raw[:len(raw)-1])
 }

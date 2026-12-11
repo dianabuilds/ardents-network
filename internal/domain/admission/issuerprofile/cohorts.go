@@ -17,13 +17,22 @@ type Key struct {
 // Every class/hour has one distinct canonical public key; this conveys no quota
 // or State authority.
 func ValidateCohorts(startTime, endTime time.Time, keys []Key) error {
+	return validateCohorts(startTime, endTime, keys, 3600, true)
+}
+
+// ValidateShortCohorts checks the initial common half-hour schedule of a delegated duty.
+func ValidateShortCohorts(startTime, endTime time.Time, keys []Key) error {
+	return validateCohorts(startTime, endTime, keys, 1800, false)
+}
+
+func validateCohorts(startTime, endTime time.Time, keys []Key, seconds int64, aligned bool) error {
 	start, end := startTime.Unix(), endTime.Unix()
-	if start < 0 || start > math.MaxInt64-21600 || start%3600 != 0 || end <= start || end-start > 21600 || end%3600 != 0 || startTime.Nanosecond() != 0 || endTime.Nanosecond() != 0 || len(keys) != int((end-start)/3600)*3 {
+	if start < 0 || start > math.MaxInt64-21600 || aligned && start%seconds != 0 || end <= start || end-start > 6*seconds || (end-start)%seconds != 0 || startTime.Nanosecond() != 0 || endTime.Nanosecond() != 0 || len(keys) != int((end-start)/seconds)*3 {
 		return ErrInvalid
 	}
 	seen := map[[32]byte]bool{}
 	for i, key := range keys {
-		if key.Window != uint64(start)+uint64(i/3)*3600 || key.Class != uint8(i%3+1) {
+		if key.Window != uint64(start)+uint64(i/3)*uint64(seconds) || key.Class != uint8(i%3+1) {
 			return ErrInvalid
 		}
 		if _, err := ParseKey(key.SPKI); err != nil {
