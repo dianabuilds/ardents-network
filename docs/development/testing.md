@@ -4034,8 +4034,10 @@ that participant:
   controller selects the next UTC hour that leaves seven minutes for cold
   installation and initial admission, using its guest clock after staging the
   binaries. It positions both guests seven minutes before that boundary, creates
-  the signed Network inputs and starts the workload 35 seconds before the hour.
-  It pauses the
+  the signed Network inputs and starts the Publisher as soon as both participants
+  have their initial Permissions. The Reader connects with the original Link
+  35 seconds before the boundary, or as soon as the Link is ready if later.
+  The first payload must still arrive before the boundary. The test pauses the
   Publisher after its first bounded payload prefix and verifies that both
   original JOIN side admissions and original absolute deadlines were
   established in the preceding window. After the boundary, the same CLI stream

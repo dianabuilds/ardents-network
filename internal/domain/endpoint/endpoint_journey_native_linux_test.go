@@ -1341,9 +1341,14 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 	approvalRoots [2]string, input endpointfixture.JourneyStream, f *networkAdmissionFixture, proof *installedRecoverySpends,
 	exchange func(int, endpointfixture.PairMessage) endpointfixture.PairMessage) {
 	t.Helper()
-	// Provisioning happens in the preceding window before any active stream.
-	// Start the real workload near the boundary without correcting either live
-	// recipient's clock or extending the original Route deadline.
+	// Start publication as soon as both original participants are admitted.
+	// Worker activation and publication can take longer than the Reader lead.
+	published := exchange(0, endpointfixture.PairMessage{Operation: "stream-publish", Stream: &input, PermissionRollover: true})
+	if published.Link == "" || published.Original != identities[0] {
+		t.Fatal("original rollover Publisher did not expose its Link")
+	}
+	// Position the Reader connection near the boundary. Both paid JOIN sides
+	// and the first payload must still precede it.
 	start := rollover.boundary.Add(-35 * time.Second)
 	if time.Now().Before(start) {
 		timer := time.NewTimer(time.Until(start))
@@ -1355,11 +1360,7 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 		}
 	}
 	if !time.Now().Before(rollover.boundary) {
-		t.Fatal("invalid environment: original installed participants were not ready in the first test window")
-	}
-	published := exchange(0, endpointfixture.PairMessage{Operation: "stream-publish", Stream: &input, PermissionRollover: true})
-	if published.Link == "" || published.Original != identities[0] {
-		t.Fatal("original rollover Publisher did not expose its Link")
+		t.Fatal("invalid environment: the original Link was not ready for connection in the first test window")
 	}
 	empty := endpointfixture.JourneyStream{}
 	endpointfixture.SendPairMessage(t, peers[1], endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &empty, PermissionRollover: true})
