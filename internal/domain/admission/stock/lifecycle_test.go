@@ -22,6 +22,41 @@ func nextIntent(h *spendHostFixture) IssuanceIntent {
 		Selection: ExchangeBinding{ID: fixtureID(11), ProfileDigest: p.Digest}, Bootstrap: true, Deadline: h.now.Add(time.Minute)}
 }
 
+func TestDiscardKeepsActiveAttemptUntilFailedCompletionReturns(t *testing.T) {
+	o, h, _ := issuedStockFixture(t)
+	a, err := o.Begin(nextIntent(h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved := o.Status()
+	entered, release := make(chan struct{}), make(chan struct{})
+	o.observe = func() (admission.AuthorityFacts, time.Time, error) {
+		close(entered)
+		<-release
+		return h.ProfileLocked()
+	}
+	failure := errors.New("issuer transport failed")
+	completed := make(chan error, 1)
+	go func() { completed <- a.Complete(nil, failure) }()
+	<-entered
+	a.Discard()
+	active := o.Status(a)
+	close(release)
+	if err := <-completed; !errors.Is(err, failure) {
+		t.Fatalf("completion lost issuer failure: %v", err)
+	}
+	if active != reserved || !active.Busy || !active.Pending {
+		t.Fatalf("discard displaced an active completion: before=%+v during=%+v", reserved, active)
+	}
+	if pending := o.Status(a); pending.Busy || !pending.Pending || pending.Retry == nil {
+		t.Fatalf("failed completion did not leave a joined batch: %+v", pending)
+	}
+	a.Discard()
+	if after := o.Status(a); after.Pending || after.Busy || after.Retry != nil || after.Remaining != reserved.Remaining || after.BootstrapRemaining != reserved.BootstrapRemaining {
+		t.Fatalf("joined discard changed the debit or left the batch active: %+v", after)
+	}
+}
+
 func TestHolderBoundCompletionRefusesVerifiedTokensAfterOriginalLifetimeRetires(t *testing.T) {
 	for _, retired := range []bool{false, true} {
 		t.Run(map[bool]string{false: "live", true: "retired"}[retired], func(t *testing.T) {
@@ -154,6 +189,7 @@ func TestHolderRetryRevocationAndSingleCompletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.Discard()
 	again, retryEnd, err := retry.Request()
 	if err != nil || string(again) != string(raw) || retryEnd != end || o.Status().Remaining != before.Remaining {
 		t.Fatal("retry changed reservation/request/deadline", err)

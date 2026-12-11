@@ -45,47 +45,89 @@ func runInteractiveProductCommand(t *testing.T, directory, binary string, inputs
 
 func interactiveProductJSON(t *testing.T, terminal []byte) []byte {
 	t.Helper()
+	receipt, err := decodeInteractiveProductJSON(terminal, runtime.GOOS == "windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return receipt
+}
+
+func decodeInteractiveProductJSON(terminal []byte, conPTY bool) ([]byte, error) {
 	start := bytes.IndexByte(terminal, '{')
 	if start < 0 {
-		t.Fatalf("interactive product output lacks one JSON receipt: %q", terminal)
+		return nil, fmt.Errorf("interactive product output lacks one JSON receipt: %q", terminal)
 	}
 	content := terminal[start:]
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	var receipt, observation json.RawMessage
 	if err := decoder.Decode(&receipt); err != nil {
-		t.Fatal("terminal receipt", err)
+		return nil, fmt.Errorf("terminal receipt: %w", err)
 	}
+	content = content[decoder.InputOffset():]
+	if conPTY {
+		content = skipConPTYReceiptControls(content)
+	}
+	decoder = json.NewDecoder(bytes.NewReader(content))
 	if err := decoder.Decode(&observation); err != nil {
-		t.Fatal("terminal observation", err)
+		return nil, fmt.Errorf("terminal observation: %w", err)
 	}
-	if runtime.GOOS == "windows" && conPTYReceiptSuffix(content[decoder.InputOffset():]) {
-		return receipt
+	if conPTY && conPTYReceiptSuffix(content[decoder.InputOffset():]) {
+		return receipt, nil
 	}
 	var extra json.RawMessage
 	if err := decoder.Decode(&extra); err != io.EOF {
-		t.Fatalf("unexpected terminal suffix: %v", err)
+		return nil, fmt.Errorf("unexpected terminal suffix: %v", err)
 	}
-	return receipt
+	return receipt, nil
 }
 
-// ConPTY can show the cursor and reset input and focus modes at shutdown.
-// Only those terminal controls may follow the two decoded records.
-func conPTYReceiptSuffix(suffix []byte) bool {
+// ConPTY can show the cursor and reset input and focus modes as the console
+// flushes. Allow exactly those terminal controls between or after the records.
+func skipConPTYReceiptControls(content []byte) []byte {
 	for {
-		suffix = bytes.TrimLeft(suffix, " \t\r\n")
-		if len(suffix) == 0 {
-			return true
-		}
-		before := len(suffix)
+		content = bytes.TrimLeft(content, " \t\r\n")
+		before := len(content)
 		for _, control := range []string{"\x1b[?25h", "\x1b[?9001l", "\x1b[?1004l"} {
-			if rest, ok := bytes.CutPrefix(suffix, []byte(control)); ok {
-				suffix = rest
+			if rest, ok := bytes.CutPrefix(content, []byte(control)); ok {
+				content = rest
 				break
 			}
 		}
-		if len(suffix) == before {
-			return false
+		if len(content) == before {
+			return content
 		}
+	}
+}
+
+func conPTYReceiptSuffix(suffix []byte) bool {
+	return len(skipConPTYReceiptControls(suffix)) == 0
+}
+
+func TestInteractiveProductJSONConPTYRecordBoundary(t *testing.T) {
+	const receipt = `{"record_id":"original"}`
+	const observation = `{"operation":"custody.create-admission-authority","phase":"command","outcome":"completed"}`
+	for _, test := range []struct {
+		name, between, after string
+		conPTY, valid        bool
+	}{
+		{"records", "\r\n", "\r\n", false, true},
+		{"interleaved ConPTY resets", "\r\n\x1b[?25h\x1b[?1004l", "\x1b[?9001l", true, true},
+		{"interrupted control", "\r\n\x1b[?9001", "", true, false},
+		{"unknown control", "\x1b]0;unexpected title\x07", "", true, false},
+		{"unexpected third record", "\x1b[?25h", "\x1b[?1004l" + receipt, true, false},
+		{"controls outside ConPTY", "\x1b[?25h", "", false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			terminal := []byte(receipt + test.between + observation + test.after)
+			got, err := decodeInteractiveProductJSON(terminal, test.conPTY)
+			if test.valid {
+				if err != nil || string(got) != receipt {
+					t.Fatalf("receipt = %s / %v", got, err)
+				}
+			} else if err == nil {
+				t.Fatal("unexpected terminal stream accepted")
+			}
+		})
 	}
 }
 

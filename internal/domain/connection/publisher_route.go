@@ -55,7 +55,7 @@ func (owner *AuthenticatedAttachment) OpenPublisherStream(contract executionrunt
 type publisherRouteAcquisition struct{ handle *prefix.ResponderHandle }
 
 func (route *publisherRecoveryRoute) acquire(ctx context.Context) (*publisherRouteAcquisition, error) {
-	handle, err := route.responder.Acquire(ctx, nil)
+	handle, err := route.responder.Acquire(ctx, ctx, nil)
 	if err != nil {
 		// Acquisition can join a failed original Responder before its fresh
 		// preparation refuses. Keep that original outcome with the refusal;

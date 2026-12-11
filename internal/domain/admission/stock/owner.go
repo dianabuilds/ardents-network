@@ -3,6 +3,7 @@ package stock
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -322,9 +323,12 @@ type Status struct {
 	Accepted, Pending, Busy, Closed bool
 	Remaining                       [3]uint32
 	BootstrapRemaining              uint8
+	// Retry is a detached intent for the exact joined attempt supplied to Status.
+	Retry *IssuanceIntent `json:"-"`
 }
 
-func (o *Owner) Status() Status {
+// Status optionally observes whether one exact joined attempt can be retried.
+func (o *Owner) Status(attempt ...Attempt) Status {
 	if o == nil {
 		return Status{Closed: true}
 	}
@@ -335,6 +339,13 @@ func (o *Owner) Status() Status {
 		s.Accepted = p.HasAccepted()
 		s.Pending = p.HasPending()
 		s.BootstrapRemaining = p.BootstrapAllowance()
+		if len(attempt) == 1 && s.Pending && !s.Busy {
+			batch := p.pending
+			if latest := batch.latest; latest != nil && latest == attempt[0].state {
+				s.Retry = &IssuanceIntent{Challenges: slices.Clone(batch.Challenges), Selection: batch.Selection,
+					Bootstrap: batch.Bootstrap, Refill: batch.Refill, Deadline: latest.deadline, previous: latest.retry}
+			}
+		}
 		for i := range s.Remaining {
 			s.Remaining[i] = p.Remaining(uint8(i + 1))
 		}

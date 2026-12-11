@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,7 +74,7 @@ func TestRegistrationStockRetainsIssuerControlForNextForwardBothCarriers(t *test
 			// Two actual admitted exchanges leave one original issuer Control,
 			// matching the stock entering a later Publication refresh.
 			for range 2 {
-				if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil)); err != nil {
+				if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil, nil, nil)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -108,7 +110,7 @@ func TestRegistrationStockRetainsIssuerControlForNextForwardBothCarriers(t *test
 					StateDigest: f.profile.StateDigest, ProfileDigest: f.profile.Digest, RecipientNodeID: id,
 					RecipientDutyGeneration: member.DutyGeneration, ChannelNonce: [32]byte{1},
 					Deadline: plan.Deadline, Purpose: purpose}
-				if raw, err := flow.Present(ctx, hello); err != nil || len(raw) == 0 {
+				if raw, err := flow.Present(ctx, hello, nil); err != nil || len(raw) == 0 {
 					t.Fatal("genuine funded presentation", err)
 				}
 			}
@@ -134,18 +136,43 @@ func TestRegistrationStockRetainsIssuerControlForNextForwardBothCarriers(t *test
 	}
 }
 
+type issuanceReceipt struct {
+	request  []byte
+	deadline time.Time
+}
+
 func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T) {
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			x := newRouteIssuerFixture(t, carrier, nil, nil, nil, nil, true)
+			var observeForward, dropForward, dropControl atomic.Bool
+			forwardIssuance := make(chan issuanceReceipt, 4)
+			x := newRouteIssuerFixture(t, carrier, func(ctx context.Context, bootstrap bool, request, _ []byte) error {
+				if !bootstrap && observeForward.Load() {
+					batch, err := admission.DecodeClosedTokenBatch(request)
+					if err != nil {
+						return err
+					}
+					if batch.Class == uint8(admission.ForwardClass) {
+						deadline, _ := ctx.Deadline()
+						forwardIssuance <- issuanceReceipt{bytes.Clone(request), deadline}
+						if dropForward.CompareAndSwap(true, false) {
+							return io.ErrUnexpectedEOF
+						}
+					}
+					if batch.Class == uint8(admission.ControlClass) && dropControl.CompareAndSwap(true, false) {
+						return io.ErrUnexpectedEOF
+					}
+				}
+				return nil
+			}, nil, nil, nil, true)
 			f := x.network
-			holder := routePermissionStock(t, f, admission.AllocationUser, [3]uint32{12, 12, 0})
+			holder := routePermissionStock(t, f, admission.AllocationUser, [3]uint32{16, 12, 0})
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			root := t.TempDir()
 			plan := funding.Declaration{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"),
-				HostingRoot: processfixture.ProcessBudget(t), Domain: 1, Deadline: f.profile.NotAfter,
-				Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()}}
+				HostingRoot: processfixture.ProcessBudgetWithCapacity(t, 256), Domain: 1, Deadline: f.profile.NotAfter,
+				Work: hosting.Traffic{Tx: admission.ForwardClass.ByteLimit(), Rx: admission.ForwardClass.ByteLimit()}, Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()}}
 			installation, err := selection.OpenInstallation(selection.InstallationConfig{EntryRoot: plan.EntryRoot, Current: f.current})
 			if err != nil {
 				t.Fatal(err)
@@ -182,14 +209,116 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := opening.Flow.PrepareRoute(ctx, handle, opening.Leg.Interior, opening.Leg.Entry); err != nil {
+			view, err := f.current()
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := view.RetainDuty([32]byte{77}, view.ObservedAt())
+			if err != nil {
+				t.Fatal(err)
+			}
+			lookup := ardp.Hello{NetworkID: f.profile.NetworkID, StateGeneration: f.profile.StateGeneration, StateDigest: f.profile.StateDigest,
+				ProfileDigest: f.profile.Digest, RecipientNodeID: other.NodeID, RecipientDutyGeneration: other.RecordGeneration,
+				ChannelNonce: [32]byte{1}, Deadline: workUntil, Purpose: ardp.PurposeReachability}
+			raw, err := opening.Flow.Present(ctx, lookup, nil)
+			clear(raw)
+			if err != nil {
+				t.Fatal("cold lookup presentation:", err)
+			}
+			if err := opening.Flow.PrepareRoute(ctx, handle, opening.Leg.Interior, other); err != nil {
 				t.Fatal(err)
 			}
 			handle.Close()
-			if err := scope.Close(); err != nil {
+			pair, err := fundingChallenges(t, f, uint8(admission.ForwardClass), [][32]byte{opening.Leg.Entry.NodeID, opening.Leg.Interior.NodeID})
+			if err != nil {
 				t.Fatal(err)
 			}
+			assertPair := func() {
+				t.Helper()
+				preparation, err := holder.Prepare(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer preparation.Close()
+				twice := append(append([]token.ClosedTokenContext(nil), pair...), pair...)
+				if missing, err := preparation.Missing(twice); err != nil || !slices.Equal(missing, pair) {
+					t.Fatalf("wanted one unpresented Forward per original parent, deficit %d of %d: %v", len(missing), len(twice), err)
+				}
+			}
+			assertPair()
+			issuer := f.profile.IssuerNodeID
+			controls, err := fundingChallenges(t, f, uint8(admission.ControlClass), [][32]byte{issuer, issuer, issuer})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertControlDeficit := func(want int) {
+				t.Helper()
+				preparation, err := holder.Prepare(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer preparation.Close()
+				if missing, err := preparation.Missing(controls); err != nil || len(missing) != want {
+					t.Fatalf("issuer Control deficit = %d, want %d: %v", len(missing), want, err)
+				}
+			}
+			assertControlDeficit(1)
+			// Add one genuine issuer Control before the measured sequence.
+			if err := opening.Physical.Issue(ctx, workUntil, funding.IssuerPreparation(ctx, fundingAuthority(f.authority),
+				holder, opening.Leg, uint8(admission.ControlClass), [][32]byte{issuer, issuer}, nil, nil)); err != nil {
+				t.Fatal(err)
+			}
+			assertControlDeficit(0)
+			beforeRefill := holder.Status()
+			issuerAdmissions := x.issuerAdmissions.Load()
+			observeForward.Store(true)
+			dropForward.Store(true)
+			if err := opening.Physical.Replenish(ctx); err == nil {
+				t.Fatal("first parent refill unexpectedly completed")
+			}
+			pending := holder.Status()
+			if ctx.Err() != nil || !pending.Pending || pending.Busy ||
+				pending.Remaining[1] != beforeRefill.Remaining[1]-1 || x.issuerAdmissions.Load() != issuerAdmissions+1 {
+				t.Fatalf("failed exchange did not retain one admitted Forward request: %+v", pending)
+			}
+			assertControlDeficit(1)
+
+			// The exact Forward retry spends the second Control. If the next
+			// parent can spend the last one on its top-up, lose that response.
+			dropControl.Store(true)
+			refillErr := opening.Physical.Replenish(ctx)
+			reserved := holder.Status()
+			if len(forwardIssuance) != 2 {
+				t.Fatalf("want failed Forward request and its retry, got %d", len(forwardIssuance))
+			}
+			first, retry := <-forwardIssuance, <-forwardIssuance
+			if !bytes.Equal(first.request, retry.request) || first.deadline.IsZero() || !first.deadline.Equal(retry.deadline) {
+				t.Fatal("Reader did not retry the exact Forward request under its original deadline")
+			}
+			if !reserved.Pending || reserved.Busy || reserved.Remaining[0] != pending.Remaining[0]-3 ||
+				reserved.Remaining[1] != pending.Remaining[1] {
+				t.Fatal("retry or top-up changed the wrong allocation debit", pending, reserved)
+			}
+			// The live owner can reenter, but its retained top-up cannot bypass
+			// the presentation floor or reserve another allocation.
+			retryErr := opening.Physical.Replenish(ctx)
+			if !errors.Is(refillErr, stock.ErrRetainedIssuerControl) || !errors.Is(retryErr, stock.ErrRetainedIssuerControl) ||
+				x.issuerAdmissions.Load() != issuerAdmissions+2 || !dropControl.Load() || holder.Status() != reserved {
+				t.Error("refill top-up or its retry spent the successor Control", refillErr, retryErr, holder.Status())
+			}
+			observeForward.Store(false)
+			assertControlDeficit(2)
+			assertPair()
+			closeErr := scope.Close()
+			cleanup, joined := scope.CleanupResult()
+			if cleanup != nil || !joined {
+				t.Fatal("original refused scope did not join:", errors.Join(closeErr, cleanup))
+			}
+			opening.RetireIssuance()
 			before := holder.Status()
+			if before.Pending || before.Busy || before.Remaining != reserved.Remaining || before.BootstrapRemaining != reserved.BootstrapRemaining {
+				t.Fatal("joined Source must erase only its own incomplete batch and retain the debit", before, reserved)
+			}
 			if before.BootstrapRemaining != 0 {
 				t.Fatal("original bootstrap was not consumed")
 			}
@@ -200,9 +329,7 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			if err != nil {
 				t.Fatal("next Source attempted exhausted cold bootstrap", err)
 			}
-			if err := next.Physical.Close(); err != nil {
-				t.Fatal(err)
-			}
+			defer next.Physical.Close()
 			if next.WorkUntil != workUntil || !sameRetainedReaderPair(next.Leg, opening.Leg) {
 				t.Fatal("funded Reader changed its bounds or retained pair")
 			}
@@ -211,6 +338,152 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			}
 			if x.bootstrapIssues.Load() != 2 || holder.Status().BootstrapRemaining != 0 || holder.Status().Remaining != before.Remaining {
 				t.Fatal("next admitted Source reset bootstrap or allocated more quota", holder.Status())
+			}
+			lookup.ChannelNonce = [32]byte{2}
+			admittedBeforeLookup := x.issuerAdmissions.Load()
+			raw, err = next.Flow.Present(nextCaller, lookup, nil)
+			clear(raw)
+			if err != nil {
+				t.Fatal("next lookup presentation after retiring the original batch:", err)
+			}
+			if after := holder.Status(); x.issuerAdmissions.Load() != admittedBeforeLookup+1 ||
+				after.Remaining[0] != before.Remaining[0]-2 || after.Remaining[1] != before.Remaining[1] ||
+				after.BootstrapRemaining != 0 {
+				t.Fatal("successor lookup did not issue through the retained Control exactly once", before, after)
+			}
+			if err := next.Physical.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestPublisherJoinedFailedIssuanceDoesNotBlockNextPreparation(t *testing.T) {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
+		t.Run(string(carrier), func(t *testing.T) {
+			var drop, observe atomic.Bool
+			forwardIssuance := make(chan issuanceReceipt, 4)
+			x := newRouteIssuerFixture(t, carrier, func(ctx context.Context, bootstrap bool, request, _ []byte) error {
+				if !bootstrap && observe.Load() {
+					batch, err := admission.DecodeClosedTokenBatch(request)
+					if err != nil {
+						return err
+					}
+					if batch.Class == uint8(admission.ForwardClass) {
+						deadline, _ := ctx.Deadline()
+						forwardIssuance <- issuanceReceipt{bytes.Clone(request), deadline}
+						if drop.CompareAndSwap(true, false) {
+							return io.ErrUnexpectedEOF
+						}
+					}
+				}
+				return nil
+			}, nil, nil, nil, true)
+			f := x.network
+			holder := routePermissionStock(t, f, admission.AllocationPublisher, [3]uint32{16, 16, 4})
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+			defer cancel()
+			root := t.TempDir()
+			plan := funding.Declaration{
+				EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"),
+				HostingRoot: processfixture.ProcessBudget(t), Domain: 1,
+				Deadline:    time.Now().Add(24 * time.Second).UTC().Truncate(time.Second),
+				Work:        hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20},
+				Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()},
+			}
+			selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer selected.Close()
+			budget, err := hosting.Open(plan.HostingRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer budget.Close()
+			authority := fundingAuthority(f.authority)
+			source, leg, flow, err := funding.OpenSource(ctx, plan.Plan(), selected, budget, authority, holder, 4, true, func(err error) {
+				if err != nil {
+					t.Error(err)
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer source.Close()
+			scope, err := prefix.NewSourceScope(ctx, source, func(caller context.Context) (prefix.Config, error) {
+				return funding.PrepareSelectedPrefix(caller, plan.Plan(), leg, budget, authority, holder)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer scope.Close()
+			handle, err := scope.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer handle.Close()
+			view, err := f.current()
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := view.RetainDuty([32]byte{77}, view.ObservedAt())
+			if err != nil {
+				t.Fatal(err)
+			}
+			firstEnd := time.Now().Add(17 * time.Second).UTC().Truncate(time.Second)
+			first, retireFirst := context.WithDeadline(ctx, firstEnd)
+			defer retireFirst()
+			before := holder.Status()
+			observe.Store(true)
+			drop.Store(true)
+			if err := flow.PrepareJoin(first, handle, other, nil); err == nil {
+				t.Fatal("first issuer unexpectedly delivered its signed result")
+			}
+			refused := holder.Status()
+			if !refused.Pending || refused.Busy || first.Err() != nil || refused.Remaining[1] != before.Remaining[1]-1 {
+				t.Fatal("first live caller did not retain its physically joined request", refused, first.Err())
+			}
+			competing, cancelCompeting := context.WithDeadline(ctx, firstEnd)
+			defer cancelCompeting()
+			if err := flow.PrepareJoin(competing, handle, other, nil); err == nil || holder.Status() != refused {
+				t.Fatal("identical intent displaced the live caller's exact retry", err)
+			}
+			cancelCompeting()
+			if err := flow.PrepareJoin(first, handle, other, nil); err != nil {
+				t.Fatal("live Publisher issuer retry:", err)
+			}
+			if after := holder.Status(); after.Pending || after.Remaining[1] != refused.Remaining[1] {
+				t.Fatal("exact Publisher retry changed its Forward debit", refused, after)
+			}
+
+			drop.Store(true)
+			if err := flow.PrepareJoin(first, handle, leg.Entry, nil); err == nil {
+				t.Fatal("another issuer response unexpectedly delivered")
+			}
+			retained := holder.Status()
+			if !retained.Pending || retained.Busy || retained.Remaining[1] != refused.Remaining[1]-1 {
+				t.Fatal("retired request did not leave its original debit", retained)
+			}
+			retireFirst()
+			secondEnd := firstEnd.Add(3 * time.Second)
+			second, retireSecond := context.WithDeadline(ctx, secondEnd)
+			defer retireSecond()
+			if err := flow.PrepareJoin(second, handle, leg.Entry, nil); err != nil {
+				t.Fatal("the next Publisher request could not issue on the retained Source:", err)
+			}
+			if after := holder.Status(); after.Pending || after.Remaining[1] != retained.Remaining[1]-1 || after.BootstrapRemaining != refused.BootstrapRemaining {
+				t.Fatal("new issue did not preserve both debits and Bootstrap allowance", retained, after)
+			}
+			if len(forwardIssuance) != 4 {
+				t.Fatalf("expected four Forward exchanges, got %d", len(forwardIssuance))
+			}
+			original, retry := <-forwardIssuance, <-forwardIssuance
+			retired, replacement := <-forwardIssuance, <-forwardIssuance
+			if !bytes.Equal(original.request, retry.request) || !original.deadline.Equal(firstEnd) ||
+				!retry.deadline.Equal(firstEnd) || !retired.deadline.Equal(firstEnd) ||
+				!replacement.deadline.Equal(secondEnd) || bytes.Equal(retired.request, replacement.request) {
+				t.Fatal("Publisher retry or replacement changed its request ownership or deadline")
 			}
 		})
 	}
@@ -311,7 +584,7 @@ func TestFundedSourceBootstrapAndAdmittedIssuanceBothCarriers(t *testing.T) {
 				t.Fatal("two prepared openings repeated issuance or changed finite allowance", x.ordinaryIssues.Load(), holder.Status())
 			}
 			// Replenish the consumed rights through a separate genuine exchange.
-			if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil)); err != nil {
+			if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil, nil, nil)); err != nil {
 				t.Fatal("actual admitted issuer exchange", err)
 			}
 			if x.ordinaryIssues.Load() != 2 || x.bootstrapIssues.Load() != 2 || holder.Status().Remaining[1] != 2 {
@@ -448,7 +721,7 @@ func TestFundedPresentationDoesNotPrepareAfterAuthorityFailure(t *testing.T) {
 		StateDigest: f.profile.StateDigest, ProfileDigest: f.profile.Digest, RecipientNodeID: f.receiver.NodeID,
 		RecipientDutyGeneration: f.receiver.DutyGeneration, ChannelNonce: [32]byte{1},
 		Deadline: time.Now().Add(5 * time.Second).UTC().Truncate(time.Second), Purpose: ardp.PurposeDataJoin}
-	raw, err := flow.Present(ctx, hello)
+	raw, err := flow.Present(ctx, hello, nil)
 	if !f.clockUnavailable.Load() || len(raw) != 0 || err == nil || err.Error() == "stock preparation unavailable" {
 		t.Fatal("fresh Stock authority failure reached preparation or returned bytes", err)
 	}

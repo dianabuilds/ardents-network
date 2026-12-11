@@ -27,6 +27,8 @@ type IssuerBinding struct {
 type IssuerBatch struct {
 	Request  []byte
 	Deadline time.Time
+	// Present optionally supplies the local Stock presentation for this exchange.
+	Present  role.Presentation
 	Complete func(payload []byte, exchangeErr error, check func() error) error
 }
 
@@ -150,7 +152,7 @@ func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerB
 	if err != nil {
 		return err
 	}
-	conn, _, err := p.presentRoleLane(ctx, caller, lane, authority, member, ardp.PurposeIssuer, end, end, p.bootstrap)
+	conn, _, err := p.presentRoleLane(ctx, caller, lane, authority, member, ardp.PurposeIssuer, end, end, p.bootstrap, batch.Present)
 	if conn != nil {
 		defer func() { result = errors.Join(result, conn.Close()) }()
 	}

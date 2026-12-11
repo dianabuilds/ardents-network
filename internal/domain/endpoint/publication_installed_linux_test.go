@@ -643,6 +643,19 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 		}
 		if reservations[f.profile.IssuerNodeID] != nil {
 			config.ReserveBootstrap = func(ctx context.Context, end time.Time) (func() error, error) {
+				if evidence != nil && evidence.recovery != nil && member.RoleDomain == 1 && member.Subrole == 1 {
+					proof := evidence.recovery
+					// Schedule the two fresh Entry arrivals independently of
+					// the issuer's deliberate busy refusal for Bootstrap.
+					if proof.rolloverFirstRefill != nil && !time.Now().Before(proof.rolloverBoundary) &&
+						proof.rolloverEntryBootstraps.Add(1) > 1 {
+						select {
+						case <-proof.rolloverFirstRefill:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					}
+				}
 				return networkTestReservation(t, budget, end)
 			}
 		}
@@ -672,7 +685,24 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 					if bootstrap {
 						kind = quota.Bootstrap
 					}
-					return issuing.IssueCurrent(ctx, batch, kind).BatchResponse(ctx)
+					result := issuing.IssueCurrent(ctx, batch, kind)
+					if proof := evidence.recovery; bootstrap && result.Response != nil && !proof.rolloverBoundary.IsZero() {
+						request, err := admission.DecodeClosedTokenBatch(batch)
+						if err != nil {
+							return nil, err
+						}
+						if request.WindowStart.Equal(proof.rolloverBoundary) {
+							issued, err := admission.DecodeClosedTokenBatchResult(result.Response)
+							if err != nil {
+								return nil, err
+							}
+							if issued.Status == admission.ClosedTokenIssued {
+								key := [2][32]byte{request.Permission.PermissionID, request.RequestID}
+								proof.rolloverBootstrap.Store(key, rolloverBootstrapBatch{class: request.Class, count: len(issued.Signatures)})
+							}
+						}
+					}
+					return result.BatchResponse(ctx)
 				}
 			}
 		}

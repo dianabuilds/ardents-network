@@ -167,6 +167,29 @@ func TestLanePhysicalReturnWaitsForFinishAndRunsOutsideLock(t *testing.T) {
 	}
 }
 
+func TestNestedInterruptionPreservesOriginalRequest(t *testing.T) {
+	caller, retire := context.WithCancel(t.Context())
+	defer retire()
+	preparing, stopPreparing := context.WithCancel(caller)
+	defer stopPreparing()
+	preparation := WithRequest(caller, preparing)
+	refilling, stopRefilling := context.WithCancel(preparation)
+	stopRefilling()
+	refill := WithRequest(preparation, refilling)
+	original := refill.(requestContext).OriginalRequest()
+	if original != caller || original.Err() != nil || refill.Err() != context.Canceled {
+		t.Fatalf("refill interruption changed original ownership: original=%v work=%v", original.Err(), refill.Err())
+	}
+	stopPreparing()
+	if original.Err() != nil || preparation.Err() != context.Canceled {
+		t.Fatalf("preparation interruption changed original ownership: original=%v work=%v", original.Err(), preparation.Err())
+	}
+	retire()
+	if original.Err() != context.Canceled {
+		t.Fatal("the original caller's retirement was lost")
+	}
+}
+
 func TestOPENRetainsOriginalCallerDeadlineAfterDerivedCancellation(t *testing.T) {
 	physical := newLifecycleConn(false)
 	s := New(context.Background(), physical, time.Now().Add(time.Minute), 32<<20, nil, false, &Budget{maximum: 64 << 20}, nil)

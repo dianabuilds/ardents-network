@@ -60,16 +60,20 @@ func markServiceByteStreamFailure(err error) error {
 
 // The Reader can identify its own holder's typed refusal. Use the original
 // Attachment cause because a later attempt can fail for a different reason.
-func admissionControlFailureReason(err error) string {
-	if errors.Is(connection.RecoveryAttachmentCause(err), admission.ErrControlIssuanceExhausted) {
+func admissionFailureReason(err error) string {
+	cause := connection.RecoveryAttachmentCause(err)
+	switch {
+	case errors.Is(cause, admission.ErrControlIssuanceExhausted):
 		return "Service Connection recovery bound reached after its Admission Control budget was exhausted"
+	case errors.Is(cause, admission.ErrForwardIssuanceExhausted):
+		return "Service Connection recovery bound reached after its Admission Forward budget was exhausted"
 	}
 	return ""
 }
 
 func byteStreamFailureReason(err error) string {
 	if failure, ok := errors.AsType[serviceByteStreamFailure](filetransfer.ByteStreamCause(err)); ok {
-		if reason := admissionControlFailureReason(failure.cause); reason != "" {
+		if reason := admissionFailureReason(failure.cause); reason != "" {
 			return reason
 		}
 		if reason := connection.StreamFailureReason(failure.cause); reason != "" {
@@ -124,7 +128,7 @@ func newByteStreamResult(original context.Context, check func() error, pending *
 					if open && outcome.Reason != "" {
 						reason = outcome.Reason
 					}
-					if joinedReason := admissionControlFailureReason(pending.service.Close()); joinedReason != "" {
+					if joinedReason := admissionFailureReason(pending.service.Close()); joinedReason != "" {
 						reason = joinedReason
 					}
 				}
