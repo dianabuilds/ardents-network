@@ -1,5 +1,7 @@
 # Private admission in the closed successor
 
+[ADR-0140](../adr/0140-renew-admission-on-live-connections.md) selects authenticated renewal of Admission, same-Instance authority and live Connection leases for continuous file transfer. Installed evidence applies to the exercised artifact.
+
 Status: **closed-network design contract** for the
 [selected workload](../product/protected-service-workload.md).
 Public entitlement and autonomous issuer eligibility remain R-149.

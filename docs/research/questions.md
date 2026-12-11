@@ -5,3 +5,5 @@
 [R-173](records/r-173-node-carrier-data.md) asks whether a dedicated Node Carrier data path can remove layered flow control while preserving authority, paid work and bounded memory.
 
 [R-174](records/r-174-live-network-observation.md) asks whether a live authenticated Network State can remove repeated durable profile reads and materially accelerate a complete installed transfer.
+
+[R-177](records/r-177-closed-admission-authorization-and-capacity.md) selects continuing file-transfer Admission under [ADR-0140](../adr/0140-renew-admission-on-live-connections.md).
