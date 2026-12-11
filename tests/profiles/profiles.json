@@ -732,7 +732,7 @@
         "POSIX shell with id, mktemp, and rm",
         "unprivileged Docker client with a reachable daemon",
         "preinstalled golang:1.26.8 image",
-        "local Go 1.26.8 toolchain and populated immutable module cache"
+        "local Go toolchain satisfying the root go.mod and populated immutable module cache"
       ],
       "invalid_environment": "the selected Linux/Docker Service Credential response profile is unavailable",
       "timeout": "2m"
