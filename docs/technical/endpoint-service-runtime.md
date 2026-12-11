@@ -237,7 +237,12 @@ issuance policy and the original whole-operation deadline. Existing Forward
 Stock requires no additional issuer Control reserve; missing Forward is funded
 through the existing class-specific exchanges. Preparation also leaves one
 unpresented Forward for each original Source parent so a later Reader Job can
-open its own Source through the retained pair. A live Reader parent refill
+open its own Source through the retained pair. Reader preparation also keeps
+one unpresented Control for the Descriptor lookup on a replacement Source.
+The signed member inventory selects the resolution duty. Preparation issues
+only missing stock from the same allocation. The replacement checks the duty
+again and spends the token at its own HELLO before preparing its Introduction
+and JOIN. A live Reader parent refill
 uses a separate Forward for the same recipient, issuing it through that exact
 Source if needed. Stock leaves the successor token unpresented even when the
 refill lacks allocation. A Reader keeps issuer Control for the successor

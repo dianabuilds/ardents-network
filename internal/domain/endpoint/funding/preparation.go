@@ -290,7 +290,13 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	}
 	controls := [][32]byte{introduction.NodeID, flow.issuer}
 	if flow.reader {
-		controls = append(controls, flow.issuer)
+		resolution, err := flow.leg.ResolutionDuty(view, flow.plan.Exclusions)
+		if err != nil {
+			return err
+		}
+		// A replacement Source needs a fresh Descriptor lookup before its
+		// next Route preparation. Retain one paid Control at that duty.
+		controls = append(controls, flow.issuer, resolution.NodeID)
 	}
 	if len(missingForward) != 0 {
 		controls = append(controls, flow.issuer)
