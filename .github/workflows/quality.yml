@@ -28,7 +28,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
           cache: true
       - name: Select affected tests and consumers
         id: selection
@@ -87,7 +87,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
           cache: true
       - name: Install standard Go diagnostic parsers
         if: matrix.diagnostic_parsers
@@ -160,7 +160,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
           cache: true
       - name: Install pinned quality tools
         run: make tools-install
@@ -183,7 +183,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
           cache: true
       - name: Install parsers for the diagnostic command tests
         run: |
@@ -248,7 +248,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
           cache: true
       - name: Build every package for the target platform
         run: go build ./...

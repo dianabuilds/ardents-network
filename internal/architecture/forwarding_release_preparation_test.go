@@ -57,9 +57,9 @@ with tempfile.TemporaryDirectory() as temporary:
     root = pathlib.Path(temporary).resolve()
     source = root / "third_party" / "quic-go"
     source.mkdir(parents=True)
-    (root / "go.mod").write_text("module example.test/build\n\ngo 1.27.4\n\nrequire github.com/quic-go/quic-go v0.66.0\n\nreplace github.com/quic-go/quic-go => ./third_party/quic-go\n")
+    (root / "go.mod").write_text("module example.test/build\n\ngo 1.27.5\n\nrequire github.com/quic-go/quic-go v0.66.0\n\nreplace github.com/quic-go/quic-go => ./third_party/quic-go\n")
     (root / "main.go").write_text('package main\nimport "github.com/quic-go/quic-go"\nfunc main() { _ = quic.Value }\n')
-    (source / "go.mod").write_text("module github.com/quic-go/quic-go\n\ngo 1.27.4\n")
+    (source / "go.mod").write_text("module github.com/quic-go/quic-go\n\ngo 1.27.5\n")
     (source / "quic.go").write_text("package quic\nconst Value = 1\n")
     env = dict(os.environ, GOWORK="off", GOPROXY="off", GOSUMDB="off", GOENV="off", GOFLAGS="")
     raw = subprocess.check_output(["go", "list", "-deps", "-json", "."], cwd=root, env=env)
