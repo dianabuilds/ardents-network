@@ -57,6 +57,13 @@ go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/e
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointByteStreamContinuation$' -v -count=1 -timeout=25m
 ```
 
+Run `TestNativeInstalledEndpointFileAttachmentLoss` with the same command,
+tags and guest pair. Each Carrier subtest interrupts the actual Rendezvous
+after a paid refill during the installed file read and reopens the same duty
+over its original spend and Hosting roots. The same CLI invocation must
+return the complete digest and Terminal, with four distinct JOIN side
+admissions across the original and replacement and zero retained reserve.
+
 These size-matched measurements diagnose a particular pair. The 60-second
 qualification workloads, paired baseline drift, per-direction p05 and network
 conditions are defined in [NET-14D and NET-14AF](../product/functional-map.md).

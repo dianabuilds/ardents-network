@@ -28,7 +28,12 @@ func installedServiceNetwork(t *testing.T, carrier string, evidence ...*installe
 	if len(evidence) == 1 {
 		observed = evidence[0]
 	}
-	installedPublisherReceiversObserved(t, f, reservations, certificates, store, observed, nil, nil)
+	if observed != nil && observed.fileLoss != nil {
+		loss := observed.fileLoss
+		installedPublisherReceiversObserved(t, f, reservations, certificates, store, observed, loss.expectedClose, loss.observe)
+	} else {
+		installedPublisherReceiversObserved(t, f, reservations, certificates, store, observed, nil, nil)
+	}
 	return f, store
 }
 

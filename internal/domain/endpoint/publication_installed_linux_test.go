@@ -576,6 +576,7 @@ func installedPublisherNetwork(t *testing.T, carrier transport.CarrierProfile, i
 
 // Receiver evidence belongs to the installed scenario that requests it.
 type installedReceiverEvidence struct {
+	fileLoss          *installedFileAttachmentLoss
 	verifyReopen      bool
 	recovery          *installedRecoverySpends
 	afterJoin         []func() int
@@ -647,10 +648,10 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 					proof := evidence.recovery
 					// Schedule the two fresh Entry arrivals independently of
 					// the issuer's deliberate busy refusal for Bootstrap.
-					if proof.rolloverFirstRefill != nil && !time.Now().Before(proof.rolloverBoundary) &&
+					if !proof.rolloverBoundary.IsZero() && !time.Now().Before(proof.rolloverBoundary) &&
 						proof.rolloverEntryBootstraps.Add(1) > 1 {
 						select {
-						case <-proof.rolloverFirstRefill:
+						case <-proof.firstJoinRefill:
 						case <-ctx.Done():
 							return nil, ctx.Err()
 						}

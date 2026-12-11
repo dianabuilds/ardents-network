@@ -53,8 +53,8 @@ type installedRecoverySpends struct {
 	joinDeadlines           sync.Map // Only used by the installed rollover profile.
 	rolloverBootstrap       sync.Map // [Permission ID, Request ID] to the committed fresh-window batch.
 	rolloverEntryBootstraps atomic.Int32
-	rolloverFirstRefill     chan struct{}
-	rolloverUnblock         sync.Once
+	firstJoinRefill         chan struct{}
+	notifyFirstJoinRefill   sync.Once
 	invalidWindow           atomic.Bool
 }
 
@@ -76,8 +76,8 @@ func (proof *installedRecoverySpends) observeRefill(refill receiver.Refill, id [
 			}
 			proof.joinRefillSides.Store(channel.Binding, struct{}{})
 			proof.joinRefilled.Add(1)
-			if proof.rolloverFirstRefill != nil {
-				proof.rolloverUnblock.Do(func() { close(proof.rolloverFirstRefill) })
+			if proof.firstJoinRefill != nil {
+				proof.notifyFirstJoinRefill.Do(func() { close(proof.firstJoinRefill) })
 			}
 		}
 		return grant, err
