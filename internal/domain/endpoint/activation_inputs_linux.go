@@ -38,7 +38,7 @@ func prepareActivationInputs(ctx context.Context, directory *os.File, roles []st
 	}
 	current, err := root.Stat(".")
 	if err != nil || !os.SameFile(original, current) {
-		return errors.New("Admission activation directory changed")
+		return errors.New("admission activation directory changed")
 	}
 	for _, role := range roles {
 		registration := activationRegistration{Schema: "ardents-admission-registration-v1", Network: hex.EncodeToString(facts.NetworkID[:]),

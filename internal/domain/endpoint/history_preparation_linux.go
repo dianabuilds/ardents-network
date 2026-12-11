@@ -56,7 +56,7 @@ func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bund
 		for _, other := range []string{plan.SnapshotRoot, plan.PublicationRoot, plan.ServiceInstanceRoot, plan.ApplicationSocket, plan.AdministrationSocket,
 			plan.ReaderPermission.RequestPath, plan.ReaderPermission.ResponsePath, plan.PublisherPermission.RequestPath, plan.PublisherPermission.ResponsePath} {
 			if other != "" && !pathsyntax.DisjointRoots(activationRoot, other) {
-				return errors.New("Admission activation directory overlaps a participant path")
+				return errors.New("admission activation directory overlaps a participant path")
 			}
 		}
 		paths = append(paths, activationRoot)
