@@ -437,6 +437,14 @@ compiler and dependency evidence. On macOS/arm64 with the selected SDK,
 `go mod verify` passed, and govulncheck v1.8.0 found no vulnerabilities
 with either `govulncheck ./...` or `govulncheck -test ./...`.
 
+The [Go TLS change](https://go.googlesource.com/go/+/9d5807a09a78d0e3f106055885b77e65f80f7af4)
+puts P-384 in the default first ClientHello. The upstream quic-go v0.66.0
+HelloRetryRequest fixture has a P-384-only server and asserts a second
+ClientHello. Its dedicated test process uses `tlsdemote256ecc=0` to
+supply the initial key shares expected by that fixture, following Go's own
+BoGo retry test. The remainder of the upstream test inventory runs with
+the ordinary SDK settings. Review this fixture selection on upstream renewal.
+
 ## Go standard-library security renewal
 
 Reviewed 2026-11-12 after the normal vulnerability gate reported
