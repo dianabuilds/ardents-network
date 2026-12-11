@@ -4031,9 +4031,11 @@ that participant:
 - `TestNativeInstalledEndpointPermissionRollover` uses the same two disposable
   host managers and controller with `ARDENTS_XH_ROLLOVER_CARRIER` set to the
   selected TCP/TLS or QUIC Carrier. Run each Carrier in a fresh pair. The
-  controller positions both guest clocks before creating signed Network inputs,
-  pauses the Publisher after its first bounded payload prefix, and verifies that
-  both original JOIN side admissions and original absolute deadlines were
+  controller selects the next UTC hour that leaves 210 seconds for setup, using
+  its guest clock after staging the binaries. It positions both guests 210 seconds
+  before the boundary, then creates the signed Network inputs. It pauses the
+  Publisher after its first bounded payload prefix and verifies that both
+  original JOIN side admissions and original absolute deadlines were
   established in the preceding window. After the boundary, the same CLI stream
   sends a second bounded portion from its existing reserve while the fresh
   Permissions are still pending. The controller then approves the original

@@ -1270,7 +1270,7 @@ func TestNativeInstalledEndpointPermissionRollover(t *testing.T) {
 		t.Fatal("invalid environment: select the TCP/TLS or QUIC rollover Carrier")
 	}
 	streams := continuationFile()
-	rollover := &installedPermissionRollover{carrier: carrier, boundary: time.Date(2027, 1, 2, 4, 0, 0, 0, time.UTC)}
+	rollover := &installedPermissionRollover{carrier: carrier}
 	t.Run(string(carrier), func(t *testing.T) { runCrossHostJourney(t, &streams, false, rollover) })
 }
 
@@ -1279,7 +1279,38 @@ type installedPermissionRollover struct {
 	boundary time.Time
 }
 
-func (rollover installedPermissionRollover) positionGuests(t *testing.T, publisherSSH string) {
+const rolloverSetupLead = 210 * time.Second
+
+// Select a whole UTC hour that leaves the full setup interval in front of it.
+func nextRolloverBoundary(now time.Time) time.Time {
+	boundary := now.UTC().Truncate(time.Hour).Add(time.Hour)
+	if boundary.Sub(now) < rolloverSetupLead {
+		boundary = boundary.Add(time.Hour)
+	}
+	return boundary
+}
+
+func TestRolloverBoundaryUsesGuestTime(t *testing.T) {
+	midnight := time.Date(2031, time.January, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want time.Time
+	}{
+		{"previous day", midnight.Add(-time.Hour), midnight},
+		{"exact setup interval", midnight.Add(-rolloverSetupLead), midnight},
+		{"too late for setup", midnight.Add(-rolloverSetupLead + time.Nanosecond), midnight.Add(time.Hour)},
+		{"next day", midnight, midnight.Add(time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nextRolloverBoundary(tc.at); got != tc.want {
+				t.Fatalf("boundary at %v = %v, want %v", tc.at, got, tc.want)
+			}
+		})
+	}
+}
+
+func (rollover *installedPermissionRollover) positionGuests(t *testing.T, publisherSSH string) {
 	t.Helper()
 	if os.Getenv("ARDENTS_DISPOSABLE_TEST_GUEST") != "1" {
 		t.Fatal("invalid environment: disposable controller guest required")
@@ -1288,7 +1319,8 @@ func (rollover installedPermissionRollover) positionGuests(t *testing.T, publish
 	for _, host := range []string{"", publisherSSH} {
 		rollover.run(t, t.Context(), host, checkGuest)
 	}
-	position := rollover.boundary.Add(-210 * time.Second).Format(time.RFC3339)
+	rollover.boundary = nextRolloverBoundary(time.Now())
+	position := rollover.boundary.Add(-rolloverSetupLead).Format(time.RFC3339)
 	for _, host := range []string{publisherSSH, ""} {
 		rollover.run(t, t.Context(), host, fmt.Sprintf("%s && date -u -s %s -Ins", checkGuest, position))
 	}
