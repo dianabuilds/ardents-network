@@ -13,13 +13,15 @@ import (
 )
 
 type sourceResult struct {
-	index        int
-	slot         int
-	decision     epoch.Decision
-	history      []*epoch.Decision
-	historyErr   error
-	observations [4]byte
-	err          error
+	index            int
+	slot             int
+	decision         epoch.Decision
+	history          []*epoch.Decision
+	historyErr       error
+	profile          []byte
+	profileRequested bool
+	observations     [4]byte
+	err              error
 }
 
 var errStateClosed = errors.New("network state is closed")
@@ -136,8 +138,12 @@ func (s *State) fetchAndVerify(ctx context.Context, index int, current *epoch.De
 
 	observations := [4]byte{}
 	resultIndex, outcomeIndex := index, index
+	operation := "latest"
+	if current != nil && s.config.acceptedProfile == closedRouteProfile && !s.config.clock().Before(current.Header.ValidUntil) {
+		operation = "latest-profile"
+	}
 	response, err := s.fetchSource(ctx, index, source2.Message{
-		Operation: "latest", NetworkDigest: source2.NetworkDigest(s.config.networkID),
+		Operation: operation, NetworkDigest: source2.NetworkDigest(s.config.networkID),
 		MaterialIndex: s.config.sourceInfo.MaterialIndex,
 	})
 	if err != nil && response.ObjectDigest != [32]byte{} {
@@ -162,7 +168,15 @@ func (s *State) fetchAndVerify(ctx context.Context, index int, current *epoch.De
 	if err != nil {
 		return failedSourceResult(resultIndex, outcomeIndex, observations, err)
 	}
-	bundle, err := source2.DecodeBundle(response.Payload)
+	payload := response.Payload
+	var profile []byte
+	if operation == "latest-profile" && outcomeIndex == index {
+		payload, profile, err = source2.SplitProfile(payload)
+		if err != nil {
+			return failedSourceResult(resultIndex, outcomeIndex, observations, err)
+		}
+	}
+	bundle, err := source2.DecodeBundle(payload)
 	if err != nil {
 		return failedSourceResult(resultIndex, outcomeIndex, observations, err)
 	}
@@ -178,7 +192,7 @@ func (s *State) fetchAndVerify(ctx context.Context, index int, current *epoch.De
 			fmt.Errorf("%w: source header digest disagrees with its authenticated Epoch", errSourceObjectMismatch))
 	}
 	observations[outcomeIndex] = journal.OutcomeValid
-	result := sourceResult{index: resultIndex, slot: outcomeIndex, decision: decision, observations: observations}
+	result := sourceResult{profileRequested: operation == "latest-profile", profile: profile, index: resultIndex, slot: outcomeIndex, decision: decision, observations: observations}
 	if s.config.acceptedProfile == closedRouteProfile && current != nil && !s.config.clock().Before(current.Header.ValidUntil) && outcomeIndex == index {
 		s.collectEpochHistory(ctx, index, current, &result)
 	}

@@ -9,6 +9,7 @@ import (
 
 	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
+	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/durable"
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
 )
@@ -129,4 +130,122 @@ func closedProfileGeneration(encoded string) ([32]byte, error) {
 		return [32]byte{}, errors.New("state generation is invalid")
 	}
 	return generation, nil
+}
+
+// stageSourceProfile runs under the State lock after Epoch selection. Only
+// the current-generation pointer makes this profile visible. Stage the
+// generation before its profile so a crash never leaves an orphan profile.
+func (s *State) stageSourceProfile(tip *epoch.Decision, offers [][]byte, now time.Time) error {
+	base := s.current
+	if base == nil {
+		return errors.New("closed profile has no retained predecessor")
+	}
+	oldRecord, oldRaw, err := s.storage.LoadClosedProfile(base.Header.Digest)
+	if err != nil {
+		return err
+	}
+	if len(oldRaw) == 0 && len(offers) == 0 {
+		return nil
+	}
+	if oldRecord.Conflict != [32]byte{} || len(oldRaw) == 0 {
+		return errors.New("retained closed profile unavailable")
+	}
+	context := func(d *epoch.Decision) closedprofile.Context {
+		return closedprofile.Context{StateGeneration: d.Header.Digest, NetworkID: d.Header.NetworkID, EpochDigest: d.Header.Digest, Epoch: d.Header.Number, Authority: s.config.closedProfileAuthority, Now: now}
+	}
+	oldProfile, err := closedprofile.VerifyForHistory(oldRaw, context(base))
+	if err != nil || oldProfile.Digest != oldRecord.Accepted {
+		return errors.New("retained closed profile cannot authenticate history")
+	}
+	oldMembership, err := bindAcceptedMembership(base, oldProfile)
+	if err != nil {
+		return err
+	}
+	record, chosen, err := s.storage.LoadClosedProfile(tip.Header.Digest)
+	if err != nil {
+		return err
+	}
+	if record.Conflict != [32]byte{} {
+		return errors.New("successor closed profile conflicted")
+	}
+	history, err := networkdomain.RestoreProfileHistory(tip.Header.Digest, tip.Header.Number, record.Accepted, record.Conflict)
+	if err != nil {
+		return err
+	}
+	var compatible bool
+	var selectedProfile closedprofile.Profile
+	// Include a previously staged profile in the same decision on exact retry.
+	if len(chosen) > 0 {
+		offers = append([][]byte{chosen}, offers...)
+	}
+	for _, raw := range offers {
+		profile, err := closedprofile.Verify(raw, context(tip))
+		if err != nil {
+			continue
+		}
+		members, err := bindAcceptedMembership(tip, profile)
+		if err != nil {
+			continue
+		}
+		decision, err := history.Consider(profileBinding(profile))
+		if err != nil {
+			return err
+		}
+		if record.Accepted == [32]byte{} {
+			chosen = raw
+		}
+		record = durable.ClosedProfileState{Generation: tip.Header.Digest, Epoch: tip.Header.Number, Accepted: decision.AcceptedDigest(), Conflict: decision.ConflictDigest()}
+		if decision.Conflicted() {
+			break
+		}
+		compatible = sameRecoveredDuties(oldMembership, members)
+		selectedProfile = profile
+		history, err = networkdomain.RestoreProfileHistory(record.Generation, record.Epoch, record.Accepted, record.Conflict)
+		if err != nil {
+			return err
+		}
+	}
+	if record.Conflict == [32]byte{} && !compatible {
+		return errors.New("current compatible signed profile missing")
+	}
+	if err := stageGeneration(s.storage, tip); err != nil {
+		return err
+	}
+	if err := s.storage.CommitClosedProfile(record, chosen); err != nil {
+		if errors.Is(err, durable.ErrClosedProfileStateSyncUncertain) || record.Conflict != [32]byte{} {
+			s.terminalErr = err
+			s.retireStateLocked()
+		}
+		return err
+	}
+	if record.Conflict != [32]byte{} {
+		return errors.New("successor closed profile conflicted")
+	}
+	if s.config.permitWork != nil {
+		if err := s.config.permitWork(); err != nil {
+			return err
+		}
+	}
+	confirmed, err := trustedNow(s.config, s.distribution)
+	if err != nil || confirmed.Before(selectedProfile.NotBefore) || !confirmed.Before(selectedProfile.NotAfter) {
+		return errors.Join(err, errors.New("recovered profile expired before publication"))
+	}
+	return nil
+}
+
+func sameRecoveredDuties(previous, next membership) bool {
+	if previous.profile.AuthorityKey != next.profile.AuthorityKey || previous.profile.IssuerNodeID != next.profile.IssuerNodeID {
+		return false
+	}
+	old, members := previous.participants.Members(), next.participants.Members()
+	if len(old) != len(members) {
+		return false
+	}
+	for i, m := range members {
+		p := old[i]
+		if p.NodeID != m.NodeID || p.PublicKey != m.PublicKey || p.FamilyID != m.FamilyID || p.DutyGeneration != m.DutyGeneration || p.RoleDomain != m.RoleDomain || p.Subrole != m.Subrole || p.CarrierProfile != m.CarrierProfile {
+			return false
+		}
+	}
+	return true
 }

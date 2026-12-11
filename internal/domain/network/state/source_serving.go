@@ -73,6 +73,18 @@ func (s *State) resolveDistributionRequest(ctx context.Context, request source2.
 	if err != nil {
 		return source2.Message{Status: "internal"}
 	}
+	if request.Operation == "latest-profile" {
+		record, profile, err := s.storage.LoadClosedProfile(digest)
+		if err != nil || record.Conflict != [32]byte{} {
+			return source2.Message{Status: "busy"}
+		}
+		if len(profile) != 0 {
+			payload, err = source2.AttachProfile(payload, profile)
+			if err != nil {
+				return source2.Message{Status: "internal"}
+			}
+		}
+	}
 	return source2.Message{Status: "ok", ObjectDigest: digest, Payload: payload}
 }
 

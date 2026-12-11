@@ -48,7 +48,12 @@ names the predecessor of the advertised tip. Each historical Epoch verifies at
 its signed opening and links by number and digest to the retained current.
 Only a current verified tip can advance the active floor. A missing link
 leaves the previous floor in place. Application work also needs the tip's
-current authenticated closed profile.
+current authenticated closed profile. After an expired closed Epoch, the
+ordinary latest request can ask for the Source's current signed profile in
+the same response. A provisioned holder checks it against the State signer,
+Issuer, retained membership keys, roles, family, Carrier and duty generations.
+Missing evidence leaves the retained floor in place. Concurrent valid profiles
+for the same new Epoch must agree before the new profile becomes usable.
 
 ## Model and invariants
 

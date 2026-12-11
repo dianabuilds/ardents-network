@@ -12,7 +12,7 @@ import (
 )
 
 func TestRetainedEndpointRefreshAfter48Hours(t *testing.T) {
-	for _, scenario := range []string{"complete", "retained-conflict", "missing-guarded-history"} {
+	for _, scenario := range []string{"complete", "retained-conflict", "missing-guarded-history", "current-profile", "missing-current-profile", "conflicting-profiles"} {
 		t.Run(scenario, func(t *testing.T) { exerciseIdleEpochRefresh(t, scenario) })
 	}
 }
@@ -30,12 +30,12 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 		}
 		record := buildTestRecordWithCarrier(t, network, sha256.Sum256(member.Public().(ed25519.PublicKey)), member, family, "127.0.0.1:4700", "ardents-carrier-tcp-tls-v2", 4, 2, from, until)
 		inputs := [][]byte{record.bytes}
-		built := buildTestEpoch(t, testEpochSpec{networkID: network, number: n, previous: previous, validFrom: from, validUntil: until, inputs: inputs, accepted: []fixtureRecord{record}, assignmentSeed: sha256.Sum256([]byte("closed intake seed")), domains: []string{"intake"}, authorities: []ed25519.PrivateKey{authority}, profile: "ardents-route-v3", version: 3})
+		built := buildTestEpoch(t, testEpochSpec{networkID: network, number: n, previous: previous, validFrom: from, validUntil: until, inputs: inputs, accepted: []fixtureRecord{record}, assignmentSeed: sha256.Sum256([]byte("closed intake seed")), domains: []string{"rendezvous"}, authorities: []ed25519.PrivateKey{authority}, profile: "ardents-route-v3", version: 3})
 		return closedIntakeEpoch{testEpoch: built, inputs: inputs}
 	}
-	first := makeEpoch(1, [32]byte{}, start.Add(-time.Minute), start.Add(24*time.Hour))
+	first := makeEpoch(1, [32]byte{}, start.Truncate(time.Hour), start.Add(24*time.Hour))
 	middle := makeEpoch(2, first.Digest, start.Add(24*time.Hour-time.Minute), now)
-	last := makeEpoch(3, middle.Digest, now.Add(-time.Minute), now.Add(24*time.Hour))
+	last := makeEpoch(3, middle.Digest, now.Truncate(time.Hour), now.Add(24*time.Hour))
 	configAt := func(root string, clock time.Time) state.Config {
 		cfg := closedIntakeConfig(root, network, authority, clock)
 		cfg.LocalRoleStateRoot = root + "-roles"
@@ -62,6 +62,25 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 		alternative := makeEpoch(2, first.Digest, start.Add(24*time.Hour-time.Minute), now.Add(time.Minute))
 		accept(idle, start, alternative)
 	}
+	hasProfile := scenario == "current-profile" || scenario == "missing-current-profile" || scenario == "conflicting-profiles"
+	installProfile := func(root string, at time.Time, raw []byte) {
+		s, err := state.Open(configAt(root, at))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if _, err := s.AcceptClosedProfile(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signProfile := func(e closedIntakeEpoch, n uint64, at time.Time) []byte {
+		return state.SignIdleIssuerProfileForTest(t, authority, network, e.Digest, sha256.Sum256(member.Public().(ed25519.PublicKey)), sha256.Sum256(e.inputs[0]), n, at)
+	}
+	var latestProfile []byte
+	if hasProfile {
+		installProfile(idle, start, signProfile(first, 1, start))
+		latestProfile = signProfile(last, 3, now)
+	}
 	config := configAt(idle, now)
 	clientRoot := makeTestAuthority(t, 0x51, "shared-client-root")
 	client := makeTestLeaf(t, clientRoot, 0x52, "endpoint.test", false)
@@ -71,6 +90,13 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 		accept(root, start, first)
 		accept(root, start.Add(24*time.Hour), middle)
 		accept(root, now, last)
+		if hasProfile && scenario != "missing-current-profile" {
+			profile := latestProfile
+			if scenario == "conflicting-profiles" && i == 1 {
+				profile = signProfile(last, 3, now)
+			}
+			installProfile(root, now, profile)
+		}
 		serverRoot := makeTestAuthority(t, byte(0x53+i*2), name)
 		server := makeTestLeaf(t, serverRoot, byte(0x54+i*2), name, true)
 		cfg := configAt(root, now)
@@ -100,7 +126,7 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 		t.Fatal("expired intermediate became live")
 	}
 	current, err := s.Refresh(t.Context())
-	if scenario != "complete" {
+	if scenario != "complete" && scenario != "current-profile" {
 		if err == nil {
 			t.Fatal("advanced without an unambiguous history")
 		}
@@ -113,7 +139,12 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 	if err != nil || current.Epoch != 3 || current.Digest != last.Digest {
 		t.Fatalf("48-hour refresh: epoch %d error %v", current.Epoch, err)
 	}
-	if _, err := s.CurrentRuntime(); err == nil {
+	if scenario == "current-profile" {
+		view, err := s.CurrentRuntime()
+		if err != nil || view.Profile().Digest != sha256.Sum256(latestProfile) {
+			t.Fatal("current signed profile unavailable", err)
+		}
+	} else if _, err := s.CurrentRuntime(); err == nil {
 		t.Fatal("history granted runtime without the current signed profile")
 	}
 	if err := s.Close(); err != nil {
@@ -127,5 +158,11 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 	current, err = reopened.Current()
 	if err != nil || current.Epoch != 3 || current.Digest != last.Digest {
 		t.Fatal("lost verified chain on reopen", err)
+	}
+	if scenario == "current-profile" {
+		view, err := reopened.CurrentRuntime()
+		if err != nil || view.Profile().Digest != sha256.Sum256(latestProfile) {
+			t.Fatal("lost current profile on reopen", err)
+		}
 	}
 }

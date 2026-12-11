@@ -58,6 +58,17 @@ type Context struct {
 // The returned token SPKI bytes are owned copies; State must still join Node
 // entries to its current verified candidate view before accepting the profile.
 func Verify(raw []byte, context Context) (Profile, error) {
+	return verify(raw, context, false)
+}
+
+// VerifyForHistory authenticates a retained profile at its own signed opening.
+// Callers may compare this evidence to a successor; it supplies no current
+// time observation and no authority to start member work.
+func VerifyForHistory(raw []byte, context Context) (Profile, error) {
+	return verify(raw, context, true)
+}
+
+func verify(raw []byte, context Context, historical bool) (Profile, error) {
 	if len(raw) == 0 || len(raw) > MaxSize || len(context.Authority) != ed25519.PublicKeySize {
 		return Profile{}, errors.New("closed profile framing is invalid")
 	}
@@ -68,7 +79,7 @@ func Verify(raw []byte, context Context) (Profile, error) {
 	if !ed25519.Verify(context.Authority, signingTranscript(body), signature) {
 		return Profile{}, errors.New("closed profile signature is invalid")
 	}
-	profile, err := parseBody(body, context.StateGeneration, context.NetworkID, context.EpochDigest, context.Epoch, context.Now.UTC())
+	profile, err := parseAt(body, context.StateGeneration, context.NetworkID, context.EpochDigest, context.Epoch, context.Now.UTC(), historical)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -77,6 +88,10 @@ func Verify(raw []byte, context Context) (Profile, error) {
 }
 
 func parseBody(body []byte, stateGeneration, networkID, epochDigest [32]byte, epoch uint64, now time.Time) (Profile, error) {
+	return parseAt(body, stateGeneration, networkID, epochDigest, epoch, now, false)
+}
+
+func parseAt(body []byte, stateGeneration, networkID, epochDigest [32]byte, epoch uint64, now time.Time, historical bool) (Profile, error) {
 	d := canonicalcursor.NewDecoder(body)
 	magic, err := d.Bytes(len(profileMagic))
 	if err != nil || string(magic) != profileMagic {
@@ -117,6 +132,9 @@ func parseBody(body []byte, stateGeneration, networkID, epochDigest [32]byte, ep
 			return Profile{}, errors.New("closed profile authority is invalid")
 		}
 		copy(field[:], value)
+	}
+	if historical {
+		now = profile.NotBefore
 	}
 	if profile.NetworkID != networkID || profile.StateGeneration != stateGeneration || profile.Epoch != epoch || profile.EpochDigest != epochDigest ||
 		profile.AuthorityKey == [32]byte{} || now.Before(profile.NotBefore) || !now.Before(profile.NotAfter) {

@@ -132,11 +132,13 @@ func (s *State) commitSourceFailure(now time.Time, outcomes [4]byte, epochs [4]u
 }
 
 type sourceWaveSummary struct {
-	valid           []*epoch.Decision
-	outcomes        [4]byte
-	observedEpochs  [4]uint64
-	observedDigests [4][32]byte
-	collisionErr    error
+	valid            []*epoch.Decision
+	outcomes         [4]byte
+	observedEpochs   [4]uint64
+	observedDigests  [4][32]byte
+	collisionErr     error
+	profiles         map[[32]byte][][]byte
+	profileRequested bool
 }
 
 func summarizeSourceWave(state journal.Record, results []sourceResult) sourceWaveSummary {
@@ -160,6 +162,14 @@ func summarizeSourceWave(state journal.Record, results []sourceResult) sourceWav
 			summary.collisionErr = result.err
 		}
 		if result.err == nil {
+			summary.profileRequested = summary.profileRequested || result.profileRequested
+			if len(result.profile) > 0 {
+				if summary.profiles == nil {
+					summary.profiles = make(map[[32]byte][][]byte)
+				}
+				digest := result.decision.Header.Digest
+				summary.profiles[digest] = append(summary.profiles[digest], result.profile)
+			}
 			summary.valid = append(summary.valid, &result.decision)
 			summary.observedEpochs[result.slot] = result.decision.Header.Number
 			summary.observedDigests[result.slot] = result.decision.Header.Digest
@@ -213,6 +223,16 @@ func (s *State) commitSourceTip(now time.Time, selected *epoch.Decision, summary
 	state.ObservedEpochs, state.ObservedDigests = summary.observedEpochs, summary.observedDigests
 	if err := finishWaveState(&state, now, summary.outcomes); err != nil {
 		return Snapshot{}, err
+	}
+	if summary.profileRequested {
+		if err := s.stageSourceProfile(selected, summary.profiles[selected.Header.Digest], now); err != nil {
+			rejected := s.distribution
+			rejected.ObservedEpochs, rejected.ObservedDigests = summary.observedEpochs, summary.observedDigests
+			if endErr := finishWaveStateWithRejection(&rejected, now, summary.outcomes, true, false); endErr != nil {
+				return Snapshot{}, errors.Join(err, endErr)
+			}
+			return Snapshot{}, errors.Join(err, s.commitDistribution(rejected))
+		}
 	}
 	state.EpochFloor, state.EpochDigest = selected.Header.Number, selected.Header.Digest
 	state.TrustedTimeFloor = max(state.TrustedTimeFloor, now.Unix())

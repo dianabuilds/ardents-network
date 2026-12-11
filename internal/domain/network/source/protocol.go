@@ -11,14 +11,15 @@ import (
 const maximumPayloadBytes = 1 << 20
 
 const (
-	latestOpcode   = byte(1)
-	byDigestOpcode = byte(2)
-	historyOpcode  = byte(3)
-	okStatus       = byte(0)
-	notFoundStatus = byte(1)
-	busyStatus     = byte(2)
-	badStatus      = byte(3)
-	internalStatus = byte(4)
+	latestOpcode        = byte(1)
+	byDigestOpcode      = byte(2)
+	historyOpcode       = byte(3)
+	latestProfileOpcode = byte(4)
+	okStatus            = byte(0)
+	notFoundStatus      = byte(1)
+	busyStatus          = byte(2)
+	badStatus           = byte(3)
+	internalStatus      = byte(4)
 )
 
 // NetworkDigest binds a private Source request to one selected Network ID.
@@ -57,10 +58,10 @@ func readRequest(reader io.Reader) (Message, error) {
 	if request.Operation == "" || request.MaterialIndex >= 64 {
 		return Message{}, errors.New("distribution request selector is invalid")
 	}
-	if request.Operation == "latest" && request.ObjectDigest != [32]byte{} {
+	if isLatest(request.Operation) && request.ObjectDigest != [32]byte{} {
 		return Message{}, errors.New("latest request digest is not zero")
 	}
-	if request.Operation != "latest" && request.ObjectDigest == [32]byte{} {
+	if !isLatest(request.Operation) && request.ObjectDigest == [32]byte{} {
 		return Message{}, errors.New("by-digest request digest is zero")
 	}
 	return request, nil
@@ -69,8 +70,8 @@ func readRequest(reader io.Reader) (Message, error) {
 func writeRequest(writer io.Writer, request Message) error {
 	opcode := operationCode(request.Operation)
 	if opcode == 0 || request.MaterialIndex >= 64 || request.Status != "" || len(request.Payload) != 0 ||
-		(request.Operation == "latest" && request.ObjectDigest != [32]byte{}) ||
-		(request.Operation != "latest" && request.ObjectDigest == [32]byte{}) {
+		(isLatest(request.Operation) && request.ObjectDigest != [32]byte{}) ||
+		(!isLatest(request.Operation) && request.ObjectDigest == [32]byte{}) {
 		return errors.New("distribution request is invalid")
 	}
 	var raw [77]byte
@@ -147,7 +148,12 @@ func writeResponse(writer io.Writer, response Message) error {
 	return nil
 }
 
+func isLatest(operation string) bool { return operation == "latest" || operation == "latest-profile" }
+
 func operationCode(value string) byte {
+	if value == "latest-profile" {
+		return latestProfileOpcode
+	}
 	if value == "latest" {
 		return latestOpcode
 	}
@@ -161,6 +167,9 @@ func operationCode(value string) byte {
 }
 
 func operationName(value byte) string {
+	if value == latestProfileOpcode {
+		return "latest-profile"
+	}
 	if value == latestOpcode {
 		return "latest"
 	}
