@@ -260,8 +260,8 @@ func StreamFailureReason(err error) string {
 	switch {
 	case errors.Is(err, errRecoveryExhausted):
 		const exhausted = "Service Connection recovery bound reached"
-		if cause := RecoveryAttachmentCause(err); cause != nil {
-			return exhausted + " after " + attachmentFailureReason(cause)
+		if lost, ok := errors.AsType[originalAttachmentFailure](err); ok {
+			return exhausted + " after " + attachmentFailureReason(lost.cause)
 		}
 		return exhausted
 	case errors.Is(err, errTerminalCloseMissing):
@@ -277,17 +277,6 @@ func StreamFailureReason(err error) string {
 	default:
 		return ""
 	}
-}
-
-// RecoveryAttachmentCause returns the original Attachment loss in a failed
-// recovery. Attempt and cleanup failures do not establish that original cause.
-func RecoveryAttachmentCause(err error) error {
-	if errors.Is(err, errRecoveryExhausted) {
-		if lost, ok := errors.AsType[originalAttachmentFailure](err); ok {
-			return lost.cause
-		}
-	}
-	return nil
 }
 
 func attachmentFailureReason(err error) string {
