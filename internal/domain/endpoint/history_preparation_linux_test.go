@@ -230,6 +230,42 @@ func TestUnopenedActivationInputsBoundToPreparedRoles(t *testing.T) {
 	}
 }
 
+func TestActivationRegistrationWaitsForBothDurableInputs(t *testing.T) {
+	plan, bundle, profile := historyPreparationPlan(t, "reader")
+	root := filepath.Join(filepath.Dir(plan.NetworkStateRoot), "activation")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	spare := filepath.Join(root, "reader-spare.seed")
+	// Introduce a conflicting entry after the actual vacant-root check.
+	// Preparation must preserve it and cannot publish the registration.
+	err := prepareHistories(t.Context(), plan, bundle, profile, root, func() {
+		if err := os.WriteFile(spare, []byte("existing"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatal("expected exclusive spare creation to refuse", err)
+	}
+	if raw, err := os.ReadFile(spare); err != nil || string(raw) != "existing" {
+		t.Fatal("previous spare changed", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "reader-registration.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("partial role exposed a registration", err)
+	}
+	first, err := os.Lstat(filepath.Join(root, "reader-first.seed"))
+	if err != nil || first.Size() != ed25519.SeedSize {
+		t.Fatal("expected a retained partial preparation", err)
+	}
+	if err := PrepareHistories(t.Context(), plan, bundle, profile, root); err == nil {
+		t.Fatal("partial preparation admitted another initialization")
+	}
+	current, err := os.Lstat(filepath.Join(root, "reader-first.seed"))
+	if err != nil || !os.SameFile(first, current) {
+		t.Fatal("refusal replaced the first input", err)
+	}
+}
+
 func TestActivationPreparationRefusesOverlapBeforeStateClaim(t *testing.T) {
 	plan, bundle, profile := historyPreparationPlan(t, "reader")
 	root := filepath.Join(filepath.Dir(plan.NetworkStateRoot), "activation")
