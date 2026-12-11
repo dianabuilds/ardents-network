@@ -787,11 +787,12 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	// exact role channel. New rights remain held until physical retirement.
 	var refill pairing.Refill
 	if r.config.Refill != nil && (h.Purpose == ardp.PurposeForwarding || h.Purpose == ardp.PurposeDataJoin) {
+		currentGrant := grant
 		refill = func(ctx context.Context, remaining uint64, token []byte) (uint64, error) {
 			if err := errors.Join(ctx.Err(), check()); err != nil {
 				return 0, err
 			}
-			next, err := r.config.Refill(ctx, start, grant, remaining, token)
+			next, err := r.config.Refill(ctx, start, currentGrant, remaining, token)
 			additions = append(additions, next)
 			if err := errors.Join(err, ctx.Err(), check()); err != nil {
 				return 0, err
@@ -799,6 +800,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 			if next.Allowance().Deadline() != h.Deadline {
 				return 0, errors.New("route refill horizon differs")
 			}
+			currentGrant = next
 			return next.Allowance().Bytes(), nil
 		}
 	}

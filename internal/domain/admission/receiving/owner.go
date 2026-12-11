@@ -136,12 +136,13 @@ func (o *Owner) checkAttempt(ctx context.Context, prior Grant) error {
 // Copies share one idempotent release and cannot renew the original deadline.
 type Grant struct{ state *grantState }
 type grantState struct {
-	owner     *Owner
-	allowance Allowance
-	ended     atomic.Bool
-	once      sync.Once
-	release   func() error
-	err       error
+	owner        *Owner
+	allowance    Allowance
+	hasSuccessor bool // Read and set only by admissions holding owner.serial.
+	ended        atomic.Bool
+	once         sync.Once
+	release      func() error
+	err          error
 }
 
 func (g Grant) Allowance() Allowance {
@@ -177,7 +178,8 @@ func (o *Owner) Accept(ctx context.Context, class admission.Class, raw []byte, d
 	return o.admit(ctx, class, raw, deadline, Grant{}, 0, reserve)
 }
 
-// Refill requires a still-live original Grant and retains its deadline.
+// Refill advances one live Grant once and retains its deadline. The physical
+// work owner still holds the predecessor reservation until its work joins.
 func (o *Owner) Refill(ctx context.Context, prior Grant, remaining uint64, raw []byte, reserve func() (func() error, error)) (Grant, error) {
 	if o != nil {
 		o.ledger.InvalidateFreshRoot()
@@ -199,6 +201,9 @@ func (o *Owner) admit(ctx context.Context, class admission.Class, raw []byte, de
 		return Grant{}, err
 	}
 	defer end()
+	if prior.state != nil && prior.state.hasSuccessor {
+		return Grant{}, errors.New("admission grant already has a successor")
+	}
 	// The preceding serialized attempt may have lost the journal while this
 	// request was queued. Neither a new channel nor a refill can reserve then.
 	if cause := context.Cause(o.SpendFailure()); cause != nil {
@@ -277,6 +282,9 @@ func (o *Owner) admit(ctx context.Context, class admission.Class, raw []byte, de
 		return Grant{}, errors.Join(errors.New("admission retired before transfer"), ctx.Err(), releaseErr)
 	}
 	defer o.mu.Unlock()
+	if prior.state != nil {
+		prior.state.hasSuccessor = true
+	}
 	return Grant{&grantState{owner: o, allowance: allowance, release: approval.Release}}, nil
 }
 
