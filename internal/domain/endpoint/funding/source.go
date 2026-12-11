@@ -31,6 +31,7 @@ type Flow struct {
 	leg           selection.Leg
 	budget        *hosting.Budget
 	openingHour   time.Time
+	reader        bool
 	issuer        [32]byte
 	mu            sync.Mutex
 	presenting    chan struct{}
@@ -124,7 +125,7 @@ func (flow *Flow) bootstrap(ctx context.Context, preparation *stock.Preparation,
 		flow.retain(cleanup)
 	}()
 	issue := func(class admission.Class, receivers [][32]byte) error {
-		prepare := IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg, uint8(class), receivers, preparation)
+		prepare := IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg, uint8(class), receivers, preparation, false)
 		return physical.Issue(ctx, end, func(original prefix.IssuerBinding) (prefix.IssuerBatch, error) {
 			binding = stock.ExchangeBinding{ID: original.ID, ProfileDigest: original.ProfileDigest}
 			return prepare(original)
@@ -138,8 +139,14 @@ func (flow *Flow) bootstrap(ctx context.Context, preparation *stock.Preparation,
 	return issue(admission.ControlClass, controlReceivers)
 }
 
-func (flow *Flow) Present(ctx context.Context, hello ardp.Hello) (_ []byte, result error) {
-	return flow.presentRequested(ctx, hello, [][32]byte{hello.RecipientNodeID}, nil)
+// Present uses the exact live generation for Reader parent refills, leaving
+// one Forward for its successor. A normal opening presents without a floor.
+func (flow *Flow) Present(ctx context.Context, hello ardp.Hello, refilling *prefix.Prefix) ([]byte, error) {
+	recipients := [][32]byte{hello.RecipientNodeID}
+	if refilling != nil {
+		recipients = append(recipients, hello.RecipientNodeID)
+	}
+	return flow.presentRequested(ctx, hello, recipients, refilling)
 }
 
 // OpeningPresentation funds the exact two retained forwarding recipients when
@@ -149,7 +156,7 @@ func (flow *Flow) Present(ctx context.Context, hello ardp.Hello) (_ []byte, resu
 func (flow *Flow) OpeningPresentation(leg selection.Leg) role.Presentation {
 	return func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
 		if hello.Purpose != ardp.PurposeForwarding || hello.RecipientNodeID != leg.Entry.NodeID {
-			return flow.Present(ctx, hello)
+			return flow.Present(ctx, hello, nil)
 		}
 		interior := role.Authority{Current: flow.authority.Current, Duty: leg.Interior, Profile: leg.Profile}
 		if _, err := interior.Member(); err != nil {
@@ -159,16 +166,10 @@ func (flow *Flow) OpeningPresentation(leg selection.Leg) role.Presentation {
 	}
 }
 
-// A Reader refill must fund the live parent while leaving the successor's
-// same-recipient token in Stock. Issue on this generation, even after a reopen.
-func (flow *Flow) presentSourceParentRefill(ctx context.Context, source *prefix.Prefix, hello ardp.Hello) ([]byte, error) {
-	return flow.presentRequested(ctx, hello, [][32]byte{hello.RecipientNodeID, hello.RecipientNodeID}, source)
-}
-
 func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, requestedReceivers [][32]byte, refilling *prefix.Prefix) (_ []byte, result error) {
 	presentation := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration,
 		StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID,
-		RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
+		RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline, KeepForward: refilling != nil}
 	if err := flow.authority.presentation(presentation); err != nil {
 		return nil, err
 	}
@@ -186,13 +187,7 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 	// Every Take independently observes authority and durably marks the token.
 	// Only absence before consumption may enter preparation; other failures
 	// cannot trigger another attempt or reconstruct a consumed token.
-	take := func() ([]byte, error) {
-		if refilling != nil {
-			return flow.holder.TakeForwardKeepingOne(ctx, presentation)
-		}
-		return flow.holder.Take(ctx, presentation, uint8(class))
-	}
-	raw, takeErr := take()
+	raw, takeErr := flow.holder.Take(ctx, presentation, uint8(class))
 	if takeErr == nil || stock.TransferFailureStage(takeErr) != "stock" {
 		return raw, takeErr
 	}
@@ -241,7 +236,7 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 			return nil, err
 		}
 	}
-	return take()
+	return flow.holder.Take(ctx, presentation, uint8(class))
 }
 
 // Concurrent missing-token paths share one Stock preparation owner. Serialize
@@ -301,7 +296,7 @@ func OpenReaderSource(operation, setup context.Context, plan Plan, selected *sel
 		WorkUntil: flow.plan.Deadline, NoNewRecoveryAfter: flow.plan.Deadline.Add(-readerRecoveryMargin),
 		PrepareSource: func(ctx context.Context) (prefix.Config, error) {
 			config, err := PrepareSelectedPrefix(ctx, flow.plan, leg, budget, authority, holder)
-			config.PresentParentRefill = flow.presentSourceParentRefill
+			config.PresentParentRefill = flow.Present
 			return config, err
 		}}, nil
 }
@@ -351,7 +346,7 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 	if err != nil {
 		return nil, selection.Leg{}, nil, err
 	}
-	flow := &Flow{authority: authority, holder: holder, plan: plan, leg: config.Leg, budget: budget, initial: preparation, retain: retain}
+	flow := &Flow{authority: authority, holder: holder, plan: plan, leg: config.Leg, budget: budget, initial: preparation, retain: retain, reader: opening.reader}
 	view, err := authority.Current()
 	if err != nil {
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
@@ -385,9 +380,11 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		}
 		return nil, selection.Leg{}, nil, errors.Join(err, cleanup)
 	}
-	config.Present = flow.Present
+	config.Present = func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
+		return flow.Present(ctx, hello, nil)
+	}
 	if opening.reader {
-		config.PresentParentRefill = flow.presentSourceParentRefill
+		config.PresentParentRefill = flow.Present
 	}
 	physical, err := prefix.OpenDuringSetup(caller, ctx, config)
 	if err != nil {

@@ -73,7 +73,7 @@ func TestRegistrationStockRetainsIssuerControlForNextForwardBothCarriers(t *test
 			// Two actual admitted exchanges leave one original issuer Control,
 			// matching the stock entering a later Publication refresh.
 			for range 2 {
-				if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil)); err != nil {
+				if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil, nil, false)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -109,7 +109,7 @@ func TestRegistrationStockRetainsIssuerControlForNextForwardBothCarriers(t *test
 					StateDigest: f.profile.StateDigest, ProfileDigest: f.profile.Digest, RecipientNodeID: id,
 					RecipientDutyGeneration: member.DutyGeneration, ChannelNonce: [32]byte{1},
 					Deadline: plan.Deadline, Purpose: purpose}
-				if raw, err := flow.Present(ctx, hello); err != nil || len(raw) == 0 {
+				if raw, err := flow.Present(ctx, hello, nil); err != nil || len(raw) == 0 {
 					t.Fatal("genuine funded presentation", err)
 				}
 			}
@@ -138,9 +138,19 @@ func TestRegistrationStockRetainsIssuerControlForNextForwardBothCarriers(t *test
 func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T) {
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			x := newRouteIssuerFixture(t, carrier, nil, nil, nil, nil, true)
+			var cancelNext atomic.Bool
+			signed, returnResult := make(chan struct{}), make(chan struct{})
+			finishIssue := sync.OnceFunc(func() { close(returnResult) })
+			defer finishIssue()
+			x := newRouteIssuerFixture(t, carrier, func(_ context.Context, bootstrap bool, _, _ []byte) error {
+				if !bootstrap && cancelNext.CompareAndSwap(true, false) {
+					close(signed)
+					<-returnResult
+				}
+				return nil
+			}, nil, nil, nil, true)
 			f := x.network
-			holder := routePermissionStock(t, f, admission.AllocationUser, [3]uint32{12, 12, 0})
+			holder := routePermissionStock(t, f, admission.AllocationUser, [3]uint32{16, 12, 0})
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			root := t.TempDir()
@@ -220,6 +230,34 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 			if remaining := holder.Status().Remaining[1]; remaining != beforeRefill.Remaining[1]-2 {
 				t.Fatalf("two actual refills must issue exactly two Forward rights, used %d", beforeRefill.Remaining[1]-remaining)
 			}
+
+			beforeCanceled := holder.Status()
+			refill, cancelRefill := context.WithCancel(ctx)
+			defer cancelRefill()
+			cancelNext.Store(true)
+			finished := make(chan error, 1)
+			go func() { finished <- opening.Physical.Replenish(refill) }()
+			defer finishIssue()
+			select {
+			case <-signed:
+			case err := <-finished:
+				t.Fatal("refill returned before the issuer signed", err)
+			case <-ctx.Done():
+				t.Fatal("refill never reached the issuer", ctx.Err())
+			}
+			reserved := holder.Status()
+			if !reserved.Pending || reserved.Remaining[0] >= beforeCanceled.Remaining[0] {
+				t.Fatal("issued batch lacks its original pending allocation", reserved)
+			}
+			cancelRefill()
+			finishIssue()
+			if err := <-finished; !errors.Is(err, context.Canceled) {
+				t.Fatal("canceled refill lost its original result", err)
+			}
+			if retired := holder.Status(); retired.Pending || retired.Busy || retired.Remaining != reserved.Remaining || retired.BootstrapRemaining != reserved.BootstrapRemaining {
+				t.Fatal("joined cancellation must erase only its own batch and retain the debit", retired, reserved)
+			}
+			assertPair()
 			if err := scope.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -345,7 +383,7 @@ func TestFundedSourceBootstrapAndAdmittedIssuanceBothCarriers(t *testing.T) {
 				t.Fatal("two prepared openings repeated issuance or changed finite allowance", x.ordinaryIssues.Load(), holder.Status())
 			}
 			// Replenish the consumed rights through a separate genuine exchange.
-			if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil)); err != nil {
+			if err := source.Issue(ctx, plan.Deadline, funding.IssuerPreparation(ctx, fundingAuthority(f.authority), holder, leg, uint8(admission.ForwardClass), nil, nil, false)); err != nil {
 				t.Fatal("actual admitted issuer exchange", err)
 			}
 			if x.ordinaryIssues.Load() != 2 || x.bootstrapIssues.Load() != 2 || holder.Status().Remaining[1] != 2 {
@@ -482,7 +520,7 @@ func TestFundedPresentationDoesNotPrepareAfterAuthorityFailure(t *testing.T) {
 		StateDigest: f.profile.StateDigest, ProfileDigest: f.profile.Digest, RecipientNodeID: f.receiver.NodeID,
 		RecipientDutyGeneration: f.receiver.DutyGeneration, ChannelNonce: [32]byte{1},
 		Deadline: time.Now().Add(5 * time.Second).UTC().Truncate(time.Second), Purpose: ardp.PurposeDataJoin}
-	raw, err := flow.Present(ctx, hello)
+	raw, err := flow.Present(ctx, hello, nil)
 	if !f.clockUnavailable.Load() || len(raw) != 0 || err == nil || err.Error() == "stock preparation unavailable" {
 		t.Fatal("fresh Stock authority failure reached preparation or returned bytes", err)
 	}

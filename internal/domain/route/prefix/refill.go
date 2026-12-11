@@ -11,13 +11,6 @@ import (
 
 type prefixRefill struct{ cancel context.CancelFunc }
 
-func (p *Prefix) presentParentRefill(ctx context.Context, hello ardp.Hello) ([]byte, error) {
-	if present := p.config.PresentParentRefill; present != nil {
-		return present(ctx, p, hello)
-	}
-	return p.config.Present(ctx, hello)
-}
-
 // Replenish requests fresh admission on the retained Entry and Interior parents.
 // It preserves each original HELLO and does not create or retry a channel.
 func (p *Prefix) Replenish(ctx context.Context) error {
@@ -101,8 +94,14 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 		}
 		return err
 	}
+	present := p.config.Present
+	if refill := p.config.PresentParentRefill; refill != nil {
+		present = func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
+			return refill(ctx, hello, p)
+		}
+	}
 	if threshold == 0 || !p.entry.HasRemaining(threshold) {
-		if err := replenishParent(p.entry, op, ctx, p.entryHello, p.presentParentRefill, hold); err != nil {
+		if err := replenishParent(p.entry, op, ctx, p.entryHello, present, hold); err != nil {
 			return err
 		}
 	}
@@ -110,7 +109,7 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 		return err
 	}
 	if threshold == 0 || !p.interior.HasRemaining(threshold) {
-		if err := replenishParent(p.interior, op, ctx, p.interiorHello, p.presentParentRefill); err != nil {
+		if err := replenishParent(p.interior, op, ctx, p.interiorHello, present); err != nil {
 			return err
 		}
 	}

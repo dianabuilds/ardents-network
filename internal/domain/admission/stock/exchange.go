@@ -12,4 +12,8 @@ type Presentation struct {
 	RecipientNodeID, ChannelNonce                          [32]byte
 	RecipientDutyGeneration                                uint64
 	Deadline                                               time.Time
+
+	// KeepForward leaves one token for this exact Forward challenge in Stock.
+	// Only local runtime composition can request it.
+	KeepForward bool `json:"-"`
 }

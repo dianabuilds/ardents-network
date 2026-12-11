@@ -262,16 +262,6 @@ func (o *Owner) Close() error {
 // Take irreversibly marks presentation before returning a token. Binding and
 // currentness are checked again after journal I/O; refusal never restores stock.
 func (o *Owner) Take(ctx context.Context, presentation Presentation, class uint8) ([]byte, error) {
-	return o.take(ctx, presentation, class, 0)
-}
-
-// TakeForwardKeepingOne leaves one unpresented Forward for the exact same
-// challenge. Stock checks the count and consumes under the same owner lock.
-func (o *Owner) TakeForwardKeepingOne(ctx context.Context, presentation Presentation) ([]byte, error) {
-	return o.take(ctx, presentation, uint8(admission.ForwardClass), 1)
-}
-
-func (o *Owner) take(ctx context.Context, presentation Presentation, class uint8, keep int) ([]byte, error) {
 	if ctx == nil {
 		return nil, errors.New("holder unavailable")
 	}
@@ -295,7 +285,7 @@ func (o *Owner) take(ctx context.Context, presentation Presentation, class uint8
 		o.mu.Unlock()
 		return nil, err
 	}
-	raw, err := o.permission.consumeToken(p, now, presentation, class, keep)
+	raw, err := o.permission.consumeToken(p, now, presentation, class)
 	if err != nil {
 		o.mu.Unlock()
 		return nil, err

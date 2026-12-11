@@ -136,13 +136,13 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 				controls[index] = flow.issuer
 			}
 			if err := source.Issue(ctx, end, IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg,
-				uint8(admission.ControlClass), controls, preparation)); err != nil {
+				uint8(admission.ControlClass), controls, preparation, flow.reader)); err != nil {
 				return err
 			}
 		}
 	}
 	return source.Issue(ctx, end, IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg,
-		uint8(class), receivers, preparation))
+		uint8(class), receivers, preparation, flow.reader))
 }
 
 // PrepareJoin funds the accepted Rendezvous and the exact parents that need

@@ -241,7 +241,10 @@ open its own Source through the retained pair. A live Reader parent refill
 uses a separate Forward for the same recipient, issuing it through that exact
 Source if needed. Stock leaves the successor token unpresented even when the
 refill lacks allocation. Preparation neither presents a recipient token nor
-replaces the later HELLO and live-authority checks.
+replaces the later HELLO and live-authority checks. Automatic Reader issuance
+discards its canceled batch after the original issuer exchange joins. The
+reserved allocation stays consumed. Uncanceled transport failure retains
+the exact batch for ordinary retry.
 
 Endpoint context composition serializes issuance admission with its retained
 Source-operation reservation, but one private issuance operation owns each

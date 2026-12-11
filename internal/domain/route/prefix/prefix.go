@@ -34,7 +34,7 @@ type Config struct {
 	Present        role.Presentation
 	// PresentParentRefill optionally presents on this exact live Prefix.
 	// Initial opens and terminal roles continue to use Present.
-	PresentParentRefill func(context.Context, *Prefix, ardp.Hello) ([]byte, error)
+	PresentParentRefill func(context.Context, ardp.Hello, *Prefix) ([]byte, error)
 	Deadline            time.Time
 	Release             func() error
 	HoldRefill          func(context.Context, uint64) (func() error, error)
