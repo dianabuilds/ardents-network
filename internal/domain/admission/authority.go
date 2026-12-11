@@ -59,25 +59,19 @@ func FactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts {
 	if profile.PermissionSignerKey != [32]byte{} || profile.ScheduleSignerKey != [32]byte{} || profile.AuthorizationNodeID != [32]byte{} {
 		return AuthorityFacts{}
 	}
-	return issuerFacts(profile)
+	return IssuerFactsFromNetworkProfile(profile)
 }
 
 // IssuerFactsFromNetworkProfile carries the independent signer pin to the
 // Issuer. The retained ledger verifies the original offline certificate.
 // Callers obtain the profile from their current Network observation.
 func IssuerFactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts {
-	if profile.PermissionSignerKey == [32]byte{} {
-		return FactsFromNetworkProfile(profile)
-	}
-	if profile.ScheduleSignerKey == [32]byte{} || profile.AuthorizationNodeID == [32]byte{} ||
-		profile.AuthorizationNodeID == profile.IssuerNodeID || profile.ScheduleSignerKey == profile.PermissionSignerKey ||
-		profile.ScheduleSignerKey == profile.IssuanceAuthorityKey {
+	delegated := profile.PermissionSignerKey != [32]byte{} || profile.ScheduleSignerKey != [32]byte{} || profile.AuthorizationNodeID != [32]byte{}
+	if delegated && (profile.PermissionSignerKey == [32]byte{} || profile.ScheduleSignerKey == [32]byte{} || profile.AuthorizationNodeID == [32]byte{} ||
+		profile.AuthorizationNodeID == profile.IssuerNodeID || profile.ScheduleSignerKey == profile.PermissionSignerKey || profile.PermissionSignerKey == profile.IssuanceAuthorityKey ||
+		profile.ScheduleSignerKey == profile.IssuanceAuthorityKey) {
 		return AuthorityFacts{}
 	}
-	return issuerFacts(profile)
-}
-
-func issuerFacts(profile network.ProfileFacts) AuthorityFacts {
 	if len(profile.TokenKeys) > len((AuthorityFacts{}).TokenKeys) {
 		return AuthorityFacts{}
 	}
