@@ -8,6 +8,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	issuertransport "github.com/dianabuilds/ardents-network/internal/domain/route/issuer"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 )
@@ -176,6 +177,11 @@ func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerB
 	}
 	var extra [1]byte
 	if n, err := lane.Read(extra[:]); n != 0 || !errors.Is(err, io.EOF) {
+		// An empty read stopped by the original caller retains its
+		// cancellation without adding a second failure to the owning refill.
+		if n == 0 && caller.Err() == context.Canceled && framing.OnlyCancellation(err, context.Canceled) {
+			return err
+		}
 		return errors.Join(errors.New("route issuer lower peer terminal required"), err)
 	}
 	if !p.bootstrap {
