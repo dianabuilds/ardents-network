@@ -61,6 +61,9 @@ func (perm *permission) reserveBatch(profile admission.AuthorityFacts, now time.
 	}
 	class := challenges[0].Class
 	if class < 1 || class > 3 || uint32(len(challenges)) > perm.Remaining(class) {
+		if class == uint8(admission.ControlClass) {
+			return nil, admission.ErrControlIssuanceExhausted
+		}
 		return nil, errors.New("admission issuance allocation is exhausted")
 	}
 	pending, err := admissiontoken.PrepareClosedTokenBatch(admissiontoken.ClosedTokenBatchConfig{Profile: profile, Contexts: challenges,

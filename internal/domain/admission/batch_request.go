@@ -23,6 +23,10 @@ const (
 	maximumClosedTokenBatchSize = 16 << 10
 )
 
+// ErrControlIssuanceExhausted reports a holder refusing a whole Control batch
+// because its remaining signed allocation cannot cover it.
+var ErrControlIssuanceExhausted = errors.New("admission Control issuance allocation is exhausted")
+
 var closedTokenRequestDomain = []byte("ardents-issuance-request-v1\x00")
 
 // ClosedTokenBatchRequest is the signed, bounded blind-token request sent to
