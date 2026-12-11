@@ -50,18 +50,19 @@ from this authority. It is not transmitted to issuers or receivers. The current
 provisioning ledger applies these bounds conservatively across each Authority
 record's role allocations; it does not encode independent per-installation
 counters.
-The issuer duty itself permits at most
-65,536 reservations per hour across all permissions. Counters and atomic
-debits are shared by all its listeners. Issuance right, rather than traffic
-receipts or the count of identities, is the closed admission basis.
+The retained issuer duty permits at most 65,536 token reservations in
+`(t − 60 minutes, t]` across all permissions for its original binding.
+Listeners share the same counters and atomic debits. The ledger measures
+aging from the accepted Network observation after durable debit. Issuance
+right is the closed admission basis.
 No amount of issued tokens grants voting weight or public network influence.
 
 ## Provisioning and key lifecycle
 
-The [offline durable issuance consumer](successor-token-issuance.md) consumes
-opaque confirmations from the independent Admission ledger before private RSA
-use and retains exact ARDIOR01 results in its own fresh root. Its offline facts
-do not authenticate State, duty assignment, Time Confidence or an admitted lane.
+The [current Issuer](successor-token-issuance.md) consumes opaque confirmations
+from the independent Admission ledger before private RSA use and retains exact
+ARDIOR01 results. Existing Network authority supplies live duty and time
+observations. Route owns admitted lanes.
 
 The independent offline key-material consumer is documented in
 [successor issuer key material](successor-issuer-key-material.md). Its fresh

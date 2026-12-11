@@ -514,7 +514,7 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 					}
 					if stopIssuerAfterReceiving && !bytes.Equal(resultBefore, results) {
 						_, _, committed := committedIssuerPair(resultBefore, results)
-						if !committed || !committedQuotaDebit(quotaBefore, debits) {
+						if !committed || len(debits)-len(quotaBefore) != quotaDebitBytes+quotaSealBytes || !committedQuotaDebit(quotaBefore, debits) {
 							t.Fatal("issuer interruption left a partial result or an uncharged issuance")
 						}
 					}
@@ -523,8 +523,8 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 					}
 					if stopIssuerAfterSigning {
 						_, _, committed := committedIssuerPair(resultBefore, results)
-						if !committed {
-							t.Fatal("issuer interruption preceded the signed result commit")
+						if !committed || len(debits)-len(quotaBefore) != quotaDebitBytes+quotaSealBytes {
+							t.Fatal("issuer interruption preceded a sealed debit or signed result commit")
 						}
 					}
 					pending := holder.Status()
@@ -553,7 +553,13 @@ func testRouteBootstrapAndIssuer(t *testing.T, loseHolderClock, singleBootstrap,
 					debitsAfter, debitErr := os.ReadFile(quotaPath)
 					resultsAfter, resultErr := os.ReadFile(resultPath)
 					spendAfter, spendErr := os.ReadFile(spendPath)
-					if debitErr != nil || resultErr != nil || spendErr != nil || !bytes.Equal(debits, debitsAfter) || !bytes.Equal(results, resultsAfter) || !bytes.Equal(issuerSpend, spendAfter) {
+					retained := bytes.Equal(debits, debitsAfter)
+					if len(debits)-len(quotaBefore) == quotaDebitBytes {
+						// Recovery can seal the original committed debit, without
+						// changing its bytes or recording a second debit.
+						retained = quotaSealAppended(debits, debitsAfter)
+					}
+					if debitErr != nil || resultErr != nil || spendErr != nil || !retained || !bytes.Equal(results, resultsAfter) || !bytes.Equal(issuerSpend, spendAfter) {
 						t.Fatal("issuer restart changed retained histories", debitErr, resultErr, spendErr)
 					}
 					terminal := prefix.Close()
@@ -1156,24 +1162,56 @@ func waitIssuerTerminationReturn(t *testing.T, budgetRoot string, terminationByt
 	}
 }
 
-// committedIssuerPair independently checks both appended hash-chain frames.
-// It returns no partial record while an Issuer is still writing its result.
-// committedQuotaDebit checks one complete committed hash-chained record.
+const (
+	quotaDebitBytes = 193
+	quotaSealBytes  = 93
+)
+
+// committedQuotaDebit checks one appended committed debit and its seal if
+// present, independently of the production journal reader.
 func committedQuotaDebit(before, after []byte) bool {
-	const size = 193
-	if len(before) < 33 || len(after) != len(before)+size || !bytes.Equal(before, after[:len(before)]) || before[len(before)-1] != 1 {
+	end := len(before) + quotaDebitBytes
+	if len(before) < 32 || len(after) < end || !bytes.HasPrefix(after, before) {
 		return false
 	}
-	record := after[len(before):]
-	if record[len(record)-1] != 1 {
+	previous := before
+	if len(before) > 32 {
+		if before[len(before)-1] != 1 {
+			return false
+		}
+		previous = before[len(before)-33 : len(before)-1]
+	}
+	record := after[len(before):end]
+	if !quotaFrameChained(previous, record) {
 		return false
 	}
-	hash := sha256.New()
-	_, _ = hash.Write(before[len(before)-33 : len(before)-1])
-	_, _ = hash.Write(record[:len(record)-33])
-	return bytes.Equal(hash.Sum(nil), record[len(record)-33:len(record)-1])
+	return len(after) == end || quotaSealAppended(after[:end], after)
 }
 
+func quotaSealAppended(before, after []byte) bool {
+	if len(before) < 32+quotaDebitBytes || len(after) != len(before)+quotaSealBytes ||
+		!bytes.HasPrefix(after, before) || before[len(before)-1] != 1 {
+		return false
+	}
+	seal := after[len(before):]
+	previous := before[len(before)-33 : len(before)-1]
+	return string(seal[:8]) == "ARDQTS02" &&
+		binary.BigEndian.Uint64(seal[8:16]) == uint64(len(before)) &&
+		bytes.Equal(seal[16:48], previous) &&
+		binary.BigEndian.Uint32(seal[56:60]) < 1_000_000_000 &&
+		quotaFrameChained(previous, seal)
+}
+
+func quotaFrameChained(previous, frame []byte) bool {
+	const trailer = sha256.Size + 1
+	h := sha256.New()
+	_, _ = h.Write(previous)
+	_, _ = h.Write(frame[:len(frame)-trailer])
+	return frame[len(frame)-1] == 1 && bytes.Equal(h.Sum(nil), frame[len(frame)-trailer:len(frame)-1])
+}
+
+// committedIssuerPair independently checks both appended hash-chain frames.
+// It returns no partial record while an Issuer is still writing its result.
 func committedIssuerPair(before, after []byte) ([]byte, []byte, bool) {
 	if len(before) < 32 || len(after) <= len(before) || !bytes.HasPrefix(after, before) {
 		return nil, nil, false

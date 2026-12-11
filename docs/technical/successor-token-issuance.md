@@ -1,12 +1,12 @@
-# Offline durable token issuance
+# Durable token issuance
 
-This owner composes already selected offline Admission with immutable issuer
-material. It grants no live State, time authority, network duty or admitted lane.
-The selected implementation remains one local dev slice; no legacy migration.
+This owner composes committed Admission debits with immutable issuer material.
+Network owns current State, time and the Issuer duty. Route owns admitted lanes.
+The ledger is prepared on a fresh root.
 
 ## Completed interface design
 
-Admission quota exposes `DebitVerified`, returning an outcome and an opaque
+Admission quota exposes `DebitObserved`, returning an outcome and an opaque
 `DebitConfirmation` from one locked transaction. Only a successful durable debit
 or currently revalidated exact retry mints a confirmation. Snapshot returns
 defensive copies of raw batch, exact ledger binding, kind and checked-at time;
@@ -25,11 +25,13 @@ Issue(ctx,DebitConfirmation,now) returns defensive response bytes and category;
 Close retains the shared result. Store must remain open until ResultStore closes.
 Admission -> key Store -> ResultStore is the fixed command lease order, reverse
 cleanup with retained errors. The real operation owner is
-`internal/domain/admission/issuer`: `Initialize(ctx, Plan)` and
-`Issue(ctx, Plan, raw, Facts, Kind)` open those owners before debit and close in
-reverse order. Its project imports are Admission contracts, quota, issuance and issuer-profile signing. The current-authority operation IssueCurrent reuses the same debit/sign/result path with fresh authority and permission-time checks before and after durable work. The command handles strict configuration, response export and OTel;
-quota and signing rules remain within their respective domains. No arbitrary
-signing or private-key API is added.
+`internal/domain/admission/issuer`. `Initialize(ctx, Plan)` prepares the result
+store against the existing quota and key roots. `IssueCurrent` uses
+`OpenCurrent` and the retained current-authority debit, signing and result path.
+It checks duty and Permission time before and after durable work and joins
+custody in reverse lease order before projecting the finite command result.
+The command handles strict configuration and output. Quota and signing rules
+remain within their respective domains. No private-key API is exposed.
 
 ## Durable format and transitions
 
@@ -77,6 +79,32 @@ the last failing close phase taking precedence. Any close failure clears
 The composition regression cancels after all three real leases are held and
 removes two pins; it checks retained outcomes and released leases under race.
 
+## Issuer quota journal
+
+Fresh initialization writes the canonical binding pin and the new journal
+header and floor. Existing roots are inspected by Open using the exact
+selected format. The journal has one debit record and one linked seal per
+logical debit. The 193-byte debit and 93-byte seal are bounded to 393,216
+logical debits and 112,459,808 journal bytes including the header. The
+binding and format of retained results stay the same.
+
+After a durable debit, one exact pending record retains the quota owner's
+operation through the post-sync duty observation outside its mutex.
+Competing calls refuse and Close joins the observer before releasing its
+lease. The seal holds the accepted point from the existing Network owner.
+Counts age from that point's rounded-up second against the accepted whole
+second and persistent floor.
+
+Request cancellation or Permission expiry after commit lets a healthy duty
+finish its seal and denies confirmation and signing for the refused request.
+Verified reopen synchronizes a complete visible debit before its sealing
+observation, or synchronizes and reuses a complete visible seal. Partial
+frames refuse. Loss of current duty or time during sealing keeps the debit
+in custody and denies issuance until recovery under the matching duty.
+
+Offline initialization prepares the result store with the same binding.
+Current issuance uses the Network-backed Issuer operation.
+
 ## Original retained issuing lifetime
 
 `issuer.OpenCurrent(ctx, Plan, observe)` opens prepared quota, immutable keys
@@ -90,9 +118,9 @@ earlier process/State approval.
 
 `Owner.IssueCurrent` admits one finite issuing call; a concurrent call returns
 busy before observation, debit or private crypto. It uses the same
-`issueWithOwners` debit/sign/result path as offline issuance. Current authority
-and permission time are rechecked before debit, after debit, after durable result
-and before return. Route separately checks before physical output and retains
+retained debit/sign/result path. Current duty seals the debit. Request authority
+and Permission time separately gate issuance before debit, after debit, after
+durable result and before return. Route separately checks before physical output and retains
 its work slot through output/half-close/join; Admission's call completion cannot
 release that Route slot. Quotas and exact retry semantics stay with quota and
 ResultStore, without a second ledger or signer. The finite `issuer.IssueCurrent`
@@ -126,21 +154,21 @@ Node duty or qualify either Carrier or native process protection.
 
 ## Command and evidence
 
-issuance initialize-results config fields: admission_root, admission_binding,
-key_root, key_binding, result_root. issue additionally: batch_file, facts, kind,
-response_file. All three roots are canonical absolute and distinct/non-nested;
-strict JSON16KiB, batch16KiB, lowercase hex, whole-second UTC. The CLI parses
-the original Admission and key bindings in place. Initialization opens the
-existing Admission and key stores and creates the result store. Issue debits only after
-all three owners open. Export uses exclusive/idempotent owner-only file adapter;
-export failure retains result. Finite diagnostics and bounded OTel contain only
-operation/phase/outcome and duration; no secret or binding metadata.
+`issuance initialize-results --config PATH` takes `admission_root`,
+`admission_binding`, `key_root`, `key_binding` and `result_root`. The roots are
+canonical, absolute and distinct, with no nesting. Its strict 16 KiB JSON uses
+lowercase hex and whole-second UTC times. It opens the existing quota and key
+roots before creating the result store. Its optional OTel reports only bounded
+operation, phase, outcome and duration. Inventory and profile file exports
+continue to use the shared exclusive, owner-only output adapter.
 
-Response destinations cannot be any configured state root or its descendant.
-Before opening owners or debiting, the command also refuses output directories
-inside another recognized state root. The shared output adapter repeats this
-check immediately before writing. Inventory and profile exports use the same
-rule; initialization checks destinations before creating persistent state.
+`admission issue-current --config PATH` takes `plan`, `network`, `batch` and
+`kind`. The retained Network owner authenticates the current profile and Issuer
+duty against the configured signer and trusted time observation. The command
+returns the retained response in its JSON report after cleanup. A detached
+profile and the retired `issuance issue` command are refused before Issuer
+storage is opened. Offline Permission preparation and signing stay with
+Custody. See [the Admission command contract](successor-admission-commands.md).
 
 | Rule | Current dev source | New independent evidence |
 |---|---|---|
@@ -149,7 +177,7 @@ rule; initialization checks destinations before creating persistent state.
 | Exact result bytes | route/credential/closed_token_outcome.go | grammar/status/count/zero-tail independent assertions |
 | Immutable key binding | successor/admission/issuance Store | mismatched cohort/ledger/inventory refuses |
 | Shared lifecycle/durability | successor Admission/Issuance filesystem | faults, pending/partial, links/substitution, lease/crash |
-| Actual operation | ardents-next composition | compiled issue/retry/export/conflict/collector OTLP |
+| Actual operation | ardents-next composition | compiled Network issuance and replay; malformed authority refusal; preparation OTLP |
 
 Before commit: quick/full checks and pinned Go1.27.2 Docker Linux race/process
 profile, with real files and independent crypto client. Preserve every attempt

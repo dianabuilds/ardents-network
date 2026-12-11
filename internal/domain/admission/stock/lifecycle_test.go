@@ -251,9 +251,11 @@ func TestCurrentIssuerChangesAfterDebitDoNotRefund(t *testing.T) {
 	if retry.Outcome != "issued-offline" {
 		t.Fatalf("exact retained debit cannot finish: %+v", retry)
 	}
-	afterRetry, _ := os.Stat(journal)
-	if afterRetry.Size() != after.Size() {
-		t.Fatal("exact retry debited again")
+	afterRetry, err := os.Stat(journal)
+	// The fixture retained one earlier complete debit. Recovery adds only
+	// the missing seal to the second debit.
+	if err != nil || afterRetry.Size()-before.Size() != before.Size()-32 {
+		t.Fatal("exact recovery did not retain two complete debits", err)
 	}
 	if err := a.Complete(retry.Response, nil); err != nil {
 		t.Fatal(err)

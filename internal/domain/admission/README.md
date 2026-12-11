@@ -6,10 +6,10 @@ and evidence limits are in
 [the boundary review](../../../docs/technical/successor-admission-boundary.md).
 
 The duplicate issuer and key-profile implementations have been removed.
-Offline and current-authority issuance share one path:
+Current-authority issuance follows one path:
 
-    issuer.Issue
-        -> quota.Ledger.DebitVerified
+    issuer.IssueCurrent
+        -> quota.Ledger.DebitObserved
         -> issuance.ResultStore.Issue
 
 A durable quota debit produces opaque confirmation. Only that confirmation can

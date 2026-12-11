@@ -55,7 +55,7 @@ func TestResultProcessCrash(t *testing.T) {
 		if e != nil {
 			os.Exit(7)
 		}
-		outcome, c := ledger.DebitVerified(ctx, raw, p.Facts, quota.Bootstrap)
+		outcome, c := ledger.DebitObserved(ctx, raw, p.Facts, quota.Bootstrap, func() (time.Time, error) { return p.Facts.Now, nil })
 		if outcome != quota.Debited {
 			os.Exit(8)
 		}
@@ -124,7 +124,7 @@ func TestResultProcessCrash(t *testing.T) {
 				t.Fatal(e)
 			}
 			defer ledger.Close()
-			outcome, c := ledger.DebitVerified(t.Context(), raw, f, quota.Bootstrap)
+			outcome, c := ledger.DebitObserved(t.Context(), raw, f, quota.Bootstrap, func() (time.Time, error) { return f.Now, nil })
 			if outcome != quota.AlreadyDebited {
 				t.Fatal("lost debit", outcome)
 			}
@@ -158,7 +158,7 @@ func TestResultConcurrentIssueAndCancellation(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer ledger.Close()
-	outcome, c := ledger.DebitVerified(t.Context(), raw, f, quota.Bootstrap)
+	outcome, c := ledger.DebitObserved(t.Context(), raw, f, quota.Bootstrap, func() (time.Time, error) { return f.Now, nil })
 	if outcome != quota.Debited {
 		t.Fatal(outcome)
 	}

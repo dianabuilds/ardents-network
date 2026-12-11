@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/quota"
 	"github.com/dianabuilds/ardents-network/internal/encoding/hex32"
@@ -257,42 +256,6 @@ func DecodeKeyBinding(raw []byte) (Binding, error) {
 		return binding, ErrInvalid
 	}
 	return binding, nil
-}
-
-// DecodeBatchFacts admits the exact local batch declaration. The returned
-// facts still require the accounting owner's authenticated validation.
-func DecodeBatchFacts(raw []byte) (admission.Facts, error) {
-	var values map[string]string
-	if err := strictjson.DecodeObject(raw, &values); err != nil || len(values) != 10 {
-		return admission.Facts{}, ErrInvalid
-	}
-	var facts admission.Facts
-	for name, target := range map[string]*[32]byte{
-		"network": &facts.Network, "issuer": &facts.Issuer, "authority": &facts.Authority, "holder": &facts.Holder,
-	} {
-		decoded, ok := hex32.Decode(values[name])
-		if !ok {
-			return admission.Facts{}, ErrInvalid
-		}
-		*target = decoded
-	}
-	for name, target := range map[string]*time.Time{
-		"duty_not_before": &facts.DutyNotBefore, "duty_not_after": &facts.DutyNotAfter, "now": &facts.Now,
-	} {
-		parsed, err := admissionTime(values[name])
-		if err != nil {
-			return admission.Facts{}, ErrInvalid
-		}
-		*target = parsed
-	}
-	duty, dutyErr := admissionNumber(values["duty"], 64)
-	class, classErr := admissionNumber(values["class"], 8)
-	count, countErr := admissionNumber(values["count"], 32)
-	if dutyErr != nil || classErr != nil || countErr != nil {
-		return admission.Facts{}, ErrInvalid
-	}
-	facts.Duty, facts.Class, facts.Count = duty, uint8(class), uint32(count)
-	return facts, nil
 }
 
 func admissionHex(value string, n int) ([]byte, error) {

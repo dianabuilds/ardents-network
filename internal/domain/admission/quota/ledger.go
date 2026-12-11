@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"time"
 )
 
 // Kind separates bootstrap accounting from admitted accounting. Neither
@@ -40,7 +41,11 @@ var (
 	ErrUnsupported = errors.New("admission unsupported platform")
 )
 
-const maximumDebits = 6 * 65536
+const (
+	issuerDutyLimit         = 65536
+	issuerDutyWindowSeconds = 3600
+	maximumDebits           = 6 * issuerDutyLimit
+)
 
 type quotaKey struct {
 	permission [32]byte
@@ -69,10 +74,14 @@ type ledgerState struct {
 	tail        [32]byte
 	floor       uint64
 	records     map[[32]byte]debitRecord
-	duty        map[uint64]uint64
+	duty        dutyWindow
 	used        map[quotaKey]uint64
 	permissions map[[32]byte]permissionQuota
 	failure     error
+	pending     *unsealedDebit
+	observing   chan struct{}
+	lastSeal    time.Time
+	closing     bool
 	closed      bool
 	closeErr    error
 	// Fault controls stay private and instance-local; tests still use real files.
@@ -105,7 +114,7 @@ func Open(path string, binding LedgerBinding) (*Ledger, error) {
 	return openLedger(path, cloneBinding(binding), nil)
 }
 
-func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind Kind, mint func()) admission.Outcome {
+func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind Kind, observe func() (time.Time, error), mint func()) admission.Outcome {
 	if l == nil || l.state == nil || ctx == nil || kind != Bootstrap && kind != Admitted {
 		return admission.InvalidInput
 	}
@@ -115,8 +124,11 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 	if s.failure != nil {
 		return Uncertain
 	}
-	if s.closed {
+	if s.closing || s.closed {
 		return Unavailable
+	}
+	if s.pending != nil {
+		return Busy
 	}
 	if ctx.Err() != nil {
 		return admission.Canceled
@@ -149,13 +161,16 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 		if prior.batch.digest != b.digest || prior.kind != kind {
 			return Conflict
 		}
+		if ctx.Err() != nil {
+			return admission.Canceled
+		}
 		mint()
 		return AlreadyDebited
 	}
 	if prior, ok := s.permissions[b.permission]; ok && prior.commitment != b.commitment {
 		return Conflict
 	}
-	if !s.capacity(b, kind) {
+	if !s.permissionCapacity(b, kind) || s.duty.usedAt(now) > issuerDutyLimit-uint64(b.count) {
 		return Exhausted
 	}
 	record := debitRecord{b, kind, now}
@@ -164,18 +179,31 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 		return Uncertain
 	}
 	s.accept(record)
+	s.pending = &unsealedDebit{record: record, end: uint64(s.files["admission.journal"].Size()), hash: s.tail}
+	if err := s.completeSeal(observe); err != nil {
+		return Uncertain
+	}
+	if s.closing || ctx.Err() != nil {
+		return admission.Canceled
+	}
+	// The batch's v1 Permission starts at its authenticated key window.
+	if !s.lastSeal.Before(time.Unix(int64(b.window), 0).Add(time.Hour)) {
+		return admission.Validity
+	}
 	mint()
 	return Debited
 }
 
-func (s *ledgerState) capacity(b verifiedBatch, kind Kind) bool {
+func (s *ledgerState) permissionCapacity(b verifiedBatch, kind Kind) bool {
 	q := s.permissions[b.permission]
-	return len(s.records) < maximumDebits && s.duty[b.window] <= 65536-uint64(b.count) && uint64(b.count) <= uint64(b.maxima[b.class-1]) && s.used[quotaKey{b.permission, b.window, b.class}] <= uint64(b.maxima[b.class-1])-uint64(b.count) && (kind != Bootstrap || q.bootstrap < 2)
+	count, maximum := uint64(b.count), uint64(b.maxima[b.class-1])
+	return len(s.records) < maximumDebits && count <= maximum &&
+		s.used[quotaKey{b.permission, b.window, b.class}] <= maximum-count &&
+		(kind != Bootstrap || q.bootstrap < 2)
 }
 func (s *ledgerState) accept(r debitRecord) {
 	b := r.batch
 	s.records[b.request] = r
-	s.duty[b.window] += uint64(b.count)
 	s.used[quotaKey{b.permission, b.window, b.class}] += uint64(b.count)
 	q := s.permissions[b.permission]
 	q.commitment = b.commitment
@@ -194,6 +222,12 @@ func (l *Ledger) Close() error {
 	s := l.state
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closing = true
+	if done := s.observing; done != nil {
+		s.mu.Unlock()
+		<-done
+		s.mu.Lock()
+	}
 	if s.closed {
 		return s.closeErr
 	}

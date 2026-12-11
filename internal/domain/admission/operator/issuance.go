@@ -22,8 +22,8 @@ func RunIssuance(ctx context.Context, args []string, out, diagnostic io.Writer) 
 	if len(args) > 0 && (args[0] == "initialize-profile" || args[0] == "inspect-profile") {
 		return RunIssuerProfile(ctx, "issuance."+args[0], args[1:], out, diagnostic)
 	}
-	if len(args) > 0 && (args[0] == "issue" || args[0] == "initialize-results") {
-		return runIssuanceResults(ctx, args, out, diagnostic)
+	if len(args) > 0 && args[0] == "initialize-results" {
+		return runIssuanceResultInitialization(ctx, args, out, diagnostic)
 	}
 	r := issuanceResult{"issuance", "input", "invalid-input"}
 	write := func() int { return writeAdmissionReport(out, r, r.Outcome, "completed") }
@@ -62,10 +62,10 @@ func RunIssuance(ctx context.Context, args []string, out, diagnostic io.Writer) 
 	writeIssuanceDiagnostic(diagnostic, r, delivery)
 	return write()
 }
-func runIssuanceResults(ctx context.Context, args []string, out, diagnostic io.Writer) int {
+func runIssuanceResultInitialization(ctx context.Context, args []string, out, diagnostic io.Writer) int {
 	r := issuanceResult{Operation: "issuance", Phase: "input", Outcome: "invalid-input"}
 	write := func() int {
-		return writeAdmissionReport(out, r, r.Outcome, "initialized-results", "issued-offline", "already-issued")
+		return writeAdmissionReport(out, r, r.Outcome, "initialized-results")
 	}
 	if len(args) != 3 && len(args) != 4 {
 		return write()
@@ -73,7 +73,7 @@ func runIssuanceResults(ctx context.Context, args []string, out, diagnostic io.W
 	if args[1] != "--config" {
 		return write()
 	}
-	r.Operation = "issuance." + args[0]
+	r.Operation = "issuance.initialize-results"
 	if outcome := issuance.OperatorAvailability(); outcome != "" {
 		r.Outcome = outcome
 		return write()
@@ -83,7 +83,7 @@ func runIssuanceResults(ctx context.Context, args []string, out, diagnostic io.W
 		r.Outcome = outcome
 		return write()
 	}
-	prepared, err := issuer.PrepareResult(ctx, raw, args[0] == "issue")
+	setup, err := issuance.DecodeResultSetupDeclaration(raw)
 	clear(raw)
 	if err != nil {
 		r.Outcome = issuer.ErrorOutcome(err)
@@ -92,8 +92,8 @@ func runIssuanceResults(ctx context.Context, args []string, out, diagnostic io.W
 	o, exportErr := telemetry.Open(endpoint)
 	observedOperation := runtimeevent.LookupOperation(r.Operation)
 	finish := o.Begin(observedOperation)
-	result := prepared.Execute(ctx)
-	r.Phase, r.Outcome = result.Phase, result.Outcome
+	result := issuer.Initialize(ctx, issuer.Plan(setup))
+	r.Phase, r.Outcome = result.Status()
 	finish(observedOperation.Classify(r.Phase, r.Outcome))
 	delivery := o.CloseWithStatus(exportErr)
 	writeIssuanceDiagnostic(diagnostic, r, delivery)

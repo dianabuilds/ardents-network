@@ -64,8 +64,14 @@ func ValidateBatch(ctx context.Context, raw []byte, b LedgerBinding, now time.Ti
 	return outcome
 }
 
-// DebitVerified mints confirmation only after the shared transaction commits.
-func (l *Ledger) DebitVerified(ctx context.Context, raw []byte, f admission.Facts, kind Kind) (admission.Outcome, DebitConfirmation) {
+// DebitObserved uses the issuing owner's current duty observation after
+// journal commit. The observation runs outside the ledger mutex and concerns
+// the retained debit independently of this request's remaining lifetime.
+func (l *Ledger) DebitObserved(ctx context.Context, raw []byte, f admission.Facts, kind Kind, observe func() (time.Time, error)) (admission.Outcome, DebitConfirmation) {
+	if observe == nil {
+		return admission.InvalidInput, DebitConfirmation{}
+	}
+
 	var confirmation DebitConfirmation
 	if len(raw) > 16<<10 {
 		return admission.Malformed, confirmation
@@ -73,7 +79,7 @@ func (l *Ledger) DebitVerified(ctx context.Context, raw []byte, f admission.Fact
 	// Copy before validation: callers own their buffers; returned evidence cannot
 	// alias them. Concurrent mutation of an input during this call is unsupported.
 	owned := append([]byte(nil), raw...)
-	outcome := l.debit(ctx, owned, f, kind, func() {
+	outcome := l.debit(ctx, owned, f, kind, observe, func() {
 		confirmation.state = &confirmedDebit{raw: owned, binding: cloneBinding(l.state.binding), kind: kind, checked: f.Now}
 	})
 	if confirmation.state == nil {

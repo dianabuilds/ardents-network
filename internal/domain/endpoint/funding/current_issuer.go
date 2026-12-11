@@ -15,11 +15,11 @@ var ErrInvalidCurrentIssuer = errors.New("invalid current Issuer configuration")
 
 // IssueCurrent opens the selected original authority, issues once and joins
 // its authority owner before making a result available.
-func IssueCurrent(ctx context.Context, plan issuer.Plan, profile string, network *state.AuthorityDeclaration, batch []byte, kind quota.Kind) (issuer.Result, error) {
-	if ctx == nil || !ValidAdmissionAuthority(profile, network, plan.KeyRoot, plan.AdmissionRoot, plan.ResultRoot) {
+func IssueCurrent(ctx context.Context, plan issuer.Plan, network *state.AuthorityDeclaration, batch []byte, kind quota.Kind) (issuer.Result, error) {
+	if ctx == nil || network == nil || !ValidAdmissionAuthority("", network, plan.KeyRoot, plan.AdmissionRoot, plan.ResultRoot) {
 		return issuer.Result{}, ErrInvalidCurrentIssuer
 	}
-	authority, err := OpenAdmissionAuthority(profile, network)
+	authority, err := OpenAdmissionAuthority("", network)
 	if err != nil {
 		return issuer.Result{}, err
 	}

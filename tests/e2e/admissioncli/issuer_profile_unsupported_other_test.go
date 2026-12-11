@@ -19,7 +19,7 @@ func TestIssuerProfileUnsupportedCommandRefusesBeforeConfigRead(t *testing.T) {
 		{"node-identity", "import"}, {"issuance", "initialize-profile"},
 		{"issuance", "inspect-profile"}, {"admission", "prepare-binding"},
 		{"issuance", "initialize"}, {"issuance", "inspect"},
-		{"issuance", "initialize-results"}, {"issuance", "issue"},
+		{"issuance", "initialize-results"},
 		{"admission", "initialize"},
 	} {
 		cmd := exec.CommandContext(t.Context(), binary, append(args, "--config", missing)...)
