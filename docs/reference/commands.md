@@ -460,6 +460,14 @@ distinct public inputs for that signer's Network and Issuer duty and publishes
 them once into its fixed enrollment directory. Repeating either preparation
 refuses the existing output.
 
+To withdraw one Reader or Publisher, stop the authorization process and wait
+for its original owner to exit. On its Linux host run
+`ardents admission withdraw-permission-enrollment SIGNER_ROOT REGISTRATION_SHA256`
+with the approved digest from inspection, then restart the same duty and root.
+The command takes the same exclusive lease as the signer. A successful repeat
+is idempotent. The other role keeps its inputs and balance. Previously delivered
+Permissions and admitted work retain their finite bounds.
+
 For a fresh Issuer key store under a delegated duty, `ardents issuance initialize`
 accepts `cohort_seconds` set to the string `1800` in the key binding. Start
 and end must span one to six complete half-hour cohorts. The public inventory

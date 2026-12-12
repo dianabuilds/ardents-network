@@ -42,6 +42,16 @@ signer, Network and Issuer duty before starting blind issuance. A signed
 Permission gates issuance. Already issued tokens have their own redemption
 interval and durable presentation history.
 
+At the signer, consuming an input also commits the hashes of the consumed key
+and the retired session to the enrollment checkpoint. Rotation checks this
+private index before accepting a replacement. The two live slots retain their
+latest recovery receipts. Reopening a root with an unknown rotation history
+refuses activation. Normal grant issuance leaves the index unchanged. Revoking
+one registration commits its withdrawn state under the same exclusive lease;
+the other registration keeps its balance and eligibility. Each restricted
+Bootstrap reserves the provider-counted work for the full 128 KiB lane plus
+its separate termination allowance before the authorization role can sign.
+
 A delegated Permission encodes `ARDSPM01`, one Bootstrap batch limit
 (0 or 2), then the hourly document's fields in their original order. Its
 Ed25519 signature uses the purpose `ardents-short-permission-v1` followed by

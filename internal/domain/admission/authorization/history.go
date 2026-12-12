@@ -38,7 +38,7 @@ func InitialHistory(scope admission.PermissionSignerScope, reader, publisher []b
 	if err != nil {
 		return nil, nil, err
 	}
-	j := journal{Scope: sha256.Sum256(request)}
+	j := journal{Scope: sha256.Sum256(request), RetiredKeys: new([32]byte)}
 	for role, raw := range [][]byte{reader, publisher} {
 		var reg admission.ActivationRegistration
 		if json.Unmarshal(raw, &reg) != nil {

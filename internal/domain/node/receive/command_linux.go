@@ -222,7 +222,11 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 	}
 	server, err := routereceiver.Listen(ctx, routereceiver.ReceiverConfig{Authority: role.Authority{Current: networkOwner.CurrentRuntime, Duty: duty, Profile: p}, Certificate: certificate, Introduction: introductionRegistry, Issue: issue, DecidePermission: decide, DescriptorStore: descriptorStore,
 		ReserveBootstrap: func(ctx context.Context, end time.Time) (func() error, error) {
-			reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: end, HoldUntil: end.Add(5 * time.Second)})
+			reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{
+				Work: plan.Work, Termination: plan.Termination,
+				WorkUntil: end, HoldUntil: end.Add(5 * time.Second),
+				RequiredWork: hosting.JointTraffic{Tx: routereceiver.BootstrapWorkBytes, Rx: routereceiver.BootstrapWorkBytes, Total: routereceiver.BootstrapWorkBytes},
+			})
 			if err != nil {
 				return nil, err
 			}

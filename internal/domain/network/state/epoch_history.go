@@ -87,7 +87,13 @@ func (s *State) selectSourceHistory(summary sourceWaveSummary, results []sourceR
 	if recovered != nil || historyErr != nil {
 		return nil, selection, recovered, historyErr
 	}
-	return selected, selection, nil, err
+	for _, result := range results {
+		if result.err != nil && !temporarySourceContact(result.err) ||
+			result.err == nil && !errors.Is(result.historyErr, errHistoryUnavailable) {
+			return selected, selection, nil, err
+		}
+	}
+	return nil, selection, nil, errHistoryUnavailable
 }
 
 // Keep one digest per signed height across both responses and retained
@@ -114,6 +120,19 @@ func (s *State) recoveredSourceTip(results []sourceResult, summary sourceWaveSum
 		}
 		if len(r.history) > 0 && r.historyErr == nil && (tip == nil || r.decision.Header.Number > tip.decision.Header.Number) {
 			tip = r
+		}
+	}
+	// Compare every signed parent against all known heights, independent of
+	// which Source finished first, even if the full branch is unavailable.
+	for i := range results {
+		r := &results[i]
+		if r.err != nil {
+			continue
+		}
+		for _, d := range append([]*epoch.Decision{&r.decision}, r.history...) {
+			if parent, ok := known[d.Header.Number-1]; ok && parent != d.Header.Previous {
+				return nil, networkdomain.ErrEpochConflict
+			}
 		}
 	}
 	if tip == nil {

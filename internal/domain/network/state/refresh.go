@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
@@ -27,6 +28,38 @@ type sourceResult struct {
 var errStateClosed = errors.New("network state is closed")
 
 var errSourceObjectMismatch = errors.New("source response object identity mismatch")
+
+// sourceRetryAfter is returned only after a durable backoff has been read or
+// committed. A joined storage or cleanup error must never authorize a retry.
+type sourceRetryAfter time.Duration
+
+func (sourceRetryAfter) Error() string { return "finite Source retry is in durable backoff" }
+func (sourceRetryAfter) Unwrap() error { return errRefreshUnavailable }
+
+// RefreshAtStartup waits for missing signed history on the original invocation.
+// Every attempt goes through Refresh, including exposure and trusted-time checks.
+func (s *State) RefreshAtStartup(ctx context.Context) (Snapshot, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return Snapshot{}, err
+		}
+		snapshot, err := s.Refresh(ctx)
+		delay, ok := err.(sourceRetryAfter)
+		if !ok {
+			return snapshot, err
+		}
+		timer := time.NewTimer(time.Duration(delay))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Snapshot{}, ctx.Err()
+		case <-s.workContext.Done():
+			timer.Stop()
+			return Snapshot{}, errStateClosed
+		case <-timer.C:
+		}
+	}
+}
 
 // Refresh waits for the complete two-source wave and accepts its highest valid state.
 func (s *State) Refresh(ctx context.Context) (Snapshot, error) {
@@ -64,12 +97,14 @@ func (s *State) Refresh(ctx context.Context) (Snapshot, error) {
 			s.mu.Unlock()
 			return Snapshot{}, err
 		}
+		delay := time.Unix(s.distribution.NextAutomatic, 0).Sub(now)
 		s.mu.Unlock()
-		return Snapshot{}, fmt.Errorf("%w: retry is in durable backoff", errRefreshUnavailable)
+		return Snapshot{}, sourceRetryAfter(delay)
 	}
 	if s.distribution.NextAutomatic > now.Unix() {
+		delay := time.Unix(s.distribution.NextAutomatic, 0).Sub(now)
 		s.mu.Unlock()
-		return Snapshot{}, fmt.Errorf("%w: retry is in durable backoff", errRefreshUnavailable)
+		return Snapshot{}, sourceRetryAfter(delay)
 	}
 	if err := s.rejectSourceCollisions(); err != nil {
 		s.mu.Unlock()

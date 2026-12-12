@@ -60,7 +60,7 @@ func writePermissionTestFile(t *testing.T, path string, raw []byte) {
 func TestPermissionSignerThroughBootstrap(t *testing.T) {
 	build := processfixture.CommandBuild{Repository: "../../..", Name: "ardents-next"}
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
-		for _, mode := range []string{"exact-replay", "automatic"} {
+		for _, mode := range []string{"exact-replay", "underfunded", "automatic"} {
 			t.Run(string(carrier)+"/"+mode, func(t *testing.T) {
 				root := t.TempDir()
 				spec, issuerPlan, _ := networkfixture.PrepareNetworkGenesis(t, root)
@@ -238,6 +238,9 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					}
 					if n == authorizer.NodeID {
 						plan["permission_signer_root"] = signerRoot
+						if mode == "underfunded" {
+							plan["work"] = hosting.Traffic{Tx: 1, Rx: 1}
+						}
 					}
 					raw, err := json.Marshal(plan)
 					if err != nil {
@@ -270,7 +273,7 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					return funding.NetworkFacts(v)
 				}
 				authority := funding.Observe(owner.CurrentRuntime, owner.CurrentRuntimeWitness, funding.PresentationGuard(owner.CurrentRuntime))
-				if mode == "exact-replay" {
+				if mode != "automatic" {
 					budget := openReceivingFixtureBudget(t)
 					exchange := func(intent authorization.Intent, key ed25519.PrivateKey) ([]byte, error) {
 						end := time.Now().Add(bootstrap.Lifetime).UTC().Truncate(time.Second)
@@ -293,6 +296,16 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 						t.Fatal(err)
 					}
 					receipt, err := exchange(intent, oldKey)
+					if mode == "underfunded" {
+						if err == nil || len(receipt) != 0 {
+							t.Fatal("underfunded Bootstrap produced an activation")
+						}
+						current, readErr := os.ReadFile(filepath.Join(enrollment, "current"))
+						if readErr != nil || !bytes.Equal(current, guard) {
+							t.Fatal("underfunded Bootstrap changed signer checkpoint", readErr)
+						}
+						return
+					}
 					if err != nil {
 						t.Fatal(err)
 					}

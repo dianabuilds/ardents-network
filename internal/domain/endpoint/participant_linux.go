@@ -127,7 +127,7 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		result = errors.Join(result, network.Close())
 	}()
 	phase = "network-refresh"
-	if _, err := network.Refresh(ctx); err != nil {
+	if _, err := network.RefreshAtStartup(ctx); err != nil {
 		return phase, errors.Join(ErrUnavailable, err)
 	}
 	// State checks the participant context before reading its live authority.

@@ -147,3 +147,40 @@ func enrollSignerInventory(ctx context.Context, root, readerPath, publisherPath 
 		return errors.Join(request.Check(ctx), seed.Check(ctx), reader.Check(ctx), publisher.Check(ctx))
 	}, nil)
 }
+
+func withdrawPermissionEnrollment(ctx context.Context, args []string, out io.Writer) int {
+	report := admissionResult{"admission.withdraw-permission-enrollment", "input", admission.InvalidInput}
+	if ctx == nil || len(args) != 2 {
+		return writeAdmissionReport(out, report, string(report.Outcome))
+	}
+	pin, ok := publicDigest(args[1])
+	if !ok {
+		return writeAdmissionReport(out, report, string(report.Outcome))
+	}
+	if err := withdrawRegistered(ctx, args[0], pin); err != nil {
+		return signerPreparationFailure(ctx, out, report)
+	}
+	report.Phase, report.Outcome = "committed", "withdrawn"
+	return writeAdmissionReport(out, report, "withdrawn", "withdrawn")
+}
+
+func withdrawRegistered(ctx context.Context, path string, pin [32]byte) (result error) {
+	request, err := artifacts.OpenProtectedInput(ctx, filepath.Join(path, "delegation-request.bin"), 512, false)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, request.Close()) }()
+	scope, err := admission.DecodePermissionSignerScope(request.Bytes())
+	if err != nil {
+		return err
+	}
+	signer, err := authorization.Open(ctx, path, scope)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, signer.Close()) }()
+	if err := request.Check(ctx); err != nil {
+		return err
+	}
+	return signer.Withdraw(ctx, pin)
+}

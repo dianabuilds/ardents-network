@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -55,12 +56,17 @@ func TestRetainedAuthorizationAfter48Hours(t *testing.T) {
 	put("permission-signer.seed", signer.Seed())
 	put("delegation-request.bin", request)
 	old, oldKey := pair(t)
+	firstInput := old
 	registrations := [2][]byte{}
+	var publisherInput [32]byte
+	var publisherKey ed25519.PrivateKey
 	for i, role := range []string{"reader", "publisher"} {
-		first, _ := pair(t)
+		first, firstKey := pair(t)
 		spare, _ := pair(t)
 		if i == 0 {
 			first = old
+		} else {
+			publisherInput, publisherKey = first, firstKey
 		}
 		reg := admission.ActivationRegistration{Schema: "ardents-admission-registration-v1", Network: hex.EncodeToString(scope.Network[:]), Issuer: hex.EncodeToString(scope.Issuer[:]), DutyGeneration: 3, Role: role, PublicKeys: [2]string{hex.EncodeToString(first[:]), hex.EncodeToString(spare[:])}}
 		raw, err := json.Marshal(reg)
@@ -205,13 +211,28 @@ func TestRetainedAuthorizationAfter48Hours(t *testing.T) {
 		t.Fatal("committed replay after restart", err)
 	}
 	nextSession, nextKey := pair(t)
-	nextInput, _ := pair(t)
+	nextInput, nextInputKey := pair(t)
 	rotation, err := NewActivation(scope, replacement, nextSession, nextInput)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := apply(rotation, rk); err != nil {
 		t.Fatal(err)
+	}
+	reopen()
+	// Several ordinary rotations, including one across idle and reopen,
+	// have now advanced this slot. Every consumed proof key remains retired.
+	for _, consumed := range [][32]byte{firstInput, retainedInput, replacement, previousSession, session} {
+		found, err := s.retiredContains(t.Context(), *s.current.RetiredKeys, consumed)
+		if err != nil || !found {
+			t.Fatal("lost a consumed key across rotations and reopen", err)
+		}
+	}
+	for _, fresh := range [][32]byte{nextInput, nextSession, publisherInput} {
+		found, err := s.retiredContains(t.Context(), *s.current.RetiredKeys, fresh)
+		if err != nil || found {
+			t.Fatal("unconsumed key was retired", err)
+		}
 	}
 	if _, err := apply(intent, sk); err == nil {
 		t.Fatal("retired session still active")
@@ -265,5 +286,60 @@ func TestRetainedAuthorizationAfter48Hours(t *testing.T) {
 	again, err := apply(last, nextKey)
 	if err != nil || !bytes.Equal(lastResponse, again) {
 		t.Fatal("uncertain checkpoint recovered a different grant", err)
+	}
+	beforeReuse := s.bound
+	for _, retired := range [][32]byte{firstInput, previousSession} {
+		candidate, _ := pair(t)
+		proposal, err := NewActivation(scope, nextInput, candidate, retired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := apply(proposal, nextInputKey); !errors.Is(err, errConflict) || s.bound != beforeReuse {
+			t.Fatal("reintroduced a retired key or changed the budget", err)
+		}
+	}
+	before := s.current
+	if err := s.Withdraw(t.Context(), [32]byte{99}); err == nil {
+		t.Fatal("withdrew an unknown registration")
+	}
+	if err := s.Withdraw(t.Context(), s.registrations[0]); err != nil {
+		t.Fatal(err)
+	}
+	after := s.bound
+	reopen()
+	if err := s.Withdraw(t.Context(), s.registrations[0]); err != nil || s.bound != after {
+		t.Fatal("withdrawal replay changed journal", err)
+	}
+	want := before.Roles
+	want[0].Withdrawn = true
+	if !reflect.DeepEqual(s.current.Roles, want) || s.current.Floor != before.Floor || s.current.Revision != before.Revision+1 {
+		t.Fatal("withdrawal changed metering, role keys or floors")
+	}
+	if _, err := apply(last, nextKey); !errors.Is(err, errWithdrawn) {
+		t.Fatal("withdrew but replay still authorized", err)
+	}
+	freshHolder, _ := pair(t)
+	more, err := NewGrant(scope, nextSession, freshHolder, 3, [3]uint32{1, 1, 0}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply(more, nextKey); !errors.Is(err, errWithdrawn) || s.bound != after {
+		t.Fatal("withdrawn enrollment issued or charged", err)
+	}
+	publisherSession, publisherSessionKey := pair(t)
+	publisherReplacement, _ := pair(t)
+	startPublisher, err := NewActivation(scope, publisherInput, publisherSession, publisherReplacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply(startPublisher, publisherKey); err != nil {
+		t.Fatal("independent Publisher activation", err)
+	}
+	publisherGrant, err := NewGrant(scope, publisherSession, freshHolder, 1, [3]uint32{1, 1, 1}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply(publisherGrant, publisherSessionKey); err != nil {
+		t.Fatal("independent Publisher grant", err)
 	}
 }

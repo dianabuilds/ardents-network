@@ -261,7 +261,7 @@ a child or sibling package an import.
 | internal/domain/release/infrastructure/launch | internal/host/commandoutput | `repair_linux.go` |
 | internal/domain/release/infrastructure/signing | internal/host/commandoutput | `node_release_arguments_linux.go`, `node_release_linux.go`, `release_key_receipt_unix.go`, `source_release_linux.go` |
 | internal/domain/admission/operator | internal/domain/admission/authorization | `permission_signer_linux.go` |
-| internal/domain/endpoint | internal/domain/admission/authorization | `activation_session_linux.go`, `installed_enrollment_linux_test.go`, `permission_bootstrap_native_linux_test.go` |
+| internal/domain/endpoint | internal/domain/admission/authorization | `activation_session_linux.go`, `permission_bootstrap_native_linux_test.go` |
 | internal/domain/endpoint | internal/host/durablefile | `activation_session_linux.go` |
 | internal/domain/endpoint | internal/domain/admission/issuance | `network_admission_fixture_linux_test.go`, `permission_bootstrap_native_linux_test.go` |
 | internal/domain/endpoint | internal/domain/route/bootstrap | `permission_bootstrap_native_linux_test.go` |

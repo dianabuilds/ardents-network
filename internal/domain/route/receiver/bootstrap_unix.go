@@ -14,6 +14,10 @@ import (
 	issuertransport "github.com/dianabuilds/ardents-network/internal/domain/route/issuer"
 )
 
+// BootstrapWorkBytes is the full joint traffic the receiver can accept under
+// one restricted lane. Its provider reserves this before any role operation.
+const BootstrapWorkBytes = bootstrap.LaneBytes
+
 // serveBootstrap owns one finite incoming bootstrap lifetime, independently of
 // receiving Admission. The concrete Receiver composition has native root owners;
 // its channel, queue and output mechanisms remain the portable implementations.
@@ -109,7 +113,7 @@ func (r *Receiver) serveBootstrap(ctx, wait context.Context, conn net.Conn, oute
 		return role.ServePermission(ctx, conn, h, r.config.DecidePermission, check)
 	}
 	if issuerDuty {
-		return issuertransport.Serve(ctx, conn, h, bootstrap.LaneBytes-setupBytes, check, func(ctx context.Context, request []byte) ([]byte, error) { return r.config.Issue(ctx, request, true) })
+		return issuertransport.Serve(ctx, conn, h, BootstrapWorkBytes-setupBytes, check, func(ctx context.Context, request []byte) ([]byte, error) { return r.config.Issue(ctx, request, true) })
 	}
 	handlers := framing.Handlers{Open: func(ctx context.Context, l *framing.Lane, body []byte) error {
 		restriction, err := claim.Restriction()
@@ -123,7 +127,7 @@ func (r *Receiver) serveBootstrap(ctx, wait context.Context, conn net.Conn, oute
 		// frames at their original claim. Entry charges its direct framing once.
 		handlers.Output = claim.ChargeOutput
 	}
-	s = framing.Prepare(ctx, conn, h.Deadline, bootstrap.LaneBytes-setupBytes, check, false, r.bootstrap.Queues(), handlers)
+	s = framing.Prepare(ctx, conn, h.Deadline, BootstrapWorkBytes-setupBytes, check, false, r.bootstrap.Queues(), handlers)
 	if outer == nil {
 		untrackAccepted = r.trackAcceptedSession(s)
 	}

@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,7 +15,7 @@ import (
 )
 
 func TestRetainedEndpointRefreshAfter48Hours(t *testing.T) {
-	for _, scenario := range []string{"complete", "retained-conflict", "missing-guarded-history", "current-profile", "missing-current-profile", "conflicting-profiles"} {
+	for _, scenario := range []string{"complete", "temporary-history", "retained-conflict", "missing-guarded-history", "current-profile", "missing-current-profile", "conflicting-profiles"} {
 		t.Run(scenario, func(t *testing.T) { exerciseIdleEpochRefresh(t, scenario) })
 	}
 }
@@ -85,6 +88,7 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 	clientRoot := makeTestAuthority(t, 0x51, "shared-client-root")
 	client := makeTestLeaf(t, clientRoot, 0x52, "endpoint.test", false)
 	addresses := availableAddresses(t, 2)
+	var missing []string
 	for i, name := range []string{"first-source.test", "second-source.test"} {
 		root := t.TempDir()
 		accept(root, start, first)
@@ -113,6 +117,13 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 				t.Error(err)
 			}
 		})
+		if scenario == "temporary-history" {
+			path := filepath.Join(root, "generations", fmt.Sprintf("%x", middle.Digest))
+			if err := os.Rename(path, path+"-unavailable"); err != nil {
+				t.Fatal(err)
+			}
+			missing = append(missing, path)
+		}
 		config.Source.Sources[i] = source.Source{Address: addresses[i], ServerName: name, Identity: sha256.Sum256([]byte(name)), Family: name + "-family", EndpointHandle: name + "-handle", RootPEM: serverRoot.rootPEM, LeafKeyDigest: server.pin}
 	}
 	config.Source.ClientCertificate = client.certificate
@@ -125,8 +136,58 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 	if _, err := s.AcceptEpoch(t.Context(), middle.Raw, middle.inputs, middle.Materials); err == nil {
 		t.Fatal("expired intermediate became live")
 	}
-	current, err := s.Refresh(t.Context())
-	if scenario != "complete" && scenario != "current-profile" {
+	var current state.Snapshot
+	if scenario == "temporary-history" {
+		// Keep the original waiting invocation while both actual TLS Sources
+		// regain the digest named by the authenticated tip.
+		type outcome struct {
+			snapshot state.Snapshot
+			err      error
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			view, err := s.RefreshAtStartup(t.Context())
+			done <- outcome{view, err}
+		}()
+		witness := time.NewTicker(10 * time.Millisecond)
+		defer witness.Stop()
+		deadline := time.After(90 * time.Second)
+		for {
+			snapshot, err := s.Current()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !snapshot.NextAutomatic.IsZero() {
+				if snapshot.Epoch != 1 || snapshot.Conflicting || snapshot.SourceOutcomes[2] != "not-found" || snapshot.SourceOutcomes[3] != "not-found" {
+					t.Fatalf("history wait lost its durable observations: %+v", snapshot.SourceOutcomes)
+				}
+				break
+			}
+			select {
+			case early := <-done:
+				t.Fatalf("startup exited before history returned: %v", early.err)
+			case <-deadline:
+				t.Fatal("missing durable retry")
+			case <-witness.C:
+			}
+		}
+		for _, path := range missing {
+			if err := os.Rename(path+"-unavailable", path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		select {
+		case result := <-done:
+			current, err = result.snapshot, result.err
+		case <-deadline:
+			t.Fatal("original startup did not recover")
+		}
+	} else if scenario == "retained-conflict" {
+		current, err = s.RefreshAtStartup(t.Context())
+	} else {
+		current, err = s.Refresh(t.Context())
+	}
+	if scenario != "complete" && scenario != "current-profile" && scenario != "temporary-history" {
 		if err == nil {
 			t.Fatal("advanced without an unambiguous history")
 		}

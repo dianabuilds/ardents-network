@@ -589,6 +589,7 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 type installedFileProfile struct {
 	online     bool
 	idle       bool
+	restart    bool
 	outputRate int64
 	carrier    transport.CarrierProfile
 	rollover   *installedPermissionRollover
@@ -600,6 +601,15 @@ func TestNativeInstalledAutomaticAdmissionFile(t *testing.T) {
 		t.Run(string(carrier), func(t *testing.T) {
 			streams := continuationFile()
 			runCrossHostJourney(t, &streams, true, installedFileProfile{carrier: carrier, online: true, idle: true})
+		})
+	}
+}
+
+func TestNativeInstalledAutomaticAdmissionRestart(t *testing.T) {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
+		t.Run(string(carrier), func(t *testing.T) {
+			streams := continuationFile()
+			runCrossHostJourney(t, &streams, true, installedFileProfile{carrier: carrier, online: true, restart: true})
 		})
 	}
 }
@@ -984,6 +994,33 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		}
 		t.Logf("authenticated CLI transfer: reader received %d bytes, sent %d bytes in %s (%.2f MiB/s combined)", streams[0].Bytes, streams[1].Bytes, transferDuration, float64(streams[0].Bytes+streams[1].Bytes)/(1<<20)/transferDuration.Seconds())
 		logTransferRSS(t, before, sampleTransferRSS(t, exchange, identities))
+		if profile.restart {
+			requireTransferAccounting(t, evidence.recovery, streams[0].Bytes)
+			// Both original installations have used their enrollment to complete
+			// one file. The signed and still unopened replacements survive their
+			// respective service stops. No online grant handover is available.
+			for i, original := range identities {
+				restarted := exchange(i, endpointfixture.PairMessage{Operation: "restart-enrolled"})
+				if restarted.Original[1] == original[1] || restarted.Original[2] != "active" {
+					t.Fatal("installed Endpoint did not start a fresh invocation")
+				}
+				identities[i] = restarted.Original
+			}
+			small := endpointfixture.JourneyStream{Seed: 743, Bytes: 1 << 20}
+			link := exchange(0, endpointfixture.PairMessage{Operation: "file-publish", Stream: &small})
+			empty := endpointfixture.JourneyStream{}
+			result := exchange(1, endpointfixture.PairMessage{Operation: "stream-connect", Link: link.Link, Stream: &empty})
+			expected := endpointfixture.NewJourneyStreamOutput()
+			if _, err := io.Copy(expected, small.Reader()); err != nil {
+				t.Fatal(err)
+			}
+			if link.Link == "" || link.Original != identities[0] || result.Original != identities[1] || result.Failure != "" || result.Proof == nil || *result.Proof != expected.Proof() {
+				t.Fatal("fresh invocations failed file verification", result.Failure)
+			}
+			if withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"}); withdrawn.Original != identities[0] || withdrawn.Failure != "" {
+				t.Fatal("restarted Publisher did not retire publication", withdrawn.Failure)
+			}
+		}
 		for i := range peers {
 			exchange(i, endpointfixture.PairMessage{Operation: "finish"})
 			_ = peers[i].Close()
@@ -1001,7 +1038,15 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			}
 			t.Logf("Forward batches issued with paid successor Permissions on the original JOIN: %d", evidence.recovery.paidSuccessors.Load())
 		}
-		if profile.loss == nil {
+		if profile.restart {
+			if evidence.recovery.joinAccepted.Load() != 4 {
+				t.Fatal("two independent file operations must spend exactly four JOIN rights")
+			}
+			if err := evidence.recovery.presentations.Check(4); err != nil {
+				t.Fatal(err)
+			}
+			evidence.recovery.requireJoinBudgetReleased(t, t.Context())
+		} else if profile.loss == nil {
 			requireTransferAccounting(t, evidence.recovery, streams[0].Bytes+streams[1].Bytes)
 		} else {
 			if err := evidence.recovery.presentations.Check(4); err != nil {

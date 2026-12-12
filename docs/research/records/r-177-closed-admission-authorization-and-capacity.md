@@ -844,3 +844,28 @@ Accepted by the Product Owner on 2026-12-12 and recorded in
 [ADR-0140](../../adr/0140-renew-admission-on-live-connections.md).
 The implementation and installed acceptance ledger is
 [T49](https://github.com/dianabuilds/ardents-network/issues/1248).
+
+### Installed evidence for the separate lease candidate
+
+On 2026-12-12 the two installed Ubuntu Endpoints on candidate
+`f8716c199c13e0f3ffcc42728b8f0e61f9563f9f` delivered 34,603,008 bytes
+after 48 simulated idle hours on healthy TCP/TLS and QUIC. Useful body
+rates were 1.73 and 1.01 MiB/s respectively. The QUIC run's direct TCP
+reference drifted 48.6%, which limits comparison across builds. With an
+interrupted Attachment, TCP/TLS reached its recovery bound after 28,655,616
+bytes. QUIC delivered the complete file at 1.31 MiB/s and then failed the
+Route retirement check on a physical close write. Both interrupted trials
+failed their acceptance criteria. A separate controlled-clock Route check
+carried data on the original JOIN at 1,801 seconds using already confirmed
+renewal decisions on both sides. The installed trials did not establish
+Work Safety renewal across 1,800 seconds or Credential renewal across 24 h.
+[Candidate receipt](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7649784938)
+
+The ordinary preparation and offline delegation commands have also been
+exercised together on pinned Linux executables. This is a separate boundary
+from installed role delivery. ADR-0123 Decision 2 enumerates six infrastructure
+descriptor targets. Its list lacks the authorization role selected by ADR-0140.
+An installed acceptance run needs a delivery decision, an exact descriptor
+and its corresponding bootstrap receipt. The development receiver used by
+the installed Endpoint fixture does not supply those artifacts.
+[Delivery boundary](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7649971369)

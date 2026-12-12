@@ -226,6 +226,16 @@ func (s *Store) recover(ctx context.Context) error {
 	if err := s.syncCurrent(ck); err != nil {
 		return err
 	}
+	if j.RetiredKeys == nil && j.Revision != 0 {
+		// Earlier experimental snapshots did not retain all consumed keys.
+		// Only untouched registrations can establish an empty history.
+		return errConflict
+	}
+	if j.RetiredKeys != nil && *j.RetiredKeys != [32]byte{} {
+		if _, err := s.readRetiredNode(*j.RetiredKeys); err != nil {
+			return err
+		}
+	}
 	s.bound, s.current = ck, j
 	return s.check(ctx)
 }
@@ -311,29 +321,104 @@ func (s *Store) commit(ctx context.Context, r request, commit [32]byte, obs Obse
 	if err := s.checkBound(ctx); err != nil {
 		return nil, err
 	}
-	ck := s.bound
-	key := ed25519.NewKeyFromSeed(s.seed.Bytes())
 	next := s.current
+	if next.RetiredKeys == nil {
+		next.RetiredKeys = new([32]byte)
+	}
+	var retiringSession [32]byte
+	if r.operation == activate {
+		for _, role := range next.Roles {
+			if role.Withdrawn || (r.key != role.Slots[0].Public && r.key != role.Slots[1].Public) {
+				continue
+			}
+			for _, candidate := range [][32]byte{r.replacement, r.session} {
+				found, err := s.retiredContains(ctx, *next.RetiredKeys, candidate)
+				if err != nil {
+					return nil, err
+				}
+				if found {
+					return nil, errConflict
+				}
+			}
+			retiringSession = role.Session
+			break
+		}
+	}
+	key := ed25519.NewKeyFromSeed(s.seed.Bytes())
 	response, changed, err := next.decide(r, commit, s.scope, key, obs.At, obs.End)
 	clear(key)
 	if err != nil {
 		return nil, err
 	}
 	if changed {
-		raw, successor, err := nextHistory(ck, next)
-		if err != nil {
+		if r.operation == activate {
+			root := *next.RetiredKeys
+			for _, consumed := range [][32]byte{r.key, retiringSession} {
+				if consumed == [32]byte{} {
+					continue
+				}
+				root, err = s.recordRetired(ctx, root, consumed)
+				if err != nil {
+					if err == ctx.Err() {
+						return nil, err
+					}
+					return nil, s.fail(err)
+				}
+			}
+			next.RetiredKeys = &root
+		}
+		if err := s.publish(next); err != nil {
 			return nil, err
 		}
-		if err = s.replace(snapshotName(successor.Revision), raw); err != nil {
-			return nil, s.fail(err)
-		}
-		if err = s.saveCheckpoint(successor); err != nil {
-			return nil, s.fail(err)
-		}
-		next.Revision, next.Previous = successor.Revision, ck.Digest
-		s.bound, s.current = successor, next
 	}
 	return response, nil
+}
+
+// Withdraw commits one installed enrollment's withdrawal. The independently
+// approved registration digest still names that role after its input rotates.
+// On the original exclusive owner this serializes with issuance and its
+// post-commit response check. Retried withdrawal changes no journal counters.
+func (s *Store) Withdraw(ctx context.Context, registration [32]byte) error {
+	if s == nil || ctx == nil || registration == [32]byte{} {
+		return errRequest
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkBound(ctx); err != nil {
+		return err
+	}
+	for i, digest := range s.registrations {
+		if digest == registration {
+			next := s.current
+			if next.Roles[i].Withdrawn {
+				return nil
+			}
+			if next.RetiredKeys == nil {
+				next.RetiredKeys = new([32]byte)
+			}
+			next.Roles[i].Withdrawn = true
+			return s.publish(next)
+		}
+	}
+	return errConflict
+}
+
+// publish runs under mu and commits the checkpoint only after its snapshot.
+func (s *Store) publish(next journal) error {
+	ck := s.bound
+	raw, successor, err := nextHistory(ck, next)
+	if err != nil {
+		return err
+	}
+	if err = s.replace(snapshotName(successor.Revision), raw); err != nil {
+		return s.fail(err)
+	}
+	if err = s.saveCheckpoint(successor); err != nil {
+		return s.fail(err)
+	}
+	next.Revision, next.Previous = successor.Revision, ck.Digest
+	s.bound, s.current = successor, next
+	return nil
 }
 
 // checkBound runs under the role lock. Local persistence failure seals this

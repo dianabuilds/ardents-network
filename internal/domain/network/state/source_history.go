@@ -9,6 +9,10 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state/journal"
 )
 
+// A Source may temporarily lack an authenticated predecessor. This marker
+// is set only for the history contact, after committing its digest attempt.
+var errHistoryUnavailable = errors.New("signed Source history temporarily unavailable")
+
 // Only the current decision's ancestry is addressable. Never select a staged
 // fork by a peer-supplied generation name. Keep the current Source guard for
 // the materialization identity and family throughout the response.
@@ -64,6 +68,9 @@ func (s *State) fetchEpochHistory(ctx context.Context, index int, base, tip *epo
 		return nil, completeErr
 	}
 	if err != nil {
+		if temporarySourceContact(err) {
+			return nil, errors.Join(errHistoryUnavailable, err)
+		}
 		return nil, err
 	}
 	if err := validateByDigestResponse(digest, r.ObjectDigest); err != nil {
@@ -104,10 +111,10 @@ func (s *State) fetchEpochHistory(ctx context.Context, index int, base, tip *epo
 			return chain, nil
 		}
 		if h.Number <= base.Header.Number+1 {
-			break
+			return chain, errors.New("signed parent differs from the retained pin")
 		}
 	}
-	return chain, errors.New("retained pin missing from Source history")
+	return chain, errHistoryUnavailable
 }
 
 func (s *State) collectEpochHistory(ctx context.Context, index int, base *epoch.Decision, r *sourceResult) {
