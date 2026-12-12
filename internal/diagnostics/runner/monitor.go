@@ -103,14 +103,15 @@ func (d *monitorDelivery) snapshot() monitorState {
 	copy.Tail = append([]monitorLogRow(nil), d.state.Tail...)
 	return copy
 }
-func (d *monitorDelivery) enqueue(stream string, body []byte, at time.Time) {
-	record := monitorRecord{stream: stream, body: append([]byte(nil), body...), at: at}
+
+// enqueueLocked shares immutable bytes with the file worker. Always offer
+// without waiting so a full file queue cannot stall console delivery.
+func (d *monitorDelivery) enqueueLocked(stream string, body []byte, at time.Time) {
+	record := monitorRecord{stream: stream, body: body, at: at}
 	select {
 	case d.fileQueue <- record:
 	default:
-		d.mu.Lock()
 		d.state.QueueDroppedBytes += int64(len(body))
-		d.mu.Unlock()
 	}
 }
 func (d *monitorDelivery) row(stream string, body []byte, oversized bool) {
@@ -120,17 +121,17 @@ func (d *monitorDelivery) row(stream string, body []byte, oversized bool) {
 	}
 	at := time.Now().UTC()
 	entry, reason := project(body)
+	// Publish each sequence to memory and both bounded queues in one order.
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if reason != "" || oversized {
 		entry = event{Schema: "ardents-monitor-v1", Kind: "unstructured-output", ObservedAt: at}
-		d.mu.Lock()
 		if oversized {
 			d.state.OversizedLines++
 		} else {
 			d.state.UnknownLines++
 		}
-		d.mu.Unlock()
 	}
-	d.mu.Lock()
 	isSample := entry.Kind == runtimeevent.ResourceSample
 	var sequence uint64
 	if isSample {
@@ -144,15 +145,13 @@ func (d *monitorDelivery) row(stream string, body []byte, oversized bool) {
 	encoded, err := json.Marshal(row)
 	if err != nil {
 		d.state.CleanupFailed = true
-		d.mu.Unlock()
 		return
 	}
 	encoded = append(encoded, '\n')
 	if isSample {
 		d.state.LatestSample = &row
 		d.state.Updated = at
-		d.mu.Unlock()
-		d.enqueue("samples", encoded, at)
+		d.enqueueLocked("samples", encoded, at)
 		return
 	}
 	d.state.Tail = append(d.state.Tail, row)
@@ -165,15 +164,12 @@ func (d *monitorDelivery) row(stream string, body []byte, oversized bool) {
 		d.state.TailEvictedRows++
 	}
 	d.state.Updated = at
-	d.mu.Unlock()
-	d.enqueue("events", encoded, at)
+	d.enqueueLocked("events", encoded, at)
 	if d.console != nil {
 		select {
 		case d.consoleQueue <- encoded:
 		default:
-			d.mu.Lock()
 			d.state.ConsoleDroppedBytes += int64(len(encoded))
-			d.mu.Unlock()
 		}
 	}
 }
@@ -189,15 +185,15 @@ func (d *monitorDelivery) drain(reader io.Reader, stream string) error {
 		} else {
 			d.state.StderrBytes += int64(len(fragment))
 		}
-		raw := d.state.Raw
 		if len(fragment) > 0 {
 			at := time.Now().UTC()
 			d.state.LastOutput = &at
+			if d.state.Raw {
+				// ReadSlice lends its buffer only until the next read.
+				d.enqueueLocked(stream, bytes.Clone(fragment), at)
+			}
 		}
 		d.mu.Unlock()
-		if raw && len(fragment) > 0 {
-			d.enqueue(stream, fragment, time.Now().UTC())
-		}
 		if len(line)+len(fragment) > lineLimit {
 			oversized = true
 			line = line[:0]
