@@ -268,3 +268,105 @@ func (stream *streamWithBlockedWrite) Close() error {
 	close(stream.closed)
 	return nil
 }
+
+type lastInput struct {
+	failure error
+	closed  chan struct{}
+}
+
+func (in lastInput) Read(p []byte) (int, error) {
+	return copy(p, "X"), in.failure
+}
+
+func (in lastInput) Close() error {
+	close(in.closed)
+	return nil
+}
+
+type gatedExchangeWrite struct {
+	delayedExchangeOutcome
+	started, release chan struct{}
+	refused          chan error
+}
+
+func (s gatedExchangeWrite) Write(p []byte) (int, error) {
+	close(s.started)
+	<-s.release
+	n, err := s.Stream.Write(p)
+	s.refused <- err
+	return n, err
+}
+
+func TestExchangeLastByteAfterTerminal(t *testing.T) {
+	for _, order := range []string{"sender-first", "done-first"} {
+		for _, test := range []struct {
+			name string
+			err  error
+		}{
+			{"failure", errors.New("stdin failed with final byte")},
+			{"EOF", io.EOF},
+		} {
+			t.Run(order+"/"+test.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					checkLastByteAfterTerminal(t, order, test.err)
+				})
+			})
+		}
+	}
+}
+
+func checkLastByteAfterTerminal(t *testing.T, order string, readErr error) {
+	t.Helper()
+	application, peer := dialConnectedPeer(t, t.Context())
+	stream := gatedExchangeWrite{
+		delayedExchangeOutcome: delayedExchangeOutcome{application, make(chan endpointstream.Outcome, 1)},
+		started:                make(chan struct{}),
+		release:                make(chan struct{}),
+		refused:                make(chan error, 1),
+	}
+	input := lastInput{readErr, make(chan struct{})}
+	drain, stdout := io.Pipe()
+	defer drain.Close()
+	result := make(chan error, 1)
+	go func() { result <- exchangeStream(t.Context(), stream, input, stdout) }()
+	// The source has already returned both data and its error.
+	<-stream.started
+	response := []byte{0, 255, 42}
+	if err := endpointstream.WriteData(peer, response); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Write(make([]byte, 4)); err != nil {
+		t.Fatal(err)
+	}
+	want := endpointstream.Outcome{Class: endpointstream.CleanClose}
+	receivePeerOutcome(t, application, peer, want)
+	if order == "done-first" {
+		stream.terminal <- want
+		<-input.closed
+	}
+	close(stream.release)
+	if err := <-stream.refused; err != errOutputAfterTerminal {
+		t.Fatalf("Write = %v", err)
+	}
+	// stdout is blocked, so the select must consume sent before
+	// we make Done available in the sender-first case.
+	synctest.Wait()
+	if order == "sender-first" {
+		stream.terminal <- want
+	}
+	synctest.Wait()
+	if got, err := io.ReadAll(drain); err != nil || !bytes.Equal(got, response) {
+		t.Errorf("stdout = %x, %v", got, err)
+	}
+	err := <-result
+	if readErr == io.EOF {
+		if err != nil {
+			t.Errorf("clean exchange = %v", err)
+		}
+	} else if !errors.Is(err, readErr) || errors.Is(err, errOutputAfterTerminal) || errors.Is(err, context.Canceled) {
+		t.Errorf("exchange = %v, want stdin failure", err)
+	}
+	if n, err := peer.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Errorf("peer after exchange = %d, %v, want EOF", n, err)
+	}
+}
