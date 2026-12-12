@@ -155,77 +155,52 @@ func readEvidence(root *os.Root, name string, limit int64) ([]byte, time.Time, e
 // The maintained projections use ASCII keys; Unicode folding in encoding/json
 // must not allow a second spelling to silently override validated evidence.
 func validJSONRecord(body []byte) bool {
-	d := json.NewDecoder(bytes.NewReader(body))
-	var value func() error
-	value = func() error {
-		token, err := d.Token()
-		if err != nil {
-			return err
-		}
-		delimiter, ok := token.(json.Delim)
-		if !ok {
-			return nil
-		}
-		switch delimiter {
-		case '{':
-			seen := map[string]bool{}
-			for d.More() {
-				key, err := d.Token()
-				if err != nil {
-					return err
-				}
-				name, ok := key.(string)
-				folded := strings.ToLower(name)
-				if !ok || strings.IndexFunc(name, func(r rune) bool { return r > 127 }) >= 0 || seen[folded] {
-					return errors.New("duplicate or invalid key")
-				}
-				seen[folded] = true
-				if err := value(); err != nil {
-					return err
-				}
-			}
-		case '[':
-			for d.More() {
-				if err := value(); err != nil {
-					return err
-				}
-			}
-		default:
-			return errors.New("invalid delimiter")
-		}
-		_, err = d.Token()
-		return err
-	}
-	if len(body) > lineLimit && len(body) > recordLimit {
+	// This ceiling admits whole summary/live files. Readers enforce smaller
+	// file limits and NDJSON scanners bound each line (including its LF).
+	if len(body) > recordLimit {
 		return false
 	}
-	// Bound nesting before the recursive walk.
-	depth := 0
-	tokens := json.NewDecoder(bytes.NewReader(body))
-	for {
-		t, err := tokens.Token()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return false
-		}
-		if v, ok := t.(json.Delim); ok {
-			if v == '{' || v == '[' {
-				depth++
-				if depth > 32 {
-					return false
-				}
-			} else {
-				depth--
-			}
-		}
-	}
-	if err := value(); err != nil {
+	d := json.NewDecoder(bytes.NewReader(body))
+	if !validJSONValue(d, 0) {
 		return false
 	}
 	_, err := d.Token()
 	return errors.Is(err, io.EOF)
+}
+
+// depth counts open containers. Scalars are still valid inside level 32.
+func validJSONValue(d *json.Decoder, depth int) bool {
+	token, err := d.Token()
+	if err != nil {
+		return false
+	}
+	delimiter, ok := token.(json.Delim)
+	if !ok {
+		return true
+	}
+	if depth >= 32 || (delimiter != '{' && delimiter != '[') {
+		return false
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		if delimiter == '{' {
+			key, err := d.Token()
+			name, ok := key.(string)
+			if err != nil || !ok || strings.IndexFunc(name, func(r rune) bool { return r > 127 }) >= 0 {
+				return false
+			}
+			folded := strings.ToLower(name)
+			if seen[folded] {
+				return false
+			}
+			seen[folded] = true
+		}
+		if !validJSONValue(d, depth+1) {
+			return false
+		}
+	}
+	_, err = d.Token()
+	return err == nil
 }
 
 func assessRun(dir string, now time.Time) (result runReport) {
