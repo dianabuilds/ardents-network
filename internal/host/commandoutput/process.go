@@ -29,8 +29,8 @@ func RunHelper(args []string) (int, bool) {
 	if err != nil || size <= 0 {
 		return 2, true
 	}
-	raw, err := io.ReadAll(io.LimitReader(os.Stdin, int64(size)))
-	if err != nil || len(raw) != size {
+	raw, err := readOutputPayload(os.Stdin, size)
+	if err != nil {
 		return 2, true
 	}
 	// Stdin remains open as long as the owner is alive. If the owner is
@@ -53,6 +53,25 @@ func RunHelper(args []string) (int, bool) {
 		return 2, true
 	}
 	return 0, true
+}
+
+// Cover short reports without reserving more up front than the initial
+// ReadAll buffer. Larger declarations are valid but do not predict input.
+const exactPayloadLimit = 512
+
+// readOutputPayload consumes only the declared body. The next read belongs
+// to the owner watcher, which must start only after a complete body.
+func readOutputPayload(input io.Reader, size int) ([]byte, error) {
+	if size <= exactPayloadLimit {
+		raw := make([]byte, size)
+		_, err := io.ReadFull(input, raw)
+		return raw, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(input, int64(size)))
+	if err == nil && len(raw) != size {
+		err = io.ErrUnexpectedEOF
+	}
+	return raw, err
 }
 
 func writeOutputProcess(ctx context.Context, target *os.File, raw []byte) error {
