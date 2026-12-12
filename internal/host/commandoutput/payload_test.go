@@ -1,5 +1,3 @@
-//go:build linux || darwin || windows
-
 package commandoutput
 
 import (
@@ -12,12 +10,12 @@ import (
 )
 
 func TestOutputPayloadStopsBeforeOwnerLease(t *testing.T) {
-	for _, size := range []int{1, exactPayloadLimit - 1, exactPayloadLimit, exactPayloadLimit + 1, 64 << 10, 4 << 20} {
+	for _, size := range []int{1, 511, 512, 513, 64 << 10, 4 << 20} {
 		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			body := bytes.Repeat([]byte{0xa5}, size)
 			input := bytes.NewReader(append(body, 0x7b))
 			got, err := readOutputPayload(input, size)
-			if size <= exactPayloadLimit && cap(got) != size {
+			if size <= 512 && cap(got) != size {
 				t.Errorf("short payload capacity %d, want %d", cap(got), size)
 			}
 			if err != nil || !bytes.Equal(got, body) || input.Len() != 1 {
@@ -29,7 +27,7 @@ func TestOutputPayloadStopsBeforeOwnerLease(t *testing.T) {
 
 func TestOutputPayloadRequiresCompleteInput(t *testing.T) {
 	failure := errors.New("read failed")
-	for _, size := range []int{exactPayloadLimit, exactPayloadLimit + 1} {
+	for _, size := range []int{512, 513} {
 		body := bytes.Repeat([]byte{'x'}, size)
 		got, err := readOutputPayload(iotest.OneByteReader(bytes.NewReader(body)), size)
 		if err != nil || !bytes.Equal(got, body) {
@@ -55,12 +53,17 @@ func (r *firstPayloadRead) Read(p []byte) (int, error) {
 	return 0, io.EOF
 }
 
-func TestOutputPayloadLargeDeclarationReadsProgressively(t *testing.T) {
-	const declared = 8 << 20
-	var input firstPayloadRead
-	_, err := readOutputPayload(&input, declared)
-	if !errors.Is(err, io.ErrUnexpectedEOF) || input.size <= 0 || input.size >= declared {
-		t.Fatalf("empty input for %d bytes: first read %d, error %v", declared, input.size, err)
+func TestOutputPayloadBoundsInitialRead(t *testing.T) {
+	for _, size := range []int{511, 512, 513, 8 << 20} {
+		var input firstPayloadRead
+		_, err := readOutputPayload(&input, size)
+		if size <= 512 {
+			if !errors.Is(err, io.EOF) || input.size != size {
+				t.Fatalf("empty short body for %d bytes: first read %d, error %v", size, input.size, err)
+			}
+		} else if !errors.Is(err, io.ErrUnexpectedEOF) || input.size <= 0 || input.size >= size {
+			t.Fatalf("empty large body for %d bytes: first read %d, error %v", size, input.size, err)
+		}
 	}
 }
 

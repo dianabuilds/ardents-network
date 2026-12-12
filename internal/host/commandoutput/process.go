@@ -55,25 +55,6 @@ func RunHelper(args []string) (int, bool) {
 	return 0, true
 }
 
-// Cover short reports without reserving more up front than the initial
-// ReadAll buffer. Larger declarations are valid but do not predict input.
-const exactPayloadLimit = 512
-
-// readOutputPayload consumes only the declared body. The next read belongs
-// to the owner watcher, which must start only after a complete body.
-func readOutputPayload(input io.Reader, size int) ([]byte, error) {
-	if size <= exactPayloadLimit {
-		raw := make([]byte, size)
-		_, err := io.ReadFull(input, raw)
-		return raw, err
-	}
-	raw, err := io.ReadAll(io.LimitReader(input, int64(size)))
-	if err == nil && len(raw) != size {
-		err = io.ErrUnexpectedEOF
-	}
-	return raw, err
-}
-
 func writeOutputProcess(ctx context.Context, target *os.File, raw []byte) error {
 	program, err := outputHelperProgram()
 	if err != nil {
