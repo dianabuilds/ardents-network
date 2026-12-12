@@ -20,6 +20,8 @@ func runReleaseKeys(parent context.Context, role nodeReleaseRole, args []string,
 		refusal = "forwarding artifact preparation refused"
 	case joinReleaseRole:
 		refusal = "JOIN artifact preparation refused"
+	case authorizationReleaseRole:
+		refusal = "Authorization artifact preparation refused"
 	case descriptorReleaseRole:
 		refusal = "Descriptor artifact preparation refused"
 	default:

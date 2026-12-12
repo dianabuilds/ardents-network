@@ -869,3 +869,9 @@ An installed acceptance run needs a delivery decision, an exact descriptor
 and its corresponding bootstrap receipt. The development receiver used by
 the installed Endpoint fixture does not supply those artifacts.
 [Delivery boundary](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7649971369)
+
+The Product Owner subsequently accepted the separate Authorization target on
+2026-12-12. The [ADR-0123 amendment](../../adr/0123-bind-installed-infrastructure-generations.md#permission-authorization-delivery-amendment-2026-12-12)
+records the selected descriptor target and Node lifecycle. Acceptance of an
+exact bootstrap receipt and installed execution are subsequent evidence.
+[Delivery decision](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7650044828)

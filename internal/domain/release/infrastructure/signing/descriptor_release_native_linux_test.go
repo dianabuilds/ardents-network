@@ -24,9 +24,18 @@ import (
 )
 
 func TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody(t *testing.T) {
+	checkNodeReleasePurposeAndCustody(t, descriptorReleaseRole, "ARDENTS_DESCRIPTOR_NEXT_PROGRAM")
+}
+
+func TestAuthorizationInitialReleasePurposeAndKeyCustody(t *testing.T) {
+	checkNodeReleasePurposeAndCustody(t, authorizationReleaseRole, "ARDENTS_AUTHORIZATION_NEXT_PROGRAM")
+}
+
+func checkNodeReleasePurposeAndCustody(t *testing.T, role nodeReleaseRole, candidateVariable string) {
+	t.Helper()
 	parent := sourceArtifactNativeParent(t)
 	command, _ := sourceNativePinnedProgram(t, "ARDENTS_INFRASTRUCTURE_RELEASE_PROGRAM")
-	_, nextBytes := sourceNativePinnedProgram(t, "ARDENTS_DESCRIPTOR_NEXT_PROGRAM")
+	_, nextBytes := sourceNativePinnedProgram(t, candidateVariable)
 	preparedTemplate := []byte(systemd.InfrastructureTemplate())
 	program, template, descriptor := filepath.Join(parent, "node"), filepath.Join(parent, "template"), filepath.Join(parent, "descriptor")
 	for path, raw := range map[string][]byte{program: nextBytes, template: preparedTemplate} {
@@ -34,7 +43,7 @@ func TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody(t *testin
 			t.Fatal(err)
 		}
 	}
-	descriptorBytes, err := infrastructure.PrepareRuntimeDescriptor("descriptor", "one", 1, nextBytes, []byte(systemd.InfrastructureTemplate()))
+	descriptorBytes, err := infrastructure.PrepareRuntimeDescriptor(string(role), "one", 1, nextBytes, []byte(systemd.InfrastructureTemplate()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +51,7 @@ func TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody(t *testin
 		t.Fatal(err)
 	}
 	keyRoot := filepath.Join(parent, "keys")
-	keyOutput, err := releaseCommand(t, command, "descriptor", "prepare-release-keys", keyRoot).CombinedOutput()
+	keyOutput, err := releaseCommand(t, command, string(role), "prepare-release-keys", keyRoot).CombinedOutput()
 	if err != nil {
 		t.Fatal("actual Descriptor Release key birth", string(keyOutput), err)
 	}
@@ -56,7 +65,7 @@ func TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody(t *testin
 			Digest string `json:"public_sha256"`
 		} `json:"keys"`
 	}
-	if json.Unmarshal(keyOutput, &keyReceipt) != nil || keyReceipt.Operation != "descriptor.prepare-release-keys" || keyReceipt.Threshold != 3 || keyReceipt.Independent || len(keyReceipt.Keys) != 5 {
+	if json.Unmarshal(keyOutput, &keyReceipt) != nil || keyReceipt.Operation != string(role)+".prepare-release-keys" || keyReceipt.Threshold != 3 || keyReceipt.Independent || len(keyReceipt.Keys) != 5 {
 		t.Fatal("public key receipt", string(keyOutput))
 	}
 	seenKeys := map[string]bool{}
@@ -105,7 +114,7 @@ func TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody(t *testin
 		}
 		return raw
 	}
-	plan := fixedNodeReleasePlan{Schema: "ardents-descriptor-initial-release-plan-v1", Network: "one-network", Reference: now, Expires: now.Add(time.Hour), Program: program, Descriptor: descriptor, Template: template, ProgramCustom: custom(nextBytes), GenerationCustom: custom(descriptorBytes)}
+	plan := fixedNodeReleasePlan{Schema: role.schema(nodeReleaseInitial), Network: "one-network", Reference: now, Expires: now.Add(time.Hour), Program: program, Descriptor: descriptor, Template: template, ProgramCustom: custom(nextBytes), GenerationCustom: custom(descriptorBytes)}
 	planPath := filepath.Join(parent, "plan")
 	writePlan := func() {
 		raw, err := json.Marshal(plan)
@@ -126,14 +135,14 @@ func TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody(t *testin
 		t.Fatal(err)
 	}
 	planOutput := filepath.Join(parent, "prepared-release-plan")
-	publicArgs := []string{"descriptor", "prepare-release-plan", "--network", plan.Network, "--reference", plan.Reference.Format(time.RFC3339), "--expires", plan.Expires.Format(time.RFC3339), "--program", program, "--descriptor", descriptor, "--template", template, "--program-custom", programClaims, "--generation-custom", generationClaims, "--output", planOutput}
+	publicArgs := []string{string(role), "prepare-release-plan", "--network", plan.Network, "--reference", plan.Reference.Format(time.RFC3339), "--expires", plan.Expires.Format(time.RFC3339), "--program", program, "--descriptor", descriptor, "--template", template, "--program-custom", programClaims, "--generation-custom", generationClaims, "--output", planOutput}
 	if out, err := releaseCommand(t, command, publicArgs...).CombinedOutput(); err != nil {
 		t.Fatal("canonical public release plan producer", err, string(out))
 	}
-	planPath = filepath.Join(planOutput, "descriptor-release-plan.json")
+	planPath = filepath.Join(planOutput, string(role)+"-release-plan.json")
 	output, verification := filepath.Join(parent, "metadata"), filepath.Join(parent, "verification")
-	child := releaseCommand(t, command, "descriptor", "sign-initial-release", planPath, keyRoot, output, verification)
-	if out, err := child.CombinedOutput(); err != nil || !bytes.Contains(out, []byte(`"operation":"descriptor.sign-initial-release"`)) {
+	child := releaseCommand(t, command, string(role), "sign-initial-release", planPath, keyRoot, output, verification)
+	if out, err := child.CombinedOutput(); err != nil || !bytes.Contains(out, []byte(fmt.Sprintf(`"operation":"%s.sign-initial-release"`, role))) {
 		t.Fatal("actual canonical Descriptor signature operation", string(out), err)
 	}
 	rootBytes, err := os.ReadFile(filepath.Join(output, "root.json"))
@@ -154,7 +163,7 @@ func TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody(t *testin
 		t.Fatal(err)
 	}
 	targets, err := metadata.Targets().FromBytes(targetBytes)
-	if err != nil || len(targets.Signed.Targets) != 2 || targets.Signed.Targets["ardents/linux-amd64/node"] == nil || targets.Signed.Targets["ardents/linux-amd64/infrastructure/descriptor"] == nil || len(targets.Signatures) != 3 {
+	if err != nil || len(targets.Signed.Targets) != 2 || targets.Signed.Targets["ardents/linux-amd64/node"] == nil || targets.Signed.Targets["ardents/linux-amd64/infrastructure/"+string(role)] == nil || len(targets.Signatures) != 3 {
 		t.Fatal("Descriptor target purpose changed", err)
 	}
 
@@ -167,7 +176,7 @@ func TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody(t *testin
 			metadataPath := filepath.Join(parent, "failed-"+cut)
 			verificationPath := metadataPath + "-verification"
 			fired := false
-			root, err := signNodeReleasePurpose(descriptorReleaseRole, ctx, []string{planPath, keyRoot, metadataPath, verificationPath}, nodeReleaseInitial, func(stage string, file *os.File) {
+			root, err := signNodeReleasePurpose(role, ctx, []string{planPath, keyRoot, metadataPath, verificationPath}, nodeReleaseInitial, func(stage string, file *os.File) {
 				if stage != cut || fired {
 					return
 				}
@@ -190,7 +199,7 @@ func TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody(t *testin
 			if err != nil {
 				t.Fatal("partial output provenance lost", err)
 			}
-			if root, err := signNodeReleasePurpose(descriptorReleaseRole, t.Context(), []string{planPath, keyRoot, metadataPath, verificationPath}, nodeReleaseInitial, nil); err == nil || len(root) != 0 {
+			if root, err := signNodeReleasePurpose(role, t.Context(), []string{planPath, keyRoot, metadataPath, verificationPath}, nodeReleaseInitial, nil); err == nil || len(root) != 0 {
 				t.Fatal("partial output adopted as fresh signing")
 			}
 			after, err := os.Stat(metadataPath)
@@ -201,23 +210,23 @@ func TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody(t *testin
 	}
 
 	// Neither another declared purpose nor an arbitrary executable may reach signing.
-	for _, bad := range []string{"ardents-source-initial-release-plan-v1", "ardents-forwarding-initial-release-plan-v1", "ardents-forwarding-forward-release-plan-v1", "ardents-descriptor-forward-release-plan-v1"} {
+	for _, bad := range []string{"ardents-source-initial-release-plan-v1", "ardents-forwarding-initial-release-plan-v1", "ardents-forwarding-forward-release-plan-v1", role.schema(nodeReleaseForward)} {
 		plan.Schema = bad
 		writePlan()
 		output := filepath.Join(parent, bad)
-		if _, err := signNodeReleasePurpose(descriptorReleaseRole, t.Context(), []string{planPath, keyRoot, output, output + "-verification"}, nodeReleaseInitial, nil); err == nil {
+		if _, err := signNodeReleasePurpose(role, t.Context(), []string{planPath, keyRoot, output, output + "-verification"}, nodeReleaseInitial, nil); err == nil {
 			t.Fatal("foreign purpose reached initial signing", bad)
 		}
 		if _, err := os.Lstat(output); !os.IsNotExist(err) {
 			t.Fatal("foreign purpose created metadata", err)
 		}
 	}
-	plan.Schema = "ardents-descriptor-initial-release-plan-v1"
+	plan.Schema = role.schema(nodeReleaseInitial)
 	foreignProgram := foreignNativeProgram(t)
 	if err := os.WriteFile(program, foreignProgram, 0600); err != nil {
 		t.Fatal(err)
 	}
-	badDescriptor, err := infrastructure.PrepareRuntimeDescriptor("descriptor", "one", 1, foreignProgram, []byte(systemd.InfrastructureTemplate()))
+	badDescriptor, err := infrastructure.PrepareRuntimeDescriptor(string(role), "one", 1, foreignProgram, []byte(systemd.InfrastructureTemplate()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +235,7 @@ func TestDescriptorPreparationNativeInitialReleasePurposeAndKeyCustody(t *testin
 	}
 	plan.ProgramCustom, plan.GenerationCustom = custom(foreignProgram), custom(badDescriptor)
 	writePlan()
-	if _, err := signNodeReleasePurpose(descriptorReleaseRole, t.Context(), []string{planPath, keyRoot, filepath.Join(parent, "bad-program"), filepath.Join(parent, "bad-program-history")}, nodeReleaseInitial, nil); err == nil {
+	if _, err := signNodeReleasePurpose(role, t.Context(), []string{planPath, keyRoot, filepath.Join(parent, "bad-program"), filepath.Join(parent, "bad-program-history")}, nodeReleaseInitial, nil); err == nil {
 		t.Fatal("foreign executable signed as Node")
 	}
 }

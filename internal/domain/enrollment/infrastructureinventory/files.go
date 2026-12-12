@@ -22,7 +22,7 @@ type File struct {
 // Files returns the fixed companions in lexical order for a supported invocation.
 func Files(invocation string) []File {
 	switch invocation {
-	case "source", "forwarding", "descriptor", "join", "introduction", "issuer":
+	case "source", "forwarding", "descriptor", "join", "introduction", "issuer", "authorization":
 	default:
 		return nil
 	}

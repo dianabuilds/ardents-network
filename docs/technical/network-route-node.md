@@ -1645,6 +1645,15 @@ ADR-0120 retain their existing Endpoint/recorded-operation scope. This section
 owns the infrastructure design; GitHub owns selection, sequence and completion.
 It adds no package permission, executable interface or operational instruction.
 
+ADR-0123 also selects a distinct Authorization descriptor for ADR-0140.
+Its inventory pairs `ardents-node-linux-amd64` with
+`infrastructure-authorization.json` and `ardents-authorization.service`.
+The signed current State binds Rendezvous subrole 7 and the scoped delegated
+Permission signer. Deployment must retain the private enrollment history,
+authenticate the initial pin, enforce the original runtime account's access
+and reserve Hosting before the signer handles a request. A development role
+process supplies no installed lifecycle receipt.
+
 ### Assessment and existing source boundary
 
 This is a brownfield modular Go system with behavior-rich State, Admission,
