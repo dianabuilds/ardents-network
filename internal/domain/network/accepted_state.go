@@ -34,13 +34,15 @@ func BindAcceptedState(epoch EpochFacts, generation [32]byte, profile ProfileFac
 // RuntimeView is an immutable, bounded observation, never an operation lease.
 // Consumers must obtain a new observation at their existing admission points.
 type RuntimeView struct {
-	accepted   AcceptedState
-	observed   TrustedTime
-	membership Membership
+	accepted AcceptedState
+	observed TrustedTime
 }
 
 func (accepted AcceptedState) Observe(observed TrustedTime) (RuntimeView, error) {
-	view := RuntimeView{accepted: accepted, observed: observed, membership: accepted.membership.Observe(observed.Instant())}
+	// The value receiver is a private copy. Only its observation time changes;
+	// the immutable member records and indexes stay shared.
+	accepted.membership = accepted.membership.Observe(observed.Instant())
+	view := RuntimeView{accepted: accepted, observed: observed}
 	if err := view.Check(observed.Instant()); err != nil {
 		return RuntimeView{}, err
 	}
@@ -79,18 +81,18 @@ func (view RuntimeView) Check(now time.Time) error {
 	return nil
 }
 
-func (view RuntimeView) Members() []Member { return view.membership.Members() }
+func (view RuntimeView) Members() []Member { return view.accepted.membership.Members() }
 
 func (view RuntimeView) Member(id [32]byte, now time.Time) (Member, error) {
 	if err := view.Check(now); err != nil {
 		return Member{}, err
 	}
-	return view.membership.Member(id, now)
+	return view.accepted.membership.Member(id, now)
 }
 
 func (view RuntimeView) MemberByKey(key [32]byte, now time.Time) (Member, error) {
 	if err := view.Check(now); err != nil {
 		return Member{}, err
 	}
-	return view.membership.MemberByKey(key, now)
+	return view.accepted.membership.MemberByKey(key, now)
 }

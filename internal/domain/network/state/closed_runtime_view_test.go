@@ -25,10 +25,10 @@ func TestRepeatedProfileAuthenticationStillChecksLoadedBytesAndAuthority(t *test
 		t.Fatal(err)
 	}
 	owner.mu.RLock()
-	_, _, _, failedRead := owner.currentMembershipLocked(func([32]byte) (durable.ClosedProfileState, []byte, error) {
+	_, failedRead := owner.runtimeViewLocked(func([32]byte) (durable.ClosedProfileState, []byte, error) {
 		return durable.ClosedProfileState{}, nil, errors.New("original durable read lost")
 	})
-	_, _, _, changedSignature := owner.currentMembershipLocked(func(generation [32]byte) (durable.ClosedProfileState, []byte, error) {
+	_, changedSignature := owner.runtimeViewLocked(func(generation [32]byte) (durable.ClosedProfileState, []byte, error) {
 		stored, body, err := owner.storage.LoadClosedProfile(generation)
 		body[len(body)-1] ^= 1
 		return stored, body, err
@@ -88,11 +88,12 @@ func TestRuntimeExactProfileAndDurableRecordAreBothRequired(t *testing.T) {
 		}
 	}
 	write(profilePath, signed)
-	write(statePath, append(append([]byte(nil), record...), 0))
-	if _, err := owner.CurrentRuntime(); err == nil {
-		t.Fatal("durable record accepted a trailing byte")
+	for _, contents := range [][]byte{record[:len(record)-1], append(append([]byte(nil), record...), 0), nil} {
+		write(statePath, contents)
+		if _, err := owner.CurrentRuntime(); err == nil {
+			t.Fatalf("prior valid read masked a durable record of length %d", len(contents))
+		}
 	}
-	write(statePath, record)
 
 	write(statePath, changedRecord)
 	if _, err := owner.CurrentRuntime(); err == nil {
@@ -139,10 +140,10 @@ func TestClosedRuntimeRejectsExpiryDuringDurableProfileRead(t *testing.T) {
 	owner.config.observe = owner.config.clock
 	owner.mu.RLock()
 	defer owner.mu.RUnlock()
-	if _, _, _, err := owner.currentMembershipLocked(owner.loadRuntimeProfile); err != nil {
+	if _, err := owner.runtimeViewLocked(owner.loadRuntimeProfile); err != nil {
 		t.Fatalf("positive control: %v", err)
 	}
-	_, _, _, err := owner.currentMembershipLocked(func(generation [32]byte) (durable.ClosedProfileState, []byte, error) {
+	_, err := owner.runtimeViewLocked(func(generation [32]byte) (durable.ClosedProfileState, []byte, error) {
 		stored, body, err := owner.loadRuntimeProfile(generation)
 		// The durable read completes at the expiry boundary, before State
 		// verifies the returned bytes and publishes a usable observation.
@@ -221,10 +222,8 @@ func TestClosedRuntimeZeroAndCopiedFacts(t *testing.T) {
 	}
 }
 
-// currentMembershipLocked must return the exact view built from its single
-// trusted-time observation, not a second observation of the same immutable
-// state (audit NW-2 observe-once). The advancing clock makes a re-observation
-// detectable: a fresh sample would carry a later instant than the returned one.
+// The wall and independent samples advance on each call. Check both the
+// count and the instant used by every returned member.
 func TestClosedRuntimeSharesOneObservationWithTheReturnedView(t *testing.T) {
 	owner, raw := closedProfileStoreFixture(t)
 	if _, err := owner.AcceptClosedProfile(raw); err != nil {
@@ -235,15 +234,20 @@ func TestClosedRuntimeSharesOneObservationWithTheReturnedView(t *testing.T) {
 	owner.config.clock = func() time.Time { calls++; return base.Add(time.Duration(calls) * time.Second) }
 	owner.config.observe = owner.config.clock
 	owner.mu.RLock()
-	bound, observed, view, err := owner.currentMembershipLocked(owner.storage.LoadClosedProfile)
+	view, err := owner.runtimeViewLocked(owner.storage.LoadClosedProfile)
 	owner.mu.RUnlock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.ObservedAt() != observed.Instant() {
+	want := base.Add(time.Second)
+	if calls != 2 || !view.ObservedAt().Equal(want) {
 		t.Fatal("returned view does not share the single trusted observation")
 	}
-	same := bound.participants.Observe(observed.Instant()).Members()
+	participants, err := bindMembership(owner.verifiedProfile.bound.profile, owner.current.Candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := participants.Observe(want).Members()
 	returned := view.Members()
 	if len(returned) != len(same) {
 		t.Fatal("returned view membership differs from the bound observation")
@@ -343,6 +347,30 @@ func BenchmarkCurrentRuntime(b *testing.B) {
 	for b.Loop() {
 		if _, err := owner.CurrentRuntime(); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkRuntimeFromLoadedProfile isolates the checks and value copies after
+// loading the durable pair. BenchmarkCurrentRuntime includes both file reads.
+func BenchmarkRuntimeFromLoadedProfile(b *testing.B) {
+	owner, raw := closedProfileStoreFixture(b)
+	receipt, err := owner.AcceptClosedProfile(raw)
+	if err != nil {
+		b.Fatal(err)
+	}
+	stored, body, err := owner.storage.LoadClosedProfile(receipt.Generation)
+	if err != nil {
+		b.Fatal(err)
+	}
+	load := func([32]byte) (durable.ClosedProfileState, []byte, error) { return stored, body, nil }
+	owner.mu.RLock()
+	defer owner.mu.RUnlock()
+	b.ReportAllocs()
+	for b.Loop() {
+		view, err := owner.runtimeViewLocked(load)
+		if err != nil || view.ObservedAt().IsZero() {
+			b.Fatal("runtime unavailable", err)
 		}
 	}
 }
