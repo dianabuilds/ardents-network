@@ -25,7 +25,13 @@ func commandPipe(t *testing.T) (*os.File, *os.File) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+	t.Cleanup(func() {
+		for _, file := range []*os.File{r, w} {
+			if err := file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+				t.Error(err)
+			}
+		}
+	})
 	return r, w
 }
 
@@ -47,19 +53,29 @@ func outputOwner(t *testing.T, ctx context.Context, lease *os.File, size int) *e
 	if err := owner.Start(); err != nil {
 		t.Fatal(err)
 	}
-	_ = lease.Close()
-	_ = signal.Close()
-	t.Cleanup(func() {
-		if owner.ProcessState == nil {
-			_ = owner.Process.Kill()
-			_ = owner.Wait()
-		}
-	})
+	if err := errors.Join(lease.Close(), signal.Close()); err != nil {
+		t.Error(err)
+	}
+	t.Cleanup(func() { stopOutputCommand(t, owner) })
 	var marker [1]byte
 	if _, err := io.ReadFull(ready, marker[:]); err != nil || marker[0] != 1 {
 		t.Fatalf("owner did not send %d bytes: %v, marker %d", size, err, marker[0])
 	}
 	return owner
+}
+
+func stopOutputCommand(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	if cmd.ProcessState != nil {
+		return
+	}
+	if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		t.Error(err)
+	}
+	var exit *exec.ExitError
+	if err := cmd.Wait(); err != nil && !errors.As(err, &exit) {
+		t.Error(err)
+	}
 }
 
 func TestCommandOutputHelper(t *testing.T) {
@@ -81,36 +97,48 @@ func TestCommandOutputHelper(t *testing.T) {
 	for _, name := range []string{"ardents-next", "ardents-custody"} {
 		t.Run(name, func(t *testing.T) {
 			program := buildProductCommand(t, name)
+			large := []string{strconv.Itoa(outputBodySize)}
 			for _, tc := range []outputCase{
-				{"missing", nil, 0},
-				{"extra", []string{"1", "2"}, 0},
-				{"invalid", []string{"x"}, 0},
-				{"zero", []string{"0"}, 0},
-				{"negative", []string{"-1"}, 0},
-				{"overflow", []string{"999999999999999999999999"}, 0},
-				{"short", []string{"8"}, 7},
-				{"large-short", []string{"134217728"}, 1},
-				{"exact", []string{"8"}, 8},
-				{"leading-zero", []string{"008"}, 8},
-				{"plus", []string{"+8"}, 8},
-				{"broken-pipe", []string{"8"}, 8},
-				{"slow-reader", []string{strconv.Itoa(outputBodySize)}, outputBodySize},
-				{"owner-before", []string{strconv.Itoa(outputBodySize)}, 0},
-				{"owner-during", []string{strconv.Itoa(outputBodySize)}, outputBodySize / 2},
-				{"owner-after", []string{strconv.Itoa(outputBodySize)}, outputBodySize},
+				{"missing", nil, 0, rejectInput},
+				{"extra", []string{"1", "2"}, 0, rejectInput},
+				{"invalid", []string{"x"}, 0, rejectInput},
+				{"zero", []string{"0"}, 0, rejectInput},
+				{"negative", []string{"-1"}, 0, rejectInput},
+				{"overflow", []string{"999999999999999999999999"}, 0, rejectInput},
+				{"short", []string{"8"}, 7, rejectInput},
+				{"large-short", []string{"134217728"}, 1, rejectInput},
+				{"exact", []string{"8"}, 8, completeOutput},
+				{"leading-zero", []string{"008"}, 8, completeOutput},
+				{"plus", []string{"+8"}, 8, completeOutput},
+				{"broken-pipe", []string{"8"}, 8, brokenTarget},
+				{"broken-status", []string{"8"}, 8, brokenStatus},
+				{"slow-reader", large, outputBodySize, slowReader},
+				{"owner-before", large, 0, loseOwner},
+				{"owner-during", large, outputBodySize / 2, loseOwner},
+				{"owner-after", large, outputBodySize, loseOwner},
 			} {
-				t.Run(tc.name, func(t *testing.T) {
-					tc.check(t, program)
-				})
+				t.Run(tc.name, func(t *testing.T) { tc.check(t, program) })
 			}
 		})
 	}
 }
 
+type outputScenario int
+
+const (
+	rejectInput outputScenario = iota
+	completeOutput
+	brokenTarget
+	brokenStatus
+	slowReader
+	loseOwner
+)
+
 type outputCase struct {
-	name string
-	args []string
-	send int
+	name     string
+	args     []string
+	send     int
+	scenario outputScenario
 }
 
 func (tc outputCase) check(t *testing.T, program string) {
@@ -122,15 +150,27 @@ func (tc outputCase) check(t *testing.T, program string) {
 	cmd.Env = []string{}
 	cmd.Stdin = input
 	var status bytes.Buffer
+	var statusSink io.Writer = &status
+	if tc.scenario == brokenStatus {
+		// On Unix this is stdout. Without SIGPIPE handling, the kernel
+		// would terminate the process instead of the helper returning 2.
+		readEnd, writeEnd := commandPipe(t)
+		if err := readEnd.Close(); err != nil {
+			t.Fatal(err)
+		}
+		statusSink = writeEnd
+	}
 	if runtime.GOOS == "windows" {
-		cmd.Stdout, cmd.Stderr = target, &status
+		cmd.Stdout, cmd.Stderr = target, statusSink
 	} else {
-		cmd.Stdout = &status
+		cmd.Stdout = statusSink
 		cmd.ExtraFiles = []*os.File{target}
 	}
 	var wantErrno syscall.Errno
-	if tc.name == "broken-pipe" {
-		_ = reader.Close()
+	if tc.scenario == brokenTarget {
+		if err := reader.Close(); err != nil {
+			t.Fatal(err)
+		}
 		_, err := target.Write([]byte("x"))
 		if !errors.As(err, &wantErrno) || wantErrno == 0 {
 			t.Fatalf("reference broken pipe: %v", err)
@@ -139,14 +179,10 @@ func (tc outputCase) check(t *testing.T, program string) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	_ = input.Close()
-	_ = target.Close()
-	defer func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	}()
+	defer stopOutputCommand(t, cmd)
+	if err := errors.Join(input.Close(), target.Close()); err != nil {
+		t.Fatal(err)
+	}
 	got, wantExit := tc.feed(t, ctx, lease, reader)
 	err := cmd.Wait()
 	if ctx.Err() != nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != wantExit || (wantExit == 0 && err != nil) {
@@ -159,7 +195,7 @@ func (tc outputCase) check(t *testing.T, program string) {
 	if !bytes.Equal(status.Bytes(), expected) {
 		t.Fatalf("status %x, want %x", status.Bytes(), expected)
 	}
-	if tc.name == "broken-pipe" {
+	if tc.scenario == brokenTarget {
 		return
 	}
 	// Drain only after Wait. A blocked orphan must retire without a reader.
@@ -168,12 +204,18 @@ func (tc outputCase) check(t *testing.T, program string) {
 		t.Fatal(err)
 	}
 	got = append(got, rest...)
-	if tc.name == "owner-after" {
+	if tc.scenario == loseOwner && tc.send == outputBodySize {
 		if len(got) == 0 || len(got) >= tc.send {
 			t.Fatalf("expected partial output, got %d", len(got))
 		}
-	} else if (wantExit == 2 && len(got) != 0) || (wantExit == 0 && len(got) != tc.send) {
-		t.Fatalf("target received %d bytes after sending %d", len(got), tc.send)
+	} else {
+		want := tc.send
+		if tc.scenario == rejectInput || tc.scenario == loseOwner {
+			want = 0
+		}
+		if len(got) != want {
+			t.Fatalf("target received %d bytes after sending %d", len(got), tc.send)
+		}
 	}
 	if !bytes.Equal(got, bytes.Repeat([]byte{'x'}, len(got))) {
 		t.Fatal("target content changed")
@@ -183,10 +225,10 @@ func (tc outputCase) check(t *testing.T, program string) {
 func (tc outputCase) feed(t *testing.T, ctx context.Context, lease, reader *os.File) ([]byte, int) {
 	var got []byte
 	wantExit := 2
-	switch tc.name {
-	case "owner-before", "owner-during", "owner-after":
+	switch tc.scenario {
+	case loseOwner:
 		owner := outputOwner(t, ctx, lease, tc.send)
-		if tc.name == "owner-after" {
+		if tc.send == outputBodySize {
 			got = make([]byte, 1)
 			if _, err := io.ReadFull(reader, got); err != nil {
 				t.Fatal(err)
@@ -199,19 +241,23 @@ func (tc outputCase) feed(t *testing.T, ctx context.Context, lease, reader *os.F
 		if !errors.As(owner.Wait(), &exit) {
 			t.Fatal("owner did not terminate abnormally")
 		}
-	case "short", "large-short", "missing", "extra", "invalid", "zero", "negative", "overflow":
+	case rejectInput:
 		if tc.send > 0 {
 			if _, err := lease.Write(bytes.Repeat([]byte{'x'}, tc.send)); err != nil {
 				t.Fatal(err)
 			}
 		}
-		_ = lease.Close()
+		if err := lease.Close(); err != nil {
+			t.Fatal(err)
+		}
 	default:
-		wantExit = 0
+		if tc.scenario != brokenStatus {
+			wantExit = 0
+		}
 		if _, err := lease.Write(bytes.Repeat([]byte{'x'}, tc.send)); err != nil {
 			t.Fatal(err)
 		}
-		if tc.name == "slow-reader" {
+		if tc.scenario == slowReader {
 			// Pause between chunks while retaining the lease through Wait.
 			got = make([]byte, tc.send)
 			const chunk = 64 << 10

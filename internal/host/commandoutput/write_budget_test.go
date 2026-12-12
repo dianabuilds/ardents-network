@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -83,16 +84,27 @@ func TestBlockingOutputBeforeStartAndAfterProgress(t *testing.T) {
 	// The body exceeds a native pipe. After one observed byte leave the
 	// reader idle through the absolute write deadline and physical join.
 	body := bytes.Repeat([]byte("data"), 1<<20)
+	ctx, cancel := context.WithCancel(t.Context())
+	var work sync.WaitGroup
 	result := make(chan error, 1)
-	go func() {
-		_, err := Writer(t.Context(), target).Write(body)
-		result <- err
-	}()
-	var first [1]byte
 	started := make(chan error, 1)
-	go func() {
-		_, err := reader.Read(first[:])
+	var first [1]byte
+	work.Go(func() {
+		_, err := Writer(ctx, target).Write(body)
+		result <- err
+	})
+	work.Go(func() {
+		_, err := io.ReadFull(reader, first[:])
 		started <- err
+	})
+	timer := time.NewTimer(10 * time.Second)
+	defer func() {
+		timer.Stop()
+		cancel()
+		if err := reader.Close(); err != nil {
+			t.Error(err)
+		}
+		work.Wait()
 	}()
 	select {
 	case err := <-started:
@@ -101,7 +113,7 @@ func TestBlockingOutputBeforeStartAndAfterProgress(t *testing.T) {
 		}
 	case err := <-result:
 		t.Fatalf("write ended before progress: %v", err)
-	case <-time.After(10 * time.Second):
+	case <-timer.C:
 		t.Fatal("no native progress")
 	}
 	select {
@@ -109,7 +121,7 @@ func TestBlockingOutputBeforeStartAndAfterProgress(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("blocked write: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-timer.C:
 		t.Fatal("deadline did not retire the blocked write")
 	}
 	if err := target.Close(); err != nil {

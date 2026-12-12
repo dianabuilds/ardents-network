@@ -11,6 +11,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -67,10 +68,52 @@ func outputPipe(t *testing.T) (*os.File, *os.File) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = r.Close()
-		_ = w.Close()
+		for _, file := range []*os.File{r, w} {
+			if err := file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+				t.Error(err)
+			}
+		}
 	})
 	return r, w
+}
+
+func TestCanceledPreparedOutputReleasesAllPipes(t *testing.T) {
+	input, payload := outputPipe(t)
+	reply, status := outputPipe(t)
+	pipes := outputPipes{input: input, payload: payload, reply: reply, status: status}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	// Any attempt to execute this missing program would return a start error.
+	if err := pipes.write(ctx, t.TempDir()+"/absent", os.Stdout, []byte("x")); err != context.Canceled {
+		t.Fatalf("canceled launch: %v", err)
+	}
+	assertPipesClosed(t, input, payload, reply, status)
+}
+
+func assertPipesClosed(t *testing.T, files ...*os.File) {
+	t.Helper()
+	for _, file := range files {
+		if err := file.Close(); !errors.Is(err, os.ErrClosed) {
+			t.Errorf("retained pipe %s: %v", file.Name(), err)
+		}
+	}
+}
+
+// A terminal read is the last physical operation of the exchange goroutine.
+// A fifth byte ends an invalid exchange even if the peer has not sent EOF.
+type observedReply struct {
+	*os.File
+	count    int
+	finished atomic.Bool
+}
+
+func (reply *observedReply) Read(p []byte) (int, error) {
+	n, err := reply.File.Read(p)
+	reply.count += n
+	if err == io.EOF || reply.count >= 5 {
+		reply.finished.Store(true)
+	}
+	return n, err
 }
 
 func TestOutputExchangeJoinsOriginalProcess(t *testing.T) {
@@ -96,9 +139,9 @@ func TestOutputExchangeJoinsOriginalProcess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_ = input.Close()
-			_ = status.Close()
-			_ = target.Close()
+			if err := errors.Join(input.Close(), status.Close(), target.Close()); err != nil {
+				t.Error(err)
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			body := []byte("p")
@@ -106,10 +149,15 @@ func TestOutputExchangeJoinsOriginalProcess(t *testing.T) {
 				body = bytes.Repeat(body, 4<<20)
 			}
 			result := make(chan error, 1)
-			go func() { result <- exchangeOutput(ctx, original, payload, reply, body) }()
+			observed := &observedReply{File: reply}
+			go func() { result <- exchangeOutput(ctx, original, payload, observed, body) }()
+			stopped := make(chan struct{})
 			watchdog := time.AfterFunc(10*time.Second, func() {
+				defer close(stopped)
 				cancel()
-				_ = original.Kill()
+				if err := original.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+					t.Error(err)
+				}
 			})
 
 			if tc.want == context.Canceled {
@@ -121,7 +169,8 @@ func TestOutputExchangeJoinsOriginalProcess(t *testing.T) {
 			}
 			got := <-result
 			if !watchdog.Stop() {
-				t.Fatal("watchdog interrupted the exchange")
+				<-stopped
+				t.Error("watchdog interrupted the exchange")
 			}
 			if !errors.Is(got, tc.want) {
 				t.Errorf("exchange returned %v, want %v", got, tc.want)
@@ -133,19 +182,13 @@ func TestOutputExchangeJoinsOriginalProcess(t *testing.T) {
 				retired = syscall.EINVAL
 			}
 			if err := original.Kill(); !errors.Is(err, retired) {
-				_, _ = original.Wait()
-				t.Fatalf("returned before original process was reaped: Kill = %v", err)
+				_, waitErr := original.Wait()
+				t.Fatalf("returned before original process was reaped: Kill = %v, Wait = %v", err, waitErr)
 			}
-			for _, file := range []*os.File{payload, reply} {
-				if err := file.Close(); !errors.Is(err, os.ErrClosed) {
-					t.Fatalf("exchange retained %s: %v", file.Name(), err)
-				}
+			assertPipesClosed(t, payload, reply)
+			if !observed.finished.Load() {
+				t.Error("returned before the terminal status read")
 			}
 		})
-	}
-	stacks := make([]byte, 1<<20)
-	n := runtime.Stack(stacks, true)
-	if n == len(stacks) || bytes.Contains(stacks[:n], []byte("commandoutput.exchangeOutput.func")) {
-		t.Fatal("cannot confirm retirement of the exchange goroutine")
 	}
 }
