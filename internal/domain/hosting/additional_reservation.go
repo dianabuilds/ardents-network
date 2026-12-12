@@ -48,6 +48,8 @@ func (traffic JointTraffic) checkCoverage(policy Policy, held uint64) error {
 // required from the original Work reservation, excluding Termination.
 type AdditionalReservationRequest struct {
 	Work, RequiredOriginalWork JointTraffic
+	// WorkUntil, when supplied, must be covered by the original reservation.
+	WorkUntil time.Time
 }
 
 // ReserveAdditionalJoint reserves an additional shared directional envelope,
@@ -66,6 +68,10 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 		return nil, ErrUnavailable
 	}
 	request := p.request
+	if additional.WorkUntil.After(request.WorkUntil) {
+		p.mu.Unlock()
+		return nil, ErrCapacity
+	}
 	var reserved uint64
 	mutating := false
 	state, _, err := owner.transact(ctx, 0, func(state *hostingState, now time.Time) error {

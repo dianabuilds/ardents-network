@@ -129,6 +129,11 @@ func (f *joinBoundsFixture) startWithBounds(t *testing.T, request ardp.JoinReque
 
 func (f *joinBoundsFixture) startWithJoinBody(t *testing.T, body []byte, wrap func(net.Conn) net.Conn, profile [32]byte, limit uint64, refill Refill) *joinBoundsPeer {
 	t.Helper()
+	return f.startRole(t, body, wrap, profile, limit, refill, nil, time.Now().Add(time.Minute).UTC().Truncate(time.Second))
+}
+
+func (f *joinBoundsFixture) startRole(t *testing.T, body []byte, wrap func(net.Conn) net.Conn, profile [32]byte, limit uint64, refill Refill, renew Renew, end time.Time) *joinBoundsPeer {
+	t.Helper()
 	local, remote := net.Pipe()
 	capacity, err := ReserveCapacity(f.queues)
 	if err != nil {
@@ -142,8 +147,8 @@ func (f *joinBoundsFixture) startWithJoinBody(t *testing.T, body []byte, wrap fu
 	if wrap != nil {
 		local = wrap(local)
 	}
-	hello := ardp.Hello{ProfileDigest: profile, Purpose: ardp.PurposeDataJoin, Deadline: time.Now().Add(time.Minute).UTC().Truncate(time.Second)}
-	go func() { peer.done <- f.pairs.Serve(ctx, local, hello, limit, nil, capacity, nil, refill, nil) }()
+	hello := ardp.Hello{ProfileDigest: profile, Purpose: ardp.PurposeDataJoin, Deadline: end}
+	go func() { peer.done <- f.pairs.Serve(ctx, local, hello, limit, nil, capacity, nil, refill, renew) }()
 	if err := ardp.WriteFrame(remote, ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: body}); err != nil {
 		t.Fatal(err)
 	}
@@ -942,4 +947,111 @@ func containsPhysicalWrite(err error) bool {
 		return containsPhysicalWrite(wrapped.Unwrap())
 	}
 	return false
+}
+
+// Exercises the real paired frame reader, receipt writer, payload relay and
+// peer terminal. The callback models a decision already made by the receiving
+// owner and its exact lower lane. This fixture grants no Service authority.
+func TestOriginalJoinSideTimeReceiptsCrossInitialExpiry(t *testing.T) {
+	for _, both := range []bool{true, false} {
+		t.Run(map[bool]string{true: "both-sides", false: "one-side"}[both], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newJoinBoundsFixture()
+				defer f.close(t)
+				old := time.Now().Add(30 * time.Minute).UTC()
+				next := old.Add(28 * time.Minute)
+				var peers [2]*joinBoundsPeer
+				var decisions [2]int
+				for i := range peers {
+					side := uint8(i + 1)
+					body, err := ardp.EncodeJoinRequest(joinBoundsRequest(side, side))
+					if err != nil {
+						t.Fatal(err)
+					}
+					var lower net.Conn
+					var last ardp.ForwardReceipt
+					peers[i] = f.startRole(t, body, func(c net.Conn) net.Conn { lower = c; return c }, [32]byte{3}, 32<<20, nil,
+						func(_ context.Context, remaining uint64, frame ardp.Frame) (ardp.ForwardReceipt, bool, error) {
+							request, replay, err := last.CheckNext(frame, [32]byte{side})
+							if err != nil || replay {
+								return last, replay, err
+							}
+							if request.RefillBytes || !request.Until.Equal(next) {
+								return last, false, errors.New("unexpected requested effects")
+							}
+							if err := lower.SetDeadline(next); err != nil {
+								return last, false, err
+							}
+							last, err = ardp.CommitForward(frame, next, remaining)
+							decisions[i]++
+							return last, false, err
+						}, old)
+				}
+				for i, peer := range peers {
+					readJoinBoundsResult(t, peer, uint8(i+1))
+				}
+				time.Sleep(time.Until(old.Add(-2 * time.Minute)))
+				for i, peer := range peers {
+					if i == 1 && !both {
+						break
+					}
+					frame, err := (ardp.ForwardRequest{Binding: [32]byte{uint8(i + 1)}, Sequence: 1, Until: next, Token: make([]byte, 354)}).Frame()
+					if err != nil {
+						t.Fatal(err)
+					}
+					var first ardp.ForwardReceipt
+					for attempt := range 2 {
+						if err := ardp.WriteFrame(peer.conn, frame); err != nil {
+							t.Fatal(err)
+						}
+						reply, err := ardp.ReadFrame(peer.conn)
+						if err != nil {
+							t.Fatal(err)
+						}
+						got, err := ardp.DecodeForwardReceipt(reply)
+						if err != nil || got.Sequence != 1 || !got.Until.Equal(next) || got.Bytes != (32<<20)-617-4112-16400-451 || attempt == 1 && got != first {
+							t.Fatal("incorrect time receipt", got.Bytes, err)
+						}
+						first = got
+					}
+				}
+				time.Sleep(time.Until(old.Add(time.Second)))
+				synctest.Wait()
+				if !both {
+					if decisions != [2]int{1, 0} {
+						t.Fatal("unexpected side decision", decisions)
+					}
+					if err := peers[1].wait(); err == nil {
+						t.Fatal("unpaid side survived physical expiry")
+					}
+					return
+				}
+				if decisions != [2]int{1, 1} {
+					t.Fatal("replay installed another decision", decisions)
+				}
+				msg := []byte("after the first 1800 seconds")
+				if err := ardp.WriteFrame(peers[0].conn, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: msg}); err != nil {
+					t.Fatal(err)
+				}
+				got, err := ardp.ReadFrame(peers[1].conn)
+				if err != nil || got.Kind != ardp.KindBytes || got.Lane != 1 || !bytes.Equal(got.Body, msg) {
+					t.Fatal("original JOIN failed after cutoff", err)
+				}
+				if err := ardp.WriteFrame(peers[0].conn, ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{0}}); err != nil {
+					t.Fatal(err)
+				}
+				for _, peer := range peers {
+					terminal, err := ardp.ReadFrame(peer.conn)
+					if err != nil || terminal.Kind != ardp.KindClose || !bytes.Equal(terminal.Body, []byte{0}) {
+						t.Fatal("original JOIN terminal", err)
+					}
+				}
+				for _, peer := range peers {
+					if err := peer.wait(); err != nil {
+						t.Fatal("original JOIN retirement", err)
+					}
+				}
+			})
+		})
+	}
 }

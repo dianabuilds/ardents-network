@@ -73,6 +73,7 @@ type joinSide struct {
 	ctx          context.Context
 	conn         net.Conn
 	hello        ardp.Hello
+	successorEnd atomic.Pointer[time.Time]
 	request      ardp.JoinRequest
 	check        func() error
 	refill       Refill
@@ -233,11 +234,18 @@ func (s *joinSide) current() error {
 	return s.currentCaller()
 }
 
+func (s *joinSide) confirmedEnd() time.Time {
+	if until := s.successorEnd.Load(); until != nil {
+		return *until
+	}
+	return s.hello.Deadline
+}
+
 func (s *joinSide) currentCaller() error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	if !time.Now().Before(s.hello.Deadline) {
+	if !time.Now().Before(s.confirmedEnd()) {
 		return context.DeadlineExceeded
 	}
 	return nil

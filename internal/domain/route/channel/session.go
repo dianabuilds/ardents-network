@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
@@ -30,7 +31,9 @@ type Session struct {
 	conn                    net.Conn
 	ctx                     context.Context
 	cancel                  context.CancelFunc
-	end                     time.Time
+	end                     time.Time // original OPEN ceiling for new children
+	paidEnd                 atomic.Pointer[time.Time]
+	expiry                  *time.Timer // guarded by mu; only for sequenced Forward parents
 	mu                      sync.Mutex
 	deadlineMu              sync.Mutex // Physical deadline effects, never state admission.
 	deadlines               sync.WaitGroup
@@ -114,12 +117,21 @@ type Handlers struct {
 	// Output admits each complete physical frame before debit or emission.
 	// It runs under the framing lock and must perform no I/O or reenter it.
 	Output func(uint64) error
+	// RenewableForward keeps the original OPEN ceiling while allowing an
+	// authenticated, separately paid Forward parent to advance its own time.
+	RenewableForward bool
 }
 
 // Prepare leaves reading stopped so a dedicated accepted lane can be
 // installed atomically before any peer data arrives at the framing owner.
 func Prepare(ctx context.Context, conn net.Conn, end time.Time, limit uint64, check func() error, pending bool, queues *Budget, handlers Handlers) *Session {
-	child, cancel := context.WithDeadline(ctx, end)
+	var child context.Context
+	var cancel context.CancelFunc
+	if handlers.RenewableForward {
+		child, cancel = context.WithCancel(ctx)
+	} else {
+		child, cancel = context.WithDeadline(ctx, end)
+	}
 	s := &Session{conn: conn, ctx: child, cancel: cancel, end: end, lanes: make(map[uint32]*Lane), next: 1,
 		limit:         limit,
 		opening:       make(chan struct{}, 1),
@@ -131,6 +143,12 @@ func Prepare(ctx context.Context, conn net.Conn, end time.Time, limit uint64, ch
 		prepareOpen:   handlers.PrepareOpen,
 		parentControl: handlers.ParentControl,
 		chargeOutput:  handlers.Output,
+	}
+	if handlers.RenewableForward {
+		s.paidEnd.Store(&end)
+		s.mu.Lock()
+		s.expiry = time.AfterFunc(time.Until(end), s.expireForward)
+		s.mu.Unlock()
 	}
 	return s
 }

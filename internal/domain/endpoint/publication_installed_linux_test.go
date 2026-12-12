@@ -637,10 +637,14 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 		refill := evidence != nil && evidence.sharedLoopbackMiB > 0 && (member.RoleDomain == 3 || member.RoleDomain == 1 || member.RoleDomain == 2 && member.Subrole == 4)
 		var parents sync.Map
 		if refill {
-			config.Refill = func(ctx context.Context, c receiver.Channel, original receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
+			config.Refill = func(ctx context.Context, c receiver.Channel, original receiving.Grant, remaining uint64, raw []byte, request receiving.ForwardRenewal) (receiving.Grant, error) {
 				value, _ := parents.Load(c)
 				held, _ := value.(*hosting.Reservation)
-				return nodeadmission.RefillChannel(ctx, c, original, remaining, raw, owner, budget, held)
+				grant, next, err := nodeadmission.RenewChannel(ctx, c, original, remaining, raw, request, owner, budget, held)
+				if next != nil {
+					parents.Store(c, next)
+				}
+				return grant, err
 			}
 		}
 		if reservations[f.profile.IssuerNodeID] != nil {

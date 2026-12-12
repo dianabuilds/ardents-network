@@ -309,8 +309,17 @@ func (s *joinSide) acceptRefill(ctx context.Context, witness, remaining uint64, 
 		if err == nil {
 			ack, err = receipt.Frame()
 		}
-		if err == nil && !receipt.Until.Equal(s.hello.Deadline) {
-			err = errors.New("JOIN successor time unavailable")
+		if err == nil && !receipt.Until.Equal(s.confirmedEnd()) {
+			if replay || receipt.Bytes == 0 || !receipt.Until.After(s.confirmedEnd()) {
+				return errors.New("JOIN receipt differs from confirmed time")
+			}
+			// The receiving owner verified the token, retained provider
+			// capacity and installed this side's exact lower Carrier lane.
+			// The opposite side remains independently bounded.
+			if err = s.current(); err == nil {
+				until := receipt.Until
+				s.successorEnd.Store(&until)
+			}
 		}
 		allowance = receipt.Bytes
 	} else {
@@ -468,7 +477,7 @@ func (s *joinSide) interruptRelay() error {
 		s.pair.interruptErr = errors.Join(s.pair.interruptErr, readErr)
 		s.pair.owner.mu.Unlock()
 	}
-	return errors.Join(readErr, s.deadline(framing.MinDeadline(s.hello.Deadline, now.Add(time.Second)), true))
+	return errors.Join(readErr, s.deadline(framing.MinDeadline(s.confirmedEnd(), now.Add(time.Second)), true))
 }
 
 func (p *joinPair) relay(sides [2]*joinSide) {
@@ -532,7 +541,7 @@ func (p *joinPair) relay(sides [2]*joinSide) {
 	// Only joined writers may emit terminal frames. Their old absolute bounds
 	// still apply; no failed started write becomes a clean terminal result.
 	for _, s := range sides {
-		end := framing.MinDeadline(s.hello.Deadline, time.Now().Add(time.Second))
+		end := framing.MinDeadline(s.confirmedEnd(), time.Now().Add(time.Second))
 		err := s.deadline(end, true)
 		if err == nil {
 			p.owner.mu.Lock()

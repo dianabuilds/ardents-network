@@ -375,10 +375,15 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 						t.Fatal(err)
 					}
 					defer receipts.Close()
-					reserve := func(until time.Time) func() (func() error, error) {
-						return func() (func() error, error) { return reserveReceivingFixtureWork(t.Context(), budget, until) }
-					}
-					initial, err := receipts.Accept(t.Context(), admission.ForwardClass, raw, end, reserve(end))
+					var predecessor *hosting.Reservation
+					initial, err := receipts.Accept(t.Context(), admission.ForwardClass, raw, end, func() (func() error, error) {
+						var err error
+						predecessor, err = reserveReceivingFixture(t.Context(), budget, end)
+						if err != nil {
+							return nil, err
+						}
+						return predecessor.ReleaseJoined, nil
+					})
 					clear(raw)
 					if err != nil {
 						t.Fatal(err)
@@ -390,7 +395,13 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					if err != nil {
 						t.Fatal("successor presentation", err)
 					}
-					successor, err := receipts.Renew(t.Context(), initial, 12345, raw, receiving.ForwardRenewal{Until: nextEnd}, reserve(nextEnd))
+					successor, err := receipts.Renew(t.Context(), initial, 12345, raw, receiving.ForwardRenewal{Until: nextEnd}, func() (func() error, error) {
+						staged, err := budget.ReserveSuccessor(t.Context(), predecessor, initial.Allowance().Deadline(), nextEnd)
+						if err != nil {
+							return nil, err
+						}
+						return staged.ReleaseJoined, nil
+					})
 					clear(raw)
 					if err != nil {
 						t.Fatal("receiving successor", err)
@@ -494,12 +505,16 @@ func openReceivingFixtureBudget(t *testing.T) *hosting.Budget {
 }
 
 func reserveReceivingFixtureWork(ctx context.Context, budget *hosting.Budget, deadline time.Time) (func() error, error) {
-	hold, err := budget.Reserve(ctx, hosting.ReservationRequest{
-		Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10},
-		WorkUntil: deadline, HoldUntil: deadline.Add(time.Second),
-	})
+	hold, err := reserveReceivingFixture(ctx, budget, deadline)
 	if err != nil {
 		return nil, err
 	}
 	return hold.ReleaseJoined, nil
+}
+
+func reserveReceivingFixture(ctx context.Context, budget *hosting.Budget, deadline time.Time) (*hosting.Reservation, error) {
+	return budget.Reserve(ctx, hosting.ReservationRequest{
+		Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10},
+		WorkUntil: deadline, HoldUntil: deadline.Add(time.Second),
+	})
 }

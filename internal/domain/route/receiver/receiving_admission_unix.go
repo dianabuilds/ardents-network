@@ -26,9 +26,13 @@ type Channel struct {
 // A successful Grant transfers its reservation to this physical work owner.
 type Admit func(context.Context, Channel, []byte) (receiving.Grant, error)
 
+// ErrSuccessorCapacity denotes a definite pre-spend refusal. The original
+// live grant can still acknowledge a sequenced no-effect decision.
+var ErrSuccessorCapacity = errors.New("capacity for the requested successor is unavailable")
+
 // Refill composes genuine receiving Admission with additional Hosting capacity
 // for the exact original admitted forwarding parent. remaining excludes ADMIT.
-type Refill func(context.Context, Channel, receiving.Grant, uint64, []byte) (receiving.Grant, error)
+type Refill func(context.Context, Channel, receiving.Grant, uint64, []byte, receiving.ForwardRenewal) (receiving.Grant, error)
 
 // An observation may return after the absolute bound, even before the
 // context's timer callback has run. Check both before starting another effect.

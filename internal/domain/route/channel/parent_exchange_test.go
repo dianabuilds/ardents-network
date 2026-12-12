@@ -603,3 +603,81 @@ func TestTrafficRefillSealRetainsOnlySelectedAdmit(t *testing.T) {
 		})
 	}
 }
+
+// The callback models the paid receiving decision at its original wire
+// position. Admission and Hosting supply that decision in the Node tests.
+func TestForwardTimeReceiptRetainsOriginalParentAndOpenCeiling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer peer.Close()
+		start := time.Now().UTC()
+		prior, next := start.Add(30*time.Minute), start.Add(58*time.Minute)
+		if err := local.SetDeadline(prior); err != nil {
+			t.Fatal(err)
+		}
+		const limit = 32 << 20
+		var s *Session
+		var last ardp.ForwardReceipt
+		var installs int
+		s = Prepare(t.Context(), local, prior, limit, nil, false, NewBudget(64<<20), Handlers{RenewableForward: true, ParentControl: func(ctx context.Context, frame ardp.Frame, witness, remaining uint64) error {
+			request, replay, err := last.CheckNext(frame, [32]byte{8})
+			if err != nil {
+				return err
+			}
+			if replay {
+				reply, err := last.Frame()
+				if err != nil {
+					return err
+				}
+				return s.WriteParentReceipt(ctx, reply)
+			}
+			if request.RefillBytes || !request.Until.Equal(next) {
+				return errors.New("unexpected time request")
+			}
+			if err := s.InstallForwardTime(prior, next); err != nil {
+				return err
+			}
+			installs++
+			last, err = ardp.CommitForward(frame, next, remaining)
+			if err != nil {
+				return err
+			}
+			return s.AcceptForwardReceipt(ctx, witness, last)
+		}})
+		defer s.Close()
+		s.Start()
+		time.Sleep(28 * time.Minute)
+		request, err := (ardp.ForwardRequest{Binding: [32]byte{8}, Sequence: 1, Until: next, Token: make([]byte, 354)}).Frame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for attempt := range 2 {
+			if attempt == 1 {
+				time.Sleep(time.Until(prior.Add(time.Second)))
+			}
+			if err := ardp.WriteFrame(peer, request); err != nil {
+				t.Fatal(err)
+			}
+			frame, err := ardp.ReadFrame(peer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := ardp.DecodeForwardReceipt(frame)
+			if err != nil || receipt.Bytes != limit-451 || !receipt.Until.Equal(next) {
+				t.Fatal("time-only receipt", receipt.Bytes, err)
+			}
+			synctest.Wait()
+		}
+		if !s.Live() || installs != 1 || !s.end.Equal(prior) || s.availableLocked() != limit-2*(451+72) {
+			t.Fatal("parent accounting or child opening horizon changed")
+		}
+		time.Sleep(time.Until(next))
+		synctest.Wait()
+		live := s.Live()
+		err = s.Close()
+		var timedOut net.Error
+		if live || !errors.As(err, &timedOut) || !timedOut.Timeout() {
+			t.Fatal("funded interval did not retire on its own physical or context deadline", live, err)
+		}
+	})
+}

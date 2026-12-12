@@ -67,8 +67,8 @@ type rolloverBootstrapBatch struct {
 }
 
 func (proof *installedRecoverySpends) observeRefill(refill receiver.Refill, id [32]byte) receiver.Refill {
-	return func(ctx context.Context, channel receiver.Channel, original receiving.Grant, remaining uint64, token []byte) (receiving.Grant, error) {
-		grant, err := refill(ctx, channel, original, remaining, token)
+	return func(ctx context.Context, channel receiver.Channel, original receiving.Grant, remaining uint64, token []byte, request receiving.ForwardRenewal) (receiving.Grant, error) {
+		grant, err := refill(ctx, channel, original, remaining, token, request)
 		if err == nil && id == installedRecoveryRendezvous && channel.Hello.Purpose == ardp.PurposeDataJoin {
 			if !proof.rolloverBoundary.IsZero() {
 				deadline, admitted := proof.joinDeadlines.Load(channel.Binding)

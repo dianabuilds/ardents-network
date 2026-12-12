@@ -37,6 +37,9 @@ func (s *Session) Stop(cause error) {
 	s.mu.Lock()
 	if !s.stopped {
 		s.stopped = true
+		if s.expiry != nil {
+			s.expiry.Stop()
+		}
 		s.failure = cause
 		s.signalPaidOutputLocked()
 		for _, l := range s.lanes {

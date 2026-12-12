@@ -239,19 +239,74 @@ func (s *Session) AcceptParent(ctx context.Context, witness, remaining uint64) e
 	return s.WriteParentReceipt(ctx, accepted)
 }
 
+func (s *Session) confirmedForwardEnd() time.Time {
+	if end := s.paidEnd.Load(); end != nil {
+		return *end
+	}
+	return s.end
+}
+
+func (s *Session) expireForward() {
+	s.mu.Lock()
+	expired := !s.stopped && !time.Now().Before(s.confirmedForwardEnd())
+	s.mu.Unlock()
+	if expired {
+		// Installation requires a live predecessor under the same lock.
+		// Once observed expired it can never win a later cutover.
+		s.Retire(context.DeadlineExceeded)
+	}
+}
+
+// InstallForwardTime is called only after a verified successor and its
+// provider reserve are committed. Recheck the still-live predecessor after
+// deadline I/O. A late callback for the previous timer sees the new expiry.
+func (s *Session) InstallForwardTime(prior, next time.Time) error {
+	check := func() error {
+		if s.paidEnd.Load() == nil || s.stopped || s.ctx.Err() != nil || !s.confirmedForwardEnd().Equal(prior) || !time.Now().Before(prior) || !next.After(prior) {
+			return errors.New("Forward parent cannot advance its confirmed time")
+		}
+		if hard, ok := s.ctx.Deadline(); ok && next.After(hard) {
+			return errors.New("Forward successor exceeds its caller")
+		}
+		return nil
+	}
+	s.mu.Lock()
+	err := check()
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	// A nested role already installed its exact lower lane, preserving any
+	// shorter explicit read deadline there. Only a direct Carrier needs I/O.
+	if lowerFramingLane(s.conn) == nil {
+		if err := s.conn.SetReadDeadline(next); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := check(); err != nil {
+		return err
+	}
+	s.paidEnd.Store(&next)
+	s.expiry.Reset(time.Until(next))
+	return nil
+}
+
 // WriteParentReceipt charges the reply on this original parent's serialized
 // writer. Exact replay uses it without installing any allowance again.
 func (s *Session) WriteParentReceipt(ctx context.Context, accepted ardp.Frame) error {
 	if accepted.Kind != ardp.KindAccept && accepted.Kind != ardp.KindForwardReceipt {
 		return errors.New("invalid parent receipt")
 	}
-	return s.write(&Lane{s: s, end: s.end, writeEnd: s.end, ctx: ctx}, accepted, false)
+	end := s.confirmedForwardEnd()
+	return s.write(&Lane{s: s, end: end, writeEnd: end, ctx: ctx}, accepted, false)
 }
 
 // AcceptForwardReceipt installs a verified byte effect at its original wire
 // position before acknowledging. A time change needs separate live coverage.
 func (s *Session) AcceptForwardReceipt(ctx context.Context, witness uint64, receipt ardp.ForwardReceipt) error {
-	if !s.end.Equal(receipt.Until) {
+	if !s.confirmedForwardEnd().Equal(receipt.Until) {
 		return errors.New("forward receipt exceeds confirmed channel time")
 	}
 	frame, err := receipt.Frame()
@@ -272,7 +327,7 @@ func (s *Session) AcceptForwardReceipt(ctx context.Context, witness uint64, rece
 func (s *Session) replaceRemaining(witness, remaining uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stopped || s.dedicated || !time.Now().Before(s.end) || remaining == 0 ||
+	if s.stopped || s.dedicated || !time.Now().Before(s.confirmedForwardEnd()) || remaining == 0 ||
 		witness > s.used || s.used > s.limit || witness > math.MaxUint64-remaining || s.used-witness+s.outputHeldLocked() > remaining {
 		return errors.New("route replenishment transition unavailable")
 	}

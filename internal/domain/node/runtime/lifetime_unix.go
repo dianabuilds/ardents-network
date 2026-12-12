@@ -486,14 +486,20 @@ func (l *nodeLifetime) holdChannelReservation(c receiver.Channel, held *hosting.
 	})
 }
 
-func (l *nodeLifetime) refill(ctx context.Context, c receiver.Channel, original receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
+func (l *nodeLifetime) refill(ctx context.Context, c receiver.Channel, original receiving.Grant, remaining uint64, raw []byte, request receiving.ForwardRenewal) (receiving.Grant, error) {
 	l.mu.Lock()
 	held, exists := l.refillReservations[c]
 	l.mu.Unlock()
 	if !exists || l.hostingRoot != "" && (held == nil || l.budget == nil) {
 		return receiving.Grant{}, errors.New("original channel is no longer held")
 	}
-	return nodeadmission.RefillChannel(ctx, c, original, remaining, raw, l.receiving, l.budget, held)
+	grant, next, err := nodeadmission.RenewChannel(ctx, c, original, remaining, raw, request, l.receiving, l.budget, held)
+	if next != nil {
+		l.mu.Lock()
+		l.refillReservations[c] = next
+		l.mu.Unlock()
+	}
+	return grant, err
 }
 
 // joinedOutcome is a bounded diagnostic after actual completion. It never grants

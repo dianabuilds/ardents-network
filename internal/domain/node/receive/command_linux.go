@@ -253,11 +253,17 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 				})
 			})
 		},
-		Refill: func(ctx context.Context, c routereceiver.Channel, original receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
+		Refill: func(ctx context.Context, c routereceiver.Channel, original receiving.Grant, remaining uint64, raw []byte, request receiving.ForwardRenewal) (receiving.Grant, error) {
 			reservationMu.Lock()
 			held := reservations[c]
 			reservationMu.Unlock()
-			return nodeadmission.RefillChannel(ctx, c, original, remaining, raw, admissionOwner, budget, held)
+			grant, next, err := nodeadmission.RenewChannel(ctx, c, original, remaining, raw, request, admissionOwner, budget, held)
+			if next != nil {
+				reservationMu.Lock()
+				reservations[c] = next
+				reservationMu.Unlock()
+			}
+			return grant, err
 		}})
 	if err != nil {
 		return 1

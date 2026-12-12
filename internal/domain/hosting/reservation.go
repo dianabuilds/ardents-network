@@ -34,12 +34,49 @@ type reservationState struct {
 	borrowers   uint64
 	sealed      bool
 	additionErr error
+	successor   *reservationState
 }
 
 // Reserve commits both work and termination before the caller may admit effects.
 // A deadline cannot cross this period; the caller still enforces its independent
 // original authority and byte/time limits. Low-watermark space is not lendable.
 func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*Reservation, error) {
+	return owner.reserveBefore(ctx, request, request.WorkUntil)
+}
+
+// ReserveSuccessor holds an independent generation of the same provider work
+// and termination envelope. Both generations stay charged until their users
+// join. A later generation may be staged only while its predecessor is live.
+// Admission and the physical channel still own spend and activation.
+func (owner *Budget) ReserveSuccessor(ctx context.Context, original *Reservation, priorEnd, nextEnd time.Time) (*Reservation, error) {
+	if ctx == nil || owner == nil || owner.budgetState == nil || original == nil || original.reservationState == nil || !nextEnd.After(priorEnd) {
+		return nil, ErrInvalid
+	}
+	prior := original.reservationState
+	prior.mu.Lock()
+	defer prior.mu.Unlock()
+	if prior.owner != owner || prior.parent != nil || prior.released || prior.sealed || prior.additionErr != nil || !priorEnd.Equal(prior.request.WorkUntil) {
+		return nil, ErrUnavailable
+	}
+	if staged := prior.successor; staged != nil {
+		staged.mu.Lock()
+		available := staged.released && staged.err == nil
+		staged.mu.Unlock()
+		if !available {
+			return nil, ErrReservationInUse
+		}
+	}
+	request := prior.request
+	request.HoldUntil = nextEnd.Add(request.HoldUntil.Sub(priorEnd))
+	request.WorkUntil = nextEnd
+	successor, err := owner.reserveBefore(ctx, request, priorEnd)
+	if err == nil {
+		prior.successor = successor.reservationState
+	}
+	return successor, err
+}
+
+func (owner *Budget) reserveBefore(ctx context.Context, request ReservationRequest, handoffBefore time.Time) (*Reservation, error) {
 	if request.WorkUntil.IsZero() || request.HoldUntil.Before(request.WorkUntil) {
 		return nil, ErrInvalid
 	}
@@ -49,7 +86,7 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 			return cause
 		}
 		view := state.observation(now)
-		if view.Protect || view.Drain || !now.Before(request.WorkUntil) || request.HoldUntil.After(state.Policy.End) {
+		if view.Protect || view.Drain || !now.Before(handoffBefore) || request.HoldUntil.After(state.Policy.End) {
 			return ErrCapacity
 		}
 		workCost, err := state.Policy.cost(request.Work)
@@ -76,7 +113,7 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 	}
 	held := &Reservation{reservationState: &reservationState{owner: owner, bytes: reserved, workBytes: workBytes, request: request}}
 	transferredAt := owner.now()
-	if ctx.Err() != nil || transferredAt.Before(state.Observed) || !transferredAt.Before(request.WorkUntil) {
+	if ctx.Err() != nil || transferredAt.Before(state.Observed) || !transferredAt.Before(handoffBefore) {
 		return nil, errors.Join(ErrCapacity, ctx.Err(), held.ReleaseJoined())
 	}
 	return held, nil
@@ -144,6 +181,9 @@ func (reservation *Reservation) Release(ctx context.Context) error {
 	// leaves this handle retryable. Once the callback starts, a later storage
 	// failure may follow a committed refund, so the handle remains unresolved.
 	reservation.released = mutating
+	if mutating {
+		reservation.successor = nil
+	}
 	if reservation.parent != nil && mutating && reservation.err == nil {
 		reservation.parent.borrowers--
 	}
