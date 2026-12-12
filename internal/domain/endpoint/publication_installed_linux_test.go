@@ -697,7 +697,7 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 						if err != nil {
 							return nil, err
 						}
-						if request.Class == uint8(admission.ForwardClass) && request.Permission.Delegated && request.Permission.BootstrapBatches == 0 && issued.Status == admission.ClosedTokenIssued {
+						if request.Class == uint8(admission.ForwardClass) && request.Permission.Delegated && request.Permission.BootstrapBatches == 0 && request.Permission.NotBefore.Unix() > evidence.recovery.originalJoinedAt.Load() && issued.Status == admission.ClosedTokenIssued {
 							evidence.recovery.paidSuccessors.Add(1)
 						}
 					}

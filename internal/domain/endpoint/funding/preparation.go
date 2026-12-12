@@ -153,7 +153,7 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 				return errors.New("original Source has no authorization channel")
 			}
 			auth := view.AuthorizationNodeID()
-			controls, err := flow.challenges(&view, uint8(admission.ControlClass), [][32]byte{auth, flow.issuer})
+			controls, err := flow.challenges(&view, uint8(admission.ControlClass), [][32]byte{auth, auth, flow.issuer})
 			if err != nil {
 				return err
 			}
@@ -164,19 +164,28 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			cold := len(absent) != 0
 			if cold {
 				paid = nil
-				need[0] += 3 // First authorization Control and two issuer Controls.
+				need[0] += 4 // Two authorization Controls and two issuer Controls.
 			} else {
-				need[0] += 2 // Replace the authorizer Control and its issuance cost.
+				need[0] += 3 // Up to two authorization presentations and their paid issuance.
 			}
 			if err := flow.obtain(ctx, preparation, need, cold, paid); err != nil {
 				return err
 			}
 			if cold {
-				if err := flow.bootstrap(ctx, preparation, end, [][32]byte{auth, flow.issuer, flow.issuer}, true); err != nil {
+				if err := flow.bootstrap(ctx, preparation, end, [][32]byte{auth, auth, flow.issuer, flow.issuer}, true); err != nil {
 					return err
 				}
 			} else {
-				if err := issue(end, uint8(admission.ControlClass), [][32]byte{auth, flow.issuer}, false); err != nil {
+				absent, err := preparation.Missing(controls[:2])
+				if err != nil {
+					return err
+				}
+				replacements := make([][32]byte, 0, len(absent)+1)
+				for range absent {
+					replacements = append(replacements, auth)
+				}
+				replacements = append(replacements, flow.issuer)
+				if err := issue(end, uint8(admission.ControlClass), replacements, false); err != nil {
 					return err
 				}
 			}

@@ -372,8 +372,8 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					}
 					defer publisher.Close()
 					// Use the same opening and presentation path used by installed Publication.
-					var lost []byte
-					replayed := false
+					lost := make(map[bool][]byte)
+					replayed := make(map[bool]bool)
 					var warm int
 					obtain := func(ctx context.Context, f admission.AuthorityFacts, holder [32]byte, maxima [3]uint32, cold bool, exchange funding.PermissionExchange) (admission.Permission, error) {
 						if !cold {
@@ -384,16 +384,16 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 							if err != nil {
 								return raw, err
 							}
-							if _, err := admission.DecodePermission(raw); err == nil && !replayed {
-								if lost == nil {
-									lost = bytes.Clone(raw)
+							if _, err := admission.DecodePermission(raw); err == nil && !replayed[cold] {
+								if lost[cold] == nil {
+									lost[cold] = bytes.Clone(raw)
 									clear(raw)
 									return nil, io.ErrUnexpectedEOF
 								}
-								if !bytes.Equal(lost, raw) {
+								if !bytes.Equal(lost[cold], raw) {
 									return nil, errors.New("different grant after ambiguous reply")
 								}
-								replayed = true
+								replayed[cold] = true
 							}
 							return raw, nil
 						})
@@ -416,7 +416,7 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					if err := paid.Close(); err != nil {
 						t.Fatal(err)
 					}
-					if !replayed {
+					if !replayed[true] || !replayed[false] {
 						t.Fatal("lost grant reply did not return the same signed decision")
 					}
 					if !publisher.Status().Accepted || publisher.Status().BootstrapRemaining != 0 {

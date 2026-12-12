@@ -47,6 +47,7 @@ type installedRecoverySpends struct {
 	presentations           processfixture.AdmissionPresentations
 	joinAccepted            atomic.Int64
 	joinRefilled            atomic.Int64
+	originalJoinedAt        atomic.Int64
 	paidSuccessors          atomic.Int64 // Successful ordinary Forward issuance after both original JOIN roles opened.
 	joinRefillSides         sync.Map     // Local authenticated channel bindings.
 	joinBudget              *hosting.Budget
@@ -206,7 +207,9 @@ func (proof *installedRecoverySpends) observeAdmission(admit receiver.Admit, id 
 			if !proof.rolloverBoundary.IsZero() {
 				proof.joinDeadlines.Store(channel.Binding, grant.Allowance().Deadline())
 			}
-			proof.joinAccepted.Add(1)
+			if proof.joinAccepted.Add(1) == 2 {
+				proof.originalJoinedAt.Store(time.Now().Unix())
+			}
 		}
 		return grant, err
 	}

@@ -252,7 +252,11 @@ func (a *activationSession) obtain(ctx context.Context, facts admission.Authorit
 		// The signer may have committed before the reply was lost. Retain the
 		// same holder, sequence and nonce, re-proving only the new TLS binding.
 		clear(response)
+		firstErr := err
 		response, err = exchange(ctx, prove)
+		if err != nil {
+			err = errors.Join(firstErr, err)
+		}
 	}
 	defer clear(response)
 	if err != nil {

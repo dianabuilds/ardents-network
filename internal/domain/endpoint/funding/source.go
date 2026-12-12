@@ -405,7 +405,8 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		controlReceivers[index] = flow.issuer
 	}
 	if plan.Permission != nil {
-		controlReceivers = append(controlReceivers, view.AuthorizationNodeID())
+		// A paid grant replay uses a new role channel and consumes its own Control.
+		controlReceivers = append(controlReceivers, view.AuthorizationNodeID(), view.AuthorizationNodeID())
 	}
 	if opening.resolution {
 		// The signed inventory determines this recipient before bootstrap.

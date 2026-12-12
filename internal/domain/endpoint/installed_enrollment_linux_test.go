@@ -98,7 +98,7 @@ func (e *installedEnrollment) configure(t *testing.T, f *networkAdmissionFixture
 	}
 }
 
-func (e *installedEnrollment) start(t *testing.T, f *networkAdmissionFixture) {
+func (e *installedEnrollment) start(t *testing.T, f *networkAdmissionFixture, sharedLoopbackMiB uint64) {
 	t.Helper()
 	enroll := filepath.Join(e.root, "enrollments")
 	if err := os.Mkdir(enroll, 0700); err != nil {
@@ -134,7 +134,7 @@ func (e *installedEnrollment) start(t *testing.T, f *networkAdmissionFixture) {
 	defer clear(key)
 	crtPath := enrollmentFile(t, dir, "role.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}))
 	keyPath := enrollmentFile(t, dir, "role.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))
-	plan := map[string]any{"network": state, "node_id": e.node.NodeID, "certificate": crtPath, "private_key": keyPath, "spend_root": spends, "permission_signer_root": e.root, "hosting_root": processfixture.ProcessBudget(t), "work": hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
+	plan := map[string]any{"network": state, "node_id": e.node.NodeID, "certificate": crtPath, "private_key": keyPath, "spend_root": spends, "permission_signer_root": e.root, "hosting_root": processfixture.ProcessBudgetWithCapacity(t, sharedLoopbackMiB), "work": hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 	raw, err := json.Marshal(plan)
 	if err != nil {
 		t.Fatal(err)

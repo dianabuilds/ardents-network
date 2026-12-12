@@ -877,7 +877,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 	identities[0] = admit(0)
 	identities[1] = admit(1)
 	if profile.online {
-		evidence.enrollment.start(t, f)
+		evidence.enrollment.start(t, f, evidence.sharedLoopbackMiB)
 	}
 	if identities[0][1] == identities[1][1] {
 		t.Fatal("participants share a manager invocation")
