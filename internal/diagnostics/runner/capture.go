@@ -173,14 +173,6 @@ func project(body []byte) (event, string) {
 	return e, ""
 }
 func (p *projection) line(body []byte) {
-	// go test -json wraps product output. Unwrap only its string Output, never arbitrary fields.
-	var wrapper struct {
-		Action string
-		Output string
-	}
-	if json.Unmarshal(body, &wrapper) == nil && wrapper.Action == "output" {
-		body = []byte(strings.TrimSpace(wrapper.Output))
-	}
 	e, reason := project(body)
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -217,6 +209,8 @@ func (p *projection) line(body []byte) {
 	}
 }
 func drain(reader io.Reader, raw *boundedFile, p *projection, stdout bool) error {
+	lines := make(testLines)
+	defer lines.finishAll(p)
 	buffer := bufio.NewReaderSize(reader, lineLimit)
 	line := make([]byte, 0, lineLimit)
 	oversized := false
@@ -246,11 +240,10 @@ func drain(reader io.Reader, raw *boundedFile, p *projection, stdout bool) error
 		}
 		if err != bufio.ErrBufferFull {
 			if oversized {
-				p.mu.Lock()
-				p.summary.OversizedLines++
-				p.mu.Unlock()
+				lines.finishAll(p)
+				p.oversized()
 			} else if len(bytes.TrimSpace(line)) > 0 {
-				p.line(bytes.TrimSpace(line))
+				lines.accept(p, bytes.TrimSpace(line))
 			}
 			line = line[:0]
 			oversized = false

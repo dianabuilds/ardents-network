@@ -43,7 +43,7 @@ func TestJournalAndGoTestWrappers(t *testing.T) {
 	journal, _ := json.Marshal(map[string]string{"MESSAGE": source, "_PID": "SECRET"})
 	p.line(journal)
 	wrapper, _ := json.Marshal(map[string]string{"Action": "output", "Output": source + "\n"})
-	p.line(wrapper)
+	make(testLines).accept(p, wrapper)
 	if p.summary.Counts["source-failed"] != 2 {
 		t.Fatal("wrappers not recognized")
 	}
@@ -356,7 +356,7 @@ func TestOrdinaryConsoleAndGoTestOutputDoNotDeclareCorruptEvents(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.line(wrapped)
+		make(testLines).accept(p, wrapped)
 	}
 	if p.summary.UnrecognizedLines != 6 || p.summary.InvalidLines != 0 || p.summary.CaptureIncomplete || len(p.summary.Counts) != 0 {
 		t.Fatalf("ordinary output became corrupt event: %+v", p.summary)
