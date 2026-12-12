@@ -820,9 +820,9 @@ only the installed checks can establish the supported envelope.
 
 ## Installed check of short Permission succession
 
-After four authenticated Epoch transitions covering 48 h of simulated idle,
-the ordinary Publisher and Reader commands completed a 33 MiB file on two
-Ubuntu 24.04 guests. For each Carrier the Issuer accepted five Forward batches
+After 48 h of simulated idle, the installed Endpoints authenticated the signed
+history from Epoch 1 through Epoch 4. The ordinary Publisher and Reader
+commands completed a 33 MiB file on two Ubuntu 24.04 guests. For each Carrier the Issuer accepted five Forward batches
 funded by successor Permissions signed after both original JOIN sides opened.
 The original JOIN had two refills and no remaining Hosting reservation at
 completion. A second run on each Carrier interrupted the receiving Rendezvous
