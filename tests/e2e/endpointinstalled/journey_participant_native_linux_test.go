@@ -224,6 +224,12 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				} else {
 					stream := endpointfixture.NewMeasuredJourneyOutput()
 					process.Stdin, process.Stdout = command.Stream.PacedReader(t.Context()), stream
+					if command.OutputBytesPerSecond != 0 {
+						if command.OutputBytesPerSecond != 256<<10 {
+							t.Fatal("unknown installed consumer rate")
+						}
+						process.Stdout = endpointfixture.PacedJourneyOutput(t.Context(), stream, command.OutputBytesPerSecond)
+					}
 					if command.PermissionRollover {
 						process.Stdout = &journeyRolloverOutput{out: stream, parent: participant.Base, partBytes: endpointfixture.RolloverProbeBytes}
 					}
@@ -262,7 +268,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				}
 			case "measure-tcp":
 				ref := command.Reference
-				if role != "publisher" || ref == nil || ref[0].Bytes != 33<<20 || ref[1].Bytes != 0 && ref[1].Bytes != 33<<20 {
+				if role != "publisher" || ref == nil || (ref[0].Bytes != 33<<20 && ref[0].Bytes != 64<<20) || ref[1].Bytes != 0 && ref[1].Bytes != 33<<20 {
 					t.Fatal("invalid direct transfer fixture")
 				}
 				output, err := endpointfixture.ExchangeJourneyBaseline(t.Context(), conn, ref[0], ref[1])

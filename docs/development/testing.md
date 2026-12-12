@@ -66,6 +66,10 @@ the two authenticated Sources have the signed successors. Installed service
 startup and both file commands use the current guest clock. The healthy case
 checks ordinary Forward issuance under a successor Permission while the two
 original JOIN sides remain open. The loss case interrupts a live Attachment.
+The separate `TestNativeInstalledAutomaticAdmissionFileExpiry` case drains a
+64 MiB file at 256 KiB/s. It requires the signer to issue another Permission
+more than 120 seconds after the second original JOIN admission. Only the
+unpaced file runs supply comparative throughput measurements.
 
 ```sh
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFile(Loss)?$' -v -count=1 -timeout=25m

@@ -48,6 +48,7 @@ type installedRecoverySpends struct {
 	joinAccepted            atomic.Int64
 	joinRefilled            atomic.Int64
 	originalJoinedAt        atomic.Int64
+	successorAfter          time.Duration
 	paidSuccessors          atomic.Int64 // Successful ordinary Forward issuance after both original JOIN roles opened.
 	joinRefillSides         sync.Map     // Local authenticated channel bindings.
 	joinBudget              *hosting.Budget

@@ -587,11 +587,12 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 }
 
 type installedFileProfile struct {
-	online   bool
-	idle     bool
-	carrier  transport.CarrierProfile
-	rollover *installedPermissionRollover
-	loss     *installedFileAttachmentLoss
+	online     bool
+	idle       bool
+	outputRate int64
+	carrier    transport.CarrierProfile
+	rollover   *installedPermissionRollover
+	loss       *installedFileAttachmentLoss
 }
 
 func TestNativeInstalledAutomaticAdmissionFile(t *testing.T) {
@@ -599,6 +600,18 @@ func TestNativeInstalledAutomaticAdmissionFile(t *testing.T) {
 		t.Run(string(carrier), func(t *testing.T) {
 			streams := continuationFile()
 			runCrossHostJourney(t, &streams, true, installedFileProfile{carrier: carrier, online: true, idle: true})
+		})
+	}
+}
+
+// The slow consumer exercises a real Permission expiry during the same installed
+// file. Unpaced healthy and loss profiles own the throughput measurements.
+func TestNativeInstalledAutomaticAdmissionFileExpiry(t *testing.T) {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
+		t.Run(string(carrier), func(t *testing.T) {
+			streams := continuationFile()
+			streams[0].Bytes = 64 << 20
+			runCrossHostJourney(t, &streams, true, installedFileProfile{carrier: carrier, online: true, idle: true, outputRate: 256 << 10})
 		})
 	}
 }
@@ -649,6 +662,9 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 	evidence := transferJourneyEvidence(streams)
 	if profile.online {
 		evidence.enrollment = &installedEnrollment{idle: profile.idle}
+		if profile.outputRate != 0 {
+			evidence.recovery.successorAfter = 120 * time.Second
+		}
 	}
 	repoRoot := endpointfixture.RepositoryRoot(t)
 	participantBinary, nextBinary, workerBinary := journeyCrossHostBinaries(t, repoRoot)
@@ -916,7 +932,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		}
 		started := time.Now()
 		performRead := func() endpointfixture.PairMessage {
-			return exchange(1, endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &streams[1]})
+			return exchange(1, endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &streams[1], OutputBytesPerSecond: profile.outputRate})
 		}
 		var read endpointfixture.PairMessage
 		if profile.loss == nil {
@@ -957,7 +973,11 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			if result.Proof == nil || *result.Proof != expected.Proof() || len(result.Body) != 0 {
 				t.Fatalf("installed stream direction %d differs: observed %+v, expected %+v", i, result.Proof, expected.Proof())
 			}
-			logJourneyRatio(t, i, result.Timing, directBefore[i], directAfter[i], streams[i].BytesPerSecond)
+			if profile.outputRate == 0 {
+				logJourneyRatio(t, i, result.Timing, directBefore[i], directAfter[i], streams[i].BytesPerSecond)
+			} else {
+				t.Logf("installed consumer limit %d B/s; observed useful throughput %.2f MiB/s", profile.outputRate, result.Timing.MiBPerSecond())
+			}
 		}
 		if !filePublication && streams[1].BytesPerSecond > 0 && transferDuration <= 60*time.Second {
 			t.Fatalf("installed stream completed within the old Reader window: %s", transferDuration)
