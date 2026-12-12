@@ -29,6 +29,7 @@ import (
 func sourceDiffDigest(ctx context.Context, root string) string {
 	// Hash exact mounted source content, including uncommitted files, without retaining paths or diff text.
 	h := sha256.New()
+	buf := make([]byte, 32<<10)
 	count := 0
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -67,7 +68,7 @@ func sourceDiffDigest(ctx context.Context, root string) string {
 		}
 		normalized := filepath.ToSlash(rel)
 		fmt.Fprintf(h, "%d:%s:%d\n", len(normalized), normalized, info.Size())
-		n, readErr := io.Copy(h, inventoryReader{ctx: ctx, reader: io.LimitReader(f, 64<<20+1)})
+		n, readErr := io.CopyBuffer(h, inventoryReader{ctx: ctx, reader: io.LimitReader(f, 64<<20+1)}, buf)
 		closeErr := f.Close()
 		if n > 64<<20 {
 			return errors.New("source file exceeds bound")
