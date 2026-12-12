@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
@@ -322,4 +324,43 @@ func TestDialDoesNotOpenTransportForAlreadyCanceledContext(t *testing.T) {
 		_ = peer.Close()
 		t.Fatal("already canceled Dial opened a local transport")
 	}
+}
+
+func TestSetupCancellationJoinsInFlightClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var calls atomic.Int32
+		guard := &setupCancellation{cancel: func() {
+			// Like a socket, a second Close can return immediately even
+			// while the first one is still releasing the descriptor.
+			if calls.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+		}}
+		ctx, cancel := context.WithCancel(t.Context())
+		stop := context.AfterFunc(ctx, guard.close)
+		cancel()
+		<-started
+		if stop() || guard.handoff(func() { t.Error("unexpected handoff") }) {
+			t.Error("setup retained ownership after cancellation started")
+		}
+		returned := make(chan struct{})
+		go func() {
+			guard.close()
+			close(returned)
+		}()
+		synctest.Wait()
+		select {
+		case <-returned:
+			t.Error("setup returned before transport closure")
+		default:
+		}
+		close(release)
+		<-returned
+		if calls.Load() != 1 {
+			t.Errorf("transport closed %d times, want once", calls.Load())
+		}
+	})
 }
