@@ -22,7 +22,8 @@ func TestServiceCustodyBuiltTerminalAndNewInstanceAcceptance(t *testing.T) {
 	instanceRoot, vault := filepath.Join(directory, "host-instance"), filepath.Join(directory, "independent-Service-vault")
 	environment, network, root := [32]byte{81}, [32]byte{82}, [32]byte{83}
 	now := time.Now().UTC().Truncate(time.Second)
-	prepared := runCommand(t, t.Context(), directory, next, "publication", "instance-initialize", instanceRoot, hex.EncodeToString(network[:]), now.Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
+	terminal := now.Add(15 * time.Second)
+	prepared := runCommand(t, t.Context(), directory, next, "publication", "instance-initialize", instanceRoot, hex.EncodeToString(network[:]), now.Format(time.RFC3339), terminal.Format(time.RFC3339))
 	repeated := runCommand(t, t.Context(), directory, next, "publication", "instance-request", instanceRoot)
 	if !bytes.Equal(prepared, repeated) {
 		t.Fatal("host request changed across independent process reopen")
@@ -94,4 +95,53 @@ func TestServiceCustodyBuiltTerminalAndNewInstanceAcceptance(t *testing.T) {
 			t.Fatal("password escaped terminal")
 		}
 	}
+
+	historyPath := filepath.Join(directory, "publication")
+	consumePublication(t, instanceRoot, historyPath, delegation.Target, network, 1)
+	var first struct {
+		Record string `json:"record_id"`
+	}
+	if err = json.Unmarshal(interactiveProductJSON(t, issuedTerminal), &first); err != nil || first.Record == "" || first.Record == created.RecordID {
+		t.Fatal("first issuance", err)
+	}
+	time.Sleep(time.Until(terminal))
+	successor := []string{"publication", "instance-successor", instanceRoot, historyPath, created.Target, hex.EncodeToString(network[:]), terminal.Format(time.RFC3339), terminal.Add(time.Hour).Format(time.RFC3339)}
+	second := runCommand(t, t.Context(), directory, next, successor...)
+	if again := runCommand(t, t.Context(), directory, next, successor...); !bytes.Equal(again, second) {
+		t.Fatal("successor request changed")
+	}
+	if err = json.Unmarshal(second, &input); err != nil {
+		t.Fatal(err)
+	}
+	successorView, err := publication.ParseServiceRequest(input.Request)
+	if err != nil || successorView.InstancePublic == view.InstancePublic || successorView.NotBefore != view.NotAfter {
+		t.Fatal("successor request", err)
+	}
+	secondRequest, secondResponse := filepath.Join(directory, "second-request.bin"), filepath.Join(directory, "second-response.bin")
+	if err = os.WriteFile(secondRequest, input.Request, 0600); err != nil {
+		t.Fatal(err)
+	}
+	secondDigest := sha256.Sum256(input.Request)
+	inputs[0].value = hex.EncodeToString(secondDigest[:])
+	arguments[4], arguments[6], arguments[8] = first.Record, secondRequest, secondResponse
+	secondIssued := runInteractiveProductCommand(t, directory, custody, inputs, arguments...)
+	againIssued := runInteractiveProductCommand(t, directory, custody, inputs, arguments...)
+	if !bytes.Equal(interactiveProductJSON(t, secondIssued), interactiveProductJSON(t, againIssued)) {
+		t.Fatal("second issuance changed on retry")
+	}
+	response, err = os.ReadFile(secondResponse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, err := publication.VerifyServiceResponse(response, successorView)
+	successorDelegation := verified.Delegation()
+	if err != nil || successorDelegation.Generation != 2 || successorDelegation.Authority != delegation.Authority || successorDelegation.Target != delegation.Target {
+		t.Fatal("successor credential", err)
+	}
+	accept := []string{"publication", "instance-accept", instanceRoot, secondResponse, historyPath}
+	secondAccepted := runCommand(t, t.Context(), directory, next, accept...)
+	if again := runCommand(t, t.Context(), directory, next, accept...); !bytes.Equal(again, secondAccepted) {
+		t.Fatal("successor acceptance changed")
+	}
+	consumePublication(t, instanceRoot, historyPath, delegation.Target, network, 2)
 }

@@ -66,6 +66,8 @@ func (binding *Binding) consumeOriginal(ctx context.Context) error {
 	}
 	next := root.state.clone()
 	next.phase = Consumed
+	next.pair = binding.pair
+	next.previous = nil
 	next.redact()
 	if err := root.writeState(ctx, next); err != nil {
 		next.erase()

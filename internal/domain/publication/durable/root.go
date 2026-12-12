@@ -69,6 +69,10 @@ func Open(ctx context.Context, config Config) (*Root, error) {
 }
 
 func openWith(ctx context.Context, config Config, flush func(string) error) (*Root, error) {
+	return openRoot(ctx, config, flush, true)
+}
+
+func openRoot(ctx context.Context, config Config, flush func(string) error, create bool) (*Root, error) {
 	if !platformSupported || ctx == nil || config.Root == "" || config.Target == [32]byte{} || config.Network == [32]byte{} {
 		return nil, errors.New("publication root configuration unavailable")
 	}
@@ -79,8 +83,20 @@ func openWith(ctx context.Context, config Config, flush func(string) error) (*Ro
 	if err != nil {
 		return nil, err
 	}
-	if err = createDirectory(path, flush); err != nil {
-		return nil, err
+	if create {
+		if err = createDirectory(path, flush); err != nil {
+			return nil, err
+		}
+	} else {
+		for current := path; ; current = filepath.Dir(current) {
+			info, err := os.Lstat(current)
+			if err != nil || !info.IsDir() {
+				return nil, errors.Join(errors.New("publication history unavailable"), err)
+			}
+			if current == filepath.Dir(current) {
+				break
+			}
+		}
 	}
 	identity, err := os.Lstat(path)
 	if err != nil {
@@ -96,6 +112,9 @@ func openWith(ctx context.Context, config Config, flush func(string) error) (*Ro
 			marked = true
 		}
 	}
+	if !create && !marked {
+		return nil, errors.New("publication marker missing")
+	}
 	if !marked {
 		for _, entry := range entries {
 			if entry.Name() != lockName {
@@ -104,8 +123,10 @@ func openWith(ctx context.Context, config Config, flush func(string) error) (*Ro
 		}
 	}
 	lock := filepath.Join(path, lockName)
-	if err = exclusive(lock, nil); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
+	if create {
+		if err = exclusive(lock, nil); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
 	}
 	lease, err := acquireLease(path)
 	if err != nil {
@@ -138,8 +159,10 @@ func openWith(ctx context.Context, config Config, flush func(string) error) (*Ro
 		return fail(err)
 	}
 	generations := filepath.Join(path, "generations")
-	if err = os.Mkdir(generations, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return fail(err)
+	if create {
+		if err = os.Mkdir(generations, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return fail(err)
+		}
 	}
 	info, err := os.Lstat(generations)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {

@@ -19,7 +19,7 @@ private signing, current validity или readiness authority.
 `instance` генерирует host key и владеет исходным public request, принятием
 внешнего подписанного response и durable terminal states. Команды
 `publication instance-initialize`, `instance-request` и `instance-accept`
-возвращают только public input/result. Native private custody сейчас Linux;
+возвращают только public input/result. Native private custody доступен на Linux и macOS;
 остальные платформы отказывают до key/filesystem effects. Это не qualification
 Service host. Отдельный private binding сверяет настоящий durable owner,
 удерживает его reservation до Close и повышает floor перед consumed redaction.
@@ -30,6 +30,18 @@ bytes exact retry. Instance передаёт чистому codec провере
 проверяются вместе с настоящей регистрацией. Public preparation команды
 не запускают accepting Publisher или Descriptor Store ACK. Generic signer и
 Authority key не выдаются.
+
+После снятия публикации и наступления подписанного `NotAfter` владелец
+явно вызывает `publication instance-successor` для прежних Instance и
+Publication. При расходовании поколения Instance сохраняет хеш пары путей.
+Старый Consumed без такой привязки остаётся закрытым. Для нового ключа
+сохраняются только публичные запрос и ответ предыдущей выдачи вместе с
+новым состоянием. Оба корня закрыты для конкурирующего владельца на время
+перехода. Повтор с тем же интервалом возвращает тот же запрос.
+После отдельного подтверждения в Custody команда `instance-accept` требует
+третьим аргументом корень Publication. Она проверяет прежнюю Authority,
+Target, Network и рост поколения. Следующая публикация повторно сверяет
+историю и расходует новое поколение. [Порядок команд и ограничения](../../../docs/technical/endpoint-service-runtime.md#service-credential-and-publication-limit).
 
 Исходный binding также сохраняет точный public record/current через свой
 consumed durable reservation. Sync staging link, record/staging directory,

@@ -31,21 +31,25 @@ type generationState struct {
 	private  ed25519.PrivateKey
 	response []byte
 	terminal [32]byte
+	pair     [32]byte
+	previous *predecessor
 }
 
 // Field names and order retain the selected persisted v3 grammar. Runtime roots
 // remain independent; decoding this grammar is not automatic root adoption.
 type storedState struct {
-	Schema     string `json:"schema"`
-	Phase      State  `json:"phase"`
-	Network    string `json:"network_id"`
-	Instance   string `json:"instance_public"`
-	Commitment string `json:"request_commitment"`
-	Private    string `json:"instance_private"`
-	NotBefore  int64  `json:"not_before"`
-	NotAfter   int64  `json:"not_after"`
-	Response   string `json:"response"`
-	Terminal   string `json:"terminal_digest"`
+	Schema     string       `json:"schema"`
+	Phase      State        `json:"phase"`
+	Network    string       `json:"network_id"`
+	Instance   string       `json:"instance_public"`
+	Commitment string       `json:"request_commitment"`
+	Private    string       `json:"instance_private"`
+	NotBefore  int64        `json:"not_before"`
+	NotAfter   int64        `json:"not_after"`
+	Response   string       `json:"response"`
+	Terminal   string       `json:"terminal_digest"`
+	Pair       string       `json:"publication_pair,omitempty"`
+	Previous   *predecessor `json:"predecessor,omitempty"`
 }
 
 func generateState(network [32]byte, before, after int64) (generationState, error) {
@@ -83,6 +87,9 @@ func (value generationState) validate() error {
 		if _, err := publication.VerifyServiceResponse(value.response, value.request); err != nil {
 			return ErrInvalid
 		}
+	}
+	if err := value.validateSuccession(); err != nil {
+		return err
 	}
 	switch value.phase {
 	case Pending:
@@ -125,6 +132,10 @@ func marshalState(value generationState) ([]byte, error) {
 	if value.terminal != [32]byte{} {
 		stored.Terminal = hex.EncodeToString(value.terminal[:])
 	}
+	if value.pair != [32]byte{} {
+		stored.Pair = hex.EncodeToString(value.pair[:])
+	}
+	stored.Previous = value.previous
 	raw, err := json.Marshal(stored)
 	if err != nil {
 		return nil, err
@@ -151,6 +162,14 @@ func unmarshalState(raw []byte) (generationState, error) {
 			return fail()
 		}
 		copy(item.dest, digest[:])
+	}
+	value.previous = stored.Previous
+	if stored.Pair != "" {
+		digest, ok := hex32.Decode(stored.Pair)
+		if !ok {
+			return fail()
+		}
+		value.pair = digest
 	}
 	var err error
 	if stored.Private != "" {

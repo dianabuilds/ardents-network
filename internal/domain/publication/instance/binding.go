@@ -16,6 +16,7 @@ import (
 // reservation. It exports neither private material nor a general signing API.
 type Binding struct {
 	root           *Root
+	pair           [32]byte
 	generation     *durable.Generation
 	credential     publication.Credential
 	private        ed25519.PrivateKey
@@ -98,6 +99,12 @@ func (root *Root) reconcileGeneration(ctx context.Context, history *durable.Root
 		root.mu.Unlock()
 		return nil, ErrUnavailable
 	}
+	previous := root.state.previous
+	pair := history.Pair(root.path)
+	if previous != nil && root.state.pair != pair {
+		root.mu.Unlock()
+		return nil, ErrUnavailable
+	}
 	root.bindingOpening = true
 	root.bindingUsers.Add(1)
 	root.mu.Unlock()
@@ -107,7 +114,16 @@ func (root *Root) reconcileGeneration(ctx context.Context, history *durable.Root
 		root.mu.Unlock()
 		root.bindingUsers.Done()
 	}()
-	generation, err := history.Reserve(ctx, credential)
+	var generation *durable.Generation
+	if previous != nil {
+		prior, verifyErr := previous.verify()
+		if verifyErr != nil {
+			return nil, verifyErr
+		}
+		generation, err = history.ReserveSuccessor(ctx, credential, prior)
+	} else {
+		generation, err = history.Reserve(ctx, credential)
+	}
 	root.mu.Lock()
 	if currentErr := root.check(ctx); currentErr != nil {
 		root.mu.Unlock()
@@ -122,6 +138,8 @@ func (root *Root) reconcileGeneration(ctx context.Context, history *durable.Root
 		if errors.Is(err, durable.ErrConsumed) {
 			next := root.state.clone()
 			next.phase = Consumed
+			next.previous = nil
+			next.pair = [32]byte{} // No proof that this Instance burned the observed floor.
 			next.redact()
 			if writeErr := root.writeState(ctx, next); writeErr != nil {
 				next.erase()
@@ -143,7 +161,7 @@ func (root *Root) reconcileGeneration(ctx context.Context, history *durable.Root
 		root.mu.Unlock()
 		return nil, generation.Close()
 	}
-	binding := &Binding{root: root, generation: generation, credential: credential}
+	binding := &Binding{root: root, pair: pair, generation: generation, credential: credential}
 	binding.observePhysical = func(ctx context.Context, lease rootLease) error {
 		if err := root.checkOriginal(ctx, lease); err != nil {
 			return err
