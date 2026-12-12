@@ -857,13 +857,14 @@
       },
       {
         "symbols": [
+          "internal/domain/connection.RecoveryAttachmentCause",
           "internal/domain/connection.StreamFailureReason",
           "internal/domain/connection.attachmentFailureReason",
           "internal/domain/execution/runtime.Owner.LaunchByteStreamPublisher",
           "internal/domain/execution/runtime.Owner.LaunchByteStreamReader"
         ],
         "classification": "portable Connection failure projection and byte-stream launch refusal stubs with Ubuntu-only protected composition (#866)",
-        "rationale": "StreamFailureReason and attachmentFailureReason are pure portable failure-category projections whose only production consumers are the Linux endpoint reader/publisher byte-stream composition. LaunchByteStreamPublisher/LaunchByteStreamReader are the non-Linux refusal stubs that close the compile gap flagged by the Cohort 2b endpoint boundary review (PR #860); their only consumers are the same Linux endpoint byte-stream composition. The worker capability port (#866) de-tagged the projection and added the refusal stubs without moving the endpoint boundary, so Windows still refuses before any worker or stream effect.",
+        "rationale": "RecoveryAttachmentCause, StreamFailureReason and attachmentFailureReason are pure portable failure-category projections whose only production consumers are the Linux endpoint reader/publisher byte-stream composition. LaunchByteStreamPublisher/LaunchByteStreamReader are the non-Linux refusal stubs that close the compile gap flagged by the Cohort 2b endpoint boundary review (PR #860); their only consumers are the same Linux endpoint byte-stream composition. The worker capability port (#866) de-tagged the projection and added the refusal stubs without moving the endpoint boundary, so Windows still refuses before any worker or stream effect.",
         "owner": "Product Owner and Codex; Execution worker capability port (#866)",
         "retirement": "Remove each exact Windows entry when the endpoint byte-stream/failure composition is de-tagged onto a selected genuine native path or the projection is retired."
       },
@@ -1881,6 +1882,7 @@
           "internal/domain/connection.Stream.retire",
           "internal/domain/connection.Stream.settleLocked",
           "internal/domain/connection.Stream.signalLocked",
+          "internal/domain/connection.Stream.beginRecoveryEpisodeLocked",
           "internal/domain/connection.Stream.startRecoveryLocked",
           "internal/domain/connection.Stream.terminalTailCompleteLocked",
           "internal/domain/connection.Stream.waitChange",

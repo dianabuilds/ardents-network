@@ -1,14 +1,11 @@
 package issuer
 
-import "github.com/dianabuilds/ardents-network/internal/domain/admission/quota"
-
 import (
 	"context"
 	"errors"
 	"path/filepath"
 	"testing"
 
-	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 )
 
@@ -27,7 +24,7 @@ func TestOperationRefusesBeforeOpeningInvalidRoots(t *testing.T) {
 	}
 	p.KeyRoot = p.AdmissionRoot
 	p.ResultRoot = filepath.Join(p.AdmissionRoot, "nested")
-	r = Issue(t.Context(), p, nil, admission.Facts{}, quota.Bootstrap)
+	r = Initialize(t.Context(), p)
 	want = "invalid-input"
 	if !issuance.Supported() {
 		want = "unsupported-platform"

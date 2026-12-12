@@ -115,7 +115,7 @@ selected issue receipt and external source-matched evidence.
 | Join before erasure / Signing | Issuer reverse cleanup calls shared Close | TestSigningAndCopiedCloseJoinOriginalKeyUsers verifies concurrent use/Close, erased retained key, late refusal and released lease |
 | Request refusal preserves healthy owner / Signing | Issuance constructs bound public request | TestSigningRefusalsLeaveOriginalOwnerUsable checks zero/foreign/canceled requests then actual valid signature |
 | Unsupported pre-effect refusal / platform and command | Original command refuses before private config/source/root reads | TestUnsupportedRefusesBeforePrivateInputsAndEffects; TestIssuerProfileUnsupportedCommandRefusesBeforeConfigRead |
-| Real offline pipeline / Issuer and command | Import -> initialize/inspect profile -> binding -> debit/issue/retry/export | TestIssuerProfileCLICompleteTokenCycle verifies PSS response, exact retry, root-export/busy/cancellation refusal and bounded OTLP |
+| Offline preparation / Issuer and command | Import -> initialize/inspect profile -> prepare binding and ledger | TestIssuerProfileCLIAndLedgerPreparation verifies canonical binding, root-export and busy refusal, and bounded OTLP. Current-authority issuance and retry use the retained Issuer. |
 
 Acceptance requires host quick/full gates, pinned Go1.27.2 Linux behavior/race/
 process, bounded PEM/profile fuzzing, prior token-issuance regressions, all-attempt

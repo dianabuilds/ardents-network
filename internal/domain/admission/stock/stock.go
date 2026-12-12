@@ -61,6 +61,12 @@ func (perm *permission) reserveBatch(profile admission.AuthorityFacts, now time.
 	}
 	class := challenges[0].Class
 	if class < 1 || class > 3 || uint32(len(challenges)) > perm.Remaining(class) {
+		if class == uint8(admission.ControlClass) {
+			return nil, admission.ErrControlIssuanceExhausted
+		}
+		if class == uint8(admission.ForwardClass) {
+			return nil, admission.ErrForwardIssuanceExhausted
+		}
 		return nil, errors.New("admission issuance allocation is exhausted")
 	}
 	pending, err := admissiontoken.PrepareClosedTokenBatch(admissiontoken.ClosedTokenBatchConfig{Profile: profile, Contexts: challenges,
@@ -146,7 +152,21 @@ func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.
 			spki = key.SPKI[:]
 		}
 	}
-	if stock := perm.stock[challenge]; stock != nil && len(stock.Tokens) > 0 {
+	keep := 0
+	if hello.KeepForward {
+		if class != uint8(admission.ForwardClass) {
+			return nil, errors.New("retained Forward requires a Forward presentation")
+		}
+		keep = 1
+	}
+	if hello.KeepIssuerControl {
+		if class != uint8(admission.ControlClass) || hello.RecipientNodeID != profile.IssuerNodeID {
+			return nil, errors.New("retained issuer Control requires an issuer Control presentation")
+		}
+		keep = 1
+	}
+	stock := perm.stock[challenge]
+	if stock != nil && len(stock.Tokens) > keep {
 		token := stock.Tokens[0]
 		stock.Tokens[0] = nil
 		stock.Tokens = stock.Tokens[1:]
@@ -156,6 +176,9 @@ func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.
 			return nil, TransferFailureAt("verification", err)
 		}
 		return token, nil
+	}
+	if hello.KeepIssuerControl && stock != nil && len(stock.Tokens) == keep {
+		return nil, TransferFailureAt("stock", ErrRetainedIssuerControl)
 	}
 	return nil, TransferFailureAt("stock", errors.New("admission token stock unavailable"))
 }

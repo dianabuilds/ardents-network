@@ -60,6 +60,6 @@ func OpenBootstrap(ctx context.Context, plan funding.Plan, authority funding.Aut
 		return Prefix{}, errors.Join(err, release())
 	}
 	return Prefix{bootstrap: true, close: opened.Close, done: opened.Done(), issue: func(ctx context.Context, class uint8, receivers [][32]byte) error {
-		return opened.Issue(ctx, end, funding.IssuerPreparation(ctx, authority, holder, leg, class, receivers))
+		return opened.Issue(ctx, end, funding.IssuerPreparation(ctx, authority, holder, leg, class, receivers, nil, nil))
 	}}, nil
 }

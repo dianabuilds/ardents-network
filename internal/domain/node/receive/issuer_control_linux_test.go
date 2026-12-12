@@ -218,6 +218,11 @@ func openRouteIssuerFixture(t *testing.T, profile transport.CarrierProfile, afte
 				}
 				return grant, err
 			},
+			Refill: func(ctx context.Context, c routereceiver.Channel, prior receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
+				return owner.Refill(ctx, prior, remaining, raw, func() (func() error, error) {
+					return nil, c.CheckRefillCapacity()
+				})
+			},
 		}
 		if isIssuer {
 			config.Issue = func(ctx context.Context, batch []byte, bootstrap bool) ([]byte, error) {

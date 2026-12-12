@@ -72,6 +72,10 @@ func checkAdmissionHostingReservation(t *testing.T, p admission.AuthorityFacts, 
 		t.Fatal(err)
 	}
 	defer owner.Close()
+	deadline := time.Now().Add(time.Minute)
+	if p.NotAfter.Before(deadline) {
+		deadline = p.NotAfter
+	}
 	tooLarge := true
 	calls := 0
 	reserve := func() (func() error, error) {
@@ -80,18 +84,18 @@ func checkAdmissionHostingReservation(t *testing.T, p admission.AuthorityFacts, 
 		if tooLarge {
 			amount = plan.Policy.Quantity + 1
 		}
-		r, err := budget.Reserve(t.Context(), hosting.ReservationRequest{Work: hosting.Traffic{Tx: amount}, Termination: hosting.Traffic{Rx: 20}, WorkUntil: p.NotAfter, HoldUntil: p.NotAfter})
+		r, err := budget.Reserve(t.Context(), hosting.ReservationRequest{Work: hosting.Traffic{Tx: amount}, Termination: hosting.Traffic{Rx: 20}, WorkUntil: deadline, HoldUntil: deadline})
 		if err != nil {
 			return nil, err
 		}
 		return func() error { return r.Release(t.Context()) }, nil
 	}
 	current = false
-	if _, err := owner.Accept(t.Context(), admission.ForwardClass, raw, p.NotAfter, reserve); err == nil || calls != 0 {
+	if _, err := owner.Accept(t.Context(), admission.ForwardClass, raw, deadline, reserve); err == nil || calls != 0 {
 		t.Fatal("unavailable authority reached capacity")
 	}
 	current = true
-	if _, err := owner.Accept(t.Context(), admission.ForwardClass, raw, p.NotAfter, reserve); err == nil {
+	if _, err := owner.Accept(t.Context(), admission.ForwardClass, raw, deadline, reserve); err == nil {
 		t.Fatal("exhausted budget accepted")
 	}
 	view, err := budget.Observe(t.Context())
@@ -99,7 +103,7 @@ func checkAdmissionHostingReservation(t *testing.T, p admission.AuthorityFacts, 
 		t.Fatal("refusal left reserve", view, err)
 	}
 	tooLarge = false
-	grant, err := owner.Accept(t.Context(), admission.ForwardClass, raw, p.NotAfter, reserve)
+	grant, err := owner.Accept(t.Context(), admission.ForwardClass, raw, deadline, reserve)
 	if err != nil {
 		t.Fatal("capacity refusal burned token", err)
 	}

@@ -237,8 +237,20 @@ selected recipients through that same acquired Source before constructing the
 capsule and starting its short setup deadline. Command composition retains
 issuance policy and the original whole-operation deadline. Existing Forward
 Stock requires no additional issuer Control reserve; missing Forward is funded
-through the existing class-specific exchanges. Preparation neither presents a
-recipient token nor replaces the later HELLO and live-authority checks.
+through the existing class-specific exchanges. Preparation also leaves one
+unpresented Forward for each original Source parent so a later Reader Job can
+open its own Source through the retained pair. A live Reader parent refill
+uses a separate Forward for the same recipient, issuing it through that exact
+Source if needed. Stock leaves the successor token unpresented even when the
+refill lacks allocation. A Reader keeps issuer Control for the successor
+while obtaining the Control needed by its live Forward refills. When a live
+refill presents issuer Control, Stock atomically leaves one token for the
+exact issuer challenge. This applies to the refill's ordinary issuance,
+exact retry and Control top-up. Those rights use the same signed allocation. Preparation neither presents a recipient token nor
+replaces the later HELLO and live-authority checks. The live Source retains
+the exact batch for ordinary retry after a failed issuer exchange. Reader
+retirement discards its own incomplete batch after the Source and its issuer
+exchanges join. The reserved allocation stays consumed.
 
 Endpoint context composition serializes issuance admission with its retained
 Source-operation reservation, but one private issuance operation owns each
@@ -251,8 +263,14 @@ existing reservation and bootstrap allowance.
 
 The command's shared on-demand token flow serializes terminal-role Stock
 preparations through joined issuance and each final token presentation. Waiting
-callers retain their original cancellation and deadlines. An issuer exchange
-uses its already funded Control directly within that preparation; it cannot
+callers retain their original cancellation and deadlines. Before starting the
+next preparation on a retained Source, the automatic flow can discard its
+own incomplete batch for a retired caller after the issuer exchange joins.
+The originating caller keeps its exact batch and deadline across internal
+refill or preparation cancellation. Only that live caller may retry, and the
+retained batch is attempted before recalculating missing Stock. This preserves
+the original class allocation debit even if another issuer exchange needs
+a fresh presentation of already funded Control. That exchange cannot
 recursively acquire the same preparation or obtain missing issuer Control.
 
 One private Source lifecycle owns the stock-to-opening reservation, the exact
@@ -825,9 +843,11 @@ Already funded Source stock consumes no additional bootstrap batch. Exhausted
 cold bootstrap refuses rather than renewing permission or rebinding another Job.
 Subsequent requested Control, Forward and Registration presentations obtain a
 missing token through that same admitted Source's real issuer exchange. If a
-live Source crosses into a separately approved window with no current issuer
-Control, one issuer-only Bootstrap batch may obtain the initial Control token
-under the fresh Permission's existing allowance and original deadline. It
+live Source crosses into a separately approved window, one issuer-only
+Bootstrap batch may obtain any missing initial issuer Control under the fresh
+Permission's existing allowance and original deadline. It funds up to one
+issuer Control for ordinary issuance or up to two for a protected Reader
+refill that must keep one unpresented. It
 uses the retained Source leg and joins its own reservation before ordinary
 issuance proceeds through the still-admitted Source. It neither selects a new
 peer nor upgrades a restricted channel. Issuer Control cannot recursively
@@ -1787,3 +1807,8 @@ After a physical interruption, the Reader attempts to attach again to the
 original Target, Instance and publication. The endpoints authenticate the
 replacement and reconcile byte positions under the original Connection
 identity. File length and queue boundaries cannot initiate this recovery.
+The Reader CLI reports the Admission Control budget when the original
+Attachment failed because its holder could not reserve a complete Control
+issuance batch and the original recovery bound prevents or ends recovery.
+The CLI emits a fixed diagnostic. A refusal during a later recovery attempt
+leaves the cause of the original Attachment loss intact.

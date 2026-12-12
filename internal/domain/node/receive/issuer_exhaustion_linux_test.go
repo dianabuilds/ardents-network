@@ -98,7 +98,7 @@ func TestNodeIssuerExhaustedResultBothCarriers(t *testing.T) {
 			}
 			issue := func(h *stock.Owner, want admission.ClosedTokenBatchStatus) {
 				t.Helper()
-				begin := funding.IssuerPreparation(t.Context(), fundingAuthority(f.authority), h, leg, uint8(admission.ControlClass), nil)
+				begin := funding.IssuerPreparation(t.Context(), fundingAuthority(f.authority), h, leg, uint8(admission.ControlClass), nil, nil, nil)
 				var status admission.ClosedTokenBatchStatus
 				var size int
 				var transportErr error

@@ -30,7 +30,7 @@ opens no private root and retains the same public State-preparation report.
 | Owner | Owned facts and decisions | Commit boundary |
 | --- | --- | --- |
 | Allocation | Holder request, role, hour, aggregate allocation maxima, exact request repeat, allocation journal transition | Decision must be durably recorded by Custody before its purpose-specific signature is returned |
-| Issuance quota | Permission, holder proof, request ID and digest, bootstrap count, class balance, issuer hourly total | Admission ledger commits debit; only then returns opaque DebitConfirmation |
+| Issuance quota | Permission, holder proof, request ID and digest, bootstrap count, class balance, issuer rolling duty total | Admission ledger commits debit; only then returns opaque DebitConfirmation |
 | Issuer-profile signing | Independently pinned imported Ed25519 material, original exclusive lease, permanent failure latch and only validated profile requests | Exact ARDCIP01 bytes after retained custody checks; joined Close before erasure |
 | Issuance material/results | Class/hour RSA keys, canonical public inventory, committed response for an exact debit | ResultStore accepts only DebitConfirmation and retains the exact response; failure never refunds the debit |
 | Holder stock | Private holder key, one permission per context/hour, pending blind state, reserved balance, available tokens and presentation marks | Taking a token removes stock and durably records presentation before returning bytes |
@@ -92,7 +92,7 @@ Permission structural decoding is shared by inspection and holder/issuance
 inputs. Inspection reports invalid fields as `malformed-permission`, including
 an all-zero allocation, and signature verification failures as `invalid-signature`.
 SPKI parsing is shared by token and issuer profile. The remaining
-issuance path is issuer.Issue -> Ledger.DebitVerified -> ResultStore.Issue.
+issuance path is issuer.IssueCurrent -> Ledger.DebitObserved -> ResultStore.Issue.
 There is no second live issuer implementation in this tree.
 
 ### Predecessor retained issuance history
@@ -184,7 +184,7 @@ context when completing a supplied result. An explicitly failed exchange uses
 normal terminal completion without verification or deposit and retains pending
 bytes for an exact retry; it cannot bypass the successful-result guard.
 
-issuer.IssueCurrent reuses the same quota/key/result operation as offline Issue.
+issuer.IssueCurrent composes the quota, key and result owners with the original live duty.
 It observes authority before debit, after debit and after result storage/owner
 cleanup. A refused response never refunds a committed debit.
 

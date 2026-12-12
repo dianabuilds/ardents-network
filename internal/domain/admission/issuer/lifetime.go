@@ -108,6 +108,10 @@ func OpenCurrent(ctx context.Context, p Plan, observe func() (admission.Authorit
 		// No borrower is published yet. The creator owns joined partial cleanup.
 		return o, o.Close(context.Background())
 	}
+	if err := s.ledger.RecoverObserved(ctx, o.current); err != nil {
+		o.fail("open-admission", err)
+		return o, o.Close(context.Background())
+	}
 	return o, Result{Phase: "startup", Outcome: "opened"}
 }
 
@@ -170,20 +174,28 @@ func (o Owner) Check() error {
 }
 
 func (o Owner) current() (time.Time, error) {
+	return o.observeBoundDuty(false)
+}
+
+// A retained observation belongs to an already joined issuing call. It can
+// seal a committed debit during healthy Close while the lease is still held.
+func (o Owner) observeBoundDuty(retained bool) (time.Time, error) {
 	if o.state == nil {
 		return time.Time{}, issuance.ErrClosed
 	}
 	s := o.state
 	s.mu.Lock()
-	denied := s.denied
-	if !denied {
+	denied := s.denied && (!retained || s.failure != nil)
+	if !denied && !retained {
 		s.users.Add(1)
 	}
 	s.mu.Unlock()
 	if denied {
 		return time.Time{}, issuance.ErrClosed
 	}
-	defer s.users.Done()
+	if !retained {
+		defer s.users.Done()
+	}
 	if err := s.caller.Err(); err != nil {
 		o.Deny(err)
 		return time.Time{}, err
@@ -202,7 +214,7 @@ func (o Owner) current() (time.Time, error) {
 		o.Deny(err)
 		return time.Time{}, err
 	}
-	if err := s.ctx.Err(); err != nil {
+	if err := s.ctx.Err(); err != nil && !retained {
 		return time.Time{}, err
 	}
 	for _, check := range []struct {
@@ -219,7 +231,7 @@ func (o Owner) current() (time.Time, error) {
 		o.Deny(err)
 		return time.Time{}, err
 	}
-	if err := s.ctx.Err(); err != nil {
+	if err := s.ctx.Err(); err != nil && !retained {
 		return time.Time{}, err
 	}
 	// Native key/journal I/O may have stalled. Reobserve actual external owners
@@ -240,7 +252,7 @@ func (o Owner) current() (time.Time, error) {
 		return time.Time{}, err
 	}
 	s.mu.Lock()
-	denied = s.denied
+	denied = s.denied && (!retained || s.failure != nil)
 	s.mu.Unlock()
 	if denied {
 		return time.Time{}, issuance.ErrClosed
@@ -301,24 +313,40 @@ func (o Owner) IssueCurrent(ctx context.Context, raw []byte, kind quota.Kind) Re
 	}()
 	b := s.binding
 	f := admission.Facts{Network: b.Network, Issuer: b.Issuer, Authority: b.Authority, Holder: request.Permission.HolderKey, Duty: b.Duty, DutyNotBefore: b.Start, DutyNotAfter: b.End, Class: request.Class, Count: uint32(len(request.BlindedRequests))}
-	check := func() (time.Time, error) {
-		if ctx.Err() != nil {
-			return time.Time{}, ctx.Err()
-		}
-		at, err := o.current()
+	checkDuty := func(retained bool) (time.Time, error) {
+		at, err := o.observeBoundDuty(retained)
 		if err != nil {
 			return time.Time{}, err
 		}
 		if at.Before(floor) {
 			return time.Time{}, o.fail("authority", issuance.ErrValidity)
 		}
+		floor = at
+		return at, nil
+	}
+	checkRequest := func() (time.Time, error) {
+		if ctx.Err() != nil {
+			return time.Time{}, ctx.Err()
+		}
+		at, err := checkDuty(false)
+		if err != nil {
+			return time.Time{}, err
+		}
 		if at.Before(request.Permission.NotBefore) || !at.Before(request.Permission.NotAfter) {
 			return time.Time{}, issuance.ErrValidity
 		}
-		floor = at
-		return at.UTC().Truncate(time.Second), ctx.Err()
+		return at, ctx.Err()
 	}
-	r := issueWithOwners(work, s.ledger, s.results, raw, f, kind, check)
+	observeDebit := func() (time.Time, error) { return checkDuty(true) }
+	r := issueWithOwners(work, s.ledger, s.results, raw, f, kind, checkRequest, observeDebit)
+	if r.Outcome == string(quota.Uncertain) {
+		s.mu.Lock()
+		first := s.first
+		s.mu.Unlock()
+		if first.Phase == "authority" {
+			r.Phase, r.Outcome = first.Phase, first.Outcome
+		}
+	}
 	// Owner-local definite failure is distinct from request-specific refusal.
 	if err := errors.Join(s.ledger.Check(), s.keys.Check(), s.results.Check()); err != nil {
 		o.fail("storage", err)
@@ -326,7 +354,7 @@ func (o Owner) IssueCurrent(ctx context.Context, raw []byte, kind quota.Kind) Re
 		r.Response = nil
 	}
 	if r.Response != nil {
-		if _, err := check(); err != nil {
+		if _, err := checkRequest(); err != nil {
 			clear(r.Response)
 			r.Response = nil
 			r.Phase = "authority"

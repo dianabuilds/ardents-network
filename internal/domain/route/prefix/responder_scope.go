@@ -11,6 +11,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route"
+	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
 
 // ResponderScope retains one original Source, selected Responder leg, caller
@@ -156,8 +157,8 @@ func (r *ResponderScope) Commit(action func(func() error) error) error {
 // Its caller supplies the existing setup/proposal bound; no retry is performed.
 // Optional Stock preparation runs after the scope checks and before a parent
 // refill. The original presentation, spend and handoff checks still run.
-func (r *ResponderScope) Acquire(ctx context.Context, prepareStock func(refillingParents bool) error) (*ResponderHandle, error) {
-	if r == nil || r.self != r || ctx == nil {
+func (r *ResponderScope) Acquire(ctx, caller context.Context, prepareStock func(context.Context, bool) error) (*ResponderHandle, error) {
+	if r == nil || r.self != r || ctx == nil || caller == nil {
 		return nil, errors.New("responder acquisition absent")
 	}
 	select {
@@ -187,13 +188,14 @@ func (r *ResponderScope) Acquire(ctx context.Context, prepareStock func(refillin
 	// framing and control beyond the 16 MiB duplex payload budget.
 	minimum := admission.ForwardClass.ByteLimit()/2 + (1 << 20)
 	refillingParents := g != nil && (!g.physical.entry.HasRemaining(minimum) || !g.physical.interior.HasRemaining(minimum))
+	request := framing.WithRequest(caller, ctx)
 	if prepareStock != nil {
-		if err := prepareStock(refillingParents); err != nil {
+		if err := prepareStock(request, refillingParents); err != nil {
 			return nil, err
 		}
 	}
 	if refillingParents {
-		if err := g.physical.Replenish(ctx); err != nil {
+		if err := g.physical.Replenish(request); err != nil {
 			return nil, err
 		}
 	}

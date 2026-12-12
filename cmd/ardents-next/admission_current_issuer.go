@@ -15,15 +15,14 @@ import (
 func runAdmissionCurrentIssuer(ctx context.Context, args []string, out io.Writer) int {
 	var c struct {
 		Plan    issuer.Plan                 `json:"plan"`
-		Profile string                      `json:"profile"`
-		Network *state.AuthorityDeclaration `json:"network,omitempty"`
+		Network *state.AuthorityDeclaration `json:"network"`
 		Batch   []byte                      `json:"batch"`
 		Kind    quota.Kind                  `json:"kind"`
 	}
 	if ctx == nil || admissionConfig(args, &c) != nil {
 		return 2
 	}
-	r, err := funding.IssueCurrent(ctx, c.Plan, c.Profile, c.Network, c.Batch, c.Kind)
+	r, err := funding.IssueCurrent(ctx, c.Plan, c.Network, c.Batch, c.Kind)
 	if errors.Is(err, funding.ErrInvalidCurrentIssuer) {
 		return 2
 	}

@@ -3,20 +3,23 @@ package node_test
 import (
 	"bytes"
 	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/sha256"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
-	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
-	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuer"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/quota"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/receiving"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/token"
+	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
+	networkfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
+	networkinputs "github.com/dianabuilds/ardents-network/tests/networkfixture"
 )
 
 func TestAdmissionStandaloneCommandsIssuePresentReceiveAndReopen(t *testing.T) {
@@ -26,46 +29,25 @@ func TestAdmissionStandaloneCommandsIssuePresentReceiveAndReopen(t *testing.T) {
 func runAdmissionCycle(t *testing.T, check func(*testing.T, admission.AuthorityFacts, receiving.Receiver, string, []byte, []byte, []byte)) {
 	t.Helper()
 	binary := buildNodeCommand(t)
-	now := time.Now().UTC()
-	start := now.Truncate(time.Hour)
-	_, authority, err := ed25519.GenerateKey(rand.Reader)
+	dir := processfixture.TempDir(t)
+	spec, plan, inventory := networkinputs.PrepareNetworkGenesis(t, dir)
+	bundle, err := networkfixture.BuildClosed(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer clear(authority)
-	p := admission.AuthorityFacts{NetworkID: [32]byte{1}, StateGeneration: [32]byte{2}, StateDigest: [32]byte{3}, Digest: [32]byte{4}, IssuerNodeID: [32]byte{5}, IssuerDutyGeneration: 7, NotBefore: start, NotAfter: start.Add(time.Hour)}
-	copy(p.IssuanceAuthorityKey[:], authority.Public().(ed25519.PublicKey))
-	dir, err := filepath.EvalSymlinks(t.TempDir())
+	networkinputs.PrepareIssuer(t, &plan, inventory, spec, bundle.Nodes[0], sha256.Sum256(bundle.Profile))
+	clock, stopClock := networkinputs.StartObservedClock(t)
+	defer stopClock()
+	issuerNetwork := networkinputs.SeedNetworkState(t, spec.NetworkID, spec.IssuanceAuthority, bundle, clock)
+	authority, err := funding.OpenAdmissionAuthority("", &issuerNetwork)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := issuer.Plan{AdmissionRoot: filepath.Join(dir, "quota"), KeyRoot: filepath.Join(dir, "keys"), ResultRoot: filepath.Join(dir, "results"), KeyBinding: issuance.Binding{Network: p.NetworkID, Issuer: p.IssuerNodeID, Signer: [32]byte{6}, Start: p.NotBefore, End: p.NotAfter}}
-	if err := issuance.Initialize(t.Context(), plan.KeyRoot, plan.KeyBinding); err != nil {
+	p, now, observeErr := authority.ObserveFacts()
+	if err := errors.Join(observeErr, authority.Close()); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := issuance.Open(t.Context(), plan.KeyRoot, plan.KeyBinding)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v, err := keys.Inventory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := keys.Close(); err != nil {
-		t.Fatal(err)
-	}
-	plan.AdmissionBinding = quota.LedgerBinding{Network: p.NetworkID, Issuer: p.IssuerNodeID, Authority: p.IssuanceAuthorityKey, Profile: p.Digest, Duty: p.IssuerDutyGeneration, Start: p.NotBefore, End: p.NotAfter, Keys: v.Keys}
-	if err := quota.Initialize(plan.AdmissionRoot, plan.AdmissionBinding); err != nil {
-		t.Fatal(err)
-	}
-	if r := issuer.Initialize(t.Context(), plan); r.Outcome != "initialized-results" {
-		t.Fatal(r)
-	}
-	p.TokenKeyCount = uint8(len(v.Keys))
-	for i, k := range v.Keys {
-		p.TokenKeys[i] = admission.TokenKey{WindowStart: time.Unix(int64(k.Window), 0).UTC(), Class: k.Class}
-		copy(p.TokenKeys[i].SPKI[:], k.SPKI)
-	}
+	start := now.UTC().Truncate(time.Hour)
 	profile := processfixture.WriteConfig(t, p)
 	holderRoot := t.TempDir()
 	holderConfig := map[string]any{"root": holderRoot, "profile": profile, "role": admission.AllocationUser}
@@ -95,7 +77,7 @@ func runAdmissionCycle(t *testing.T, check func(*testing.T, admission.AuthorityF
 		t.Fatal("allocation retry changed")
 	}
 	permission := decision.Permission
-	copy(permission.Signature[:], ed25519.Sign(authority, admission.PermissionTranscript(permission)))
+	copy(permission.Signature[:], ed25519.Sign(spec.Authority, admission.PermissionTranscript(permission)))
 	signed, err := admission.EncodePermission(permission)
 	if err != nil {
 		t.Fatal(err)
@@ -103,10 +85,44 @@ func runAdmissionCycle(t *testing.T, check func(*testing.T, admission.AuthorityF
 	if r := holder(processfixture.HolderCommand{Operation: "import", Digest: request.Digest, Payload: signed}); r.Outcome != "completed" {
 		t.Fatal(r)
 	}
-	challenge := token.ClosedTokenContext{NetworkID: p.NetworkID, ProfileDigest: p.Digest, IssuerNodeID: p.IssuerNodeID, ReceiverNodeID: [32]byte{8}, ReceiverDutyGeneration: 9, Class: 2, WindowStart: start}
+	challenge := token.ClosedTokenContext{NetworkID: p.NetworkID, ProfileDigest: p.Digest, IssuerNodeID: p.IssuerNodeID, ReceiverNodeID: bundle.Nodes[1].NodeID, ReceiverDutyGeneration: bundle.Nodes[1].Generation, Class: 2, WindowStart: start}
 	intent := stock.IssuanceIntent{Challenges: []token.ClosedTokenContext{challenge, challenge}, Selection: stock.ExchangeBinding{ID: [32]byte{10}, ProfileDigest: p.Digest}, Bootstrap: true, Deadline: p.NotAfter}
 	batch := holder(processfixture.HolderCommand{Operation: "begin", Intent: intent})
-	issueConfig := map[string]any{"plan": plan, "profile": profile, "batch": batch.Request, "kind": quota.Bootstrap}
+	if batch.Outcome != "completed" {
+		t.Fatal(batch)
+	}
+	quotaJournal := filepath.Join(plan.AdmissionRoot, "admission.journal")
+	resultJournal := filepath.Join(plan.ResultRoot, "results.journal")
+	beforeDebit, err := os.ReadFile(quotaJournal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeResult, err := os.ReadFile(resultJournal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issueConfig := map[string]any{"plan": plan, "batch": batch.Request, "kind": quota.Bootstrap}
+	for _, detached := range []bool{false, true} {
+		if detached {
+			issueConfig["profile"] = profile
+		}
+		cmd := exec.CommandContext(t.Context(), binary, "admission", "issue-current", "--config", processfixture.WriteConfig(t, issueConfig))
+		output, err := cmd.Output()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 || len(output) != 0 {
+			t.Fatalf("issue without Network (profile=%t): %q, %v", detached, output, err)
+		}
+	}
+	afterDebit, err := os.ReadFile(quotaJournal)
+	if err != nil || !bytes.Equal(afterDebit, beforeDebit) {
+		t.Fatal("issue without Network changed the quota journal", err)
+	}
+	afterResult, err := os.ReadFile(resultJournal)
+	if err != nil || !bytes.Equal(afterResult, beforeResult) {
+		t.Fatal("issue without Network changed the result journal", err)
+	}
+	delete(issueConfig, "profile")
+	issueConfig["network"] = issuerNetwork
 	issued := processfixture.RunAdmissionCommand(t, binary, "issue-current", issueConfig)
 	retry := processfixture.RunAdmissionCommand(t, binary, "issue-current", issueConfig)
 	if issued.Outcome != "issued-offline" || retry.Outcome != "already-issued" || !bytes.Equal(issued.Response, retry.Response) {

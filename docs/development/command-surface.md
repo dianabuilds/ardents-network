@@ -56,7 +56,8 @@ Node roles run `ardents-next` through the platform-led Infrastructure delivery.
 | reviewed build executable | enrollment artifact-name / check-candidate / check-protected-generation | deterministic packaging and static inventory validation, independent of runtime authority |
 | ardents-next | source prepare-state | offline first signed State and empty participation history |
 | ardents-next | infrastructure prepare-runtime-descriptor / prepare-runtime-inventory | public artifact preparation for fixed roles |
-| ardents-next | admission initialize / issuance issue | initialize a fresh quota root and use confirmed accounting through the Issuer |
+| ardents-next | admission initialize / issuance initialize-results | prepare fresh quota and result roots for the Issuer |
+| ardents-next | admission issue-current | issue a finite batch under the authenticated Network duty and retain its result |
 | ardents-next | hosting initialize / observe | initialize a provider-period budget and inspect its accounting |
 | ardents-next | endpoint withdraw | local Administration client |
 | ardents-next | diagnostics timeline | local projection of bounded runtime events from standard input |
@@ -85,6 +86,7 @@ The following inputs belonged to retired or refusal-only surfaces:
 | Removed input | Reason |
 |---|---|
 | standalone `admission debit` | issuance uses the confirmed transaction through the owning Issuer |
+| `issuance issue` | finite token issuance uses `admission issue-current` with an authenticated Network duty |
 | timed `hosting hold` | qualification exercises the Hosting reservation owner directly |
 | former ardents-control binary | offline production has distinct entrypoints and public inspection uses the owning product command; retired ACA1/ACA2 and qualification selectors have no executable |
 | completed ardents-control simulate-* routes | historical planning-campaign generators retired by [ADR-0060](https://github.com/dianabuilds/ardents-network/blob/c58268d72f1eaeae173144e76d32d50986de2a77/docs/archive/adr/0060-retire-completed-planning-campaign-generators.md) (archived) |

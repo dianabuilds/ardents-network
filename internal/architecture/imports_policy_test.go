@@ -485,11 +485,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 				return true
 			}
 		case "internal/domain/admission/issuer/profile_declaration.go":
-			if local == "internal/encoding/hex32" || local == "internal/host/artifacts" {
-				return true
-			}
-		case "internal/domain/admission/issuer/result_operation.go":
-			if local == "internal/host/artifacts" {
+			if local == "internal/encoding/hex32" {
 				return true
 			}
 		}

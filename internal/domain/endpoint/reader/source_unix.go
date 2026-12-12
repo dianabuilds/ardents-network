@@ -80,6 +80,7 @@ func (route *readerRoute) openSource(ctx context.Context, operation *executionru
 	}
 	var source *connection.InitiatorSource
 	var physical *prefix.Prefix
+	var retireIssuance func()
 	var err error
 	history := &reachability.History{}
 	var once sync.Once
@@ -101,6 +102,9 @@ func (route *readerRoute) openSource(ctx context.Context, operation *executionru
 					}
 				}
 			}
+			if retireIssuance != nil {
+				retireIssuance()
+			}
 			cleanup = errors.Join(cleanup, history.Close())
 			terminal = errors.Join(terminal, cleanup)
 			operation.RetainCleanup(cleanup)
@@ -113,7 +117,7 @@ func (route *readerRoute) openSource(ctx context.Context, operation *executionru
 		}
 	}()
 	opening, err := funding.OpenReaderSource(operation.Context(), ctx, plan, route.selected, route.budget, authority, holder, operation.RetainCleanup)
-	physical = opening.Physical
+	physical, retireIssuance = opening.Physical, opening.RetireIssuance
 	if err != nil {
 		return nil, nil, err
 	}

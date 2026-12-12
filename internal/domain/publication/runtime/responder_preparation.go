@@ -50,13 +50,13 @@ func (opening *IntroductionOpening) prepareResponder(ctx context.Context) error 
 		preparing, cancel := context.WithCancel(ctx)
 		defer cancel()
 		var funded chan error
-		opening.responder, err = p.responderScope.Acquire(preparing, func(refillingParents bool) error {
+		opening.responder, err = p.responderScope.Acquire(preparing, ctx, func(request context.Context, refillingParents bool) error {
 			if refillingParents {
-				return p.config.PrepareJoin(preparing, source, opening.rendezvous, true)
+				return p.config.PrepareJoin(request, source, opening.rendezvous, true)
 			}
 			funded = make(chan error, 1)
 			go func() {
-				err := p.config.PrepareJoin(preparing, source, opening.rendezvous, false)
+				err := p.config.PrepareJoin(request, source, opening.rendezvous, false)
 				if err != nil {
 					cancel()
 				}
@@ -74,7 +74,7 @@ func (opening *IntroductionOpening) prepareResponder(ctx context.Context) error 
 		return errors.Join(err, ctx.Err())
 	}
 	var err error
-	opening.responder, err = p.responderScope.Acquire(ctx, nil)
+	opening.responder, err = p.responderScope.Acquire(ctx, ctx, nil)
 	if err != nil {
 		return err
 	}

@@ -156,7 +156,7 @@ func TestConfirmedIssuanceRoundTrip(t *testing.T) {
 	var grant quota.DebitConfirmation
 	for class := uint8(1); class <= 3; class++ {
 		raw, f, _, verify := resultFixture(t, v, class, 32, class)
-		outcome, c := l.DebitVerified(t.Context(), raw, f, quota.Bootstrap)
+		outcome, c := l.DebitObserved(t.Context(), raw, f, quota.Bootstrap, func() (time.Time, error) { return f.Now, nil })
 		if outcome != quota.Debited {
 			t.Fatal(outcome)
 		}
@@ -204,7 +204,7 @@ func TestResultWriteFaultsAndReopen(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer l.Close()
-	outcome, c := l.DebitVerified(t.Context(), raw, f, quota.Bootstrap)
+	outcome, c := l.DebitObserved(t.Context(), raw, f, quota.Bootstrap, func() (time.Time, error) { return f.Now, nil })
 	if outcome != quota.Debited {
 		t.Fatal(outcome)
 	}
@@ -251,7 +251,7 @@ func TestResultWriteFaultsAndReopen(t *testing.T) {
 				}
 				_ = reopened.Close()
 			}
-			again, _ := l.DebitVerified(t.Context(), raw, f, quota.Bootstrap)
+			again, _ := l.DebitObserved(t.Context(), raw, f, quota.Bootstrap, func() (time.Time, error) { return f.Now, nil })
 			if again != quota.AlreadyDebited {
 				t.Fatal("refunded", again)
 			}

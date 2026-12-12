@@ -19,14 +19,7 @@ func (stream *Stream) startRecoveryLocked(records *attachmentRecords, cause erro
 	if records.retiring {
 		return nil
 	}
-	if stream.recovery == nil {
-		var err error
-		stream.recovery, err = transfer.NewRecoveryEpisode(records.generation, stream.lastProgress, time.Unix(stream.owner.identity.NoNewRecoveryAfter, 0))
-		if err != nil {
-			return err
-		}
-	}
-	if err := stream.recovery.Start(records.generation, time.Now()); err != nil {
+	if err := stream.beginRecoveryEpisodeLocked(records.generation, cause); err != nil {
 		return err
 	}
 	records.recoveryCause = cause
@@ -43,6 +36,28 @@ func (stream *Stream) startRecoveryLocked(records *attachmentRecords, cause erro
 		go stream.recoverInitiator(records)
 	}
 	return nil
+}
+
+// beginRecoveryEpisodeLocked applies the original recovery bounds after the
+// caller verifies the live Attachment and before it starts joining that child.
+func (stream *Stream) beginRecoveryEpisodeLocked(generation uint64, cause error) error {
+	now := time.Now()
+	if stream.recovery == nil {
+		cutoff := time.Unix(stream.owner.identity.NoNewRecoveryAfter, 0)
+		if !now.Before(cutoff) {
+			return recoveryFailure(cause, errRecoveryExhausted)
+		}
+		var err error
+		stream.recovery, err = transfer.NewRecoveryEpisode(generation, stream.lastProgress, cutoff)
+		if err != nil {
+			return err
+		}
+	}
+	err := stream.recovery.Start(generation, now)
+	if errors.Is(err, errRecoveryExhausted) {
+		return recoveryFailure(cause, err)
+	}
+	return err
 }
 
 func (stream *Stream) joinFailedAttachment(records *attachmentRecords, deadline time.Time) {

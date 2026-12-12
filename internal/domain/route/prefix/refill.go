@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
 
@@ -93,8 +94,14 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 		}
 		return err
 	}
+	present := p.config.Present
+	if refill := p.config.PresentParentRefill; refill != nil {
+		present = func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
+			return refill(ctx, hello, p)
+		}
+	}
 	if threshold == 0 || !p.entry.HasRemaining(threshold) {
-		if err := replenishParent(p.entry, op, ctx, p.entryHello, p.config.Present, hold); err != nil {
+		if err := replenishParent(p.entry, op, ctx, p.entryHello, present, hold); err != nil {
 			return err
 		}
 	}
@@ -102,7 +109,7 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 		return err
 	}
 	if threshold == 0 || !p.interior.HasRemaining(threshold) {
-		if err := replenishParent(p.interior, op, ctx, p.interiorHello, p.config.Present); err != nil {
+		if err := replenishParent(p.interior, op, ctx, p.interiorHello, present); err != nil {
 			return err
 		}
 	}

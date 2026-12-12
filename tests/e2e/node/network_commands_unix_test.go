@@ -135,7 +135,7 @@ func testNetworkCommandsAdmissionClass(t *testing.T, class admission.Class, sele
 	if batch.Outcome != "completed" {
 		t.Fatal(batch)
 	}
-	issued := invokeNetworkAdmission(t, binary, "issue-current", map[string]any{"plan": plan, "profile": "", "network": issuerNetwork, "batch": batch.Request, "kind": quota.Bootstrap})
+	issued := invokeNetworkAdmission(t, binary, "issue-current", map[string]any{"plan": plan, "network": issuerNetwork, "batch": batch.Request, "kind": quota.Bootstrap})
 	if issued.Outcome != "issued-offline" {
 		t.Fatal(issued)
 	}

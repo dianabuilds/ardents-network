@@ -112,7 +112,7 @@ func TestResponderPreparationRefusesMissingOriginalWitness(t *testing.T) {
 		},
 	}
 	scope.self = scope
-	handle, err := scope.Acquire(t.Context(), func(bool) error {
+	handle, err := scope.Acquire(t.Context(), t.Context(), func(context.Context, bool) error {
 		t.Fatal("Stock preparation ran after the original observation refused")
 		return nil
 	})

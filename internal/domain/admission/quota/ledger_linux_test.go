@@ -7,8 +7,6 @@ import "github.com/dianabuilds/ardents-network/internal/domain/admission"
 import (
 	"bufio"
 	"context"
-	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -21,26 +19,6 @@ import (
 	"testing"
 	"time"
 )
-
-func debitOutcome(ledger *Ledger, ctx context.Context, raw []byte, facts admission.Facts, kind Kind) admission.Outcome {
-	outcome, _ := ledger.DebitVerified(ctx, raw, facts, kind)
-	return outcome
-}
-
-func resignPermissionBatch(t *testing.T, raw []byte) {
-	t.Helper()
-	authority := ed25519.NewKeyFromSeed(make([]byte, 32))
-	seed := make([]byte, 32)
-	seed[0] = 1
-	holder := ed25519.NewKeyFromSeed(seed)
-	copy(raw[172:236], ed25519.Sign(authority, append([]byte("ardents-issuance-permission-v1\x00"), raw[8:172]...)))
-	transcript := append([]byte("ardents-issuance-request-v1\x00"), raw[80:112]...)
-	transcript = append(transcript, raw[236:277]...)
-	transcript = append(transcript, raw[623:625]...)
-	sum := sha256.Sum256(raw[625 : len(raw)-64])
-	transcript = append(transcript, sum[:]...)
-	copy(raw[len(raw)-64:], ed25519.Sign(holder, transcript))
-}
 
 func TestSeparatePermissionsAndChangedAllocation(t *testing.T) {
 	l, _, _ := newTestLedger(t, 1)
@@ -60,6 +38,11 @@ func TestSeparatePermissionsAndChangedAllocation(t *testing.T) {
 	if got := debitOutcome(l, t.Context(), changed, f, Admitted); got != Conflict {
 		t.Fatal("same permission expanded", got)
 	}
+}
+
+func debitOutcome(ledger *Ledger, ctx context.Context, raw []byte, facts admission.Facts, kind Kind) admission.Outcome {
+	outcome, _ := ledger.DebitObserved(ctx, raw, facts, kind, func() (time.Time, error) { return facts.Now, nil })
+	return outcome
 }
 
 func newTestLedger(t *testing.T, max uint32) (*Ledger, string, LedgerBinding) {
@@ -190,34 +173,16 @@ func TestConcurrentDebitsAndCancellation(t *testing.T) {
 	}
 }
 
-func TestQuotaArithmeticDutyAndPermissionIndependence(t *testing.T) {
-	// Pure capacity decisions at the same owner used by durable replay. This
-	// avoids thousands of fsyncs while independently exercising the 65536 bound.
-	_, _, binding := batchFixture(t, 2, 1, 65536, 1)
-	s := &ledgerState{binding: binding, records: map[[32]byte]debitRecord{}, duty: map[uint64]uint64{}, used: map[quotaKey]uint64{}, permissions: map[[32]byte]permissionQuota{}}
-	b := verifiedBatch{request: [32]byte{1}, permission: [32]byte{1}, commitment: [32]byte{1}, window: 3600, class: 2, count: 32, maxima: [3]uint32{65536, 65536, 65536}}
-	s.duty[3600] = 65504
-	if !s.capacity(b, Admitted) {
-		t.Fatal("exact limit refused")
-	}
-	s.accept(debitRecord{b, Admitted, 3600})
-	b.permission[0] = 2
-	b.count = 1
-	if s.capacity(b, Admitted) {
-		t.Fatal("new permission expanded duty")
-	}
-	s.duty[3600] = 0
-	s.used[quotaKey{b.permission, 3600, 2}] = 65536
-	if s.capacity(b, Admitted) {
+func TestQuotaArithmeticPermissionIndependence(t *testing.T) {
+	s := &ledgerState{used: map[quotaKey]uint64{}}
+	b := verifiedBatch{permission: [32]byte{1}, window: 3600, class: 2, count: 1, maxima: [3]uint32{65536, 65536, 65536}}
+	s.used[quotaKey{b.permission, b.window, b.class}] = 65536
+	if s.permissionCapacity(b, Admitted) {
 		t.Fatal("permission limit expanded")
 	}
 	b.class = 3
-	if !s.capacity(b, Admitted) {
+	if !s.permissionCapacity(b, Admitted) {
 		t.Fatal("different class merged")
-	}
-	s.duty[3600] = ^uint64(0)
-	if s.capacity(b, Admitted) {
-		t.Fatal("overflow accepted")
 	}
 }
 
@@ -255,11 +220,14 @@ func TestStorageFailuresTerminalizeAndRetainCommit(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer reopened.Close()
-				got := debitOutcome(reopened, t.Context(), raw, f, Admitted)
 				want := Debited
 				if phase == "commit-sync" || phase == "journal-close" {
+					if err := reopened.RecoverObserved(t.Context(), func() (time.Time, error) { return f.Now, nil }); err != nil {
+						t.Fatal(err)
+					}
 					want = AlreadyDebited
 				}
+				got := debitOutcome(reopened, t.Context(), raw, f, Admitted)
 				if got != want {
 					t.Fatalf("reopen %s want %s", got, want)
 				}
@@ -278,8 +246,8 @@ func TestCancellationAfterCommitAndCloseResult(t *testing.T) {
 		}
 		return nil
 	}
-	if got := debitOutcome(l, ctx, raw, f, Admitted); got != Debited {
-		t.Fatal(got)
+	if got := debitOutcome(l, ctx, raw, f, Admitted); got != admission.Canceled || l.Check() != nil {
+		t.Fatalf("canceled request outcome %s, ledger %v", got, l.Check())
 	}
 	failure := errors.New("close injected")
 	l.state.fault = func(phase string) error {
@@ -340,6 +308,9 @@ func TestAmbiguousCommitNeedsSuccessfulReopenSync(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer opened.Close()
+			if err := opened.RecoverObserved(t.Context(), func() (time.Time, error) { return facts.Now, nil }); err != nil {
+				t.Fatal(err)
+			}
 			if got := debitOutcome(opened, t.Context(), raw, facts, Admitted); got != AlreadyDebited {
 				t.Fatal(got)
 			}

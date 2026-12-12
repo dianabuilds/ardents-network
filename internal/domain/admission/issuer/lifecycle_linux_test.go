@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 )
 
@@ -60,9 +59,6 @@ func TestInitializeClosesOwnersAndRetainsResultRoot(t *testing.T) {
 	after, err := os.ReadFile(filepath.Join(p.ResultRoot, "results.pin"))
 	if err != nil || string(before) != string(after) {
 		t.Fatal("replacement", err)
-	}
-	if got := Issue(t.Context(), p, nil, admission.Facts{}, quota.Bootstrap); got.Outcome == "busy" || got.Response != nil {
-		t.Fatal(got)
 	}
 	ledger, err := quota.Open(p.AdmissionRoot, p.AdmissionBinding)
 	if err != nil {

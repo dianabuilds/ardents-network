@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Cancel the real context at one existing observation boundary, without sleeps.
@@ -42,7 +43,7 @@ func TestResultCancellationDuringValidationAndReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ledger.Close()
-	outcome, confirmation := ledger.DebitVerified(t.Context(), raw, facts, quota.Bootstrap)
+	outcome, confirmation := ledger.DebitObserved(t.Context(), raw, facts, quota.Bootstrap, func() (time.Time, error) { return facts.Now, nil })
 	if outcome != quota.Debited {
 		t.Fatal(outcome)
 	}
