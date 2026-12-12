@@ -64,6 +64,7 @@ var endpointUnavailable = []commandTransition{
 var commandReports = []commandReport{
 	{"node.forwarding", "node", nodeRepairTransitions},
 	{"node.issuer", "node", nodeTransitions},
+	{"node.authorization", "node", nodeTransitions},
 	{"node.descriptor", "node", nodeRepairTransitions},
 	{"node.introduction", "node", nodeRepairTransitions},
 	{"node.join", "node", nodeRepairTransitions},

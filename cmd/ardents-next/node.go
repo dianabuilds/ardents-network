@@ -22,7 +22,7 @@ func runNode(ctx context.Context, args []string, out, diagnostic io.Writer) int 
 		if len(tail) > 0 && tail[0] == "repair-retained" {
 			return launch.RunRepair(ctx, operation, tail[1:], out, diagnostic)
 		}
-	case "issuer":
+	case "issuer", "authorization":
 	default:
 		return 2
 	}

@@ -150,21 +150,28 @@ func enrollSignerInventory(ctx context.Context, root, readerPath, publisherPath 
 
 func withdrawPermissionEnrollment(ctx context.Context, args []string, out io.Writer) int {
 	report := admissionResult{"admission.withdraw-permission-enrollment", "input", admission.InvalidInput}
-	if ctx == nil || len(args) != 2 {
+	if ctx == nil || len(args) != 2 && len(args) != 3 {
 		return writeAdmissionReport(out, report, string(report.Outcome))
 	}
 	pin, ok := publicDigest(args[1])
 	if !ok {
 		return writeAdmissionReport(out, report, string(report.Outcome))
 	}
-	if err := withdrawRegistered(ctx, args[0], pin); err != nil {
+	var journal string
+	if len(args) == 3 {
+		if !filepath.IsAbs(args[2]) || filepath.Clean(args[2]) != args[2] {
+			return writeAdmissionReport(out, report, string(report.Outcome))
+		}
+		journal = args[2]
+	}
+	if err := withdrawRegistered(ctx, args[0], pin, journal); err != nil {
 		return signerPreparationFailure(ctx, out, report)
 	}
 	report.Phase, report.Outcome = "committed", "withdrawn"
 	return writeAdmissionReport(out, report, "withdrawn", "withdrawn")
 }
 
-func withdrawRegistered(ctx context.Context, path string, pin [32]byte) (result error) {
+func withdrawRegistered(ctx context.Context, path string, pin [32]byte, journal string) (result error) {
 	request, err := artifacts.OpenProtectedInput(ctx, filepath.Join(path, "delegation-request.bin"), 512, false)
 	if err != nil {
 		return err
@@ -174,7 +181,12 @@ func withdrawRegistered(ctx context.Context, path string, pin [32]byte) (result 
 	if err != nil {
 		return err
 	}
-	signer, err := authorization.Open(ctx, path, scope)
+	var signer *authorization.Store
+	if journal == "" {
+		signer, err = authorization.Open(ctx, path, scope)
+	} else {
+		signer, err = authorization.OpenInstalled(ctx, path, journal, scope)
+	}
 	if err != nil {
 		return err
 	}

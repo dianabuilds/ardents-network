@@ -31,16 +31,21 @@ type Observation struct {
 type Store struct {
 	mu              sync.Mutex
 	directory       *artifacts.DirectoryChain
+	journalParent   *artifacts.DirectoryChain
 	root            *os.Root
 	lease           *os.File
 	seed, scopeFile *artifacts.ProtectedInput
 	scope           admission.PermissionSignerScope
 	scopeDigest     [32]byte
 	registrations   [2][32]byte
+	runtimeInputs   *artifacts.PlatformInputs
+	signingSeed     []byte
+	ownerUID        uint32
 	bound           checkpoint
 	current         journal
 	failure         error
 	closed          bool
+	denied          bool
 }
 
 func snapshotName(revision uint64) string { return fmt.Sprintf("snapshot-%d", revision%2) }
@@ -78,13 +83,60 @@ func Open(ctx context.Context, path string, scope admission.PermissionSignerScop
 	if !match {
 		return nil, errConflict
 	}
-	path = filepath.Join(path, "enrollments")
-	uid := uint32(0)
-	s.directory, err = artifacts.OpenDirectoryChain(ctx, path, &uid)
+	s.signingSeed = s.seed.Bytes()
+	return s.openJournal(ctx, filepath.Join(path, "enrollments"))
+}
+
+// OpenInstalled opens a provisioned, existing enrollment as the dedicated
+// service account. Release configuration pins the immutable inputs separately
+// from the only writable journal directory. No missing floor is initialized.
+func OpenInstalled(ctx context.Context, inventory, journalRoot string, scope admission.PermissionSignerScope) (_ *Store, result error) {
+	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+	if ctx == nil || ctx.Err() != nil || uid == 0 || gid == 0 {
+		return nil, errRequest
+	}
+	inputs := new(artifacts.PlatformInputs)
+	s := &Store{scope: scope, ownerUID: uid, runtimeInputs: inputs}
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, s.Close())
+		}
+	}()
+	expected, err := scope.Encode()
 	if err != nil {
 		return nil, err
 	}
-	if err = s.directory.CheckRootAccess(); err != nil {
+	raw, err := inputs.ReadRuntime(filepath.Join(inventory, "delegation-request.bin"), 512, false, "ardents-authorization")
+	if err != nil || !bytes.Equal(raw, expected) {
+		return nil, errors.Join(errConflict, err)
+	}
+	s.scopeDigest = sha256.Sum256(expected)
+	s.signingSeed, err = inputs.ReadNodeRuntimeKey(filepath.Join(inventory, "permission-signer.seed"), ed25519.SeedSize, "ardents-authorization", uid, gid, false)
+	if err != nil || len(s.signingSeed) != ed25519.SeedSize {
+		return nil, errors.Join(errConflict, err)
+	}
+	key := ed25519.NewKeyFromSeed(s.signingSeed)
+	match := [32]byte(key[ed25519.SeedSize:]) == scope.Signer
+	clear(key)
+	if !match {
+		return nil, errConflict
+	}
+	return s.openJournal(ctx, journalRoot)
+}
+
+func (s *Store) openJournal(ctx context.Context, path string) (*Store, error) {
+	var err error
+	if s.ownerUID != 0 {
+		s.journalParent, err = artifacts.OpenDirectoryChain(ctx, filepath.Dir(path), nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	s.directory, err = artifacts.OpenDirectoryChain(ctx, path, &s.ownerUID)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.checkDirectory(); err != nil {
 		return nil, err
 	}
 	s.root, err = os.OpenRoot(path)
@@ -106,8 +158,8 @@ func Open(ctx context.Context, path string, scope admission.PermissionSignerScop
 	if err != nil {
 		return nil, err
 	}
-	registered, err := admission.RegisteredInputs(reader, publisher, scope.Signer)
-	if err != nil || registered != scope {
+	registered, err := admission.RegisteredInputs(reader, publisher, s.scope.Signer)
+	if err != nil || registered != s.scope {
 		return nil, errConflict
 	}
 	s.registrations = [2][32]byte{sha256.Sum256(reader), sha256.Sum256(publisher)}
@@ -122,7 +174,7 @@ func (s *Store) read(name string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !artifacts.ProtectedFileMode(linked, false) || linked.Size() > limit {
+	if !s.journalFile(linked, false) || linked.Size() > limit {
 		return nil, errConflict
 	}
 	f, err := s.root.Open(name)
@@ -142,8 +194,44 @@ func (s *Store) read(name string, limit int64) ([]byte, error) {
 	return raw, nil
 }
 
+func (s *Store) journalFile(info os.FileInfo, private bool) bool {
+	if s.ownerUID == 0 {
+		return artifacts.ProtectedFileMode(info, private)
+	}
+	return artifacts.PrivateJournalEntry(info, s.ownerUID, false)
+}
+
+func (s *Store) checkDirectory() error {
+	if s.ownerUID == 0 {
+		return s.directory.CheckRootAccess()
+	}
+	// The journal root is private to the original service. Its ancestors
+	// must stay root-controlled, outside the service's writable set.
+	if err := s.directory.CheckOriginalAccess(); err != nil {
+		return err
+	}
+	dir := s.directory.Descriptor()
+	info, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	if !artifacts.PrivateJournalEntry(info, s.ownerUID, true) {
+		return errConflict
+	}
+	return s.journalParent.CheckRootAccess()
+}
+
 func (s *Store) check(ctx context.Context) error {
-	if err := errors.Join(ctx.Err(), s.directory.CheckRootAccess(), s.seed.Check(ctx), s.scopeFile.Check(ctx)); err != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var err error
+	if s.runtimeInputs != nil {
+		err = s.runtimeInputs.Check(ctx)
+	} else {
+		err = errors.Join(s.seed.Check(ctx), s.scopeFile.Check(ctx))
+	}
+	if err := errors.Join(err, s.checkDirectory()); err != nil {
 		return err
 	}
 	a, err := s.root.Stat(".")
@@ -159,7 +247,7 @@ func (s *Store) check(ctx context.Context) error {
 		return err
 	}
 	b, err = s.lease.Stat()
-	if err != nil || !os.SameFile(a, b) || !artifacts.ProtectedFileMode(a, true) {
+	if err != nil || !os.SameFile(a, b) || !s.journalFile(a, true) {
 		return errConflict
 	}
 	return nil
@@ -344,7 +432,7 @@ func (s *Store) commit(ctx context.Context, r request, commit [32]byte, obs Obse
 			break
 		}
 	}
-	key := ed25519.NewKeyFromSeed(s.seed.Bytes())
+	key := ed25519.NewKeyFromSeed(s.signingSeed)
 	response, changed, err := next.decide(r, commit, s.scope, key, obs.At, obs.End)
 	clear(key)
 	if err != nil {
@@ -424,7 +512,7 @@ func (s *Store) publish(next journal) error {
 // checkBound runs under the role lock. Local persistence failure seals this
 // owner; cancellation of an individual requester does not seal enrollment.
 func (s *Store) checkBound(ctx context.Context) error {
-	if s.closed || s.failure != nil {
+	if s.closed || s.denied || s.failure != nil {
 		return errors.Join(errConflict, s.failure)
 	}
 	if err := ctx.Err(); err != nil {
@@ -450,6 +538,20 @@ func (s *Store) checkBound(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// Deny stops future decisions and committed response releases on this owner.
+func (s *Store) Deny() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.denied = true
+}
+
+// Check reobserves the original native inputs and the retained checkpoint.
+func (s *Store) Check(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checkBound(ctx)
+}
+
 func (s *Store) fail(err error) error { s.failure = err; return err }
 func (s *Store) Close() error {
 	if s == nil {
@@ -467,6 +569,12 @@ func (s *Store) Close() error {
 		}
 		if s.directory != nil {
 			s.failure = errors.Join(s.failure, s.directory.Close())
+		}
+		if s.journalParent != nil {
+			s.failure = errors.Join(s.failure, s.journalParent.Close())
+		}
+		if s.runtimeInputs != nil {
+			s.failure = errors.Join(s.failure, s.runtimeInputs.Close())
 		}
 		if s.seed != nil {
 			s.failure = errors.Join(s.failure, s.seed.Close())

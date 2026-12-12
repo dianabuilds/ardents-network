@@ -875,3 +875,23 @@ The Product Owner subsequently accepted the separate Authorization target on
 records the selected descriptor target and Node lifecycle. Acceptance of an
 exact bootstrap receipt and installed execution are subsequent evidence.
 [Delivery decision](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7650044828)
+
+
+On candidate `351c84443`, both installed Endpoints completed the first
+33 MiB file (TCP/TLS 2.00 MiB/s, QUIC 1.36 MiB/s). Both original services
+stopped and restarted with fresh invocation IDs. After explicit withdrawal
+of the first Publication, the new publish stopped at
+`publication-instance-successor-required` on both Carriers before Admission.
+The paired restart result is 0/2. The subsequent target implementation on
+the T43-integrated tree separately exercised offline Authorization signing
+and verified its signed pair in a Linux/amd64 process. The effective instance
+floor and the installed signer bootstrap still require their own evidence.
+[Exact observations](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7650140587)
+
+The platform declaration now binds Authorization to its own service account,
+TLS key, delegated signing key and enrollment root. The isolated Linux service
+account test prepared the signer and both registrations, moved the original
+checkpoint, refused withdrawal under root in installed mode, durably withdrew
+one registration as the service UID, and repeated the operation in a new
+process with an identical checkpoint. This exercises the operator and native
+journal. The paired installed test above still used the development receiver.

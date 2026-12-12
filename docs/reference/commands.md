@@ -468,6 +468,13 @@ The command takes the same exclusive lease as the signer. A successful repeat
 is idempotent. The other role keeps its inputs and balance. Previously delivered
 Permissions and admitted work retain their finite bounds.
 
+For a provisioned Authorization journal, stop the service and wait for its
+processes to exit. As the dedicated `ardents-authorization` account, run
+`ardents admission withdraw-permission-enrollment SIGNER_INVENTORY REGISTRATION_SHA256 ENROLLMENT_ROOT`.
+The command reopens the same exclusive enrollment history, verifies the public
+scope and key, and durably withdraws the selected registration before reporting
+success. Reopen the retained history on the next service start.
+
 For a fresh Issuer key store under a delegated duty, `ardents issuance initialize`
 accepts `cohort_seconds` set to the string `1800` in the key binding. Start
 and end must span one to six complete half-hour cohorts. The public inventory

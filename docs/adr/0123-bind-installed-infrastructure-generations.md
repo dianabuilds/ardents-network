@@ -47,8 +47,8 @@ qualification or the separately required exact bootstrap acceptance.
    generation. Deny work before physical interruption; join original domain and
    native users before resource release. No automatic restart, update, rollback,
    adoption, root reset or key reload. Unknown original completion refuses a
-   replacement and preserves histories and failures. Installed Node roles use the
-   `ardents-node` account. The operator binds every role using one provider
+   replacement and preserves histories and failures. Authorization uses the dedicated
+   `ardents-authorization` account. Other installed Node roles use `ardents-node`. The operator binds every role using one provider
    allowance to its original Hosting history. Hosting accounts for all their
    reservations and measured traffic in that history. Source has a separate
    account and no Hosting allowance.

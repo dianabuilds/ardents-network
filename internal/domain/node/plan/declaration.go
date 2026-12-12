@@ -12,11 +12,12 @@ import (
 // Profile identifiers are retained declaration values. The network does not
 // consult host resource counters when it opens a Node.
 const (
-	ForwardingProfile   = "ardents-forwarding-process-v1"
-	IssuerProfile       = "ardents-issuer-process-v1"
-	DescriptorProfile   = "ardents-descriptor-process-v1"
-	IntroductionProfile = "ardents-introduction-process-v1"
-	JoinProfile         = "ardents-join-process-v1"
+	ForwardingProfile    = "ardents-forwarding-process-v1"
+	AuthorizationProfile = "ardents-authorization-process-v1"
+	IssuerProfile        = "ardents-issuer-process-v1"
+	DescriptorProfile    = "ardents-descriptor-process-v1"
+	IntroductionProfile  = "ardents-introduction-process-v1"
+	JoinProfile          = "ardents-join-process-v1"
 )
 
 // This file owns the original node-role runtime invocation declaration grammar:
@@ -29,7 +30,7 @@ const (
 
 // Receiving is the closed set of receiving role declarations.
 type Receiving interface {
-	ForwardingPlan | DescriptorPlan | IntroductionPlan | JoinPlan
+	ForwardingPlan | DescriptorPlan | IntroductionPlan | JoinPlan | AuthorizationPlan
 	ValidInvocation() bool
 	InvocationTarget() (*Network, string, [32]byte, uint32)
 }
@@ -95,6 +96,29 @@ type DescriptorPlan struct {
 type IntroductionPlan struct {
 	nodePlanCore
 	IntroductionRoot string `json:"introduction_root"`
+}
+
+// AuthorizationPlan keeps immutable signer inputs separate from mutable enrollment.
+type AuthorizationPlan struct {
+	nodePlanCore
+	SignerInventory string `json:"signer_inventory"`
+	EnrollmentRoot  string `json:"enrollment_root"`
+}
+
+func (plan AuthorizationPlan) ValidInvocation() bool {
+	return plan.nodePlanCore.validInvocation(AuthorizationProfile, plan.SignerInventory, plan.EnrollmentRoot)
+}
+
+// DecodeAuthorizationPlan accepts only the declared Permission signer resources.
+func DecodeAuthorizationPlan(raw []byte) (AuthorizationPlan, error) {
+	var plan AuthorizationPlan
+	if _, err := nodePlanFields(raw, "signer_inventory", "enrollment_root"); err != nil {
+		return plan, err
+	}
+	if err := json.Unmarshal(raw, &plan); err != nil || !plan.ValidInvocation() {
+		return AuthorizationPlan{}, errors.New("invalid Authorization node plan")
+	}
+	return plan, nil
 }
 
 // IssuerPlan adds the raw initialize-results sub-plan (whose own grammar stays
