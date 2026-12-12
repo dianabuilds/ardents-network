@@ -87,7 +87,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				<-publisherDone
 			}
 		}()
-		endpointfixture.SendPairMessage(t, conn, endpointfixture.PairMessage{Operation: "ready", Original: original, Principals: participant.Principals})
+		endpointfixture.SendPairMessage(t, conn, endpointfixture.PairMessage{Operation: "ready", Original: original, Principals: participant.Principals, Body: participant.Registration})
 		for {
 			command := endpointfixture.ReceivePairMessage(t, conn)
 			if command.Operation != "restart" && command.Operation != "stream-result" && endpointfixture.StartupIdentity(t, t.Context()) != original {

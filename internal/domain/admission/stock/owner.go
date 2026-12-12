@@ -286,13 +286,13 @@ func (o *Owner) Take(ctx context.Context, presentation Presentation, class uint8
 		o.mu.Unlock()
 		return nil, err
 	}
-	raw, err := o.permission.consumeToken(p, now, presentation, class)
+	raw, challenge, err := o.permission.consumeToken(p, now, presentation, class)
 	if err != nil {
 		o.mu.Unlock()
 		return nil, err
 	}
 	original := o.permission
-	record := attempts.Attempt{Profile: p.Digest, Receiver: presentation.RecipientNodeID, Duty: presentation.RecipientDutyGeneration, Window: original.accepted.NotBefore, Class: class, Nonce: presentation.ChannelNonce}
+	record := attempts.Attempt{Profile: p.Digest, Receiver: presentation.RecipientNodeID, Duty: presentation.RecipientDutyGeneration, Window: challenge.WindowStart, ShortCohort: challenge.ShortCohort, Class: class, Nonce: presentation.ChannelNonce}
 	permissionEnd := original.accepted.NotAfter
 	o.mu.Unlock()
 	err = o.journal.Mark(raw, record)
@@ -307,7 +307,7 @@ func (o *Owner) Take(ctx context.Context, presentation Presentation, class uint8
 	profile, observedAt, observedErr = o.observeAndLock()
 	defer o.mu.Unlock()
 	after, at, err := o.current(profile, observedAt, observedErr)
-	if err != nil || o.permission != original || after != p || !at.Before(presentation.Deadline) || !at.Before(permissionEnd) {
+	if err != nil || o.permission != original || after != p || !at.Before(presentation.Deadline) || (!challenge.ShortCohort && !at.Before(permissionEnd)) || !admission.RedeemableCohort(challenge.WindowStart, at, challenge.ShortCohort) {
 		clear(raw)
 		return nil, errors.Join(errors.New("presentation authority changed"), err, ctx.Err())
 	}

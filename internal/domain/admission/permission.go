@@ -109,6 +109,19 @@ func VerifyPermission(permission Permission, authority ed25519.PublicKey, networ
 	return nil
 }
 
+// VerifyCurrentPermission requires the signed grant to match the mode and
+// offline authority of this independently observed profile.
+func VerifyCurrentPermission(p Permission, facts AuthorityFacts, now time.Time) error {
+	if facts.PermissionSignerKey == [32]byte{} {
+		return VerifyPermission(p, facts.IssuanceAuthorityKey[:], facts.NetworkID, facts.IssuerNodeID, facts.IssuerDutyGeneration, now)
+	}
+	scope := PermissionSignerScope{Network: facts.NetworkID, Issuer: facts.IssuerNodeID, Duty: facts.IssuerDutyGeneration, Signer: facts.PermissionSignerKey}
+	if !p.Delegated || validatePermission(p) != nil || p.NetworkID != scope.Network || p.IssuerNodeID != scope.Issuer || p.DutyGeneration != scope.Duty || p.NotBefore.Before(facts.NotBefore) || p.NotAfter.After(facts.NotAfter) || now.Before(p.NotBefore) || !now.Before(p.NotAfter) || scope.VerifyDelegation(facts.PermissionDelegation[:], facts.IssuanceAuthorityKey[:]) != nil || !ed25519.Verify(scope.Signer[:], PermissionTranscript(p), p.Signature[:]) {
+		return errors.New("invalid delegated Permission")
+	}
+	return nil
+}
+
 // PermissionTranscript returns the exact domain-separated bytes the closed
 // admission authority signs for one permission. Exporting it keeps the
 // signature grammar single-sourced: Custody signs through it instead of

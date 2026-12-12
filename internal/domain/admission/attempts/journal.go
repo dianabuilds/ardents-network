@@ -28,6 +28,7 @@ type Attempt struct {
 	Profile, Receiver [32]byte
 	Duty              uint64
 	Window            time.Time
+	ShortCohort       bool
 	Class             uint8
 	Nonce             [32]byte
 	observed          time.Time
@@ -60,7 +61,7 @@ func (journal *Journal) Mark(token []byte, record Attempt) error {
 	}
 	now := journal.clock().UTC().Truncate(time.Second)
 	record.digest, record.observed = sha256.Sum256(token), now
-	if !validAttempt(record) || now.Before(journal.floor) || now.Before(record.Window) || !now.Before(record.Window.Add(time.Hour)) {
+	if !validAttempt(record) || now.Before(journal.floor) || now.Before(record.Window) || !now.Before(record.Window.Add(record.redemptionLifetime())) {
 		return errors.New("admission token attempt binding unavailable")
 	}
 	if _, exists := journal.records[record.digest]; exists {
@@ -146,11 +147,18 @@ func (journal *Journal) Close() error {
 	return journal.failure
 }
 
+func (record Attempt) redemptionLifetime() time.Duration {
+	if record.ShortCohort {
+		return 32 * time.Minute
+	}
+	return time.Hour
+}
+
 func validAttempt(record Attempt) bool {
 	return record.digest != [32]byte{} && record.Profile != [32]byte{} && record.Receiver != [32]byte{} && record.Duty != 0 &&
 		record.Class >= 1 && record.Class <= 3 && record.Nonce != [32]byte{} && !record.Window.IsZero() &&
-		record.Window == record.Window.UTC().Truncate(time.Hour) && !record.observed.IsZero() &&
-		!record.observed.Before(record.Window) && record.observed.Before(record.Window.Add(time.Hour))
+		record.Window == record.Window.UTC().Truncate(time.Second) && (record.ShortCohort || record.Window == record.Window.Truncate(time.Hour)) && !record.observed.IsZero() &&
+		!record.observed.Before(record.Window) && record.observed.Before(record.Window.Add(record.redemptionLifetime()))
 }
 
 func encodeAttempt(record Attempt) []byte {
@@ -160,7 +168,11 @@ func encodeAttempt(record Attempt) []byte {
 	}
 	raw = binary.BigEndian.AppendUint64(raw, record.Duty)
 	raw = binary.BigEndian.AppendUint64(raw, uint64(record.Window.Unix()))
-	raw = append(raw, record.Class)
+	class := record.Class
+	if record.ShortCohort {
+		class |= 0x80
+	}
+	raw = append(raw, class)
 	raw = append(raw, record.Nonce[:]...)
 	return binary.BigEndian.AppendUint64(raw, uint64(record.observed.Unix()))
 }
@@ -175,7 +187,8 @@ func decodeAttempt(raw []byte) (Attempt, error) {
 	copy(record.Receiver[:], raw[64:96])
 	record.Duty = binary.BigEndian.Uint64(raw[96:104])
 	record.Window = time.Unix(int64(binary.BigEndian.Uint64(raw[104:112])), 0).UTC()
-	record.Class = raw[112]
+	record.Class = raw[112] & 0x7f
+	record.ShortCohort = raw[112]&0x80 != 0
 	copy(record.Nonce[:], raw[113:145])
 	record.observed = time.Unix(int64(binary.BigEndian.Uint64(raw[145:153])), 0).UTC()
 	if !validAttempt(record) {

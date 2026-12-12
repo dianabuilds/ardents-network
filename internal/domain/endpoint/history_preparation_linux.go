@@ -35,6 +35,12 @@ func PrepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bund
 	if len(activationRoots) == 1 {
 		activationRoot = activationRoots[0]
 	}
+	if plan.ActivationRoot != "" {
+		if activationRoot != "" && activationRoot != plan.ActivationRoot {
+			return errors.New("activation preparation differs from plan")
+		}
+		activationRoot = plan.ActivationRoot
+	}
 	return prepareHistories(ctx, plan, bundle, profile, activationRoot, nil)
 }
 
@@ -51,6 +57,10 @@ func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bund
 	if err != nil {
 		return err
 	}
+	return prepareHistoryRoots(ctx, plan, config, bundle, profile, activationRoot, afterState)
+}
+
+func prepareHistoryRoots(ctx context.Context, plan HeadlessPlan, config state.Config, bundle source.Bundle, profile []byte, activationRoot string, afterState func()) (result error) {
 	paths := []string{plan.NetworkStateRoot, plan.LocalRoleStateRoot, plan.ApplicationTokenRoot, plan.EntryStateRoot}
 	if activationRoot != "" {
 		for _, other := range []string{plan.SnapshotRoot, plan.PublicationRoot, plan.ServiceInstanceRoot, plan.ApplicationSocket, plan.AdministrationSocket,
@@ -188,7 +198,7 @@ func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bund
 		return at
 	}
 
-	if err := duty.Initialize(ctx, duty.Config{Root: plan.LocalRoleStateRoot, Clock: time.Now}); err != nil {
+	if err := duty.Initialize(ctx, duty.Config{Root: plan.LocalRoleStateRoot, Clock: config.Clock}); err != nil {
 		return err
 	}
 	if err := check(); err != nil {

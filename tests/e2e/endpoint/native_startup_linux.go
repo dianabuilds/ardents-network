@@ -24,7 +24,7 @@ func BuildSignedNetwork(t *testing.T, spec networkfixture.ClosedSpec) SignedNetw
 	}
 	var authority [32]byte
 	copy(authority[:], spec.Authority.Public().(ed25519.PublicKey))
-	return SignedNetwork{NetworkID: spec.NetworkID, Seed: spec.Seed, Authority: authority,
+	return SignedNetwork{OnlineAdmission: spec.Delegated != nil, NetworkID: spec.NetworkID, Seed: spec.Seed, Authority: authority,
 		Epoch: epoch.Epoch.Raw, Inputs: epoch.Epoch.Inputs, Materials: epoch.Epoch.Materials, Profile: epoch.Profile}
 }
 
@@ -32,6 +32,8 @@ func BuildSignedNetwork(t *testing.T, spec networkfixture.ClosedSpec) SignedNetw
 // Every participant still authenticates it through its own actual State;
 // no live State, signing key, qualified operation or Instance crosses managers.
 type SignedNetwork struct {
+	Previous                   []networkfixture.ObservedEpoch `json:",omitempty"`
+	OnlineAdmission            bool                           `json:",omitempty"`
 	NetworkID, Seed, Authority [32]byte
 	Epoch, Profile             []byte
 	Inputs, Materials          [][]byte

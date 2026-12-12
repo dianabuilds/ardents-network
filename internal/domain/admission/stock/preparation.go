@@ -11,9 +11,10 @@ import (
 // Preparation excludes unrelated issuance across one original stock/opening
 // sequence. It grants no permission, transport, token or worker authority.
 type Preparation struct {
-	self  *Preparation
-	owner *Owner
-	ctx   context.Context
+	authorizing bool
+	self        *Preparation
+	owner       *Owner
+	ctx         context.Context
 }
 
 func (o *Owner) Prepare(ctx context.Context) (*Preparation, error) {
@@ -55,7 +56,7 @@ func (p *Preparation) DiscardJoinedBootstrapBatch(binding ExchangeBinding) error
 	if o.preparing != p || o.permission == nil {
 		return nil
 	}
-	if o.active != nil {
+	if o.active != nil || p.authorizing {
 		return errors.New("original stock exchange has not joined")
 	}
 	if pending := o.permission.pending; pending != nil && pending.Bootstrap && pending.Selection == binding {
@@ -84,7 +85,7 @@ func (p *Preparation) Missing(challenges []token.ClosedTokenContext) ([]token.Cl
 	if err != nil || profile.ValidateAt(now) != nil {
 		return nil, errors.Join(errors.New("stock authority unavailable"), err)
 	}
-	if o.closed || o.failure != nil || o.preparing != p || now.Before(o.floor) || !o.permission.CurrentFor(profile, now) {
+	if o.closed || o.failure != nil || o.preparing != p || now.Before(o.floor) || (o.permission == nil || !o.permission.HasAccepted() || o.permission.profile != profile || (!o.permission.accepted.Delegated && !o.permission.CurrentFor(profile, now))) {
 		return nil, errors.Join(errors.New("original stock preparation retired"), p.ctx.Err())
 	}
 	if err := p.ctx.Err(); err != nil {
@@ -96,11 +97,11 @@ func (p *Preparation) Missing(challenges []token.ClosedTokenContext) ([]token.Cl
 	for _, challenge := range challenges {
 		if challenge.NetworkID != profile.NetworkID || challenge.ProfileDigest != profile.Digest || challenge.IssuerNodeID != profile.IssuerNodeID ||
 			challenge.ReceiverNodeID == [32]byte{} || challenge.ReceiverDutyGeneration == 0 || challenge.Class < 1 || challenge.Class > 3 ||
-			challenge.WindowStart != o.permission.accepted.NotBefore {
+			challenge.ShortCohort != o.permission.accepted.Delegated || challenge.WindowStart != admission.IssuingCohort(profile.NotBefore, now, challenge.ShortCohort) {
 			return nil, errors.New("stock challenge binding unavailable")
 		}
 		requested[challenge]++
-		if requested[challenge] > o.permission.StockCountForDuty(challenge.ProfileDigest, challenge.ReceiverNodeID, challenge.ReceiverDutyGeneration, challenge.Class) {
+		if requested[challenge] > o.permission.StockCountForDuty(challenge.ProfileDigest, challenge.ReceiverNodeID, challenge.ReceiverDutyGeneration, challenge.Class, now) {
 			missing = append(missing, challenge)
 		}
 	}
@@ -122,9 +123,36 @@ func (p *Preparation) Close() error {
 	if o.preparing != p {
 		return nil
 	}
-	if o.active != nil {
+	if o.active != nil || p.authorizing {
 		return errors.New("original stock exchange has not joined")
 	}
 	o.preparing = nil
 	return nil
+}
+
+// CanIssue reobserves the original grant before requesting more blind signatures.
+func (p *Preparation) CanIssue(need [3]uint32) (bool, error) {
+	if p == nil || p.self != p || p.owner == nil {
+		return false, errors.New("original stock preparation unavailable")
+	}
+	o := p.owner
+	if err := o.beginUse(); err != nil {
+		return false, err
+	}
+	defer o.users.Done()
+	facts, now, err := o.observeAndLock()
+	defer o.mu.Unlock()
+	facts, now, err = o.current(facts, now, err)
+	if err != nil || o.preparing != p || p.authorizing || p.ctx.Err() != nil {
+		return false, errors.Join(errors.New("stock preparation retired"), err, p.ctx.Err())
+	}
+	if !o.permission.CurrentFor(facts, now) {
+		return false, nil
+	}
+	for i, n := range need {
+		if n > o.permission.Remaining(uint8(i+1)) {
+			return false, nil
+		}
+	}
+	return true, nil
 }

@@ -160,14 +160,13 @@ func validateClosedTokenBatchConfig(config ClosedTokenBatchConfig) (admission.To
 		if challenge.NetworkID != config.Profile.NetworkID || challenge.ProfileDigest != config.Profile.Digest ||
 			challenge.IssuerNodeID != config.Profile.IssuerNodeID || challenge.ReceiverNodeID == [32]byte{} || challenge.ReceiverDutyGeneration == 0 ||
 			challenge.Class < 1 || challenge.Class > 3 || challenge.Class != first.Class || challenge.WindowStart != first.WindowStart ||
-			challenge.WindowStart != config.Permission.NotBefore {
+			challenge.ShortCohort != config.Permission.Delegated || !config.Permission.Delegated && challenge.WindowStart != config.Permission.NotBefore {
 			return admission.TokenKey{}, errors.New("closed token batch receiving challenge is invalid")
 		}
 	}
 	if config.Permission.HolderKey != [32]byte(config.HolderKey.Public().(ed25519.PublicKey)) ||
 		config.Permission.Maxima[first.Class-1] < uint32(len(config.Contexts)) ||
-		admission.VerifyPermission(config.Permission, config.Profile.IssuanceAuthorityKey[:], config.Profile.NetworkID,
-			config.Profile.IssuerNodeID, config.Profile.IssuerDutyGeneration, config.Now) != nil {
+		admission.VerifyCurrentPermission(config.Permission, config.Profile, config.Now) != nil || !(admission.ClosedTokenBatchRequest{Permission: config.Permission, WindowStart: first.WindowStart}).IssuableAt(config.Now) {
 		return admission.TokenKey{}, errors.New("closed token batch permission is invalid")
 	}
 	var selected admission.TokenKey

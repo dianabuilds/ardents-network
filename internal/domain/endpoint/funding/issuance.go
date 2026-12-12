@@ -3,7 +3,7 @@ package funding
 import (
 	"context"
 	"errors"
-	"time"
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/token"
@@ -48,7 +48,7 @@ func IssuerPreparation(ctx context.Context, authority Authority, holder *stock.O
 				if err != nil {
 					return prefix.IssuerBatch{}, err
 				}
-				challenges = append(challenges, token.ClosedTokenContext{NetworkID: view.ProfileBinding().Network, ProfileDigest: binding.ProfileDigest, IssuerNodeID: view.IssuerNodeID(), ReceiverNodeID: id, ReceiverDutyGeneration: member.DutyGeneration, Class: class, WindowStart: view.ObservedAt().UTC().Truncate(time.Hour)})
+				challenges = append(challenges, token.ClosedTokenContext{NetworkID: view.ProfileBinding().Network, ProfileDigest: binding.ProfileDigest, IssuerNodeID: view.IssuerNodeID(), ReceiverNodeID: id, ReceiverDutyGeneration: member.DutyGeneration, Class: class, WindowStart: admission.IssuingCohort(view.ProfileBinding().NotBefore, view.ObservedAt(), view.AuthorizationNodeID() != [32]byte{}), ShortCohort: view.AuthorizationNodeID() != [32]byte{}})
 			}
 			intent = stock.IssuanceIntent{Challenges: challenges, Selection: stock.ExchangeBinding{ID: binding.ID, ProfileDigest: binding.ProfileDigest}, Bootstrap: binding.Bootstrap, Deadline: binding.Deadline, RequireAttemptForRetry: retainAttempt != nil}
 		}

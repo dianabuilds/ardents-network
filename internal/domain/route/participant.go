@@ -19,6 +19,8 @@ func Conflict(first, second Member) bool {
 // It grants no Network, Admission, Hosting or next-hop authority.
 func PurposePermitsDuty(purpose, domain, subrole uint8) bool {
 	switch purpose {
+	case 8:
+		return domain == 2 && subrole == 7
 	case 1:
 		return domain == 2 && subrole == 6
 	case 2, 3:

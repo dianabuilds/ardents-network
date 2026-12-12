@@ -16,6 +16,7 @@ type AuthorityFacts struct {
 	Digest, IssuanceAuthorityKey            [32]byte
 	IssuerNodeID                            [32]byte
 	PermissionSignerKey                     [32]byte
+	PermissionDelegation                    [issuerprofile.PermissionDelegationSize]byte
 	IssuerDutyGeneration                    uint64
 	Epoch                                   uint64
 	NotBefore, NotAfter                     time.Time
@@ -76,8 +77,8 @@ func IssuerFactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts 
 		return AuthorityFacts{}
 	}
 	authority := AuthorityFacts{
-		NetworkID:            profile.Network,
-		PermissionSignerKey:  profile.PermissionSignerKey,
+		NetworkID:           profile.Network,
+		PermissionSignerKey: profile.PermissionSignerKey, PermissionDelegation: profile.PermissionDelegation,
 		StateGeneration:      profile.Generation,
 		StateDigest:          profile.EpochDigest,
 		Digest:               profile.Digest,
@@ -97,4 +98,25 @@ func IssuerFactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts 
 		}
 	}
 	return authority
+}
+
+// IssuingCohort selects the newest scheduled class-key interval at now.
+// The delegated schedule is anchored at the signed profile's first second.
+func IssuingCohort(start, now time.Time, delegated bool) time.Time {
+	if !delegated {
+		return now.UTC().Truncate(time.Hour)
+	}
+	if now.Before(start) {
+		return time.Time{}
+	}
+	return start.UTC().Add(now.Sub(start).Truncate(30 * time.Minute))
+}
+
+// RedeemableCohort checks the remaining lifetime of an already issued token.
+// Callers separately check current authority and the exact signed key inventory.
+func RedeemableCohort(window, now time.Time, delegated bool) bool {
+	if !delegated {
+		return window == now.UTC().Truncate(time.Hour)
+	}
+	return !now.Before(window) && now.Before(window.Add(32*time.Minute))
 }

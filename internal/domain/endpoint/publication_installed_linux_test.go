@@ -576,6 +576,7 @@ func installedPublisherNetwork(t *testing.T, carrier transport.CarrierProfile, i
 
 // Receiver evidence belongs to the installed scenario that requests it.
 type installedReceiverEvidence struct {
+	enrollment        *installedEnrollment
 	fileLoss          *installedFileAttachmentLoss
 	verifyReopen      bool
 	recovery          *installedRecoverySpends
@@ -687,6 +688,19 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 						kind = quota.Bootstrap
 					}
 					result := issuing.IssueCurrent(ctx, batch, kind)
+					if evidence.enrollment != nil && !bootstrap && evidence.recovery.joinAccepted.Load() == 2 && result.Response != nil {
+						request, err := admission.DecodeClosedTokenBatch(batch)
+						if err != nil {
+							return nil, err
+						}
+						issued, err := admission.DecodeClosedTokenBatchResult(result.Response)
+						if err != nil {
+							return nil, err
+						}
+						if request.Class == uint8(admission.ForwardClass) && request.Permission.Delegated && request.Permission.BootstrapBatches == 0 && issued.Status == admission.ClosedTokenIssued {
+							evidence.recovery.paidSuccessors.Add(1)
+						}
+					}
 					if proof := evidence.recovery; bootstrap && result.Response != nil && !proof.rolloverBoundary.IsZero() {
 						request, err := admission.DecodeClosedTokenBatch(batch)
 						if err != nil {

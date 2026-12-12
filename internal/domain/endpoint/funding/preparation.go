@@ -123,6 +123,65 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 	if source == nil {
 		return errors.New("original Source stock unavailable before admission")
 	}
+	if flow.plan.Permission != nil {
+		view, err := flow.authority.Current()
+		if err != nil {
+			return err
+		}
+		// Keep one authorization Control and enough issuer Control to replace
+		// the spent right before continuing the original Source operation.
+		var need [3]uint32
+		need[class-1] = uint32(len(missing))
+		if class == admission.ControlClass {
+			need[0]++ // Replace the issuer Control consumed issuing this batch.
+		} else {
+			controls, err := flow.missingIssuerControls(preparation, class)
+			if err != nil {
+				return err
+			}
+			if len(controls) > 0 {
+				need[0] = uint32(len(controls) + 1)
+			}
+		}
+		current, err := preparation.CanIssue(need)
+		if err != nil {
+			return err
+		}
+		if !current {
+			paid, ok := source.(permissionRoute)
+			if !ok {
+				return errors.New("original Source has no authorization channel")
+			}
+			auth := view.AuthorizationNodeID()
+			controls, err := flow.challenges(&view, uint8(admission.ControlClass), [][32]byte{auth, flow.issuer})
+			if err != nil {
+				return err
+			}
+			absent, err := preparation.Missing(controls)
+			if err != nil {
+				return err
+			}
+			cold := len(absent) != 0
+			if cold {
+				paid = nil
+				need[0] += 3 // First authorization Control and two issuer Controls.
+			} else {
+				need[0] += 2 // Replace the authorizer Control and its issuance cost.
+			}
+			if err := flow.obtain(ctx, preparation, need, cold, paid); err != nil {
+				return err
+			}
+			if cold {
+				if err := flow.bootstrap(ctx, preparation, end, [][32]byte{auth, flow.issuer, flow.issuer}, true); err != nil {
+					return err
+				}
+			} else {
+				if err := issue(end, uint8(admission.ControlClass), [][32]byte{auth, flow.issuer}, false); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	// A retained Source crossing a window needs fresh issuer Control before
 	// ordinary issuance. A protected Reader refill needs one to present and
 	// one to retain. The new Permission funds one restricted Bootstrap batch.
@@ -157,18 +216,7 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 		// Replace the issuer Control consumed by this same admitted exchange.
 		receivers = append(receivers, flow.issuer)
 	} else {
-		controlsNeeded := [][32]byte{flow.issuer, flow.issuer}
-		// A Publisher registration retains enough Control for an incoming
-		// JOIN. A Reader retains an issuer Control for its next Source even
-		// if shutting down interrupts a live refill after its presentation.
-		if class == admission.RegistrationClass || flow.reader {
-			controlsNeeded = append(controlsNeeded, flow.issuer)
-		}
-		issuerChallenges, err := flow.challenges(nil, uint8(admission.ControlClass), controlsNeeded)
-		if err != nil {
-			return err
-		}
-		issuerMissing, err := preparation.Missing(issuerChallenges)
+		issuerMissing, err := flow.missingIssuerControls(preparation, class)
 		if err != nil {
 			return err
 		}
@@ -183,6 +231,21 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 		}
 	}
 	return issue(end, uint8(class), receivers, keepIssuerControl)
+}
+
+func (flow *Flow) missingIssuerControls(preparation *stock.Preparation, class admission.Class) ([]token.ClosedTokenContext, error) {
+	controlsNeeded := [][32]byte{flow.issuer, flow.issuer}
+	// A Publisher registration retains enough Control for an incoming
+	// JOIN. A Reader retains an issuer Control for its next Source even
+	// if shutting down interrupts a live refill after its presentation.
+	if class == admission.RegistrationClass || flow.reader {
+		controlsNeeded = append(controlsNeeded, flow.issuer)
+	}
+	issuerChallenges, err := flow.challenges(nil, uint8(admission.ControlClass), controlsNeeded)
+	if err != nil {
+		return nil, err
+	}
+	return preparation.Missing(issuerChallenges)
 }
 
 // PrepareJoin funds the accepted Rendezvous and the exact parents that need

@@ -18,7 +18,10 @@ func WritableDirectories(request Declaration) ([]string, error) {
 	if err := validateSnapshotStorage(request.Headless); err != nil {
 		return nil, err
 	}
-	if root := request.Headless.SnapshotRoot; root != "" {
+	for _, root := range []string{request.Headless.SnapshotRoot, request.Headless.ActivationRoot} {
+		if root == "" {
+			continue
+		}
 		for _, input := range []string{request.Source.ClientCertificate, request.Source.ClientKey} {
 			if input != "" && pathsOverlap(root, input) {
 				return nil, errors.New("endpoint snapshot storage overlaps a Source credential")
@@ -32,11 +35,15 @@ func WritableDirectories(request Declaration) ([]string, error) {
 	}
 	paths := MutableRoots(request.Headless)
 	for _, file := range []string{request.Headless.ApplicationSocket, request.Headless.ReaderPermission.RequestPath, request.Headless.ReaderPermission.ResponsePath} {
-		paths = append(paths, path.Dir(file))
+		if file != "" {
+			paths = append(paths, path.Dir(file))
+		}
 	}
 	if request.Headless.Role == "" {
 		for _, file := range []string{request.Headless.AdministrationSocket, request.Headless.PublisherPermission.RequestPath, request.Headless.PublisherPermission.ResponsePath} {
-			paths = append(paths, path.Dir(file))
+			if file != "" {
+				paths = append(paths, path.Dir(file))
+			}
 		}
 	}
 	for _, writable := range paths {

@@ -37,7 +37,7 @@ func (o *Owner) RefillPlan(requested [][32]byte, class uint8, requiresAdmissionT
 	if self {
 		return nil, nil
 	}
-	ready := permission.StockCountForDuty(profile.Digest, profile.IssuerNodeID, profile.IssuerDutyGeneration, 1)
+	ready := permission.StockCountForDuty(profile.Digest, profile.IssuerNodeID, profile.IssuerDutyGeneration, 1, now)
 	remaining := permission.Remaining(1)
 	if ready >= 2 || remaining == 0 || requiresAdmissionToken && (ready == 0 || remaining < 2) {
 		return nil, nil

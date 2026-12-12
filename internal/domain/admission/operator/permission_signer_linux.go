@@ -15,6 +15,7 @@ import (
 	"strconv"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
+	"github.com/dianabuilds/ardents-network/internal/domain/admission/authorization"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
 )
 
@@ -135,11 +136,14 @@ func enrollSignerInventory(ctx context.Context, root, readerPath, publisherPath 
 	if sha256.Sum256(reader.Bytes()) != pins[0] || sha256.Sum256(publisher.Bytes()) != pins[1] {
 		return artifacts.ErrInput
 	}
-	selected, err := admission.RegisteredInputs(reader.Bytes(), publisher.Bytes(), scope.Signer)
-	if err != nil || selected != scope {
-		return errors.Join(err, artifacts.ErrInput)
+	initial, checkpoint, err := authorization.InitialHistory(scope, reader.Bytes(), publisher.Bytes())
+	if err != nil {
+		return err
 	}
-	return artifacts.PublishPrivate(ctx, filepath.Join(root, "enrollments"), []artifacts.Content{{Name: "reader-registration.json", Data: reader.Bytes()}, {Name: "publisher-registration.json", Data: publisher.Bytes()}}, func() error {
+	return artifacts.PublishPrivate(ctx, filepath.Join(root, "enrollments"), []artifacts.Content{
+		{Name: "reader-registration.json", Data: reader.Bytes()}, {Name: "publisher-registration.json", Data: publisher.Bytes()},
+		{Name: "snapshot-0", Data: initial}, {Name: "current", Data: checkpoint}, {Name: "lock", Data: []byte("ardents-permission-authorization-lock-v1\n")},
+	}, func() error {
 		return errors.Join(request.Check(ctx), seed.Check(ctx), reader.Check(ctx), publisher.Check(ctx))
 	}, nil)
 }

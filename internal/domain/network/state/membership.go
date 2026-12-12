@@ -69,7 +69,7 @@ func profileBinding(profile closedprofile.Profile) networkdomain.ProfileBinding 
 
 func profileFacts(profile closedprofile.Profile) networkdomain.ProfileFacts {
 	facts := networkdomain.ProfileFacts{ProfileBinding: profileBinding(profile),
-		AuthorizationNodeID: profile.AuthorizationNodeID, PermissionSignerKey: profile.PermissionSignerKey, ScheduleSignerKey: profile.ScheduleSignerKey, IssuanceAuthorityKey: profile.AuthorityKey, IssuerNodeID: profile.IssuerNodeID,
+		PermissionDelegation: profile.PermissionDelegation, AuthorizationNodeID: profile.AuthorizationNodeID, PermissionSignerKey: profile.PermissionSignerKey, ScheduleSignerKey: profile.ScheduleSignerKey, IssuanceAuthorityKey: profile.AuthorityKey, IssuerNodeID: profile.IssuerNodeID,
 		TokenKeys: make([]networkdomain.TokenKey, len(profile.Keys))}
 	for _, assignment := range profile.Nodes {
 		if assignment.NodeID == profile.IssuerNodeID {

@@ -19,6 +19,7 @@ type ProfileFacts struct {
 	ProfileBinding
 	IssuanceAuthorityKey, IssuerNodeID                          [32]byte
 	PermissionSignerKey, ScheduleSignerKey, AuthorizationNodeID [32]byte
+	PermissionDelegation                                        [176]byte
 	IssuerDutyGeneration                                        uint64
 	TokenKeys                                                   []TokenKey
 }

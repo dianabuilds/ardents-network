@@ -30,6 +30,18 @@ hex fields `permission_signer_key`, `schedule_signer_key` and
 each of the three classes. The ordinary hourly Admission projection
 refuses this profile.
 
+For a delegated profile the installed Endpoint plan binds a private
+`activation_root`. First preparation generates independent Reader and Publisher
+inputs there. The operator registers only the selected public registration of
+each role. A cold Source opening consumes an unopened local input before
+submitting its activation over the restricted Bootstrap path. The signed
+receipt identifies the staged successor and volatile session. On restart a
+staged successor authenticates a status request before the Endpoint can use
+it again. Stock verifies the grant against the original holder, certified
+signer, Network and Issuer duty before starting blind issuance. A signed
+Permission gates issuance. Already issued tokens have their own redemption
+interval and durable presentation history.
+
 A delegated Permission encodes `ARDSPM01`, one Bootstrap batch limit
 (0 or 2), then the hourly document's fields in their original order. Its
 Ed25519 signature uses the purpose `ardents-short-permission-v1` followed by

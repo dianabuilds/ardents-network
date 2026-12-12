@@ -29,6 +29,9 @@ func prepareActivationInputs(ctx context.Context, directory *os.File, roles []st
 		return errors.New("admission activation directory changed")
 	}
 	for _, role := range roles {
+		if err := writeActivationFile(root, role+".lock", []byte("lock")); err != nil {
+			return err
+		}
 		registration := admission.ActivationRegistration{Schema: "ardents-admission-registration-v1", Network: hex.EncodeToString(scope.Network[:]),
 			Issuer: hex.EncodeToString(scope.Issuer[:]), DutyGeneration: scope.Duty, Role: role}
 		for i, slot := range []string{"first", "spare"} {

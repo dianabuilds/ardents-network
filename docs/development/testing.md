@@ -42,6 +42,17 @@ A reference changing by more than 10% is unstable. A paced input compares
 delivery against the offered rate only. Measure elapsed time from the final
 received byte to actual CLI exit separately.
 
+The Linux `admission_authorization_native` profile uses a private root-owned
+`TMPDIR` under a trusted parent. The signer check exercises the retained meter
+across 48 hours and reopen. The Endpoint check reopens a stale signed Epoch,
+refreshes the missing history through two TLS Sources, activates a protected
+input, and opens a paid Source over the selected Carrier. Each receiving role
+runs in a separate compiled `ardents-next` process.
+
+```sh
+go test -tags admission_authorization_native ./internal/domain/admission/authorization ./internal/domain/endpoint -run '^(TestRetainedAuthorizationAfter48Hours|TestPermissionSignerThroughBootstrap)$' -count=1 -v
+```
+
 For the two-host workload, provision one disposable Ubuntu guest on each
 dedicated physical host. Align their UTC positions before creating signed
 inputs, with reachable TCP and UDP between the guests. Run the driver in the
@@ -49,7 +60,15 @@ Reader guest with `ARDENTS_XH_BIND_HOST` set to its reachable address and
 `ARDENTS_XH_PUBLISHER_SSH` to the Publisher guest's SSH target. The installed
 profile needs root in both guests. Run one workload at a time:
 
+The qualification driver prepares each stopped Endpoint's genesis history at a
+controlled observation 48 hours in the past under its installed account. Only
+the two authenticated Sources have the signed successors. Installed service
+startup and both file commands use the current guest clock. The healthy case
+checks ordinary Forward issuance under a successor Permission while the two
+original JOIN sides remain open. The loss case interrupts a live Attachment.
+
 ```sh
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFile(Loss)?$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuation$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuationQUIC$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointUnidirectionalByteStream$' -v -count=1 -timeout=25m

@@ -51,10 +51,11 @@ func openReceiving(root string, receiver Receiver, observe func() (Observation, 
 		return nil, errors.New("receiver observer absent")
 	}
 	o := &Owner{receiver: receiver, observe: observe, serial: make(chan struct{}, 1), denied: make(chan struct{})}
-	if _, err := o.current(); err != nil {
+	observation, err := o.current()
+	if err != nil {
 		return nil, err
 	}
-	ledger, err := openSpend(root, spending.Binding{NetworkID: receiver.NetworkID, ProfileDigest: receiver.ProfileDigest, ReceiverNodeID: receiver.NodeID, ReceiverDutyGeneration: receiver.DutyGeneration})
+	ledger, err := openSpend(root, spending.Binding{NetworkID: receiver.NetworkID, ProfileDigest: receiver.ProfileDigest, ReceiverNodeID: receiver.NodeID, ReceiverDutyGeneration: receiver.DutyGeneration, ShortCohorts: observation.Profile.PermissionSignerKey != [32]byte{}})
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +251,7 @@ func (o *Owner) admit(ctx context.Context, class admission.Class, raw []byte, de
 			return ctx.Err()
 		}
 		v, err := o.current()
-		if err != nil || ctx.Err() != nil || v.Profile != initial.Profile || !v.Now.Before(allowance.Deadline()) || allowance.Deadline().After(v.NotAfter) || (prior.state != nil && prior.state.ended.Load()) {
+		if err != nil || ctx.Err() != nil || v.Profile != initial.Profile || !redeemableWindow(initial.Profile, window, v.Now) || !v.Now.Before(allowance.Deadline()) || allowance.Deadline().After(v.NotAfter) || (prior.state != nil && prior.state.ended.Load()) {
 			return errors.Join(errors.New("admission changed during commit"), err, ctx.Err())
 		}
 		currentTime = v.Now

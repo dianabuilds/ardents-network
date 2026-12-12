@@ -47,7 +47,8 @@ type installedRecoverySpends struct {
 	presentations           processfixture.AdmissionPresentations
 	joinAccepted            atomic.Int64
 	joinRefilled            atomic.Int64
-	joinRefillSides         sync.Map // Local authenticated channel bindings.
+	paidSuccessors          atomic.Int64 // Successful ordinary Forward issuance after both original JOIN roles opened.
+	joinRefillSides         sync.Map     // Local authenticated channel bindings.
 	joinBudget              *hosting.Budget
 	rolloverBoundary        time.Time
 	joinDeadlines           sync.Map // Only used by the installed rollover profile.

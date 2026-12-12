@@ -59,6 +59,11 @@ func (view RuntimeView) Profile() ProfileFacts { return view.accepted.profile.co
 // (audit NW-2).
 func (view RuntimeView) ProfileBinding() ProfileBinding { return view.accepted.profile.ProfileBinding }
 
+// AuthorizationNodeID is the sole signed destination of a Permission exchange.
+func (view RuntimeView) AuthorizationNodeID() [32]byte {
+	return view.accepted.profile.AuthorizationNodeID
+}
+
 // IssuerNodeID returns the profile-selected issuer identity without copying
 // the token-key inventory (audit NW-2). Live duty remains a separate Member
 // check; this identity alone grants no issuance authority.
