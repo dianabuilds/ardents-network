@@ -21,12 +21,12 @@ qualification or the separately required exact bootstrap acceptance.
 
 1. Keep Release, Enrollment, Installation, Network, Source, Node and native
    process owners separate. Add a closed infrastructure generation contract,
-   initially for one Direct-Origin Source; later admission of each of the five
-   Node invocations requires its complete inventory and native evidence.
+   initially for one Direct-Origin Source; admission of each named
+   Node invocation requires its complete inventory and native evidence.
 2. Use a distinct executable target `ardents/linux-amd64/node` and one descriptor
    target `ardents/linux-amd64/infrastructure/<invocation>`, where invocation is
-   exactly `source`, `forwarding`, `issuer`, `descriptor`, `introduction` or
-   `join`. Require two fresh coherent Release authorizations from the same
+   exactly `source`, `forwarding`, `issuer`, `descriptor`, `introduction`,
+   `join` or `authorization`. Require two fresh coherent Release authorizations from the same
    frozen metadata/local/reference observation and retained floors. Do not
    reinterpret either Endpoint target, overload Release custom fields, or
    derive successor permission from the initial pin or Node companion.
@@ -47,8 +47,8 @@ qualification or the separately required exact bootstrap acceptance.
    generation. Deny work before physical interruption; join original domain and
    native users before resource release. No automatic restart, update, rollback,
    adoption, root reset or key reload. Unknown original completion refuses a
-   replacement and preserves histories and failures. Installed Node roles use the
-   `ardents-node` account. The operator binds every role using one provider
+   replacement and preserves histories and failures. Authorization uses the dedicated
+   `ardents-authorization` account. Other installed Node roles use `ardents-node`. The operator binds every role using one provider
    allowance to its original Hosting history. Hosting accounts for all their
    reservations and measured traffic in that history. Source has a separate
    account and no Hosting allowance.
@@ -79,6 +79,20 @@ The operator owns the service set. Startup verifies its own loaded unit and
 activation triggers. Recovery verifies its own stopped unit, empty kernel scope
 and retained histories. The shared Hosting history carries outstanding
 reservations across role changes and process failure.
+
+### Permission authorization delivery amendment (2026-12-12)
+
+The Product Owner approves the separate descriptor target
+`ardents/linux-amd64/infrastructure/authorization` for the delegated Permission
+signer in [ADR-0140](0140-renew-admission-on-live-connections.md). Pair it with
+the existing Node executable target. Bind the exact descriptor, service
+template, independently approved initial pin and retained Release floors in
+the usual infrastructure lifecycle. Its non-root invocation has access to its
+own delegated signing material and enrollment history and the Hosting budget
+for its admitted work. Offline Custody and Issuer keys stay with their owners.
+The original process must stop and join before that history is reopened.
+Decision 6 requires an explicit bootstrap receipt covering these artifacts
+before installed execution.
 
 ## Impact and acceptance
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
@@ -13,16 +14,52 @@ import (
 )
 
 type sourceResult struct {
-	index        int
-	slot         int
-	decision     epoch.Decision
-	observations [4]byte
-	err          error
+	index            int
+	slot             int
+	decision         epoch.Decision
+	history          []*epoch.Decision
+	historyErr       error
+	profile          []byte
+	profileRequested bool
+	observations     [4]byte
+	err              error
 }
 
 var errStateClosed = errors.New("network state is closed")
 
 var errSourceObjectMismatch = errors.New("source response object identity mismatch")
+
+// sourceRetryAfter is returned only after a durable backoff has been read or
+// committed. A joined storage or cleanup error must never authorize a retry.
+type sourceRetryAfter time.Duration
+
+func (sourceRetryAfter) Error() string { return "finite Source retry is in durable backoff" }
+func (sourceRetryAfter) Unwrap() error { return errRefreshUnavailable }
+
+// RefreshAtStartup waits for missing signed history on the original invocation.
+// Every attempt goes through Refresh, including exposure and trusted-time checks.
+func (s *State) RefreshAtStartup(ctx context.Context) (Snapshot, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return Snapshot{}, err
+		}
+		snapshot, err := s.Refresh(ctx)
+		delay, ok := err.(sourceRetryAfter)
+		if !ok {
+			return snapshot, err
+		}
+		timer := time.NewTimer(time.Duration(delay))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Snapshot{}, ctx.Err()
+		case <-s.workContext.Done():
+			timer.Stop()
+			return Snapshot{}, errStateClosed
+		case <-timer.C:
+		}
+	}
+}
 
 // Refresh waits for the complete two-source wave and accepts its highest valid state.
 func (s *State) Refresh(ctx context.Context) (Snapshot, error) {
@@ -60,12 +97,14 @@ func (s *State) Refresh(ctx context.Context) (Snapshot, error) {
 			s.mu.Unlock()
 			return Snapshot{}, err
 		}
+		delay := time.Unix(s.distribution.NextAutomatic, 0).Sub(now)
 		s.mu.Unlock()
-		return Snapshot{}, fmt.Errorf("%w: retry is in durable backoff", errRefreshUnavailable)
+		return Snapshot{}, sourceRetryAfter(delay)
 	}
 	if s.distribution.NextAutomatic > now.Unix() {
+		delay := time.Unix(s.distribution.NextAutomatic, 0).Sub(now)
 		s.mu.Unlock()
-		return Snapshot{}, fmt.Errorf("%w: retry is in durable backoff", errRefreshUnavailable)
+		return Snapshot{}, sourceRetryAfter(delay)
 	}
 	if err := s.rejectSourceCollisions(); err != nil {
 		s.mu.Unlock()
@@ -134,8 +173,12 @@ func (s *State) fetchAndVerify(ctx context.Context, index int, current *epoch.De
 
 	observations := [4]byte{}
 	resultIndex, outcomeIndex := index, index
+	operation := "latest"
+	if current != nil && s.config.acceptedProfile == closedRouteProfile && !s.config.clock().Before(current.Header.ValidUntil) {
+		operation = "latest-profile"
+	}
 	response, err := s.fetchSource(ctx, index, source2.Message{
-		Operation: "latest", NetworkDigest: source2.NetworkDigest(s.config.networkID),
+		Operation: operation, NetworkDigest: source2.NetworkDigest(s.config.networkID),
 		MaterialIndex: s.config.sourceInfo.MaterialIndex,
 	})
 	if err != nil && response.ObjectDigest != [32]byte{} {
@@ -160,7 +203,15 @@ func (s *State) fetchAndVerify(ctx context.Context, index int, current *epoch.De
 	if err != nil {
 		return failedSourceResult(resultIndex, outcomeIndex, observations, err)
 	}
-	bundle, err := source2.DecodeBundle(response.Payload)
+	payload := response.Payload
+	var profile []byte
+	if operation == "latest-profile" && outcomeIndex == index {
+		payload, profile, err = source2.SplitProfile(payload)
+		if err != nil {
+			return failedSourceResult(resultIndex, outcomeIndex, observations, err)
+		}
+	}
+	bundle, err := source2.DecodeBundle(payload)
 	if err != nil {
 		return failedSourceResult(resultIndex, outcomeIndex, observations, err)
 	}
@@ -176,7 +227,11 @@ func (s *State) fetchAndVerify(ctx context.Context, index int, current *epoch.De
 			fmt.Errorf("%w: source header digest disagrees with its authenticated Epoch", errSourceObjectMismatch))
 	}
 	observations[outcomeIndex] = journal.OutcomeValid
-	return sourceResult{index: resultIndex, slot: outcomeIndex, decision: decision, observations: observations}
+	result := sourceResult{profileRequested: operation == "latest-profile", profile: profile, index: resultIndex, slot: outcomeIndex, decision: decision, observations: observations}
+	if s.config.acceptedProfile == closedRouteProfile && current != nil && !s.config.clock().Before(current.Header.ValidUntil) && outcomeIndex == index {
+		s.collectEpochHistory(ctx, index, current, &result)
+	}
+	return result
 }
 
 func validateByDigestResponse(requested, returned [32]byte) error {

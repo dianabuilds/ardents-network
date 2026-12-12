@@ -12,11 +12,12 @@ import (
 )
 
 const (
-	profileMagic   = "ARDCPR03"
-	profileVersion = uint16(3)
-	MaxSize        = 64 << 10
-	MaxNodes       = 32
-	MaxKeys        = 18
+	profileMagic          = "ARDCPR03"
+	delegatedProfileMagic = "ARDCPR04"
+	profileVersion        = uint16(3)
+	MaxSize               = 64 << 10
+	MaxNodes              = 32
+	MaxKeys               = 18
 )
 
 type Node struct {
@@ -38,6 +39,8 @@ type TokenKey struct {
 // side effect; callers must finish that State-owned join before exposing it.
 type Profile struct {
 	NetworkID, StateGeneration, EpochDigest, IssuerNodeID, AuthorityKey [32]byte
+	PermissionSignerKey, ScheduleSignerKey, AuthorizationNodeID         [32]byte
+	PermissionDelegation                                                [issuerprofile.PermissionDelegationSize]byte
 	Epoch                                                               uint64
 	NotBefore, NotAfter                                                 time.Time
 	Nodes                                                               []Node
@@ -58,6 +61,17 @@ type Context struct {
 // The returned token SPKI bytes are owned copies; State must still join Node
 // entries to its current verified candidate view before accepting the profile.
 func Verify(raw []byte, context Context) (Profile, error) {
+	return verify(raw, context, false)
+}
+
+// VerifyForHistory authenticates a retained profile at its own signed opening.
+// Callers may compare this evidence to a successor; it supplies no current
+// time observation and no authority to start member work.
+func VerifyForHistory(raw []byte, context Context) (Profile, error) {
+	return verify(raw, context, true)
+}
+
+func verify(raw []byte, context Context, historical bool) (Profile, error) {
 	if len(raw) == 0 || len(raw) > MaxSize || len(context.Authority) != ed25519.PublicKeySize {
 		return Profile{}, errors.New("closed profile framing is invalid")
 	}
@@ -68,22 +82,26 @@ func Verify(raw []byte, context Context) (Profile, error) {
 	if !ed25519.Verify(context.Authority, signingTranscript(body), signature) {
 		return Profile{}, errors.New("closed profile signature is invalid")
 	}
-	profile, err := parseBody(body, context.StateGeneration, context.NetworkID, context.EpochDigest, context.Epoch, context.Now.UTC())
+	profile, err := parseAt(body, context.StateGeneration, context.NetworkID, context.EpochDigest, context.Epoch, context.Now.UTC(), historical)
 	if err != nil {
 		return Profile{}, err
+	}
+	if profile.PermissionSignerKey != [32]byte{} && ([32]byte(context.Authority) == profile.PermissionSignerKey || [32]byte(context.Authority) == profile.ScheduleSignerKey || [32]byte(context.Authority) == profile.AuthorityKey) {
+		return Profile{}, errors.New("delegated keys collide with State authority")
 	}
 	profile.Digest = sha256.Sum256(raw)
 	return profile, nil
 }
 
-func parseBody(body []byte, stateGeneration, networkID, epochDigest [32]byte, epoch uint64, now time.Time) (Profile, error) {
+func parseAt(body []byte, stateGeneration, networkID, epochDigest [32]byte, epoch uint64, now time.Time, historical bool) (Profile, error) {
 	d := canonicalcursor.NewDecoder(body)
 	magic, err := d.Bytes(len(profileMagic))
-	if err != nil || string(magic) != profileMagic {
+	delegated := string(magic) == delegatedProfileMagic
+	if err != nil || !delegated && string(magic) != profileMagic {
 		return Profile{}, errors.New("closed profile magic is invalid")
 	}
 	version, err := d.Uint16()
-	if err != nil || version != profileVersion {
+	if err != nil || !delegated && version != profileVersion || delegated && version != 4 {
 		return Profile{}, errors.New("closed profile version is invalid")
 	}
 	profile := Profile{}
@@ -107,7 +125,7 @@ func parseBody(body []byte, stateGeneration, networkID, epochDigest [32]byte, ep
 		return Profile{}, errors.New("closed profile validity is invalid")
 	}
 	until, err := d.Uint64()
-	if err != nil || until <= from || until-from > uint64((6*time.Hour).Seconds()) {
+	if err != nil || delegated && int64(until) < 0 || until <= from || until-from > uint64((6*time.Hour).Seconds()) {
 		return Profile{}, errors.New("closed profile validity is invalid")
 	}
 	profile.NotBefore, profile.NotAfter = time.Unix(int64(from), 0).UTC(), time.Unix(int64(until), 0).UTC()
@@ -118,12 +136,45 @@ func parseBody(body []byte, stateGeneration, networkID, epochDigest [32]byte, ep
 		}
 		copy(field[:], value)
 	}
+	if delegated {
+		for _, field := range []*[32]byte{&profile.PermissionSignerKey, &profile.ScheduleSignerKey} {
+			raw, err := d.Bytes(32)
+			if err != nil {
+				return Profile{}, err
+			}
+			copy(field[:], raw)
+		}
+		cert, err := d.Bytes(len(profile.PermissionDelegation))
+		if err != nil {
+			return Profile{}, err
+		}
+		copy(profile.PermissionDelegation[:], cert)
+		if !separateSigners(profile.AuthorityKey, profile.PermissionSignerKey, profile.ScheduleSignerKey) {
+			return Profile{}, errors.New("closed profile signer separation invalid")
+		}
+	}
+	if historical {
+		now = profile.NotBefore
+	}
 	if profile.NetworkID != networkID || profile.StateGeneration != stateGeneration || profile.Epoch != epoch || profile.EpochDigest != epochDigest ||
 		profile.AuthorityKey == [32]byte{} || now.Before(profile.NotBefore) || !now.Before(profile.NotAfter) {
 		return Profile{}, errors.New("closed profile does not match current state")
 	}
 	if err := decodeNodes(&d, &profile); err != nil {
 		return Profile{}, err
+	}
+	if delegated {
+		if profile.AuthorizationNodeID == [32]byte{} {
+			return Profile{}, errors.New("closed profile lacks authorization duty")
+		}
+		for _, node := range profile.Nodes {
+			if node.NodeID == profile.IssuerNodeID {
+				scope := issuerprofile.PermissionSignerScope{Network: profile.NetworkID, Issuer: profile.IssuerNodeID, Duty: node.DutyGeneration, Signer: profile.PermissionSignerKey}
+				if err := scope.VerifyDelegation(profile.PermissionDelegation[:], profile.AuthorityKey[:]); err != nil {
+					return Profile{}, err
+				}
+			}
+		}
 	}
 	if err := decodeKeys(&d, &profile); err != nil {
 		return Profile{}, err
@@ -155,8 +206,15 @@ func decodeNodes(d *canonicalcursor.Decoder, profile *Profile) error {
 		if node.Subrole, err = d.Byte(); err != nil {
 			return errors.New("closed profile node is invalid")
 		}
-		if node.DutyGeneration, err = d.Uint64(); err != nil || node.DutyGeneration == 0 || !validDuty(node.RoleDomain, node.Subrole) || (len(profile.Nodes) > 0 && bytes.Compare(profile.Nodes[len(profile.Nodes)-1].NodeID[:], node.NodeID[:]) >= 0) {
+		dedicated := node.RoleDomain == 2 && node.Subrole == 7 && profile.PermissionSignerKey != [32]byte{}
+		if node.DutyGeneration, err = d.Uint64(); err != nil || node.DutyGeneration == 0 || (!validDuty(node.RoleDomain, node.Subrole) && !dedicated) || (len(profile.Nodes) > 0 && bytes.Compare(profile.Nodes[len(profile.Nodes)-1].NodeID[:], node.NodeID[:]) >= 0) {
 			return errors.New("closed profile nodes are not canonical")
+		}
+		if dedicated {
+			if profile.AuthorizationNodeID != [32]byte{} {
+				return errors.New("duplicate authorization duty")
+			}
+			profile.AuthorizationNodeID = node.NodeID
 		}
 		if node.Subrole == 6 {
 			issuerCount++
@@ -190,18 +248,30 @@ func decodeKeys(d *canonicalcursor.Decoder, profile *Profile) error {
 	if err != nil || count == 0 || count > MaxKeys {
 		return errors.New("closed profile key count is invalid")
 	}
+	span := time.Hour
+	delegated := profile.PermissionSignerKey != [32]byte{}
+	if delegated {
+		span = 30 * time.Minute
+		duration := profile.NotAfter.Sub(profile.NotBefore)
+		if duration%span != 0 || int(count) != int(duration/span)*3 {
+			return errors.New("incomplete delegated key inventory")
+		}
+	}
 	seen := make(map[[32]byte]bool, count)
 	for range int(count) {
 		key := TokenKey{}
-		if key.WindowStart, err = d.Uint64(); err != nil || key.WindowStart%uint64(time.Hour.Seconds()) != 0 {
+		if key.WindowStart, err = d.Uint64(); err != nil || !delegated && key.WindowStart%uint64(time.Hour.Seconds()) != 0 {
 			return errors.New("closed profile key window is invalid")
 		}
 		windowStart := time.Unix(int64(key.WindowStart), 0).UTC()
-		if windowStart.Before(profile.NotBefore) || windowStart.Add(time.Hour).After(profile.NotAfter) {
+		if windowStart.Before(profile.NotBefore) || windowStart.Add(span).After(profile.NotAfter) {
 			return errors.New("closed profile key window is outside its validity")
 		}
 		if key.Class, err = d.Byte(); err != nil || key.Class < 1 || key.Class > 3 {
 			return errors.New("closed profile key class is invalid")
+		}
+		if delegated && (key.WindowStart != uint64(profile.NotBefore.Unix())+uint64(len(profile.Keys)/3)*1800 || key.Class != uint8(len(profile.Keys)%3+1)) {
+			return errors.New("noncanonical delegated key cohort")
 		}
 		length, readErr := d.Uint16()
 		if readErr != nil || length != issuerprofile.TokenSPKISize {
@@ -223,4 +293,8 @@ func decodeKeys(d *canonicalcursor.Decoder, profile *Profile) error {
 		profile.Keys = append(profile.Keys, key)
 	}
 	return nil
+}
+
+func separateSigners(offline, permission, schedule [32]byte) bool {
+	return offline != [32]byte{} && permission != [32]byte{} && schedule != [32]byte{} && offline != permission && offline != schedule && permission != schedule
 }

@@ -77,7 +77,7 @@ func reservedControlOpen(body []byte) bool {
 		return false
 	}
 	switch ardp.Purpose(opened.Purpose) {
-	case ardp.PurposeIssuer, ardp.PurposeReachability, ardp.PurposeIntroduction, ardp.PurposeSubmission:
+	case ardp.PurposeAuthorization, ardp.PurposeIssuer, ardp.PurposeReachability, ardp.PurposeIntroduction, ardp.PurposeSubmission:
 		return true
 	}
 	return false

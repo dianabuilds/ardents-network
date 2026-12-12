@@ -1,5 +1,7 @@
 # Threat model
 
+[ADR-0140](../adr/0140-renew-admission-on-live-connections.md) selects authenticated renewal of Admission, same-Instance authority and live Connection leases for continuous file transfer. Installed evidence applies to the exercised artifact.
+
 ## Current closed-release transport boundary
 
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC

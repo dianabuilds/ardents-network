@@ -70,6 +70,8 @@ func nodeReleaseFailure(role nodeReleaseRole, err error) error {
 		return artifactio.Refuse(err, "forwarding artifact preparation refused")
 	case joinReleaseRole:
 		return artifactio.Refuse(err, "JOIN artifact preparation refused")
+	case authorizationReleaseRole:
+		return artifactio.Refuse(err, "Authorization artifact preparation refused")
 	case descriptorReleaseRole:
 		return artifactio.Refuse(err, "Descriptor artifact preparation refused")
 	default:

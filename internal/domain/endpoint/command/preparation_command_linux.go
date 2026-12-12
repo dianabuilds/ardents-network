@@ -30,7 +30,7 @@ func runEndpointHistoryPreparation(ctx context.Context, paths []string, diagnost
 	if ctx.Err() != nil {
 		return 1
 	}
-	err := prepareHistoriesFromFiles(ctx, paths[0], paths[1], paths[2])
+	err := prepareHistoriesFromFiles(ctx, paths[0], paths[1], paths[2], paths[3:]...)
 	if errors.Is(err, errPreparationInput) {
 		return 2
 	}

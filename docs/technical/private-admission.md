@@ -1,10 +1,80 @@
 # Private admission in the closed successor
 
+[ADR-0140](../adr/0140-renew-admission-on-live-connections.md) selects authenticated renewal of Admission, same-Instance authority and live Connection leases for continuous file transfer. Installed evidence applies to the exercised artifact.
+
 Status: **closed-network design contract** for the
 [selected workload](../product/protected-service-workload.md).
 Public entitlement and autonomous issuer eligibility remain R-149.
 Use the [common architecture](common-privacy-architecture.md) and
 [protected forwarding contract](protected-route-protocol.md).
+
+## Delegation for short Permissions
+
+Offline Custody can certify a distinct Ed25519 signer for one Network,
+Issuer and duty generation using `delegate-admission-signer`. The operator
+approves the SHA-256 of the exact public scope through an independent channel.
+The command emits a public certificate. An Issuer must verify it against the
+current State's offline authority and independently pinned signer and duty
+before accepting short Permissions.
+
+The delegated closed profile (`ARDCPR04`) binds a single authorization
+destination (rendezvous subrole 7), distinct from the Issuer (subrole 6).
+Both Node records must match the signed Epoch, with distinct families and
+Node keys. The State signature covers the offline delegation certificate,
+its Permission key, a separate schedule key and an initial ordered
+30-minute inventory. The verifier reconstructs the delegation scope from
+the Network, actual Issuer assignment and independent signer pin. Profile
+preparation uses `ardents-delegated-profile-plan-v1` with the additional
+hex fields `permission_signer_key`, `schedule_signer_key` and
+`permission_delegation`. Each cohort carries one distinct public key for
+each of the three classes. The ordinary hourly Admission projection
+refuses this profile.
+
+For a delegated profile the installed Endpoint plan binds a private
+`activation_root`. First preparation generates independent Reader and Publisher
+inputs there. The operator registers only the selected public registration of
+each role. A cold Source opening consumes an unopened local input before
+submitting its activation over the restricted Bootstrap path. The signed
+receipt identifies the staged successor and volatile session. On restart a
+staged successor authenticates a status request before the Endpoint can use
+it again. Stock verifies the grant against the original holder, certified
+signer, Network and Issuer duty before starting blind issuance. A signed
+Permission gates issuance. Already issued tokens have their own redemption
+interval and durable presentation history.
+
+At the signer, consuming an input also commits the hashes of the consumed key
+and the retired session to the enrollment checkpoint. Rotation checks this
+private index before accepting a replacement. The two live slots retain their
+latest recovery receipts. Reopening a root with an unknown rotation history
+refuses activation. Normal grant issuance leaves the index unchanged. Revoking
+one registration commits its withdrawn state under the same exclusive lease;
+the other registration keeps its balance and eligibility. Each restricted
+Bootstrap reserves the provider-counted work for the full 128 KiB lane plus
+its separate termination allowance before the authorization role can sign.
+
+A delegated Permission encodes `ARDSPM01`, one Bootstrap batch limit
+(0 or 2), then the hourly document's fields in their original order. Its
+Ed25519 signature uses the purpose `ardents-short-permission-v1` followed by
+a zero byte and the complete unsigned document. Its second-resolution interval
+lasts at most 120 seconds. Its class maxima are bounded by 32, 32 and 2.
+The `ARDIBR02` holder proof uses `ardents-short-permission-batch-v1` and a
+zero byte, then the SHA-256 of the entire signed Permission and SHA-256 of
+the exact cohort SPKI before the original batch transcript fields.
+
+The Issuer creates three independent RSA blind-signing keys per half-hour
+cohort. Its retained result store releases signatures only against the
+debit confirmation for the exact short grant and key. Reopening verifies the
+stored signatures before replay. The initial key inventory belongs to the
+selected State profile and duty.
+
+A fresh Issuer quota root can pin the delegated signer, offline certificate
+and complete half-hour key inventory. Debit checks both signatures and the
+intersection of the grant and cohort issue intervals. The Permission ID
+and class share one remaining allowance across all eligible cohort keys.
+The journal retains the signed grant commitment, its interval and Bootstrap
+limit. A repeat after reopen returns the original charge within validity.
+A grant expiring during a durable debit consumes capacity. The independent
+rolling-hour duty ceiling applies to every charge.
 
 ## Actual authority and provisioned inputs
 
@@ -13,6 +83,14 @@ time-witness verification remain in force. The operator provisions one current
 issuer duty, a finite set of receiving duties and offline issuance permissions.
 The issuer never possesses State, Name, Service Authority or Release keys.
 A Source distributes evidence; it does not grant permission or accept State.
+
+During initial preparation, the Endpoint owner can create the protected
+one-use inputs for cold Admission. Signed State supplies the Network and
+Issuer duty binding. Each role has two independently generated Ed25519
+public keys for registration and a separate owner-only seed for each key.
+The seeds stay in a dedicated Endpoint directory. Only the public
+registration goes to the authorization role. File transfer and presentation
+journals do not read this directory. See the [preparation command](../reference/commands.md#protected-endpoint-platform-delivery).
 
 The closed State authenticates a profile digest and the exact issuer Node,
 issuer Ed25519 duty key, common token keys, duty generation, time window and

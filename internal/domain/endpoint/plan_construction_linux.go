@@ -27,6 +27,7 @@ type PlanDeclaration struct {
 	Role                    string         `json:"role"`
 	NetworkStateRoot        string         `json:"network_state_root"`
 	LocalRoleStateRoot      string         `json:"local_role_state_root"`
+	ActivationRoot          string         `json:"activation_root,omitempty"`
 	ApplicationTokenRoot    string         `json:"text_token_root"`
 	EntryStateRoot          string         `json:"entry_state_root"`
 	PublicationRoot         string         `json:"publication_root"`
@@ -131,7 +132,7 @@ func declaredPlan(network state.Config, declaration PlanDeclaration) (HeadlessPl
 	sort.Strings(authorities)
 	plan := HeadlessPlan{Schema: "ardents-headless-runtime-v2", Role: declaration.Role,
 		NetworkStateRoot: declaration.NetworkStateRoot, LocalRoleStateRoot: declaration.LocalRoleStateRoot,
-		ApplicationTokenRoot: declaration.ApplicationTokenRoot, EntryStateRoot: declaration.EntryStateRoot,
+		ActivationRoot: declaration.ActivationRoot, ApplicationTokenRoot: declaration.ApplicationTokenRoot, EntryStateRoot: declaration.EntryStateRoot,
 		PublicationRoot: declaration.PublicationRoot, ServiceInstanceRoot: declaration.ServiceInstanceRoot,
 		SnapshotRoot: declaration.SnapshotRoot, SnapshotQuotaBytes: declaration.SnapshotQuotaBytes,
 		TimeConfidenceFile: declaration.TimeConfidenceFile, ApplicationSocket: declaration.ApplicationSocket,
@@ -162,7 +163,7 @@ func declaredLocalPaths(plan HeadlessPlan) error {
 		return errors.New("permission request and response must share a parent")
 	}
 	paths := []string{plan.NetworkStateRoot, plan.LocalRoleStateRoot, plan.ApplicationTokenRoot, plan.EntryStateRoot,
-		plan.TimeConfidenceFile, plan.ApplicationSocket, plan.ReaderPermission.RequestPath, plan.ReaderPermission.ResponsePath}
+		plan.TimeConfidenceFile, plan.ApplicationSocket}
 	permissions := []PermissionPlan{plan.ReaderPermission}
 	if plan.Role == "reader" {
 		if plan.PublicationRoot != "" || plan.ServiceInstanceRoot != "" || plan.AdministrationSocket != "" ||
@@ -170,9 +171,26 @@ func declaredLocalPaths(plan HeadlessPlan) error {
 			return errors.New("reader runtime cannot declare publisher inputs")
 		}
 	} else {
-		paths = append(paths, plan.PublicationRoot, plan.ServiceInstanceRoot, plan.AdministrationSocket,
-			plan.PublisherPermission.RequestPath, plan.PublisherPermission.ResponsePath)
+		paths = append(paths, plan.PublicationRoot, plan.ServiceInstanceRoot, plan.AdministrationSocket)
 		permissions = append(permissions, plan.PublisherPermission)
+	}
+	if plan.ActivationRoot != "" {
+		for _, other := range paths {
+			if !pathsyntax.DisjointRoots(plan.ActivationRoot, other) {
+				return errors.New("protected activation root overlaps another input")
+			}
+		}
+		paths = append(paths, plan.ActivationRoot)
+		for _, permission := range permissions {
+			if permission != (PermissionPlan{}) {
+				return errors.New("conflicting Permission declarations")
+			}
+		}
+		permissions = nil
+	} else {
+		for _, p := range permissions {
+			paths = append(paths, p.RequestPath, p.ResponsePath)
+		}
 	}
 	if plan.SnapshotRoot != "" || plan.SnapshotQuotaBytes != 0 {
 		if plan.Role != "" || plan.SnapshotQuotaBytes <= 0 || plan.SnapshotRoot == "/" || !pathsyntax.LiteralPOSIXPath(plan.SnapshotRoot) {
@@ -208,6 +226,9 @@ func isolatedConstructionRoots(plan HeadlessPlan, reference string) error {
 		return errors.New("reference State root is not canonical")
 	}
 	isolated := []string{plan.NetworkStateRoot, plan.LocalRoleStateRoot, plan.ApplicationTokenRoot, plan.EntryStateRoot, plan.TimeConfidenceFile}
+	if plan.ActivationRoot != "" {
+		isolated = append(isolated, plan.ActivationRoot)
+	}
 	if plan.SnapshotRoot != "" {
 		isolated = append(isolated, plan.SnapshotRoot)
 	}

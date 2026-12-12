@@ -13,7 +13,7 @@ const (
 	sealMarker         = "ARDQTS02"
 	sealFields         = len(sealMarker) + 8 + 32 + 8 + 4
 	sealSize           = sealFields + sha256.Size + 1
-	maxObservedJournal = sha256.Size + maximumDebits*(recordSize+sealSize)
+	maxObservedJournal = sha256.Size + maximumDebits*(shortRecordSize+sealSize)
 )
 
 type unsealedDebit struct {
@@ -153,23 +153,30 @@ func (s *ledgerState) validNewRecord(r debitRecord) bool {
 
 func (s *ledgerState) replayObserved(journal []byte) error {
 	last := uint64(s.binding.Start.Unix())
+	width := recordSize
+	if s.binding.PermissionSigner != [32]byte{} {
+		width = shortRecordSize
+	}
 	for offset := sha256.Size; offset < len(journal); {
-		if len(journal)-offset < recordSize {
+		if len(journal)-offset < width {
 			return ErrUnavailable
 		}
-		debit := journal[offset : offset+recordSize]
+		debit := journal[offset : offset+width]
 		r, ok := decodeDebit(debit, s.tail)
 		b := r.batch
-		if !ok || r.now < last || r.now > s.floor || r.now < b.window || r.now >= b.window+3600 ||
+		if !ok || r.now < last || r.now > s.floor || !b.validAt(time.Unix(int64(r.now), 0)) ||
 			b.window < uint64(s.binding.Start.Unix()) || b.window >= uint64(s.binding.End.Unix()) {
+			return ErrUnavailable
+		}
+		if width == shortRecordSize && (b.grantStart < uint64(s.binding.Start.Unix()) || b.grantEnd > uint64(s.binding.End.Unix()) || (b.window-uint64(s.binding.Start.Unix()))%1800 != 0) {
 			return ErrUnavailable
 		}
 		if !s.validNewRecord(r) || s.duty.usedAt(r.now) > issuerDutyLimit-uint64(b.count) {
 			return ErrUnavailable
 		}
-		offset += recordSize
+		offset += width
 		s.accept(r)
-		copy(s.tail[:], debit[recordSize-sha256.Size-1:recordSize-1])
+		copy(s.tail[:], debit[width-sha256.Size-1:width-1])
 		p := &unsealedDebit{record: r, end: uint64(offset), hash: s.tail}
 		if offset == len(journal) {
 			s.pending = p

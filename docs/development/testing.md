@@ -23,7 +23,7 @@ isolation, replacement and explicit repair.
 
 ### Installed stream throughput
 
-The installed TCP pair checks a 33 MiB published file, a deliberately paced
+The installed TCP/TLS and QUIC file scenarios use the same 33 MiB published file and verification. The installed TCP pair also checks a deliberately paced
 reverse stream and a separate unpaced duplex case. For each active direction
 the fixture compares the SHA-256 of the delivered payload and reports its
 first-byte delay, sustained MiB/s, slowest one-MiB window, longest gap and its
@@ -42,6 +42,17 @@ A reference changing by more than 10% is unstable. A paced input compares
 delivery against the offered rate only. Measure elapsed time from the final
 received byte to actual CLI exit separately.
 
+The Linux `admission_authorization_native` profile uses a private root-owned
+`TMPDIR` under a trusted parent. The signer check exercises the retained meter
+across 48 hours and reopen. The Endpoint check reopens a stale signed Epoch,
+refreshes the missing history through two TLS Sources, activates a protected
+input, and opens a paid Source over the selected Carrier. Each receiving role
+runs in a separate compiled `ardents-next` process.
+
+```sh
+go test -tags admission_authorization_native ./internal/domain/admission/authorization ./internal/domain/endpoint -run '^(TestRetainedAuthorizationAfter48Hours|TestPermissionSignerThroughBootstrap)$' -count=1 -v
+```
+
 For the two-host workload, provision one disposable Ubuntu guest on each
 dedicated physical host. Align their UTC positions before creating signed
 inputs, with reachable TCP and UDP between the guests. Run the driver in the
@@ -49,12 +60,62 @@ Reader guest with `ARDENTS_XH_BIND_HOST` set to its reachable address and
 `ARDENTS_XH_PUBLISHER_SSH` to the Publisher guest's SSH target. The installed
 profile needs root in both guests. Run one workload at a time:
 
+The qualification driver prepares each stopped Endpoint's genesis history at a
+controlled observation 48 hours in the past under its installed account. Only
+the two authenticated Sources have the signed successors. Installed service
+startup and both file commands use the current guest clock. The healthy case
+checks ordinary Forward issuance under a successor Permission while the two
+original JOIN sides remain open. The loss case interrupts a live Attachment.
+For online enrollment the controller also supplies the independently pinned
+offline `/usr/lib/ardents/qualification/ardents-custody` and its
+`ARDENTS_RECOVERY_CUSTODY_SHA256`. Set `ARDENTS_AUTHORIZATION_DISTRIBUTION` to the
+installed, root-private eight-file Authorization distribution on the controller and
+`ARDENTS_AUTHORIZATION_INVENTORY_SHA256` to the separately accepted
+inventory pin. Its enrolled executable has mode 0700 and the other files
+0600. The pinned journey program must match the signed executable. Use a
+guest clock inside the release's validity and new-work window. The driver
+provisions the dedicated Authorization account, initializes Release trust,
+installs the rendered unit, and checks the post-issuance enrollment checkpoint
+after a joined stop and retained restart. The signer host prepares its own key.
+The controller approves the public request through the Custody terminal.
+The installed Endpoint exports its public registration. The Reader restart
+case reuses the same published Link after the first verified transfer and
+reopens the original enrollment journal before the next read. It keeps the
+Publisher invocation live throughout both transfers. The fixture sizes its
+loopback Hosting allowance for both reads before opening any receiver.
+Both reads share the original history. Each file beyond the initial JOIN
+allowance must refill both sides, with four distinct admissions across the
+two reads and zero outstanding reserve at completion. Replacing an Attachment
+within a single read still counts the payload once. A separate restart
+case first completes a file with both original installations. It stops and
+starts each Endpoint, retains the approved inputs, verifies new service
+invocation IDs and requests a second file under the new invocations.
+That request needs a [successor Instance](../technical/endpoint-service-runtime.md#service-credential-and-publication-limit)
+after withdrawal. A fresh process alone cannot reopen the consumed generation.
+
+The separate `TestNativeInstalledAutomaticAdmissionFileExpiry` case drains a
+64 MiB file at 256 KiB/s. It requires the signer to issue another Permission
+more than 120 seconds after the second original JOIN admission. Only the
+unpaced file runs supply comparative throughput measurements.
+
 ```sh
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFile(Loss)?$' -v -count=1 -timeout=25m
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFileExpiry$' -v -count=1 -timeout=25m
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionReaderRestart$' -v -count=1 -timeout=25m
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionRestart$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuation$' -v -count=1 -timeout=25m
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuationQUIC$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointUnidirectionalByteStream$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointUnpacedDuplexContinuation$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointByteStreamContinuation$' -v -count=1 -timeout=25m
 ```
+
+Run `TestNativeInstalledEndpointFileAttachmentLoss` with the same command,
+tags and guest pair. Each Carrier subtest interrupts the actual Rendezvous
+after a paid refill during the installed file read and reopens the same duty
+over its original spend and Hosting roots. The same CLI invocation must
+return the complete digest and Terminal, with four distinct JOIN side
+admissions across the original and replacement and zero retained reserve.
 
 These size-matched measurements diagnose a particular pair. The 60-second
 qualification workloads, paired baseline drift, per-direction p05 and network

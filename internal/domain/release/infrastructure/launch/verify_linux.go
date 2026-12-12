@@ -100,7 +100,9 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 	}
 	for index, name := range names {
 		var raw []byte
-		if decl.Role != "source" && index == 1 {
+		nodeTLSKey := decl.Role != "source" && index == 1
+		delegatedSeed := decl.Role == "authorization" && index == 3
+		if nodeTLSKey || delegatedSeed {
 			raw, err = files.ReadNodeRuntimeKey(name, credentialLimit, systemd.InfrastructureAccount(decl.Role), nodeUID, nodeGID, operation != CheckStart)
 		} else {
 			raw, err = files.ReadRuntime(name, credentialLimit, index == 1, systemd.InfrastructureAccount(decl.Role))

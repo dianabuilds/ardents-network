@@ -88,17 +88,20 @@ type profilePreparationKey struct {
 }
 
 type profilePreparationPlan struct {
-	Schema     string                   `json:"schema"`
-	Network    preparationID            `json:"network_id"`
-	Generation preparationID            `json:"state_generation"`
-	Digest     preparationID            `json:"epoch_digest"`
-	Issuer     preparationID            `json:"issuer_node_id"`
-	Authority  preparationID            `json:"issuance_authority_key"`
-	Epoch      uint64                   `json:"epoch"`
-	From       string                   `json:"not_before"`
-	Until      string                   `json:"not_after"`
-	Nodes      []profilePreparationNode `json:"nodes"`
-	Keys       []profilePreparationKey  `json:"token_keys"`
+	Schema           string                   `json:"schema"`
+	Network          preparationID            `json:"network_id"`
+	Generation       preparationID            `json:"state_generation"`
+	Digest           preparationID            `json:"epoch_digest"`
+	Issuer           preparationID            `json:"issuer_node_id"`
+	Authority        preparationID            `json:"issuance_authority_key"`
+	Delegation       preparationBytes         `json:"permission_delegation"`
+	PermissionSigner preparationID            `json:"permission_signer_key"`
+	ScheduleSigner   preparationID            `json:"schedule_signer_key"`
+	Epoch            uint64                   `json:"epoch"`
+	From             string                   `json:"not_before"`
+	Until            string                   `json:"not_after"`
+	Nodes            []profilePreparationNode `json:"nodes"`
+	Keys             []profilePreparationKey  `json:"token_keys"`
 }
 
 func (p *profilePreparationNode) UnmarshalJSON(raw []byte) error {
@@ -171,7 +174,21 @@ func Epoch(raw []byte) (epoch.InitialClosedEpoch, []byte, error) {
 // ClosedProfile returns the validated public facts and exact unsigned profile.
 func ClosedProfile(raw []byte) (closedprofile.Input, []byte, error) {
 	var p profilePreparationPlan
-	if strictjson.DecodeDeclaration(raw, &p, "schema", "network_id", "state_generation", "epoch_digest", "issuer_node_id", "issuance_authority_key", "epoch", "not_before", "not_after", "nodes", "token_keys") != nil || p.Schema != "ardents-closed-profile-plan-v1" || len(p.Nodes) == 0 || len(p.Nodes) > closedprofile.MaxNodes || len(p.Keys) == 0 || len(p.Keys) > closedprofile.MaxKeys {
+	fields := []string{"schema", "network_id", "state_generation", "epoch_digest", "issuer_node_id", "issuance_authority_key", "epoch", "not_before", "not_after", "nodes", "token_keys"}
+	var header struct {
+		Schema string `json:"schema"`
+	}
+	if json.Unmarshal(raw, &header) != nil {
+		return closedprofile.Input{}, nil, ErrUnavailable
+	}
+	switch header.Schema {
+	case "ardents-closed-profile-plan-v1":
+	case "ardents-delegated-profile-plan-v1":
+		fields = append(fields, "permission_signer_key", "schedule_signer_key", "permission_delegation")
+	default:
+		return closedprofile.Input{}, nil, ErrUnavailable
+	}
+	if strictjson.DecodeDeclaration(raw, &p, fields...) != nil || header.Schema == "ardents-delegated-profile-plan-v1" && (p.PermissionSigner == (preparationID{}) || p.ScheduleSigner == (preparationID{})) || len(p.Nodes) == 0 || len(p.Nodes) > closedprofile.MaxNodes || len(p.Keys) == 0 || len(p.Keys) > closedprofile.MaxKeys {
 		return closedprofile.Input{}, nil, ErrUnavailable
 	}
 	from, e1 := ParseTime(p.From)
@@ -179,7 +196,7 @@ func ClosedProfile(raw []byte) (closedprofile.Input, []byte, error) {
 	if errors.Join(e1, e2) != nil {
 		return closedprofile.Input{}, nil, ErrUnavailable
 	}
-	input := closedprofile.Input{NetworkID: p.Network, StateGeneration: p.Generation, EpochDigest: p.Digest, IssuerNodeID: p.Issuer, IssuanceAuthorityKey: p.Authority, Epoch: p.Epoch, NotBefore: from, NotAfter: until}
+	input := closedprofile.Input{PermissionDelegation: p.Delegation, PermissionSignerKey: p.PermissionSigner, ScheduleSignerKey: p.ScheduleSigner, NetworkID: p.Network, StateGeneration: p.Generation, EpochDigest: p.Digest, IssuerNodeID: p.Issuer, IssuanceAuthorityKey: p.Authority, Epoch: p.Epoch, NotBefore: from, NotAfter: until}
 	for _, n := range p.Nodes {
 		input.Nodes = append(input.Nodes, closedprofile.NodeInput{NodeID: n.Node, RecordDigest: n.Record, RoleDomain: n.Domain, Subrole: n.Subrole, DutyGeneration: n.Duty})
 	}

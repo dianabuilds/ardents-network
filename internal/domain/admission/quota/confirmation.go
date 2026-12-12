@@ -54,14 +54,29 @@ func BindingDigest(b LedgerBinding) ([32]byte, error) {
 
 // ValidateBatch checks retained request evidence without issuing confirmation.
 // It is suitable for journal integrity checks; it never debits or authorizes.
-func ValidateBatch(ctx context.Context, raw []byte, b LedgerBinding, now time.Time) admission.Outcome {
-	if ctx == nil || !b.valid() || len(raw) < 625 {
-		return admission.InvalidInput
+func ValidateBatch(ctx context.Context, raw []byte, b LedgerBinding, now time.Time) ([32]byte, int, admission.Outcome) {
+	if ctx == nil || !b.valid() {
+		return [32]byte{}, 0, admission.InvalidInput
 	}
-	f := admission.Facts{Network: b.Network, Issuer: b.Issuer, Authority: b.Authority, Duty: b.Duty, DutyNotBefore: b.Start, DutyNotAfter: b.End, Now: now, Class: raw[268], Count: uint32(raw[623])<<8 | uint32(raw[624])}
-	copy(f.Holder[:], raw[112:144])
-	_, outcome := verifyBatch(ctx, raw, f, b)
-	return outcome
+	// Extract only framing here. verifyBatch authenticates the entire owned
+	// request and its holder proof exactly once, including during journal replay.
+	permissionOffset := 8
+	permissionSize := admission.PermissionSize
+	holderOffset := permissionOffset + 104
+	if b.PermissionSigner != [32]byte{} {
+		permissionSize = admission.ShortPermissionSize
+		holderOffset += permissionSize - admission.PermissionSize
+	}
+	classOffset := permissionOffset + permissionSize + 32
+	countOffset := classOffset + 1 + 8 + issuerprofile.TokenSPKISize
+	if len(raw) < countOffset+2 {
+		return [32]byte{}, 0, admission.InvalidInput
+	}
+	f := admission.Facts{Network: b.Network, Issuer: b.Issuer, Authority: b.Authority, Duty: b.Duty, DutyNotBefore: b.Start, DutyNotAfter: b.End, Now: now,
+		Class: raw[classOffset], Count: uint32(raw[countOffset])<<8 | uint32(raw[countOffset+1]), PermissionSigner: b.PermissionSigner, SignerCertificate: b.SignerCertificate}
+	copy(f.Holder[:], raw[holderOffset:holderOffset+32])
+	batch, outcome := verifyBatch(ctx, raw, f, b)
+	return batch.request, int(batch.count), outcome
 }
 
 // DebitObserved uses the issuing owner's current duty observation after

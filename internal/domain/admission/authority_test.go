@@ -88,3 +88,48 @@ func TestOversizedNetworkInventoryCannotBecomeAdmissionFacts(t *testing.T) {
 		t.Fatal("over-capacity inventory yielded authority")
 	}
 }
+
+func TestHourlyAuthorityRefusesDelegatedProfile(t *testing.T) {
+	profile := network.ProfileFacts{Network: [32]byte{1}, IssuanceAuthorityKey: [32]byte{2}, TokenKeys: []network.TokenKey{{Class: 1}}}
+	if FactsFromNetworkProfile(profile).NetworkID != profile.Network {
+		t.Fatal("missing original profile")
+	}
+	profile.PermissionSignerKey = [32]byte{3}
+	if FactsFromNetworkProfile(profile) != (AuthorityFacts{}) {
+		t.Fatal("delegated signer accepted for hourly allocation")
+	}
+}
+
+func TestIssuerProjectionRequiresDistinctDelegatedRoles(t *testing.T) {
+	p := network.ProfileFacts{Network: [32]byte{1}, IssuerNodeID: [32]byte{2}, PermissionSignerKey: [32]byte{3}, ScheduleSignerKey: [32]byte{4}, AuthorizationNodeID: [32]byte{5}, IssuanceAuthorityKey: [32]byte{6}}
+	for mask := 0; mask < 7; mask++ {
+		candidate := p
+		if mask&1 == 0 {
+			candidate.PermissionSignerKey = [32]byte{}
+		}
+		if mask&2 == 0 {
+			candidate.ScheduleSignerKey = [32]byte{}
+		}
+		if mask&4 == 0 {
+			candidate.AuthorizationNodeID = [32]byte{}
+		}
+		got := IssuerFactsFromNetworkProfile(candidate)
+		if mask == 0 {
+			if got.NetworkID != p.Network || got != FactsFromNetworkProfile(candidate) {
+				t.Fatal("ordinary issuance differs from hourly authority")
+			}
+		} else if got != (AuthorityFacts{}) || FactsFromNetworkProfile(candidate) != (AuthorityFacts{}) {
+			t.Fatalf("accepted incomplete delegation %03b", mask)
+		}
+	}
+	if facts := IssuerFactsFromNetworkProfile(p); facts.NetworkID != p.Network || facts.PermissionSignerKey != p.PermissionSignerKey {
+		t.Fatal("lost Issuer signer pin")
+	}
+	if FactsFromNetworkProfile(p) != (AuthorityFacts{}) {
+		t.Fatal("delegated facts reached hourly holders")
+	}
+	p.ScheduleSignerKey = p.PermissionSignerKey
+	if IssuerFactsFromNetworkProfile(p) != (AuthorityFacts{}) {
+		t.Fatal("schedule signed by Permission key")
+	}
+}

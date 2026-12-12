@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
+	"github.com/dianabuilds/ardents-network/internal/domain/admission/authorization"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuer"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/quota"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/receiving"
@@ -18,7 +19,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	nodeadmission "github.com/dianabuilds/ardents-network/internal/domain/node/admission"
 	descriptorstore "github.com/dianabuilds/ardents-network/internal/domain/reachability/store"
-	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/introduction"
 	routereceiver "github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
@@ -49,17 +49,18 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 		}
 	}
 	var plan struct {
-		Network          *state.AuthorityDeclaration `json:"network"`
-		NodeID           [32]byte                    `json:"node_id"`
-		SpendRoot        string                      `json:"spend_root"`
-		IntroductionRoot string                      `json:"introduction_root"`
-		DescriptorRoot   string                      `json:"descriptor_root"`
-		HostingRoot      string                      `json:"hosting_root"`
-		Certificate      string                      `json:"certificate"`
-		PrivateKey       string                      `json:"private_key"`
-		Work             hosting.Traffic             `json:"work"`
-		Termination      hosting.Traffic             `json:"termination"`
-		Issuer           *issuer.Plan                `json:"issuer,omitempty"`
+		Network              *state.AuthorityDeclaration `json:"network"`
+		NodeID               [32]byte                    `json:"node_id"`
+		SpendRoot            string                      `json:"spend_root"`
+		IntroductionRoot     string                      `json:"introduction_root"`
+		DescriptorRoot       string                      `json:"descriptor_root"`
+		HostingRoot          string                      `json:"hosting_root"`
+		Certificate          string                      `json:"certificate"`
+		PrivateKey           string                      `json:"private_key"`
+		Work                 hosting.Traffic             `json:"work"`
+		Termination          hosting.Traffic             `json:"termination"`
+		PermissionSignerRoot string                      `json:"permission_signer_root,omitempty"`
+		Issuer               *issuer.Plan                `json:"issuer,omitempty"`
 	}
 	if ctx == nil || len(args) < 1 || args[0] != "receive" || decodeRouteConfig(args[1:], &plan) != nil || plan.Network == nil ||
 		!plan.Network.ValidShape() || !pathsyntax.DisjointRoots(plan.Network.Root, plan.SpendRoot, plan.HostingRoot) {
@@ -100,6 +101,10 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 	}
 	resolutionDuty := m.RoleDomain == 2 && m.Subrole == 5
 	if resolutionDuty != (plan.DescriptorRoot != "") || plan.DescriptorRoot != "" && !pathsyntax.DisjointRoots(plan.Network.Root, plan.SpendRoot, plan.HostingRoot, plan.DescriptorRoot) {
+		return 2
+	}
+	permissionDuty := m.RoleDomain == 2 && m.Subrole == 7
+	if permissionDuty != (plan.PermissionSignerRoot != "") || permissionDuty && (m.NodeID != view.AuthorizationNodeID() || !pathsyntax.DisjointRoots(plan.Network.Root, plan.SpendRoot, plan.HostingRoot, plan.PermissionSignerRoot)) {
 		return 2
 	}
 	issuerDuty := m.RoleDomain == 2 && m.Subrole == 6
@@ -179,9 +184,49 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 			return issuing.IssueCurrent(ctx, batch, kind).BatchResponse(ctx)
 		}
 	}
-	server, err := routereceiver.Listen(ctx, routereceiver.ReceiverConfig{Authority: role.Authority{Current: networkOwner.CurrentRuntime, Duty: duty, Profile: p}, Certificate: certificate, Introduction: introductionRegistry, Issue: issue, DescriptorStore: descriptorStore,
+	var decide role.PermissionDecision
+	if permissionDuty {
+		original := role.Authority{Current: networkOwner.CurrentRuntime, Duty: duty, Profile: p}
+		observe := func() (authorization.Observation, error) {
+			v, member, err := original.ObserveMember()
+			if err != nil {
+				return authorization.Observation{}, err
+			}
+			at := v.ObservedAt()
+			profile := v.Profile()
+			issuing, err := v.Member(profile.IssuerNodeID, at)
+			if err != nil || issuing.RoleDomain != 2 || issuing.Subrole != 6 || issuing.DutyGeneration != profile.IssuerDutyGeneration || v.AuthorizationNodeID() != member.NodeID {
+				return authorization.Observation{}, errors.New("authorization signer duty unavailable")
+			}
+			end := profile.NotAfter
+			if member.NotAfter().Before(end) {
+				end = member.NotAfter()
+			}
+			if issuing.NotAfter().Before(end) {
+				end = issuing.NotAfter()
+			}
+			return authorization.Observation{At: at, End: end, Scope: admission.PermissionSignerScope{Network: profile.Network, Issuer: issuing.NodeID, Duty: issuing.DutyGeneration, Signer: profile.PermissionSignerKey}}, nil
+		}
+		selected, err := observe()
+		if err != nil {
+			return 1
+		}
+		signer, err := authorization.Open(ctx, plan.PermissionSignerRoot, selected.Scope)
+		if err != nil {
+			return 1
+		}
+		defer func() { retainCleanup(signer.Close()) }()
+		decide = func(ctx context.Context, raw []byte, binding [32]byte) ([]byte, error) {
+			return signer.Apply(ctx, raw, binding, observe)
+		}
+	}
+	server, err := routereceiver.Listen(ctx, routereceiver.ReceiverConfig{Authority: role.Authority{Current: networkOwner.CurrentRuntime, Duty: duty, Profile: p}, Certificate: certificate, Introduction: introductionRegistry, Issue: issue, DecidePermission: decide, DescriptorStore: descriptorStore,
 		ReserveBootstrap: func(ctx context.Context, end time.Time) (func() error, error) {
-			reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: end, HoldUntil: end.Add(5 * time.Second)})
+			reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{
+				Work: plan.Work, Termination: plan.Termination,
+				WorkUntil: end, HoldUntil: end.Add(5 * time.Second),
+				RequiredWork: hosting.JointTraffic{Tx: routereceiver.BootstrapWorkBytes, Rx: routereceiver.BootstrapWorkBytes, Total: routereceiver.BootstrapWorkBytes},
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -198,7 +243,7 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 				if err != nil {
 					return nil, err
 				}
-				if c.Hello.Purpose == ardp.PurposeIssuer {
+				if c.Hello.Purpose.AdmissionService() {
 					return nodeadmission.HoldIssuerReservation(c, reservation)
 				}
 				reservationMu.Lock()

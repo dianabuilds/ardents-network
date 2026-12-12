@@ -5,6 +5,8 @@ package endpoint_test
 import (
 	endpointfixture "github.com/dianabuilds/ardents-network/tests/e2e/endpoint"
 
+	"crypto/tls"
+	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,7 +16,17 @@ import (
 )
 
 func installedServiceNetwork(t *testing.T, carrier string, evidence ...*installedReceiverEvidence) (*networkAdmissionFixture, *descriptorstore.Store) {
-	f, reservations, certificates := publicationRouteNetwork(t, transport.CarrierProfile(carrier), true)
+	var f *networkAdmissionFixture
+	var reservations map[[32]byte]func()
+	var certificates map[[32]byte]tls.Certificate
+	if len(evidence) == 1 && evidence[0].enrollment != nil {
+		f, reservations, certificates = newRoleRouteFixtureConfigured(t, transport.CarrierProfile(carrier), 1, false, true, func(f *networkAdmissionFixture, r map[[32]byte]func(), c map[[32]byte]tls.Certificate) {
+			processfixture.AddPublicationFixtureNodes(t, &f.spec, r, c, routeFixtureBindHost, carrier, carrier == string(transport.ClosedCarrierTCP), false)
+			evidence[0].enrollment.configure(t, f, carrier)
+		})
+	} else {
+		f, reservations, certificates = publicationRouteNetwork(t, transport.CarrierProfile(carrier), true)
+	}
 	store, err := descriptorstore.Open(descriptorstore.Config{Root: t.TempDir(), Network: f.profile.NetworkID})
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +40,12 @@ func installedServiceNetwork(t *testing.T, carrier string, evidence ...*installe
 	if len(evidence) == 1 {
 		observed = evidence[0]
 	}
-	installedPublisherReceiversObserved(t, f, reservations, certificates, store, observed, nil, nil)
+	if observed != nil && observed.fileLoss != nil {
+		loss := observed.fileLoss
+		installedPublisherReceiversObserved(t, f, reservations, certificates, store, observed, loss.expectedClose, loss.observe)
+	} else {
+		installedPublisherReceiversObserved(t, f, reservations, certificates, store, observed, nil, nil)
+	}
 	return f, store
 }
 

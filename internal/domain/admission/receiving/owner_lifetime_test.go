@@ -395,7 +395,9 @@ func TestReceivingRefillRetainsDeadlineAndExactlyOnceTransfer(t *testing.T) {
 	if refill.Allowance().Deadline() != first.Allowance().Deadline() || refill.Allowance().Bytes() != admission.ForwardClass.ByteLimit() {
 		t.Fatal("refill changed original allowance contract")
 	}
-	if _, err := owner.Refill(t.Context(), first, 1, tokens[1], reserve); err == nil || releases != 1 {
+	// An already spent token on the current grant must still roll back the
+	// pre-spend reservation. The refused attempt leaves that grant eligible.
+	if _, err := owner.Refill(t.Context(), refill, 1, tokens[1], reserve); err == nil || releases != 1 {
 		t.Fatal("duplicate spend accepted or reservation lost", err, releases)
 	}
 	if err := owner.Close(); err != nil || releases != 1 {
@@ -407,6 +409,55 @@ func TestReceivingRefillRetainsDeadlineAndExactlyOnceTransfer(t *testing.T) {
 	_ = first.Release()
 	if releases != 3 {
 		t.Fatal("reservation ownership was multiplied", releases)
+	}
+}
+
+func TestConcurrentRefillsHaveOneSuccessor(t *testing.T) {
+	observation, tokens := receivingLifetimeTokens(t)
+	owner, err := Open(t.TempDir(), observation.Receiver, func() (Observation, error) { return observation, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	var reservations, releases int
+	reserve := func() (func() error, error) {
+		reservations++
+		return func() error { releases++; return nil }, nil
+	}
+	original, err := owner.Accept(t.Context(), admission.ForwardClass, tokens[0], observation.Now.Add(time.Minute), reserve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer original.Release()
+	type decision struct {
+		token int
+		grant Grant
+		err   error
+	}
+	ready, decisions := make(chan struct{}), make(chan decision, 2)
+	for _, idx := range []int{1, 2} {
+		go func() {
+			<-ready
+			grant, err := owner.Refill(t.Context(), original, 1, tokens[idx], reserve)
+			decisions <- decision{idx, grant, err}
+		}()
+	}
+	close(ready)
+	winner, refused := <-decisions, <-decisions
+	if winner.err != nil {
+		winner, refused = refused, winner
+	}
+	if winner.err != nil || refused.err == nil || reservations != 2 || releases != 0 {
+		t.Fatalf("sibling refills: winner=%v refused=%v reservations=%d releases=%d", winner.err, refused.err, reservations, releases)
+	}
+	defer winner.grant.Release()
+	next, err := owner.Refill(t.Context(), winner.grant, 1, tokens[refused.token], reserve)
+	if err != nil {
+		t.Fatal("refused sibling lost its unspent token", err)
+	}
+	defer next.Release()
+	if next.Allowance() != winner.grant.Allowance() || reservations != 3 || releases != 0 {
+		t.Fatal("successor changed the horizon or released capacity before physical join")
 	}
 }
 

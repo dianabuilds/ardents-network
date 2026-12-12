@@ -16,14 +16,14 @@ type stockEntry struct {
 	Tokens    [][]byte
 }
 
-func (perm *permission) StockCountForDuty(profileDigest, receiver [32]byte, duty uint64, class uint8) int {
+func (perm *permission) StockCountForDuty(profileDigest, receiver [32]byte, duty uint64, class uint8, now time.Time) int {
 	if perm == nil {
 		return 0
 	}
 	ready := 0
 	for _, stock := range perm.stock {
 		if stock.Challenge.ReceiverNodeID == receiver && stock.Challenge.ProfileDigest == profileDigest &&
-			stock.Challenge.Class == class && stock.Challenge.WindowStart == perm.accepted.NotBefore &&
+			stock.Challenge.Class == class && stock.Challenge.ShortCohort == perm.accepted.Delegated && admission.RedeemableCohort(stock.Challenge.WindowStart, now, stock.Challenge.ShortCohort) &&
 			stock.Challenge.ReceiverDutyGeneration == duty {
 			ready += len(stock.Tokens)
 		}
@@ -132,22 +132,31 @@ func (perm *permission) acceptIssuedBatch(batch *batch, body []byte, check func(
 // consumeToken burns one exact stock entry under the holder owner lock
 // before verifying its signature. An invalid token is never returned or
 // restored.
-func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.Time, hello Presentation, class uint8) ([]byte, error) {
+func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.Time, hello Presentation, class uint8) ([]byte, admissiontoken.ClosedTokenContext, error) {
 	defer measurement.Begin(runtimeevent.AdmissionPresent).End()
 
-	if !perm.CurrentFor(profile, now) {
-		return nil, TransferFailureAt("permission", errors.New("admission permission is no longer current"))
+	if perm == nil || perm.profile != profile || !perm.HasAccepted() || !perm.accepted.Delegated && !perm.CurrentFor(profile, now) {
+		return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("permission", errors.New("admission permission is no longer current"))
 	}
-	challenge := admissiontoken.ClosedTokenContext{NetworkID: profile.NetworkID, ProfileDigest: profile.Digest, IssuerNodeID: profile.IssuerNodeID,
-		ReceiverNodeID: hello.RecipientNodeID, ReceiverDutyGeneration: hello.RecipientDutyGeneration, Class: class, WindowStart: perm.accepted.NotBefore}
+	var challenge admissiontoken.ClosedTokenContext
 	if int(profile.TokenKeyCount) > len(profile.TokenKeys) {
-		return nil, TransferFailureAt("key-inventory", errors.New("admission token key inventory unavailable"))
+		return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("key-inventory", errors.New("admission token key inventory unavailable"))
 	}
 	var spki []byte
+	total := 0
+	for ch, entry := range perm.stock {
+		if ch.NetworkID != profile.NetworkID || ch.ProfileDigest != profile.Digest || ch.IssuerNodeID != profile.IssuerNodeID || ch.ReceiverNodeID != hello.RecipientNodeID || ch.ReceiverDutyGeneration != hello.RecipientDutyGeneration || ch.Class != class || ch.ShortCohort != perm.accepted.Delegated || len(entry.Tokens) == 0 || !admission.RedeemableCohort(ch.WindowStart, now, ch.ShortCohort) {
+			continue
+		}
+		total += len(entry.Tokens)
+		if challenge.WindowStart.IsZero() || ch.WindowStart.Before(challenge.WindowStart) {
+			challenge = ch
+		}
+	}
 	for _, key := range profile.TokenKeys[:profile.TokenKeyCount] {
 		if key.Class == class && key.WindowStart == challenge.WindowStart {
 			if spki != nil {
-				return nil, TransferFailureAt("key-ambiguity", errors.New("admission token key ambiguous"))
+				return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("key-ambiguity", errors.New("admission token key ambiguous"))
 			}
 			spki = key.SPKI[:]
 		}
@@ -155,30 +164,30 @@ func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.
 	keep := 0
 	if hello.KeepForward {
 		if class != uint8(admission.ForwardClass) {
-			return nil, errors.New("retained Forward requires a Forward presentation")
+			return nil, admissiontoken.ClosedTokenContext{}, errors.New("retained Forward requires a Forward presentation")
 		}
 		keep = 1
 	}
 	if hello.KeepIssuerControl {
 		if class != uint8(admission.ControlClass) || hello.RecipientNodeID != profile.IssuerNodeID {
-			return nil, errors.New("retained issuer Control requires an issuer Control presentation")
+			return nil, admissiontoken.ClosedTokenContext{}, errors.New("retained issuer Control requires an issuer Control presentation")
 		}
 		keep = 1
 	}
 	stock := perm.stock[challenge]
-	if stock != nil && len(stock.Tokens) > keep {
+	if stock != nil && total > keep {
 		token := stock.Tokens[0]
 		stock.Tokens[0] = nil
 		stock.Tokens = stock.Tokens[1:]
 		perm.stockMetric.Add(-1)
 		if err := admissiontoken.VerifyClosedToken(challenge, spki, token); err != nil {
 			clear(token)
-			return nil, TransferFailureAt("verification", err)
+			return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("verification", err)
 		}
-		return token, nil
+		return token, challenge, nil
 	}
-	if hello.KeepIssuerControl && stock != nil && len(stock.Tokens) == keep {
-		return nil, TransferFailureAt("stock", ErrRetainedIssuerControl)
+	if hello.KeepIssuerControl && stock != nil && total == keep {
+		return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("stock", ErrRetainedIssuerControl)
 	}
-	return nil, TransferFailureAt("stock", errors.New("admission token stock unavailable"))
+	return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("stock", errors.New("admission token stock unavailable"))
 }

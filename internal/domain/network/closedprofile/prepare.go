@@ -8,7 +8,7 @@ import (
 )
 
 // NodeInput is one exact State-verified Node Record reference in
-// an ARDCPR03 profile. It contains no address or Node private key.
+// a closed profile. It contains no address or Node private key.
 type NodeInput struct {
 	NodeID, RecordDigest [32]byte
 	RoleDomain, Subrole  byte
@@ -23,17 +23,19 @@ type TokenKeyInput struct {
 	SPKI        []byte
 }
 
-// Input is the complete finite fact set signed in one ARDCPR03
+// Input is the complete finite fact set signed in one closed profile
 // record. Private signing belongs to the provisioning owner.
 type Input struct {
 	NetworkID, StateGeneration, EpochDigest, IssuerNodeID, IssuanceAuthorityKey [32]byte
+	PermissionSignerKey, ScheduleSignerKey                                      [32]byte
+	PermissionDelegation                                                        []byte
 	Epoch                                                                       uint64
 	NotBefore, NotAfter                                                         time.Time
 	Nodes                                                                       []NodeInput
 	TokenKeys                                                                   []TokenKeyInput
 }
 
-// Prepare returns the canonical unsigned ARDCPR03 body. It
+// Prepare returns the canonical unsigned closed profile body. It
 // validates every framing, ordering and finite-resource invariant before a
 // State signer is consulted.
 func Prepare(input Input) ([]byte, error) {
@@ -46,8 +48,20 @@ func Prepare(input Input) ([]byte, error) {
 		return nil, errors.New("closed profile preparation is invalid")
 	}
 	body := make([]byte, 0, 256+len(input.Nodes)*74+len(input.TokenKeys)*357)
-	body = append(body, profileMagic...)
-	body = binary.BigEndian.AppendUint16(body, profileVersion)
+	delegated := input.PermissionSignerKey != [32]byte{} || input.ScheduleSignerKey != [32]byte{}
+	if !delegated && len(input.PermissionDelegation) != 0 {
+		return nil, errors.New("unexpected signer delegation")
+	}
+	if delegated {
+		if !separateSigners(input.IssuanceAuthorityKey, input.PermissionSignerKey, input.ScheduleSignerKey) {
+			return nil, errors.New("closed profile signer scope invalid")
+		}
+		body = append(body, delegatedProfileMagic...)
+		body = binary.BigEndian.AppendUint16(body, 4)
+	} else {
+		body = append(body, profileMagic...)
+		body = binary.BigEndian.AppendUint16(body, profileVersion)
+	}
 	for _, value := range [][32]byte{input.NetworkID, input.StateGeneration} {
 		body = append(body, value[:]...)
 	}
@@ -57,6 +71,14 @@ func Prepare(input Input) ([]byte, error) {
 	body = binary.BigEndian.AppendUint64(body, uint64(input.NotAfter.Unix()))
 	for _, value := range [][32]byte{input.IssuerNodeID, input.IssuanceAuthorityKey} {
 		body = append(body, value[:]...)
+	}
+	if delegated {
+		body = append(body, input.PermissionSignerKey[:]...)
+		body = append(body, input.ScheduleSignerKey[:]...)
+		if len(input.PermissionDelegation) != len((Profile{}).PermissionDelegation) {
+			return nil, errors.New("invalid signer delegation length")
+		}
+		body = append(body, input.PermissionDelegation...)
 	}
 	body = binary.BigEndian.AppendUint16(body, uint16(len(input.Nodes)))
 	for _, node := range input.Nodes {
@@ -78,7 +100,7 @@ func Prepare(input Input) ([]byte, error) {
 	if len(body)+ed25519.SignatureSize > MaxSize {
 		return nil, errors.New("closed profile exceeds its public bound")
 	}
-	if _, err := parseBody(body, input.StateGeneration, input.NetworkID, input.EpochDigest, input.Epoch, input.NotBefore); err != nil {
+	if _, err := parseAt(body, input.StateGeneration, input.NetworkID, input.EpochDigest, input.Epoch, input.NotBefore, false); err != nil {
 		return nil, errors.New("closed profile preparation is invalid")
 	}
 	return body, nil

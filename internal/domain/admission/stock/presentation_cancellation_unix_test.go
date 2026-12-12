@@ -61,7 +61,7 @@ func TestPresentationCancellationAfterDurableMark(t *testing.T) {
 				t.Fatal("cancellation became an authority failure", err)
 			}
 			o.mu.Lock()
-			remaining := o.permission.StockCountForDuty(host.profile.Digest, presentation.RecipientNodeID, presentation.RecipientDutyGeneration, 2)
+			remaining := o.permission.StockCountForDuty(host.profile.Digest, presentation.RecipientNodeID, presentation.RecipientDutyGeneration, 2, host.profile.NotBefore)
 			o.mu.Unlock()
 			if remaining != 0 {
 				t.Fatal("cancellation restored a durably presented token", remaining)

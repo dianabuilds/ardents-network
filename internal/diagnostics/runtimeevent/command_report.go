@@ -64,6 +64,7 @@ var endpointUnavailable = []commandTransition{
 var commandReports = []commandReport{
 	{"node.forwarding", "node", nodeRepairTransitions},
 	{"node.issuer", "node", nodeTransitions},
+	{"node.authorization", "node", nodeTransitions},
 	{"node.descriptor", "node", nodeRepairTransitions},
 	{"node.introduction", "node", nodeRepairTransitions},
 	{"node.join", "node", nodeRepairTransitions},
@@ -117,6 +118,7 @@ var commandReports = []commandReport{
 	{"custody.create-service-authority", "custody", commandResults},
 	{"custody.issue-service-credential", "custody", commandResults},
 	{"custody.create-admission-authority", "custody", commandResults},
+	{"custody.delegate-admission-signer", "custody", commandResults},
 	{"custody.issue-admission-permission", "custody", commandResults},
 	{"custody.verify-record", "custody", commandResults},
 	{"custody.export-recovery-bundle", "custody", commandResults},

@@ -87,7 +87,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				<-publisherDone
 			}
 		}()
-		endpointfixture.SendPairMessage(t, conn, endpointfixture.PairMessage{Operation: "ready", Original: original, Principals: participant.Principals})
+		endpointfixture.SendPairMessage(t, conn, endpointfixture.PairMessage{Operation: "ready", Original: original, Principals: participant.Principals, Body: participant.Registration})
 		for {
 			command := endpointfixture.ReceivePairMessage(t, conn)
 			if command.Operation != "restart" && command.Operation != "stream-result" && endpointfixture.StartupIdentity(t, t.Context()) != original {
@@ -224,6 +224,12 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				} else {
 					stream := endpointfixture.NewMeasuredJourneyOutput()
 					process.Stdin, process.Stdout = command.Stream.PacedReader(t.Context()), stream
+					if command.OutputBytesPerSecond != 0 {
+						if command.OutputBytesPerSecond != 256<<10 {
+							t.Fatal("unknown installed consumer rate")
+						}
+						process.Stdout = endpointfixture.PacedJourneyOutput(t.Context(), stream, command.OutputBytesPerSecond)
+					}
 					if command.PermissionRollover {
 						process.Stdout = &journeyRolloverOutput{out: stream, parent: participant.Base, partBytes: endpointfixture.RolloverProbeBytes}
 					}
@@ -262,7 +268,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				}
 			case "measure-tcp":
 				ref := command.Reference
-				if role != "publisher" || ref == nil || ref[0].Bytes != 33<<20 || ref[1].Bytes != 0 && ref[1].Bytes != 33<<20 {
+				if role != "publisher" || ref == nil || (ref[0].Bytes != 33<<20 && ref[0].Bytes != 64<<20) || ref[1].Bytes != 0 && ref[1].Bytes != 33<<20 {
 					t.Fatal("invalid direct transfer fixture")
 				}
 				output, err := endpointfixture.ExchangeJourneyBaseline(t.Context(), conn, ref[0], ref[1])
@@ -289,6 +295,12 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				if err == nil || link != "" {
 					t.Fatal("withdrawn installed publisher still exposes a Link")
 				}
+			case "restart-enrolled":
+				if !input.Network.OnlineAdmission || len(participant.Registration) == 0 {
+					t.Fatal("automatic restart requires the original enrolled role")
+				}
+				original = journeyRestartContinuity(t, participant, original, nil)
+				response.Original = original
 			case "restart":
 				original = journeyRestartContinuity(t, participant, original, approve)
 				response.Original = original
@@ -371,7 +383,9 @@ func journeyRestartContinuity(t *testing.T, participant endpointfixture.JourneyP
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("platform-led restart changed the immutable selection", err)
 	}
-	endpointfixture.GrantOriginalPermissions(t, participant.Base, current[1], participantUID(t), participantGID(t), 60*time.Second, approve)
+	if approve != nil {
+		endpointfixture.GrantOriginalPermissions(t, participant.Base, current[1], participantUID(t), participantGID(t), 60*time.Second, approve)
+	}
 	endpointfixture.WaitOriginalReader(t, filepath.Join(participant.Base, "application", "reader"), current, participantUID(t), participantGID(t), 60*time.Second)
 	t.Logf("platform-led restart reached Service readiness; new InvocationID=%s, selection retained", current[1])
 	return current

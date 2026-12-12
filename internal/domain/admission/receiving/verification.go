@@ -35,14 +35,21 @@ func VerifyToken(profile admission.AuthorityFacts, receiver Receiver, class admi
 		return time.Time{}, unavailable
 	}
 	for _, key := range profile.TokenKeys[:profile.TokenKeyCount] {
-		if key.Class != uint8(class) || key.WindowStart != now.Truncate(time.Hour) || sha256.Sum256(key.SPKI[:]) != keyID {
+		if key.Class != uint8(class) || !redeemableWindow(profile, key.WindowStart, now) || sha256.Sum256(key.SPKI[:]) != keyID {
 			continue
 		}
 		context := token.ClosedTokenContext{NetworkID: receiver.NetworkID, ProfileDigest: receiver.ProfileDigest, ReceiverNodeID: receiver.NodeID,
-			IssuerNodeID: profile.IssuerNodeID, ReceiverDutyGeneration: receiver.DutyGeneration, Class: uint8(class), WindowStart: key.WindowStart}
+			IssuerNodeID: profile.IssuerNodeID, ReceiverDutyGeneration: receiver.DutyGeneration, Class: uint8(class), WindowStart: key.WindowStart, ShortCohort: profile.PermissionSignerKey != [32]byte{}}
 		if token.VerifyClosedToken(context, key.SPKI[:], raw) == nil {
 			return key.WindowStart, nil
 		}
 	}
 	return time.Time{}, unavailable
+}
+
+func redeemableWindow(profile admission.AuthorityFacts, window, now time.Time) bool {
+	if profile.PermissionSignerKey == [32]byte{} {
+		return window == now.UTC().Truncate(time.Hour)
+	}
+	return admission.RedeemableCohort(window, now, true)
 }

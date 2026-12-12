@@ -47,13 +47,38 @@ func (input *journeyPacedReader) Read(dst []byte) (int, error) {
 	if size == 0 {
 		return input.source.Read(dst)
 	}
-	timer := time.NewTimer(time.Duration(size) * time.Second / time.Duration(input.rate))
+	if err := waitJourneyBytes(input.ctx, size, input.rate); err != nil {
+		return 0, err
+	}
+	return input.source.Read(dst[:size])
+}
+
+// PacedJourneyOutput represents a consumer draining a real CLI at the specified rate.
+func PacedJourneyOutput(ctx context.Context, out io.Writer, rate int64) io.Writer {
+	return &journeyPacedOutput{ctx: ctx, out: out, rate: rate}
+}
+
+type journeyPacedOutput struct {
+	ctx  context.Context
+	out  io.Writer
+	rate int64
+}
+
+func (o *journeyPacedOutput) Write(p []byte) (int, error) {
+	if err := waitJourneyBytes(o.ctx, int64(len(p)), o.rate); err != nil {
+		return 0, err
+	}
+	return o.out.Write(p)
+}
+
+func waitJourneyBytes(ctx context.Context, size, rate int64) error {
+	timer := time.NewTimer(time.Duration(size) * time.Second / time.Duration(rate))
 	defer timer.Stop()
 	select {
-	case <-input.ctx.Done():
-		return 0, input.ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-timer.C:
-		return input.source.Read(dst[:size])
+		return nil
 	}
 }
 

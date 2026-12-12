@@ -259,7 +259,7 @@ persisted identities retain their existing State compatibility boundary.
 |---|---|---|
 | internal/domain/network/state | Orchestrate authenticated Source and offline intake, decide current/pending/conflict publication through the durable root, and supply narrow read-only views from a verified Epoch Decision. | Epoch grammar and signature mechanics, Source authority, physical root mechanics, public wire selection, Node lifecycle, Route selection, or private naming control. |
 | internal/domain/network/epoch | Verify bounded Epoch/Record/View grammar, authority signatures, commitments, assignments and materializations under explicit State policy; return owned canonical bytes and authenticated candidate facts. | Source selection, State admission/publication, durable roots, clock-confidence policy, or consumer views. |
-| internal/domain/network/closedprofile | Verify only canonical signed ARDCPR03 bytes against an explicit caller-supplied State context; prepare/sign the same grammar for the bounded control command and validate its exact RSA-PSS token SPKI. | Epoch candidate/duty joining, State durable acceptance/conflict, currentness, consumer views, or a replacement authority. |
+| internal/domain/network/closedprofile | Prepare hourly ARDCPR03 and delegated ARDCPR04 bodies, construct versioned signing transcripts and verify signed profiles against the supplied State context. Validate token SPKI and the delegated signer certificate through Admission. | Private signing, Epoch candidate/duty joining, State durable acceptance/conflict, currentness, consumer views, or a replacement authority. |
 | internal/domain/network/state/durable | Hold the exclusive State-root lease and preserve opaque generations, the distribution journal, and closed-profile bytes with bounded, synced physical transactions. | Epoch authority verification, Source selection, conflict decisions, or runtime View publication. |
 | internal/domain/network/source | Obtain one finite selected Direct-Origin source input with its credential, TLS transport, network-scoped request digest and response-bundle framing, material selector, ordering, and exposure identity. | Verifying Epoch authority, accepting State, or selecting a peer protocol. |
 | internal/domain/network/duty | Persist the Endpoint-local Role Domain generation, watermark, expiry, and current conflict Duties. Its root schema is version 2. The `SpendTransitGrant` operation was retired with the Route v2 execution closure (ADR-0093), and ADR-0107 then retired the persisted spend ledger itself (F-53): a strictly validated version-1 generation converts in place at load, dropping its spend records while preserving conflict duties, generation continuity, and the watermark; every committed generation is version 2. No current receiving-Node admission path exists. | Network State publication, assignment creation, Route ownership, issuer custody, or Node process lifecycle. |
@@ -1330,7 +1330,7 @@ capture formats and their handling.
 
 Under [ADR-0125](../adr/0125-separate-software-delivery-and-infrastructure-deployment.md),
 `ardents-next platform` supplies a bounded Linux infrastructure launch path for
-the existing Source, Forwarding, Issuer, Descriptor, Introduction and JOIN
+the Source, Forwarding, Issuer, Authorization, Descriptor, Introduction and JOIN
 runtimes. The `internal/domain/release/infrastructure/launch` owner validates the declaration,
 projects the exact inputs and write grants, and admits the native pre-start.
 The declaration and signed Linux unit rendering run as portable Go, including
@@ -1644,6 +1644,15 @@ consequential artifact, persisted binding and bootstrap decision. ADR-0119 and
 ADR-0120 retain their existing Endpoint/recorded-operation scope. This section
 owns the infrastructure design; GitHub owns selection, sequence and completion.
 It adds no package permission, executable interface or operational instruction.
+
+ADR-0123 also selects a distinct Authorization descriptor for ADR-0140.
+Its inventory pairs `ardents-node-linux-amd64` with
+`infrastructure-authorization.json` and `ardents-authorization.service`.
+The signed current State binds Rendezvous subrole 7 and the scoped delegated
+Permission signer. Deployment must retain the private enrollment history,
+authenticate the initial pin, enforce the original runtime account's access
+and reserve Hosting before the signer handles a request. A development role
+process supplies no installed lifecycle receipt.
 
 ### Assessment and existing source boundary
 

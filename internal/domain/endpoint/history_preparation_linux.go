@@ -24,17 +24,29 @@ import (
 
 // PrepareHistories explicitly prepares the first signed State, participation,
 // Entry and potential-spend histories in four existing vacant private directories. It
-// authenticates public State/profile bytes through Network and creates no
-// permission, key, Service or installed startup. It is never recovery:
-// every partial or completed earlier attempt is preserved and
-// refuses a second preparation. Hosting and Service initialization are separate.
-func PrepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bundle, profile []byte) error {
-	return prepareHistories(ctx, plan, bundle, profile, nil)
+// authenticates public State/profile bytes through Network. An optional fifth
+// private directory receives the unopened Admission inputs for the selected roles.
+// An existing or incomplete preparation refuses a new initialization. Hosting and Service initialization are separate.
+func PrepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bundle, profile []byte, activationRoots ...string) error {
+	if len(activationRoots) > 1 || len(activationRoots) == 1 && activationRoots[0] == "" {
+		return errors.New("invalid Admission activation directory")
+	}
+	var activationRoot string
+	if len(activationRoots) == 1 {
+		activationRoot = activationRoots[0]
+	}
+	if plan.ActivationRoot != "" {
+		if activationRoot != "" && activationRoot != plan.ActivationRoot {
+			return errors.New("activation preparation differs from plan")
+		}
+		activationRoot = plan.ActivationRoot
+	}
+	return prepareHistories(ctx, plan, bundle, profile, activationRoot, nil)
 }
 
 // afterState only schedules interruption after the actual exclusive State
 // claim in tests. It cannot provide successful storage, authority or startup.
-func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bundle, profile []byte, afterState func()) (result error) {
+func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bundle, profile []byte, activationRoot string, afterState func()) (result error) {
 	if ctx == nil || plan.Schema != "ardents-headless-runtime-v2" || plan.Role != "" && plan.Role != "reader" {
 		return errors.New("invalid participant history preparation")
 	}
@@ -45,7 +57,20 @@ func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bund
 	if err != nil {
 		return err
 	}
+	return prepareHistoryRoots(ctx, plan, config, bundle, profile, activationRoot, afterState)
+}
+
+func prepareHistoryRoots(ctx context.Context, plan HeadlessPlan, config state.Config, bundle source.Bundle, profile []byte, activationRoot string, afterState func()) (result error) {
 	paths := []string{plan.NetworkStateRoot, plan.LocalRoleStateRoot, plan.ApplicationTokenRoot, plan.EntryStateRoot}
+	if activationRoot != "" {
+		for _, other := range []string{plan.SnapshotRoot, plan.PublicationRoot, plan.ServiceInstanceRoot, plan.ApplicationSocket, plan.AdministrationSocket,
+			plan.ReaderPermission.RequestPath, plan.ReaderPermission.ResponsePath, plan.PublisherPermission.RequestPath, plan.PublisherPermission.ResponsePath} {
+			if other != "" && !pathsyntax.DisjointRoots(activationRoot, other) {
+				return errors.New("admission activation directory overlaps a participant path")
+			}
+		}
+		paths = append(paths, activationRoot)
+	}
 	// These are only preparation targets, not an accepting runtime-plan check.
 	// They must not overlap one another or the declared independent clock file.
 	isolated := append(append([]string(nil), paths...), plan.TimeConfidenceFile)
@@ -133,14 +158,47 @@ func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bund
 	if _, err := network.AcceptClosedProfile(profile); err != nil {
 		return err
 	}
-	observe := func() (admission.AuthorityFacts, time.Time, error) {
+	// Birth of an empty presentation journal needs a current duty binding.
+	// No spend or Permission is authorized by preparation. Keep that operation
+	// independent of either version of the holder's issuance protocol.
+	observe := func() (admission.PermissionSignerScope, time.Time, error) {
 		view, err := network.CurrentRuntime()
 		if err != nil {
-			return admission.AuthorityFacts{}, time.Time{}, err
+			return admission.PermissionSignerScope{}, time.Time{}, err
 		}
-		return funding.NetworkFacts(view)
+		profile, at := view.Profile(), view.ObservedAt()
+		if profile.PermissionSignerKey == [32]byte{} {
+			if _, _, err := funding.NetworkFacts(view); err != nil {
+				return admission.PermissionSignerScope{}, time.Time{}, err
+			}
+		} else {
+			if activationRoot == "" {
+				return admission.PermissionSignerScope{}, time.Time{}, errors.New("delegated Admission requires unopened inputs")
+			}
+			auth, err := view.Member(profile.AuthorizationNodeID, at)
+			if err != nil || auth.RoleDomain != 2 || auth.Subrole != 7 {
+				return admission.PermissionSignerScope{}, time.Time{}, errors.New("authorization duty unavailable")
+			}
+		}
+		issuer, err := view.Member(profile.IssuerNodeID, at)
+		if err != nil || issuer.RoleDomain != 2 || issuer.Subrole != 6 || issuer.DutyGeneration != profile.IssuerDutyGeneration {
+			return admission.PermissionSignerScope{}, time.Time{}, errors.New("issuer duty unavailable")
+		}
+		return admission.PermissionSignerScope{Network: profile.Network, Issuer: profile.IssuerNodeID, Duty: issuer.DutyGeneration, Signer: profile.PermissionSignerKey}, at, nil
 	}
-	if err := duty.Initialize(ctx, duty.Config{Root: plan.LocalRoleStateRoot, Clock: time.Now}); err != nil {
+	original, _, err := observe()
+	if err != nil {
+		return err
+	}
+	clock := func() time.Time {
+		scope, at, err := observe()
+		if err != nil || scope != original {
+			return time.Time{}
+		}
+		return at
+	}
+
+	if err := duty.Initialize(ctx, duty.Config{Root: plan.LocalRoleStateRoot, Clock: config.Clock}); err != nil {
 		return err
 	}
 	if err := check(); err != nil {
@@ -186,17 +244,23 @@ func prepareHistories(ctx context.Context, plan HeadlessPlan, bundle source.Bund
 		if err := roots[2].Sync(); err != nil {
 			return err
 		}
-		role := admission.AllocationUser
-		if name == "publisher" {
-			role = admission.AllocationPublisher
-		}
-		holder, err := stock.Open(path, role, observe)
-		if err != nil {
+		if err := stock.PreparePresentationHistory(path, original.Network, clock); err != nil {
 			return err
 		}
-		if err := errors.Join(holder.Close(), check()); err != nil {
+		if err := check(); err != nil {
 			return err
 		}
+	}
+	if activationRoot != "" {
+		if clock().IsZero() {
+			return errors.New("activation input authority changed")
+		}
+		if err := prepareActivationInputs(ctx, roots[len(roots)-1], names, original); err != nil {
+			return err
+		}
+	}
+	if clock().IsZero() {
+		return errors.New("preparation authority changed")
 	}
 	return check()
 }

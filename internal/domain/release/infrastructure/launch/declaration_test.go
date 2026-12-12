@@ -15,6 +15,11 @@ func platformTestLaunch(role string) Declaration {
 		roots = append(roots, base+"/slots")
 	}
 	inputs := map[string]string{"/etc/ardents/node.crt": strings.Repeat("c", 64), "/etc/ardents/node.key": strings.Repeat("d", 64)}
+	if role == "authorization" {
+		roots = append(roots, base+"/enrollments")
+		inputs["/etc/ardents/signer/permission-signer.seed"] = strings.Repeat("a", 64)
+		inputs["/etc/ardents/signer/delegation-request.bin"] = strings.Repeat("b", 64)
+	}
 	if role == "source" {
 		inputs["/etc/ardents/client-ca.pem"] = strings.Repeat("e", 64)
 	}
@@ -95,13 +100,16 @@ func TestPlatformConfigurationBindsEveryCredentialAndSourceTrustInput(t *testing
 }
 
 func TestPlatformUnitRunsExistingRetainedRuntimeDirectly(t *testing.T) {
-	for _, role := range []string{"source", "forwarding", "issuer", "descriptor", "introduction", "join"} {
+	for _, role := range []string{"source", "forwarding", "issuer", "descriptor", "introduction", "join", "authorization"} {
 		p := platformTestLaunch(role)
 		unit := string(p.unit("/etc/ardents/launch.json", strings.Repeat("b", 64)).Render())
 		for _, required := range []string{"ExecStartPre=+:/var/lib/ardents/artifacts/release-one/ardents-node-linux-amd64 platform check /etc/ardents/launch.json ", "Restart=no\n", "KillMode=control-group\n", "TimeoutStopSec=infinity\n", "SendSIGKILL=no\n", "NoNewPrivileges=yes\n", "CapabilityBoundingSet=\n"} {
 			if !strings.Contains(unit, required) {
 				t.Fatalf("%s lacks %q", role, required)
 			}
+		}
+		if role == "authorization" && (!strings.Contains(unit, "User=ardents-authorization\n") || !strings.Contains(unit, "Group=ardents-authorization\n")) {
+			t.Fatal("Authorization principal differs")
 		}
 		command := " node " + role + " --retained-config " + p.Configuration
 		if role == "source" {

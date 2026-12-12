@@ -105,7 +105,7 @@ func openHistory(root string, binding Binding, fact *spending.FreshRoot, syncRoo
 		if len(names) != 0 {
 			return nil, errors.New("introduction history initialization requires vacant root")
 		}
-		initialization, err = fact.Begin(spending.Binding{NetworkID: binding.NetworkID, ProfileDigest: binding.ProfileDigest, ReceiverNodeID: binding.ReceiverNodeID, ReceiverDutyGeneration: binding.ReceiverDutyGeneration})
+		initialization, err = fact.BeginDuty(binding.NetworkID, binding.ProfileDigest, binding.ReceiverNodeID, binding.ReceiverDutyGeneration)
 		if err != nil {
 			return nil, err
 		}

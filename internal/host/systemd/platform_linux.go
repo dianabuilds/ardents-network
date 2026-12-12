@@ -13,7 +13,7 @@ import (
 // these detached properties supply neither Release permission nor domain join.
 func Infrastructure(ctx context.Context, role string) (observation.Properties, observation.Properties, error) {
 	switch role {
-	case "source", "forwarding", "issuer", "descriptor", "introduction", "join":
+	case "source", "forwarding", "issuer", "descriptor", "introduction", "join", "authorization":
 		return properties(ctx, "/org/freedesktop/systemd1/unit/ardents_2d"+role+"_2eservice", "Service")
 	default:
 		return nil, nil, ErrInput

@@ -312,7 +312,7 @@ func (o Owner) IssueCurrent(ctx context.Context, raw []byte, kind quota.Kind) Re
 		}
 	}()
 	b := s.binding
-	f := admission.Facts{Network: b.Network, Issuer: b.Issuer, Authority: b.Authority, Holder: request.Permission.HolderKey, Duty: b.Duty, DutyNotBefore: b.Start, DutyNotAfter: b.End, Class: request.Class, Count: uint32(len(request.BlindedRequests))}
+	f := admission.Facts{PermissionSigner: b.PermissionSigner, SignerCertificate: b.SignerCertificate, Network: b.Network, Issuer: b.Issuer, Authority: b.Authority, Holder: request.Permission.HolderKey, Duty: b.Duty, DutyNotBefore: b.Start, DutyNotAfter: b.End, Class: request.Class, Count: uint32(len(request.BlindedRequests))}
 	checkDuty := func(retained bool) (time.Time, error) {
 		at, err := o.observeBoundDuty(retained)
 		if err != nil {
@@ -332,7 +332,7 @@ func (o Owner) IssueCurrent(ctx context.Context, raw []byte, kind quota.Kind) Re
 		if err != nil {
 			return time.Time{}, err
 		}
-		if at.Before(request.Permission.NotBefore) || !at.Before(request.Permission.NotAfter) {
+		if !request.IssuableAt(at) {
 			return time.Time{}, issuance.ErrValidity
 		}
 		return at, ctx.Err()

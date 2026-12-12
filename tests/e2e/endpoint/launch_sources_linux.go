@@ -4,6 +4,8 @@ package endpoint
 
 import (
 	"fmt"
+	epochfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
+	"github.com/dianabuilds/ardents-network/tests/networkfixture"
 	"net"
 	"os"
 	"path/filepath"
@@ -20,8 +22,13 @@ type launchSources struct {
 	Pins             [2][32]byte
 }
 
+type launchHistory struct {
+	previous []epochfixture.ObservedEpoch
+	profile  []byte
+}
+
 // StartLaunchSources seeds and starts two independent Sources for the installed Endpoint.
-func StartLaunchSources(t testing.TB, base, etcDir string, config state.Config, epoch []byte, inputs, materials [][]byte) launchSources {
+func StartLaunchSources(t testing.TB, base, etcDir string, config state.Config, epoch []byte, inputs, materials [][]byte, history ...launchHistory) launchSources {
 	t.Helper()
 	// Source credential pair below /etc/ardents: cert root-owned public, key
 	// service-owned private (chowned after provision creates the account). Both
@@ -59,11 +66,18 @@ func StartLaunchSources(t testing.TB, base, etcDir string, config state.Config, 
 		cfg := config
 		cfg.Root = filepath.Join(base, fmt.Sprintf("source-state-%d", i))
 		cfg.LocalRoleStateRoot = filepath.Join(base, fmt.Sprintf("source-roles-%d", i))
+		if len(history) != 0 {
+			networkfixture.SeedObservedHistory(t, cfg, history[0].previous)
+
+		}
 		seed, err := state.Open(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, acceptErr := seed.AcceptEpoch(t.Context(), epoch, inputs, materials)
+		if acceptErr == nil && len(history) != 0 {
+			_, acceptErr = seed.AcceptClosedProfile(history[0].profile)
+		}
 		closeErr := seed.Close()
 		if acceptErr != nil || closeErr != nil {
 			t.Fatal(acceptErr, closeErr)

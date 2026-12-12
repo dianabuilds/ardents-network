@@ -78,6 +78,8 @@ func prepare(ctx context.Context, role string, flags map[string]string) error {
 		plan["hosting_root"], plan["work"], plan["termination"] = root, work, termination
 	}
 	switch role {
+	case "authorization":
+		plan["signer_inventory"], plan["enrollment_root"] = flags["signer-inventory"], flags["enrollment-root"]
 	case "descriptor":
 		plan["descriptor_root"] = flags["descriptor-root"]
 	case "introduction":
@@ -118,6 +120,9 @@ func preparePlanRole(role string, flags map[string]string) (profile string, root
 		profile = nodeplan.ForwardingProfile
 	case "join":
 		profile = nodeplan.JoinProfile
+	case "authorization":
+		profile = nodeplan.AuthorizationProfile
+		roots = append(roots, flags["signer-inventory"], flags["enrollment-root"])
 	case "descriptor":
 		if !pathsyntax.IsCleanAbsolute(flags["descriptor-root"]) {
 			return "", nil, nil, bootstrap, bad
@@ -163,6 +168,9 @@ func preparePlanGrammar(role string, raw []byte) error {
 		return err
 	case "join":
 		_, err := nodeplan.DecodeJoinPlan(raw)
+		return err
+	case "authorization":
+		_, err := nodeplan.DecodeAuthorizationPlan(raw)
 		return err
 	case "descriptor":
 		_, err := nodeplan.DecodeDescriptorPlan(raw)

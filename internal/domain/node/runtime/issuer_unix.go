@@ -156,7 +156,7 @@ func listenIssuer(ctx context.Context, config IssuerConfig, retained bool) (_ *I
 		return nil, errors.Join(errors.New("original issuing roots unavailable"), f.issuing.Err())
 	}
 	binding := receivingBinding(view, m)
-	if err := f.openReceiving(retained, binding, func() (receiving.Observation, error) { return f.observeReceiving(binding) }); err != nil {
+	if err := f.openReceiving(retained, binding); err != nil {
 		return nil, err
 	}
 	if _, err := f.current(); err != nil {
@@ -228,7 +228,7 @@ func (f *issuerInvocation) observeIssuance() (admission.AuthorityFacts, time.Tim
 	if err != nil || m.NodeID != f.config.Authority.Duty.NodeID || m.RoleDomain != 2 || m.Subrole != 6 || m.DutyGeneration != p.IssuerDutyGeneration || m.PublicKey != f.config.Issuance.KeyBinding.Signer {
 		return admission.AuthorityFacts{}, time.Time{}, f.failedObservation(errors.Join(errors.New("original issuing member changed"), err), "network")
 	}
-	return admission.FactsFromNetworkProfile(p), view.ObservedAt(), nil
+	return admission.IssuerFactsFromNetworkProfile(p), view.ObservedAt(), nil
 }
 
 func (f *issuerInvocation) admit(ctx context.Context, c receiver.Channel, raw []byte) (receiving.Grant, error) {

@@ -41,7 +41,7 @@ func (c Channel) HoldIssuerReservation(work, terminal func() error) (func() erro
 		}
 		return err
 	}
-	if c.Hello.Purpose != ardp.PurposeIssuer || c.capacity == nil || work == nil || terminal == nil {
+	if !c.Hello.Purpose.AdmissionService() || c.capacity == nil || work == nil || terminal == nil {
 		release, err := c.HoldReservation(returnBoth)
 		return release, errors.Join(err, errors.New("route Issuer termination capacity unavailable"))
 	}
@@ -95,7 +95,7 @@ func (c Channel) HoldReservation(release func() error) (func() error, error) {
 	c.capacity.mu.Lock()
 	defer c.capacity.mu.Unlock()
 	c.capacity.returns = append(c.capacity.returns, r)
-	if c.Hello.Purpose == ardp.PurposeIssuer && c.capacity.issuerTerminal == nil {
+	if c.Hello.Purpose.AdmissionService() && c.capacity.issuerTerminal == nil {
 		return r.request, errors.New("route Issuer termination capacity unavailable")
 	}
 	if c.Hello.Purpose == ardp.PurposeDataJoin {

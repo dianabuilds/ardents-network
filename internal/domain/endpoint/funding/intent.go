@@ -12,7 +12,7 @@ import (
 // NetworkFacts returns detached facts for one observation, never a live permit.
 func NetworkFacts(view network.RuntimeView) (admission.AuthorityFacts, time.Time, error) {
 	profile := view.Profile()
-	facts := admission.FactsFromNetworkProfile(profile)
+	facts := admission.IssuerFactsFromNetworkProfile(profile)
 	now := view.ObservedAt()
 	return facts, now, facts.ValidateAt(now)
 }

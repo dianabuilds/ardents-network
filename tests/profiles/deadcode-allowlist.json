@@ -233,6 +233,16 @@
       "rationale": "The independent assignment, commitment and signing helpers construct authenticated State for successor Network, Route and native provisioning tests. They are test composition only.",
       "owner": "Product Owner and Codex; test composition",
       "retirement": "Remove the exact entries when their signed-State fixtures are retired or a separately accepted fixture command consumes them."
+    },
+    {
+      "symbols": [
+        "tests/epochfixture/network.IdleAdmissionHistory",
+        "tests/networkfixture.SeedObservedHistory"
+      ],
+      "classification": "Signed idle-history qualification inputs",
+      "rationale": "The installed Endpoint and two TLS Sources use these test fixtures to start with different retained signed histories across 48 hours of simulated idle. No product command fabricates that history.",
+      "owner": "Installed Endpoint qualification",
+      "retirement": "Remove when the last idle-history qualification profile retires or stops generating signed history."
     }
   ],
   "production": {
@@ -703,6 +713,28 @@
         "rationale": "The shared process fixture reserves and probes each selected Carrier's protocol and the native certificate chain builder takes a Carrier. Their callers are scenario test files under Linux or native build tags that the production analysis of this platform excludes; both selected Carriers run their scenarios through these helpers.",
         "owner": "Route Carrier selection (#1081); tests/e2e/node/processfixture and the native signing chain",
         "retirement": "Remove each exact entry with its last fixture caller."
+      },
+      {
+        "symbols": [
+          "tests/e2e/endpoint.DelegateJourneyPermissionSigner",
+          "tests/e2e/endpoint.PacedJourneyOutput",
+          "tests/e2e/endpoint.journeyPacedOutput.Write",
+          "tests/e2e/endpoint.prepareIdleJourney",
+          "tests/e2e/endpoint.waitJourneyBytes"
+        ],
+        "classification": "Installed file consumer and historical preparation fixtures",
+        "rationale": "The tagged journey controller delegates the test Permission signer through offline Custody, prepares retained Endpoint history before simulated idle and paces CLI output to cross real Permission expiry. The installed test executable drives these helpers.",
+        "owner": "Installed Endpoint qualification",
+        "retirement": "Remove when the corresponding installed native scenario or its fixture retires."
+      },
+      {
+        "symbols": [
+          "tests/e2e/node/processfixture.StartRouteReceiver"
+        ],
+        "classification": "Installed receiving duty process fixture",
+        "rationale": "The tagged Endpoint tests launch an actual receiving duty as a compiled ardents-next process. The production command has no fixture launcher.",
+        "owner": "Installed Node process qualification",
+        "retirement": "Remove when the installed tests no longer launch the receiving duty through this fixture."
       }
     ],
     "windows-amd64": [
@@ -2686,6 +2718,92 @@
         "rationale": "The real Node provisioning and Release signing callers retain their Linux custody boundary. The pure codec is portable and directly tested on all mandatory platforms, but Windows production still refuses before native file effects.",
         "owner": "Offline Node provisioning, Release signing and encoding/ed25519key",
         "retirement": "Remove each exact entry when a supported Windows production caller reaches the codec or the codec is retired."
+      },
+      {
+        "symbols": [
+          "internal/domain/network/state.State.RefreshAtStartup"
+        ],
+        "classification": "Portable signed history recovery at installed Endpoint startup",
+        "rationale": "The Linux Endpoint participant waits for missing history on its original invocation. Windows has no installed participant. Portable tests exercise both the temporary history gap and retained conflict against two TLS Sources.",
+        "owner": "Network State and installed Endpoint startup",
+        "retirement": "Remove when Windows production starts a participant through this operation or the operation retires. Linux production and Windows tests must continue to reach it."
+      },
+      {
+        "symbols": [
+          "internal/domain/admission/authorization.InitialHistory",
+          "internal/domain/admission/authorization.Intent.CheckGrant",
+          "internal/domain/admission/authorization.Intent.Commitment",
+          "internal/domain/admission/authorization.Intent.Prove",
+          "internal/domain/admission/authorization.NewActivation",
+          "internal/domain/admission/authorization.NewGrant",
+          "internal/domain/admission/authorization.NewStatus",
+          "internal/domain/admission/authorization.VerifyActivation",
+          "internal/domain/admission/authorization.decodeCanonical",
+          "internal/domain/admission/authorization.decodeRequest",
+          "internal/domain/admission/authorization.encodeHistory",
+          "internal/domain/admission/authorization.enrollment.charge",
+          "internal/domain/admission/authorization.freshCredits",
+          "internal/domain/admission/authorization.journal.decide",
+          "internal/domain/admission/authorization.journal.eligibleResponse",
+          "internal/domain/admission/authorization.journal.registered",
+          "internal/domain/admission/authorization.newIntent",
+          "internal/domain/admission/authorization.nextHistory",
+          "internal/domain/admission/authorization.proofTranscript",
+          "internal/domain/admission/authorization.request.body",
+          "internal/domain/admission/authorization.request.sign",
+          "internal/domain/admission/authorization.request.valid"
+        ],
+        "classification": "Installed Admission signer and activation",
+        "rationale": "The Linux signer process owns the durable enrollment journal and validates exporter-bound requests. The installed Linux Endpoint drives activation, status and grants. Windows has neither installed process. The retained-store and live Bootstrap profiles exercise these operations on Linux.",
+        "owner": "Admission authorization",
+        "retirement": "Remove each symbol when its production or native-test caller becomes reachable on Windows, or when that operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/network.RuntimeView.AuthorizationNodeID",
+          "internal/domain/route/ardp.Purpose.AdmissionService",
+          "internal/domain/route/prefix.BootstrapPrefix.Permission",
+          "internal/domain/route/prefix.Prefix.Permission",
+          "internal/domain/route/prefix.Prefix.exchangePermissionOrBatch",
+          "internal/domain/route/prefix.SourceHandle.Permission",
+          "internal/domain/route/role.RequestPermission",
+          "internal/domain/route/role.ServePermission",
+          "internal/domain/route/role.finishPermissionExchange",
+          "internal/domain/route/role.permissionEnvelope",
+          "internal/domain/route/role.permissionSize",
+          "internal/domain/route/role.readPermissionFrame",
+          "internal/domain/route/role.sendPermissionFrame",
+          "internal/domain/route/selection.Leg.AuthorizationDuty",
+          "internal/domain/route/selection.Leg.pinnedDuty"
+        ],
+        "classification": "Protected path to the selected authorization duty",
+        "rationale": "The Linux installed Endpoint and receiving duty open the pinned authorization destination through the restricted Bootstrap or funded Source. The installed signer tests exercise each Carrier. Windows excludes the receiving duty and installed Endpoint composition.",
+        "owner": "Route and Network",
+        "retirement": "Remove each symbol when its corresponding Windows caller is reachable or the authorization operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/admission.IssuingCohort",
+          "internal/domain/admission/stock.Preparation.CanIssue",
+          "internal/domain/admission/stock.Preparation.ObtainPermission",
+          "internal/domain/admission/stock.permission.pruneExpired",
+          "internal/domain/endpoint/funding.Flow.missingIssuerControls",
+          "internal/domain/endpoint/funding.Flow.obtain",
+          "internal/domain/endpoint/funding.paidControlRefill"
+        ],
+        "classification": "Enrolled Endpoint stock and paid refill",
+        "rationale": "The installed Linux Reader and Publisher request scoped grants and obtain missing stock on their original Source. Flow.fundMissing calls paidControlRefill for the paid grant. Windows omits the installed Endpoint and its funding composition. The portable TestPaidControlRefill exercises the replacement counts on Windows.",
+        "owner": "Endpoint funding and Admission stock",
+        "retirement": "Remove when the matching Windows installed consumer reaches the symbol or the funding operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/admission/spending.FreshRoot.BeginDuty"
+        ],
+        "classification": "Fresh Introduction duty root",
+        "rationale": "The Unix Introduction slot history consumes the original duty initialization on a fresh protected root. Windows excludes that filesystem owner.",
+        "owner": "Admission spending and Route Introduction",
+        "retirement": "Remove when Windows opens this duty root or the initializer is retired."
       }
     ]
   },
@@ -2809,6 +2927,54 @@
         "rationale": "These non-Linux refusal stubs close the compile gap flagged by the Cohort 2b endpoint boundary review (PR #860). Their only consumers and tests are the Linux endpoint byte-stream composition; Windows excludes that Linux-only composition and refuses native byte-stream launch, so the stubs are fully-dead in the windows-amd64 native-tag analysis only. This is reviewed platform-native coverage, not unreviewed test-only dead; Linux native-tag test analysis remains empty.",
         "owner": "Product Owner and Codex; Execution worker capability port (#866)",
         "retirement": "Remove each exact Windows entry when the endpoint byte-stream composition is de-tagged onto a selected genuine native test or production path, or when the owning operation is retired. The Linux native-tag test analysis must remain empty."
+      },
+      {
+        "symbols": [
+          "internal/domain/admission/authorization.InitialHistory",
+          "internal/domain/admission/authorization.Intent.CheckGrant",
+          "internal/domain/admission/authorization.Intent.Commitment",
+          "internal/domain/admission/authorization.Intent.Prove",
+          "internal/domain/admission/authorization.NewActivation",
+          "internal/domain/admission/authorization.NewGrant",
+          "internal/domain/admission/authorization.NewStatus",
+          "internal/domain/admission/authorization.VerifyActivation",
+          "internal/domain/admission/authorization.decodeCanonical",
+          "internal/domain/admission/authorization.decodeRequest",
+          "internal/domain/admission/authorization.encodeHistory",
+          "internal/domain/admission/authorization.enrollment.charge",
+          "internal/domain/admission/authorization.freshCredits",
+          "internal/domain/admission/authorization.journal.decide",
+          "internal/domain/admission/authorization.journal.eligibleResponse",
+          "internal/domain/admission/authorization.journal.registered",
+          "internal/domain/admission/authorization.newIntent",
+          "internal/domain/admission/authorization.nextHistory",
+          "internal/domain/admission/authorization.proofTranscript",
+          "internal/domain/admission/authorization.request.body",
+          "internal/domain/admission/authorization.request.sign",
+          "internal/domain/admission/authorization.request.valid"
+        ],
+        "classification": "Installed Admission signer and activation",
+        "rationale": "The Linux signer process owns the durable enrollment journal and validates exporter-bound requests. The installed Linux Endpoint drives activation, status and grants. Windows has neither installed process. The retained-store and live Bootstrap profiles exercise these operations on Linux.",
+        "owner": "Admission authorization",
+        "retirement": "Remove each symbol when its production or native-test caller becomes reachable on Windows, or when that operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/role.ServePermission"
+        ],
+        "classification": "Protected path to the selected authorization duty",
+        "rationale": "The Linux installed Endpoint and receiving duty open the pinned authorization destination through the restricted Bootstrap or funded Source. The installed signer tests exercise each Carrier. Windows excludes the receiving duty and installed Endpoint composition.",
+        "owner": "Route and Network",
+        "retirement": "Remove each symbol when its corresponding Windows caller is reachable or the authorization operation retires."
+      },
+      {
+        "symbols": [
+          "tests/epochfixture/network.IdleAdmissionHistory"
+        ],
+        "classification": "Installed idle-history fixture",
+        "rationale": "Only the Linux two-guest and Bootstrap qualification scenarios build the historical test chain. Windows excludes those native test executables.",
+        "owner": "Installed Endpoint qualification",
+        "retirement": "Remove when a Windows test consumes the fixture or the last native idle scenario retires."
       }
     ]
   }

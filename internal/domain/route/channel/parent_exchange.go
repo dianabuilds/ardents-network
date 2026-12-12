@@ -137,6 +137,9 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		s.Retire(caller.Err())
 		return caller.Err()
 	case <-s.ctx.Done():
+		// The physical deadline can fire before the reader seals the parent.
+		// Retire the unacknowledged ADMIT before releasing this exchange.
+		s.Retire(s.ctx.Err())
 		s.mu.Lock()
 		failure := s.failure
 		s.mu.Unlock()

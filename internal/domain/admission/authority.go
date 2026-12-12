@@ -15,6 +15,8 @@ type AuthorityFacts struct {
 	NetworkID, StateGeneration, StateDigest [32]byte
 	Digest, IssuanceAuthorityKey            [32]byte
 	IssuerNodeID                            [32]byte
+	PermissionSignerKey                     [32]byte
+	PermissionDelegation                    [issuerprofile.PermissionDelegationSize]byte
 	IssuerDutyGeneration                    uint64
 	Epoch                                   uint64
 	NotBefore, NotAfter                     time.Time
@@ -40,6 +42,12 @@ func (p AuthorityFacts) ValidateAt(now time.Time) error {
 	for i, k := range p.TokenKeys[:p.TokenKeyCount] {
 		keys[i] = issuerprofile.Key{Class: k.Class, Window: uint64(k.WindowStart.Unix()), SPKI: k.SPKI[:]}
 	}
+	if p.PermissionSignerKey != [32]byte{} {
+		if p.PermissionSignerKey == p.IssuanceAuthorityKey {
+			return errors.New("delegated signer equals offline authority")
+		}
+		return issuerprofile.ValidateShortCohorts(p.NotBefore, p.NotAfter, keys)
+	}
 	return issuerprofile.ValidateCohorts(p.NotBefore, p.NotAfter, keys)
 }
 
@@ -48,11 +56,36 @@ func (p AuthorityFacts) ValidateAt(now time.Time) error {
 // authority. Callers must observe the original State at each required effect.
 // An oversized inventory yields zero, non-accepting facts.
 func FactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts {
+	// The hourly allocation projection cannot consume a delegated mandate.
+	if profile.PermissionSignerKey != [32]byte{} || profile.ScheduleSignerKey != [32]byte{} || profile.AuthorizationNodeID != [32]byte{} {
+		return AuthorityFacts{}
+	}
+	return copyAuthorityFacts(profile)
+}
+
+// IssuerFactsFromNetworkProfile carries the independent signer pin to the
+// Issuer. The retained ledger verifies the original offline certificate.
+// Callers obtain the profile from their current Network observation.
+func IssuerFactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts {
+	if profile.PermissionSignerKey == [32]byte{} {
+		// The hourly projection also rejects a partial delegation.
+		return FactsFromNetworkProfile(profile)
+	}
+	if profile.ScheduleSignerKey == [32]byte{} || profile.AuthorizationNodeID == [32]byte{} ||
+		profile.AuthorizationNodeID == profile.IssuerNodeID || profile.ScheduleSignerKey == profile.PermissionSignerKey || profile.PermissionSignerKey == profile.IssuanceAuthorityKey ||
+		profile.ScheduleSignerKey == profile.IssuanceAuthorityKey {
+		return AuthorityFacts{}
+	}
+	return copyAuthorityFacts(profile)
+}
+
+func copyAuthorityFacts(profile network.ProfileFacts) AuthorityFacts {
 	if len(profile.TokenKeys) > len((AuthorityFacts{}).TokenKeys) {
 		return AuthorityFacts{}
 	}
 	authority := AuthorityFacts{
-		NetworkID:            profile.Network,
+		NetworkID:           profile.Network,
+		PermissionSignerKey: profile.PermissionSignerKey, PermissionDelegation: profile.PermissionDelegation,
 		StateGeneration:      profile.Generation,
 		StateDigest:          profile.EpochDigest,
 		Digest:               profile.Digest,
@@ -72,4 +105,25 @@ func FactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts {
 		}
 	}
 	return authority
+}
+
+// IssuingCohort selects the newest scheduled class-key interval at now.
+// The delegated schedule is anchored at the signed profile's first second.
+func IssuingCohort(start, now time.Time, delegated bool) time.Time {
+	if !delegated {
+		return now.UTC().Truncate(time.Hour)
+	}
+	if now.Before(start) {
+		return time.Time{}
+	}
+	return start.UTC().Add(now.Sub(start).Truncate(30 * time.Minute))
+}
+
+// RedeemableCohort checks the remaining lifetime of an already issued token.
+// Callers separately check current authority and the exact signed key inventory.
+func RedeemableCohort(window, now time.Time, delegated bool) bool {
+	if !delegated {
+		return window == now.UTC().Truncate(time.Hour)
+	}
+	return !now.Before(window) && now.Before(window.Add(32*time.Minute))
 }

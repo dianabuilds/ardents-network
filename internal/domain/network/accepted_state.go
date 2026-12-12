@@ -31,6 +31,33 @@ func BindAcceptedState(epoch EpochFacts, generation [32]byte, profile ProfileFac
 	return AcceptedState{epoch: epoch, profile: profile.copied(), membership: membership}, nil
 }
 
+// SameRecoveryDuties compares retained duties across authenticated Epochs.
+// Recovery may inspect expired history. Live use still requires Observe.
+func (previous *AcceptedState) SameRecoveryDuties(next *AcceptedState) bool {
+	if previous == nil || next == nil || previous.epoch.Network != next.epoch.Network {
+		return false
+	}
+	a, b := &previous.profile, &next.profile
+	if a.PermissionSignerKey != b.PermissionSignerKey || a.ScheduleSignerKey != b.ScheduleSignerKey ||
+		a.AuthorizationNodeID != b.AuthorizationNodeID || a.IssuanceAuthorityKey != b.IssuanceAuthorityKey ||
+		a.IssuerNodeID != b.IssuerNodeID {
+		return false
+	}
+	old, members := previous.membership.members, next.membership.members
+	if len(old) == 0 || len(old) != len(members) {
+		return false
+	}
+	for i := range members {
+		p, m := &old[i], &members[i]
+		if p.NodeID != m.NodeID || p.PublicKey != m.PublicKey || p.FamilyID != m.FamilyID ||
+			p.DutyGeneration != m.DutyGeneration || p.RoleDomain != m.RoleDomain ||
+			p.Subrole != m.Subrole || p.CarrierProfile != m.CarrierProfile {
+			return false
+		}
+	}
+	return true
+}
+
 // RuntimeView is an immutable, bounded observation, never an operation lease.
 // Consumers must obtain a new observation at their existing admission points.
 type RuntimeView struct {
@@ -60,6 +87,11 @@ func (view RuntimeView) Profile() ProfileFacts { return view.accepted.profile.co
 // token-key inventory; identity-only callers avoid the program-sized copy
 // (audit NW-2).
 func (view RuntimeView) ProfileBinding() ProfileBinding { return view.accepted.profile.ProfileBinding }
+
+// AuthorizationNodeID is the sole signed destination of a Permission exchange.
+func (view RuntimeView) AuthorizationNodeID() [32]byte {
+	return view.accepted.profile.AuthorizationNodeID
+}
 
 // IssuerNodeID returns the profile-selected issuer identity without copying
 // the token-key inventory (audit NW-2). Live duty remains a separate Member
