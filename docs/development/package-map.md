@@ -247,6 +247,8 @@ a child or sibling package an import.
 | internal/host/worker | internal/host/cgroup/events | `cleanup_scope_linux.go`, `cleanup_linux.go` |
 | tests/e2e/endpointinstalled | internal/application/endpointstream/client | `journey_participant_native_linux_test.go` |
 | tests/e2e/service | internal/domain/admission | `admission_custody_process_test.go` |
+| tests/e2e/service | internal/domain/publication/durable | `publication_consumption_linux_test.go` |
+| tests/e2e/service | internal/domain/publication/instance | `publication_consumption_linux_test.go` |
 | tests/e2e/service | internal/domain/publication | `headless_instance_acquisition_process_test.go`, `service_custody_process_linux_test.go` |
 | cmd/ardents-custody | internal/host/commandoutput | `main.go` |
 | cmd/ardents-next | internal/host/commandoutput | `command.go`, `diagnostic_timeline.go`, `document_command.go`, `main.go` |
@@ -284,7 +286,7 @@ test-only grants need not all be used today.
 | Test directory | Permitted project packages |
 | --- | --- |
 | all unregistered test directories | `internal/application/administration`, `internal/application/filetransfer`, `internal/application/endpointstream`, `internal/architecture`, `internal/command/launch`, `internal/diagnostics/measurement`, `internal/diagnostics/runtimeevent`, `internal/diagnostics/telemetry`, `internal/diagnostics/timeline`, `tests/diagnostics/heapdump`, `tests/e2e/admissioncli`, `tests/e2e/endpointcli`, `tests/e2e/endpointinstalled`, `tests/e2e/nodeinstalled`, `tests/e2e/routeprocess`, `tests/epochfixture/assignment`, `tests/epochfixture/merkle`, `tests/epochfixture/network` |
-| tests/e2e/service | `internal/domain/admission`, `internal/domain/publication` |
+| tests/e2e/service | `internal/domain/admission`, `internal/domain/publication`, `internal/domain/publication/durable`, `internal/domain/publication/instance` |
 
 ## External test self imports
 
@@ -1139,7 +1141,7 @@ Git history; no current package may import or start a lab Module.
 | `internal/host/process` | `package process` | Class: platform adapter. Retains the actual Endpoint invocation facts, independently observes Source principal quiescence, checks the unprivileged process credentials for Source State preparation and repair,. Endpoint launch, Source State repair and platform pre-start consume the native observations. CLI entry points use portable first-interrupt cancellation with the default disposition restored before cleanup. | `internal/encoding/hex32`, `internal/host/pathsyntax`, Standard library |
 | `internal/domain/endpoint/generation` | `package generation` | Class: domain. Owns Endpoint generation inventory, exclusive creation/sealing and independent retained snapshots. Real consumer is Endpoint launch. | `internal/encoding/hex32`, `internal/host/durablefile`, `internal/host/pathsyntax`, Standard library |
 
-The exact Service Custody process scenario `tests/e2e/service/service_custody_process_linux_test.go` imports only pure `internal/domain/publication` beyond the existing process mechanisms. It drives built `ardents-next` host request/acceptance and real no-echo `ardents-custody` Authority/issuance commands, with no Instance import or fixture signing authority. `internal/domain/custody/command/service_authority.go` now consumes `internal/domain/custody` directly; the former Service backend is not called.
+Only `tests/e2e/service/publication_consumption_linux_test.go` reopens the two roots and consumes each command-accepted generation through the production Binding. It supplies no approval or signing input. The exact Service Custody process scenario `tests/e2e/service/service_custody_process_linux_test.go` imports only pure `internal/domain/publication` beyond the existing process mechanisms. It drives built `ardents-next` host request/acceptance and real no-echo `ardents-custody` Authority/issuance commands, with no Instance import or fixture signing authority. `internal/domain/custody/command/service_authority.go` now consumes `internal/domain/custody` directly; the former Service backend is not called.
 
 The Direct-Origin Source adapter in `internal/domain/network/source/command/serve_linux.go` calls
 `internal/domain/network/source/serving` for `serve` and `serve-retained` and projects
