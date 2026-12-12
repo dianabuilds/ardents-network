@@ -282,3 +282,34 @@ jobs:
         run: python scripts/test-guest-clock.py go test ./tests/e2e/service -run '^Test(AdmissionCustody(BuiltTerminalIssuesCanonicalPermissionAndRetainsRetry|TerminalInterruptJoinsWithoutRecord)|ConPTYReceiptSuffix)$' -count=1 -timeout=3m
       - name: Check portable Source refusals against the compiled command
         run: go test ./tests/e2e/source -run '^TestCompiledSourceUnsupportedPlatformRefusesBeforePlanEffects$' -count=1
+
+  measure-output-runtime:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/t36-output-runtime'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Compare output helper environment on isolated runner
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python scripts/measure-output-runtime.py
+          else
+            python3 scripts/measure-output-runtime.py
+          fi
