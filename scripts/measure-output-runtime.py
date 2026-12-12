@@ -25,7 +25,10 @@ if WIN:
         mem.cb=ctypes.sizeof(mem)
         if not kernel.K32GetProcessMemoryInfo(h,ctypes.byref(mem),mem.cb) or mem.peak==0:
             raise RuntimeError("Windows peak working set unavailable")
-        return (ts[2].value+ts[3].value)/10000,mem.peak/1024
+        cycles=ctypes.c_ulonglong()
+        if not kernel.QueryProcessCycleTime(h,ctypes.byref(cycles)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return (ts[2].value+ts[3].value)/10000,mem.peak/1024,cycles.value
 
 def build(d,mode):
     out=d/mode
@@ -63,7 +66,7 @@ def build(d,mode):
     subprocess.run(["go","test","-overlay",str(overlay),"./internal/host/commandoutput","./tests/e2e/service","-run","^Test(CommandOutputHelper|CanceledPrepared.*|Output.*|CLIOutput.*|BlockingOutput.*|BorrowedPipe.*|NativeOutput.*)$","-count=1","-timeout=4m"],env=env,check=True)
     print("LIFETIME PASS",mode,flush=True)
 
-def helper(path,size,mode):
+def helper(path,size,mode,peak=False):
     data=DATA[size]
     env={} if mode=="A" else {"GOMAXPROCS":"1"}
     args=[str(path),"--internal-write-output",str(size)]
@@ -73,13 +76,18 @@ def helper(path,size,mode):
         inp,feed=pipe()
         reply,status=pipe()
         reader,target=pipe()
-        start=time.monotonic_ns()
+        start=time.perf_counter_ns()
         if WIN:
             proc=subprocess.Popen(args,stdin=inp,stdout=target,stderr=status,env=env)
         else:
             actions=[(os.POSIX_SPAWN_DUP2,f.fileno(),i) for f,i in ((inp,0),(status,1),(target,3))]
-            actions.append((os.POSIX_SPAWN_CLOSE,2))
+            if peak:
+                sample,observe=pipe()
+                actions.append((os.POSIX_SPAWN_DUP2,observe.fileno(),2))
+            else:
+                actions.append((os.POSIX_SPAWN_CLOSE,2))
             pid=os.posix_spawn(args[0],args,env,file_actions=actions,setsid=True)
+        if peak: observe.close()
         inp.close(); status.close(); target.close()
         try:
             remaining=memoryview(data)
@@ -94,24 +102,28 @@ def helper(path,size,mode):
                 code=proc.wait(timeout=12)
             else:
                 _,code,us=os.wait4(pid,0)
-        elapsed=(time.monotonic_ns()-start)/1e6
+        elapsed=(time.perf_counter_ns()-start)/1e6
         assert code==0 and encoded==bytes(4) and got==data,(code,len(encoded),len(got))
+        if peak:
+            line=sample.read()
+            assert line.startswith(b"VmHWM:") and line.endswith(b"kB")
+            return int(line.split()[1])
         if WIN:
-            cpu,rss=usage(proc)
+            cpu,rss,cycles=usage(proc)
         else:
             cpu=(us.ru_stime+us.ru_utime)*1e3
             rss=us.ru_maxrss/(1024 if sys.platform=="darwin" else 1)
-        return [elapsed,cpu,rss]
+        return [elapsed,cpu,rss]+([cycles] if WIN else [])
 
 def parent(d,cli,mode):
     nextcli=cli==CLI[0]
     args=[str(d/mode/(cli+SUFFIX))]+(["diagnostics","timeline"] if nextcli else ["verify-record"])
-    start=time.monotonic_ns()
+    start=time.perf_counter_ns()
     with subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={"OUTPUT_PARENT_MARKER":"present"}) as proc:
         out,err=proc.communicate(EVENT if nextcli else b"",timeout=15)
-        elapsed=(time.monotonic_ns()-start)/1e6
+        elapsed=(time.perf_counter_ns()-start)/1e6
         if WIN:
-            cpu,rss=usage(proc)
+            cpu,rss,cycles=usage(proc)
         else:
             err,sep,record=err.rpartition(b"\nOWN ")
             assert sep
@@ -121,11 +133,46 @@ def parent(d,cli,mode):
         assert (proc.returncode,out)==((0,ROW) if nextcli else (2,b""))
         assert (not err) if nextcli else bool(err)
         assert err==parent.outputs.setdefault(cli,err)
-        return [elapsed,cpu,rss]
+        return [elapsed,cpu,rss]+([cycles] if WIN else [])
 parent.outputs={}
 
+def linux_peak(d):
+    # Unlike wait4, VmHWM belongs to the executable's current address space.
+    # The snapshot builds are used only for this supplementary measurement.
+    out=d/"peak"
+    out.mkdir()
+    files={}
+    for cli in CLI:
+        src=Path("cmd",cli,"main.go").resolve()
+        dest=out/(cli+".go")
+        code=src.read_text()
+        assert code.count("syscall.Exit(code)")==1
+        code=code.replace('import (','import (\n"bytes"').replace("syscall.Exit(code)",r"""status,err:=os.ReadFile("/proc/self/status")
+            if err!=nil {syscall.Exit(96)}
+            for _,line:=range bytes.Split(status,[]byte{'\n'}) {
+                if bytes.HasPrefix(line,[]byte("VmHWM:")) {
+                    if _,err=os.Stderr.Write(line);err!=nil {syscall.Exit(97)}
+                    break
+                }
+            }
+            syscall.Exit(code)""")
+        dest.write_text(code)
+        files[str(src)]=str(dest)
+    overlay=out/"overlay.json"
+    overlay.write_text(json.dumps({"Replace":files}))
+    subprocess.run(["go","build","-overlay",str(overlay),"-trimpath","-buildvcs=false","-ldflags=-w","-o",str(out),*["./cmd/"+c for c in CLI]],check=True)
+    for phase in ("AA","AB"):
+        for cli in CLI:
+            for size in DATA:
+                samples=[[],[]]
+                for i in range(-2,N):
+                    for index in ([0,1] if i%2==0 else [1,0]):
+                        peak=helper(out/cli,size,phase[index],True)
+                        if i>=0: samples[index].append(peak)
+                print("OUTPUT_PEAK",json.dumps([phase,cli,size,samples],separators=(",",":")),flush=True)
+
 def run(d):
-    print("PROFILE",sys.platform,"pairs",N,flush=True)
+    print("PROFILE",sys.platform,"pairs",N,"clock",time.get_clock_info("perf_counter"),flush=True)
     ordinary=d/"ordinary"
     ordinary.mkdir()
     subprocess.run(["go","build","-trimpath","-buildvcs=false","-ldflags=-w","-o",str(ordinary),*["./cmd/"+c for c in CLI]],check=True)
@@ -153,6 +200,8 @@ def run(d):
                             if i>=0: samples[index].extend([[round(x,4) for x in row] for row in batch])
                     print("OUTPUT_SAMPLE",json.dumps([phase,cli,size,width,samples],separators=(",",":")),flush=True)
             print("PHASE COMPLETE",phase,flush=True)
+
+    if sys.platform=="linux": linux_peak(d)
 
 if __name__=="__main__":
     # Outer timeout also covers a stuck stdin, output reader or status pipe.
