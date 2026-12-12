@@ -26,9 +26,8 @@ import (
 )
 
 // TestNativeEndpointPlatformLedJourneyParticipant runs inside one guest manager.
-// It receives only public signed Network material and actual permission
-// requests/responses over the local fixture channel; no private key, live owner
-// or accepting flag crosses managers.
+// It exchanges public Network, Permission and Service Credential material
+// over the fixture channel. Private keys and live owners stay local.
 func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Fatal("journey participant requires a root driver inside its own manager")
@@ -70,6 +69,20 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 			t.Fatal("foreign fixture approval response")
 		}
 		return response.Body
+	}
+	var issueService func([]byte) []byte
+	if input.ServiceCredential {
+		if role != "publisher" || !input.Network.OnlineAdmission {
+			t.Fatal("unexpected Service Credential request")
+		}
+		issueService = func(request []byte) []byte {
+			endpointfixture.SendPairMessage(t, conn, endpointfixture.PairMessage{Operation: "service-credential", Role: role, Body: request})
+			answer := endpointfixture.ReceivePairMessage(t, conn)
+			if answer.Operation != "service-credential" || answer.Role != role || len(answer.Body) == 0 || len(answer.Body) > 1024 {
+				t.Fatal("invalid Service Credential response")
+			}
+			return answer.Body
+		}
 	}
 	exercise := func(participant endpointfixture.JourneyParticipant) {
 		original := participant.Original
@@ -295,6 +308,12 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				if err == nil || link != "" {
 					t.Fatal("withdrawn installed publisher still exposes a Link")
 				}
+			case "service-successor":
+				if role != "publisher" || participant.PrepareSuccessor == nil || original == participant.Original {
+					t.Fatal("explicit successor requires the restarted Publisher")
+				}
+				participant.PrepareSuccessor()
+				participant.PrepareSuccessor = nil
 			case "restart-enrolled":
 				if !input.Network.OnlineAdmission || len(participant.Registration) == 0 {
 					t.Fatal("automatic restart requires the original enrolled role")
@@ -319,7 +338,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 	if binary == "" {
 		binary = buildArdentsNext(t)
 	}
-	endpointfixture.RunJourneyParticipant(t, binary, base, etcDir, *input.Network, input.LargeTransfer, approve, exercise)
+	endpointfixture.RunJourneyParticipant(t, binary, base, etcDir, *input.Network, input.LargeTransfer, approve, issueService, exercise)
 }
 
 func journeyPeakRSS(t *testing.T, pid string) uint64 {

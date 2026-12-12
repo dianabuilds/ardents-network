@@ -92,6 +92,14 @@ starts each Endpoint, retains the approved inputs, verifies new service
 invocation IDs and requests a second file under the new invocations.
 That request needs a [successor Instance](../technical/endpoint-service-runtime.md#service-credential-and-publication-limit)
 after withdrawal. A fresh process alone cannot reopen the consumed generation.
+For this case the controller keeps one offline Service Authority in Custody
+across both invocations. Each public request needs its own terminal approval.
+The controller compares the request received over the fixture channel with
+the SHA-256 of the request reopened on the Publisher host and read separately
+over SSH. Each issuance uses the latest Custody record. Check the accepted
+Credential digest and generation, the unchanged Target and Network, and the
+second file's length and SHA-256. A successor requires a new Instance key and
+cannot start before the previous Credential's NotAfter.
 
 The separate `TestNativeInstalledAutomaticAdmissionFileExpiry` case drains a
 64 MiB file at 256 KiB/s. It requires the signer to issue another Permission

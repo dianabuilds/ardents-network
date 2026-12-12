@@ -3,6 +3,7 @@
 package endpoint
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -30,10 +31,11 @@ const (
 
 // JourneyParticipant describes the Original installed participant observed by the fixture.
 type JourneyParticipant struct {
-	Registration []byte
-	Base         string
-	Original     [3]string
-	Principals   [3]string
+	PrepareSuccessor func()
+	Registration     []byte
+	Base             string
+	Original         [3]string
+	Principals       [3]string
 }
 
 // RunJourneyParticipant provisions and platform-led-launches one
@@ -42,7 +44,7 @@ type JourneyParticipant struct {
 // no start-guard.json) and the S1 platform launch (platform main unit + canonical
 // workers, systemd start without root ACK, F-25 pre-start transfer).
 func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network SignedNetwork,
-	largeTransfer bool, approve func(base, role string, request []byte) []byte, exercise func(JourneyParticipant)) {
+	largeTransfer bool, approve func(base, role string, request []byte) []byte, issueService func([]byte) []byte, exercise func(JourneyParticipant)) {
 	t.Helper()
 	for _, dir := range []string{base, etcDir} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
@@ -171,7 +173,13 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 	}
 	InstallNativeUnit(t, requestPath, candidateBundle, program)
 	original := StartOriginalEndpoint(t)
-	InitializeInstalledServiceInstance(t, program, credential, base, network.NetworkID)
+	first := initialServiceInstance(t, program, credential, base, network.NetworkID, issueService)
+	var prepareSuccessor func()
+	if issueService != nil {
+		prepareSuccessor = func() {
+			installServiceInstance(t, program, credential, base, network.NetworkID, issueService, first, time.Hour)
+		}
+	}
 	var registration []byte
 	if network.OnlineAdmission {
 		name := os.Getenv(JourneyRoleEnv)
@@ -200,7 +208,13 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 		}
 	})
 	t.Logf("guest platform-led Endpoint reached Service readiness; MainPID=%s InvocationID=%s", original[0], original[1])
-	exercise(JourneyParticipant{Registration: registration, Base: base, Original: original, Principals: principals})
+	exercise(JourneyParticipant{PrepareSuccessor: prepareSuccessor, Registration: registration, Base: base, Original: original, Principals: principals})
+	if network.OnlineAdmission {
+		after, err := os.ReadFile(filepath.Join(installationRoot, "selection.json"))
+		if err != nil || !bytes.Equal(after, selection) {
+			t.Fatal("installed journey changed the original selection", err)
+		}
+	}
 }
 
 // DumpJourneyJournal logs the installed participant diagnostics.

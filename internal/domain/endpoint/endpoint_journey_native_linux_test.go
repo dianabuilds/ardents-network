@@ -148,7 +148,7 @@ func TestNativeEndpointRealHostPublication(t *testing.T) {
 		}
 		t.Log("real-host platform-led publish/link/withdraw completed within the finite publication deadlines")
 	}
-	endpointfixture.RunJourneyParticipant(t, commandBuild.Binary(t), base, etcDir, network, false, approve, exercise)
+	endpointfixture.RunJourneyParticipant(t, commandBuild.Binary(t), base, etcDir, network, false, approve, nil, exercise)
 }
 
 // TestNativeEndpointPlatformLedJourney is the outer controller. It provisions two
@@ -855,6 +855,10 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 	// fixture nonce and role, then send the public signed Network to both
 	// immediately so provisioning and platform-led launch proceed concurrently
 	// on the two hosts. Permission approvals are served serially afterwards.
+	var service *endpointfixture.JourneyServiceAuthority
+	if profile.restart {
+		service = endpointfixture.NewJourneyServiceAuthority(t, network.NetworkID)
+	}
 	bindParticipants := func() {
 		for range peers {
 			if tcp, ok := listener.(*net.TCPListener); ok {
@@ -888,14 +892,27 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			t.Logf("journey channel bound participant %d (%s) from %s", matched, roles[matched], conn.RemoteAddr())
 		}
 		for i := range peers {
-			endpointfixture.SendPairMessage(t, peers[i], endpointfixture.PairMessage{Operation: "network", Network: &network, LargeTransfer: streams != nil})
+			endpointfixture.SendPairMessage(t, peers[i], endpointfixture.PairMessage{Operation: "network", Network: &network, LargeTransfer: streams != nil, ServiceCredential: service != nil && i == 0})
 		}
+	}
+	issueCredential := func(generation uint64) {
+		conn := peers[0]
+		request := endpointfixture.ReceivePairMessage(t, conn)
+		if request.Operation != "service-credential" || request.Role != "publisher" || len(request.Body) == 0 || len(request.Body) > 1024 {
+			t.Fatal("missing Service Credential request")
+		}
+		digest := crossHostRun(t, participants, publisherSSH, "cat "+filepath.Join(bases[0], "bootstrap", fmt.Sprintf("service-%d.sha256", generation))+"\n")
+		response := service.Issue(t, request.Body, string(digest))
+		endpointfixture.SendPairMessage(t, conn, endpointfixture.PairMessage{Operation: request.Operation, Role: request.Role, Body: response})
 	}
 	var declared [2][3]string
 	var approvalRoots [2]string
 	admit := func(i int) [3]string {
 		conn := peers[i]
 		if profile.online {
+			if service != nil && i == 0 {
+				issueCredential(1)
+			}
 			ready := endpointfixture.ReceivePairMessage(t, conn)
 			if ready.Operation != "ready" || len(ready.Original[1]) != 32 || ready.Original[2] != "active" || len(ready.Body) == 0 || len(ready.Body) > 1024 {
 				t.Fatal("installed Endpoint did not return its public registration and original readiness")
@@ -974,6 +991,9 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		published := exchange(0, endpointfixture.PairMessage{Operation: publicationCommand, Stream: &streams[0]})
 		if published.Link == "" || published.Original != identities[0] {
 			t.Fatal("installed stream publisher supplied no Link for its original invocation")
+		}
+		if service != nil {
+			service.CheckLink(t, published.Link, 1)
 		}
 		started := time.Now()
 		performRead := func() endpointfixture.PairMessage {
@@ -1056,15 +1076,25 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			}
 		}
 		if profile.restart {
+			endpointfixture.SendPairMessage(t, peers[0], endpointfixture.PairMessage{Operation: "service-successor"})
+			issueCredential(2)
+			accepted := endpointfixture.ReceivePairMessage(t, peers[0])
+			if accepted.Operation != "service-successor" || accepted.Original != identities[0] || accepted.Failure != "" {
+				t.Fatal("restarted Publisher did not accept the successor")
+			}
 			small := endpointfixture.JourneyStream{Seed: 743, Bytes: restartedPublicationBytes}
 			link := exchange(0, endpointfixture.PairMessage{Operation: "file-publish", Stream: &small})
+			if link.Original != identities[0] || link.Failure != "" || link.Link == "" || link.Link != published.Link {
+				t.Fatal("restarted Publisher failed to publish under the original Target", link.Failure)
+			}
+			service.CheckLink(t, link.Link, 2)
 			empty := endpointfixture.JourneyStream{}
 			result := exchange(1, endpointfixture.PairMessage{Operation: "stream-connect", Link: link.Link, Stream: &empty})
 			expected := endpointfixture.NewJourneyStreamOutput()
 			if _, err := io.Copy(expected, small.Reader()); err != nil {
 				t.Fatal(err)
 			}
-			if link.Link == "" || link.Original != identities[0] || result.Original != identities[1] || result.Failure != "" || result.Proof == nil || *result.Proof != expected.Proof() {
+			if result.Original != identities[1] || result.Failure != "" || result.Proof == nil || *result.Proof != expected.Proof() || len(result.Body) != 0 {
 				t.Fatal("fresh invocations failed file verification", result.Failure)
 			}
 			if withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"}); withdrawn.Original != identities[0] || withdrawn.Failure != "" {

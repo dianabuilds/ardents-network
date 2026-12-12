@@ -25,13 +25,12 @@ import (
 func InstallRecoveryInstance(t *testing.T, network [32]byte) (instanceRoot, publicationRoot string, target [32]byte) {
 	t.Helper()
 	next := RecoveryPinnedCommand(t, "ardents-next", "ARDENTS_RECOVERY_INSTANCE_SHA256")
-	custody := RecoveryPinnedCommand(t, "ardents-custody", "ARDENTS_RECOVERY_CUSTODY_SHA256")
-	return issueRecoveryInstance(t, next, custody, network)
+	return issueRecoveryInstance(t, next, network)
 }
 
 // The same accepted native Instance is consumed by the recovered Publisher.
 // Both artifact-driven commands must finish successfully before Route starts.
-func issueRecoveryInstance(t *testing.T, next, custody string, network [32]byte) (instanceRoot, publicationRoot string, target [32]byte) {
+func issueRecoveryInstance(t *testing.T, next string, network [32]byte) (instanceRoot, publicationRoot string, target [32]byte) {
 	t.Helper()
 	directory := t.TempDir()
 	instanceRoot = filepath.Join(directory, "instance")
@@ -44,18 +43,34 @@ func issueRecoveryInstance(t *testing.T, next, custody string, network [32]byte)
 		Outcome string `json:"outcome"`
 		Request []byte `json:"request"`
 	}
-	if err := json.Unmarshal(prepared, &request); err != nil || request.Outcome != "instance-request-prepared" || !bytes.Equal(prepared, observed) {
+	if err := json.Unmarshal(observed, &request); err != nil || request.Outcome != "instance-request-prepared" || !bytes.Equal(prepared, observed) {
 		t.Fatal("Instance request is unavailable or changed after process reopen", err)
 	}
-	view, err := publication.ParseServiceRequest(request.Request)
-	if err != nil {
-		t.Fatal("Instance request could not be verified", err)
-	}
-	requestPath, responsePath := filepath.Join(directory, "request.bin"), filepath.Join(directory, "response.bin")
-	if err := os.WriteFile(requestPath, request.Request, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	authority := NewJourneyServiceAuthority(t, network)
+	response := authority.Issue(t, request.Request, fmt.Sprintf("%x", sha256.Sum256(request.Request)))
+	responsePath := filepath.Join(directory, "response.bin")
+	WriteStartupFile(t, responsePath, response, 0600)
+	accepted := recoveryInstanceCommand(t, next, "publication", "instance-accept", instanceRoot, responsePath)
+	checkInstanceAcceptance(t, accepted, authority.previous)
+	return instanceRoot, publicationRoot, authority.previous.Delegation().Target
+}
 
+// JourneyServiceAuthority belongs to the offline controller. Only a fresh
+// approved public request can advance its encrypted Custody record.
+type JourneyServiceAuthority struct {
+	custody                          string
+	bindings                         []string
+	network                          [32]byte
+	record, identity, public, target string
+	previous                         publication.Credential
+}
+
+// NewJourneyServiceAuthority creates one offline Service Authority per journey.
+func NewJourneyServiceAuthority(t *testing.T, network [32]byte) *JourneyServiceAuthority {
+	t.Helper()
+	custody := RecoveryPinnedCommand(t, "ardents-custody", "ARDENTS_RECOVERY_CUSTODY_SHA256")
+	directory := t.TempDir()
+	encoded := func(value [32]byte) string { return hex.EncodeToString(value[:]) }
 	bindings := []string{"--vault-root", filepath.Join(directory, "vault"), "--environment-commitment", encoded([32]byte{81}),
 		"--network-commitment", encoded(network), "--root-commitment", encoded([32]byte{83})}
 	created, err := recoveryCustodyCommand(t, custody, []recoveryCustodyInput{
@@ -76,10 +91,30 @@ func issueRecoveryInstance(t *testing.T, next, custody string, network [32]byte)
 	if authority.Schema != "ardents-service-authority-v1" || authority.RecordID == "" || authority.Identity == "" {
 		t.Fatal("Credential authority receipt is incomplete")
 	}
-	arguments := append([]string{"issue-service-credential"}, bindings...)
-	arguments = append(arguments, "--record", authority.RecordID, "--kind", "service", "--id-commitment", authority.Identity, "--request", requestPath, "--response", responsePath)
-	issued, err := recoveryCustodyCommand(t, custody, []recoveryCustodyInput{
-		{prompt: "service-request SHA-256", value: encoded(sha256.Sum256(request.Request))},
+	return &JourneyServiceAuthority{
+		custody: custody, bindings: bindings, network: network, record: authority.RecordID,
+		identity: authority.Identity, public: authority.Public, target: authority.Target,
+	}
+}
+
+// Issue requires an independently observed commitment on each invocation.
+func (a *JourneyServiceAuthority) Issue(t *testing.T, request []byte, approvedDigest string) []byte {
+	t.Helper()
+	view, err := publication.ParseServiceRequest(request)
+	if err != nil || view.NetworkID != a.network || fmt.Sprintf("%x", sha256.Sum256(request)) != approvedDigest {
+		t.Fatal("unconfirmed Service Instance request")
+	}
+	prior := a.previous.Delegation()
+	if prior.Generation != 0 && (view.InstancePublic == prior.Instance || view.NotBefore < prior.NotAfter.Unix() || time.Now().Before(prior.NotAfter)) {
+		t.Fatal("Service Instance successor is not eligible")
+	}
+	directory := t.TempDir()
+	requestPath, responsePath := filepath.Join(directory, "request.bin"), filepath.Join(directory, "response.bin")
+	WriteStartupFile(t, requestPath, request, 0600)
+	arguments := append([]string{"issue-service-credential"}, a.bindings...)
+	arguments = append(arguments, "--record", a.record, "--kind", "service", "--id-commitment", a.identity, "--request", requestPath, "--response", responsePath)
+	issued, err := recoveryCustodyCommand(t, a.custody, []recoveryCustodyInput{
+		{prompt: "service-request SHA-256", value: approvedDigest},
 		{prompt: "vault-unlock password:", value: recoveryCustodyPassword, secret: true},
 	}, arguments...)
 	if err != nil {
@@ -89,10 +124,14 @@ func issueRecoveryInstance(t *testing.T, next, custody string, network [32]byte)
 		Schema     string `json:"schema"`
 		Response   []byte `json:"response"`
 		Generation uint64 `json:"generation"`
+		RecordID   string `json:"record_id"`
+		Digest     string `json:"response_sha256"`
 	}
 	recoveryCustodyJSON(t, issued, "issue-service-credential", &response)
 	raw, err := os.ReadFile(responsePath)
-	if err != nil || response.Schema != "ardents-service-credential-response-v1" || response.Generation != 1 || !bytes.Equal(raw, response.Response) {
+	if err != nil || response.Schema != "ardents-service-credential-response-v1" ||
+		response.RecordID == "" || response.RecordID == a.record || response.Generation != prior.Generation+1 ||
+		response.Digest != fmt.Sprintf("%x", sha256.Sum256(raw)) || !bytes.Equal(raw, response.Response) {
 		t.Fatal("Credential command/file evidence differs", err)
 	}
 	credential, err := publication.VerifyServiceResponse(raw, view)
@@ -100,17 +139,21 @@ func issueRecoveryInstance(t *testing.T, next, custody string, network [32]byte)
 		t.Fatal("Credential could not be verified against the original request", err)
 	}
 	delegation := credential.Delegation()
-	if delegation.Generation != 1 || encoded(delegation.Authority) != authority.Public || encoded(delegation.Target) != authority.Target {
-		t.Fatal("Credential does not belong to the original Authority")
+	if delegation.Generation != response.Generation || hex.EncodeToString(delegation.Authority[:]) != a.public || hex.EncodeToString(delegation.Target[:]) != a.target {
+		t.Fatal("Credential does not belong to the original Authority and expected generation")
 	}
-	accepted := recoveryInstanceCommand(t, next, "publication", "instance-accept", instanceRoot, responsePath)
-	var acceptance struct {
-		Outcome string `json:"outcome"`
+	a.previous, a.record = credential, response.RecordID
+	return raw
+}
+
+// CheckLink binds the installed publication to the exact issued public evidence.
+func (a *JourneyServiceAuthority) CheckLink(t *testing.T, link string, generation uint64) {
+	t.Helper()
+	network, target, err := publication.ParseTargetLink(link)
+	issued := a.previous.Delegation()
+	if err != nil || network != a.network || target != issued.Target || generation != issued.Generation {
+		t.Fatal("published Link differs from issued Service Credential")
 	}
-	if err := json.Unmarshal(accepted, &acceptance); err != nil || acceptance.Outcome != "instance-response-accepted" {
-		t.Fatal("original Instance did not accept the issued Credential", err)
-	}
-	return instanceRoot, publicationRoot, delegation.Target
 }
 
 func recoveryCustodyJSON(t *testing.T, transcript []byte, operation string, result any) {
