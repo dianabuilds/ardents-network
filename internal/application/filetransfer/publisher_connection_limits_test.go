@@ -8,6 +8,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
@@ -107,6 +108,131 @@ func TestPublisherWorkerBoundsOpenAndActiveConnections(t *testing.T) {
 	if observer.maximum != 64 || observer.active != 0 || observer.total != 257 || observer.lastID != 513 || observer.invalidID {
 		t.Fatalf("Publisher stream accounting: max=%d active=%d total=%d last=%d invalid=%v", observer.maximum, observer.active, observer.total, observer.lastID, observer.invalidID)
 	}
+}
+
+type pendingPublisherRequest struct {
+	*publisherFixture
+	eof chan struct{}
+}
+
+func (s *pendingPublisherRequest) Read(p []byte) (int, error) {
+	select {
+	case <-s.eof:
+		return s.publisherFixture.Read(p)
+	case <-s.closed:
+		return 0, io.ErrClosedPipe
+	}
+}
+
+func TestPublisherWorkerOpensReadyRequestOnRelease(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		releasingFirst bool
+		secondWaiter   bool
+	}{
+		{name: "waiting first"},
+		{name: "releasing first", releasingFirst: true},
+		{name: "waiting on both sides", secondWaiter: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var observer *publisherFrameObservation
+				body := []byte("snapshot")
+				h := startPublisherHarness(t, body, func(conn net.Conn) io.ReadWriteCloser {
+					observer = &publisherFrameObservation{Conn: conn}
+					return observer
+				})
+				gate := make(chan struct{})
+				waiting := &pendingPublisherRequest{newPublisherFixture(nil, gate), make(chan struct{})}
+				releasing := &retainedPublisherFixture{publisherFixture: newPublisherFixture(nil, nil),
+					joined: make(chan struct{}), waiting: make(chan struct{})}
+				var first, last endpointstream.Stream = waiting, releasing
+				if test.releasingFirst {
+					first, last = last, first
+				}
+				h.admit(t, first)
+				neighbors := make([]*publisherFixture, 63)
+				for i := range neighbors {
+					neighbors[i] = newPublisherFixture(nil, gate)
+					h.admit(t, neighbors[i])
+				}
+				h.admit(t, last)
+				synctest.Wait()
+				select {
+				case <-releasing.waiting:
+				default:
+					t.Fatal("Service did not reach its join barrier")
+				}
+				if observer.total != 64 {
+					t.Fatalf("OPEN count before request EOF = %d, want 64", observer.total)
+				}
+				close(waiting.eof)
+				synctest.Wait()
+				if test.secondWaiter {
+					// A later request must not bypass the first one on release.
+					next := newPublisherFixture(nil, gate)
+					h.admit(t, next)
+					neighbors = append(neighbors, next)
+					synctest.Wait()
+				}
+				if observer.total != 64 {
+					t.Fatal("issued OPEN before Service cleanup joined")
+				}
+				close(releasing.joined)
+				synctest.Wait()
+				releasing.assertResponse(t, body)
+				if observer.total != 65 || observer.lastID != 129 || observer.invalidID {
+					t.Fatalf("after joined close got %d OPENs, last ID %d, want 65 OPENs through ID 129", observer.total, observer.lastID)
+				}
+				select {
+				case <-waiting.started:
+				default:
+					t.Fatal("the first ready request did not get the released slot")
+				}
+				close(gate)
+				h.drain(t)
+				waiting.assertResponse(t, body)
+				for _, neighbor := range neighbors {
+					neighbor.assertResponse(t, body)
+				}
+			})
+		})
+	}
+}
+
+func TestPublisherSnapshotOpensReadyRequestAfterCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		body := []byte("snapshot")
+		reads := &observedSnapshotSource{Reader: bytes.NewReader(body)}
+		source, reading, resume := holdFirstSnapshotRead(reads)
+		h, _ := startSnapshotExchange(t, source, int64(len(body)), true)
+		defer resume()
+		cancelled := newPublisherFixture(nil, nil)
+		h.admit(t, cancelled)
+		<-reading
+		gate := make(chan struct{})
+		for range 63 {
+			h.admit(t, newPublisherFixture(nil, gate))
+		}
+		synctest.Wait()
+		waiting := newPublisherFixture(nil, nil)
+		h.admit(t, waiting)
+		synctest.Wait()
+		cancelled.finish(endpointstream.IndeterminateFailure)
+		synctest.Wait()
+		cancelled.assertResponse(t, nil)
+		if reads.starts != 63 {
+			t.Fatalf("neighbor reads while ReadAt held = %d, want 63", reads.starts)
+		}
+		resume()
+		synctest.Wait()
+		if reads.starts != 65 {
+			t.Fatalf("reads after ReadAt and worker completion = %d, want 65", reads.starts)
+		}
+		waiting.assertResponse(t, body)
+		close(gate)
+		h.drain(t)
+	})
 }
 
 func TestPublisherWorkerDrainsCancelledStreamWithoutLosingSnapshot(t *testing.T) {

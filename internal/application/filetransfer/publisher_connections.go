@@ -144,46 +144,12 @@ func (owner *publisherConnections) advance() error {
 	if owner.source != nil {
 		minimumWrite = publisherSnapshotWriteLimit
 	}
+	// A later stream can release capacity for an earlier request. Keep the
+	// first ready requests in admission order until all releases are known.
+	var candidates [publisherActiveLimit]*publisherStream
+	ready := candidates[:0]
 	for index := 0; index < len(owner.streams); {
 		stream := owner.streams[index]
-		if stream.ioClosed && !stream.sourceReading && (stream.id == 0 || stream.workerClosed) {
-			if stream.id != 0 {
-				delete(owner.byID, stream.id)
-				owner.active--
-			}
-			clear(stream.queue)
-			clear(stream.sourceBuffer)
-			stream.sourceBuffer, stream.sourcePending = nil, nil
-			owner.streams = slices.Delete(owner.streams, index, index+1)
-			continue
-		}
-		if stream.id == 0 && stream.requestReady && !stream.failed && owner.active < publisherActiveLimit {
-			if owner.lastID > math.MaxUint32-2 {
-				return errors.New("document Publisher stream IDs are exhausted")
-			}
-			if owner.lastID == 0 {
-				owner.lastID = 1
-			} else {
-				owner.lastID += 2
-			}
-			stream.id = owner.lastID
-			stream.receiveCredit, stream.sendCredit = workerCredit, workerCredit-uint32(len(stream.request))
-			stream.queue = make([]byte, workerCredit)
-			owner.byID[stream.id] = stream
-			owner.active++
-			if err := owner.frame(workerFrame{kind: 1, id: stream.id}); err != nil {
-				return err
-			}
-			if len(stream.request) > 0 {
-				if err := owner.frame(workerFrame{kind: 2, id: stream.id, body: stream.request}); err != nil {
-					return err
-				}
-			}
-			stream.request = nil
-			if err := owner.frame(workerFrame{kind: 4, id: stream.id}); err != nil {
-				return err
-			}
-		}
 		if stream.id != 0 && !stream.failed && !stream.writePending && !stream.responseEOF {
 			if stream.queued >= minimumWrite || (stream.queued > 0 && stream.workerEOF) {
 				var body []byte
@@ -222,7 +188,51 @@ func (owner *publisherConnections) advance() error {
 				stream.io.finish()
 			}
 		}
+		if stream.ioClosed && !stream.sourceReading && (stream.id == 0 || stream.workerClosed) {
+			if stream.id != 0 {
+				delete(owner.byID, stream.id)
+				owner.active--
+			}
+			clear(stream.queue)
+			clear(stream.sourceBuffer)
+			stream.sourceBuffer, stream.sourcePending = nil, nil
+			owner.streams = slices.Delete(owner.streams, index, index+1)
+			continue
+		}
+		if stream.id == 0 && stream.requestReady && !stream.failed && len(ready) < cap(ready) {
+			ready = append(ready, stream)
+		}
 		index++
+	}
+	for _, stream := range ready {
+		if owner.active >= publisherActiveLimit {
+			break
+		}
+		if owner.lastID > math.MaxUint32-2 {
+			return errors.New("document Publisher stream IDs are exhausted")
+		}
+		if owner.lastID == 0 {
+			owner.lastID = 1
+		} else {
+			owner.lastID += 2
+		}
+		stream.id = owner.lastID
+		stream.receiveCredit, stream.sendCredit = workerCredit, workerCredit-uint32(len(stream.request))
+		stream.queue = make([]byte, workerCredit)
+		owner.byID[stream.id] = stream
+		owner.active++
+		if err := owner.frame(workerFrame{kind: 1, id: stream.id}); err != nil {
+			return err
+		}
+		if len(stream.request) > 0 {
+			if err := owner.frame(workerFrame{kind: 2, id: stream.id, body: stream.request}); err != nil {
+				return err
+			}
+		}
+		stream.request = nil
+		if err := owner.frame(workerFrame{kind: 4, id: stream.id}); err != nil {
+			return err
+		}
 	}
 	return nil
 }
