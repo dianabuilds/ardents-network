@@ -3,6 +3,7 @@ package funding
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -131,4 +132,43 @@ func TestReaderWorkUntil(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A paid grant spends one Authorization Control, or two when the first
+// response was lost. The following issuance must leave another such pair.
+func TestPaidControlRefill(t *testing.T) {
+	auth := [32]byte{1}
+	issuer := [32]byte{2}
+	for _, tc := range []struct {
+		name     string
+		need     [3]uint32
+		held     int
+		want     [3]uint32
+		requests [][32]byte
+	}{
+		{"route", [3]uint32{5, 3, 0}, 2, [3]uint32{7, 3, 0}, [][32]byte{auth, auth}},
+		{"forward", [3]uint32{2, 1, 0}, 3, [3]uint32{3, 1, 0}, [][32]byte{auth}},
+		{"after replay", [3]uint32{2, 1, 0}, 2, [3]uint32{4, 1, 0}, [][32]byte{auth, auth}},
+		{"only authorization", [3]uint32{0, 1, 0}, 2, [3]uint32{3, 1, 0}, [][32]byte{auth, auth, issuer}},
+		{"registration", [3]uint32{0, 0, 1}, 3, [3]uint32{2, 0, 1}, [][32]byte{auth, issuer}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			need := tc.need
+			replacements := paidControlRefill(&need, auth, issuer, tc.held)
+			if need != tc.want || !slices.Equal(replacements, tc.requests) {
+				t.Fatalf("grant %v, replacements %v", need, replacements)
+			}
+			for _, used := range []int{1, 2} {
+				left := tc.held - used
+				for _, id := range replacements {
+					if id == auth {
+						left++
+					}
+				}
+				if left < 2 || left > 3 {
+					t.Fatalf("after %d presentations, retained %d", used, left)
+				}
+			}
+		})
+	}
 }

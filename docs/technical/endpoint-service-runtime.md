@@ -257,6 +257,16 @@ the exact batch for ordinary retry after a failed issuer exchange. Reader
 retirement discards its own incomplete batch after the Source and its issuer
 exchanges join. The reserved allocation stays consumed.
 
+For delegated issuance, Reader includes its already known Forward deficit
+when it needs a new Permission for Route Control. Each class still has a
+separate blind issuance and its own issuer presentation. A paid Permission
+exchange uses one Authorization Control and can use another for the exact
+retry after a lost reply. The holder requests two replacements when it
+holds a pair and one when a previous exchange left a third. It funds these
+rights in the pending Control batch, replacing the issuer presentation once.
+A successful refill leaves two or three Authorization Controls. The signer
+charges the full Permission before delivery, even if work is interrupted.
+
 Endpoint context composition serializes issuance admission with its retained
 Source-operation reservation, but one private issuance operation owns each
 admitted attempt's network context, cancellation, issuer presentation and

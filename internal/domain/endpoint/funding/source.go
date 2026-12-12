@@ -239,7 +239,8 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 		issuingSource = source
 	}
 	end := minRouteDeadline(flow.plan.Deadline, hello.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
-	if err := flow.fundMissing(ctx, preparation, issuingSource, class, requested, end, flow.reader && refilling != nil); err != nil {
+	demand := stockDemand{tokens: requested, keepIssuerControl: flow.reader && refilling != nil}
+	if err := flow.fundMissing(ctx, preparation, issuingSource, demand, end); err != nil {
 		return nil, err
 	}
 	return flow.holder.Take(ctx, presentation, uint8(class))

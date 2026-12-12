@@ -391,6 +391,11 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					obtain := func(ctx context.Context, f admission.AuthorityFacts, holder [32]byte, maxima [3]uint32, cold bool, exchange funding.PermissionExchange) (admission.Permission, error) {
 						if !cold {
 							warm++
+							// The first paid grant is replayed. The next two replenish
+							// both controls in one batch, then reuse the spare.
+							if warm == 2 && maxima != [3]uint32{4, 2, 0} || warm == 3 && maxima != [3]uint32{3, 2, 0} {
+								t.Fatalf("paid grant %d requested %v", warm, maxima)
+							}
 						}
 						return session.obtain(ctx, f, holder, maxima, cold, func(ctx context.Context, prove role.PermissionProof) ([]byte, error) {
 							raw, err := exchange(ctx, prove)
@@ -425,6 +430,14 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					}
 					if warm != 1 {
 						t.Fatalf("expected one paid successor on retained Source, got %d", warm)
+					}
+					// Each additional opening needs another Forward for each
+					// original parent, even when the two legs coincide.
+					if err := flow.PrepareInitialOpening(t.Context(), retained, retained); err != nil {
+						t.Fatal("paid opening after lost grant reply", err)
+					}
+					if err := flow.PrepareInitialOpening(t.Context(), retained, retained, retained); err != nil || warm != 3 {
+						t.Fatal("paid opening with spare Control", warm, err)
 					}
 					if err := paid.Close(); err != nil {
 						t.Fatal(err)
