@@ -17,23 +17,30 @@ import (
 // so an already-started cancellation cannot be lost between the accepted status
 // and the returned Stream.
 type setupCancellation struct {
-	mu       sync.Mutex
-	canceled bool
-	cancel   func()
+	mu        sync.Mutex
+	closeDone chan struct{}
+	cancel    func()
 }
 
 func (guard *setupCancellation) close() {
 	guard.mu.Lock()
-	guard.canceled = true
+	if done := guard.closeDone; done != nil {
+		guard.mu.Unlock()
+		<-done
+		return
+	}
+	done := make(chan struct{})
+	guard.closeDone = done
 	cancel := guard.cancel
 	guard.mu.Unlock()
 	cancel()
+	close(done)
 }
 
 func (guard *setupCancellation) handoff(cancel func()) bool {
 	guard.mu.Lock()
 	defer guard.mu.Unlock()
-	if guard.canceled {
+	if guard.closeDone != nil {
 		return false
 	}
 	guard.cancel = cancel
@@ -82,8 +89,10 @@ func dialLocalStream(ctx context.Context, path string, request []byte, setupDead
 	setupOwnsTransport := true
 	defer func() {
 		if setupOwnsTransport {
+			// Stopping AfterFunc does not join a callback already running.
+			// A second socket Close would not wait for the first one either.
 			stopCancellation()
-			_ = raw.Close()
+			guard.close()
 		}
 	}()
 	connection, ok := raw.(*net.UnixConn)
@@ -112,16 +121,15 @@ func dialLocalStream(ctx context.Context, path string, request []byte, setupDead
 	}
 	opened := newClientWithStop(unixStreamTransport{connection}, stopCancellation)
 	opened.directionalEOF = true
-	go opened.receive()
 	if !guard.handoff(func() { _ = opened.Close() }) {
-		_ = opened.Close()
 		return nil, setupError(ctx, setupDeadline, errors.New("local Application Connection is unavailable"))
 	}
+	setupOwnsTransport = false
+	go opened.receive()
 	if err := ctx.Err(); err != nil {
 		_ = opened.Close()
 		return nil, err
 	}
-	setupOwnsTransport = false
 	return opened, nil
 }
 
