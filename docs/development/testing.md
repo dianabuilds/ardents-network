@@ -73,6 +73,7 @@ unpaced file runs supply comparative throughput measurements.
 
 ```sh
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFile(Loss)?$' -v -count=1 -timeout=25m
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFileExpiry$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuation$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuationQUIC$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointUnidirectionalByteStream$' -v -count=1 -timeout=25m

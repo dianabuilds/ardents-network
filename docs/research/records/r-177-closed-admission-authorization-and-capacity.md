@@ -818,6 +818,26 @@ Work Safety contract before implementation. The class rates, renewal lead
 times, clock handover and protected headroom are qualification targets;
 only the installed checks can establish the supported envelope.
 
+## Installed check of short Permission succession
+
+After four authenticated Epoch transitions covering 48 h of simulated idle,
+the ordinary Publisher and Reader commands completed a 33 MiB file on two
+Ubuntu 24.04 guests. For each Carrier the Issuer accepted five Forward batches
+funded by successor Permissions signed after both original JOIN sides opened.
+The original JOIN had two refills and no remaining Hosting reservation at
+completion. A second run on each Carrier interrupted the receiving Rendezvous
+after a refill. Both Endpoints kept the logical Connection, presented fresh
+JOIN rights, and delivered the original byte count and SHA-256.
+
+| Carrier | Healthy body throughput | Body throughput with a break | Longest delivery gap with a break |
+| --- | ---: | ---: | ---: |
+| TCP/TLS | 1.92 MiB/s | 1.89 MiB/s | 2.41 s |
+| QUIC | 1.39 MiB/s | 1.26 MiB/s | 2.76 s |
+
+These single-run observations share a physical host and cover the exercised
+load. The 30-minute attachment lease and Service Credential boundaries
+require separate trials. [Installed receipt](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7647080977)
+
 ## Disposition
 
 Accepted by the Product Owner on 2026-12-12 and recorded in
