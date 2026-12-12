@@ -386,7 +386,7 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 		release  func() error
 	}
 	var bootstrapChildren sync.Map
-	s := framing.PrepareNodeCarrier(ctx, conn, h.Deadline, check, true, r.queues, framing.Handlers{PrepareOpen: func(l *framing.Lane, body []byte) error {
+	s := framing.PrepareNodeCarrier(ctx, conn, transport.CarrierProfile(member.CarrierProfile), h.Deadline, check, true, r.queues, framing.Handlers{PrepareOpen: func(l *framing.Lane, body []byte) error {
 		nodeOpen, err := ardp.DecodeNodeOpen(body)
 		if err != nil {
 			return errors.New("route Node OPEN restriction unavailable")
@@ -1073,7 +1073,7 @@ func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.S
 	if err := check(); err != nil {
 		return nil, nil, nil, err
 	}
-	s := framing.PrepareNodeCarrier(r.ctx, conn, h.Deadline, check, false, r.queues, framing.Handlers{})
+	s := framing.PrepareNodeCarrier(r.ctx, conn, request.CarrierProfile, h.Deadline, check, false, r.queues, framing.Handlers{})
 	s.Start()
 	return s, closeStarted, control, nil
 }

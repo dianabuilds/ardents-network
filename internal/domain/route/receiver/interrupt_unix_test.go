@@ -256,7 +256,7 @@ func interruptWithOutgoingCarriers(t *testing.T, seen func(held, prompt *pooledC
 	}
 	borrow := func(a role.Authority, out *heldCloseConn) (*pooledCarrier, error) {
 		return receiver.pool.borrow(ctx, a, func() error { return nil }, func(context.Context) (*framing.Session, <-chan struct{}, func(), error) {
-			session := framing.PrepareNodeCarrier(context.Background(), out, time.Now().Add(time.Minute), nil, false, receiver.queues, framing.Handlers{})
+			session := framing.PrepareNodeCarrier(context.Background(), out, transport.ClosedCarrierTCP, time.Now().Add(time.Minute), nil, false, receiver.queues, framing.Handlers{})
 			session.Start()
 			return session, out.started, func() {}, nil
 		})
@@ -389,7 +389,7 @@ func TestReceiverInterruptDoesNotWaitForOutgoingClose(t *testing.T) {
 				if err != nil {
 					return nil, nil, nil, err
 				}
-				session := framing.PrepareNodeCarrier(ctx, out, time.Now().Add(time.Minute), nil, false, receiver.queues, framing.Handlers{})
+				session := framing.PrepareNodeCarrier(ctx, out, transport.ClosedCarrierTCP, time.Now().Add(time.Minute), nil, false, receiver.queues, framing.Handlers{})
 				session.Start()
 				return session, out.started, func() { control(); controls.Add(1) }, nil
 			})
@@ -496,7 +496,7 @@ func TestReceiverWaitsForOwnerCloseWitness(t *testing.T) {
 			a := role.Authority{}
 			a.Duty.NodeID[0] = byte(i)
 			entry, err := r.pool.borrow(ctx, a, func() error { return nil }, func(context.Context) (*framing.Session, <-chan struct{}, func(), error) {
-				s := framing.PrepareNodeCarrier(context.Background(), out, time.Now().Add(time.Minute), nil, false, r.queues, framing.Handlers{})
+				s := framing.PrepareNodeCarrier(context.Background(), out, transport.ClosedCarrierTCP, time.Now().Add(time.Minute), nil, false, r.queues, framing.Handlers{})
 				return s, out.started, func() {}, nil
 			})
 			if err != nil {

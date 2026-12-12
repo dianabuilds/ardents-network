@@ -347,6 +347,13 @@ and the 16 KiB frame bound; consumption is never refunded after a failed
 physical write. Incoming credit, a changed deadline and child close wake that
 lane's waiter. Temporary backpressure alone does not retire a live channel.
 
+On an admitted TCP/TLS Node Carrier lane, the writer waits for credit for
+the current payload frame before scheduling it. This avoids a second TLS
+write at the end of a credit window. Short reads retain their actual size.
+One frame fits within 16 KiB, below the 32 KiB grant threshold of the 64 KiB
+window. QUIC and nested control writes retain partial progress. Setup,
+Bootstrap and dedicated JOIN credit rules are unchanged.
+
 A child's changed write deadline updates only that child's active physical
 frame. The receiving Node outer writer also observes each queued frame's live
 deadline and changes while a sibling remains active. Expiry removes unemitted

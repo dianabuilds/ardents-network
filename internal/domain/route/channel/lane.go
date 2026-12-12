@@ -401,7 +401,11 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 		}
 		credit, end := l.credit, l.writeEnd
 		width := min(len(p), limit)
-		waitCredit := credit == 0 || (l.paidOutput != nil && int(credit) < width)
+		// On TCP a short credit tail splits one Node frame across two TLS
+		// writes. A whole frame fits below the half-window grant threshold.
+		// Wait before scheduling, preserving partial progress for control.
+		wholeFrame := l.paidOutput != nil || (l.s.nodeTLSRecords && l.roleAccounted && l.controlOutput == 0)
+		waitCredit := credit == 0 || (wholeFrame && int(credit) < width)
 		if waitCredit && waiter == nil {
 			waiter = l.notifyLocked()
 		}
