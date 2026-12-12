@@ -524,3 +524,45 @@ func TestBorrowedDataEnvelopeIsCanonicalAtOriginalLimits(t *testing.T) {
 		t.Fatal("short borrowed record write changed outcome", err)
 	}
 }
+
+func TestBorrowedStreamBodyBounds(t *testing.T) {
+	for _, continuous := range []bool{false, true} {
+		limit := MaximumDataBytes
+		if continuous {
+			limit = MaximumContinuousDataBytes
+		}
+		header := []byte(connectionPrefix + "\x00\x00")
+		binary.BigEndian.PutUint16(header[len(connectionPrefix):], uint16(dataHeaderSize+limit+1))
+		for _, tc := range []struct {
+			input []byte
+			want  error
+		}{
+			{header[:len(header)-1], io.ErrUnexpectedEOF},
+			{header, ErrInvalidRecord},
+			{make([]byte, len(header)), ErrInvalidRecord},
+		} {
+			var scratch []byte
+			if _, err := ReadBorrowedStream(bytes.NewReader(tc.input), &scratch, continuous); !errors.Is(err, tc.want) || scratch != nil {
+				t.Fatal("invalid header allocated body or changed failure", limit, err, len(scratch))
+			}
+		}
+		var encoded bytes.Buffer
+		ack := &Acknowledgement{AttachmentGeneration: 1}
+		if err := Write(&encoded, Record{Acknowledgement: ack}); err != nil {
+			t.Fatal(err)
+		}
+		var scratch []byte
+		got, err := ReadBorrowedStream(bytes.NewReader(encoded.Bytes()), &scratch, continuous)
+		if err != nil || got.Acknowledgement == nil || *got.Acknowledgement != *ack || cap(scratch) != 57 {
+			t.Fatal("unexpected ACK or scratch", limit, err, cap(scratch))
+		}
+		frame := encoded.Bytes()
+		if _, err := ReadBorrowedStream(bytes.NewReader(frame[:len(frame)-1]), &scratch, continuous); !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrInvalidRecord) {
+			t.Fatal("truncated ACK misclassified", err)
+		}
+		frame[len(header)+2] = 0
+		if _, err := ReadBorrowedStream(bytes.NewReader(frame), &scratch, continuous); !errors.Is(err, ErrInvalidRecord) {
+			t.Fatal("unknown kind accepted", err)
+		}
+	}
+}
