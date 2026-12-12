@@ -64,24 +64,52 @@ func writeOutputProcess(ctx context.Context, target *os.File, raw []byte) error 
 	if err != nil {
 		return err
 	}
-	defer payload.Close()
 	reply, status, err := os.Pipe()
 	if err != nil {
-		return errors.Join(err, input.Close())
+		return errors.Join(err, input.Close(), payload.Close())
 	}
-	defer reply.Close()
-	if err := ctx.Err(); err != nil {
-		_ = input.Close()
-		_ = status.Close()
-		return err
-	}
-	original, err := os.StartProcess(program, []string{program, outputProcessArg, strconv.Itoa(len(raw))}, outputProcessAttributes(input, status, target))
-	_ = input.Close()
-	_ = status.Close()
-	if err != nil {
-		return err
-	}
+	pipes := outputPipes{input: input, payload: payload, reply: reply, status: status}
+	return pipes.write(ctx, program, target, raw)
+}
 
+type outputPipes struct {
+	input, payload *os.File
+	reply, status  *os.File
+}
+
+// write consumes all four pipe ends, including when canceled before spawn.
+func (pipes outputPipes) write(ctx context.Context, program string, target *os.File, raw []byte) error {
+	var original *os.Process
+	err := ctx.Err()
+	if err == nil {
+		args := []string{program, outputProcessArg, strconv.Itoa(len(raw))}
+		original, err = os.StartProcess(program, args, outputProcessAttributes(pipes.input, pipes.status, target))
+	}
+	childEnds := errors.Join(pipes.input.Close(), pipes.status.Close())
+	if err != nil {
+		return withCloseError(err, errors.Join(childEnds, pipes.payload.Close(), pipes.reply.Close()))
+	}
+	return withCloseError(exchangeOutput(ctx, original, pipes.payload, pipes.reply, raw), childEnds)
+}
+
+// Preserve the exact cancellation or writer error on ordinary cleanup.
+func withCloseError(result, closeErr error) error {
+	if closeErr != nil {
+		return errors.Join(result, closeErr)
+	}
+	return result
+}
+
+// exchangeOutput owns both parent pipe ends and the original process.
+// A successful send retains the lease until the status exchange and Wait finish.
+func exchangeOutput(ctx context.Context, original *os.Process, payload *os.File, reply io.ReadCloser, raw []byte) (returned error) {
+	defer func() {
+		closeErr := payload.Close()
+		if errors.Is(closeErr, os.ErrClosed) { // Failed send already closed the lease.
+			closeErr = nil
+		}
+		returned = withCloseError(returned, errors.Join(closeErr, reply.Close()))
+	}()
 	// Keep the original PID unreaped until the interruption decision. The
 	// child retains its status FD until exit, so EOF lets us wait without a
 	// concurrent Kill racing the reuse of an already reaped PID.
@@ -89,33 +117,34 @@ func writeOutputProcess(ctx context.Context, target *os.File, raw []byte) error 
 		cause syscall.Errno
 		err   error
 	}
-	done := make(chan result, 1)
+	var outcome result
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		var sendErr error
 		if ctx.Err() == nil {
 			_, sendErr = payload.Write(raw)
 		}
 		if sendErr != nil {
-			_ = payload.Close()
+			sendErr = withCloseError(sendErr, payload.Close())
 		}
 		var encoded [5]byte
 		count, readErr := io.ReadFull(reply, encoded[:])
 		if count != 4 || readErr != io.ErrUnexpectedEOF {
-			done <- result{err: errors.Join(errOutputProcess, sendErr, readErr)}
+			outcome = result{err: errors.Join(errOutputProcess, sendErr, readErr)}
 			return
 		}
-		done <- result{cause: syscall.Errno(binary.LittleEndian.Uint32(encoded[:4])), err: sendErr}
+		outcome = result{cause: syscall.Errno(binary.LittleEndian.Uint32(encoded[:4])), err: sendErr}
 	}()
-	var outcome result
 	var killErr error
 	select {
-	case outcome = <-done:
+	case <-done:
 		if outcome.err != nil {
 			killErr = original.Kill()
 		}
 	case <-ctx.Done():
 		killErr = original.Kill()
-		outcome = <-done
+		<-done
 	}
 	if errors.Is(killErr, os.ErrProcessDone) {
 		killErr = nil
