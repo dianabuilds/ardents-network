@@ -43,8 +43,8 @@ fingerprint serves only to compare observations and carries no stop authority.
 Ubuntu 22.04, 24.04 and 26.04 use the same thirteen-member protected generation.
 The signed descriptor binds the worker, its original activation resources, both
 lifetime templates, the lifetime executable and the dedicated account declaration.
-The fixed reader and publisher socket paths, service names and DynamicUser
-prefixes retain their installed spellings. The v2 verifier rejects v1 and
+The Reader and Publisher socket paths and service names retain their installed
+spellings. The DynamicUser names use `r%i` and `p%i` respectively. The v2 verifier rejects v1 and
 mixed inventories. A fresh protected installation starts from v2. Replacements
 between v2 generations follow the existing checks for stopped original units,
 retained roots and Release floors. [ADR-0119](../adr/0119-bind-protected-endpoint-generation-to-release.md)
@@ -82,16 +82,22 @@ action using the verified artifact and root-owned configuration.
 
 Each activation also starts a lifetime service under the separate static
 non-login account `ardents-worker-lifetime`. It has no capabilities. The
-worker binds to and starts after this service. The lifetime service binds to
+Endpoint pre-start check verifies both dedicated accounts in the retained local
+account records. The worker binds to and starts after the lifetime service. The lifetime service binds to
 that same worker and stops with it. A Unix connection in its runtime directory
 records the Endpoint's kernel PID and UID. The monitor verifies both against
 the accepted activation and the manager's current Endpoint MainPID. Endpoint
 checks the monitor's UID, GID, MainPID and invocation, both unit dependencies
-and the original worker invocation before retaining the connection.
+and the original worker invocation before retaining the connection. The
+Endpoint waits within the existing connection deadline for the expected
+monitor-owned socket to have its final mode.
 
 Closing this connection retires the monitor. PID 1 stops the bound worker and
 its descendants under the existing two-second stop policy. Endpoint observes
-the pinned original cgroup until it is empty or removed. A new activation
+the pinned original cgroup until it is empty or removed. If lifetime
+acquisition fails after pinning, Endpoint reports the original failure, closes
+the worker attachment, and waits within the existing cleanup bound for removal
+of the pinned cgroup. A new activation
 requires a separate connection. Direct systemd unit management by Endpoint
 must be unavailable on all three Ubuntu versions. The signed, root-owned
 `/usr/share/polkit-1/rules.d/50-ardents-text.rules` denies the action on

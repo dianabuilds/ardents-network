@@ -24,6 +24,7 @@ type Cleanup struct {
 	instance     Instance
 	events       *os.File
 	lifetime     *net.UnixConn
+	lifetimeErr  error
 	once         sync.Once
 	err          error
 	failureOnce  sync.Once
@@ -33,6 +34,8 @@ type Cleanup struct {
 // NewCleanup pins the original scope and binds its first physical failure to
 // the concrete launch owner. Reporting precedes further waiting; it grants no
 // cleanup completion and must not wait for Close or start another worker.
+// If lifetime acquisition fails after pinning, the returned owner still owes
+// Close. The caller must close the worker attachment before joining it.
 func NewCleanup(instance Instance, firstFailure func(error)) (*Cleanup, error) {
 	if instance.PID == 0 || instance.UID == 0 || instance.Invocation == [16]byte{} || firstFailure == nil {
 		return nil, errors.New("document worker cleanup identity is unavailable")
@@ -41,13 +44,20 @@ func NewCleanup(instance Instance, firstFailure func(error)) (*Cleanup, error) {
 	if err != nil {
 		return nil, err
 	}
+	return bindCleanup(instance, events, firstFailure, retainLifetime)
+}
+
+func bindCleanup(instance Instance, events *os.File, firstFailure func(error), retain func(context.Context, Instance) (*net.UnixConn, error)) (*Cleanup, error) {
 	owner := &Cleanup{instance: instance, events: events, firstFailure: firstFailure}
 	if instance.inv == applicationInventory {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		owner.lifetime, err = retainLifetime(ctx, instance)
+		var err error
+		owner.lifetime, err = retain(ctx, instance)
 		if err != nil {
-			return nil, errors.Join(err, events.Close())
+			owner.lifetimeErr = err
+			owner.reportFailure(err)
+			return owner, err
 		}
 	}
 	return owner, nil
@@ -91,7 +101,13 @@ func (owner *Cleanup) join() error {
 	var stop func(context.Context, string, string) error
 	if owner.instance.inv == applicationInventory {
 		if owner.lifetime == nil {
-			return errLifetime
+			if owner.lifetimeErr == nil {
+				return errLifetime
+			}
+			// No lifetime connection was retained. Closing the worker
+			// attachment may retire the worker, but only removal of the
+			// original pinned cgroup establishes completion here.
+			return owner.waitOriginalCgroup(ctx, cgroupevents.Read, nil, nil, true)
 		}
 		releaseErr = owner.lifetime.Close()
 		owner.reportFailure(releaseErr)

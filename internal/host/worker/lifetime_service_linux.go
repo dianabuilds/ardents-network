@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const lifetimeSocketMode = 0666
+
 // ServeLifetime accepts one local Endpoint attachment for the manager-created
 // activation. Its exit lets PID 1 stop only the worker bound to this service.
 func ServeLifetime(ctx context.Context, role, instance string) error {
@@ -41,7 +43,7 @@ func ServeLifetime(ctx context.Context, role, instance string) error {
 	defer listener.Close()
 	// The listener belongs to the monitor account. Kernel peer credentials
 	// and Endpoint MainPID authenticate the caller before the first reply.
-	if err := os.Chmod(socket, 0666); err != nil {
+	if err := os.Chmod(socket, lifetimeSocketMode); err != nil {
 		return err
 	}
 	if err := listener.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {

@@ -14,20 +14,33 @@ import (
 	"time"
 )
 
-func connectLifetime(ctx context.Context, addr lifetimeAddress) (*net.UnixConn, error) {
+func connectLifetime(ctx context.Context, addr lifetimeAddress, monitorUID, monitorGID uint32) (*net.UnixConn, error) {
 	path := filepath.Join(addr.directory, "control")
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		raw, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+		info, err := os.Lstat(path)
 		if err == nil {
-			conn, ok := raw.(*net.UnixConn)
-			if !ok {
-				return nil, errors.Join(errLifetime, raw.Close())
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			if !ok || info.Mode().Type() != os.ModeSocket || stat.Uid != monitorUID || stat.Gid != monitorGID {
+				return nil, errLifetime
 			}
-			return conn, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+			// ListenUnix publishes the path before ServeLifetime changes
+			// its mode. Only the expected socket may still be getting ready.
+			if info.Mode().Perm() == lifetimeSocketMode {
+				raw, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+				if err == nil {
+					conn, ok := raw.(*net.UnixConn)
+					if !ok {
+						return nil, errors.Join(errLifetime, raw.Close())
+					}
+					return conn, nil
+				}
+				if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+					return nil, err
+				}
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
 		select {
@@ -49,7 +62,7 @@ func retainLifetime(ctx context.Context, instance Instance) (*net.UnixConn, erro
 	}
 	// Connecting starts the monitor's independent checks. We retain the
 	// connection only when its kernel peer and both manager invocations match.
-	conn, err := connectLifetime(ctx, addr)
+	conn, err := connectLifetime(ctx, addr, monitorUID, monitorGID)
 	if err != nil {
 		return nil, err
 	}

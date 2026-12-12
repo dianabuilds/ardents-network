@@ -98,6 +98,14 @@ func TestNativeEndpointPlatformPrestartTrustTransfer(t *testing.T) {
 			t.Fatalf("foreign generation produced a platform unit: %v: %s", err, out)
 		}
 	})
+	t.Run("missing-lifetime-account", func(t *testing.T) {
+		requireNoEndpointPlatformLifetimeAccount(t)
+		out, err := exec.Command(stand.binary, "platform", "check", stand.manifest, stand.pin).CombinedOutput()
+		if err == nil {
+			t.Fatalf("pre-start accepted without the dedicated lifetime account: %s", out)
+		}
+	})
+	provisionEndpointPlatformLifetimeAccount(t, stand.distribution)
 	// Positive: the actual privileged consumer accepts the genuine provisioned
 	// platform delivery against the real system manager and retained Release.
 	// This first evaluation obtains a fresh release-accepted program proof and
@@ -265,6 +273,7 @@ func TestNativeEndpointPlatformStagesGeneration(t *testing.T) {
 		t.Fatal("expected staged binding v1")
 	}
 
+	provisionEndpointPlatformLifetimeAccount(t, decl.BundleRoot)
 	stagedLaunch := endpointfixture.NativeLaunch(t, requestPath, decl.BundleRoot)
 	manifestBytes, err := json.Marshal(stagedLaunch)
 	if err != nil {
@@ -501,6 +510,31 @@ func provisionEndpointPlatformNativeStand(t *testing.T) *endpointPlatformNativeS
 		t.Fatal("daemon-reload:", err)
 	}
 	return stand
+}
+
+func requireNoEndpointPlatformLifetimeAccount(t *testing.T) {
+	t.Helper()
+	for _, database := range []string{"passwd", "group"} {
+		err := exec.Command("getent", database, "ardents-worker-lifetime").Run()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+			t.Fatalf("invalid environment: lifetime %s entry is present or lookup failed: %v", database, err)
+		}
+	}
+}
+
+func provisionEndpointPlatformLifetimeAccount(t *testing.T, distribution string) {
+	t.Helper()
+	requireNoEndpointPlatformLifetimeAccount(t)
+	declaration := filepath.Join(distribution, "ardents-worker-lifetime.conf")
+	if out, err := exec.Command("systemd-sysusers", declaration).CombinedOutput(); err != nil {
+		t.Fatalf("create lifetime service account: %v: %s", err, out)
+	}
+	t.Cleanup(func() {
+		if out, err := exec.Command("userdel", "ardents-worker-lifetime").CombinedOutput(); err != nil {
+			t.Errorf("release lifetime service account: %v: %s", err, out)
+		}
+	})
 }
 
 // endpointPlatformNativeDeclaration builds a genuine canonical installation

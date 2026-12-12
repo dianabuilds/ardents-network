@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -214,6 +215,9 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
 	}
 	owner, err := worker.NewCleanup(a.Instance, func(err error) { t.Errorf("original lifetime: %v", err) })
 	if err != nil {
+		if owner != nil {
+			err = errors.Join(err, a.Attachment.Close(), owner.Close())
+		}
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
