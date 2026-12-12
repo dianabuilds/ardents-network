@@ -214,11 +214,15 @@ func TestUnopenedActivationInputsBoundToPreparedRoles(t *testing.T) {
 				roles = append(roles, "publisher")
 			}
 			entries, err := os.ReadDir(root)
-			if err != nil || len(entries) != 3*len(roles) {
+			if err != nil || len(entries) != 4*len(roles) {
 				t.Fatalf("unexpected activation inventory: %d entries, %v", len(entries), err)
 			}
 			seen := make(map[string]bool)
 			for _, name := range roles {
+				lock, err := os.Lstat(filepath.Join(root, name+".lock"))
+				if err != nil || !lock.Mode().IsRegular() || lock.Mode().Perm() != 0600 {
+					t.Fatal("activation lease is not a private regular file", err)
+				}
 				raw, err := os.ReadFile(filepath.Join(root, name+"-registration.json"))
 				if err != nil {
 					t.Fatal(err)
