@@ -11,9 +11,9 @@ import (
 )
 
 var (
-	errWithdrawn = errors.New("Permission enrollment unavailable")
-	errExhausted = errors.New("Permission grant budget exhausted")
-	errConflict  = errors.New("Permission enrollment conflict")
+	errWithdrawn = errors.New("permission enrollment unavailable")
+	errExhausted = errors.New("permission grant budget exhausted")
+	errConflict  = errors.New("permission enrollment conflict")
 )
 
 type inputSlot struct {

@@ -76,7 +76,7 @@ func sendPermissionFrame(c net.Conn, kind uint8, raw []byte) error {
 func finishPermissionExchange(conn net.Conn) error {
 	writer, ok := conn.(interface{ CloseWrite() error })
 	if !ok {
-		return errors.New("Permission role TLS half-close unavailable")
+		return errors.New("permission role TLS half-close unavailable")
 	}
 	if err := writer.CloseWrite(); err != nil {
 		return err
@@ -84,7 +84,7 @@ func finishPermissionExchange(conn net.Conn) error {
 	var extra [1]byte
 	n, err := conn.Read(extra[:])
 	if n != 0 || err != io.EOF {
-		return errors.Join(errors.New("Permission role peer termination required"), err)
+		return errors.Join(errors.New("permission role peer termination required"), err)
 	}
 	return nil
 }
@@ -92,7 +92,7 @@ func finishPermissionExchange(conn net.Conn) error {
 // RequestPermission runs one exchange on the original role TLS channel.
 func RequestPermission(conn net.Conn, hello ardp.Hello, prove PermissionProof, check func() error) ([]byte, error) {
 	if conn == nil || hello.Purpose != ardp.PurposeAuthorization || prove == nil || check == nil {
-		return nil, errors.New("Permission channel unavailable")
+		return nil, errors.New("permission channel unavailable")
 	}
 	if err := check(); err != nil {
 		return nil, err
@@ -127,7 +127,7 @@ func RequestPermission(conn net.Conn, hello ardp.Hello, prove PermissionProof, c
 // Its caller owns the selected verifier slot, cancellation, deadlines and join.
 func ServePermission(ctx context.Context, conn net.Conn, hello ardp.Hello, decide PermissionDecision, check func() error) error {
 	if ctx == nil || conn == nil || hello.Purpose != ardp.PurposeAuthorization || decide == nil || check == nil {
-		return errors.New("Permission role unavailable")
+		return errors.New("permission role unavailable")
 	}
 	ctx, cancel := context.WithDeadline(ctx, hello.Deadline)
 	defer cancel()

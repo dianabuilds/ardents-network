@@ -394,7 +394,7 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 	}
 	flow.issuer = issuer.NodeID
 	if (view.AuthorizationNodeID() != [32]byte{}) != (plan.Permission != nil) {
-		return nil, selection.Leg{}, nil, errors.Join(errors.New("Endpoint Permission mode differs from signed State"), config.Release())
+		return nil, selection.Leg{}, nil, errors.Join(errors.New("endpoint Permission mode differs from signed State"), config.Release())
 	}
 	flow.openingHour = admission.IssuingCohort(view.ProfileBinding().NotBefore, view.ObservedAt(), view.AuthorizationNodeID() != [32]byte{})
 	if opening.controls < 1 || opening.controls > admission.MaximumBatchTokens {
