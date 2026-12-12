@@ -516,9 +516,11 @@ serializes withdrawal and admission under the queue lock and drops a round
 when its last waiter withdraws. Once admitted, each caller retains its State
 read lock until the physical read completes. An uncontended caller reads directly. During contention one
 State worker drains successive queued rounds and exits when the queue is empty.
-Sequential observations always reread disk. The immutable `RuntimeView`
-is unchanged. State compares the verified digest of the exact bytes with the
-freshly read acceptance record. When the read bytes equal the entire original
+Sequential observations always reread disk. Each immutable `RuntimeView`
+has its own observation time on a single copy of the bound membership.
+Views share immutable member records and indexes. State compares the verified
+digest of the exact bytes with the freshly read acceptance record.
+When the read bytes equal the entire original
 authenticated profile for the same authority and Epoch, State uses that
 profile's verified digest. Any different bytes require signature verification.
 The witness cannot replace fresh reads, authenticate copied
@@ -535,8 +537,10 @@ The active observation round reuses one signed-profile buffer, bounded by the
 maximum profile size plus one overflow byte. Its acceptance-record reader uses
 separate fixed-size scratch. Each original file is reopened and read through
 EOF or the overflow byte. The verified profile and returned RuntimeView own
-their data and cannot be changed by the next round. The durable root reuses
-only the two path strings for the exact generation under its storage mutex.
+their data and cannot be changed by the next round. Under its storage mutex the
+durable root reuses the two path strings for the exact generation and a fixed
+acceptance-record buffer. It clears that buffer before unlocking, including
+on read failure.
 On Linux the bounded reader owns one private blocking descriptor at a time and
 reads it directly through EOF or the overflow byte. It preserves the original
 open, read and close error boundary. Other platforms use the same bounded
