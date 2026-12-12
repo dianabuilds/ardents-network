@@ -167,7 +167,9 @@ func TestNativeInstalledEndpointByteStream(t *testing.T) {
 // its own outcome, plus setup and joined cleanup outside that product lifetime.
 const fullInstalledJourneyParticipantTimeout = 12 * time.Minute
 
-func transferJourneyEvidence(streams *[2]endpointfixture.JourneyStream) *installedReceiverEvidence {
+const restartedPublicationBytes = 1 << 20
+
+func transferJourneyEvidence(streams *[2]endpointfixture.JourneyStream, profile installedFileProfile) *installedReceiverEvidence {
 	if streams == nil {
 		return nil
 	}
@@ -176,7 +178,15 @@ func transferJourneyEvidence(streams *[2]endpointfixture.JourneyStream) *install
 	// control traffic on top of that aggregate. Two diagnostic TCP reference
 	// transfers add at most four loopback-counter bytes per payload byte.
 	const mib = 1 << 20
+	// The receivers keep one Hosting history across process restarts.
+	// A second read is additional work. A replacement Attachment continues
+	// the original read and must not count the file twice.
 	payload := uint64(streams[0].Bytes + streams[1].Bytes)
+	if profile.restartReader {
+		payload += uint64(streams[0].Bytes)
+	} else if profile.restart {
+		payload += restartedPublicationBytes
+	}
 	return &installedReceiverEvidence{
 		recovery:          &installedRecoverySpends{},
 		sharedLoopbackMiB: 100 + (20*payload+mib-1)/mib,
@@ -227,7 +237,7 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 	buildCache := endpointfixture.GoEnv(t, "GOCACHE")
 	base := endpointfixture.EnsurePairBaseRootfs(t)
 	carrier := string(transport.ClosedCarrierTCP)
-	evidence := transferJourneyEvidence(streams)
+	evidence := transferJourneyEvidence(streams, installedFileProfile{})
 	f, _ := installedServiceNetwork(t, carrier, evidence)
 	network := endpointfixture.BuildSignedNetwork(t, f.spec)
 	guestBinary := journeyCompileParticipant(t, repoRoot)
@@ -682,7 +692,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 	t.Cleanup(func() { routeFixtureBindHost = previousBind })
 
 	carrier := string(profile.carrier)
-	evidence := transferJourneyEvidence(streams)
+	evidence := transferJourneyEvidence(streams, profile)
 	if profile.online {
 		evidence.enrollment = &installedEnrollment{idle: profile.idle}
 		if profile.outputRate != 0 {
@@ -1046,7 +1056,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			}
 		}
 		if profile.restart {
-			small := endpointfixture.JourneyStream{Seed: 743, Bytes: 1 << 20}
+			small := endpointfixture.JourneyStream{Seed: 743, Bytes: restartedPublicationBytes}
 			link := exchange(0, endpointfixture.PairMessage{Operation: "file-publish", Stream: &small})
 			empty := endpointfixture.JourneyStream{}
 			result := exchange(1, endpointfixture.PairMessage{Operation: "stream-connect", Link: link.Link, Stream: &empty})
@@ -1084,6 +1094,9 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			}
 			if err := evidence.recovery.presentations.Check(4); err != nil {
 				t.Fatal(err)
+			}
+			if profile.restartReader && streams[0].Bytes > int64(admission.ForwardClass.ByteLimit()) {
+				requireRefilledJoinSides(t, evidence.recovery, 4)
 			}
 			evidence.recovery.requireJoinBudgetReleased(t, t.Context())
 		} else if profile.loss == nil {
@@ -1200,13 +1213,8 @@ func requireTransferAccounting(t *testing.T, proof *installedRecoverySpends, pay
 		t.Fatal(err)
 	}
 	refilled := proof.joinRefilled.Load()
-	refilledSides := 0
-	proof.joinRefillSides.Range(func(_, _ any) bool {
-		refilledSides++
-		return true
-	})
-	if payload > int64(admission.ForwardClass.ByteLimit()) && refilledSides != 2 {
-		t.Fatalf("transfer beyond the original JOIN allowance refilled %d of the two original sides", refilledSides)
+	if payload > int64(admission.ForwardClass.ByteLimit()) {
+		requireRefilledJoinSides(t, proof, 2)
 	}
 	proof.requireJoinBudgetReleased(t, t.Context())
 	observation, err := proof.joinBudget.Observe(t.Context())
@@ -1215,6 +1223,18 @@ func requireTransferAccounting(t *testing.T, proof *installedRecoverySpends, pay
 	}
 	t.Logf("original JOIN admissions=%d, accepted JOIN refills=%d, JOIN Hosting used bytes=%d, retained reserve bytes=%d",
 		actual, refilled, observation.UsedBytes, observation.ReservedBytes)
+}
+
+func requireRefilledJoinSides(t *testing.T, proof *installedRecoverySpends, want int) {
+	t.Helper()
+	sides := 0
+	proof.joinRefillSides.Range(func(_, _ any) bool {
+		sides++
+		return true
+	})
+	if sides != want {
+		t.Fatalf("refilled %d distinct JOIN sides, want %d", sides, want)
+	}
 }
 
 // crossHostSSHArgs keeps the publisher transport non-interactive: a missing key

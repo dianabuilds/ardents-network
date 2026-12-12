@@ -81,10 +81,17 @@ The controller approves the public request through the Custody terminal.
 The installed Endpoint exports its public registration. The Reader restart
 case reuses the same published Link after the first verified transfer and
 reopens the original enrollment journal before the next read. It keeps the
-Publisher invocation live throughout both transfers. A separate restart
+Publisher invocation live throughout both transfers. The fixture sizes its
+loopback Hosting allowance for both reads before opening any receiver.
+Both reads share the original history. Each file beyond the initial JOIN
+allowance must refill both sides, with four distinct admissions across the
+two reads and zero outstanding reserve at completion. Replacing an Attachment
+within a single read still counts the payload once. A separate restart
 case first completes a file with both original installations. It stops and
 starts each Endpoint, retains the approved inputs, verifies new service
-invocation IDs and checks a second file under the new invocations.
+invocation IDs and requests a second file under the new invocations.
+That request needs a [successor Instance](../technical/endpoint-service-runtime.md#service-credential-and-publication-limit)
+after withdrawal. A fresh process alone cannot reopen the consumed generation.
 
 The separate `TestNativeInstalledAutomaticAdmissionFileExpiry` case drains a
 64 MiB file at 256 KiB/s. It requires the signer to issue another Permission
