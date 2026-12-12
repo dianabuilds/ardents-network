@@ -28,7 +28,7 @@ import (
 	"time"
 )
 
-const forwardingCreditALPN = "ardents-route-v3-join-refill-1"
+const forwardingCreditALPN = "ardents-route-v3-forward-lease-1"
 
 // Keep this encoding independent of the compiled receiver's Route codec.
 func exchangeForwardingOffer(conn io.ReadWriter, hello []byte) error {

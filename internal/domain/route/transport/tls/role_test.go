@@ -85,7 +85,7 @@ func TestDataJoinRolePinsItsALPN(t *testing.T) {
 			}
 			var exported [2][]byte
 			for i, conn := range []*stdtls.Conn{client, server.connection} {
-				if conn.ConnectionState().NegotiatedProtocol != "ardents-route-v3-data-join-2" {
+				if conn.ConnectionState().NegotiatedProtocol != "ardents-route-v3-data-join-lease-1" {
 					t.Fatal("wrong negotiated JOIN ALPN")
 				}
 				exporter, err := transport.ClosedRoleTLSExporter(transport.Retain(conn))
@@ -193,7 +193,7 @@ func TestRoleTLSAuthenticatesExactPeerAndCarriesBytes(t *testing.T) {
 	}
 	clientState, serverState := client.ConnectionState(), server.connection.ConnectionState()
 	if clientState.Version != stdtls.VersionTLS13 || serverState.Version != stdtls.VersionTLS13 ||
-		clientState.NegotiatedProtocol != "ardents-route-v3-join-refill-1" || serverState.NegotiatedProtocol != "ardents-route-v3-join-refill-1" ||
+		clientState.NegotiatedProtocol != "ardents-route-v3-forward-lease-1" || serverState.NegotiatedProtocol != "ardents-route-v3-forward-lease-1" ||
 		len(clientState.PeerCertificates) != 1 || len(serverState.PeerCertificates) != 0 {
 		t.Fatal("role identity, version or exact profile differs")
 	}
@@ -454,10 +454,10 @@ func TestRoleTLSInvalidBoundsRefuseBeforeOutput(t *testing.T) {
 
 func TestRoleTLSSharedAuthenticationRejectsWrongProfileAndClientIdentity(t *testing.T) {
 	for _, state := range []stdtls.ConnectionState{
-		{Version: stdtls.VersionTLS12, NegotiatedProtocol: "ardents-route-v3-join-refill-1"},
+		{Version: stdtls.VersionTLS12, NegotiatedProtocol: "ardents-route-v3-forward-lease-1"},
 		{Version: stdtls.VersionTLS13, NegotiatedProtocol: "other"},
 		{Version: stdtls.VersionTLS13, NegotiatedProtocol: "ardents-route-v3-forwarding-credit-1"},
-		{Version: stdtls.VersionTLS13, NegotiatedProtocol: "ardents-route-v3-join-refill-1", PeerCertificates: []*x509.Certificate{{}}},
+		{Version: stdtls.VersionTLS13, NegotiatedProtocol: "ardents-route-v3-forward-lease-1", PeerCertificates: []*x509.Certificate{{}}},
 	} {
 		if transport.ValidateRoleTLS(state, [32]byte{}, true, transport.ClosedRouteALPN) == nil {
 			t.Fatal("invalid negotiated role state accepted")

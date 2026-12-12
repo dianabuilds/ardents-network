@@ -27,6 +27,8 @@ const (
 	KindResult           = uint8(11)
 	KindKeepalive        = uint8(12)
 	KindForwardingCredit = uint8(13)
+	KindForwardRenew     = uint8(14)
+	KindForwardReceipt   = uint8(15)
 
 	// ForwardingWindow is the funded receive window of a bulk forwarding child.
 	ForwardingWindow = uint32(1536 << 10)
@@ -75,6 +77,10 @@ func validShape(kind uint8, lane uint32, size int, joined bool) bool {
 		return lane == 0 && size == 0
 	case KindForwardingCredit:
 		return size == 4
+	case KindForwardRenew:
+		return lane == 0 && size == forwardRequestSize
+	case KindForwardReceipt:
+		return lane == 0 && size == forwardReceiptSize
 	}
 	return false
 }

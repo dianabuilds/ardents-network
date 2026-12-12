@@ -793,6 +793,8 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	// The original binding contains the verified HELLO and exporter of this
 	// exact role channel. New rights remain held until physical retirement.
 	var refill pairing.Refill
+	var renew pairing.Renew
+	var last ardp.ForwardReceipt
 	if r.config.Refill != nil && (h.Purpose == ardp.PurposeForwarding || h.Purpose == ardp.PurposeDataJoin) {
 		currentGrant := grant
 		refill = func(ctx context.Context, remaining uint64, token []byte) (uint64, error) {
@@ -810,18 +812,55 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 			currentGrant = next
 			return next.Allowance().Bytes(), nil
 		}
+		renew = func(ctx context.Context, remaining uint64, frame ardp.Frame) (ardp.ForwardReceipt, bool, error) {
+			if err := errors.Join(ctx.Err(), check()); err != nil {
+				return ardp.ForwardReceipt{}, false, err
+			}
+			request, replay, err := last.CheckNext(frame, start.Binding)
+			if err != nil || replay {
+				return last, replay, err
+			}
+			// The byte exchange runs within this channel's confirmed time.
+			// No token is spent when the requested physical horizon is unavailable.
+			if !request.RefillBytes || !request.Until.Equal(currentGrant.Allowance().Deadline()) {
+				return ardp.ForwardReceipt{}, false, errors.New("physical successor time unavailable")
+			}
+			bytes, err := refill(ctx, remaining, request.Token)
+			if err != nil {
+				return ardp.ForwardReceipt{}, false, err
+			}
+			last, err = ardp.CommitForward(frame, request.Until, bytes)
+			return last, false, err
+		}
 	}
 	if h.Purpose == ardp.PurposeDataJoin {
 		if outer == nil {
 			return errors.New("route JOIN original lane unavailable")
 		}
-		return r.joins.Serve(ctx, conn, h, grant.Allowance().Bytes(), check, capacity.join, outer.InterruptIO, refill)
+		return r.joins.Serve(ctx, conn, h, grant.Allowance().Bytes(), check, capacity.join, outer.InterruptIO, refill, renew)
 	}
 	handlers := framing.Handlers{Open: func(ctx context.Context, l *framing.Lane, body []byte) error {
 		return r.forward(ctx, l, h, body, ardp.OrdinaryChild)
 	}}
 	if refill != nil {
 		handlers.ParentControl = func(ctx context.Context, f ardp.Frame, witness, remaining uint64) error {
+			if f.Kind == ardp.KindForwardRenew {
+				receipt, replay, err := renew(ctx, remaining, f)
+				if err != nil {
+					return err
+				}
+				if replay {
+					reply, err := receipt.Frame()
+					if err != nil {
+						return err
+					}
+					return s.WriteParentReceipt(ctx, reply)
+				}
+				return s.AcceptForwardReceipt(ctx, witness, receipt)
+			}
+			if last.Sequence != 0 {
+				return errors.New("unsequenced refill after a forward receipt")
+			}
 			added, err := refill(ctx, remaining, f.Body[1:])
 			if err != nil {
 				return err

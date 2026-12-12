@@ -80,6 +80,7 @@ type Session struct {
 	check                   func() error
 	parentControl           func(context.Context, ardp.Frame, uint64, uint64) error
 	chargeOutput            func(uint64) error
+	lastForward             ardp.ForwardReceipt // last acknowledged successor on this physical channel
 	exchange                *parentExchange
 }
 
@@ -238,11 +239,11 @@ func (s *Session) read() {
 			return
 		}
 		cost := uint64(ardp.HeaderSize + len(f.Body))
-		refillAccepted := f.Lane == 0 && f.Kind == ardp.KindAccept && s.exchange != nil && s.exchange.reply != nil && s.exchange.charged
+		refillAccepted := f.Lane == 0 && (f.Kind == ardp.KindAccept || f.Kind == ardp.KindForwardReceipt) && s.exchange != nil && s.exchange.reply != nil && s.exchange.charged
 		if refillAccepted {
-			status, credit, acceptErr := ardp.DecodeAcceptFrame(f)
+			acceptErr := s.exchange.checkReceipt(f)
 			refillBytes := s.exchange.remaining
-			if acceptErr != nil || status != 0 || credit != Window || s.exchange.caller == nil || s.exchange.caller.Err() != nil ||
+			if acceptErr != nil || s.exchange.caller == nil || s.exchange.caller.Err() != nil ||
 				s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes ||
 				cost > refillBytes || s.used-s.exchange.witness+s.outputHeldLocked() > refillBytes-cost {
 				s.mu.Unlock()
@@ -251,6 +252,9 @@ func (s *Session) read() {
 			}
 			// Replacement precedes the ACK debit; concurrent debits remain used.
 			s.limit = s.exchange.witness + refillBytes
+			if s.exchange.expected.Sequence != 0 {
+				s.lastForward = s.exchange.expected
+			}
 			s.signalPaidOutputLocked()
 		}
 		l := s.lanes[f.Lane]
@@ -275,7 +279,7 @@ func (s *Session) read() {
 				continue
 			}
 			remaining := s.limit - s.used - s.selectedOutputCharge
-			if s.parentControl != nil && s.exchange == nil && f.Kind == ardp.KindAdmit && len(f.Body) == 355 && f.Body[0] == 2 && remaining != 0 {
+			if s.parentControl != nil && s.exchange == nil && ((f.Kind == ardp.KindAdmit && len(f.Body) == 355 && f.Body[0] == 2) || f.Kind == ardp.KindForwardRenew) && remaining != 0 {
 				s.exchange = &parentExchange{charged: true, witness: s.used}
 				witness := s.used
 				s.children.Add(1)

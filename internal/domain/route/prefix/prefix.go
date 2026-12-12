@@ -56,39 +56,40 @@ func NewNetworkObserver(current func() (network.RuntimeView, error)) *NetworkObs
 // fake terminal workload. Its accepted result means both exact roles admitted
 // fresh authenticated channels; Close retains one joined terminal result.
 type Prefix struct {
-	fundingTurn               chan struct{} // lifetimeMu initializes the shared original-parent funding turn.
-	self                      *Prefix
-	bootstrap                 bool
-	queues                    *framing.Budget
-	entry, interior           *framing.Session
-	entryHello, interiorHello ardp.Hello
-	refills                   map[*prefixRefill]struct{}
-	refillReturns             []func() error
-	child                     *framing.Lane
-	ctx                       context.Context
-	caller                    context.Context
-	cancel                    context.CancelFunc
-	done                      chan struct{}
-	closing                   chan struct{}
-	once                      sync.Once
-	sealOnce                  sync.Once
-	err                       error
-	cleanupErr                error
-	cleanupJoined             atomic.Bool
-	release                   func() error
-	config                    Config
-	lifetimeMu                sync.Mutex
-	borrows                   map[*Borrow]struct{}
-	setups                    map[*prefixOpening]struct{}
-	openings                  sync.WaitGroup
-	activity                  chan struct{}
-	source                    *Prefix
-	responders                map[*Prefix]struct{}
-	stopSource                func() bool
-	sourceStopped             chan struct{}
-	openingConn               net.Conn
-	openingErr                error
-	observation               *prefixObservation
+	fundingTurn                   chan struct{} // lifetimeMu initializes the shared original-parent funding turn.
+	self                          *Prefix
+	bootstrap                     bool
+	queues                        *framing.Budget
+	entry, interior               *framing.Session
+	entryHello, interiorHello     ardp.Hello
+	entryBinding, interiorBinding [32]byte
+	refills                       map[*prefixRefill]struct{}
+	refillReturns                 []func() error
+	child                         *framing.Lane
+	ctx                           context.Context
+	caller                        context.Context
+	cancel                        context.CancelFunc
+	done                          chan struct{}
+	closing                       chan struct{}
+	once                          sync.Once
+	sealOnce                      sync.Once
+	err                           error
+	cleanupErr                    error
+	cleanupJoined                 atomic.Bool
+	release                       func() error
+	config                        Config
+	lifetimeMu                    sync.Mutex
+	borrows                       map[*Borrow]struct{}
+	setups                        map[*prefixOpening]struct{}
+	openings                      sync.WaitGroup
+	activity                      chan struct{}
+	source                        *Prefix
+	responders                    map[*Prefix]struct{}
+	stopSource                    func() bool
+	sourceStopped                 chan struct{}
+	openingConn                   net.Conn
+	openingErr                    error
+	observation                   *prefixObservation
 }
 
 // prefixObservation schedules background supervision after the last complete
@@ -328,6 +329,12 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 	if err := errors.Join(stopSetup(), setup.Err(), ctx.Err(), childContext.Err()); err != nil {
 		return nil, err
 	}
+	if config.PresentTransfer != nil {
+		p.entryBinding, err = role.Binding(conn, h)
+		if err != nil {
+			return nil, err
+		}
+	}
 	p.entry = framing.Prepare(childContext, conn, config.Deadline, allowance, check, false, queues, framing.Handlers{})
 	if entryReceive != nil {
 		if err := p.entry.UseForwardingReceive(entryReceive); err != nil {
@@ -366,6 +373,12 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 	}
 	if err := secured.SetDeadline(config.Deadline); err != nil {
 		return nil, err
+	}
+	if config.PresentTransfer != nil {
+		p.interiorBinding, err = role.Binding(secured, h)
+		if err != nil {
+			return nil, err
+		}
 	}
 	p.interior = framing.Prepare(childContext, transport.Retain(secured), config.Deadline, allowance, check, false, queues, framing.Handlers{})
 	if interiorReceive != nil {

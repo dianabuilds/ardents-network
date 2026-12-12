@@ -33,9 +33,9 @@ ADR-0081 selects successor Carrier profiles
 [ADR-0137](../adr/0137-reserve-forwarding-credit-before-admission.md)
 selects advance reservation for Forwarding credit and larger dedicated JOIN
 frames. The Carrier and ordinary inner role TLS use ALPN
-`ardents-route-v3-join-refill-1` under signed Network profile `ardents-route-v3`.
-[ADR-0139](../adr/0139-expand-the-funded-data-join-receive-window.md) selects
-`ardents-route-v3-data-join-2` only for the inner TLS channel on an authenticated
+`ardents-route-v3-forward-lease-1` under signed Network profile `ardents-route-v3`.
+The [live Admission decision](../adr/0140-renew-admission-on-live-connections.md) versions both ALPNs for sequenced receipts. The funded receive window follows [ADR-0139](../adr/0139-expand-the-funded-data-join-receive-window.md). Use
+`ardents-route-v3-data-join-lease-1` only for the inner TLS channel on an authenticated
 data JOIN OPEN. The holder and Rendezvous pin that ALPN before the role's
 HELLO and ADMIT. A peer of an incompatible JOIN edition fails this handshake.
 Both Carriers carry the same protected lane and inner TLS
@@ -466,6 +466,8 @@ ID or nonce is copied into a different hop's identifier namespace.
 | 11 RESULT | matching request-nonce[32], status u8, result-length u32, result bytes and zero padding to the operation's fixed bound. |
 | 12 KEEPALIVE | Empty body, lane zero; answered once with the same kind only on a role-designated initiator/responder direction to prevent echo loops. |
 | 13 FORWARDING_CREDIT | Exactly u32 = 1,572,864. On lane zero the holder offers and the receiver echoes it after each reserves its receiving memory, before initial paid Forwarding ADMIT. On an eligible child of that admitted parent it raises one direction's window from 64 KiB once after that child claims the original reservation. Other roles and Node Carrier lanes refuse it. |
+| 14 FORWARD_RENEW | Lane zero, 435 bytes. Original channel exporter binding[32], sequence u64 starting at 1, predecessor request SHA-256[32] (all zero on the first request), byte-refill flag u8 (0 or 1), requested absolute expiry u64, fresh class-2 token[354]. The binding is derived locally from the original HELLO and its TLS exporter. |
+| 15 FORWARD_RECEIPT | Lane zero, 56 bytes. Sequence u64, SHA-256 of the exact request body[32], granted absolute expiry u64, granted bytes u64 at the accounted request position. These fields cover this side only. The exact duplicate returns the same receipt with no new reserve, spend or grant installation. |
 
 Purposes are issuer=1, Name=2, reachability=3, Introduction registration=4,
 Introduction submission=5, data join=6 and forwarding=7. Unknown purposes

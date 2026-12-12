@@ -52,7 +52,7 @@ func TestDirectForwardingJoinedReturn(t *testing.T) {
 			t.Fatalf("direct profile requires absent %s: %v", socket, err)
 		}
 	}
-	testParentRefillAndReopen(t, true, []string{"contended-original", "contended-refill"})
+	testParentRefillAndReopen(t, true, []string{"contended-original", "contended-refill", "receipt-replay"})
 }
 
 func TestDirectForwardingJournalRetirement(t *testing.T) {
@@ -304,32 +304,36 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 							t.Fatal("actual provider traffic did not establish capacity loss", depleted, err)
 						}
 					}
-					if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, second...)}); err != nil {
-						t.Fatal(err)
-					}
-					ack, err = ardp.ReadFrame(conn)
-					if mode != "capacity-before-spend" {
-						if err != nil {
-							t.Fatal("original Node refill failed", err)
+					if mode == "receipt-replay" {
+						checkOriginalForwardReplay(t, conn, hello, second, filepath.Join(spend, "closed-token-spends"), budget, before.ReservedBytes)
+					} else {
+						if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, second...)}); err != nil {
+							t.Fatal(err)
 						}
-						status, credit, err = ardp.DecodeAcceptFrame(ack)
-						if err != nil || status != 0 || credit != 65536 {
-							t.Fatal("original Node refill refused", status, credit, err)
-						}
-						if budget != nil {
-							held, err := budget.Observe(t.Context())
-							// The independently fixed wire debit is HELLO/ADMIT/ACCEPT
-							// 657 bytes including both offers plus the later ADMIT's 371 bytes. No second
-							// termination allowance or replacement deadline exists.
-							if err != nil || held.ReservedBytes != before.ReservedBytes+1028 {
-								t.Fatal("original Node refill changed physical coverage", held, err)
+						ack, err = ardp.ReadFrame(conn)
+						if mode != "capacity-before-spend" {
+							if err != nil {
+								t.Fatal("original Node refill failed", err)
 							}
-						}
+							status, credit, err = ardp.DecodeAcceptFrame(ack)
+							if err != nil || status != 0 || credit != 65536 {
+								t.Fatal("original Node refill refused", status, credit, err)
+							}
+							if budget != nil {
+								held, err := budget.Observe(t.Context())
+								// The independently fixed wire debit is HELLO/ADMIT/ACCEPT
+								// 657 bytes including both offers plus the later ADMIT's 371 bytes. No second
+								// termination allowance or replacement deadline exists.
+								if err != nil || held.ReservedBytes != before.ReservedBytes+1028 {
+									t.Fatal("original Node refill changed physical coverage", held, err)
+								}
+							}
 
-					} else if err == nil {
-						status, _, decodeErr := ardp.DecodeAcceptFrame(ack)
-						if decodeErr != nil || status == 0 {
-							t.Fatal("real capacity refusal emitted acceptance", status, decodeErr)
+						} else if err == nil {
+							status, _, decodeErr := ardp.DecodeAcceptFrame(ack)
+							if decodeErr != nil || status == 0 {
+								t.Fatal("real capacity refusal emitted acceptance", status, decodeErr)
+							}
 						}
 					}
 					secondSpend, err := os.ReadFile(filepath.Join(spend, "closed-token-spends"))
@@ -563,6 +567,61 @@ func chargeNativeLoopbackBudget(t *testing.T) {
 		}
 		if n, _, err := listener.ReadFrom(received); err != nil || n != len(received) {
 			t.Fatal("real provider-traffic receive", n, err)
+		}
+	}
+}
+
+// Originate the proposal on the TLS connection that actually spent the first
+// token. The second transmission must ACK the old effect and charge only wire.
+func checkOriginalForwardReplay(t *testing.T, conn net.Conn, hello ardp.Hello, token []byte, journal string, budget *hosting.Budget, initial uint64) {
+	t.Helper()
+	export, err := transport.ClosedRoleTLSExporter(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := ardp.EncodeHello(hello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(body)
+	key, err := export("EXPORTER-ardents-channel-v3", digest[:], 32)
+	if err != nil || len(key) != 32 {
+		t.Fatal("exporter", err)
+	}
+	defer clear(key)
+	request, err := (ardp.ForwardRequest{Binding: [32]byte(key), Sequence: 1, RefillBytes: true, Until: hello.Deadline, Token: token}).Frame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(request.Body)
+	var saved []byte
+	want := ardp.ForwardReceipt{Sequence: 1, Request: sha256.Sum256(request.Body), Until: hello.Deadline, Bytes: 32 << 20}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := ardp.WriteFrame(conn, request); err != nil {
+			t.Fatal("write renewal", attempt, err)
+		}
+		reply, err := ardp.ReadFrame(conn)
+		if err != nil {
+			t.Fatal("read renewal receipt", attempt, err)
+		}
+		got, err := ardp.DecodeForwardReceipt(reply)
+		if err != nil || got != want {
+			t.Fatal("forward receipt effects differ", attempt, err)
+		}
+		committed, err := os.ReadFile(journal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if attempt == 0 {
+			saved = committed
+		} else if !bytes.Equal(committed, saved) {
+			t.Fatal("replayed request spent another right")
+		}
+		held, err := budget.Observe(t.Context())
+		// Original admission 657 B, one 451 B proposal. Replaying must
+		// neither restore credit to the window nor reserve a second time.
+		if err != nil || held.ReservedBytes != initial+1108 {
+			t.Fatal("provider coverage differs after request", attempt, held.ReservedBytes, err)
 		}
 	}
 }

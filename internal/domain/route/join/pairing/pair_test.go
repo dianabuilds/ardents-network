@@ -68,7 +68,7 @@ func TestJoinPreparationRefusesUnreservedCapacityBeforeIO(t *testing.T) {
 	defer local.Close()
 	defer remote.Close()
 	owner := NewPairing(nil)
-	err := owner.Serve(t.Context(), local, ardp.Hello{Purpose: ardp.PurposeDataJoin}, 32<<20, nil, capacity, nil, nil)
+	err := owner.Serve(t.Context(), local, ardp.Hello{Purpose: ardp.PurposeDataJoin}, 32<<20, nil, capacity, nil, nil, nil)
 	if err == nil || len(owner.entries) != 0 {
 		t.Fatal("unreserved capacity entered pairing", err)
 	}
@@ -143,7 +143,7 @@ func (f *joinBoundsFixture) startWithJoinBody(t *testing.T, body []byte, wrap fu
 		local = wrap(local)
 	}
 	hello := ardp.Hello{ProfileDigest: profile, Purpose: ardp.PurposeDataJoin, Deadline: time.Now().Add(time.Minute).UTC().Truncate(time.Second)}
-	go func() { peer.done <- f.pairs.Serve(ctx, local, hello, limit, nil, capacity, nil, refill) }()
+	go func() { peer.done <- f.pairs.Serve(ctx, local, hello, limit, nil, capacity, nil, refill, nil) }()
 	if err := ardp.WriteFrame(remote, ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: body}); err != nil {
 		t.Fatal(err)
 	}
@@ -708,7 +708,7 @@ func TestJoinPairWaitsForBothActualResultsBeforeReadingData(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			go func() { results <- pairs.Serve(ctx, observed[i], h, 32<<20, nil, capacities[i], nil, nil) }()
+			go func() { results <- pairs.Serve(ctx, observed[i], h, 32<<20, nil, capacities[i], nil, nil, nil) }()
 			if err := ardp.WriteFrame(remote, ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: body}); err != nil {
 				t.Fatal(err)
 			}
@@ -871,7 +871,7 @@ func TestJoinCanceledAttachmentCannotLeaveUnownedPair(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			done <- owner.Serve(ctx, local, ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, 1<<20, nil, capacity, nil, nil)
+			done <- owner.Serve(ctx, local, ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}, 1<<20, nil, capacity, nil, nil, nil)
 		}()
 		if err := ardp.WriteFrame(remote, ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: raw}); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatal(err)

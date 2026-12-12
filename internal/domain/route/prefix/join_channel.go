@@ -23,6 +23,7 @@ type JoinChannel struct {
 	joined                      *framing.Session // Set before publishing the exact authenticated JOIN.
 	prefix                      *Prefix
 	hello                       ardp.Hello
+	binding                     [32]byte
 	ctx, lifetime               context.Context
 	owner                       *framing.Session
 	end                         time.Time
@@ -143,6 +144,13 @@ func (t *JoinChannel) PrepareJoined(check func() error, receive *framing.JoinRec
 	if t.JoinSetupInterruption() {
 		return nil, nil, t.ctx.Err()
 	}
+	if t.prefix != nil && t.prefix.config.PresentTransfer != nil {
+		binding, err := role.Binding(t.conn, t.hello)
+		if err != nil {
+			return nil, nil, err
+		}
+		t.binding = binding
+	}
 	joined, lane, err := t.owner.PrepareNegotiatedJoined(t.lifetime, t.conn, t.end,
 		admission.ForwardClass.ByteLimit()-role.AdmissionWireBytes-2*ardp.HeaderSize-4096-16384, check, receive, sendCredit)
 	if err == nil {
@@ -203,5 +211,5 @@ func (t *JoinChannel) FundTraffic(ctx context.Context) error {
 			return refill(ctx, hello, p)
 		}
 	}
-	return exchangeRefill(joined, ctx, ctx, t.hello, present)
+	return exchangeRefill(joined, ctx, ctx, t.hello, t.binding, present)
 }

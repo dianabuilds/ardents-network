@@ -597,7 +597,7 @@ path reads a legacy Invite root.
 `internal/domain/route.Carrier` is the transport-neutral reliable ordered byte lane
 used by current Node duties. The maintained closed Node path selects exactly
 `ardents-carrier-tcp-tls-v2` or `ardents-carrier-quic-v2`, TLS 1.3,
-`ardents-route-v3-join-refill-1` ALPN, and the State-pinned Ed25519 peer.
+`ardents-route-v3-forward-lease-1` ALPN, and the State-pinned Ed25519 peer.
 The ALPN revision is independent of the signed Network profile. The Carrier does not
 exchange the old reciprocal `LegBinding`, whose codec is retired (ADR-0093).
 QUIC uses one bidirectional

@@ -138,7 +138,7 @@ func (s *joinSide) readFrame(buffer []byte) (relayFrame, error) {
 		return relayFrame{}, &joinReadFailure{cause: err}
 	}
 	lane := binary.BigEndian.Uint32(header[8:12])
-	refill := s.refill != nil && lane == 0 && header[6] == ardp.KindAdmit
+	refill := lane == 0 && (s.refill != nil && header[6] == ardp.KindAdmit || s.renew != nil && header[6] == ardp.KindForwardRenew)
 	if !ardp.ValidJoinHeader(header) || (lane != 1 && !refill) {
 		return relayFrame{}, errors.New("route JOIN frame header invalid")
 	}
@@ -234,8 +234,9 @@ func (s *joinSide) write(f ardp.Frame, wire []byte) error {
 
 // The pump lends one bounded copy of the paid ADMIT to its own side's worker.
 // Until the worker returns the ACK, another exchange on this side is invalid.
-func (s *joinSide) startRefill(witness uint64, body []byte) error {
-	if len(body) != 355 || body[0] != 2 || s.refill == nil {
+func (s *joinSide) startRefill(witness uint64, frame ardp.Frame) error {
+	body := frame.Body
+	if frame.Kind == ardp.KindAdmit && (len(body) != 355 || body[0] != 2 || s.refill == nil) || frame.Kind == ardp.KindForwardRenew && s.renew == nil {
 		return errors.New("invalid JOIN replenishment")
 	}
 	p := s.pair
@@ -251,13 +252,13 @@ func (s *joinSide) startRefill(witness uint64, body []byte) error {
 	remaining := s.limit - witness
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.cancelRefill = cancel
-	token := append([]byte(nil), body[1:]...)
+	frame.Body = append([]byte(nil), body...)
 	p.refills.Add(1)
 	p.owner.mu.Unlock()
 	go func() {
 		defer p.refills.Done()
-		defer clear(token)
-		err := s.acceptRefill(ctx, witness, remaining, token)
+		defer clear(frame.Body)
+		err := s.acceptRefill(ctx, witness, remaining, frame)
 		stop := ctx.Err()
 		cancel()
 		p.owner.mu.Lock()
@@ -274,11 +275,33 @@ func (s *joinSide) startRefill(witness uint64, body []byte) error {
 
 // Charge intervening traffic against the replacement at the ADMIT's original
 // accounting position. ACK still shares the exact side's serialized writer.
-func (s *joinSide) acceptRefill(ctx context.Context, witness, remaining uint64, token []byte) error {
+func (s *joinSide) acceptRefill(ctx context.Context, witness, remaining uint64, frame ardp.Frame) error {
 	if err := errors.Join(ctx.Err(), s.current(), ctx.Err()); err != nil {
 		return err
 	}
-	allowance, err := s.refill(ctx, remaining, token)
+	var allowance uint64
+	var ack ardp.Frame
+	var err error
+	var replay bool
+	if frame.Kind == ardp.KindForwardRenew {
+		var receipt ardp.ForwardReceipt
+		receipt, replay, err = s.renew(ctx, remaining, frame)
+		if err == nil {
+			ack, err = receipt.Frame()
+		}
+		if err == nil && !receipt.Until.Equal(s.hello.Deadline) {
+			err = errors.New("JOIN successor time unavailable")
+		}
+		allowance = receipt.Bytes
+	} else {
+		if s.sequenced {
+			return errors.New("unsequenced refill after JOIN receipt")
+		}
+		allowance, err = s.refill(ctx, remaining, frame.Body[1:])
+		if err == nil {
+			ack, err = ardp.AcceptFrame(0, framing.Window)
+		}
+	}
 	if err := errors.Join(err, ctx.Err(), s.current()); err != nil {
 		return err
 	}
@@ -288,17 +311,18 @@ func (s *joinSide) acceptRefill(ctx context.Context, witness, remaining uint64, 
 		p.owner.mu.Unlock()
 		return &joinPairSealed{}
 	}
+	if replay {
+		p.owner.mu.Unlock()
+		return s.writeFrame(ack)
+	}
 	if allowance == 0 || witness > math.MaxUint64-allowance || s.used > witness+allowance {
 		p.owner.mu.Unlock()
 		return errors.New("JOIN replenishment no longer current")
 	}
 	s.limit = witness + allowance
+	s.sequenced = frame.Kind == ardp.KindForwardRenew
 	p.owner.mu.Unlock()
-	accepted, err := ardp.AcceptFrame(0, framing.Window)
-	if err != nil {
-		return err
-	}
-	return s.writeFrame(accepted)
+	return s.writeFrame(ack)
 }
 
 type joinPumpResult struct {
@@ -322,7 +346,7 @@ func (s *joinSide) pump(peer *joinSide) joinPumpResult {
 			return joinPumpResult{err: err}
 		}
 		if f.Lane == 0 {
-			err := s.startRefill(f.witness, f.Body)
+			err := s.startRefill(f.witness, f.Frame)
 			clear(f.Body)
 			if err != nil {
 				return joinPumpResult{err: err}

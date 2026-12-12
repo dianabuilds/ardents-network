@@ -17,6 +17,7 @@ type refillCapacityDelta struct{ additional uint64 }
 // to the session lock; the control lane borrows this same state rather than
 // keeping another accounting witness or capacity counter.
 type parentExchange struct {
+	expected     ardp.ForwardReceipt
 	traffic      *TrafficRefill
 	caller       context.Context
 	reply        chan ardp.Frame
@@ -25,6 +26,30 @@ type parentExchange struct {
 	remaining    uint64
 	held         uint64
 	requiresHold bool
+}
+
+func (x *parentExchange) checkReceipt(f ardp.Frame) error {
+	if x.expected.Sequence != 0 {
+		got, err := ardp.DecodeForwardReceipt(f)
+		if err != nil || got != x.expected {
+			return errors.New("forward receipt differs from pending successor")
+		}
+		return nil
+	}
+	status, credit, err := ardp.DecodeAcceptFrame(f)
+	if err != nil || status != 0 || credit != Window {
+		return errors.New("route refill acknowledgement refused")
+	}
+	return nil
+}
+
+// ForwardFrame binds the next request of this original channel. Its caller
+// already owns the pending exchange. Only the sole reader commits a receipt.
+func (s *Session) ForwardFrame(binding [32]byte, until time.Time, raw []byte) (ardp.Frame, error) {
+	s.mu.Lock()
+	last := s.lastForward
+	s.mu.Unlock()
+	return (ardp.ForwardRequest{Binding: binding, Previous: last.Request, Sequence: last.Sequence + 1, RefillBytes: true, Until: until, Token: raw}).Frame()
 }
 
 func (e *refillCapacityDelta) Error() string { return "route refill capacity changed before output" }
@@ -65,6 +90,12 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		return err
 	}
 	defer clear(frame.Body)
+	if frame.Kind == ardp.KindForwardRenew {
+		exchange.expected, err = ardp.CommitForward(frame, end, remaining)
+		if err != nil {
+			return err
+		}
+	}
 	// The steps before the output loop only set up local exchange state.
 	// Preserve cancellation here; the loop reobserves authority before writing.
 	if err := errors.Join(ctx.Err(), caller.Err(), s.ctx.Err()); err != nil {
@@ -145,10 +176,10 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		s.mu.Unlock()
 		return errors.Join(s.ctx.Err(), failure)
 	}
-	status, credit, err := ardp.DecodeAcceptFrame(accepted)
+	err = exchange.checkReceipt(accepted)
 	// The sole reader committed and debited ACCEPT before handoff. Observe
 	// current authority once for the caller's completion of that transition.
-	if err = errors.Join(err, check()); err != nil || status != 0 || credit != Window || !time.Now().Before(s.end) {
+	if err = errors.Join(err, check()); err != nil || !time.Now().Before(s.end) {
 		err = errors.Join(errors.New("route refill acknowledgement refused"), err)
 		s.Retire(err)
 		return err
@@ -164,12 +195,36 @@ func (s *Session) AcceptParent(ctx context.Context, witness, remaining uint64) e
 	if err := s.replaceRemaining(witness, remaining); err != nil {
 		return err
 	}
-	control := &Lane{s: s, end: s.end, writeEnd: s.end, ctx: ctx}
 	accepted, err := ardp.AcceptFrame(0, Window)
 	if err != nil {
 		return err
 	}
-	return s.write(control, accepted, false)
+	return s.WriteParentReceipt(ctx, accepted)
+}
+
+// WriteParentReceipt charges the reply on this original parent's serialized
+// writer. Exact replay uses it without installing any allowance again.
+func (s *Session) WriteParentReceipt(ctx context.Context, accepted ardp.Frame) error {
+	if accepted.Kind != ardp.KindAccept && accepted.Kind != ardp.KindForwardReceipt {
+		return errors.New("invalid parent receipt")
+	}
+	return s.write(&Lane{s: s, end: s.end, writeEnd: s.end, ctx: ctx}, accepted, false)
+}
+
+// AcceptForwardReceipt installs a verified byte effect at its original wire
+// position before acknowledging. A time change needs separate live coverage.
+func (s *Session) AcceptForwardReceipt(ctx context.Context, witness uint64, receipt ardp.ForwardReceipt) error {
+	if !s.end.Equal(receipt.Until) {
+		return errors.New("forward receipt exceeds confirmed channel time")
+	}
+	frame, err := receipt.Frame()
+	if err != nil {
+		return err
+	}
+	if err := s.replaceRemaining(witness, receipt.Bytes); err != nil {
+		return err
+	}
+	return s.WriteParentReceipt(ctx, frame)
 }
 
 // replaceRemaining commits a verified refill against the usage witnessed after

@@ -76,6 +76,8 @@ type joinSide struct {
 	request      ardp.JoinRequest
 	check        func() error
 	refill       Refill
+	renew        Renew
+	sequenced    bool // owned by the serialized refill worker
 	outputMu     sync.Mutex
 	outputReady  *sync.Cond
 	nextOutput   uint64
@@ -97,6 +99,10 @@ type joinSide struct {
 // The receiver owns the spend and keeps its reservation through physical join.
 type Refill func(ctx context.Context, remaining uint64, token []byte) (uint64, error)
 
+// Renew checks one request on this side's original exporter. A replay
+// acknowledges the committed position without installing its allowance again.
+type Renew func(context.Context, uint64, ardp.Frame) (ardp.ForwardReceipt, bool, error)
+
 // NewPairing binds retained physical failures to the receiving owner.
 // record may be nil; otherwise it must tolerate concurrent calls and must not
 // call back into this Pairing. Construction acquires no resources or authority.
@@ -111,11 +117,11 @@ func NewPairing(record func(error)) *Pairing {
 // without physical-failure recording; it must not be copied after use.
 // interruptIO, when supplied, belongs to the exact admitted lower lane; it
 // interrupts that owner without resetting an already stopped frame deadline.
-func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *Capacity, interruptIO func() error, refill Refill) (result error) {
+func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *Capacity, interruptIO func() error, refill Refill, renew Renew) (result error) {
 	if o == nil || ctx == nil || conn == nil || capacity == nil || capacity.returnMemory == nil || hello.Purpose != ardp.PurposeDataJoin || limit < role.AdmissionWireBytes+3*ardp.HeaderSize+4096+16384+1 {
 		return errors.New("route JOIN preparation absent")
 	}
-	s := &joinSide{ctx: ctx, conn: conn, hello: hello, check: check, refill: refill, interruptIO: interruptIO, limit: limit, used: role.AdmissionWireBytes}
+	s := &joinSide{ctx: ctx, conn: conn, hello: hello, check: check, refill: refill, renew: renew, interruptIO: interruptIO, limit: limit, used: role.AdmissionWireBytes}
 	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(interrupted)

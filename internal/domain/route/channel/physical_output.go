@@ -299,7 +299,8 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 		return err
 	}
 	end := l.frameDeadline(f, terminal)
-	if f.Kind == ardp.KindAdmit && f.Lane == 0 && l.caller != nil {
+	refilling := f.Kind == ardp.KindAdmit || f.Kind == ardp.KindForwardRenew
+	if refilling && f.Lane == 0 && l.caller != nil {
 		// Currentness observation can finish after the original operation is
 		// canceled, before its cancellation callback closes the control lane.
 		// Refuse synchronously before capacity, debit or physical output.
@@ -338,11 +339,11 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 		s.mu.Unlock()
 		return errors.New("route byte allowance exhausted")
 	}
-	if f.Kind == ardp.KindAdmit && f.Lane == 0 && cost == available {
+	if refilling && f.Lane == 0 && cost == available {
 		s.mu.Unlock()
 		return errors.New("route refill requires positive original reserve")
 	}
-	if f.Kind == ardp.KindAdmit && f.Lane == 0 && l.refill != nil && l.refill.requiresHold {
+	if refilling && f.Lane == 0 && l.refill != nil && l.refill.requiresHold {
 		needed := l.refill.remaining - (s.limit - s.used - cost)
 		if needed > l.refill.held {
 			s.mu.Unlock()
@@ -381,7 +382,7 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 	}
 	// Linearize voluntary shutdown with selection before charging the ADMIT.
 	// An original cancellation or deadline still interrupts its actual output.
-	if f.Kind == ardp.KindAdmit && l.refill != nil && l.refill.traffic != nil {
+	if refilling && l.refill != nil && l.refill.traffic != nil {
 		if err := l.refill.traffic.selectExchange(l.refill); err != nil {
 			s.mu.Unlock()
 			return err
@@ -419,7 +420,7 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 	} else {
 		s.debitLocked(l, charge)
 	}
-	if f.Kind == ardp.KindAdmit && f.Lane == 0 {
+	if refilling && f.Lane == 0 {
 		if l.refill != nil {
 			l.refill.witness = s.used
 			l.refill.charged = true

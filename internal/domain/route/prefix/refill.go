@@ -105,7 +105,7 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 		}
 	}
 	if threshold == 0 || !p.entry.HasRemaining(threshold) {
-		if err := replenishParent(p.entry, op, ctx, p.entryHello, present, hold); err != nil {
+		if err := replenishParent(p.entry, op, ctx, p.entryHello, p.entryBinding, present, hold); err != nil {
 			return err
 		}
 	}
@@ -113,7 +113,7 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 		return err
 	}
 	if threshold == 0 || !p.interior.HasRemaining(threshold) {
-		if err := replenishParent(p.interior, op, ctx, p.interiorHello, present); err != nil {
+		if err := replenishParent(p.interior, op, ctx, p.interiorHello, p.interiorBinding, present); err != nil {
 			return err
 		}
 	}
