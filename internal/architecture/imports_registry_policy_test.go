@@ -46,6 +46,10 @@ func TestProjectImportRegistryKeepsExactSourceScopes(t *testing.T) {
 		source, dependency string
 		want               bool
 	}{
+		{"tests/e2e/service/publication_consumption_linux_test.go", modulePath + "/internal/domain/publication/instance", true},
+		{"tests/e2e/service/publication_consumption_linux_test.go", modulePath + "/internal/domain/publication/durable", true},
+		{"tests/e2e/service/service_custody_process_linux_test.go", modulePath + "/internal/domain/publication/instance", false},
+		{"tests/e2e/service/unregistered_test.go", modulePath + "/internal/domain/publication/durable", false},
 		{"tests/e2e/service/admission_custody_process_test.go", modulePath + "/internal/domain/admission", true},
 		{"tests/e2e/service/unregistered_test.go", modulePath + "/internal/domain/admission", false},
 		{"tests/e2e/service/unregistered_test.go", modulePath + "/internal/application/filetransfer", true},

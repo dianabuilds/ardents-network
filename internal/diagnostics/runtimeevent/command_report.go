@@ -104,6 +104,7 @@ var commandReports = []commandReport{
 	{"release.verify-initial", "release", commandResults},
 	{"publication.prepare-root", "publication", commandResults},
 	{"publication.instance-initialize", "publication", commandResults},
+	{"publication.instance-successor", "publication", commandResults},
 	{"publication.instance-request", "publication", commandResults},
 	{"publication.instance-accept", "publication", commandResults},
 	{"execution.prepare-permission", "execution", commandResults},

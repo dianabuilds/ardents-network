@@ -1698,13 +1698,44 @@ issuance, and cannot overlap a predecessor for the same Target. There is no
 automatic Credential renewal route. The C0 successor rule is an implementation
 limit, not a permanent product requirement.
 
-After `CommitPublished`, the Instance root deliberately no longer retains the
-private material needed to reopen that published generation. A real
-participant restart therefore fails at `Credential()` before it could call
-`OpenBinding()`; a successor cannot begin before the predecessor's terminal
-`NotAfter`. Deleting a root or publication floor, or changing Target, is not a
-recovery procedure for that Service. A later, separately selected design may
-change this limitation, but the maintained runtime has no such recovery path.
+Consumption advances the reserved Publication floor and redacts the stored
+Instance key. Only the original live binding can still sign. Restart cannot
+recover that key or resume a Connection. After withdrawal and physical
+closure of both owners, wait until the signed predecessor `NotAfter` (UTC).
+The operator can recover this second from the original public request with
+`ardents-next publication instance-request <instance-root>`.
+
+Run `ardents-next publication instance-successor <instance-root> <publication-root> <target> <network> <not-before> <not-after>`
+with the same configured roots, lowercase hex identifiers and whole UTC
+seconds. Both actual time and the requested start must reach the predecessor
+end. Equality is allowed. Even a one-second overlap refuses. The durable
+owner takes the original exclusive lease, requires the exact spent floor
+and refuses a remaining current publication. The Instance owner checks the
+previous signed response and creates a fresh private key locally. Repeating
+the exact preparation returns the same public request. Changing the interval
+cannot replace a pending request.
+
+Transfer the decoded request for separate interactive approval by the same
+Service Authority. Use the previous issuance receipt's `record_id` for
+`ardents-custody issue-service-credential` and confirm the SHA-256 of the
+entire new request. Return only the public response to the host. Run
+`ardents-next publication instance-accept <instance-root> <response-file> <publication-root>`.
+The initial two-argument acceptance cannot accept a successor. Verification
+requires the exact request, same Authority, Target and Network, a different
+Instance key and a strictly higher generation. Acceptance leaves the floor
+unchanged. A separate publication rechecks time and history on reservation
+and burns the new generation on consumption. No live refresh window applies.
+
+Canonical v3 Instance state adds optional `publication_pair` on consumption
+and `predecessor` (one public request and signed response) during succession.
+The path digest binds the configured absolute paths across commands. It
+cannot detect complete storage replacement at those paths. The signed
+predecessor and the independently reopened decimal floor are both required.
+Older records still decode unchanged. An already consumed record without
+the pair cannot prove which history was used and stays unavailable. Older
+readers refuse extended records. There is no automatic adoption, downgrade,
+root reset or wire change. A failed post-rename sync needs independent
+reopen and exact retry before acknowledgement.
 
 ## Endpoint process contract
 
