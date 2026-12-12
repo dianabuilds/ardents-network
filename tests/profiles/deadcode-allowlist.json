@@ -424,17 +424,23 @@
           "tests/e2e/endpoint.InstalledPairAwaitRefresh",
           "tests/e2e/endpoint.InstalledPairStoredProof",
           "tests/e2e/endpoint.VerifyInstalledDocumentRefresh",
+          "tests/e2e/endpoint.checkInstanceAcceptance",
+          "tests/e2e/endpoint.initialServiceInstance",
+          "tests/e2e/endpoint.installServiceInstance",
           "tests/e2e/endpoint.installedStoredProof",
           "tests/e2e/endpoint.requireFreshDescriptor"
         ],
         "classification": "native Endpoint Service setup and refresh observation",
-        "rationale": "Installed Service tests initialize a Credential through the compiled CLI and observe acknowledged descriptor revisions in the actual receiving Store.",
+        "rationale": "Installed Service tests prepare initial and successor Instance requests through the compiled CLI, check the accepted Credential digest and generation, and observe acknowledged descriptor revisions in the receiving Store.",
         "owner": "Endpoint Service tests",
         "retirement": "Remove with the last installed Service fixture consumer."
       },
       {
         "symbols": [
           "tests/e2e/endpoint.InstallRecoveryInstance",
+          "tests/e2e/endpoint.JourneyServiceAuthority.CheckLink",
+          "tests/e2e/endpoint.JourneyServiceAuthority.Issue",
+          "tests/e2e/endpoint.NewJourneyServiceAuthority",
           "tests/e2e/endpoint.RecoveryPinnedCommand",
           "tests/e2e/endpoint.issueRecoveryInstance",
           "tests/e2e/endpoint.recoveryCustodyCapture.Write",
@@ -444,9 +450,9 @@
           "tests/e2e/endpoint.recoveryInstanceCommand"
         ],
         "classification": "native Custody and Instance process fixture",
-        "rationale": "Installed recovery tests acquire and verify an actual Credential through the pinned Custody and Endpoint executables.",
-        "owner": "Endpoint recovery tests",
-        "retirement": "Remove with the last installed Credential recovery scenario."
+        "rationale": "Installed recovery and restart tests drive pinned Custody and Endpoint executables. The restart controller retains one Service Authority, approves separate requests and checks both Links against the issued Target.",
+        "owner": "Endpoint recovery and restart tests",
+        "retirement": "Remove each symbol when its last installed Credential scenario retires."
       },
       {
         "symbols": [
