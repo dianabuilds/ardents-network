@@ -34,6 +34,17 @@ snapshot, accounting, directional EOF and Terminal. Network verifies common
 key schedules and successor authority. Each participant verifies current Work
 Safety and the earlier applicable bounds before effects.
 
+Once Route selection expires, the old Prefix refuses new child openings.
+Only the authenticated parents and JOIN side already serving the live transfer
+may continue under their confirmed successors. For subsequent Permission and
+Issuer exchanges, the Endpoint selects a payment Source through normal
+scheduled selection in the same Isolation Context or Publisher role. It may
+coexist with the original physical Prefix while paying for that transfer.
+Both use the same enrollment meter and retained Stock owner. New tokens bind
+to the original receiving duties and are presented on their original channels.
+Each physical Prefix owns its own Hosting capacity and joined retirement.
+No file, enrollment or cross-path identifier is introduced at spend.
+
 Service Authority separately delegates a signer for one enabled Target,
 Instance key and publication. A successor Credential can overlap for 60 s
 solely for this identical binding. Authenticate the successor over the existing
