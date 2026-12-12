@@ -180,6 +180,10 @@ func (s *LaunchStand) cleanup(t *testing.T) {
 		"/etc/systemd/system/ardents-text-reader.socket",
 		"/etc/systemd/system/ardents-text-publisher.socket",
 		"/usr/share/polkit-1/rules.d/50-ardents-text.rules",
+		"/etc/systemd/system/ardents-reader-lifetime@.service",
+		"/etc/systemd/system/ardents-publisher-lifetime@.service",
+		"/usr/lib/ardents/worker-lifetime",
+		"/usr/lib/sysusers.d/ardents-worker-lifetime.conf",
 		"/usr/lib/tmpfiles.d/ardents-text.conf",
 		"/etc/ardents/text-worker-artifact.json",
 	} {

@@ -23,10 +23,10 @@ func buildLaunchReleases(t *testing.T, binary, base string, successor bool, pred
 	// Genuine Release authority + enrolled protected candidate (version 1). The
 	// provision command authenticates the initial pair and establishes floors.
 	rootAuthority := releasefixture.NewReleaseAuthority(t, time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC))
-	resources := NativeResources()
+	resources := NativeResources(t)
 	// The worker executable must be a genuine compiled text worker, not fixture
 	// placeholder bytes: socket activation spawns it under confinement.
-	resources["ardents-text-linux-amd64"] = BuildNativeWorker(t, "")
+	resources["ardents-text-linux-amd64"] = buildNativeProgram(t, "", "internal/application/filetransfer/worker")
 	var legacyCustody [][]byte
 	if predecessor != nil {
 		resources["ardents-linux-amd64"] = predecessor.Program

@@ -105,14 +105,14 @@ func assembleGeneration(ctx context.Context, request Request, authorization Auth
 	var descriptor generationDeclaration
 	descriptorBytes, resources := authorization.Descriptor(), authorization.Resources()
 	if err := json.Unmarshal(descriptorBytes, &descriptor); err != nil ||
-		!generationauthorization.CoherentTargets(program, generation, descriptor) || len(resources) != 9 {
+		!generationauthorization.CoherentTargets(program, generation, descriptor) || len(resources) != len(descriptor.Files) {
 		return nil, generationSelection{}, errors.Join(ErrBinding, err)
 	}
 	if generation.Length != int64(len(descriptorBytes)) ||
 		!bytes.Equal(generation.Digest, digestBytes(descriptorBytes)) {
 		return nil, generationSelection{}, ErrBinding
 	}
-	files := make(map[string][]byte, 15)
+	files := make(map[string][]byte, len(resources)+6)
 	for name, body := range resources {
 		if descriptor.Files[name] != digestHex(body) {
 			return nil, generationSelection{}, ErrBinding
@@ -196,7 +196,7 @@ func freezeGenerationInventory(request Request, root string, files map[string][]
 	body, err := canonicalJSON(binding)
 	if err != nil || !bytes.Equal(body, files["binding.json"]) || binding.InstallationRoot != root ||
 		request.declared.InstallationRoot != root || binding.GenerationDigest != selected.GenerationDigest ||
-		selected.GenerationDigest != digestHex(files["protected-endpoint.json"]) || binding.UID == 0 || binding.GID != gid || len(files) != 15 || len(binding.Files) != 14 {
+		selected.GenerationDigest != digestHex(files["protected-endpoint.json"]) || binding.UID == 0 || binding.GID != gid || len(files) != len(generation.Names()) || len(binding.Files) != len(generation.Names())-1 {
 		return nil, binding, ErrBinding
 	}
 	allowed := map[string]bool{}
@@ -252,7 +252,7 @@ func inspectGeneration(root string, selectedRaw, bindingRaw []byte, files map[st
 		digestHex(bindingRaw) != selected.BindingDigest || decodeCanonical(bindingRaw, 32<<10, &binding) != nil ||
 		binding.Schema != "ardents-endpoint-installation-binding-v1" || binding.InstallationRoot != root || binding.GenerationDigest != selected.GenerationDigest ||
 		binding.Account != "ardents-endpoint" || binding.Unit != "ardents-endpoint.service" || binding.UID == 0 || binding.GID == 0 || binding.UID == ^uint32(0) || binding.GID == ^uint32(0) ||
-		len(binding.Files) != 14 || len(files) != 14 {
+		len(binding.Files) != len(generation.Names())-1 || len(files) != len(binding.Files) {
 		return inspectedGeneration{}, ErrBinding
 	}
 	for name, body := range files {

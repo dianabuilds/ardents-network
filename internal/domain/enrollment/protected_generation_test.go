@@ -16,7 +16,7 @@ func protectedFixture(t *testing.T) (Request, map[string][]byte) {
 	// Independent ADR-0119 inventory and ordered outer fields.
 	names := []string{"ardents-linux-amd64", "ardents-text-linux-amd64", "ardents-text-reader@.service",
 		"ardents-text-publisher@.service", "ardents-text-reader.socket", "ardents-text-publisher.socket",
-		"50-ardents-text.rules", "ardents-text.conf", "ardents-endpoint.service"}
+		"ardents-worker-lifetime-linux-amd64", "ardents-reader-lifetime@.service", "ardents-publisher-lifetime@.service", "ardents-worker-lifetime.conf", "50-ardents-text.rules", "ardents-text.conf", "ardents-endpoint.service"}
 	digests := make(map[string]string)
 	for _, name := range names {
 		if name != "ardents-linux-amd64" {
@@ -29,7 +29,7 @@ func protectedFixture(t *testing.T) (Request, map[string][]byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files["protected-endpoint.json"] = []byte("{\"schema\":\"ardents-protected-endpoint-artifact-v1\",\"platform\":\"linux-amd64\",\"release_identity\":\"release\",\"release_version\":1,\"files\":" + string(raw) + "}\n")
+	files["protected-endpoint.json"] = []byte("{\"schema\":\"ardents-protected-endpoint-artifact-v2\",\"platform\":\"linux-amd64\",\"release_identity\":\"release\",\"release_version\":1,\"files\":" + string(raw) + "}\n")
 	return r, files
 }
 
@@ -81,6 +81,11 @@ func TestProtectedCanonicalIdentityAndResourceRefusals(t *testing.T) {
 		change func(map[string][]byte)
 		want   error
 	}{
+		{"retired-descriptor", func(f map[string][]byte) {
+			f["protected-endpoint.json"] = []byte(strings.Replace(string(f["protected-endpoint.json"]), "ardents-protected-endpoint-artifact-v2", "ardents-protected-endpoint-artifact-v1", 1))
+		}, ErrBinding},
+		{"missing-lifetime-unit", func(f map[string][]byte) { delete(f, "ardents-reader-lifetime@.service") }, ErrInventory},
+		{"substituted-lifetime", func(f map[string][]byte) { f["ardents-worker-lifetime-linux-amd64"] = []byte("other helper") }, ErrBinding},
 		{"digest", func(f map[string][]byte) { f["ardents-text.conf"] = []byte("different config") }, ErrBinding},
 		{"release", func(f map[string][]byte) {
 			f["protected-endpoint.json"] = []byte(strings.ReplaceAll(string(f["protected-endpoint.json"]), "\"release_identity\":\"release\"", "\"release_identity\":\"other\""))

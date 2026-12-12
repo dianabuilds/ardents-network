@@ -24,25 +24,49 @@ type value = observation.Value
 type properties observation.Properties
 
 func validUnit(inv inventory, unit, role string) bool {
+	_, _, ok := unitPeer(inv, unit, role)
+	return ok
+}
+
+// unitPeer decodes the AF_UNIX peer recorded by systemd for Accept=yes.
+func unitPeer(inv inventory, unit, role string) (pid, uid string, ok bool) {
 	if role != "reader" && role != "publisher" {
-		return false
+		return "", "", false
 	}
-	prefix := inv.prefix + "-" + role + "@"
-	if !strings.HasPrefix(unit, prefix) || !strings.HasSuffix(unit, ".service") {
-		return false
+	instance, ok := strings.CutPrefix(unit, inv.prefix+"-"+role+"@")
+	if !ok {
+		return "", "", false
 	}
-	instance := strings.TrimSuffix(strings.TrimPrefix(unit, prefix), ".service")
+	instance, ok = strings.CutSuffix(instance, ".service")
+	if !ok || (inv == applicationInventory && len(instance) > 30) {
+		return "", "", false
+	}
 	parts := strings.Split(instance, "-")
-	if len(parts) != 3 {
-		return false
-	}
-	for _, part := range parts {
-		value, err := strconv.ParseUint(part, 10, 32)
-		if err != nil || strconv.FormatUint(value, 10) != part {
-			return false
+	switch len(parts) {
+	case 3:
+		pid, uid = parts[1], parts[2]
+	case 4:
+		if inv != applicationInventory || !canonicalDecimal(parts[1], 64) {
+			return "", "", false
 		}
+		peer, pidfd, hasPidfd := strings.Cut(parts[2], "_")
+		if hasPidfd && (pidfd == "0" || !canonicalDecimal(pidfd, 64)) {
+			return "", "", false
+		}
+		pid, uid = peer, parts[3]
+	default:
+		return "", "", false
 	}
-	return parts[1] != "0" && parts[2] != "0"
+	if !canonicalDecimal(parts[0], 32) || !canonicalDecimal(pid, 32) || pid == "0" ||
+		!canonicalDecimal(uid, 32) || uid == "0" {
+		return "", "", false
+	}
+	return pid, uid, true
+}
+
+func canonicalDecimal(part string, bits int) bool {
+	n, err := strconv.ParseUint(part, 10, bits)
+	return err == nil && strconv.FormatUint(n, 10) == part
 }
 
 func readProperties(ctx context.Context, inv inventory, unit, role string) (properties, properties, error) {
@@ -66,25 +90,91 @@ func readCleanupProperties(ctx context.Context, instance Instance, query manager
 }
 
 func readFixedUnitProperties(ctx context.Context, unit, kind string, query managerQuery) (properties, properties, error) {
-	var paths []string
-	answer, err := query(ctx, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "GetUnit", "s", unit)
-	if err != nil || answer.Type != "o" || json.Unmarshal(answer.Data, &paths) != nil || len(paths) != 1 || !strings.HasPrefix(paths[0], "/org/freedesktop/systemd1/unit/") {
-		return nil, nil, errors.New("document worker system manager binding is unavailable")
+	if (kind != "Service" || !strings.HasSuffix(unit, ".service")) && (kind != "Socket" || !strings.HasSuffix(unit, ".socket")) {
+		return nil, nil, errors.New("document worker manager object kind is invalid")
 	}
-	return readPropertiesAtPath(ctx, paths[0], kind, query)
+	// PID 1 implements GetAll("") for all interfaces of ONE object. The
+	// signed service/socket name fixes the object kind. Reject a repeated
+	// property name across interfaces before consulting any policy. The
+	// caller still checks every required typed Unit and Service/Socket fact.
+	answer, err := query(ctx, liveUnitPath(unit), "org.freedesktop.DBus.Properties", "GetAll", "s", "")
+	if err != nil {
+		return nil, nil, err
+	}
+	snapshot, err := liveProperties(answer)
+	if err != nil || !snapshot.exact("Id", "s", unit) {
+		return nil, nil, errors.New("document worker live manager snapshot is unavailable")
+	}
+	return snapshot, snapshot, nil
 }
 
-func readPropertiesAtPath(ctx context.Context, path, kind string, query managerQuery) (properties, properties, error) {
-	var observations [2]properties
-	for index, iface := range []string{"Unit", kind} {
-		answer, err := query(ctx, path, "org.freedesktop.DBus.Properties", "GetAll", "s", "org.freedesktop.systemd1."+iface)
-		var payload []properties
-		if err != nil || answer.Type != "a{sv}" || json.Unmarshal(answer.Data, &payload) != nil || len(payload) != 1 || payload[0] == nil {
-			return nil, nil, errors.New("document worker effective properties are unavailable")
-		}
-		observations[index] = payload[0]
+// Parse the bounded busctl dictionary once. A map unmarshal would silently
+// overwrite same-named properties from different interfaces.
+func liveProperties(answer value) (properties, error) {
+	invalid := errors.New("invalid live manager properties")
+	if answer.Type != "a{sv}" {
+		return nil, invalid
 	}
-	return observations[0], observations[1], nil
+	d := json.NewDecoder(bytes.NewReader(answer.Data))
+	d.DisallowUnknownFields()
+	for _, delimiter := range []json.Delim{'[', '{'} {
+		if token, err := d.Token(); err != nil || token != delimiter {
+			return nil, invalid
+		}
+	}
+	snapshot := make(properties)
+	for d.More() {
+		key, err := d.Token()
+		name, ok := key.(string)
+		if err != nil || !ok || name == "" {
+			return nil, invalid
+		}
+		var property value
+		if _, duplicate := snapshot[name]; duplicate || d.Decode(&property) != nil || property.Type == "" || len(property.Data) == 0 {
+			return nil, invalid
+		}
+		snapshot[name] = property
+	}
+	for _, delimiter := range []json.Delim{'}', ']'} {
+		if token, err := d.Token(); err != nil || token != delimiter {
+			return nil, invalid
+		}
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return nil, invalid
+	}
+	return snapshot, nil
+}
+
+// Only fixed installed names or instances admitted by unitPeer reach this
+// function. Their alphabet requires four escapes in a D-Bus object label.
+// Reading by name can load inactive configuration. Admission requires the
+// active unit or original invocation; cleanup uses only the invocation path.
+func liveUnitPath(unit string) string {
+	return "/org/freedesktop/systemd1/unit/" + unitLabelEscapes.Replace(unit)
+}
+
+var unitLabelEscapes = strings.NewReplacer("_", "_5f", "-", "_2d", "@", "_40", ".", "_2e")
+
+func readPropertiesAtPath(ctx context.Context, path, kind string, query managerQuery) (properties, properties, error) {
+	unit, err := interfaceProperties(ctx, path, "Unit", query)
+	if err != nil {
+		return nil, nil, err
+	}
+	service, err := interfaceProperties(ctx, path, kind, query)
+	if err != nil {
+		return nil, nil, err
+	}
+	return unit, service, nil
+}
+
+func interfaceProperties(ctx context.Context, path, kind string, query managerQuery) (properties, error) {
+	answer, err := query(ctx, path, "org.freedesktop.DBus.Properties", "GetAll", "s", "org.freedesktop.systemd1."+kind)
+	var payload []properties
+	if err != nil || answer.Type != "a{sv}" || json.Unmarshal(answer.Data, &payload) != nil || len(payload) != 1 || payload[0] == nil {
+		return nil, errors.Join(errors.New("document worker effective properties are unavailable"), err)
+	}
+	return payload[0], nil
 }
 
 // managerCall reaches only the installed system manager on the local system

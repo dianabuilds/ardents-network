@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"reflect"
 	"strconv"
-	"strings"
 	"testing"
 
 	executionruntime "github.com/dianabuilds/ardents-network/internal/domain/execution/runtime"
@@ -26,8 +25,9 @@ func InstalledConnectionWorkerIdentity(t *testing.T, invocation *executionruntim
 	instance := activation.Elem().FieldByName("Instance")
 	pid, uid = instance.FieldByName("PID").Uint(), instance.FieldByName("UID").Uint()
 	name, role = instance.FieldByName("Name").String(), instance.FieldByName("Role").String()
-	suffix := "-" + strconv.Itoa(os.Getpid()) + "-" + strconv.Itoa(os.Geteuid()) + ".service"
-	if pid == 0 || uid == 0 || pid == uint64(os.Getpid()) || role != "reader" && role != "publisher" || !strings.HasPrefix(name, "ardents-text-"+role+"@") || !strings.HasSuffix(name, suffix) {
+	peerPID, peerUID, ok := installedWorkerPeer(name, role)
+	if pid == 0 || uid == 0 || pid == uint64(os.Getpid()) || !ok ||
+		peerPID != strconv.Itoa(os.Getpid()) || peerUID != strconv.Itoa(os.Geteuid()) {
 		t.Fatal("original worker process identity differs")
 	}
 	return name, role, pid, uid

@@ -17,7 +17,7 @@ import (
 	generationauthorization "github.com/dianabuilds/ardents-network/internal/domain/release/endpoint"
 	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/host/process"
+	"github.com/dianabuilds/ardents-network/internal/host/process/account"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 	endpointunit "github.com/dianabuilds/ardents-network/internal/host/systemd/unit"
 )
@@ -170,7 +170,7 @@ func initializeEndpointPlatformTrust(ctx context.Context, files *artifacts.Platf
 }
 
 // verifyEndpointPlatformPrestart is the privileged F-25 pre-start trust transfer. It
-// verifies the fixed account, the installed main unit against the rendered enrolled
+// verifies the dedicated Endpoint and lifetime accounts, the installed main unit against the rendered enrolled
 // template, the enrolled program against the actual generation executable, the loaded
 // systemd confinement, and a fresh retained Release authorization. It performs no
 // installation/start/stop/recovery effect and yields no accepting receipt to replay;
@@ -180,7 +180,10 @@ func verifyEndpointPlatformPrestart(ctx context.Context, files *artifacts.Platfo
 	if err != nil {
 		return err
 	}
-	if _, _, ok := process.DedicatedAccountIDs(passwd, group, "ardents-endpoint"); !ok {
+	if _, _, ok := account.DedicatedIDs(passwd, group, "ardents-endpoint"); !ok {
+		return errPlatformInput
+	}
+	if _, _, ok := account.DedicatedIDs(passwd, group, "ardents-worker-lifetime"); !ok {
 		return errPlatformInput
 	}
 	installed, err := files.Read("/etc/systemd/system/ardents-endpoint.service", 64<<10, false)
@@ -245,5 +248,9 @@ func verifyEndpointPlatformPrestart(ctx context.Context, files *artifacts.Platfo
 			err = release.ErrTrustUnavailable
 		}
 	}
-	return errors.Join(err, verifier.Close())
+	closed := verifier.Close()
+	if err != nil || closed != nil {
+		return errors.Join(err, closed)
+	}
+	return files.Check(ctx)
 }

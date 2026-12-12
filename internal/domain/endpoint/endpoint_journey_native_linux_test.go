@@ -89,6 +89,10 @@ func TestNativeEndpointRealHostPublication(t *testing.T) {
 			"/etc/systemd/system/ardents-text-reader.socket",
 			"/etc/systemd/system/ardents-text-publisher.socket",
 			"/usr/share/polkit-1/rules.d/50-ardents-text.rules",
+			"/etc/systemd/system/ardents-reader-lifetime@.service",
+			"/etc/systemd/system/ardents-publisher-lifetime@.service",
+			"/usr/lib/ardents/worker-lifetime",
+			"/usr/lib/sysusers.d/ardents-worker-lifetime.conf",
 			"/usr/lib/tmpfiles.d/ardents-text.conf",
 			"/etc/ardents/text-worker-artifact.json",
 		} {
@@ -230,7 +234,7 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 	// Prebuild the canonical consumer and static worker on the host so the guests
 	// do not repeat Go builds under shared-host load; the publication deadlines
 	// are finite and must not be weakened to absorb build contention.
-	nextBinary, workerBinary := journeyPrebuildBinaries(t, repoRoot)
+	nextBinary, workerBinary, lifetimeBinary := journeyPrebuildBinaries(t, repoRoot)
 	participantTimeout := 6 * time.Minute
 	if streams != nil {
 		participantTimeout = fullInstalledJourneyParticipantTimeout
@@ -288,6 +292,7 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 		guest := guests[i]
 		journeyCopyIntoGuest(t, guestBinary, filepath.Join(guest.Rootfs(), "root", "journey.test"))
 		journeyCopyIntoGuest(t, nextBinary, filepath.Join(guest.Rootfs(), "root", "ardents-next"))
+		journeyCopyIntoGuest(t, lifetimeBinary, filepath.Join(guest.Rootfs(), "root", "ardents-worker-lifetime"))
 		journeyCopyIntoGuest(t, workerBinary, filepath.Join(guest.Rootfs(), "root", "ardents-document-worker"))
 		// Keep the mutable root short: the application/administration Unix socket
 		// paths below it must fit the kernel sun_path bound (108 bytes).
@@ -300,6 +305,7 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 			"--setenv=GOCACHE="+buildCache,
 			"--setenv=GOFLAGS=-buildvcs=false",
 			"--setenv=ARDENTS_PREBUILT_NEXT=/root/ardents-next",
+			"--setenv=ARDENTS_PREBUILT_WORKER_LIFETIME=/root/ardents-worker-lifetime",
 			"--setenv=ARDENTS_PREBUILT_DOCUMENT_WORKER=/root/ardents-document-worker",
 			"--setenv="+endpointfixture.JourneyRootEnv+"="+guestRoot,
 			"--setenv="+endpointfixture.JourneyRoleEnv+"="+role,
@@ -484,23 +490,20 @@ func journeyCopyIntoGuest(t *testing.T, source, destination string) {
 	}
 }
 
-func journeyPrebuildBinaries(t *testing.T, repoRoot string) (string, string) {
+func journeyPrebuildBinaries(t *testing.T, repoRoot string) (string, string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	next := filepath.Join(dir, "ardents-next")
-	build := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w", "-o", next, "./cmd/ardents-next")
-	build.Dir = repoRoot
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("prebuild consumer: %v: %s", err, out)
+	build := func(name, source string) string {
+		path := filepath.Join(dir, name)
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w", "-o", path, source)
+		cmd.Dir = repoRoot
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("prebuild %s: %v: %s", name, err, out)
+		}
+		return path
 	}
-	workerPath := filepath.Join(dir, "ardents-document-worker")
-	worker := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w", "-o", workerPath, "./internal/application/filetransfer/worker")
-	worker.Dir = repoRoot
-	worker.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := worker.CombinedOutput(); err != nil {
-		t.Fatalf("prebuild worker: %v: %s", err, out)
-	}
-	return next, workerPath
+	return build("ardents-next", "./cmd/ardents-next"), build("ardents-document-worker", "./internal/application/filetransfer/worker"), build("ardents-worker-lifetime", "./cmd/ardents-worker-lifetime")
 }
 
 func journeyCompileParticipant(t *testing.T, repoRoot string) string {
@@ -677,7 +680,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		}
 	}
 	repoRoot := endpointfixture.RepositoryRoot(t)
-	participantBinary, nextBinary, workerBinary := journeyCrossHostBinaries(t, repoRoot)
+	participantBinary, nextBinary, workerBinary, lifetimeBinary := journeyCrossHostBinaries(t, repoRoot)
 	if profile.online {
 		evidence.enrollment.binary = nextBinary
 	}
@@ -706,8 +709,9 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 	}
 	crossHostCopy(t, publisherSSH, participantBinary, remoteDir+"/journey.test")
 	crossHostCopy(t, publisherSSH, nextBinary, remoteDir+"/ardents-next")
+	crossHostCopy(t, publisherSSH, lifetimeBinary, remoteDir+"/ardents-worker-lifetime")
 	crossHostCopy(t, publisherSSH, workerBinary, remoteDir+"/ardents-document-worker")
-	crossHostRun(t, t.Context(), publisherSSH, "chmod 0555 "+remoteDir+"/journey.test "+remoteDir+"/ardents-next "+remoteDir+"/ardents-document-worker\n")
+	crossHostRun(t, t.Context(), publisherSSH, "chmod 0555 "+remoteDir+"/journey.test "+remoteDir+"/ardents-next "+remoteDir+"/ardents-document-worker "+remoteDir+"/ardents-worker-lifetime\n")
 	if rollover != nil {
 		rollover.positionGuests(t, publisherSSH)
 		evidence.recovery.rolloverBoundary = rollover.boundary
@@ -785,10 +789,10 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		address := listener.Addr().String()
 		if remote {
 			script := fmt.Sprintf("exec env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"+
-				" ARDENTS_PREBUILT_NEXT=%s/ardents-next ARDENTS_PREBUILT_DOCUMENT_WORKER=%s/ardents-document-worker ARDENTS_JOURNEY_HISTORY_TEST=%s/history.test"+
+				" ARDENTS_PREBUILT_WORKER_LIFETIME=%s/ardents-worker-lifetime ARDENTS_PREBUILT_NEXT=%s/ardents-next ARDENTS_PREBUILT_DOCUMENT_WORKER=%s/ardents-document-worker ARDENTS_JOURNEY_HISTORY_TEST=%s/history.test"+
 				" %s=%s %s=%s %s=%s %s=%s"+
 				" %s/journey.test -test.run='^TestNativeEndpointPlatformLedJourneyParticipant$' -test.v -test.timeout=%s\n",
-				remoteDir, remoteDir, remoteDir,
+				remoteDir, remoteDir, remoteDir, remoteDir,
 				endpointfixture.JourneyRootEnv, bases[i], endpointfixture.JourneyRoleEnv, role, endpointfixture.JourneyNonceEnv, nonces[i], endpointfixture.JourneyAddressEnv, address,
 				remoteDir, participantTimeout)
 			command := exec.CommandContext(t.Context(), "ssh", append(crossHostSSHArgs(), publisherSSH, "bash", "-s")...)
@@ -806,6 +810,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			"ARDENTS_PREBUILT_NEXT="+nextBinary,
 			"ARDENTS_JOURNEY_HISTORY_TEST="+controller,
 			"ARDENTS_PREBUILT_DOCUMENT_WORKER="+workerBinary,
+			"ARDENTS_PREBUILT_WORKER_LIFETIME="+lifetimeBinary,
 			endpointfixture.JourneyRootEnv+"="+bases[i],
 			endpointfixture.JourneyRoleEnv+"="+role,
 			endpointfixture.JourneyNonceEnv+"="+nonces[i],
@@ -879,6 +884,9 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		approvalRoots[i] = approvalRoot
 		admitted := endpointfixture.AdmitJourneyParticipant(t, conn, func(role string, request []byte) []byte {
 			if rollover != nil {
+				if !time.Now().Before(rollover.boundary) {
+					t.Fatalf("invalid environment: initial %s admission for %s missed the setup window ending %s", role, roles[i], rollover.boundary.Format(time.RFC3339))
+				}
 				return rollover.approve(t, approvalRoot, role, request, f)
 			}
 			return installedServiceApproval(t, approvalRoot, role, request, f)
@@ -1280,19 +1288,19 @@ func crossHostRequireAbsentEndpoint(t *testing.T, publisherSSH string) {
 }
 
 // journeyCrossHostBinaries compiles the participant and prebuilds the canonical
-// consumer and document worker as STATIC executables, so the controller-host build
+// consumer, document worker and lifetime service as static executables. The build
 // runs unchanged on both admitted platform releases without a glibc
 // forward-compatibility assumption across hosts.
-func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, string) {
+func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, string, string) {
 	t.Helper()
 	if staged := os.Getenv("ARDENTS_XH_PREBUILT_DIR"); staged != "" {
 		if !filepath.IsAbs(staged) {
 			t.Fatal("invalid environment: installed Journey artifact directory must be absolute")
 		}
-		paths := [3]string{}
-		for i, name := range [...]string{"journey.test", "ardents-next", "ardents-document-worker"} {
+		paths := [4]string{}
+		for i, name := range [...]string{"journey.test", "ardents-next", "ardents-document-worker", "ardents-worker-lifetime"} {
 			paths[i] = filepath.Join(staged, name)
-			want := os.Getenv([...]string{"ARDENTS_XH_PARTICIPANT_SHA256", "ARDENTS_XH_ENDPOINT_SHA256", "ARDENTS_XH_WORKER_SHA256"}[i])
+			want := os.Getenv([...]string{"ARDENTS_XH_PARTICIPANT_SHA256", "ARDENTS_XH_ENDPOINT_SHA256", "ARDENTS_XH_WORKER_SHA256", "ARDENTS_XH_LIFETIME_SHA256"}[i])
 			info, err := os.Lstat(paths[i])
 			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || len(want) != sha256.Size*2 {
 				t.Fatal("invalid environment: missing pinned installed Journey artifact", name)
@@ -1308,7 +1316,7 @@ func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, st
 			}
 			t.Logf("installed Journey %s SHA-256=%s", name, want)
 		}
-		return paths[0], paths[1], paths[2]
+		return paths[0], paths[1], paths[2], paths[3]
 	}
 	dir := t.TempDir()
 	build := func(name, pkg string, args ...string) string {
@@ -1324,9 +1332,8 @@ func journeyCrossHostBinaries(t *testing.T, repoRoot string) (string, string, st
 		return path
 	}
 	participant := build("journey.test", "./tests/e2e/endpointinstalled", "test", "-c", "-tags=endpoint_pair_native,document_worker_installed", "-trimpath", "-buildvcs=false", "-ldflags=-w")
-	next := build("ardents-next", "./cmd/ardents-next", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w")
-	workerPath := build("ardents-document-worker", "./internal/application/filetransfer/worker", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w")
-	return participant, next, workerPath
+	next, workerPath, lifetime := journeyPrebuildBinaries(t, repoRoot)
+	return participant, next, workerPath, lifetime
 }
 
 // crossHostCleanupScript mirrors the single-real-host publication cleanup: the
@@ -1342,7 +1349,7 @@ func crossHostCleanupScript(base, etcDir string) string {
 pkill -9 -f ardents-linux-amd64 2>/dev/null
 pkill -9 -f ardents-text 2>/dev/null
 for i in $(seq 1 20); do if ! pgrep -f ardents-linux-amd64 >/dev/null 2>&1 && ! pgrep -f ardents-text >/dev/null 2>&1; then break; fi; sleep 0.5; done
-rm -f /etc/systemd/system/ardents-endpoint.service /etc/systemd/system/ardents-text-reader@.service /etc/systemd/system/ardents-text-publisher@.service /etc/systemd/system/ardents-text-reader.socket /etc/systemd/system/ardents-text-publisher.socket /usr/share/polkit-1/rules.d/50-ardents-text.rules /usr/lib/tmpfiles.d/ardents-text.conf /etc/ardents/text-worker-artifact.json
+rm -f /etc/systemd/system/ardents-endpoint.service /etc/systemd/system/ardents-text-reader@.service /etc/systemd/system/ardents-text-publisher@.service /etc/systemd/system/ardents-text-reader.socket /etc/systemd/system/ardents-text-publisher.socket /usr/share/polkit-1/rules.d/50-ardents-text.rules /etc/systemd/system/ardents-reader-lifetime@.service /etc/systemd/system/ardents-publisher-lifetime@.service /usr/lib/ardents/worker-lifetime /usr/lib/sysusers.d/ardents-worker-lifetime.conf /usr/lib/tmpfiles.d/ardents-text.conf /etc/ardents/text-worker-artifact.json
 rm -rf /usr/lib/ardents/text-worker-root /run/ardents-text
 systemctl daemon-reload
 systemctl reset-failed ardents-endpoint.service 2>/dev/null
@@ -1424,7 +1431,7 @@ func TestNativeInstalledEndpointPermissionRollover(t *testing.T) {
 		t.Fatal("invalid environment: select the TCP/TLS or QUIC rollover Carrier")
 	}
 	streams := continuationFile()
-	rollover := &installedPermissionRollover{boundary: time.Date(2027, 1, 2, 4, 0, 0, 0, time.UTC)}
+	rollover := &installedPermissionRollover{}
 	t.Run(string(carrier), func(t *testing.T) {
 		runCrossHostJourney(t, &streams, false, installedFileProfile{carrier: carrier, rollover: rollover})
 	})
@@ -1434,7 +1441,40 @@ type installedPermissionRollover struct {
 	boundary time.Time
 }
 
-func (rollover installedPermissionRollover) positionGuests(t *testing.T, publisherSSH string) {
+// Cold installation and initial admission on a software-emulated guest must
+// finish before the original stream starts in the preceding hour.
+const rolloverSetupLead = 7 * time.Minute
+
+// Select a whole UTC hour that leaves the full setup interval in front of it.
+func nextRolloverBoundary(now time.Time) time.Time {
+	boundary := now.UTC().Truncate(time.Hour).Add(time.Hour)
+	if boundary.Sub(now) < rolloverSetupLead {
+		boundary = boundary.Add(time.Hour)
+	}
+	return boundary
+}
+
+func TestRolloverBoundaryUsesGuestTime(t *testing.T) {
+	midnight := time.Date(2031, time.January, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want time.Time
+	}{
+		{"previous day", midnight.Add(-time.Hour), midnight},
+		{"exact setup interval", midnight.Add(-rolloverSetupLead), midnight},
+		{"too late for setup", midnight.Add(-rolloverSetupLead + time.Nanosecond), midnight.Add(time.Hour)},
+		{"next day", midnight, midnight.Add(time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nextRolloverBoundary(tc.at); got != tc.want {
+				t.Fatalf("boundary at %v = %v, want %v", tc.at, got, tc.want)
+			}
+		})
+	}
+}
+
+func (rollover *installedPermissionRollover) positionGuests(t *testing.T, publisherSSH string) {
 	t.Helper()
 	if os.Getenv("ARDENTS_DISPOSABLE_TEST_GUEST") != "1" {
 		t.Fatal("invalid environment: disposable controller guest required")
@@ -1443,7 +1483,8 @@ func (rollover installedPermissionRollover) positionGuests(t *testing.T, publish
 	for _, host := range []string{"", publisherSSH} {
 		rollover.run(t, t.Context(), host, checkGuest)
 	}
-	position := rollover.boundary.Add(-210 * time.Second).Format(time.RFC3339)
+	rollover.boundary = nextRolloverBoundary(time.Now())
+	position := rollover.boundary.Add(-rolloverSetupLead).Format(time.RFC3339)
 	for _, host := range []string{publisherSSH, ""} {
 		rollover.run(t, t.Context(), host, fmt.Sprintf("%s && date -u -s %s -Ins", checkGuest, position))
 	}
@@ -1459,9 +1500,14 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 	approvalRoots [2]string, input endpointfixture.JourneyStream, f *networkAdmissionFixture, proof *installedRecoverySpends,
 	exchange func(int, endpointfixture.PairMessage) endpointfixture.PairMessage) {
 	t.Helper()
-	// Provisioning happens in the preceding window before any active stream.
-	// Start the real workload near the boundary without correcting either live
-	// recipient's clock or extending the original Route deadline.
+	// Start publication as soon as both original participants are admitted.
+	// Worker activation and publication can take longer than the Reader lead.
+	published := exchange(0, endpointfixture.PairMessage{Operation: "stream-publish", Stream: &input, PermissionRollover: true})
+	if published.Link == "" || published.Original != identities[0] {
+		t.Fatal("original rollover Publisher did not expose its Link")
+	}
+	// Position the Reader connection near the boundary. Both paid JOIN sides
+	// and the first payload must still precede it.
 	start := rollover.boundary.Add(-35 * time.Second)
 	if time.Now().Before(start) {
 		timer := time.NewTimer(time.Until(start))
@@ -1473,11 +1519,7 @@ func (rollover installedPermissionRollover) transfer(t *testing.T, publisher str
 		}
 	}
 	if !time.Now().Before(rollover.boundary) {
-		t.Fatal("invalid environment: original installed participants were not ready in the first test window")
-	}
-	published := exchange(0, endpointfixture.PairMessage{Operation: "stream-publish", Stream: &input, PermissionRollover: true})
-	if published.Link == "" || published.Original != identities[0] {
-		t.Fatal("original rollover Publisher did not expose its Link")
+		t.Fatal("invalid environment: the original Link was not ready for connection in the first test window")
 	}
 	empty := endpointfixture.JourneyStream{}
 	endpointfixture.SendPairMessage(t, peers[1], endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &empty, PermissionRollover: true})

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -319,4 +320,39 @@ func TestDocumentWorkerCleanupLiveOriginalCgroupHasFiniteJoin(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "document worker cgroup cleanup did not complete") || reads < 2 {
 		t.Fatalf("live original cgroup: observations=%d, result=%v", reads, err)
 	}
+}
+
+func TestLifetimeRefusalRetainsOriginalCleanupBeforeReady(t *testing.T) {
+	events, err := os.CreateTemp(t.TempDir(), "cgroup.events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer events.Close()
+	if _, err := events.WriteString("populated 1\n"); err != nil {
+		t.Fatal(err)
+	}
+	instance, _, _ := cleanupObservation(t)
+	refusal := errors.New("original lifetime service refused attachment")
+	synctest.Test(t, func(t *testing.T) {
+		var reported error
+		owner, err := bindCleanup(instance, events, func(err error) { reported = err },
+			func(_ context.Context, got Instance) (*net.UnixConn, error) {
+				if got != instance {
+					t.Fatal("lifetime acquisition targeted a different worker")
+				}
+				return nil, refusal
+			})
+		if owner == nil || !errors.Is(err, refusal) || reported != refusal {
+			t.Fatalf("refusal discarded original scope or cause: owner=%p err=%v reported=%v", owner, err, reported)
+		}
+		start := time.Now()
+		joined := owner.Close()
+		if elapsed := time.Since(start); elapsed != 8*time.Second || reported != refusal ||
+			!strings.Contains(joined.Error(), "cgroup cleanup did not complete") || owner.Close() != joined {
+			t.Fatalf("populated cgroup did not retain the bounded join failure: elapsed=%v error=%v", elapsed, joined)
+		}
+		if _, err := events.Stat(); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("pinned events descriptor remained open after joined cleanup: %v", err)
+		}
+	})
 }

@@ -171,6 +171,51 @@ func TestQueuedReaderLaunchRetainsUnverifiedCleanupCause(t *testing.T) {
 	}
 }
 
+func TestReaderLifetimeRefusalJoinsBeforeReturning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		owner := newReaderLaunchOwner(t, 1)
+		owner.gate = newWorkerLaunchGate()
+		protocol := &queuedReaderActivation{instance: worker.Instance{
+			Name: "reader-1", Role: "reader", PID: 17, UID: 23, Invocation: [16]byte{4},
+		}}
+		cause := errors.New("original lifetime service refused attachment")
+		allowJoin := make(chan struct{})
+		var joining bool
+		owner.pinCleanup = func(instance worker.Instance, report func(error)) (func() error, error) {
+			if instance != protocol.instance {
+				t.Errorf("lifetime acquisition used a different worker: %+v", instance)
+			}
+			report(cause)
+			return func() error {
+				joining = true
+				<-allowJoin
+				return nil
+			}, cause
+		}
+		result := make(chan error, 1)
+		go func() { result <- launchTestReader(t, owner, t.Context(), protocol) }()
+		synctest.Wait()
+		if !joining || len(result) != 0 || len(owner.gate.slot) != 1 || protocol.inits != 0 {
+			t.Error("launch returned, entered INIT, or released its reservation before joining the original worker")
+		}
+		select {
+		case err := <-owner.Failed():
+			if err != cause {
+				t.Errorf("first failure: %v, want %v", err, cause)
+			}
+		default:
+			t.Error("first lifetime failure did not precede the original join")
+		}
+		close(allowJoin)
+		if err := <-result; !errors.Is(err, cause) || errors.Is(err, errOriginalActivationCleanupUnverified) {
+			t.Errorf("launch lost its original lifetime refusal or misreported its pinned scope: %v", err)
+		}
+		if len(owner.gate.slot) != 0 || owner.Close() != cause {
+			t.Error("joined launch kept its reservation or lost its first failure")
+		}
+	})
+}
+
 func TestCanceledReaderLaunchJoinsActivatedWorker(t *testing.T) {
 	for _, test := range []struct {
 		name    string

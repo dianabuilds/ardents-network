@@ -66,7 +66,7 @@ func installedObservationFixture(t *testing.T) (generationSelection, generationB
 	}
 	files := map[string][]byte{}
 	resources := map[string]string{}
-	for name := range strings.FieldsSeq("ardents-linux-amd64 ardents-text-linux-amd64 ardents-text-reader@.service ardents-text-publisher@.service ardents-text-reader.socket ardents-text-publisher.socket 50-ardents-text.rules ardents-text.conf ardents-endpoint.service") {
+	for name := range strings.FieldsSeq("ardents-linux-amd64 ardents-text-linux-amd64 ardents-text-reader@.service ardents-text-publisher@.service ardents-text-reader.socket ardents-text-publisher.socket ardents-worker-lifetime-linux-amd64 ardents-reader-lifetime@.service ardents-publisher-lifetime@.service ardents-worker-lifetime.conf 50-ardents-text.rules ardents-text.conf ardents-endpoint.service") {
 		files[name] = []byte("static component " + name)
 		if name == "ardents-endpoint.service" {
 			files[name] = []byte(endpointTemplateFixture)
@@ -79,7 +79,7 @@ func installedObservationFixture(t *testing.T) (generationSelection, generationB
 		ReleaseIdentity string            `json:"release_identity"`
 		ReleaseVersion  int64             `json:"release_version"`
 		Files           map[string]string `json:"files"`
-	}{"ardents-protected-endpoint-artifact-v1", "linux-amd64", "release", 1, resources})
+	}{"ardents-protected-endpoint-artifact-v2", "linux-amd64", "release", 1, resources})
 	if err != nil {
 		t.Fatal(err)
 	}

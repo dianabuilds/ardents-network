@@ -17,7 +17,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
 	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/host/process"
+	"github.com/dianabuilds/ardents-network/internal/host/process/account"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
@@ -256,7 +256,7 @@ func readPlatformAccount(files *artifacts.PlatformInputs, name string) (uint32, 
 	if err != nil {
 		return 0, 0, err
 	}
-	uid, gid, ok := process.DedicatedAccountIDs(passwd, group, name)
+	uid, gid, ok := account.DedicatedIDs(passwd, group, name)
 	if !ok {
 		return 0, 0, ErrInput
 	}

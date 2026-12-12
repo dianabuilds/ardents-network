@@ -123,7 +123,11 @@ if [ "$platform" = linux-amd64 ]; then
   # Packaging controls use synthetic resources and an existing binary as the
   # text-byte fixture. They do not execute or qualify a confined text worker.
   protected_text=$ARDENTS_HEADLESS_ENDPOINT
-  resource_names="50-ardents-text.rules
+  resource_names="ardents-worker-lifetime-linux-amd64
+ardents-reader-lifetime@.service
+ardents-publisher-lifetime@.service
+ardents-worker-lifetime.conf
+50-ardents-text.rules
 ardents-endpoint.service
 ardents-text-publisher.socket
 ardents-text-publisher@.service
@@ -134,7 +138,7 @@ ardents-text.conf"
     printf 'resource: %s\n' "$name" > "$static_root/$name"
   done
   {
-    printf '{"schema":"ardents-protected-endpoint-artifact-v1","platform":"linux-amd64","release_identity":"usable-alpha-test-1","release_version":1,"files":{'
+    printf '{"schema":"ardents-protected-endpoint-artifact-v2","platform":"linux-amd64","release_identity":"usable-alpha-test-1","release_version":1,"files":{'
     separator=''
     for name in $(printf '%s\n' "$resource_names" ardents-linux-amd64 ardents-text-linux-amd64 | LC_ALL=C sort); do
       case "$name" in
