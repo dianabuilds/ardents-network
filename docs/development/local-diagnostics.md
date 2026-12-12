@@ -301,7 +301,11 @@ bounded sink joins retain timeout and write/close failures rather than declare
 incomplete cleanup successful. Uninterruptible OS I/O can exceed an individual
 worker's join bound and must remain a failed outcome.
 
-Structured stdout and stderr use the shared safe projection. Unknown or oversized
+Structured stdout and stderr use the shared safe projection. Events and resource
+samples have separate sequences in monitor delivery order. Retained events and
+console events follow the memory tail order, and sample history follows the
+latest-sample updates. Each sink can have independent gaps. These sequences
+cannot reconstruct emission order across stdout and stderr. Unknown or oversized
 output becomes fixed notices; raw stream retention is explicit private engineering
 capture, never HTTP access. Source arguments and private raw paths do not enter
 the live status. Continuous metric history, local alerts and the final
