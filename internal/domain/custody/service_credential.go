@@ -77,6 +77,11 @@ func (vault *Vault) issueServiceCredential(ctx context.Context, operation Operat
 	if !sourceCurrent && !successorCurrent {
 		return Receipt{}, ErrInvalid
 	}
+	if sourceCurrent {
+		if err := checkFloorCapacity(floors, successor); err != nil {
+			return Receipt{}, err
+		}
+	}
 	if expired {
 		// Prove the original authenticated exact successor already exists before
 		// returning its deterministic response or completing its pending floor.
