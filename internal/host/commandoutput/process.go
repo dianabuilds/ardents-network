@@ -29,8 +29,8 @@ func RunHelper(args []string) (int, bool) {
 	if err != nil || size <= 0 {
 		return 2, true
 	}
-	raw, err := io.ReadAll(io.LimitReader(os.Stdin, int64(size)))
-	if err != nil || len(raw) != size {
+	raw, err := readOutputPayload(os.Stdin, size)
+	if err != nil {
 		return 2, true
 	}
 	// Stdin remains open as long as the owner is alive. If the owner is

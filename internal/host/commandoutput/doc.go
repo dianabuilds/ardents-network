@@ -7,6 +7,7 @@
 // Unix supports native report/receipt sinks; CLI output also supports Windows.
 //
 // write_budget_test.go checks Writer and Final across the native dispatch paths.
+// payload_test.go checks bounded reads and measures payload allocations.
 // exchange_test.go checks process launch, status exchange and joined retirement.
 // writer_native_test.go covers native progress, lease loss and file redirection.
 package commandoutput
