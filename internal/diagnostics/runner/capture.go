@@ -555,43 +555,72 @@ type processSample struct {
 	Unavailable []string           `json:"unavailable,omitempty"`
 }
 
-func sampleGroup(group int, at time.Time, readFile func(string) ([]byte, error)) (processSample, error) {
-	s := processSample{At: at.UTC(), Network: map[string]uint64{}}
-	entries, err := os.ReadDir("/proc")
+type sampleDirectory interface {
+	Readdirnames(int) ([]string, error)
+	Close() error
+}
+
+type openSampleDirectory func(string) (sampleDirectory, error)
+
+func (open openSampleDirectory) walk(path string, visit func(string) error) error {
+	dir, err := open(path)
 	if err != nil {
-		return s, err
+		return err
 	}
+	defer dir.Close()
+	for {
+		names, err := dir.Readdirnames(128)
+		for _, name := range names {
+			if err := visit(name); err != nil {
+				return err
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func sampleGroup(group int, at time.Time, readFile func(string) ([]byte, error)) (processSample, error) {
+	return sampleGroupFrom(group, at, readFile, func(path string) (sampleDirectory, error) { return os.Open(path) })
+}
+
+func sampleGroupFrom(group int, at time.Time, readFile func(string) ([]byte, error), open openSampleDirectory) (processSample, error) {
+	s := processSample{At: at.UTC(), Network: map[string]uint64{}}
 	observed := 0
 	exitedLeader := false
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
+	err := open.walk("/proc", func(name string) error {
+		pid, err := strconv.Atoi(name)
 		if err != nil {
-			continue
+			return nil
 		}
-		root := filepath.Join("/proc", entry.Name())
+		root := filepath.Join("/proc", name)
 		body, err := readFile(filepath.Join(root, "stat"))
 		if err != nil {
-			continue
+			return nil
 		}
 		end := bytes.LastIndexByte(body, ')')
 		if end < 0 {
-			continue
+			return nil
 		}
 		fields := strings.Fields(string(body[end+1:]))
 		if len(fields) < 22 {
-			continue
+			return nil
 		}
 		pgid, _ := strconv.Atoi(fields[2])
 		if pgid != group {
-			continue
+			return nil
 		}
 		if observed >= 1024 {
-			return s, errors.New("process observation bound exceeded")
+			return errors.New("process observation bound exceeded")
 		}
 		observed++
 		if fields[0] == "Z" {
 			exitedLeader = exitedLeader || pid == group
-			continue
+			return nil
 		}
 		s.Processes++
 		user, _ := strconv.ParseUint(fields[11], 10, 64)
@@ -601,12 +630,21 @@ func sampleGroup(group int, at time.Time, readFile func(string) ([]byte, error))
 		s.Threads += threads
 		pages, _ := strconv.ParseUint(fields[21], 10, 64)
 		s.RSSBytes += pages * uint64(os.Getpagesize())
-		fds, err := os.ReadDir(filepath.Join(root, "fd"))
+		// Commit only complete descriptor counts for each process.
+		var fds uint64
+		err = open.walk(filepath.Join(root, "fd"), func(string) error {
+			fds++
+			return nil
+		})
 		if err == nil {
-			s.FDs += uint64(len(fds))
+			s.FDs += fds
 		} else if len(s.Unavailable) == 0 {
 			s.Unavailable = append(s.Unavailable, "some_process_fds")
 		}
+		return nil
+	})
+	if err != nil {
+		return s, err
 	}
 	// WNOWAIT pins the leader. Only positive evidence of its exit and
 	// no live observation can end a scan without a sample or a failure.
