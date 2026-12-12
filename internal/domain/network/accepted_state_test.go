@@ -105,6 +105,31 @@ func TestAcceptedStateRejectsMixedGenerationsAndProfiles(t *testing.T) {
 	if err := view.MatchDuty(duty, records[0].ValidUntil); err == nil {
 		t.Fatal("expired member retained duty authority under a live profile")
 	}
+	t.Run("independent observation times", func(t *testing.T) {
+		expiry := records[0].ValidUntil
+		clock, err := network.ConfirmTime(network.ClockEvidence{Wall: expiry, Independent: expiry}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		later, err := accepted.Observe(clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// An earlier caller time must not revive a member that had expired
+		// when the later view was created.
+		if _, err := later.Member(duty.NodeID, now); err == nil {
+			t.Fatal("expired member found by ID")
+		}
+		if _, err := later.MemberByKey(duty.PublicKey, now); err == nil {
+			t.Fatal("expired member found by key")
+		}
+		if later.Members()[0].Current(now) || later.MatchDuty(duty, now) == nil {
+			t.Fatal("expired member regained duty")
+		}
+		if !view.Members()[0].Current(now) || view.MatchDuty(duty, now) != nil {
+			t.Fatal("later observation changed the earlier view")
+		}
+	})
 	duty.RecordGeneration++
 	if err := view.MatchDuty(duty, now); err == nil {
 		t.Fatal("old assignment accepted")
