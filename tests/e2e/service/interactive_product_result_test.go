@@ -32,11 +32,11 @@ func runCommand(t *testing.T, ctx context.Context, root, binary string, argument
 
 func runInteractiveProductCommand(t *testing.T, directory, binary string, inputs []interactiveProductInput, arguments ...string) []byte {
 	t.Helper()
-	output, err := runInteractiveProductCommandResult(t, directory, binary, inputs, arguments...)
+	wantObservation := fmt.Sprintf("{\"operation\":%q,\"phase\":\"command\",\"outcome\":\"completed\"}", "custody."+arguments[0])
+	output, err := runInteractiveProductCommandUntil(t, directory, binary, inputs, wantObservation, arguments...)
 	if err != nil {
 		t.Fatalf("interactive product command failed: %v\n%s", err, output)
 	}
-	wantObservation := fmt.Sprintf("{\"operation\":%q,\"phase\":\"command\",\"outcome\":\"completed\"}", "custody."+arguments[0])
 	if !bytes.Contains(output, []byte(wantObservation)) {
 		t.Fatalf("terminal observation absent: %q", output)
 	}
