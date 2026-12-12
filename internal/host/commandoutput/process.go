@@ -64,24 +64,30 @@ func writeOutputProcess(ctx context.Context, target *os.File, raw []byte) error 
 	if err != nil {
 		return err
 	}
-	defer payload.Close()
 	reply, status, err := os.Pipe()
 	if err != nil {
+		_ = payload.Close()
 		return errors.Join(err, input.Close())
 	}
-	defer reply.Close()
-	if err := ctx.Err(); err != nil {
-		_ = input.Close()
-		_ = status.Close()
-		return err
+	var original *os.Process
+	if err = ctx.Err(); err == nil {
+		original, err = os.StartProcess(program, []string{program, outputProcessArg, strconv.Itoa(len(raw))}, outputProcessAttributes(input, status, target))
 	}
-	original, err := os.StartProcess(program, []string{program, outputProcessArg, strconv.Itoa(len(raw))}, outputProcessAttributes(input, status, target))
 	_ = input.Close()
 	_ = status.Close()
 	if err != nil {
+		_ = payload.Close()
+		_ = reply.Close()
 		return err
 	}
+	return exchangeOutput(ctx, original, payload, reply, raw)
+}
 
+// exchangeOutput takes ownership of both parent pipe ends and the original
+// process. The lease stays open until the status exchange and Wait finish.
+func exchangeOutput(ctx context.Context, original *os.Process, payload, reply *os.File, raw []byte) error {
+	defer payload.Close()
+	defer reply.Close()
 	// Keep the original PID unreaped until the interruption decision. The
 	// child retains its status FD until exit, so EOF lets us wait without a
 	// concurrent Kill racing the reuse of an already reaped PID.
@@ -89,8 +95,10 @@ func writeOutputProcess(ctx context.Context, target *os.File, raw []byte) error 
 		cause syscall.Errno
 		err   error
 	}
-	done := make(chan result, 1)
+	var outcome result
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		var sendErr error
 		if ctx.Err() == nil {
 			_, sendErr = payload.Write(raw)
@@ -101,21 +109,20 @@ func writeOutputProcess(ctx context.Context, target *os.File, raw []byte) error 
 		var encoded [5]byte
 		count, readErr := io.ReadFull(reply, encoded[:])
 		if count != 4 || readErr != io.ErrUnexpectedEOF {
-			done <- result{err: errors.Join(errOutputProcess, sendErr, readErr)}
+			outcome = result{err: errors.Join(errOutputProcess, sendErr, readErr)}
 			return
 		}
-		done <- result{cause: syscall.Errno(binary.LittleEndian.Uint32(encoded[:4])), err: sendErr}
+		outcome = result{cause: syscall.Errno(binary.LittleEndian.Uint32(encoded[:4])), err: sendErr}
 	}()
-	var outcome result
 	var killErr error
 	select {
-	case outcome = <-done:
+	case <-done:
 		if outcome.err != nil {
 			killErr = original.Kill()
 		}
 	case <-ctx.Done():
 		killErr = original.Kill()
-		outcome = <-done
+		<-done
 	}
 	if errors.Is(killErr, os.ErrProcessDone) {
 		killErr = nil
