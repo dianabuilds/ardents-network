@@ -197,5 +197,11 @@ func (t *JoinChannel) FundTraffic(ctx context.Context) error {
 	if err := p.originalCurrent(nil); err != nil {
 		return err
 	}
-	return exchangeRefill(joined, ctx, ctx, t.hello, p.config.Present)
+	present := p.config.Present
+	if refill := p.config.PresentTransfer; refill != nil {
+		present = func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
+			return refill(ctx, hello, p)
+		}
+	}
+	return exchangeRefill(joined, ctx, ctx, t.hello, present)
 }

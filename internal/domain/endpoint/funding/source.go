@@ -26,6 +26,7 @@ var ErrSourceBootstrapUnavailable = errors.New("original cold Source bootstrap a
 // Flow obtains stock only for this original operation's requested
 // channels. Source, selection, authority and provider budget remain real owners.
 type Flow struct {
+	payment       *paymentSource
 	authority     Authority
 	holder        *stock.Owner
 	plan          Plan
@@ -154,7 +155,7 @@ func (flow *Flow) Present(ctx context.Context, hello ardp.Hello, refilling *pref
 	if refilling != nil {
 		recipients = append(recipients, hello.RecipientNodeID)
 	}
-	return flow.presentRequested(ctx, hello, recipients, refilling, false)
+	return flow.presentRequested(ctx, hello, recipients, refilling, false, false)
 }
 
 // OpeningPresentation funds the exact two retained forwarding recipients when
@@ -170,11 +171,11 @@ func (flow *Flow) OpeningPresentation(leg selection.Leg) role.Presentation {
 		if _, err := interior.Member(); err != nil {
 			return nil, err
 		}
-		return flow.presentRequested(ctx, hello, [][32]byte{leg.Entry.NodeID, leg.Interior.NodeID}, nil, false)
+		return flow.presentRequested(ctx, hello, [][32]byte{leg.Entry.NodeID, leg.Interior.NodeID}, nil, false, false)
 	}
 }
 
-func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, requestedReceivers [][32]byte, refilling *prefix.Prefix, keepIssuerControl bool) (_ []byte, result error) {
+func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, requestedReceivers [][32]byte, refilling *prefix.Prefix, keepIssuerControl, transfer bool) (_ []byte, result error) {
 	presentation := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration,
 		StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID,
 		RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
@@ -210,6 +211,22 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 		return nil, err
 	}
 	defer release()
+	if transfer {
+		view, err := flow.authority.Current()
+		if err != nil || view.ProfileBinding() != flow.leg.Profile {
+			return nil, errors.Join(errors.New("transfer funding authority changed"), err)
+		}
+		if !view.ObservedAt().Before(flow.leg.NotAfter) {
+			donor, err := flow.payment.current(ctx, flow, view, hello.Deadline)
+			if err != nil {
+				return nil, err
+			}
+			if refilling != nil {
+				refilling = donor.source
+			}
+			return donor.presentRequested(ctx, hello, requestedReceivers, refilling, keepIssuerControl, false)
+		}
+	}
 	flow.mu.Lock()
 	preparation, source, currentSource := flow.initial, flow.source, flow.currentSource
 	flow.mu.Unlock()
@@ -325,6 +342,7 @@ func OpenReaderSource(operation, setup context.Context, plan Plan, selected *sel
 	return ReaderSource{Physical: physical, Leg: leg, Flow: flow,
 		WorkUntil: flow.plan.Deadline, NoNewRecoveryAfter: flow.plan.Deadline.Add(-readerRecoveryMargin),
 		RetireIssuance: func() {
+			flow.retain(flow.ClosePayment())
 			flow.mu.Lock()
 			last := flow.lastIssuance
 			flow.lastIssuance = sourceIssuance{}
@@ -334,6 +352,9 @@ func OpenReaderSource(operation, setup context.Context, plan Plan, selected *sel
 		PrepareSource: func(ctx context.Context) (prefix.Config, error) {
 			config, err := PrepareSelectedPrefix(ctx, flow.plan, leg, budget, authority, holder)
 			config.PresentParentRefill = flow.Present
+			if flow.payment != nil {
+				config.PresentTransfer = flow.PresentTransfer
+			}
 			return config, err
 		}}, nil
 }
@@ -356,6 +377,7 @@ func readerWorkUntil(operation context.Context, requested, legEnd time.Time) (ti
 type sourceOpening struct {
 	controls   int
 	resolution bool
+	payment    bool
 	reader     bool
 }
 
@@ -372,6 +394,9 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 	leg, err := selectPrefixLeg(ctx, selected, authority, holder)
 	if err != nil {
 		return nil, selection.Leg{}, nil, err
+	}
+	if opening.payment {
+		plan.Deadline = minRouteDeadline(plan.Deadline, leg.NotAfter)
 	}
 	if opening.reader {
 		plan.Deadline, err = readerWorkUntil(caller, plan.Deadline, leg.NotAfter)
@@ -393,6 +418,10 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 	}
 	flow.issuer = issuer.NodeID
+	if plan.Permission != nil && !opening.payment {
+		flow.payment = &paymentSource{operation: caller, selection: selected}
+		config.PresentTransfer = flow.PresentTransfer
+	}
 	if (view.AuthorizationNodeID() != [32]byte{}) != (plan.Permission != nil) {
 		return nil, selection.Leg{}, nil, errors.Join(errors.New("endpoint Permission mode differs from signed State"), config.Release())
 	}
@@ -417,7 +446,11 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		}
 		controlReceivers = append(controlReceivers, duty.NodeID)
 	}
-	if plan.Permission != nil {
+	if opening.payment {
+		if err := flow.preparePaymentOpening(ctx, preparation, controlReceivers); err != nil {
+			return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
+		}
+	} else if plan.Permission != nil {
 		// The cold exchange opens the two forwarding parents and funds the
 		// known Control recipients. Subsequent demand uses the paid Source.
 		need := [3]uint32{uint32(len(controlReceivers)), 2, 0}
@@ -429,7 +462,10 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 			return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 		}
 	}
-	if err := flow.bootstrap(ctx, preparation, plan.Deadline, controlReceivers, false); err != nil {
+	if !opening.payment {
+		err = flow.bootstrap(ctx, preparation, plan.Deadline, controlReceivers, false)
+	}
+	if err != nil {
 		cleanup := config.Release()
 		if cleanup != nil {
 			retain(cleanup)

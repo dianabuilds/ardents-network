@@ -48,11 +48,32 @@ func TestPaidDestinationsKeepOriginalSelectionCutoff(t *testing.T) {
 				t.Fatal("Network duty expired before the selection check", err)
 			}
 		}
+		if err := leg.CheckRetainedDuties(view, at); err != nil {
+			t.Fatal("expired selection invalidated unchanged receiving duties", err)
+		}
+		changed := leg
+		changed.InteriorMember.RecordDigest[0] ^= 1
+		if err := changed.CheckRetainedDuties(view, at); err == nil {
+			t.Fatal("changed original Interior accepted for continued use")
+		}
 		_, signerErr := leg.AuthorizationDuty(view)
 		_, issuerErr := leg.IssuerDuty(view)
 		want := offset < 0
 		if (signerErr == nil) != want || (issuerErr == nil) != want {
 			t.Fatalf("paid destination selection at cutoff%+v: signer %v, issuer %v", offset, signerErr, issuerErr)
 		}
+	}
+	renewed, err := owner.SelectContext(t.Context())
+	if err != nil {
+		t.Fatal("scheduled selection", err)
+	}
+	if !renewed.NotAfter.After(leg.NotAfter) {
+		t.Fatal("payment selection retained expired bounds")
+	}
+	if _, err := renewed.AuthorizationDuty(view); err != nil {
+		t.Fatal("new selection refused signer", err)
+	}
+	if _, err := renewed.IssuerDuty(view); err != nil {
+		t.Fatal("new selection refused issuer", err)
 	}
 }

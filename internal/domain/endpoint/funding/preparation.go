@@ -94,7 +94,7 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			batch, err := prepare(binding)
 			if keepControl {
 				batch.Present = func(caller context.Context, hello ardp.Hello) ([]byte, error) {
-					return flow.presentRequested(caller, hello, nil, nil, true)
+					return flow.presentRequested(caller, hello, nil, nil, true, false)
 				}
 			}
 			return batch, err

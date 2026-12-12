@@ -46,6 +46,7 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 	var sourceSelection, introSelection, responderSelection *selection.Owner
 	var responderConfig prefix.Config
 	var source, intro *prefix.Prefix
+	var flow *funding.Flow
 	private := prepared
 	prepared = nil
 	var history *durable.Root
@@ -80,7 +81,7 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 					physical = errors.Join(physical, returned)
 				}
 			}
-			owned := errors.Join(private.Close(), history.Close(), responderSelection.Close(), introSelection.Close(), sourceSelection.Close())
+			owned := errors.Join(flow.ClosePayment(), private.Close(), history.Close(), responderSelection.Close(), introSelection.Close(), sourceSelection.Close())
 			if ownedParents {
 				if budget != nil {
 					owned = errors.Join(owned, budget.Close())
@@ -148,7 +149,6 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 	if err != nil {
 		return Publication{}, err
 	}
-	var flow *funding.Flow
 	var sourceLeg selection.Leg
 	// Initial Publication funds Forward for Introduction and Responder, then
 	// Registration. The existing second bootstrap batch supplies their issuer
@@ -172,6 +172,9 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 		return Publication{}, errors.Join(err, introConfig.Release())
 	}
 	responderConfig.Present = flow.OpeningPresentation(responderConfig.Leg)
+	if routePlan.Permission != nil {
+		responderConfig.PresentTransfer = flow.PresentTransfer
+	}
 	// Stock preparation grants no physical Responder: its first opening stays
 	// after capsule validation and nonce commitment under the live Publisher.
 	if err := flow.PrepareInitialOpening(ctx, leg, responderConfig.Leg); err != nil {
@@ -195,6 +198,9 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 		config, err := funding.PrepareSelectedPrefix(caller, routePlan, responderConfig.Leg, budget, authority, holder)
 		if err == nil {
 			config.Present = flow.OpeningPresentation(config.Leg)
+			if routePlan.Permission != nil {
+				config.PresentTransfer = flow.PresentTransfer
+			}
 		}
 		return config, err
 	}

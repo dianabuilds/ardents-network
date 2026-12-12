@@ -95,9 +95,13 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 		return err
 	}
 	present := p.config.Present
-	if refill := p.config.PresentParentRefill; refill != nil {
+	presentRefill := p.config.PresentParentRefill
+	if threshold != 0 && p.config.PresentTransfer != nil {
+		presentRefill = p.config.PresentTransfer
+	}
+	if presentRefill != nil {
 		present = func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
-			return refill(ctx, hello, p)
+			return presentRefill(ctx, hello, p)
 		}
 	}
 	if threshold == 0 || !p.entry.HasRemaining(threshold) {

@@ -21,6 +21,52 @@ func TestHolderRefillAccountsAdmitAndAccept(t *testing.T) {
 	}
 }
 
+// A byte ACCEPT carries no time decision. Exercise the actual holder reader,
+// framing debit and cancellation at the original boundary using virtual time.
+func TestForwardByteReceiptKeepsOriginalPhysicalExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		end := start.Add(30 * time.Minute)
+		local, peer := net.Pipe()
+		defer peer.Close()
+		s := New(t.Context(), local, end, 400, nil, false, NewBudget(64<<20), nil)
+		defer s.Close()
+		time.Sleep(28 * time.Minute)
+		observed := make(chan error, 1)
+		go func() {
+			frame, err := ardp.ReadFrame(peer)
+			if err == nil && (frame.Kind != ardp.KindAdmit || frame.Body[0] != 2) {
+				err = errors.New("expected a paid byte refill")
+			}
+			if err == nil {
+				ack, encodeErr := ardp.AcceptFrame(0, Window)
+				if encodeErr != nil {
+					err = encodeErr
+				} else {
+					err = ardp.WriteFrame(peer, ack)
+				}
+			}
+			observed <- err
+		}()
+		err := probeParentExchange(s, t.Context(), t.Context(), ardp.Hello{Purpose: ardp.PurposeForwarding, Deadline: end}, func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-observed; err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Until(end.Add(-time.Second)))
+		if !s.Live() || !s.HasRemaining(32<<20-21) {
+			t.Fatal("byte reply lost its funded balance before expiry")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if s.Live() || !errors.Is(s.ctx.Err(), context.DeadlineExceeded) {
+			t.Fatal("byte-only reply extended physical lease", s.ctx.Err())
+		}
+	})
+}
+
 func TestHolderRefillRefusesAuthorityLossAtHandoff(t *testing.T) {
 	testHolderRefillAccounting(t, 400, true)
 }

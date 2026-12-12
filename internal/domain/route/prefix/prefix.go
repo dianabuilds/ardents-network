@@ -35,9 +35,11 @@ type Config struct {
 	// PresentParentRefill optionally presents on this exact live Prefix.
 	// Initial opens and terminal roles continue to use Present.
 	PresentParentRefill func(context.Context, ardp.Hello, *Prefix) ([]byte, error)
-	Deadline            time.Time
-	Release             func() error
-	HoldRefill          func(context.Context, uint64) (func() error, error)
+	// PresentTransfer funds only a parent or JOIN side of an already joined stream.
+	PresentTransfer func(context.Context, ardp.Hello, *Prefix) ([]byte, error)
+	Deadline        time.Time
+	Release         func() error
+	HoldRefill      func(context.Context, uint64) (func() error, error)
 }
 
 // NetworkObserver binds the same observation operation, including its

@@ -24,7 +24,19 @@ func (leg Leg) Check(view network.RuntimeView, now time.Time) error {
 	if now.Before(view.ObservedAt()) {
 		now = view.ObservedAt()
 	}
-	if !now.Before(leg.NotAfter) || view.ProfileBinding() != leg.Profile || view.MatchDuty(leg.Entry, now) != nil || view.MatchDuty(leg.Interior, now) != nil {
+	if !now.Before(leg.NotAfter) {
+		return errors.New("retained Route authority unavailable")
+	}
+	return leg.CheckRetainedDuties(view, now)
+}
+
+// CheckRetainedDuties reobserves both original assignments independently of
+// the local selection lifetime. It grants no child opening or transfer lease.
+func (leg Leg) CheckRetainedDuties(view network.RuntimeView, now time.Time) error {
+	if now.Before(view.ObservedAt()) {
+		now = view.ObservedAt()
+	}
+	if view.ProfileBinding() != leg.Profile || view.MatchDuty(leg.Entry, now) != nil || view.MatchDuty(leg.Interior, now) != nil {
 		return errors.New("retained Route authority unavailable")
 	}
 	first, err := view.Member(leg.Entry.NodeID, now)
