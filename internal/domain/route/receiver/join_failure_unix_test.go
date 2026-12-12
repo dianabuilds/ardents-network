@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,7 +19,7 @@ import (
 )
 
 // This fixture exercises the public receiving Pairing interface so the actual
-// Receiver.record result can be checked alongside physical completion.
+// Receiver result can be checked alongside physical completion.
 // It supplies no successful Network, Admission, Hosting or Service authority.
 type joinBoundsPeer struct {
 	conn     net.Conn
@@ -115,7 +116,7 @@ func readJoinBoundsResult(t *testing.T, peer *joinBoundsPeer, nonce uint8) {
 }
 
 // These controls cover physical failure retention across pairing.Pairing setup,
-// joinPair barrier/relay/termination and Receiver.record. They are organized by
+// joinPair barrier/relay/termination and Receiver recording. They are organized by
 // the retained receiving result, not by one particular frame or source file.
 // This injects one physical deadline failure; later interruption and Close use
 // the real connection. It supplies no successful authority or Admission.
@@ -157,7 +158,86 @@ func assertJoinDeadlineRetained(t *testing.T, receiver *Receiver, fault *joinDea
 	retained := receiver.err
 	receiver.mu.Unlock()
 	if !errors.Is(retained, fault.cause) {
-		t.Fatal("Receiver.record lost the joined physical deadline failure", retained)
+		t.Fatal("Receiver lost the joined physical deadline failure", retained)
+	}
+}
+
+// The request ends before pairing. Close still writes the original lane's
+// CLOSE, and both Pairing and the enclosing Session retain its failure.
+type endedJoinRequest struct{ net.Conn }
+
+func (endedJoinRequest) Read([]byte) (int, error) { return 0, io.EOF }
+
+func TestJoinCloseRetainsAcceptedSessionEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		accepted bool
+		extra    error
+		want     bool
+	}{
+		{"accepted", true, nil, true},
+		{"untracked", false, nil, false},
+		{"mixed", true, errors.New("independent close"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &Receiver{listener: retiredReceiverListener{}, done: make(chan struct{})}
+			r.ctx, r.cancel = context.WithCancel(t.Context())
+			defer r.cancel()
+			close(r.done)
+			queues := framing.NewBudget(64 << 20)
+			capacity, err := pairing.ReserveCapacity(queues)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer capacity.Release()
+			end := time.Now().Add(time.Minute)
+			physical := newLifecycleConn(false)
+			physical.partial, physical.closeFailure = syscall.EPIPE, tc.extra
+			s, lane, err := newJoinedSession(t.Context(), physical, end, 32<<20, nil, queues)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.accepted {
+				defer r.trackAcceptedSession(s)()
+			}
+			pairs := r.newJoinPairing()
+			hello := ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}
+			err = pairs.Serve(t.Context(), endedJoinRequest{lane}, hello, 32<<20, nil, capacity, lane.InterruptIO, nil)
+			if !errors.Is(err, syscall.EPIPE) || !errors.Is(r.err, syscall.EPIPE) {
+				t.Fatal("Pairing lost the failed CLOSE", err, r.err)
+			}
+			if err := r.finishSession(s); !errors.Is(err, syscall.EPIPE) {
+				t.Fatal("Session lost the failed CLOSE", err)
+			}
+			result := r.Close()
+			if !errors.Is(result, syscall.EPIPE) || tc.extra != nil && !errors.Is(result, tc.extra) || r.PeerRetirementOnly() != tc.want {
+				t.Fatalf("peer only = %v, want %v, result %v", r.PeerRetirementOnly(), tc.want, result)
+			}
+		})
+	}
+}
+
+func TestJoinPhysicalFailuresRequireBothAcceptedCarriers(t *testing.T) {
+	r := &Receiver{}
+	var failures [2]error
+	for i := range failures {
+		physical := newLifecycleConn(false)
+		physical.partial = syscall.EPIPE
+		s, lane, err := newJoinedSession(t.Context(), physical, time.Now().Add(time.Minute), 32<<20, nil, framing.NewBudget(64<<20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		failures[i] = lane.Close()
+		if err := s.Close(); !errors.Is(err, syscall.EPIPE) || !errors.Is(failures[i], syscall.EPIPE) {
+			t.Fatal("missing physical CLOSE failure", err, failures[i])
+		}
+		if i == 1 && acceptedPeerFailureTree(r.frameEvidence(errors.Join(failures[:]...))) {
+			t.Fatal("first accepted Carrier vouched for the second")
+		}
+		defer r.trackAcceptedSession(s)()
+	}
+	if !acceptedPeerFailureTree(r.frameEvidence(errors.Join(failures[:]...))) {
+		t.Fatal("paired result lost its two original owners")
 	}
 }
 
@@ -166,8 +246,7 @@ func TestJoinInitialDeadlineFailureReachesReceiverTerminal(t *testing.T) {
 		fixture := newJoinBoundsFixture()
 		defer fixture.close(t)
 		receiver := &Receiver{}
-		// Listen installs this exact callback for its receiving JOIN owner.
-		fixture.pairs = pairing.NewPairing(receiver.record)
+		fixture.pairs = receiver.newJoinPairing()
 		local, remote := net.Pipe()
 		capacity, err := pairing.ReserveCapacity(fixture.queues)
 		if err != nil {
@@ -192,7 +271,7 @@ func TestJoinPairedDeadlineFailureReachesReceiverTerminal(t *testing.T) {
 				fixture := newJoinBoundsFixture()
 				defer fixture.close(t)
 				receiver := &Receiver{}
-				fixture.pairs = pairing.NewPairing(receiver.record)
+				fixture.pairs = receiver.newJoinPairing()
 				var fault *joinDeadlineFault
 				first := fixture.start(t, joinBoundsRequest(1, 1), func(conn net.Conn) net.Conn {
 					fault = &joinDeadlineFault{Conn: conn, cause: errors.New("JOIN " + phase + " failed"), writeOnly: phase == "terminal-write-deadline"}
@@ -258,7 +337,7 @@ func TestJoinPartialTerminalFailurePreventsLaterTerminalOutput(t *testing.T) {
 		fixture := newJoinBoundsFixture()
 		defer fixture.close(t)
 		receiver := &Receiver{}
-		fixture.pairs = pairing.NewPairing(receiver.record)
+		fixture.pairs = receiver.newJoinPairing()
 		failure := errors.New("partially emitted JOIN terminal failed")
 		var fault *joinTerminalWriteFault
 		first := fixture.start(t, joinBoundsRequest(1, 1), func(conn net.Conn) net.Conn {
@@ -294,7 +373,7 @@ func TestJoinPartialTerminalFailurePreventsLaterTerminalOutput(t *testing.T) {
 		retained := receiver.err
 		receiver.mu.Unlock()
 		if !errors.Is(retained, failure) {
-			t.Fatal("Receiver.record lost the partially failed terminal", retained)
+			t.Fatal("Receiver lost the partially failed terminal", retained)
 		}
 	})
 }
