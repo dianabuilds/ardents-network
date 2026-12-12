@@ -409,6 +409,22 @@ func TestRefreshStagesFutureEpochAndActivatesAfterRestart(t *testing.T) {
 
 func sourceEnvironment(t *testing.T, genesis, firstValue, secondValue fixture) (state.Config, func()) {
 	t.Helper()
+	config, servers := sourceClientConfig(t, genesis)
+	first := openTestSource(t, firstValue, config.Source.Sources[0].Address, servers.first, servers.clientRoot, servers.clientPin)
+	second := openTestSource(t, secondValue, config.Source.Sources[1].Address, servers.second, servers.clientRoot, servers.clientPin)
+	return config, func() { _ = first.Close(); _ = second.Close() }
+}
+
+type sourceServerCredentials struct {
+	first, second testCertificate
+	clientRoot    []byte
+	clientPin     [32]byte
+}
+
+// The two loopback addresses have no listeners until sourceEnvironment
+// starts the servers. The client always opens real signed genesis history.
+func sourceClientConfig(t *testing.T, genesis fixture) (state.Config, sourceServerCredentials) {
+	t.Helper()
 	now := time.Unix(genesis.now, 0).UTC()
 	clientAuthority := makeTestAuthority(t, 0x51, "shared-client-root")
 	client := makeTestLeaf(t, clientAuthority, 0x52, "endpoint.test", false)
@@ -416,27 +432,12 @@ func sourceEnvironment(t *testing.T, genesis, firstValue, secondValue fixture) (
 	secondAuthority := makeTestAuthority(t, 0x54, "second-source-root")
 	firstServer := makeTestLeaf(t, firstAuthority, 0x55, "first-source.test", true)
 	secondServer := makeTestLeaf(t, secondAuthority, 0x56, "second-source.test", true)
-	reserved := availableAddresses(t, 2)
-	var addresses [2]string
-	addresses[0] = reserved[0]
-	first := openTestSource(t, firstValue, addresses[0], firstServer, clientAuthority.rootPEM, client.pin)
-	addresses[1] = reserved[1]
-	second := openTestSource(t, secondValue, addresses[1], secondServer, clientAuthority.rootPEM, client.pin)
 	config := fixtureConfig(genesis, t.TempDir(), now)
 	config.Now = time.Time{}
 	config.Clock = advancingVerificationClock(now)
 	config.ObserveClock = config.Clock
-	installed, err := state.Open(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer installed.Close()
-	if _, err := installed.AcceptEpoch(context.Background(), genesis.epoch, genesis.inputs, genesis.materializations); err != nil {
-		t.Fatal(err)
-	}
-	if err := installed.Close(); err != nil {
-		t.Fatal(err)
-	}
+	installSourceGenesis(t, genesis, config)
+	addresses := availableAddresses(t, 2)
 	config.Source.Sources = [2]source.Source{
 		{Address: addresses[0], ServerName: "first-source.test", Identity: sha256.Sum256([]byte("first-source")),
 			Family: "first-source-family", EndpointHandle: "first-source-handle", RootPEM: firstAuthority.rootPEM, LeafKeyDigest: firstServer.pin},
@@ -445,7 +446,7 @@ func sourceEnvironment(t *testing.T, genesis, firstValue, secondValue fixture) (
 	}
 	config.Source.ClientCertificate = client.certificate
 	config.Source.OrderSeed = sha256.Sum256([]byte("source-environment-order"))
-	return config, func() { _ = first.Close(); _ = second.Close() }
+	return config, sourceServerCredentials{firstServer, secondServer, clientAuthority.rootPEM, client.pin}
 }
 
 func fixtureConfig(value fixture, root string, now time.Time) state.Config {
