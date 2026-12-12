@@ -30,7 +30,7 @@ go build -trimpath -buildvcs=false -o ardents ./cmd/ardents-next
 --authority-key HEX32 --issuance-authority-key HEX32 --bundle ABSOLUTE_BUNDLE
 --token-inventory ABSOLUTE_PUBLIC_INVENTORY --duty NODE_HEX32:DOMAIN:SUBROLE
 --output FRESH_ABSOLUTE_DIRECTORY` prepares only the initial signed Epoch's
-closed profile. Repeat `--duty` up to 32 times in canonical Node-ID order;
+hourly ARDCPR03 profile. Repeat `--duty` up to 32 times in canonical Node-ID order;
 every other option is required once. Domains/subroles are the existing closed
 profile numbers. No role or family is selected automatically. The genuine
 canonical token-key producer's public inventory supplies the fixed aligned
@@ -291,9 +291,10 @@ Record emits `node-record.bin`; Epoch emits `epoch.bin`, Source-ordered
 receipt reports verified signatures and leaves State acceptance and installed
 qualification false. Profile emits only `profile.bin`; its strict declaration
 additionally supplies the independent `state_authority_key` pin, distinct from
-the Admission authority inside the profile. It signs the public owner's fixed
-ARDCPR03 transcript within the original maximum six-hour validity and finite
-reference bounds. No private bytes enter arguments or receipts. These
+the Admission authority inside the profile and from any delegated signers.
+It signs the transcript for the exact nested plan, ARDCPR03 or ARDCPR04,
+within the original profile interval and finite reference bounds.
+No private bytes enter arguments or receipts. These
 operations require root on Linux and refuse other platforms.
 
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC
@@ -365,6 +366,16 @@ No private key, State root or signer field is accepted.
 | `prepare-initial-node-record` / `ardents-initial-node-record-plan-v1` | `network_id`, `node_id`, `valid_from`, `valid_until`, `family`, `endpoint`, `carrier`, `capacity`, `public_key` | `node-record.signing-input` |
 | `prepare-initial-epoch` / `ardents-initial-epoch-plan-v1` | `network_id`, `assignment_seed`, `valid_from`, `valid_until`, `domains`, `records`, `authority_keys` | `epoch.unsigned` |
 | `prepare-closed-profile` / `ardents-closed-profile-plan-v1` | `network_id`, `state_generation`, `epoch_digest`, `issuer_node_id`, `issuance_authority_key`, `epoch`, `not_before`, `not_after`, `nodes`, `token_keys` | `profile.unsigned` |
+| `prepare-closed-profile` / `ardents-delegated-profile-plan-v1` | Same fields plus `permission_signer_key`, `schedule_signer_key` and `permission_delegation` | `profile.unsigned` |
+
+The hourly plan produces ARDCPR03 with a validity of at most six hours.
+The [delegated plan](../technical/private-admission.md#delegation-for-short-permissions)
+produces ARDCPR04. Encode the two 32-byte public keys and the 176-byte
+delegation certificate as lowercase hex. Supply the unique Issuer (domain
+2, subrole 6) and Authorization (domain 2, subrole 7) duties. Supply classes
+1, 2 and 3 in order for each consecutive 30-minute interval starting at
+`not_before` and ending at `not_after`. The limit of 18 keys allows three
+hours. Use the same nested plan for `network sign-closed-profile`.
 
 Record generation is fixed to one. Carrier must be `ardents-carrier-tcp-tls-v2`
 or `ardents-carrier-quic-v2`, and the Record keeps the Carrier it declares.
@@ -555,7 +566,7 @@ still determine whether the launch can accept work.
 | Route | Purpose |
 |---|---|
 | `network accept-epoch --config PATH` | Verify signed Epoch, inputs and materializations with the Network State owner. Reports whether the accepted Epoch is current or pending. The bounded JSON uses `network`, `epoch`, `inputs` and `materials`. |
-| `network accept-profile --config PATH` | Submit a signed `ARDCPR03` to an existing State root using `network` and `profile` in a bounded JSON plan. An exact retry is harmless. A different valid digest records durable conflict. |
+| `network accept-profile --config PATH` | Submit a signed `ARDCPR03` or `ARDCPR04` to an existing State root using `network` and `profile` in a bounded JSON plan. An exact retry is harmless. A different valid digest records durable conflict. |
 | `enrollment verify <bundle-root> <manifest-sha256>` | Recheck the running executable and the pinned v6 Endpoint inventory. Establish first-execution trust using the external pin procedure. |
 | `diagnostics timeline` | Read app or journalctl JSON lines from standard input and project bounded local runtime events. |
 | `endpoint withdraw <administration-socket>` | Send a withdrawal request to the local Administration socket and render its bounded receipt. The Publisher must expose that socket to the authorized local caller. |
@@ -1030,7 +1041,7 @@ ardents-next issuance inspect-public-profile PROFILE NODE_KEY NETWORK_ID ISSUER_
 ```
 
 Use canonical lowercase hex for public keys and identifiers. The first
-command verifies a signed ARDCPR03 profile against the explicitly pinned
+command verifies a signed ARDCPR03 or ARDCPR04 profile against the explicitly pinned
 State context and RFC3339 time. The second accepts the raw signed public
 issuer profile and verifies its Node key and Network/issuer bindings before
 returning its public token inventory. State acceptance remains a separate

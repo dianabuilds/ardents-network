@@ -570,11 +570,13 @@ the initial signers below: public plan, exact `profile.unsigned`, independently
 reviewed lowercase SHA-256, protected private-key path and fresh output directory.
 Its closed schema is `ardents-closed-profile-signing-plan-v1`, with exactly
 `reference_time`, `state_authority_key` and `profile` after `schema`. The latter
-is the complete exact `ardents-closed-profile-plan-v1` public preparation plan.
+is the complete public preparation plan, either `ardents-closed-profile-plan-v1`
+(ARDCPR03) or `ardents-delegated-profile-plan-v1` (ARDCPR04).
 The explicit public `state_authority_key` is the independently pinned State
 signing authority from the admitted State trust configuration. It is not inferred
 from the private key or the profile's separate `issuance_authority_key`.
-An explicit alias of that Admission authority as the State pin also refuses.
+The State pin must differ from the Admission authority, Permission signer
+and schedule signer.
 The command reprepares and compares every unsigned byte and reviewed commitment,
 then obtains the validated fixed signing transcript from new Network closedprofile.
 It verifies the exact signed bytes under that State pin and public context before
@@ -582,8 +584,9 @@ writing only `profile.bin`. This proves signature and public grammar; State alon
 joins current Epoch/Record/role/issuer facts and commits acceptance and floors.
 
 The original native custody, finite reference, post-I/O checks, durable output
-and failure rules below also apply. Profile validity is at most **six hours**,
-with complete canonical token-key windows inside it; actual signing and final
+and failure rules below also apply. The hourly profile lasts at most six
+hours. The delegated profile contains at most six consecutive 30-minute
+cohorts with three classes each. Actual signing and final
 acknowledgement must remain inside the original interval. Profile contains no
 Carrier field and signing grants no transport participation. Unknown, mixed or
 retired schemas refuse. No State root, key generation, Custody extension, generic
