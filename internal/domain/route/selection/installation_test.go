@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
@@ -154,7 +155,7 @@ func TestInstallationRootAliasesAndDescendantsRefused(t *testing.T) {
 
 func TestInstallationLateBorrowCurrentnessAndSeal(t *testing.T) {
 	for _, loss := range []string{"Network", "seal"} {
-		t.Run(loss, func(t *testing.T) {
+		run := func(t *testing.T) {
 			root := ownedRootFixture(t)
 			first := installationView(t, 1)
 			other := installationView(t, 2)
@@ -164,7 +165,13 @@ func TestInstallationLateBorrowCurrentnessAndSeal(t *testing.T) {
 			resume := make(chan struct{})
 			installation, err := OpenInstallation(InstallationConfig{EntryRoot: filepath.Join(root, "entry"), Current: func() (network.RuntimeView, error) {
 				if armed.Load() && observations.Add(1) == 2 {
-					close(reached)
+					// Bound the rendezvous here, after Borrow has opened the real
+					// Interior store. Filesystem work is outside this handshake.
+					select {
+					case reached <- struct{}{}:
+					case <-time.After(time.Second):
+						return network.RuntimeView{}, errors.New("post-root observation was not received")
+					}
 					<-resume
 					if loss == "Network" {
 						return other, nil
@@ -187,22 +194,29 @@ func TestInstallationLateBorrowCurrentnessAndSeal(t *testing.T) {
 			}()
 			select {
 			case <-reached:
-			case <-time.After(time.Second):
-				t.Fatal("Borrow did not reach post-root observation")
+			case got := <-result:
+				if got.owner != nil {
+					got.owner.Close()
+				}
+				closeErr := installation.Close()
+				t.Fatalf("Borrow returned before post-root rendezvous: %v (Close: %v)", got.err, closeErr)
 			}
-			closed := make(chan error, 1)
+			closed := make(chan struct{})
+			var closeErr error
 			if loss == "seal" {
-				go func() { closed <- installation.Close() }()
-				deadline := time.Now().Add(time.Second)
-				for installation.available() == nil {
-					if time.Now().After(deadline) {
-						t.Fatal("Close did not seal opening")
-					}
-					runtime.Gosched()
+				go func() {
+					closeErr = installation.Close()
+					close(closed)
+				}()
+				// Borrow is parked in Current. Close must seal immediately and
+				// block on the outstanding opening before we release it.
+				synctest.Wait()
+				if installation.available() == nil {
+					t.Error("Close did not seal opening")
 				}
 				select {
 				case <-closed:
-					t.Fatal("Close returned before opening joined")
+					t.Error("Close returned before opening joined")
 				default:
 				}
 			}
@@ -213,19 +227,18 @@ func TestInstallationLateBorrowCurrentnessAndSeal(t *testing.T) {
 					if got.owner != nil {
 						got.owner.Close()
 					}
-					t.Fatal("late Borrow accepted")
+					t.Error("late Borrow accepted")
 				}
 			case <-time.After(time.Second):
 				t.Fatal("Borrow did not return")
 			}
 			if loss == "seal" {
-				if err := <-closed; err != nil {
-					t.Fatal(err)
-				}
+				<-closed
 			} else {
-				if err := installation.Close(); err != nil {
-					t.Fatal(err)
-				}
+				closeErr = installation.Close()
+			}
+			if closeErr != nil {
+				t.Fatal(closeErr)
 			}
 			// The refused opening returned its own Interior lease; retained bytes remain
 			// usable on a subsequent genuine model observation of the original Network.
@@ -243,7 +256,8 @@ func TestInstallationLateBorrowCurrentnessAndSeal(t *testing.T) {
 			if err := reopened.Close(); err != nil {
 				t.Fatal(err)
 			}
-		})
+		}
+		t.Run(loss, func(t *testing.T) { synctest.Test(t, run) })
 	}
 }
 
