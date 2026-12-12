@@ -142,34 +142,61 @@ func TestConcurrentDebitsAndCancellation(t *testing.T) {
 	raw, f, _ := batchFixture(t, 2, 1, 1, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	before, _ := os.ReadFile(filepath.Join(l.state.path, "admission.journal"))
+	before := writerBytes(t, l.state.path, "admission.journal")
 	if got := debitOutcome(l, ctx, raw, f, Admitted); got != admission.Canceled {
 		t.Fatal(got)
 	}
-	after, _ := os.ReadFile(filepath.Join(l.state.path, "admission.journal"))
+	after := writerBytes(t, l.state.path, "admission.journal")
 	if string(before) != string(after) {
 		t.Fatal("canceled call wrote")
 	}
+
+	// Hold the winning observation until all competing requests have
+	// returned. Only retries after the seal may confirm the same debit.
+	const attempts = 16
+	wait, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	release := make(chan struct{})
+	observe := func() (time.Time, error) {
+		select {
+		case <-release:
+			return f.Now, nil
+		case <-wait.Done():
+			return time.Time{}, wait.Err()
+		}
+	}
 	var wg sync.WaitGroup
-	results := make(chan admission.Outcome, 16)
-	for i := 0; i < 16; i++ {
-		wg.Go(func() { results <- debitOutcome(l, t.Context(), raw, f, Admitted) })
+	results := make(chan admission.Outcome, attempts)
+	for range attempts {
+		wg.Go(func() {
+			got, _ := l.DebitObserved(wait, raw, f, Admitted, observe)
+			results <- got
+		})
+	}
+	for range attempts - 1 {
+		if got := <-results; got != Busy {
+			t.Errorf("while sealing: got %s, want busy", got)
+		}
+	}
+	close(release)
+	wg.Wait()
+	if got := <-results; got != Debited {
+		t.Fatalf("original request: got %s, want debited", got)
+	}
+
+	sealed := writerBytes(t, l.state.path, "admission.journal")
+	for range attempts - 1 {
+		wg.Go(func() { results <- debitOutcome(l, wait, raw, f, Admitted) })
 	}
 	wg.Wait()
 	close(results)
-	success, retry := 0, 0
 	for got := range results {
-		switch got {
-		case Debited:
-			success++
-		case AlreadyDebited:
-			retry++
-		default:
-			t.Fatal(got)
+		if got != AlreadyDebited {
+			t.Errorf("after sealing: got %s, want already debited", got)
 		}
 	}
-	if success != 1 || retry != 15 {
-		t.Fatalf("%d successes %d retries", success, retry)
+	if string(writerBytes(t, l.state.path, "admission.journal")) != string(sealed) {
+		t.Fatal("replays changed the sealed journal")
 	}
 }
 
