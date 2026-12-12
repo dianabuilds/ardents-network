@@ -92,7 +92,7 @@ func (r inventoryReader) Read(body []byte) (int, error) {
 	return r.reader.Read(body)
 }
 
-func (p *projection) snapshot(dir string) error {
+func (p *projection) snapshot(dir string, write captureWrite) error {
 	p.mu.Lock()
 	body, err := json.Marshal(p.summary)
 	p.mu.Unlock()
@@ -105,7 +105,7 @@ func (p *projection) snapshot(dir string) error {
 	}
 	name := f.Name()
 	defer os.Remove(name)
-	_, writeErr := f.Write(body)
+	_, writeErr := write(f, body)
 	if err = errors.Join(writeErr, f.Close()); err != nil {
 		return err
 	}

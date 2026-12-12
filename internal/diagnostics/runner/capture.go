@@ -28,7 +28,10 @@ const logLimit = 16 << 20
 const recordLimit = 4 << 20
 const lineLimit = 16 << 10
 
+type captureWrite func(*os.File, []byte) (int, error)
+
 type boundedFile struct {
+	write                   captureWrite
 	file                    *os.File
 	limit, written, dropped int64
 	failure                 error
@@ -42,7 +45,7 @@ func (f *boundedFile) Write(body []byte) (int, error) {
 	}
 	written := 0
 	if len(body) > 0 && f.failure == nil {
-		n, err := f.file.Write(body)
+		n, err := f.write(f.file, body)
 		written = n
 		f.written += int64(n)
 		if err != nil {
@@ -69,7 +72,7 @@ func openBounded(dir, name string, limit int64) (*boundedFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &boundedFile{file: f, limit: limit}, nil
+	return &boundedFile{write: (*os.File).Write, file: f, limit: limit}, nil
 }
 
 type event struct {
@@ -257,10 +260,14 @@ func drain(reader io.Reader, raw *boundedFile, p *projection, stdout bool) error
 	}
 }
 
-func supervise(dir, source string, command []string, timeout time.Duration, raw bool, conditions reportConditions) (outcome error) {
+func supervise(dir, source string, command []string, timeout time.Duration, raw bool, conditions reportConditions) error {
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(signalCtx, timeout)
+	return capture(signalCtx, dir, source, command, timeout, raw, conditions, (*os.File).Write)
+}
+
+func capture(parent context.Context, dir, source string, command []string, timeout time.Duration, raw bool, conditions reportConditions, write captureWrite) (outcome error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	p := &projection{summary: summary{Started: time.Now().UTC(), ExitCode: -1, Counts: map[string]uint64{}, Peak: map[string]float64{}}}
 	terminalWritten := false
@@ -307,6 +314,7 @@ func supervise(dir, source string, command []string, timeout time.Duration, raw 
 		return err
 	}
 	defer func() { outcome = errors.Join(outcome, samples.Close()) }()
+	events.write, samples.write = write, write
 	p.events = events
 	var stdoutRaw, stderrRaw *boundedFile
 	if raw {
@@ -353,59 +361,15 @@ func supervise(dir, source string, command []string, timeout time.Duration, raw 
 	drains := make(chan error, 2)
 	go func() { drains <- drain(stdoutR, stdoutRaw, p, true) }()
 	go func() { drains <- drain(stderrR, stderrRaw, p, false) }()
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	var commandErr error
-	waiting := true
-	for waiting {
-		select {
-		case commandErr = <-done:
-			waiting = false
-		case <-ctx.Done():
-			p.mu.Lock()
-			p.summary.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
-			p.summary.Interrupted = !p.summary.TimedOut
-			p.mu.Unlock()
-			syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-			timer := time.NewTimer(3 * time.Second)
-			select {
-			case commandErr = <-done:
-				if !timer.Stop() {
-					<-timer.C
-				}
-			case <-timer.C:
-				syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-				commandErr = <-done
-			}
-			waiting = false
-		case at := <-tick.C:
-			if err := p.snapshot(dir); err != nil {
-				p.mu.Lock()
-				p.summary.CaptureIncomplete = true
-				p.mu.Unlock()
-			}
-			sample, sampleErr := sampleGroup(cmd.Process.Pid, at)
-			p.mu.Lock()
-			if sampleErr != nil {
-				p.summary.SampleFailures++
-			} else {
-				p.summary.Samples++
-			}
-			p.mu.Unlock()
-			if sampleErr == nil {
-				body, _ := json.Marshal(sample)
-				samples.Write(append(body, '\n'))
-				p.mu.Lock()
-				p.summary.SampleDroppedBytes = samples.dropped
-				p.summary.CaptureIncomplete = p.summary.CaptureIncomplete || samples.dropped > 0 || samples.failure != nil
-				p.mu.Unlock()
-			}
-		}
-	}
-	// A child may exit while descendants still hold pipes; kill the owned group and bound draining.
-	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	// Keep the group leader waitable until all group signals and observations
+	// are over. Neither the stop path nor its grace timer touches the projection.
+	observe, stop := context.WithCancel(ctx)
+	collected := make(chan error, 1)
+	go func() { collected <- p.collectSamples(observe, dir, cmd.Process.Pid, samples, write) }()
+	stopErr := stopGroup(ctx, cmd.Process.Pid)
+	stop()
+	collectionErr := <-collected
+	commandErr := cmd.Wait()
 	var drainErr error
 	for range 2 {
 		select {
@@ -429,7 +393,11 @@ func supervise(dir, source string, command []string, timeout time.Duration, raw 
 		p.summary.Interrupted = !p.summary.TimedOut
 	}
 	p.summary.Finished = time.Now().UTC()
-	p.summary.ExitCode = cmd.ProcessState.ExitCode()
+	if cmd.ProcessState != nil {
+		p.summary.ExitCode = cmd.ProcessState.ExitCode()
+	} else {
+		p.summary.CaptureIncomplete = true
+	}
 	if stdoutRaw != nil {
 		p.summary.RawDroppedBytes = stdoutRaw.dropped + stderrRaw.dropped
 	}
@@ -443,14 +411,61 @@ func supervise(dir, source string, command []string, timeout time.Duration, raw 
 	if stdoutRaw != nil {
 		closeErr = errors.Join(closeErr, stdoutRaw.Close(), stderrRaw.Close())
 	}
-	p.summary.CaptureIncomplete = p.summary.CaptureIncomplete || closeErr != nil
+	captureErr := errors.Join(stopErr, collectionErr, closeErr)
+	p.summary.CaptureIncomplete = p.summary.CaptureIncomplete || captureErr != nil
 	terminalWritten = true
-	summaryErr := errors.Join(closeErr, writeJSON(filepath.Join(dir, "summary.json"), p.summary))
+	summaryErr := errors.Join(captureErr, writeJSON(filepath.Join(dir, "summary.json"), p.summary))
 	fmt.Printf("evidence: %s; exit=%d timeout=%t incomplete=%t\n", dir, p.summary.ExitCode, p.summary.TimedOut, p.summary.CaptureIncomplete)
 	if p.summary.TimedOut || p.summary.Interrupted || p.summary.CaptureIncomplete {
 		return errors.Join(commandErr, drainErr, summaryErr, errors.New("diagnostic run failed, interrupted, or incomplete"))
 	}
 	return errors.Join(commandErr, drainErr, summaryErr)
+}
+
+func (p *projection) collectSamples(ctx context.Context, dir string, group int, samples *boundedFile, write captureWrite) error {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	var liveErr, groupErr error
+	for {
+		select {
+		case <-ctx.Done():
+			return errors.Join(liveErr, groupErr)
+		case at := <-tick.C:
+			if ctx.Err() != nil {
+				return errors.Join(liveErr, groupErr)
+			}
+			if err := p.snapshot(dir, write); err != nil {
+				if liveErr == nil {
+					liveErr = err
+				}
+				p.mu.Lock()
+				p.summary.CaptureIncomplete = true
+				p.mu.Unlock()
+			}
+			if ctx.Err() != nil {
+				return errors.Join(liveErr, groupErr)
+			}
+			sample, sampleErr := sampleGroup(group, at)
+			p.mu.Lock()
+			if sampleErr != nil {
+				if groupErr == nil {
+					groupErr = sampleErr
+				}
+				p.summary.SampleFailures++
+			} else {
+				p.summary.Samples++
+			}
+			p.mu.Unlock()
+			if sampleErr == nil {
+				body, _ := json.Marshal(sample)
+				samples.Write(append(body, '\n'))
+				p.mu.Lock()
+				p.summary.SampleDroppedBytes = samples.dropped
+				p.summary.CaptureIncomplete = p.summary.CaptureIncomplete || samples.dropped > 0 || samples.failure != nil
+				p.mu.Unlock()
+			}
+		}
+	}
 }
 
 func query(parent context.Context, dir, name string, args ...string) string {
