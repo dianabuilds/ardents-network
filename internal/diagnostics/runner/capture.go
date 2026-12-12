@@ -365,9 +365,12 @@ func capture(parent context.Context, dir, source string, command []string, timeo
 	// are over. Neither the stop path nor its grace timer touches the projection.
 	observe, stop := context.WithCancel(ctx)
 	collected := make(chan error, 1)
-	go func() { collected <- p.collectSamples(observe, dir, cmd.Process.Pid, samples, write) }()
-	stopErr := stopGroup(ctx, cmd.Process.Pid)
-	stop()
+	go func() {
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		collected <- p.collectSamples(observe, dir, cmd.Process.Pid, samples, write, tick.C, os.ReadFile)
+	}()
+	stopErr := stopGroup(ctx, cmd.Process.Pid, stop)
 	collectionErr := <-collected
 	commandErr := cmd.Wait()
 	var drainErr error
@@ -440,9 +443,14 @@ func observeExit(pid int) error {
 	}
 }
 
-func stopGroup(ctx context.Context, pid int) error {
+func stopGroup(ctx context.Context, pid int, stopSampling context.CancelFunc) error {
 	exited := make(chan error, 1)
-	go func() { exited <- observeExit(pid) }()
+	go func() {
+		err := observeExit(pid)
+		// Close admission before publishing exit, independently of group cleanup.
+		stopSampling()
+		exited <- err
+	}()
 	var termErr, exitErr error
 	select {
 	case exitErr = <-exited:
@@ -473,15 +481,13 @@ func signalGroup(pid int, sig syscall.Signal) error {
 	return err
 }
 
-func (p *projection) collectSamples(ctx context.Context, dir string, group int, samples *boundedFile, write captureWrite) error {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
+func (p *projection) collectSamples(ctx context.Context, dir string, group int, samples *boundedFile, write captureWrite, ticks <-chan time.Time, readFile func(string) ([]byte, error)) error {
 	var liveErr, groupErr error
 	for {
 		select {
 		case <-ctx.Done():
 			return errors.Join(liveErr, groupErr)
-		case at := <-tick.C:
+		case at := <-ticks:
 			if ctx.Err() != nil {
 				return errors.Join(liveErr, groupErr)
 			}
@@ -496,7 +502,12 @@ func (p *projection) collectSamples(ctx context.Context, dir string, group int, 
 			if ctx.Err() != nil {
 				return errors.Join(liveErr, groupErr)
 			}
-			sample, sampleErr := sampleGroup(group, at)
+			// The preceding check admits this scan. Keep its result even if
+			// cancellation arrives during a read or while waiting for the lock.
+			sample, sampleErr := sampleGroup(group, at, readFile)
+			if sampleErr == nil && sample.Processes == 0 {
+				continue
+			}
 			p.mu.Lock()
 			if sampleErr != nil {
 				if groupErr == nil {
@@ -544,18 +555,21 @@ type processSample struct {
 	Unavailable []string           `json:"unavailable,omitempty"`
 }
 
-func sampleGroup(group int, at time.Time) (processSample, error) {
+func sampleGroup(group int, at time.Time, readFile func(string) ([]byte, error)) (processSample, error) {
 	s := processSample{At: at.UTC(), Network: map[string]uint64{}}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return s, err
 	}
+	observed := 0
+	exitedLeader := false
 	for _, entry := range entries {
-		if _, err := strconv.Atoi(entry.Name()); err != nil {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
 			continue
 		}
 		root := filepath.Join("/proc", entry.Name())
-		body, err := os.ReadFile(filepath.Join(root, "stat"))
+		body, err := readFile(filepath.Join(root, "stat"))
 		if err != nil {
 			continue
 		}
@@ -571,8 +585,13 @@ func sampleGroup(group int, at time.Time) (processSample, error) {
 		if pgid != group {
 			continue
 		}
-		if s.Processes >= 1024 {
+		if observed >= 1024 {
 			return s, errors.New("process observation bound exceeded")
+		}
+		observed++
+		if fields[0] == "Z" {
+			exitedLeader = exitedLeader || pid == group
+			continue
 		}
 		s.Processes++
 		user, _ := strconv.ParseUint(fields[11], 10, 64)
@@ -589,10 +608,15 @@ func sampleGroup(group int, at time.Time) (processSample, error) {
 			s.Unavailable = append(s.Unavailable, "some_process_fds")
 		}
 	}
+	// WNOWAIT pins the leader. Only positive evidence of its exit and
+	// no live observation can end a scan without a sample or a failure.
+	if s.Processes == 0 && exitedLeader {
+		return s, nil
+	}
 	if s.Processes == 0 {
 		return s, errors.New("process group unavailable at sample")
 	}
-	snmp, err := os.ReadFile("/proc/net/snmp")
+	snmp, err := readFile("/proc/net/snmp")
 	if err != nil {
 		return s, err
 	}
