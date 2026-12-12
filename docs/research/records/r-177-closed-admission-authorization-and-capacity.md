@@ -895,3 +895,18 @@ checkpoint, refused withdrawal under root in installed mode, durably withdrew
 one registration as the service UID, and repeated the operation in a new
 process with an identical checkpoint. This exercises the operator and native
 journal. The paired installed test above still used the development receiver.
+
+On source `311493e27657cffdb45ee747e54c67b0c26a608c` (including T43),
+the repository quick check and the Linux service-account withdrawal/reopen
+check passed. Two project-controlled builds using Go 1.27.5 linux/amd64 and
+the read-only Git snapshot reproduced the same executable SHA-256,
+`4d9ac8582a0bad96bac8149334c6669d845e0890531480c90732cf878b7385bc`.
+Both programs prepared the same Authorization descriptor. The protected
+initial signer and public inventory commands produced version 1 of the
+Node/Authorization Release pair for the isolated qualification cohort.
+The eight-file inventory pin is
+`0fe4188ce1b2c2d4614eaa36e8226d9a85cc400f87de635b561a358869be38de`.
+The implementation, builds and five Release keys were under the same
+operator. The public receipt records the exact roots, files, scope and expiry.
+Its creation preceded Product Owner acceptance and installed execution.
+[Public bootstrap receipt](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7650594355)

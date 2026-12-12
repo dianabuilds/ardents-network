@@ -208,7 +208,7 @@ The Linux-amd64 infrastructure commands in `ardents-next` implement public
 artifact preparation and separate Source authentication under ADR-0123:
 
 - `infrastructure prepare-runtime-descriptor <role> <release-identity> <positive-version> <program> <unit-template> <fresh-output>` writes `infrastructure-<role>.json`.
-- `infrastructure prepare-runtime-inventory <role> <seven-file-directory> <fresh-output>` writes `infrastructure-enrollment.json` for the selected role and its signed metadata. The fixed roles are `source`, `forwarding`, `issuer`, `descriptor`, `introduction` and `join`.
+- `infrastructure prepare-runtime-inventory <role> <seven-file-directory> <fresh-output>` writes `infrastructure-enrollment.json` for the selected role and its signed metadata. The fixed roles are `source`, `forwarding`, `issuer`, `descriptor`, `introduction`, `join` and `authorization`.
 - `infrastructure authenticate-initial <distribution> <independent-inventory-pin> <new-release-history> <environment> <network> <reference-time>` checks its actual executing artifact and two fresh Release proofs.
 - `infrastructure authenticate-candidate <distribution> <retained-release-history> <environment> <network> <reference-time>` requires complete retained floors and supplies no initial-pin provenance.
 
