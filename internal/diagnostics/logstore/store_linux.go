@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -96,31 +97,45 @@ func (store *Store) remove(segment *retainedLogSegment) error {
 	if store.active[segment.stream] == segment {
 		delete(store.active, segment.stream)
 	}
-	for i, current := range store.segments {
-		if current == segment {
-			store.segments = append(store.segments[:i], store.segments[i+1:]...)
-			break
-		}
-	}
 	store.stats.RetainedBytes -= segment.size
 	store.stats.ExpiredBytes += segment.size
 	return nil
 }
+
 func (store *Store) prune(at time.Time, extraBytes int64, extraFiles int) error {
-	for _, segment := range append([]*retainedLogSegment(nil), store.segments...) {
-		if at.Sub(segment.born) >= store.policy.MaxAge {
-			if err := store.remove(segment); err != nil {
-				return err
+	// Sequence order need not match birth time. Compact survivors in place,
+	// retaining the failed segment and untouched suffix on the first error.
+	kept := 0
+	for i, segment := range store.segments {
+		if at.Sub(segment.born) < store.policy.MaxAge {
+			if kept != i {
+				store.segments[kept] = segment
 			}
+			kept++
+			continue
 		}
-	}
-	for store.stats.RetainedBytes+extraBytes > store.policy.MaxBytes || len(store.segments)+1+extraFiles > store.policy.MaxFiles {
-		if len(store.segments) == 0 {
-			return errors.New("record cannot fit retained budget")
-		}
-		if err := store.remove(store.segments[0]); err != nil {
+		if err := store.remove(segment); err != nil {
+			store.segments = slices.Delete(store.segments, kept, i)
 			return err
 		}
+	}
+	store.segments = slices.Delete(store.segments, kept, len(store.segments))
+	return store.reserve(extraBytes, extraFiles)
+}
+
+func (store *Store) reserve(extraBytes int64, extraFiles int) error {
+	removed := 0
+	defer func() {
+		store.segments = slices.Delete(store.segments, 0, removed)
+	}()
+	for store.stats.RetainedBytes+extraBytes > store.policy.MaxBytes || len(store.segments)-removed+1+extraFiles > store.policy.MaxFiles {
+		if removed == len(store.segments) {
+			return errors.New("record cannot fit retained budget")
+		}
+		if err := store.remove(store.segments[removed]); err != nil {
+			return err
+		}
+		removed++
 	}
 	return nil
 }
@@ -173,14 +188,12 @@ func (store *Store) Append(stream string, body []byte, at time.Time) (written in
 	if segment == nil {
 		extraFiles = 1
 	}
-	if err := store.prune(at, int64(len(body)), extraFiles); err != nil {
+	if err := store.reserve(int64(len(body)), extraFiles); err != nil {
 		return 0, err
 	}
 	segment = store.active[stream]
 	if segment == nil {
-		if err := store.prune(at, int64(len(body)), 1); err != nil {
-			return 0, err
-		}
+		// If reservation evicted the active segment, it also freed a file slot.
 		if store.next == ^uint64(0) {
 			return 0, errors.New("log sequence exhausted")
 		}
