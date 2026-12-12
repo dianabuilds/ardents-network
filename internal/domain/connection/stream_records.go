@@ -3,6 +3,7 @@ package connection
 import (
 	"errors"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/recordio"
@@ -22,6 +23,15 @@ type attachmentRecords struct {
 	retired, replaced          chan struct{}
 	recoveryCause              error // First trigger, assigned under Stream.mu.
 	readerResult, writerResult error // Each actor publishes before its done channel.
+	continuousSizing           sync.Once
+	continuousDataLimit        int
+}
+
+func (records *attachmentRecords) continuousWriteSize() int {
+	records.continuousSizing.Do(func() {
+		records.continuousDataLimit = records.physical.continuousDataWriteLimit()
+	})
+	return records.continuousDataLimit
 }
 
 func (records *attachmentRecords) join() error {
@@ -172,9 +182,10 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 	var result error
 	writer := attachmentRecordWriter{continuous: stream.continuous}
 	defer func() { writer.finish(records, result) }()
-	writer.dataLimit = records.physical.dataWriteLimit()
 	if stream.continuous {
-		writer.dataLimit = wire.MaximumContinuousDataBytes
+		writer.dataLimit = records.continuousWriteSize()
+	} else {
+		writer.dataLimit = records.physical.dataWriteLimit()
 	}
 	for {
 		if changed := stream.idleWriterChange(records); changed != nil {

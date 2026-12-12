@@ -115,6 +115,22 @@ func (stream *Stream) Write(body []byte) (int, error) {
 	}
 }
 
+// PreferredWriteSize reports how much continuous DATA the current Attachment
+// can send in three lower frames. A later Attachment can choose a different
+// size. This hint never grants credit or permission to write.
+func (stream *Stream) PreferredWriteSize() int {
+	if stream == nil || stream.self != stream || !stream.continuous {
+		return 0
+	}
+	stream.mu.Lock()
+	records := stream.records
+	stream.mu.Unlock()
+	if records == nil {
+		return 0
+	}
+	return records.continuousWriteSize()
+}
+
 func (stream *Stream) writeApplicationLocked(payload []byte) error {
 	if err := stream.transfer.Write(payload); err != transfer.ErrBackpressure || !stream.expandReplayLocked(len(payload)) {
 		return err

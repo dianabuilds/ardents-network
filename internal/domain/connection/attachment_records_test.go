@@ -12,6 +12,22 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 )
 
+func TestContinuousDataFitsServiceRecordsInOriginalBatch(t *testing.T) {
+	for _, test := range []struct{ capacity, payload int }{
+		{48972 - 16, 48799}, // TCP/TLS
+		{49038 - 16, 48865}, // QUIC
+		{16406, 16384 - 91},
+		{16406 + 22, 16384 - 91},
+		{16406 + 23, 16384 - 91 + 1},
+		{64 << 10, 48 << 10},
+		{0, 48 << 10}, // No hint. The original protocol limit still applies.
+	} {
+		if got := continuousDataForBatch(test.capacity); got != test.payload {
+			t.Errorf("JOIN capacity %d produced %d DATA bytes, want %d", test.capacity, got, test.payload)
+		}
+	}
+}
+
 func TestIdleWriterDistinguishesReadinessFromRetirement(t *testing.T) {
 	state, err := transfer.NewContinuous(1, 1<<20, 1<<20)
 	if err != nil {

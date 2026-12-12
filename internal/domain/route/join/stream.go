@@ -221,6 +221,15 @@ func (j *Joined) RecordWriteLimit() int {
 	return j.lane.RecordWriteLimit()
 }
 
+// BatchWriteLimit projects the capacity of this JOIN through its original
+// lower framing without observing live credit.
+func (j *Joined) BatchWriteLimit(frames int) int {
+	if j == nil {
+		return 0
+	}
+	return j.lane.JoinBatchWriteLimit(frames)
+}
+
 // RetainTLSBatch borrows the buffer already reserved by this exact JOIN.
 func (j *Joined) RetainTLSBatch() ([]byte, func(), error) {
 	if j == nil {

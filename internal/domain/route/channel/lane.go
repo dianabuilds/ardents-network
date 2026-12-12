@@ -325,6 +325,22 @@ func (l *Lane) RecordWriteLimit() int {
 	return min(ardp.MaximumBodySize, transport.TLSWriteLimit(l.s.conn)-ardp.HeaderSize)
 }
 
+// JoinBatchWriteLimit projects how much JOIN ciphertext fits in the given
+// number of lower frames when credit is available.
+func (l *Lane) JoinBatchWriteLimit(frames int) int {
+	if l == nil || l.s == nil || l.s.joinReceiveLane != l || frames <= 0 {
+		return 0
+	}
+	width := transport.TLSWriteLimit(l.s.conn)
+	if width <= 0 {
+		return 0
+	}
+	if frames > (ardp.MaximumJoinBytes+ardp.HeaderSize)/width {
+		return ardp.MaximumJoinBytes
+	}
+	return max(0, frames*width-ardp.HeaderSize)
+}
+
 func (l *Lane) Write(p []byte) (int, error) {
 	return l.writePayload(p, nil, nil)
 }

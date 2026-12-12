@@ -15,6 +15,17 @@ const publisherActiveLimit = 64
 
 const publisherSnapshotWriteLimit = 3 * workerFrameLimit
 
+// A replacement Attachment can change the preferred size between writes.
+// Neither the hint nor its absence can enlarge the borrowed queue prefix.
+func snapshotWriteLimit(stream endpointstream.Stream) int {
+	if service, ok := stream.(interface{ PreferredWriteSize() int }); ok {
+		if size := service.PreferredWriteSize(); size > 0 {
+			return min(size, publisherSnapshotWriteLimit)
+		}
+	}
+	return publisherSnapshotWriteLimit
+}
+
 // PublisherWorkerResult reports the completed exchange, retained source read
 // failure, and original physical Service cleanup. The exchange includes read
 // failures. The source receipt also survives an externally stopped exchange.
@@ -140,10 +151,6 @@ func (owner *publisherConnections) advance() error {
 	if owner.ctx.Err() != nil {
 		return owner.ctx.Err()
 	}
-	minimumWrite := 1
-	if owner.source != nil {
-		minimumWrite = publisherSnapshotWriteLimit
-	}
 	for index := 0; index < len(owner.streams); {
 		stream := owner.streams[index]
 		if stream.ioClosed && !stream.sourceReading && (stream.id == 0 || stream.workerClosed) {
@@ -185,12 +192,16 @@ func (owner *publisherConnections) advance() error {
 			}
 		}
 		if stream.id != 0 && !stream.failed && !stream.writePending && !stream.responseEOF {
+			minimumWrite := 1
+			if owner.source != nil && stream.queued > 0 {
+				minimumWrite = snapshotWriteLimit(stream.io.service)
+			}
 			if stream.queued >= minimumWrite || (stream.queued > 0 && stream.workerEOF) {
 				var body []byte
 				if owner.source != nil {
 					// The joined Service writer borrows the queue prefix. The
 					// remaining worker credit covers only its unborrowed tail.
-					size := min(stream.queued, publisherSnapshotWriteLimit)
+					size := min(stream.queued, minimumWrite)
 					body = stream.queue[:size:size]
 				} else {
 					size := min(stream.queued, workerFrameLimit)

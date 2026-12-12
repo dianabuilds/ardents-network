@@ -146,6 +146,10 @@ type attachmentIO struct {
 	context   [32]byte
 }
 
+// One unpadded TLS 1.3 record adds a header, a content-type byte and a tag.
+const serviceTLSOverhead = 5 + 1 + 16
+const serviceTLSPlaintext = 16 << 10
+
 func (attachment attachmentIO) dataWriteLimit() int {
 	var joinLimit int
 	if attachment.initiator != nil {
@@ -153,10 +157,29 @@ func (attachment attachmentIO) dataWriteLimit() int {
 	} else {
 		joinLimit = attachment.service.RecordWriteLimit()
 	}
-	// One unpadded TLS 1.3 record adds a five-byte header, a content-type byte
-	// and a 16-byte tag. Each original Route lane has already subtracted its
-	// own nested framing cost. Live credit may still shorten a Route turn.
-	return min(wire.MaximumDataBytes, min(joinLimit, 16<<10)-(5+1+16)-wire.DataEnvelopeOverhead)
+	return min(wire.MaximumDataBytes, min(joinLimit, serviceTLSPlaintext)-serviceTLSOverhead-wire.DataEnvelopeOverhead)
+}
+
+func (attachment attachmentIO) continuousDataWriteLimit() int {
+	const frames = 3
+	var capacity int
+	if attachment.initiator != nil {
+		capacity = attachment.initiator.physical.BatchWriteLimit(frames)
+	} else {
+		capacity = attachment.service.BatchWriteLimit(frames)
+	}
+	return continuousDataForBatch(capacity)
+}
+
+func continuousDataForBatch(capacity int) int {
+	// Charge one TLS overhead per record but just one DATA envelope per batch.
+	const record = serviceTLSPlaintext + serviceTLSOverhead
+	full, remainder := capacity/record, capacity%record
+	limit := full*serviceTLSPlaintext + max(0, remainder-serviceTLSOverhead) - wire.DataEnvelopeOverhead
+	if limit <= 0 {
+		return wire.MaximumContinuousDataBytes
+	}
+	return min(wire.MaximumContinuousDataBytes, limit)
 }
 
 // The concrete transport observes its exact original Source or Instance lease

@@ -86,6 +86,11 @@ func TestJoinNegotiatedReceiveMemoryStaysHeldThroughJoinedClose(t *testing.T) {
 	if _, _, err := parent.PrepareNegotiatedJoined(t.Context(), input, end, 1<<20, nil, receive, Window); err == nil {
 		t.Fatal("original offer accepted a second claimant")
 	}
+	if lane.JoinBatchWriteLimit(3) != 3*(16<<10)-ardp.HeaderSize ||
+		lane.JoinBatchWriteLimit(0) != 0 || lane.JoinBatchWriteLimit(5) != ardp.MaximumJoinBytes ||
+		(&Lane{s: session}).JoinBatchWriteLimit(3) != 0 {
+		t.Fatal("batch sizing lost the original JOIN or its framing limits")
+	}
 	if lane.credit != 128<<10 || lane.receive != receiveWindow || len(lane.input.storage) != receiveWindow {
 		t.Fatal("directional grant or exact receive allocation differs")
 	}

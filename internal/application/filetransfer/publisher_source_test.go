@@ -32,9 +32,12 @@ func (source *observedSnapshotSource) ReadAt(body []byte, offset int64) (int, er
 
 type snapshotPublisherFixture struct {
 	*publisherFixture
-	writes     []int
-	afterWrite func([]byte)
+	writes        []int
+	afterWrite    func([]byte)
+	preferredSize int
 }
+
+func (stream *snapshotPublisherFixture) PreferredWriteSize() int { return stream.preferredSize }
 
 func (stream *snapshotPublisherFixture) Write(body []byte) (int, error) {
 	stream.writes = append(stream.writes, len(body))
@@ -77,7 +80,7 @@ func TestPublisherSnapshotSourceStreamsIndependentBoundedReads(t *testing.T) {
 			harness.err = errors.Join(result.Exchange, result.ServiceCleanup)
 		}()
 		first := &snapshotPublisherFixture{publisherFixture: newPublisherFixture(nil, nil)}
-		second := &snapshotPublisherFixture{publisherFixture: newPublisherFixture(nil, nil)}
+		second := &snapshotPublisherFixture{publisherFixture: newPublisherFixture(nil, nil), preferredSize: 48799}
 		invalid := newPublisherFixture([]byte{0x01}, nil)
 		harness.admit(t, first)
 		harness.admit(t, invalid)
@@ -105,9 +108,13 @@ func TestPublisherSnapshotSourceStreamsIndependentBoundedReads(t *testing.T) {
 		second.assertResponse(t, body)
 		invalid.assertResponse(t, nil)
 		for _, stream := range []*snapshotPublisherFixture{first, second} {
+			limit := 48 << 10
+			if stream.preferredSize > 0 {
+				limit = stream.preferredSize
+			}
 			remaining := size
 			for _, count := range stream.writes {
-				if want := min(48<<10, remaining); count != want {
+				if want := min(limit, remaining); count != want {
 					t.Fatalf("Service write = %d bytes, want %d with %d remaining", count, want, remaining)
 				}
 				remaining -= count

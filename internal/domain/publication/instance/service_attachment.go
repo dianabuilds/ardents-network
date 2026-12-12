@@ -383,6 +383,15 @@ func (service *ServiceAttachment) RecordWriteLimit() int {
 	return service.physical.RecordWriteLimit()
 }
 
+// BatchWriteLimit projects the original JOIN ciphertext capacity for a
+// bounded number of lower frames.
+func (service *ServiceAttachment) BatchWriteLimit(frames int) int {
+	if service == nil || service.self != service {
+		return 0
+	}
+	return service.physical.BatchWriteLimit(frames)
+}
+
 func (service *ServiceAttachment) Read(body []byte) (int, error) {
 	if err := service.enter(); err != nil {
 		return 0, err
