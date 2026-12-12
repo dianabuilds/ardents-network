@@ -36,12 +36,13 @@ func acceptResponse(ctx context.Context, path string, raw []byte, historyPath st
 		return Acceptance{}, err
 	}
 	var history *durable.Root
-	var previous publication.Credential
+	var accepted Acceptance
+	var acceptErr error
 	if historyPath != "" {
 		if root.state.previous == nil {
 			return Acceptance{}, errors.Join(ErrUnavailable, root.Close())
 		}
-		previous, err = root.state.previous.verify()
+		previous, err := root.state.previous.verify()
 		if err != nil {
 			return Acceptance{}, errors.Join(err, root.Close())
 		}
@@ -49,10 +50,12 @@ func acceptResponse(ctx context.Context, path string, raw []byte, historyPath st
 		if err != nil {
 			return Acceptance{}, errors.Join(err, root.Close())
 		}
-	}
-	accepted, acceptErr := root.accept(ctx, raw, history)
-	if acceptErr == nil && history != nil {
-		acceptErr = history.CheckRetired(ctx, previous)
+		accepted, acceptErr = root.accept(ctx, raw, history)
+		if acceptErr == nil {
+			acceptErr = history.CheckRetired(ctx, previous)
+		}
+	} else {
+		accepted, acceptErr = root.Accept(ctx, raw)
 	}
 	if acceptErr == nil {
 		credential, err := root.Credential(ctx)

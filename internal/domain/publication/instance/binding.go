@@ -120,7 +120,7 @@ func (root *Root) reconcileGeneration(ctx context.Context, history *durable.Root
 		if verifyErr != nil {
 			return nil, verifyErr
 		}
-		generation, err = history.ReserveSuccessor(ctx, credential, prior)
+		generation, err = history.Reserve(ctx, credential, prior)
 	} else {
 		generation, err = history.Reserve(ctx, credential)
 	}
