@@ -716,13 +716,14 @@
       },
       {
         "symbols": [
+          "tests/e2e/endpoint.DelegateJourneyPermissionSigner",
           "tests/e2e/endpoint.PacedJourneyOutput",
           "tests/e2e/endpoint.journeyPacedOutput.Write",
           "tests/e2e/endpoint.prepareIdleJourney",
           "tests/e2e/endpoint.waitJourneyBytes"
         ],
         "classification": "Installed file consumer and historical preparation fixtures",
-        "rationale": "The tagged journey controller prepares the retained Endpoint history before the simulated idle interval and paces the CLI output to cross real Permission expiry. The installed test executable drives these helpers.",
+        "rationale": "The tagged journey controller delegates the test Permission signer through offline Custody, prepares retained Endpoint history before simulated idle and paces CLI output to cross real Permission expiry. The installed test executable drives these helpers.",
         "owner": "Installed Endpoint qualification",
         "retirement": "Remove when the corresponding installed native scenario or its fixture retires."
       },
@@ -2720,6 +2721,15 @@
       },
       {
         "symbols": [
+          "internal/domain/network/state.State.RefreshAtStartup"
+        ],
+        "classification": "Portable signed history recovery at installed Endpoint startup",
+        "rationale": "The Linux Endpoint participant waits for missing history on its original invocation. Windows has no installed participant. Portable tests exercise both the temporary history gap and retained conflict against two TLS Sources.",
+        "owner": "Network State and installed Endpoint startup",
+        "retirement": "Remove when Windows production starts a participant through this operation or the operation retires. Linux production and Windows tests must continue to reach it."
+      },
+      {
+        "symbols": [
           "internal/domain/admission/authorization.InitialHistory",
           "internal/domain/admission/authorization.Intent.CheckGrant",
           "internal/domain/admission/authorization.Intent.Commitment",
@@ -2773,7 +2783,6 @@
       },
       {
         "symbols": [
-          "internal/domain/admission.FactsFromNetworkProfile",
           "internal/domain/admission.IssuingCohort",
           "internal/domain/admission/stock.Preparation.CanIssue",
           "internal/domain/admission/stock.Preparation.ObtainPermission",
