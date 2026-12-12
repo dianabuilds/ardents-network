@@ -171,6 +171,12 @@ these checks. For operator-prepared directories, use private, owner-controlled
 directories for the Vault, records, and quarantine. A refusal leaves existing
 state in place for the operator to inspect and re-protect in place.
 Purge removes the selected active Admission ledger too, while retaining floors.
+The retained history has its own limits of 1,024 distinct bindings and 1 MiB
+of canonical bytes. Before publishing a record, restoring into quarantine or
+replacing an Admission ledger, Custody checks that the resulting history fits.
+An existing binding can advance at the count limit if its new encoding fits.
+Floor commit checks capacity again against the independently reread history
+before replacement and verifies the persisted result.
 A missing, malformed or skipped journal/floor refuses; one authenticated exact
 pending successor may finish its floor under a new original operation.
 

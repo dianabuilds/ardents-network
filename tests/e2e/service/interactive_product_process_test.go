@@ -40,6 +40,11 @@ func (capture *interactiveProductCapture) bytes() []byte {
 
 func runInteractiveProductCommandResult(t *testing.T, directory, binary string, inputs []interactiveProductInput, arguments ...string) ([]byte, error) {
 	t.Helper()
+	return runInteractiveProductCommandUntil(t, directory, binary, inputs, "", arguments...)
+}
+
+func runInteractiveProductCommandUntil(t *testing.T, directory, binary string, inputs []interactiveProductInput, completion string, arguments ...string) ([]byte, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), interactiveProductCommandTimeout)
 	defer cancel()
 	terminal, err := pty.New()
@@ -78,13 +83,20 @@ func runInteractiveProductCommandResult(t *testing.T, directory, binary string, 
 		}
 	}
 	waitErr := command.Wait()
-	var terminalCauseErr error
+	// Process exit can precede delivery of the final ConPTY output. Closing
+	// the terminal also closes its output pipe, so keep the reader alive
+	// until it has captured the expected record or the command deadline.
+	if waitErr != nil {
+		completion = ""
+	}
 	for _, input := range inputs {
 		if input.value == "\x03" {
-			// Retain the command's actual error before closing ConPTY output handles;
-			// process exit alone cannot prove why terminal input was refused.
-			terminalCauseErr = waitForInteractivePrompt(ctx, capture, "context canceled")
+			completion = "context canceled"
 		}
+	}
+	var terminalCauseErr error
+	if completion != "" {
+		terminalCauseErr = waitForInteractivePrompt(ctx, capture, completion)
 	}
 	closeErr := terminal.Close()
 	select {
@@ -98,7 +110,7 @@ func runInteractiveProductCommandResult(t *testing.T, directory, binary string, 
 	}
 	output := capture.bytes()
 	if terminalCauseErr != nil {
-		t.Fatalf("terminal cancellation cause not observed: %v / %s", terminalCauseErr, output)
+		t.Fatalf("terminal output %q not observed: %v / %q", completion, terminalCauseErr, output)
 	}
 	return output, errors.Join(waitErr, closeErr)
 }
