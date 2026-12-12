@@ -23,8 +23,9 @@ func exchangeStream(ctx context.Context, stream endpointstream.Stream, input io.
 	return withStreamIO(transfer, func() error {
 		return errors.Join(closeInput(), output.Close(), closeStream())
 	}, func() error {
+		source := &streamInput{Reader: input}
 		go func(result chan<- error) {
-			result <- sendStreamInput(stream, input)
+			result <- sendStreamInput(stream, source)
 		}(sent)
 		go func(result chan<- error) {
 			_, err := io.Copy(output, stream)
@@ -43,7 +44,11 @@ func exchangeStream(ctx context.Context, stream endpointstream.Stream, input io.
 					errors.Is(err, io.ErrClosedPipe) || errors.Is(err, net.ErrClosed))
 				// Output admission can observe the terminal before this select
 				// receives Done. Let stdout drain and use the original outcome.
-				if err != nil && !interrupted && !errors.Is(err, errOutputAfterTerminal) {
+				if interrupted || errors.Is(err, errOutputAfterTerminal) {
+					// Receiving sent joins the reader. A refused write must
+					// not hide a failure returned with its bytes.
+					sendErr = source.failure
+				} else if err != nil {
 					sendErr = err
 					cancel()
 				}
@@ -82,8 +87,7 @@ func exchangeStream(ctx context.Context, stream endpointstream.Stream, input io.
 	})
 }
 
-func sendStreamInput(stream endpointstream.Stream, input io.Reader) error {
-	source := &streamInput{Reader: input}
+func sendStreamInput(stream endpointstream.Stream, source *streamInput) error {
 	_, err := io.Copy(stream, source)
 	if err == nil {
 		err = stream.CloseInput()
@@ -105,7 +109,7 @@ func (input *streamInput) Read(data []byte) (int, error) {
 	n, err := input.Reader.Read(data)
 	// io.Copy gives a failed Write precedence over an error returned with
 	// the same bytes. Keep that source failure if the socket stops sending.
-	if err != nil && err != io.EOF {
+	if n > 0 && err != nil && err != io.EOF {
 		input.failure = err
 	}
 	return n, err
