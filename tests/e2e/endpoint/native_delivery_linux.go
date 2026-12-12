@@ -139,6 +139,13 @@ func StageNativeEndpoint(t *testing.T, requestPath, initialProgram, pin, distrib
 
 func platformNativeWorkers(t *testing.T, distribution string, gid int) {
 	t.Helper()
+	for _, database := range []string{"passwd", "group"} {
+		result := exec.CommandContext(t.Context(), "/usr/bin/getent", database, "ardents-worker-lifetime").Run()
+		failure, ok := result.(*exec.ExitError)
+		if !ok || failure.ExitCode() != 2 {
+			t.Fatal("invalid environment: lifetime account or group present, or lookup failed")
+		}
+	}
 	const workerRoot = "/usr/lib/ardents/text-worker-root"
 	if err := os.MkdirAll(filepath.Dir(workerRoot), 0755); err != nil {
 		t.Fatal(err)
@@ -152,13 +159,17 @@ func platformNativeWorkers(t *testing.T, distribution string, gid int) {
 		}
 	}
 	files := map[string]string{
-		workerRoot + "/ardents-text":                          "ardents-text-linux-amd64",
-		"/etc/systemd/system/ardents-text-reader@.service":    "ardents-text-reader@.service",
-		"/etc/systemd/system/ardents-text-publisher@.service": "ardents-text-publisher@.service",
-		"/etc/systemd/system/ardents-text-reader.socket":      "ardents-text-reader.socket",
-		"/etc/systemd/system/ardents-text-publisher.socket":   "ardents-text-publisher.socket",
-		"/usr/share/polkit-1/rules.d/50-ardents-text.rules":   "50-ardents-text.rules",
-		"/usr/lib/tmpfiles.d/ardents-text.conf":               "ardents-text.conf",
+		workerRoot + "/ardents-text":                              "ardents-text-linux-amd64",
+		"/etc/systemd/system/ardents-text-reader@.service":        "ardents-text-reader@.service",
+		"/etc/systemd/system/ardents-text-publisher@.service":     "ardents-text-publisher@.service",
+		"/etc/systemd/system/ardents-text-reader.socket":          "ardents-text-reader.socket",
+		"/etc/systemd/system/ardents-text-publisher.socket":       "ardents-text-publisher.socket",
+		"/usr/lib/ardents/worker-lifetime":                        "ardents-worker-lifetime-linux-amd64",
+		"/etc/systemd/system/ardents-reader-lifetime@.service":    "ardents-reader-lifetime@.service",
+		"/etc/systemd/system/ardents-publisher-lifetime@.service": "ardents-publisher-lifetime@.service",
+		"/usr/lib/sysusers.d/ardents-worker-lifetime.conf":        "ardents-worker-lifetime.conf",
+		"/usr/share/polkit-1/rules.d/50-ardents-text.rules":       "50-ardents-text.rules",
+		"/usr/lib/tmpfiles.d/ardents-text.conf":                   "ardents-text.conf",
 	}
 	digests := make(map[string]string)
 	for path, name := range files {
@@ -167,24 +178,32 @@ func platformNativeWorkers(t *testing.T, distribution string, gid int) {
 			t.Fatal(err)
 		}
 		mode := os.FileMode(0644)
-		if name == "ardents-text-linux-amd64" {
+		if name == "ardents-text-linux-amd64" || name == "ardents-worker-lifetime-linux-amd64" {
 			mode = 0555
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
 		}
 		writePlatformNativeFile(t, path, data, mode)
-		if name != "ardents-text.conf" {
+		if name != "ardents-text.conf" && name != "ardents-worker-lifetime.conf" {
 			digests[path] = releasefixture.FixtureDigest(data)
 		}
 	}
+	if out, err := exec.CommandContext(t.Context(), "/usr/bin/systemd-sysusers", "/usr/lib/sysusers.d/ardents-worker-lifetime.conf").CombinedOutput(); err != nil {
+		t.Fatalf("create lifetime service account: %v: %s", err, out)
+	}
+	t.Cleanup(func() {
+		if out, err := exec.Command("/usr/sbin/userdel", "ardents-worker-lifetime").CombinedOutput(); err != nil {
+			t.Errorf("release lifetime account: %v: %s", err, out)
+		}
+	})
 	if err := os.Chmod(workerRoot, 0555); err != nil {
 		t.Fatal(err)
 	}
 	manifest, err := json.Marshal(struct {
 		Schema string            `json:"schema"`
 		Files  map[string]string `json:"files"`
-	}{"ardents-text-worker-artifact-v1", digests})
+	}{"ardents-text-worker-artifact-v2", digests})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,8 +236,7 @@ func InstallNativeUnit(t *testing.T, requestPath, distribution, program string) 
 	return manifest, pin
 }
 
-// BuildNativeWorker obtains the static document worker for the chrooted unit.
-func BuildNativeWorker(t *testing.T, prebuilt string) []byte {
+func buildNativeProgram(t *testing.T, prebuilt, source string) []byte {
 	t.Helper()
 	if prebuilt != "" {
 		raw, err := os.ReadFile(prebuilt)
@@ -227,11 +245,11 @@ func BuildNativeWorker(t *testing.T, prebuilt string) []byte {
 		}
 		return raw
 	}
-	path := filepath.Join(t.TempDir(), "ardents-text-linux-amd64")
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w", "-o", path, "github.com/dianabuilds/ardents-network/internal/application/filetransfer/worker")
+	path := filepath.Join(t.TempDir(), "program")
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-w", "-o", path, "github.com/dianabuilds/ardents-network/"+source)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build document worker: %v: %s", err, out)
+		t.Fatalf("build %s: %v: %s", source, err, out)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

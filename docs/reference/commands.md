@@ -475,11 +475,19 @@ The Worker root and its fixed subdirectories are root-owned with mode
 to `/etc/systemd/system`, the signed polkit rule to
 `/usr/share/polkit-1/rules.d` and the signed tmpfiles declaration to
 `/usr/lib/tmpfiles.d`. These files are root-owned with mode `0644`.
+Install `ardents-worker-lifetime-linux-amd64` as root:root mode `0555`
+at `/usr/lib/ardents/worker-lifetime`. Install the two lifetime service
+templates in `/etc/systemd/system` and the signed account declaration in
+`/usr/lib/sysusers.d/ardents-worker-lifetime.conf` as root:root mode `0644`.
+Run `systemd-sysusers /usr/lib/sysusers.d/ardents-worker-lifetime.conf`.
+The resulting service UID and exclusive primary group must be distinct
+from the Endpoint account and every dynamic worker.
 Create `/run/ardents-text` with mode `0710`, root ownership and the
 Endpoint group. The root-owned mode-`0644`
 `/etc/ardents/text-worker-artifact.json` carries schema
-`ardents-text-worker-artifact-v1` and the SHA-256 map keyed by installed
-paths for the executable, the four Worker units and the polkit rule.
+`ardents-text-worker-artifact-v2` and the SHA-256 map keyed by installed
+paths for both executables, the four worker units, the two lifetime units
+and the polkit rule.
 Endpoint independently compares these files to the sealed generation.
 
 After staging, initialize the domain histories through their owning

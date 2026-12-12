@@ -5,3 +5,5 @@
 [R-173](records/r-173-node-carrier-data.md) asks whether a dedicated Node Carrier data path can remove layered flow control while preserving authority, paid work and bounded memory.
 
 [R-174](records/r-174-live-network-observation.md) asks whether a live authenticated Network State can remove repeated durable profile reads and materially accelerate a complete installed transfer.
+
+[R-175](records/r-175-worker-stop.md) asks how the unprivileged Endpoint can retire one original worker on Ubuntu 22.04 with its distribution-provided authorization backend.

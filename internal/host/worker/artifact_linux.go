@@ -23,6 +23,17 @@ type Artifact struct {
 	rootInode  uint64
 }
 
+func (inv inventory) installedWorkerPaths() []string {
+	paths := []string{inv.root + "/" + inv.prefix, inv.rule}
+	for _, role := range []string{"reader", "publisher"} {
+		paths = append(paths, "/etc/systemd/system/"+inv.prefix+"-"+role+"@.service", "/etc/systemd/system/"+inv.prefix+"-"+role+".socket")
+	}
+	if inv == applicationInventory {
+		paths = append(paths, "/usr/lib/ardents/worker-lifetime", "/etc/systemd/system/ardents-reader-lifetime@.service", "/etc/systemd/system/ardents-publisher-lifetime@.service")
+	}
+	return paths
+}
+
 // loadArtifact reads only the root-installed local artifact
 // reference. Application input can neither select an inventory nor supply a digest.
 func loadArtifact(inv inventory) (*Artifact, error) {
@@ -30,6 +41,7 @@ func loadArtifact(inv inventory) (*Artifact, error) {
 	if err := readInstalledFile(inv.manifest, 16<<10, &manifestBody, nil); err != nil {
 		return nil, err
 	}
+	paths := inv.installedWorkerPaths()
 	body := manifestBody.Bytes()
 	var manifest struct {
 		Schema string            `json:"schema"`
@@ -37,7 +49,7 @@ func loadArtifact(inv inventory) (*Artifact, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&manifest) != nil || manifest.Schema != inv.schema || len(manifest.Files) != 6 {
+	if decoder.Decode(&manifest) != nil || manifest.Schema != inv.schema || len(manifest.Files) != len(paths) {
 		return nil, errors.New("document worker artifact reference is invalid")
 	}
 	canonical, err := json.Marshal(manifest)
@@ -48,11 +60,7 @@ func loadArtifact(inv inventory) (*Artifact, error) {
 	if decoder.Decode(&extra) != io.EOF {
 		return nil, errors.New("document worker artifact reference has trailing data")
 	}
-	artifact := &Artifact{inv: inv, files: make(map[string][32]byte, 6)}
-	paths := []string{inv.root + "/" + inv.prefix, inv.rule}
-	for _, role := range []string{"reader", "publisher"} {
-		paths = append(paths, "/etc/systemd/system/"+inv.prefix+"-"+role+"@.service", "/etc/systemd/system/"+inv.prefix+"-"+role+".socket")
-	}
+	artifact := &Artifact{inv: inv, files: make(map[string][32]byte, len(paths))}
 	for _, path := range paths {
 		encoded, present := manifest.Files[path]
 		digest, ok := hex32.Decode(encoded)
@@ -74,7 +82,7 @@ func loadArtifact(inv inventory) (*Artifact, error) {
 // against the pinned digests. The first successful call pins the root device
 // and inode; a later substituted root is refused.
 func (artifact *Artifact) Verify() error {
-	if artifact == nil || len(artifact.files) != 6 {
+	if artifact == nil || len(artifact.files) != len(artifact.inv.installedWorkerPaths()) {
 		return errors.New("document worker artifact is unavailable")
 	}
 	root, err := installedPath(artifact.inv.root, true)
@@ -96,7 +104,7 @@ func (artifact *Artifact) Verify() error {
 	var observed [sha256.Size]byte
 	for path, digest := range artifact.files {
 		limit := int64(64 << 10)
-		if path == artifact.inv.root+"/"+artifact.inv.prefix {
+		if path == artifact.inv.root+"/"+artifact.inv.prefix || path == "/usr/lib/ardents/worker-lifetime" {
 			limit = 64 << 20
 		}
 		hasher.Reset()

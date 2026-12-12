@@ -34,10 +34,11 @@ func PublishAndFindSnapshotWorker(t testing.TB, administrationSocket, endpointPI
 	if err != nil {
 		t.Fatal(err)
 	}
-	suffix := "-" + endpointPID + "-" + strconv.FormatUint(uint64(uid), 10) + ".service"
+	endpointUID := strconv.FormatUint(uint64(uid), 10)
 	for _, scope := range scopes {
 		name := scope.Name()
-		if scope.IsDir() && strings.HasPrefix(name, "ardents-text-publisher@") && strings.HasSuffix(name, suffix) {
+		pid, uid, ok := installedWorkerPeer(name, "publisher")
+		if scope.IsDir() && ok && pid == endpointPID && uid == endpointUID {
 			path := filepath.Join(directory, name)
 			if LiveSnapshotWorker(path) {
 				return path

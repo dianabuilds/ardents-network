@@ -25,7 +25,11 @@ func TestExecutionSignedInstalledResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"ardents-text-reader@.service", "ardents-text-publisher@.service", "ardents-text-reader.socket", "ardents-text-publisher.socket", "50-ardents-text.rules", "ardents-text.conf", "ardents-endpoint.service"} {
+	resources["ardents-worker-lifetime-linux-amd64"], err = os.ReadFile(buildLinuxReleaseArtifact(t, "worker-lifetime", "./cmd/ardents-worker-lifetime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ardents-text-reader@.service", "ardents-text-publisher@.service", "ardents-text-reader.socket", "ardents-text-publisher.socket", "ardents-reader-lifetime@.service", "ardents-publisher-lifetime@.service", "ardents-worker-lifetime.conf", "50-ardents-text.rules", "ardents-text.conf", "ardents-endpoint.service"} {
 		resources[name], err = os.ReadFile(filepath.Join("..", "..", "..", "..", "packaging", "document-worker", name))
 		if err != nil {
 			t.Fatal(err)

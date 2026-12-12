@@ -233,7 +233,7 @@ if [ "$test_root" = TestInstalledPublicationElapsedTCP ]; then
     done
 fi
 if [ "$test_root" = TestInstalledExecutionRepeatedLaunch ]; then
-    set -- "$test_root"
+    set -- "$test_root" "$test_root/same-role/connection" "$test_root/same-role/administration" "$test_root/held-attachment"
     for surface in connection administration; do
         set -- "$@" "$test_root/$surface"
         for attempt in 01 02 03 04 05 06 07 08 09 10 11 12; do

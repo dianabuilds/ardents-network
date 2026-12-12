@@ -1,4 +1,4 @@
-package process
+package account
 
 import (
 	"strings"
@@ -8,10 +8,10 @@ import (
 func TestDedicatedAccountIDs(t *testing.T) {
 	const passwd = "root:x:0:0:root:/root:/bin/sh\nardents-node:x:12021:13022::/nonexistent:/usr/sbin/nologin\n"
 	const group = "root:x:0:\nardents-node:x:13022:\n"
-	if uid, gid, ok := DedicatedAccountIDs([]byte(passwd), []byte(group), "ardents-node"); !ok || uid != 12021 || gid != 13022 {
+	if uid, gid, ok := DedicatedIDs([]byte(passwd), []byte(group), "ardents-node"); !ok || uid != 12021 || gid != 13022 {
 		t.Fatalf("fixed unprivileged principal: uid=%d gid=%d admitted=%v", uid, gid, ok)
 	}
-	if uid, gid, ok := DedicatedAccountIDs([]byte(strings.Replace(passwd, ":12021:13022:", ":13022:13022:", 1)), []byte(group), "ardents-node"); !ok || uid != gid {
+	if uid, gid, ok := DedicatedIDs([]byte(strings.Replace(passwd, ":12021:13022:", ":13022:13022:", 1)), []byte(group), "ardents-node"); !ok || uid != gid {
 		t.Fatal("existing account with equal IDs refused", uid, gid)
 	}
 	for _, bad := range []struct {
@@ -32,7 +32,7 @@ func TestDedicatedAccountIDs(t *testing.T) {
 		{"supplementary-group", passwd, group + "other:x:998:ardents-node\n"},
 	} {
 		t.Run(bad.name, func(t *testing.T) {
-			if uid, gid, ok := DedicatedAccountIDs([]byte(bad.passwd), []byte(bad.group), "ardents-node"); ok || uid != 0 || gid != 0 {
+			if uid, gid, ok := DedicatedIDs([]byte(bad.passwd), []byte(bad.group), "ardents-node"); ok || uid != 0 || gid != 0 {
 				t.Fatalf("invalid account returned uid=%d gid=%d admitted=%v", uid, gid, ok)
 			}
 		})

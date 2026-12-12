@@ -361,6 +361,9 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		}
 		return allowedStandardImport(dependency)
 	}
+	if source == "cmd/ardents-worker-lifetime/command.go" && localImport {
+		return local == "internal/host/worker"
+	}
 	if source == "cmd/ardents-next/enrollment.go" && localImport {
 		return local == "internal/domain/enrollment"
 	}

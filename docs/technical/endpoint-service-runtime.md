@@ -18,7 +18,9 @@ platform-led system-unit composition in `ardents-next`. An explicit
 `platform initialize-trust <launch> <independent-enrollment-pin>` authenticates
 the initial protected Endpoint bundle through Enrollment and establishes both
 target floors through Release. The operation uses the actual enrolled executable
-and the declared Release root. With that exact history already committed,
+and the declared Release root. Trust initialization, generation staging and
+the pre-start check each have a two-minute command deadline. An earlier caller
+deadline still applies. With that exact history already committed,
 `platform stage-endpoint` seals the generation for the platform-provided
 account and vacant mutable roots. It rejects later Release metadata, preexisting
 installation roots and nonempty mutable roots. The full original generation and

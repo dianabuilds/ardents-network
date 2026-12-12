@@ -4022,17 +4022,24 @@ that participant:
   root-driver run on the admitted host.
   To avoid packaging a compiler and module cache inside a disposable reader
   guest, the driver can use the same independently built static `journey.test`,
-  `ardents-next` and `ardents-document-worker` under `ARDENTS_XH_PREBUILT_DIR`.
+  `ardents-next`, `ardents-document-worker` and `ardents-worker-lifetime` under `ARDENTS_XH_PREBUILT_DIR`.
   Supply their external digests as `ARDENTS_XH_PARTICIPANT_SHA256`,
-  `ARDENTS_XH_ENDPOINT_SHA256` and `ARDENTS_XH_WORKER_SHA256`. The controller
-  verifies all three pins before it starts either installed participant.
+  `ARDENTS_XH_ENDPOINT_SHA256`, `ARDENTS_XH_WORKER_SHA256` and
+  `ARDENTS_XH_LIFETIME_SHA256`. The controller verifies all four pins before
+  it starts either installed participant.
 
 - `TestNativeInstalledEndpointPermissionRollover` uses the same two disposable
   host managers and controller with `ARDENTS_XH_ROLLOVER_CARRIER` set to the
   selected TCP/TLS or QUIC Carrier. Run each Carrier in a fresh pair. The
-  controller positions both guest clocks before creating signed Network inputs,
-  pauses the Publisher after its first bounded payload prefix, and verifies that
-  both original JOIN side admissions and original absolute deadlines were
+  controller selects the next UTC hour that leaves seven minutes for cold
+  installation and initial admission, using its guest clock after staging the
+  binaries. It positions both guests seven minutes before that boundary, creates
+  the signed Network inputs and starts the Publisher as soon as both participants
+  have their initial Permissions. The Reader connects with the original Link
+  35 seconds before the boundary, or as soon as the Link is ready if later.
+  The first payload must still arrive before the boundary. The test pauses the
+  Publisher after its first bounded payload prefix and verifies that both
+  original JOIN side admissions and original absolute deadlines were
   established in the preceding window. After the boundary, the same CLI stream
   sends a second bounded portion from its existing reserve while the fresh
   Permissions are still pending. The controller then approves the original

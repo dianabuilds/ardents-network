@@ -82,8 +82,8 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 	}
 	sources := StartLaunchSources(t, base, etcDir, config, network.Epoch, network.Inputs, network.Materials)
 	rootAuthority := releasefixture.NewReleaseAuthority(t, time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC))
-	resources := NativeResources()
-	resources["ardents-text-linux-amd64"] = BuildNativeWorker(t, os.Getenv("ARDENTS_PREBUILT_DOCUMENT_WORKER"))
+	resources := NativeResources(t)
+	resources["ardents-text-linux-amd64"] = buildNativeProgram(t, os.Getenv("ARDENTS_PREBUILT_DOCUMENT_WORKER"), "internal/application/filetransfer/worker")
 	bundle, pin, _ := releasefixture.SignedRelease(t, binary, "linux-amd64", true, true, 1, resources, rootAuthority, 1, 1)
 	bundle, initialProgram := CopyNativeDistribution(t, bundle, filepath.Join(base, "initial-distribution"))
 	// Advance the signed metadata while retaining the exact staged release and descriptor.
