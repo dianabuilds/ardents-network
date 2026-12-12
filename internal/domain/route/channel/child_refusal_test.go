@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
 
 // Occupy the remaining slots with independent local owners. Returning one
@@ -54,7 +55,7 @@ func TestSharedChildRefusalPreservesSiblingAndAdmitsNextOPEN(t *testing.T) {
 				}
 				var s *Session
 				if node {
-					s = PrepareNodeCarrier(t.Context(), local, end, nil, false, budget, handlers)
+					s = PrepareNodeCarrier(t.Context(), local, transport.ClosedCarrierTCP, end, nil, false, budget, handlers)
 				} else {
 					s = Prepare(t.Context(), local, end, 1<<20, nil, false, budget, handlers)
 				}

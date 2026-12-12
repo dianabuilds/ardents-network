@@ -16,6 +16,7 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
 
 // Pause the next selected writer while it installs its deadline, before Write.
@@ -46,7 +47,7 @@ func newRelayFixture(t *testing.T, run func(context.Context, *framing.Lane, *fra
 	sourceConn, upstream := net.Pipe()
 	targetConn, downstream := net.Pipe()
 	gate := &relayDeadlineGate{targetConn, make(chan chan struct{}, 1)}
-	targetParent := framing.PrepareNodeCarrier(t.Context(), gate, end, nil, false, framing.NewBudget(1<<20), framing.Handlers{})
+	targetParent := framing.PrepareNodeCarrier(t.Context(), gate, transport.ClosedCarrierTCP, end, nil, false, framing.NewBudget(1<<20), framing.Handlers{})
 	targetParent.Start()
 	result := make(chan error, 2)
 	open := func(ctx context.Context, source *framing.Lane, body []byte) error {

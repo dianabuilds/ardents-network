@@ -55,6 +55,7 @@ type Session struct {
 	activeEnd               time.Time
 	activeDeadline          *outputDeadline
 	nodeCarrier             bool
+	nodeTLSRecords          bool
 	pending                 bool
 	dedicated               bool
 	joinReceiveLane         *Lane
@@ -134,10 +135,12 @@ func Prepare(ctx context.Context, conn net.Conn, end time.Time, limit uint64, ch
 
 // PrepareNodeCarrier prepares the authenticated shared transport. Its reserve
 // covers traffic without an admitted role. Actual role sessions retain their
-// own irrevocable admission, byte allowance and refill accounting.
-func PrepareNodeCarrier(ctx context.Context, conn net.Conn, end time.Time, check func() error, pending bool, queues *Budget, handlers Handlers) *Session {
+// own irrevocable admission, byte allowance and refill accounting. The
+// selected profile only describes the framing of the established connection.
+func PrepareNodeCarrier(ctx context.Context, conn net.Conn, profile transport.CarrierProfile, end time.Time, check func() error, pending bool, queues *Budget, handlers Handlers) *Session {
 	s := Prepare(ctx, conn, end, 32<<20, check, pending, queues, handlers)
 	s.nodeCarrier = true
+	s.nodeTLSRecords = profile == transport.ClosedCarrierTCP
 	return s
 }
 
