@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
-	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	endpointfixture "github.com/dianabuilds/ardents-network/tests/e2e/endpoint"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 	epochfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
@@ -28,13 +27,14 @@ import (
 // The fixture provisions only the two public registrations delivered from
 // their original installed accounts. Requests and spendable tokens travel over Route.
 type installedEnrollment struct {
-	idle          bool
-	binary        string
-	scope         admission.PermissionSignerScope
-	root          string
-	node          epochfixture.ClosedNode
-	release       func()
-	registrations map[string][]byte
+	idle                bool
+	binary              string
+	scope               admission.PermissionSignerScope
+	root                string
+	node                epochfixture.ClosedNode
+	release             func()
+	registrations       map[string][]byte
+	reopenAfterIssuance func(*testing.T)
 }
 
 func enrollmentKey(t *testing.T) ([32]byte, ed25519.PrivateKey) {
@@ -124,34 +124,33 @@ func (e *installedEnrollment) start(t *testing.T, f *networkAdmissionFixture, sh
 		}
 	}
 	e.runOperator(t, "enroll-permission-inputs", e.root, reader, pins["reader_sha256"], publisher, pins["publisher_sha256"])
-	clock, stop := networkfixture.StartObservedClock(t)
-	t.Cleanup(stop)
+	config := authorizationDirectory(t, "/etc/ardents")
+	roles := authorizationDirectory(t, "/var/lib/ardents/roles/authorization")
+	clock := enrollmentFile(t, roles, "clock", nil)
+	authorizationMode(t, clock, 0644)
+	t.Cleanup(networkfixture.RefreshObservedClock(t, clock))
 	signed, err := epochfixture.BuildClosed(f.spec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	state := networkfixture.SeedNetworkState(t, f.spec.NetworkID, [32]byte(f.spec.Authority.Public().(ed25519.PublicKey)), signed, clock, f.history...)
-	dir := t.TempDir()
-	spends := filepath.Join(dir, "spends")
-	if err := os.Mkdir(spends, 0700); err != nil {
+	installedState := filepath.Join(roles, "state")
+	authorizationMove(t, state.Root, installedState)
+	state.Root = installedState
+	raw, err := json.Marshal(state)
+	if err != nil {
 		t.Fatal(err)
 	}
+	network := enrollmentFile(t, config, "network.json", raw)
 	cert := processfixture.RoleCertificate(t, e.node.PrivateKey)
 	key, err := x509.MarshalPKCS8PrivateKey(e.node.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer clear(key)
-	crtPath := enrollmentFile(t, dir, "role.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}))
-	keyPath := enrollmentFile(t, dir, "role.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))
-	plan := map[string]any{"network": state, "node_id": e.node.NodeID, "certificate": crtPath, "private_key": keyPath, "spend_root": spends, "permission_signer_root": e.root, "hosting_root": processfixture.ProcessBudgetWithCapacity(t, sharedLoopbackMiB), "work": hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
-	raw, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	planFile := enrollmentFile(t, dir, "plan.json", raw)
-	e.release()
-	processfixture.StartRouteReceiver(t, e.binary, planFile)
+	crtPath := enrollmentFile(t, config, "role.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}))
+	keyPath := enrollmentFile(t, config, "role.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))
+	e.serveInstalled(t, config, roles, network, processfixture.ProcessBudgetWithCapacity(t, sharedLoopbackMiB), crtPath, keyPath)
 }
 
 func (e *installedEnrollment) runOperator(t *testing.T, operation string, args ...string) map[string]string {

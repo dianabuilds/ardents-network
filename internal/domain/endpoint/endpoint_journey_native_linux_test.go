@@ -590,13 +590,14 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 }
 
 type installedFileProfile struct {
-	online     bool
-	idle       bool
-	restart    bool
-	outputRate int64
-	carrier    transport.CarrierProfile
-	rollover   *installedPermissionRollover
-	loss       *installedFileAttachmentLoss
+	online        bool
+	idle          bool
+	restart       bool
+	restartReader bool
+	outputRate    int64
+	carrier       transport.CarrierProfile
+	rollover      *installedPermissionRollover
+	loss          *installedFileAttachmentLoss
 }
 
 func TestNativeInstalledAutomaticAdmissionFile(t *testing.T) {
@@ -604,6 +605,15 @@ func TestNativeInstalledAutomaticAdmissionFile(t *testing.T) {
 		t.Run(string(carrier), func(t *testing.T) {
 			streams := continuationFile()
 			runCrossHostJourney(t, &streams, true, installedFileProfile{carrier: carrier, online: true, idle: true})
+		})
+	}
+}
+
+func TestNativeInstalledAutomaticAdmissionReaderRestart(t *testing.T) {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
+		t.Run(string(carrier), func(t *testing.T) {
+			streams := continuationFile()
+			runCrossHostJourney(t, &streams, true, installedFileProfile{carrier: carrier, online: true, idle: true, restartReader: true})
 		})
 	}
 }
@@ -740,7 +750,13 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 	var outputs [2]bytes.Buffer
 	var joined [2]bool
 	var bases, etcDirs, nonces [2]string
+	// The participants own their lifetime accounts. Canceling the commands
+	// with t.Context would kill them before their deferred cleanup runs.
+	participants, cancelParticipants := context.WithTimeout(context.WithoutCancel(t.Context()), participantTimeout)
 	t.Cleanup(func() {
+		defer cancelParticipants()
+		limit := time.AfterFunc(60*time.Second, cancelParticipants)
+		defer limit.Stop()
 		for _, peer := range peers {
 			if peer != nil {
 				_ = peer.Close()
@@ -750,10 +766,17 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			if commands[i] == nil {
 				continue
 			}
-			// Restore each real host even when the journey failed mid-exchange;
-			// the participant then observes the stopped service and joins. The
-			// test context is already canceled in cleanup, so the restoration
-			// runs on its own finite background bound.
+			if !joined[i] {
+				if err := commands[i].Wait(); err != nil {
+					t.Errorf("journey participant cleanup: %v\n%s", err, outputs[i].String())
+				}
+			}
+		}
+		// Restore the hosts only after the original participants have joined.
+		for i, command := range commands {
+			if command == nil {
+				continue
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			script := crossHostCleanupScript(bases[i], etcDirs[i])
 			var cleanup *exec.Cmd
@@ -767,12 +790,6 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 				t.Errorf("journey host cleanup: %v: %s", err, out)
 			}
 			cancel()
-
-			if !joined[i] {
-				if err := commands[i].Wait(); err != nil {
-					t.Errorf("journey participant cleanup: %v\n%s", err, outputs[i].String())
-				}
-			}
 		}
 	})
 
@@ -795,7 +812,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 				remoteDir, remoteDir, remoteDir, remoteDir,
 				endpointfixture.JourneyRootEnv, bases[i], endpointfixture.JourneyRoleEnv, role, endpointfixture.JourneyNonceEnv, nonces[i], endpointfixture.JourneyAddressEnv, address,
 				remoteDir, participantTimeout)
-			command := exec.CommandContext(t.Context(), "ssh", append(crossHostSSHArgs(), publisherSSH, "bash", "-s")...)
+			command := exec.CommandContext(participants, "ssh", append(crossHostSSHArgs(), publisherSSH, "bash", "-s")...)
 			command.Stdin = strings.NewReader(script)
 			command.Stdout, command.Stderr = &outputs[i], &outputs[i]
 			if err := command.Start(); err != nil {
@@ -804,7 +821,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			commands[i] = command
 			return
 		}
-		command := exec.CommandContext(t.Context(), participantBinary,
+		command := exec.CommandContext(participants, participantBinary,
 			"-test.run=^TestNativeEndpointPlatformLedJourneyParticipant$", "-test.v", "-test.timeout="+participantTimeout.String())
 		command.Env = append(os.Environ(),
 			"ARDENTS_PREBUILT_NEXT="+nextBinary,
@@ -964,7 +981,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		}
 		transferDuration := time.Since(started)
 		results := []endpointfixture.PairMessage{read}
-		if filePublication {
+		if filePublication && !profile.restartReader {
 			withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"})
 			if withdrawn.Original != identities[0] {
 				t.Fatal("file was withdrawn by a different invocation")
@@ -972,7 +989,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			if withdrawn.Failure != "" {
 				t.Fatalf("installed file withdrawal failed: %s", withdrawn.Failure)
 			}
-		} else {
+		} else if !filePublication {
 			results = append(results, exchange(0, endpointfixture.PairMessage{Operation: "stream-result"}))
 		}
 		var directAfter [2]float64
@@ -1002,18 +1019,33 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		}
 		t.Logf("authenticated CLI transfer: reader received %d bytes, sent %d bytes in %s (%.2f MiB/s combined)", streams[0].Bytes, streams[1].Bytes, transferDuration, float64(streams[0].Bytes+streams[1].Bytes)/(1<<20)/transferDuration.Seconds())
 		logTransferRSS(t, before, sampleTransferRSS(t, exchange, identities))
-		if profile.restart {
+		if profile.online {
+			evidence.enrollment.reopenAfterIssuance(t)
+		}
+		if profile.restart || profile.restartReader {
 			requireTransferAccounting(t, evidence.recovery, streams[0].Bytes)
-			// Both original installations have used their enrollment to complete
-			// one file. The signed and still unopened replacements survive their
-			// respective service stops. No online grant handover is available.
 			for i, original := range identities {
+				if i == 0 && profile.restartReader {
+					continue
+				}
 				restarted := exchange(i, endpointfixture.PairMessage{Operation: "restart-enrolled"})
 				if restarted.Original[1] == original[1] || restarted.Original[2] != "active" {
 					t.Fatal("installed Endpoint did not start a fresh invocation")
 				}
 				identities[i] = restarted.Original
 			}
+		}
+		if profile.restartReader {
+			// Keep the original Publisher and Link live across the Reader stop.
+			again := performRead()
+			if again.Original != identities[1] || again.Failure != "" || again.Proof == nil || *again.Proof != *read.Proof || len(again.Body) != 0 {
+				t.Fatal("restarted Reader failed original file verification", again.Failure)
+			}
+			if withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"}); withdrawn.Original != identities[0] || withdrawn.Failure != "" {
+				t.Fatal("original Publisher did not retire publication", withdrawn.Failure)
+			}
+		}
+		if profile.restart {
 			small := endpointfixture.JourneyStream{Seed: 743, Bytes: 1 << 20}
 			link := exchange(0, endpointfixture.PairMessage{Operation: "file-publish", Stream: &small})
 			empty := endpointfixture.JourneyStream{}
@@ -1046,7 +1078,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			}
 			t.Logf("Forward batches issued with paid successor Permissions on the original JOIN: %d", evidence.recovery.paidSuccessors.Load())
 		}
-		if profile.restart {
+		if profile.restart || profile.restartReader {
 			if evidence.recovery.joinAccepted.Load() != 4 {
 				t.Fatal("two independent file operations must spend exactly four JOIN rights")
 			}

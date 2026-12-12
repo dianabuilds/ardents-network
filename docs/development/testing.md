@@ -68,9 +68,20 @@ checks ordinary Forward issuance under a successor Permission while the two
 original JOIN sides remain open. The loss case interrupts a live Attachment.
 For online enrollment the controller also supplies the independently pinned
 offline `/usr/lib/ardents/qualification/ardents-custody` and its
-`ARDENTS_RECOVERY_CUSTODY_SHA256`. The signer host prepares its own key.
+`ARDENTS_RECOVERY_CUSTODY_SHA256`. Set `ARDENTS_AUTHORIZATION_DISTRIBUTION` to the
+installed, root-private eight-file Authorization distribution on the controller and
+`ARDENTS_AUTHORIZATION_INVENTORY_SHA256` to the separately accepted
+inventory pin. Its enrolled executable has mode 0700 and the other files
+0600. The pinned journey program must match the signed executable. Use a
+guest clock inside the release's validity and new-work window. The driver
+provisions the dedicated Authorization account, initializes Release trust,
+installs the rendered unit, and checks the post-issuance enrollment checkpoint
+after a joined stop and retained restart. The signer host prepares its own key.
 The controller approves the public request through the Custody terminal.
-The installed Endpoint exports its public registration. A separate restart
+The installed Endpoint exports its public registration. The Reader restart
+case reuses the same published Link after the first verified transfer and
+reopens the original enrollment journal before the next read. It keeps the
+Publisher invocation live throughout both transfers. A separate restart
 case first completes a file with both original installations. It stops and
 starts each Endpoint, retains the approved inputs, verifies new service
 invocation IDs and checks a second file under the new invocations.
@@ -83,6 +94,7 @@ unpaced file runs supply comparative throughput measurements.
 ```sh
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFile(Loss)?$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFileExpiry$' -v -count=1 -timeout=25m
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionReaderRestart$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionRestart$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuation$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuationQUIC$' -v -count=1 -timeout=25m
