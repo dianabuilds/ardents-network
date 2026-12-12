@@ -268,6 +268,8 @@ jobs:
           else
             go test -p 4 "${packages[@]}" -short -shuffle=on -count=1 -timeout=15m
           fi
+      - name: Check both command output helpers on native pipes
+        run: go test ./tests/e2e/service -run '^TestCommandOutputHelper$' -count=1 -timeout=3m
       - name: Check portable Enrollment against the compiled command
         run: go test ./tests/e2e/endpointcli -run '^TestHeadlessEnrollmentAcceptsExactRunningBundleAndRejectsChangedManifest$' -count=1
       - name: Check portable Node dispatch, refusal, and spend evidence

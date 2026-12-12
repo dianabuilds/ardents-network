@@ -15,6 +15,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "--test-output-peer" {
+		syscall.Exit(runOutputPeer(os.Args[2]))
+	}
 	if code, handled := RunHelper(os.Args[1:]); handled {
 		syscall.Exit(code)
 	}
