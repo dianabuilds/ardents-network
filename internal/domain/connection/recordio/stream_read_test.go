@@ -110,47 +110,50 @@ func TestAttachmentRecordReaderReusesOnlyItsOwnBody(t *testing.T) {
 			limit, open, encode = wire.MaximumContinuousDataBytes, NewContinuousStreamReader, wire.WriteContinuousRecord
 		}
 		var encoded bytes.Buffer
-		first := bytes.Repeat([]byte{0x39}, limit)
-		second := []byte{0xb1, 0x17}
-		for i, body := range [][]byte{first, second, first} {
-			record := wire.Record{Data: &wire.Data{AttachmentGeneration: 1, Offset: uint64(i), Payload: body}}
-			if err := encode(&encoded, record); err != nil {
+		small, large := []byte{0xb1, 0x17}, bytes.Repeat([]byte{0x39}, limit)
+		for i, payload := range [][]byte{small, large, small, large, small, large} {
+			if err := encode(&encoded, wire.Record{Data: &wire.Data{AttachmentGeneration: 1, Offset: uint64(i), Payload: payload}}); err != nil {
 				t.Fatal(err)
 			}
+		}
+		read := func(input *StreamReader, offset uint64, want []byte) *byte {
+			t.Helper()
+			record, n, err := input.ReadRecord()
+			if err != nil || record.Data == nil || n != len(want)+wire.DataEnvelopeOverhead || record.Data.Offset != offset ||
+				!bytes.Equal(record.Data.Payload, want) || cap(record.Data.Payload) != len(want) {
+				t.Fatal("unexpected borrowed Data", limit, offset, n, err)
+			}
+			return &record.Data.Payload[0]
 		}
 		original := open(bytes.NewReader(encoded.Bytes()))
 		if original.body != nil {
 			t.Fatal("body allocated before a header was read")
 		}
-		record, received, err := original.ReadRecord()
-		if err != nil || record.Data == nil || received != limit+wire.DataEnvelopeOverhead || !bytes.Equal(record.Data.Payload, first) {
-			t.Fatal("first Data did not decode", received, err)
+		read(original, 0, small)
+		retired := original.body
+		if cap(retired) != 59+len(small) {
+			t.Fatalf("small body retained %d bytes", cap(retired))
 		}
-		if len(original.body) != limit+59 || cap(original.body) != len(original.body) {
-			t.Fatal("record scratch differs from the body bound", len(original.body), cap(original.body))
-		}
+		start := read(original, 1, large)
 		body := original.body
-		payloadStart := &record.Data.Payload[0]
-		record, received, err = original.ReadRecord()
-		if err != nil || record.Data == nil || received != len(second)+wire.DataEnvelopeOverhead || record.Data.Offset != 1 ||
-			!bytes.Equal(record.Data.Payload, second) || &record.Data.Payload[0] != payloadStart || cap(record.Data.Payload) != len(second) {
-			t.Fatal("second Data did not reuse the same bounded storage", received, err)
+		if len(body) != limit+59 || cap(body) != len(body) || !bytes.Equal(retired, make([]byte, len(retired))) {
+			t.Fatal("growth left old bytes or exceeded the bound", limit, len(body), cap(body))
 		}
-		// A prefix of the following record is still in the original prefetch.
+		if read(original, 2, small) != start || read(original, 3, large) != start || read(original, 4, small) != start {
+			t.Fatal("alternating sizes replaced the full body")
+		}
 		if original.start == original.end {
 			t.Fatal("fixture did not leave pending prefetch at retirement")
 		}
-		prefetch := original.buffer[:]
 		original.Discard()
 		if original.body != nil || original.reader != nil || original.start != 0 || original.end != 0 ||
-			!bytes.Equal(body, make([]byte, len(body))) || !bytes.Equal(prefetch, make([]byte, len(prefetch))) {
+			!bytes.Equal(body, make([]byte, len(body))) || original.buffer != [16 << 10]byte{} {
 			t.Fatal("discard left original body, prefetch, or references")
 		}
 		replacement := open(bytes.NewReader(encoded.Bytes()))
-		record, _, err = replacement.ReadRecord()
-		if err != nil || record.Data == nil || &record.Data.Payload[0] == payloadStart || !bytes.Equal(record.Data.Payload, first) ||
-			!bytes.Equal(body, make([]byte, len(body))) {
-			t.Fatal("replacement shared retired scratch", err)
+		read(replacement, 0, small)
+		if read(replacement, 1, large) == start || !bytes.Equal(body, make([]byte, len(body))) || !bytes.Equal(retired, make([]byte, len(retired))) {
+			t.Fatal("replacement shared retired scratch")
 		}
 		replacement.Discard()
 	}

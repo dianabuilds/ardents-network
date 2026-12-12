@@ -1239,7 +1239,10 @@ it waits for their delivery. Authenticated replacement retains both
 the received and consumed cursors and the original directional byte limit.
 Each Attachment reader additionally owns 16 KiB of private prefetch scratch and
 lazily allocates one separate record body after the envelope length passes its
-original bound. The body holds up to 16 KiB or 48 KiB of Data plus its 59-byte
+original bound. The first allocation matches that length. A larger record
+clears and replaces the body with at least twice the previous size, capped
+at the profile bound. Smaller records reuse it until the reader discards
+and clears it. The body holds up to 16 KiB or 48 KiB of Data plus its 59-byte
 body header, for 32,827 or 65,595 bytes of usable scratch in total. The Go
 allocator can round the allocations up. A complete Data record borrows the
 body until the synchronous receive commit copies its fresh bytes into the
