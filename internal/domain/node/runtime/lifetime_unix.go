@@ -196,24 +196,15 @@ func (l *nodeLifetime) stop() {
 	l.deny(l.caller.Err(), "caller")
 }
 
-// observeReceiving projects one coherent receiving observation for the roles
-// whose receiving notice carries the role name. Forwarding keeps its own
-// observeAdmission with the original generic notice.
+// Receiving uses the current Issuer inventory, including short cohorts.
+// The hourly holder projection deliberately excludes delegated profiles.
 func (l *nodeLifetime) observeReceiving(binding receiving.Receiver) (receiving.Observation, error) {
 	view, err := l.hooks.current()
 	if err != nil {
 		return receiving.Observation{}, err
 	}
-	p := view.Profile()
-	m, err := view.Member(binding.NodeID, view.ObservedAt())
-	if err != nil || m.DutyGeneration != binding.DutyGeneration {
-		return receiving.Observation{}, errors.Join(errors.New("original receiving "+l.roleName+" duty changed"), err)
-	}
-	end := m.NotAfter()
-	if p.NotAfter.Before(end) {
-		end = p.NotAfter
-	}
-	return receiving.Observation{Profile: admission.FactsFromNetworkProfile(p), Receiver: binding, Now: view.ObservedAt(), NotAfter: end}, nil
+	facts := admission.IssuerFactsFromNetworkProfile(view.Profile())
+	return receiving.ObserveCurrentAuthority(view, facts, view.ObservedAt(), binding, facts.NotAfter)
 }
 
 // supervise checks participation while the Route watcher
@@ -394,14 +385,14 @@ func (l *nodeLifetime) openHosting() error {
 
 // openReceiving opens the original receiving owner, retained or fresh, with the
 // role's observation callback.
-func (l *nodeLifetime) openReceiving(retained bool, binding receiving.Receiver, observe func() (receiving.Observation, error)) error {
+func (l *nodeLifetime) openReceiving(retained bool, binding receiving.Receiver) error {
 	open := receiving.Open
 	if retained {
 		open = receiving.OpenRetained
 	}
 	var err error
 	l.receiving, err = open(l.spendRoot, binding, func() (receiving.Observation, error) {
-		view, err := observe()
+		view, err := l.observeReceiving(binding)
 		if err == nil {
 			err = l.checkJournals()
 		}

@@ -149,7 +149,7 @@ func listenIntroduction(ctx context.Context, config IntroductionConfig, retained
 		return nil, err
 	}
 	binding := receivingBinding(view, m)
-	if err := f.openReceiving(retained, binding, func() (receiving.Observation, error) { return f.observeReceiving(binding) }); err != nil {
+	if err := f.openReceiving(retained, binding); err != nil {
 		return nil, err
 	}
 	if retained {

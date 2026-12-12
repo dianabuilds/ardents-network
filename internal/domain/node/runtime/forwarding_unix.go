@@ -146,7 +146,7 @@ func listenForwarding(ctx context.Context, config ForwardingConfig, opening forw
 		return nil, err
 	}
 	binding := receivingBinding(view, m)
-	if err := f.openReceiving(retained, binding, func() (receiving.Observation, error) { return f.observeAdmission(binding) }); err != nil {
+	if err := f.openReceiving(retained, binding); err != nil {
 		return nil, err
 	}
 	// All required owners and original participation precede listener effects.
@@ -293,26 +293,6 @@ func startForwarding(ctx context.Context, authority role.Authority, plan nodepla
 		Work:              plan.Work,
 		Termination:       plan.Termination,
 	})
-}
-
-// Forwarding admission retains actual work and refill reservations until the
-// Route borrower joins; local lifetime supervision remains with the invocation.
-func (f *forwarding) observeAdmission(binding receiving.Receiver) (receiving.Observation, error) {
-	view, err := f.current()
-	if err != nil {
-		return receiving.Observation{}, err
-	}
-	p := view.Profile()
-	m, err := view.Member(binding.NodeID, view.ObservedAt())
-	if err != nil || m.DutyGeneration != binding.DutyGeneration {
-		return receiving.Observation{}, errors.Join(errors.New("original receiving duty changed"), err)
-	}
-	facts := admission.FactsFromNetworkProfile(p)
-	end := m.NotAfter()
-	if p.NotAfter.Before(end) {
-		end = p.NotAfter
-	}
-	return receiving.Observation{Profile: facts, Receiver: binding, Now: view.ObservedAt(), NotAfter: end}, nil
 }
 
 func (f *forwarding) admit(ctx context.Context, c receiver.Channel, raw []byte) (receiving.Grant, error) {

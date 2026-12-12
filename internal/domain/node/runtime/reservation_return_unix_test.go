@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -213,5 +214,80 @@ func sendReservationRequest(t *testing.T, ctx context.Context, authority role.Au
 	body[0] = byte(admission.ForwardClass)
 	if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindAdmit, Body: body}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Receiving must retain the delegated signer and short-cohort binding, even
+// though the hourly holder projection deliberately refuses the same profile.
+func TestReceivingOpensDelegatedProfile(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _, _ := networkfixture.PrepareNetworkGenesis(t, dir)
+	key := func() ([32]byte, ed25519.PrivateKey) {
+		pub, secret, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { clear(secret) })
+		return [32]byte(pub), secret
+	}
+	authorizer := spec.Nodes[0]
+	authorizer.NodeID, authorizer.Subrole, authorizer.Endpoint = [32]byte{54}, 7, "127.0.0.1:4403"
+	_, authorizer.PrivateKey = key()
+	spec.Nodes = append(spec.Nodes, authorizer)
+	offline, secret := key()
+	signer, _ := key()
+	schedule, _ := key()
+	scope := admission.PermissionSignerScope{Network: spec.NetworkID, Issuer: spec.Nodes[0].NodeID, Duty: spec.Nodes[0].Generation, Signer: signer}
+	cert, err := admission.DelegatePermissionSigner(scope, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Delegated = &epochfixture.DelegatedAdmission{PermissionSigner: signer, ScheduleSigner: schedule, Certificate: cert}
+	spec.IssuanceAuthority = offline
+	spec.NotBefore = time.Now().UTC().Truncate(time.Second).Add(-time.Minute)
+	spec.NotAfter = spec.NotBefore.Add(30 * time.Minute)
+	spec.Keys = spec.Keys[:3]
+	for i := range spec.Keys {
+		spec.Keys[i].WindowStart = spec.NotBefore
+	}
+	for i := range spec.Nodes {
+		spec.Nodes[i].ValidFrom, spec.Nodes[i].ValidUntil = spec.NotBefore, spec.NotAfter
+	}
+	bundle, err := epochfixture.BuildClosed(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := networkfixture.OpenIndependentState(t, spec, bundle.Epoch.Digest)
+	view, err := owner.CurrentRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if admission.FactsFromNetworkProfile(view.Profile()) != (admission.AuthorityFacts{}) {
+		t.Fatal("hourly allocation admitted the delegated signer")
+	}
+	l := nodeLifetime{hooks: refusingReservationRole{observe: owner.CurrentRuntime}}
+	for _, node := range spec.Nodes {
+		m, err := view.Member(node.NodeID, view.ObservedAt())
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding := receivingBinding(view, m)
+		l.spendRoot = t.TempDir()
+		for _, retained := range []bool{false, true} {
+			if err := l.openReceiving(retained, binding); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.receiving.Close(); err != nil {
+				t.Fatal(err)
+			}
+			l.receiving = nil
+		}
+		binding.DutyGeneration++
+		if _, err := l.observeReceiving(binding); err == nil {
+			t.Fatal("receiving accepted a substituted duty")
+		}
 	}
 }
