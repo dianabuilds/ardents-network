@@ -13,10 +13,16 @@ import (
 // requesting the additional local capacity exposed by intervening traffic.
 type refillCapacityDelta struct{ additional uint64 }
 
+// ErrForwardRefused leaves the previously confirmed time and byte bounds live.
+var ErrForwardRefused = errors.New("forward successor refused")
+
 // parentExchange is the one in-flight lane-zero exchange. Its fields belong
 // to the session lock; the control lane borrows this same state rather than
 // keeping another accounting witness or capacity counter.
 type parentExchange struct {
+	originalEnd  time.Time
+	request      [32]byte // incoming sequenced exchange, guarded by Session.mu
+	repeat       bool
 	expected     ardp.ForwardReceipt
 	traffic      *TrafficRefill
 	caller       context.Context
@@ -31,6 +37,9 @@ type parentExchange struct {
 func (x *parentExchange) checkReceipt(f ardp.Frame) error {
 	if x.expected.Sequence != 0 {
 		got, err := ardp.DecodeForwardReceipt(f)
+		if err == nil && got.Sequence == x.expected.Sequence && got.Request == x.expected.Request && got.Bytes == 0 && got.Until.Equal(x.originalEnd) {
+			return ErrForwardRefused
+		}
 		if err != nil || got != x.expected {
 			return errors.New("forward receipt differs from pending successor")
 		}
@@ -66,7 +75,7 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		return errors.New("route replenishment parent unavailable")
 	}
 	traffic, _ := caller.(*TrafficRefill)
-	exchange := &parentExchange{remaining: remaining, traffic: traffic}
+	exchange := &parentExchange{remaining: remaining, traffic: traffic, originalEnd: end}
 	s.exchange = exchange
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); s.exchange = nil; s.mu.Unlock() }()
@@ -156,27 +165,55 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		}
 		break
 	}
-	// Once token bytes were emitted, lost acknowledgement cannot be retried on
-	// this parent: retire uncertainty and preserve irreversible presentation.
+	// Only a sequenced request has an idempotent response. Re-emit its
+	// original bytes once on this live channel; cancellation and the existing
+	// absolute expiry continue to fence the request and its physical writer.
+	var retry <-chan time.Time
+	if exchange.expected.Sequence != 0 {
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		retry = timer.C
+	}
 	var accepted ardp.Frame
-	select {
-	case accepted = <-reply:
-	case <-ctx.Done():
-		s.Retire(ctx.Err())
-		return ctx.Err()
-	case <-caller.Done():
-		s.Retire(caller.Err())
-		return caller.Err()
-	case <-s.ctx.Done():
-		// The physical deadline can fire before the reader seals the parent.
-		// Retire the unacknowledged ADMIT before releasing this exchange.
-		s.Retire(s.ctx.Err())
-		s.mu.Lock()
-		failure := s.failure
-		s.mu.Unlock()
-		return errors.Join(s.ctx.Err(), failure)
+	for accepted.Kind == 0 {
+		select {
+		case accepted = <-reply:
+		case <-retry:
+			retry = nil
+			s.mu.Lock()
+			outstanding := exchange.reply != nil
+			if outstanding {
+				s.repeatReceipt = exchange.expected
+			}
+			s.mu.Unlock()
+			if outstanding {
+				if err := check(); err != nil {
+					s.Retire(err)
+					return err
+				}
+				if err := s.write(control, frame, false); err != nil {
+					s.Retire(err)
+					return err
+				}
+			}
+		case <-ctx.Done():
+			s.Retire(ctx.Err())
+			return ctx.Err()
+		case <-caller.Done():
+			s.Retire(caller.Err())
+			return caller.Err()
+		case <-s.ctx.Done():
+			s.Retire(s.ctx.Err())
+			s.mu.Lock()
+			failure := s.failure
+			s.mu.Unlock()
+			return errors.Join(s.ctx.Err(), failure)
+		}
 	}
 	err = exchange.checkReceipt(accepted)
+	if errors.Is(err, ErrForwardRefused) {
+		return errors.Join(err, check())
+	}
 	// The sole reader committed and debited ACCEPT before handoff. Observe
 	// current authority once for the caller's completion of that transition.
 	if err = errors.Join(err, check()); err != nil || !time.Now().Before(s.end) {
@@ -221,8 +258,10 @@ func (s *Session) AcceptForwardReceipt(ctx context.Context, witness uint64, rece
 	if err != nil {
 		return err
 	}
-	if err := s.replaceRemaining(witness, receipt.Bytes); err != nil {
-		return err
+	if receipt.Bytes != 0 {
+		if err := s.replaceRemaining(witness, receipt.Bytes); err != nil {
+			return err
+		}
 	}
 	return s.WriteParentReceipt(ctx, frame)
 }

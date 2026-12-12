@@ -2,6 +2,7 @@ package pairing
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -245,30 +246,49 @@ func (s *joinSide) startRefill(witness uint64, frame ardp.Frame) error {
 		p.owner.mu.Unlock()
 		return errors.New("JOIN has no remaining refill allowance")
 	}
+	var commitment [32]byte
+	if frame.Kind == ardp.KindForwardRenew {
+		commitment = sha256.Sum256(body)
+	}
 	if s.cancelRefill != nil {
+		if frame.Kind == ardp.KindForwardRenew && commitment == s.renewing {
+			s.repeat = true
+			p.owner.mu.Unlock()
+			return nil
+		}
 		p.owner.mu.Unlock()
 		return errors.New("JOIN replenishment already in progress")
 	}
 	remaining := s.limit - witness
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.cancelRefill = cancel
+	s.renewing = commitment
 	frame.Body = append([]byte(nil), body...)
 	p.refills.Add(1)
 	p.owner.mu.Unlock()
 	go func() {
 		defer p.refills.Done()
 		defer clear(frame.Body)
-		err := s.acceptRefill(ctx, witness, remaining, frame)
-		stop := ctx.Err()
-		cancel()
-		p.owner.mu.Lock()
-		s.cancelRefill = nil
-		_, sealed := err.(*joinPairSealed)
-		if err != nil && !sealed && !framing.OnlyCancellation(err, stop) {
-			p.refillErr = errors.Join(p.refillErr, err)
-			p.sealLocked(nil)
+		defer cancel()
+		for {
+			err := s.acceptRefill(ctx, witness, remaining, frame)
+			p.owner.mu.Lock()
+			if err == nil && !p.sealed && s.repeat {
+				s.repeat = false
+				p.owner.mu.Unlock()
+				continue
+			}
+			s.cancelRefill = nil
+			s.repeat = false
+			s.renewing = [32]byte{}
+			_, sealed := err.(*joinPairSealed)
+			if err != nil && !sealed && !framing.OnlyCancellation(err, ctx.Err()) {
+				p.refillErr = errors.Join(p.refillErr, err)
+				p.sealLocked(nil)
+			}
+			p.owner.mu.Unlock()
+			return
 		}
-		p.owner.mu.Unlock()
 	}()
 	return nil
 }
@@ -311,7 +331,8 @@ func (s *joinSide) acceptRefill(ctx context.Context, witness, remaining uint64, 
 		p.owner.mu.Unlock()
 		return &joinPairSealed{}
 	}
-	if replay {
+	if replay || frame.Kind == ardp.KindForwardRenew && allowance == 0 {
+		s.sequenced = true
 		p.owner.mu.Unlock()
 		return s.writeFrame(ack)
 	}

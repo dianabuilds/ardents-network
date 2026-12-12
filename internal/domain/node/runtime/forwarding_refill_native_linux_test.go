@@ -120,7 +120,11 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 					receiver := receiving.Receiver{NetworkID: facts.NetworkID, StateGeneration: facts.StateGeneration,
 						StateDigest: facts.StateDigest, ProfileDigest: facts.Digest, NodeID: id, DutyGeneration: member.DutyGeneration}
 					guardPresentation := funding.PresentationGuard(authority.CurrentRuntime)
-					holder := refillStock(t, spec.Authority, issuerPlan, receiver, facts, now, observe)
+					count := uint32(2)
+					if mode == "receipt-replay" {
+						count++
+					}
+					holder := refillStock(t, spec.Authority, issuerPlan, receiver, facts, now, count, observe)
 					key := bundle.Nodes[1].PrivateKey
 					certPath, keyPath := processfixture.WriteNativeCredential(t, processfixture.RoleCertificate(t, key))
 					root, spend := filepath.Join(t.TempDir(), "participation"), t.TempDir()
@@ -305,7 +309,9 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 						}
 					}
 					if mode == "receipt-replay" {
-						checkOriginalForwardReplay(t, conn, hello, second, filepath.Join(spend, "closed-token-spends"), budget, before.ReservedBytes)
+						unused := take()
+						defer clear(unused)
+						checkOriginalForwardReplay(t, conn, hello, unused, second, filepath.Join(spend, "closed-token-spends"), budget, before.ReservedBytes)
 					} else {
 						if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, second...)}); err != nil {
 							t.Fatal(err)
@@ -573,7 +579,7 @@ func chargeNativeLoopbackBudget(t *testing.T) {
 
 // Originate the proposal on the TLS connection that actually spent the first
 // token. The second transmission must ACK the old effect and charge only wire.
-func checkOriginalForwardReplay(t *testing.T, conn net.Conn, hello ardp.Hello, token []byte, journal string, budget *hosting.Budget, initial uint64) {
+func checkOriginalForwardReplay(t *testing.T, conn net.Conn, hello ardp.Hello, refusedToken, token []byte, journal string, budget *hosting.Budget, initial uint64) {
 	t.Helper()
 	export, err := transport.ClosedRoleTLSExporter(conn)
 	if err != nil {
@@ -589,16 +595,54 @@ func checkOriginalForwardReplay(t *testing.T, conn net.Conn, hello ardp.Hello, t
 		t.Fatal("exporter", err)
 	}
 	defer clear(key)
-	request, err := (ardp.ForwardRequest{Binding: [32]byte(key), Sequence: 1, RefillBytes: true, Until: hello.Deadline, Token: token}).Frame()
+	refused, err := (ardp.ForwardRequest{Binding: [32]byte(key), Sequence: 1, Until: hello.Deadline.Add(time.Minute), Token: refusedToken}).Frame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(refused.Body)
+	originalJournal, err := os.ReadFile(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusalHash := sha256.Sum256(refused.Body)
+	for range 2 {
+		if err := ardp.WriteFrame(conn, refused); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := ardp.ReadFrame(conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ardp.DecodeForwardReceipt(reply)
+		if err != nil || got != (ardp.ForwardReceipt{Sequence: 1, Request: refusalHash, Until: hello.Deadline}) {
+			t.Fatal("refusal changed original grant", got.Sequence, got.Bytes, err)
+		}
+		committed, err := os.ReadFile(journal)
+		if err != nil || !bytes.Equal(committed, originalJournal) {
+			t.Fatal("refusal changed journal", err)
+		}
+		held, err := budget.Observe(t.Context())
+		if err != nil || held.ReservedBytes != initial {
+			t.Fatal("refusal changed capacity", held.ReservedBytes, err)
+		}
+	}
+	request, err := (ardp.ForwardRequest{Binding: [32]byte(key), Sequence: 2, Previous: refusalHash, RefillBytes: true, Until: hello.Deadline, Token: token}).Frame()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer clear(request.Body)
 	var saved []byte
-	want := ardp.ForwardReceipt{Sequence: 1, Request: sha256.Sum256(request.Body), Until: hello.Deadline, Bytes: 32 << 20}
-	for attempt := 0; attempt < 2; attempt++ {
+	want := ardp.ForwardReceipt{Sequence: 2, Request: sha256.Sum256(request.Body), Until: hello.Deadline, Bytes: 32 << 20}
+	for range 2 {
 		if err := ardp.WriteFrame(conn, request); err != nil {
-			t.Fatal("write renewal", attempt, err)
+			t.Fatal("write original and pipelined repeat", err)
+		}
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt == 2 {
+			if err := ardp.WriteFrame(conn, request); err != nil {
+				t.Fatal("write committed repeat", err)
+			}
 		}
 		reply, err := ardp.ReadFrame(conn)
 		if err != nil {
@@ -618,15 +662,15 @@ func checkOriginalForwardReplay(t *testing.T, conn net.Conn, hello ardp.Hello, t
 			t.Fatal("replayed request spent another right")
 		}
 		held, err := budget.Observe(t.Context())
-		// Original admission 657 B, one 451 B proposal. Replaying must
+		// Admission 657 B, two refused exchanges of 523 B, one 451 B proposal. Replaying must
 		// neither restore credit to the window nor reserve a second time.
-		if err != nil || held.ReservedBytes != initial+1108 {
+		if err != nil || held.ReservedBytes != initial+657+2*523+451 {
 			t.Fatal("provider coverage differs after request", attempt, held.ReservedBytes, err)
 		}
 	}
 }
 
-func refillStock(t *testing.T, authority ed25519.PrivateKey, plan issuer.Plan, receiver receiving.Receiver, facts admission.AuthorityFacts, now time.Time, observe func() (admission.AuthorityFacts, time.Time, error)) *stock.Owner {
+func refillStock(t *testing.T, authority ed25519.PrivateKey, plan issuer.Plan, receiver receiving.Receiver, facts admission.AuthorityFacts, now time.Time, count uint32, observe func() (admission.AuthorityFacts, time.Time, error)) *stock.Owner {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
@@ -641,7 +685,7 @@ func refillStock(t *testing.T, authority ed25519.PrivateKey, plan issuer.Plan, r
 			t.Error(err)
 		}
 	})
-	raw, digest, err := holder.Request([3]uint32{0, 2, 0})
+	raw, digest, err := holder.Request([3]uint32{0, count, 0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,7 +695,11 @@ func refillStock(t *testing.T, authority ed25519.PrivateKey, plan issuer.Plan, r
 	}
 	challenge := token.ClosedTokenContext{NetworkID: facts.NetworkID, ProfileDigest: facts.Digest, IssuerNodeID: facts.IssuerNodeID,
 		ReceiverNodeID: receiver.NodeID, ReceiverDutyGeneration: receiver.DutyGeneration, Class: uint8(admission.ForwardClass), WindowStart: now.UTC().Truncate(time.Hour)}
-	attempt, err := holder.Begin(stock.IssuanceIntent{Challenges: []token.ClosedTokenContext{challenge, challenge},
+	challenges := make([]token.ClosedTokenContext, count)
+	for i := range challenges {
+		challenges[i] = challenge
+	}
+	attempt, err := holder.Begin(stock.IssuanceIntent{Challenges: challenges,
 		Selection: stock.ExchangeBinding{ID: [32]byte{31}, ProfileDigest: facts.Digest}, Bootstrap: true, Deadline: facts.NotAfter})
 	if err != nil {
 		t.Fatal(err)

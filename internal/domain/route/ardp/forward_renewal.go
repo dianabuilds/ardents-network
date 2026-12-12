@@ -73,8 +73,18 @@ func CommitForward(request Frame, until time.Time, bytes uint64) (ForwardReceipt
 	return ForwardReceipt{Sequence: r.Sequence, Request: sha256.Sum256(request.Body), Until: r.Until, Bytes: bytes}, nil
 }
 
+// RefuseForward records an authenticated decision with no new bytes or time.
+// The next sequence follows its commitment, while the prior grant stays live.
+func RefuseForward(frame Frame, current time.Time) (ForwardReceipt, error) {
+	r, err := DecodeForwardRequest(frame)
+	if err != nil || current.Unix() <= 0 || current.Nanosecond() != 0 || current.After(r.Until) {
+		return ForwardReceipt{}, errors.New("invalid retained forward horizon")
+	}
+	return ForwardReceipt{Sequence: r.Sequence, Request: sha256.Sum256(frame.Body), Until: current}, nil
+}
+
 func (r ForwardReceipt) Frame() (Frame, error) {
-	if r.Sequence == 0 || r.Request == [32]byte{} || r.Bytes == 0 || r.Until.Unix() <= 0 || r.Until.Nanosecond() != 0 {
+	if r.Sequence == 0 || r.Request == [32]byte{} || r.Until.Unix() <= 0 || r.Until.Nanosecond() != 0 {
 		return Frame{}, errors.New("invalid forward renewal receipt")
 	}
 	body := make([]byte, forwardReceiptSize)
@@ -91,7 +101,7 @@ func DecodeForwardReceipt(f Frame) (ForwardReceipt, error) {
 	}
 	seconds := binary.BigEndian.Uint64(f.Body[40:48])
 	r := ForwardReceipt{Sequence: binary.BigEndian.Uint64(f.Body[:8]), Request: [32]byte(f.Body[8:40]), Until: time.Unix(int64(seconds), 0).UTC(), Bytes: binary.BigEndian.Uint64(f.Body[48:])}
-	if r.Sequence == 0 || r.Request == [32]byte{} || r.Bytes == 0 || seconds == 0 || seconds > math.MaxInt64 {
+	if r.Sequence == 0 || r.Request == [32]byte{} || seconds == 0 || seconds > math.MaxInt64 {
 		return ForwardReceipt{}, errors.New("invalid forward receipt fields")
 	}
 	return r, nil

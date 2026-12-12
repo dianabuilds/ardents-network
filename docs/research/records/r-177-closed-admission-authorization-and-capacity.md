@@ -838,6 +838,37 @@ These single-run observations share a physical host and cover the exercised
 load. The 30-minute attachment lease and Service Credential boundaries
 require separate trials. [Installed receipt](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7647080977)
 
+## Installed observations for sequenced Forward receipts
+
+On revision [bf17d88f3](https://github.com/dianabuilds/ardents-network/commit/bf17d88f3d0889b0f137b8aa581ecbf859214486), two Ubuntu 24.04 guests on one physical host exercised
+the ordinary file commands after 48 h of simulated idle time. Online
+authorization through Bootstrap supplied short Permissions. Both healthy
+transfers refilled byte credit on the original JOIN, delivered 34,603,008
+bytes with the expected SHA-256, reached Terminal, exited successfully and
+returned JOIN Hosting capacity. Interrupting Rendezvous after a refill
+exercised recovery on a fresh Attachment to the original logical Connection.
+The same file completed on each Carrier.
+
+| Carrier | Healthy first byte | Healthy body | Body with interruption | Longest delivery gap with interruption |
+| --- | ---: | ---: | ---: | ---: |
+| TCP/TLS | 4.86 s | 1.65 MiB/s | 1.35 MiB/s | 2.51 s |
+| QUIC | 4.99 s | 1.09 MiB/s | 1.06 MiB/s | 2.70 s |
+
+Each cell describes one run. Healthy body throughput was lower than in the
+preceding observation. The direct TCP reference in the healthy QUIC run
+drifted by 23.8%. A revision-to-revision performance conclusion requires
+matched runs. All four transfers finished within the original 1,800 s lease.
+
+The controlled-time physical-channel check retains byte credit at 1,799 s
+after a successful byte refill and expires at 1,800 s. In the installed
+Reader, the opening sets both Work Safety bounds to the same initial expiry.
+The original logical transcript commits to those bounds. The existing
+Hosting addition also inherits its original work and termination deadlines.
+Crossing the deadline therefore requires the authenticated Service continuation
+and independently funded physical successors described above, within the
+currently valid Service Credential. Extending a local timer would supply
+neither proof. [Controlled-time receipt](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7648466100)
+
 ## Disposition
 
 Accepted by the Product Owner on 2026-12-12 and recorded in

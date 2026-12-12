@@ -77,6 +77,8 @@ type joinSide struct {
 	check        func() error
 	refill       Refill
 	renew        Renew
+	renewing     [32]byte // guarded by pair.owner.mu
+	repeat       bool
 	sequenced    bool // owned by the serialized refill worker
 	outputMu     sync.Mutex
 	outputReady  *sync.Cond

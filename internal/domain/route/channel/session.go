@@ -2,6 +2,7 @@ package channel
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -80,6 +81,7 @@ type Session struct {
 	check                   func() error
 	parentControl           func(context.Context, ardp.Frame, uint64, uint64) error
 	chargeOutput            func(uint64) error
+	repeatReceipt           ardp.ForwardReceipt // at most one extra reply for an actual retransmission
 	lastForward             ardp.ForwardReceipt // last acknowledged successor on this physical channel
 	exchange                *parentExchange
 }
@@ -239,23 +241,34 @@ func (s *Session) read() {
 			return
 		}
 		cost := uint64(ardp.HeaderSize + len(f.Body))
-		refillAccepted := f.Lane == 0 && (f.Kind == ardp.KindAccept || f.Kind == ardp.KindForwardReceipt) && s.exchange != nil && s.exchange.reply != nil && s.exchange.charged
+		repeat := false
+		if f.Kind == ardp.KindForwardReceipt && s.repeatReceipt.Sequence != 0 && s.repeatReceipt == s.lastForward {
+			got, err := ardp.DecodeForwardReceipt(f)
+			repeat = err == nil && got == s.repeatReceipt
+		}
+		refillAccepted := !repeat && f.Lane == 0 && (f.Kind == ardp.KindAccept || f.Kind == ardp.KindForwardReceipt) && s.exchange != nil && s.exchange.reply != nil && s.exchange.charged
 		if refillAccepted {
 			acceptErr := s.exchange.checkReceipt(f)
 			refillBytes := s.exchange.remaining
-			if acceptErr != nil || s.exchange.caller == nil || s.exchange.caller.Err() != nil ||
-				s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes ||
-				cost > refillBytes || s.used-s.exchange.witness+s.outputHeldLocked() > refillBytes-cost {
+			refused := errors.Is(acceptErr, ErrForwardRefused)
+			if acceptErr != nil && !refused || s.exchange.caller == nil || s.exchange.caller.Err() != nil ||
+				!refused && (s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes || cost > refillBytes || s.used-s.exchange.witness+s.outputHeldLocked() > refillBytes-cost) {
 				s.mu.Unlock()
 				s.Retire(errors.Join(errors.New("route refill acknowledgement refused"), acceptErr))
 				return
 			}
 			// Replacement precedes the ACK debit; concurrent debits remain used.
-			s.limit = s.exchange.witness + refillBytes
-			if s.exchange.expected.Sequence != 0 {
-				s.lastForward = s.exchange.expected
+			if !refused {
+				s.limit = s.exchange.witness + refillBytes
+				s.signalPaidOutputLocked()
 			}
-			s.signalPaidOutputLocked()
+			if s.exchange.expected.Sequence != 0 {
+				// checkReceipt verified these effects against this request.
+				s.lastForward, _ = ardp.DecodeForwardReceipt(f)
+				if s.repeatReceipt.Sequence == s.lastForward.Sequence {
+					s.repeatReceipt = s.lastForward
+				}
+			}
 		}
 		l := s.lanes[f.Lane]
 		charge := s.sessionChargeLocked(l, f.Kind, cost)
@@ -265,6 +278,11 @@ func (s *Session) read() {
 			return
 		}
 		s.debitLocked(l, charge)
+		if repeat {
+			s.repeatReceipt = ardp.ForwardReceipt{}
+			s.mu.Unlock()
+			continue
+		}
 		if s.dedicated && f.Lane != 1 && !refillAccepted {
 			s.mu.Unlock()
 			s.Retire(errors.New("unexpected dedicated JOIN lane"))
@@ -279,21 +297,39 @@ func (s *Session) read() {
 				continue
 			}
 			remaining := s.limit - s.used - s.selectedOutputCharge
+			if f.Kind == ardp.KindForwardRenew && s.parentControl != nil && s.exchange != nil && s.exchange.request == sha256.Sum256(f.Body) {
+				// Coalesce an exact in-flight duplicate. Both wire frames have
+				// been charged; only the first may install a successor.
+				s.exchange.repeat = true
+				clear(f.Body)
+				s.mu.Unlock()
+				continue
+			}
 			if s.parentControl != nil && s.exchange == nil && ((f.Kind == ardp.KindAdmit && len(f.Body) == 355 && f.Body[0] == 2) || f.Kind == ardp.KindForwardRenew) && remaining != 0 {
 				s.exchange = &parentExchange{charged: true, witness: s.used}
+				if f.Kind == ardp.KindForwardRenew {
+					s.exchange.request = sha256.Sum256(f.Body)
+				}
 				witness := s.used
 				s.children.Add(1)
 				s.mu.Unlock()
 				go func() {
 					defer s.children.Done()
 					defer clear(f.Body)
-					err := s.parentControl(s.ctx, f, witness, remaining)
-					if err != nil {
-						s.Retire(err)
+					for {
+						err := s.parentControl(s.ctx, f, witness, remaining)
+						if err != nil {
+							s.Retire(err)
+						}
+						s.mu.Lock()
+						if err != nil || s.stopped || !s.exchange.repeat {
+							s.exchange = nil
+							s.mu.Unlock()
+							return
+						}
+						s.exchange.repeat = false
+						s.mu.Unlock()
 					}
-					s.mu.Lock()
-					s.exchange = nil
-					s.mu.Unlock()
 				}()
 				continue
 			}

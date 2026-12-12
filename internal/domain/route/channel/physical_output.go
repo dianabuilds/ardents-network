@@ -343,7 +343,7 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 		s.mu.Unlock()
 		return errors.New("route refill requires positive original reserve")
 	}
-	if refilling && f.Lane == 0 && l.refill != nil && l.refill.requiresHold {
+	if refilling && f.Lane == 0 && l.refill != nil && !l.refill.charged && l.refill.requiresHold {
 		needed := l.refill.remaining - (s.limit - s.used - cost)
 		if needed > l.refill.held {
 			s.mu.Unlock()
@@ -421,7 +421,7 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 		s.debitLocked(l, charge)
 	}
 	if refilling && f.Lane == 0 {
-		if l.refill != nil {
+		if l.refill != nil && !l.refill.charged {
 			l.refill.witness = s.used
 			l.refill.charged = true
 		}

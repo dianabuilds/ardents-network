@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -63,6 +64,119 @@ func TestForwardByteReceiptKeepsOriginalPhysicalExpiry(t *testing.T) {
 		synctest.Wait()
 		if s.Live() || !errors.Is(s.ctx.Err(), context.DeadlineExceeded) {
 			t.Fatal("byte-only reply extended physical lease", s.ctx.Err())
+		}
+	})
+}
+
+func TestDelayedForwardReceiptRetriesOriginalPosition(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer peer.Close()
+		end := time.Now().Add(30 * time.Minute)
+		const initial, limit = 4096, 32 << 20
+		s := New(t.Context(), local, end, initial, nil, false, NewBudget(64<<20), nil)
+		defer s.Close()
+		served := make(chan error, 1)
+		go func() {
+			first, err := ardp.ReadFrame(peer)
+			if err != nil {
+				served <- err
+				return
+			}
+			second, err := ardp.ReadFrame(peer)
+			if err != nil || first.Kind != ardp.KindForwardRenew || second.Kind != first.Kind || !bytes.Equal(first.Body, second.Body) {
+				served <- errors.New("retry changed original frame")
+				return
+			}
+			committed, err := ardp.CommitForward(first, end, limit)
+			if err != nil {
+				served <- err
+				return
+			}
+			receipt, err := committed.Frame()
+			if err == nil {
+				err = ardp.WriteFrame(peer, receipt)
+			}
+			if err == nil {
+				err = ardp.WriteFrame(peer, receipt)
+			}
+			served <- err
+		}()
+		presentations, holds := 0, 0
+		start := time.Now()
+		err := s.ExchangeParent(t.Context(), t.Context(), end, limit, func(context.Context) (ardp.Frame, error) {
+			presentations++
+			return s.ForwardFrame([32]byte{9}, end, make([]byte, 354))
+		}, func(_ context.Context, extra uint64) error {
+			holds++
+			if extra != limit-(initial-451) {
+				t.Fatalf("unexpected initial reservation %d", extra)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-served; err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if time.Since(start) != 5*time.Second || presentations != 1 || holds != 1 {
+			t.Fatal("retry time or effects", time.Since(start), presentations, holds)
+		}
+		// The first request is the only installation witness; both copies
+		// of the request and both receipts remain real wire charges.
+		const remaining = limit - 451 - 2*72
+		if !s.HasRemaining(remaining) || s.HasRemaining(remaining+1) {
+			t.Fatal("duplicate changed byte position or restored credit")
+		}
+	})
+}
+
+func TestAuthenticatedRefusalPreservesParentAllowance(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer peer.Close()
+		end := time.Now().Add(30 * time.Minute)
+		const initial = 4096
+		s := New(t.Context(), local, end, initial, nil, false, NewBudget(64<<20), nil)
+		defer s.Close()
+		result := make(chan error, 1)
+		go func() {
+			f, err := ardp.ReadFrame(peer)
+			if err == nil {
+				var refusal ardp.ForwardReceipt
+				refusal, err = ardp.RefuseForward(f, end)
+				if err == nil {
+					var reply ardp.Frame
+					reply, err = refusal.Frame()
+					if err == nil {
+						err = ardp.WriteFrame(peer, reply)
+					}
+				}
+			}
+			result <- err
+		}()
+		err := s.ExchangeParent(t.Context(), t.Context(), end, 32<<20, func(context.Context) (ardp.Frame, error) {
+			return s.ForwardFrame([32]byte{9}, end, make([]byte, 354))
+		})
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(err, ErrForwardRefused) {
+			t.Fatal("missing no-effect decision", err)
+		}
+		const remaining = initial - 451 - 72
+		if !s.HasRemaining(remaining) || s.HasRemaining(remaining+1) {
+			t.Fatal("refusal changed the original allowance")
+		}
+		next, err := s.ForwardFrame([32]byte{9}, end, make([]byte, 354))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := ardp.DecodeForwardRequest(next)
+		if err != nil || r.Sequence != 2 || r.Previous == [32]byte{} {
+			t.Fatal("refusal lost the request position", err)
 		}
 	})
 }

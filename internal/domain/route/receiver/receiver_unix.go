@@ -823,7 +823,8 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 			// The byte exchange runs within this channel's confirmed time.
 			// No token is spent when the requested physical horizon is unavailable.
 			if !request.RefillBytes || !request.Until.Equal(currentGrant.Allowance().Deadline()) {
-				return ardp.ForwardReceipt{}, false, errors.New("physical successor time unavailable")
+				last, err = ardp.RefuseForward(frame, currentGrant.Allowance().Deadline())
+				return last, false, err
 			}
 			bytes, err := refill(ctx, remaining, request.Token)
 			if err != nil {
