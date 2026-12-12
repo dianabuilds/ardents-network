@@ -87,6 +87,11 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 				spec.IssuanceAuthority = offline
 				spec.NotBefore = time.Now().UTC().Truncate(time.Second).Add(-time.Minute)
 				spec.NotAfter = spec.NotBefore.Add(30 * time.Minute)
+				if mode == "automatic" {
+					// Start in the second signed cohort after idle catch-up. Its
+					// keys must retain their own issuing interval on every role.
+					spec.NotBefore = spec.NotBefore.Add(-30 * time.Minute)
+				}
 				issuerPlan.KeyRoot = filepath.Join(root, "short-keys")
 				issuerPlan.KeyBinding.Start, issuerPlan.KeyBinding.End, issuerPlan.KeyBinding.ShortCohorts = spec.NotBefore, spec.NotAfter, true
 				if err := issuance.Initialize(t.Context(), issuerPlan.KeyRoot, issuerPlan.KeyBinding); err != nil {
@@ -102,7 +107,7 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 				}
 				spec.Keys = nil
 				for _, k := range inventory.Keys {
-					spec.Keys = append(spec.Keys, epochfixture.ClosedTokenKey{WindowStart: spec.NotBefore, Class: k.Class, SPKI: k.SPKI})
+					spec.Keys = append(spec.Keys, epochfixture.ClosedTokenKey{WindowStart: time.Unix(int64(k.Window), 0).UTC(), Class: k.Class, SPKI: k.SPKI})
 				}
 				for i := range spec.Nodes {
 					spec.Nodes[i].ValidFrom = spec.NotBefore
@@ -338,7 +343,7 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					err = physical.Issue(t.Context(), end, funding.IssuerPreparation(t.Context(), authority, holder, leg, uint8(admission.ForwardClass), [][32]byte{leg.Entry.NodeID}, preparation, nil))
+					err = physical.Issue(t.Context(), end, funding.IssuerPreparation(t.Context(), authority, holder, leg, uint8(admission.ForwardClass), [][32]byte{leg.Entry.NodeID, leg.Entry.NodeID}, preparation, nil))
 					if err = errors.Join(err, physical.Close()); err != nil {
 						t.Fatal("blind issue", err)
 					}
@@ -354,6 +359,52 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					receiver := receiving.Receiver{NetworkID: facts.NetworkID, StateGeneration: facts.StateGeneration, StateDigest: facts.StateDigest, ProfileDigest: facts.Digest, NodeID: leg.Entry.NodeID, DutyGeneration: leg.Entry.RecordGeneration}
 					if _, err := receiving.VerifyToken(facts, receiver, admission.ForwardClass, raw, now); err != nil {
 						t.Fatal(err)
+					}
+					// The second token belongs to the same receiving duty. Verify its
+					// use as a time-only successor with the actual provider ledger.
+					receipts, err := receiving.Open(t.TempDir(), receiver, func() (receiving.Observation, error) {
+						v, err := owner.CurrentRuntime()
+						if err != nil {
+							return receiving.Observation{}, err
+						}
+						current, at, err := funding.NetworkFacts(v)
+						member, memberErr := v.Member(receiver.NodeID, at)
+						return receiving.Observation{Profile: current, Receiver: receiver, Now: at, NotAfter: member.NotAfter()}, errors.Join(err, memberErr)
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer receipts.Close()
+					reserve := func(until time.Time) func() (func() error, error) {
+						return func() (func() error, error) { return reserveReceivingFixtureWork(t.Context(), budget, until) }
+					}
+					initial, err := receipts.Accept(t.Context(), admission.ForwardClass, raw, end, reserve(end))
+					clear(raw)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer initial.Release()
+					nextEnd := end.Add(time.Minute)
+					hello.Deadline = nextEnd
+					raw, err = holder.Take(t.Context(), hello, uint8(admission.ForwardClass))
+					if err != nil {
+						t.Fatal("successor presentation", err)
+					}
+					successor, err := receipts.Renew(t.Context(), initial, 12345, raw, receiving.ForwardRenewal{Until: nextEnd}, reserve(nextEnd))
+					clear(raw)
+					if err != nil {
+						t.Fatal("receiving successor", err)
+					}
+					defer successor.Release()
+					if successor.Allowance().Bytes() != 12345 || successor.Allowance().Deadline() != nextEnd {
+						t.Fatal("successor changed requested effects")
+					}
+					if err := errors.Join(initial.Release(), successor.Release()); err != nil {
+						t.Fatal(err)
+					}
+					final, err := budget.Observe(t.Context())
+					if err != nil || final.ReservedBytes != 0 {
+						t.Fatal("received grants retained provider capacity", final.ReservedBytes, err)
 					}
 					if _, err := holder.Take(t.Context(), hello, uint8(admission.ForwardClass)); err == nil {
 						t.Fatal("stock spent twice")
