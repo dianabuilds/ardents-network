@@ -93,7 +93,12 @@ invocation IDs and requests a second file under the new invocations.
 That request needs a [successor Instance](../technical/endpoint-service-runtime.md#service-credential-and-publication-limit)
 after withdrawal. A fresh process alone cannot reopen the consumed generation.
 For this case the controller keeps one offline Service Authority in Custody
-across both invocations. Each public request needs its own terminal approval.
+across both invocations. Before first issuance it checks that two consecutive
+three-minute Credentials fit the signed State and leave at least one minute
+for cleanup within the original participant timeout. After withdrawal and
+restart, the Publisher waits for the first signed NotAfter on its own clock.
+The second interval begins at that exact second. Other profiles keep their
+original durations. Each public request needs its own terminal approval.
 The controller compares the request received over the fixture channel with
 the SHA-256 of the request reopened on the Publisher host and read separately
 over SSH. Each issuance uses the latest Custody record. Check the accepted

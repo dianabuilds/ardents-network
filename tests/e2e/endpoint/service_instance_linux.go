@@ -19,6 +19,10 @@ import (
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
 )
 
+// RestartCredentialLifetime applies only to the two independently approved
+// generations in the installed Publisher restart journey.
+const RestartCredentialLifetime = 3 * time.Minute
+
 // InitializeInstalledServiceInstance drives the compiled command to prepare and accept a signed Credential.
 func InitializeInstalledServiceInstance(t *testing.T, program string, credential *syscall.Credential, base string, network [32]byte) {
 	t.Helper()
@@ -27,7 +31,14 @@ func InitializeInstalledServiceInstance(t *testing.T, program string, credential
 
 func initialServiceInstance(t *testing.T, program string, credential *syscall.Credential, base string, network [32]byte, issue func([]byte) []byte) publication.Delegation {
 	t.Helper()
-	return installServiceInstance(t, program, credential, base, network, issue, publication.Delegation{}, time.Hour)
+	lifetime := time.Hour
+	if issue != nil {
+		lifetime = RestartCredentialLifetime
+		if deadline, ok := t.Deadline(); ok && !time.Now().Add(2*lifetime).Before(deadline) {
+			t.Fatal("both Service Credentials must fit the original participant lifetime")
+		}
+	}
+	return installServiceInstance(t, program, credential, base, network, issue, publication.Delegation{}, lifetime)
 }
 
 // The Publisher host uses its installed program and account for both ceremonies.

@@ -628,6 +628,25 @@ func TestNativeInstalledAutomaticAdmissionReaderRestart(t *testing.T) {
 	}
 }
 
+// Reserve both intervals before approving the first request. The participant
+// timeout also covers setup and joined cleanup outside the published work.
+func restartScheduleFits(first, stateStart, stateEnd, participantEnd time.Time) bool {
+	last := first.Add(2 * endpointfixture.RestartCredentialLifetime)
+	return !first.Before(stateStart) && !last.After(stateEnd) && !last.Add(time.Minute).After(participantEnd)
+}
+
+func TestRestartScheduleRequiresBothIntervalsAndCleanup(t *testing.T) {
+	first := time.Unix(1800000000, 0).UTC()
+	last := first.Add(2 * endpointfixture.RestartCredentialLifetime)
+	deadline := last.Add(time.Minute)
+	if !restartScheduleFits(first, first, last, deadline) ||
+		restartScheduleFits(first, first.Add(time.Second), last, deadline) ||
+		restartScheduleFits(first, first, last.Add(-time.Second), deadline) ||
+		restartScheduleFits(first, first, last, deadline.Add(-time.Second)) {
+		t.Fatal("invalid restart schedule boundary")
+	}
+}
+
 func TestNativeInstalledAutomaticAdmissionRestart(t *testing.T) {
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
@@ -900,6 +919,13 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		request := endpointfixture.ReceivePairMessage(t, conn)
 		if request.Operation != "service-credential" || request.Role != "publisher" || len(request.Body) == 0 || len(request.Body) > 1024 {
 			t.Fatal("missing Service Credential request")
+		}
+		if generation == 1 {
+			view, err := publication.ParseServiceRequest(request.Body)
+			deadline, ok := participants.Deadline()
+			if err != nil || !ok || !restartScheduleFits(time.Unix(view.NotBefore, 0), f.spec.NotBefore, f.spec.NotAfter, deadline) {
+				t.Fatal("both generations must fit the signed State and original journey deadline")
+			}
 		}
 		digest := crossHostRun(t, participants, publisherSSH, "cat "+filepath.Join(bases[0], "bootstrap", fmt.Sprintf("service-%d.sha256", generation))+"\n")
 		response := service.Issue(t, request.Body, string(digest))

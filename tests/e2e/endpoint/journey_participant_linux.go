@@ -177,7 +177,7 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 	var prepareSuccessor func()
 	if issueService != nil {
 		prepareSuccessor = func() {
-			installServiceInstance(t, program, credential, base, network.NetworkID, issueService, first, time.Hour)
+			installServiceInstance(t, program, credential, base, network.NetworkID, issueService, first, RestartCredentialLifetime)
 		}
 	}
 	var registration []byte
