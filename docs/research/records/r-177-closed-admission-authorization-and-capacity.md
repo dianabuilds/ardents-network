@@ -869,6 +869,28 @@ and independently funded physical successors described above, within the
 currently valid Service Credential. Extending a local timer would supply
 neither proof. [Controlled-time receipt](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7648466100)
 
+### Repeat on the revision with idempotent refusal
+
+On [32b3f69ac](https://github.com/dianabuilds/ardents-network/commit/32b3f69ac645a6b58f2af83e0527ef7d038f429a), the same installed profile passed both healthy cases.
+Both interrupted transfers also delivered the correct 34,603,008 bytes,
+completed both commands and returned JOIN capacity. Their scenarios failed
+during receiver cleanup. The deliberately closed original Rendezvous returned
+a clean result in both cases. Another receiver retained an outgoing Carrier
+BYTES write reset on TCP/TLS and receiving framing BYTES write deadlines on
+QUIC. The original fault check retains failures on other receivers. The
+observations do not identify which in-flight write first lost its peer.
+
+| Carrier | Healthy body | Body with interruption | Longest delivery gap with interruption | Interrupted scenario |
+| --- | ---: | ---: | ---: | --- |
+| TCP/TLS | 2.30 MiB/s | 2.03 MiB/s | 1.99 s | Failed during Route cleanup |
+| QUIC | 1.63 MiB/s | 1.42 MiB/s | 2.35 s | Failed during Route cleanup |
+
+Healthy direct TCP reference drift was 16.0% for the TCP/TLS case and 7.3%
+for QUIC. Each measurement covers one file on the local guest pair. The
+source-matched quick check and the direct receiver refusal and replay cases
+passed. Installed time succession and clean interrupted retirement still
+require evidence. [Installed and component results](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7648965792)
+
 ## Disposition
 
 Accepted by the Product Owner on 2026-12-12 and recorded in
