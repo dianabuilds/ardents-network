@@ -123,7 +123,7 @@ func (s *State) readPendingRuntime(round *runtimeRound) {
 }
 
 func (s *State) readRuntimeLocked() (RuntimeWitness, error) {
-	_, _, view, err := s.currentMembershipLocked(s.loadRuntimeProfile)
+	view, err := s.runtimeViewLocked(s.loadRuntimeProfile)
 	if err != nil {
 		s.invalidateRuntime()
 		return RuntimeWitness{}, err
@@ -154,37 +154,31 @@ func (s *State) closedRuntimeAvailableLocked() error {
 	return nil
 }
 
-// currentMembershipLocked requires s.mu. Loading is explicit so failure and
-// expiry at the durable read boundary can be tested without clock-call counts.
-// It returns the observed view so the caller reuses a single observation rather
-// than observing the same immutable state twice (audit NW-2).
-func (s *State) currentMembershipLocked(load func([32]byte) (durable.ClosedProfileState, []byte, error)) (membership, networkdomain.TrustedTime, networkdomain.RuntimeView, error) {
+// runtimeViewLocked requires s.mu. The explicit loader lets tests exercise
+// failure and expiry at the durable read boundary.
+func (s *State) runtimeViewLocked(load func([32]byte) (durable.ClosedProfileState, []byte, error)) (networkdomain.RuntimeView, error) {
 	if err := s.closedRuntimeAvailableLocked(); err != nil {
-		return membership{}, networkdomain.TrustedTime{}, networkdomain.RuntimeView{}, err
+		return networkdomain.RuntimeView{}, err
 	}
 	generation, err := closedProfileGeneration(s.current.Snapshot.Generation)
 	if err != nil {
-		return membership{}, networkdomain.TrustedTime{}, networkdomain.RuntimeView{}, err
+		return networkdomain.RuntimeView{}, err
 	}
 	stored, raw, err := load(generation)
 	if err != nil || stored == (durable.ClosedProfileState{}) || stored.Conflict != [32]byte{} || stored.Epoch != s.current.Snapshot.Epoch {
-		return membership{}, networkdomain.TrustedTime{}, networkdomain.RuntimeView{}, errors.New("closed profile is unavailable")
+		return networkdomain.RuntimeView{}, errors.New("closed profile is unavailable")
 	}
 	// Observe once after durable I/O, so a slow read cannot extend validity.
 	observed, err := trustedObservation(s.config, s.distribution)
 	if err != nil {
-		return membership{}, networkdomain.TrustedTime{}, networkdomain.RuntimeView{}, err
+		return networkdomain.RuntimeView{}, err
 	}
 	now := observed.Instant()
 	// If the new bytes exactly match the original authenticated profile,
 	// compare its verified digest with the freshly read record.
 	bound, err := s.verifiedMembershipLocked(raw, generation, now)
 	if err != nil || bound.profile.Digest != stored.Accepted {
-		return membership{}, networkdomain.TrustedTime{}, networkdomain.RuntimeView{}, errors.New("closed profile is unavailable")
+		return networkdomain.RuntimeView{}, errors.New("closed profile is unavailable")
 	}
-	view, err := bound.accepted.Observe(observed)
-	if err != nil {
-		return membership{}, networkdomain.TrustedTime{}, networkdomain.RuntimeView{}, err
-	}
-	return bound, observed, view, nil
+	return bound.accepted.Observe(observed)
 }

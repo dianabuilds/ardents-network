@@ -88,15 +88,16 @@ func (s *State) acceptClosedProfileWithCommit(raw []byte, commit func(durable.Cl
 }
 
 // verifiedMembershipLocked binds exact signed bytes to the original immutable
-// Epoch decision. Callers still observe disk and trusted time on every frame.
-func (s *State) verifiedMembershipLocked(raw []byte, generation [32]byte, now time.Time) (membership, error) {
+// Epoch decision. Callers borrow an immutable binding. Replacing the cached
+// verification leaves prior readers' bindings intact.
+func (s *State) verifiedMembershipLocked(raw []byte, generation [32]byte, now time.Time) (*membership, error) {
 	context := closedprofile.Context{
 		StateGeneration: generation, NetworkID: s.current.Snapshot.NetworkID,
 		EpochDigest: s.current.Snapshot.Digest, Epoch: s.current.Snapshot.Epoch,
 		Authority: s.config.closedProfileAuthority, Now: now,
 	}
 	if len(context.Authority) != ed25519.PublicKeySize {
-		return membership{}, errors.New("closed profile authority unavailable")
+		return nil, errors.New("closed profile authority unavailable")
 	}
 	var authority [32]byte
 	copy(authority[:], context.Authority)
@@ -104,23 +105,24 @@ func (s *State) verifiedMembershipLocked(raw []byte, generation [32]byte, now ti
 	defer s.profileMu.Unlock()
 	p := s.verifiedProfile
 	if p != nil && p.decision == s.current && p.authority == authority && bytes.Equal(p.raw, raw) {
-		profile := p.bound.profile
+		profile := &p.bound.profile
 		if profile.StateGeneration != generation || profile.NetworkID != context.NetworkID ||
 			profile.EpochDigest != context.EpochDigest || profile.Epoch != context.Epoch ||
 			now.Before(profile.NotBefore) || !now.Before(profile.NotAfter) {
-			return membership{}, errors.New("closed profile validity is unavailable")
+			return nil, errors.New("closed profile validity is unavailable")
 		}
-		return p.bound, nil
+		return &p.bound, nil
 	}
 	profile, err := closedprofile.Verify(raw, context)
 	if err != nil {
-		return membership{}, err
+		return nil, err
 	}
 	bound, err := bindAcceptedMembership(s.current, profile)
-	if err == nil {
-		s.verifiedProfile = &profileVerification{decision: s.current, authority: authority, raw: bytes.Clone(raw), bound: bound}
+	if err != nil {
+		return nil, err
 	}
-	return bound, err
+	s.verifiedProfile = &profileVerification{decision: s.current, authority: authority, raw: bytes.Clone(raw), bound: bound}
+	return &s.verifiedProfile.bound, nil
 }
 
 func closedProfileGeneration(encoded string) ([32]byte, error) {
