@@ -112,6 +112,9 @@ func (vault *Vault) issueAdmissionPermission(ctx context.Context, operation Oper
 	}
 	defer clear(successor.RootMaterial)
 	defer clear(successor.AdmissionJournal)
+	if err := vault.checkFloorGrowth(source, successor); err != nil {
+		return Receipt{}, err
+	}
 	permission, err := signAdmissionPermission(source.RootMaterial, decision.Permission())
 	if err != nil {
 		return Receipt{}, err
