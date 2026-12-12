@@ -232,12 +232,12 @@ func TestInstalledConnectionControlDeliveryTCP(t *testing.T) {
 // These source sites are checked by the architecture profile: a moved call
 // cannot silently retarget a qualification fault to a prefix or pre-read check.
 const connectionControlFramingReadLine = 48
-const connectionProgressReadLine = 54
-const connectionProgressCommitLine = 67
-const connectionControlReadRecheckLine = 399
+const connectionProgressReadLine = 64
+const connectionProgressCommitLine = 77
+const connectionControlReadRecheckLine = 408
 
-const connectionPublisherControlWriteBeforeLine = 403
-const connectionPublisherControlWriteAfterLine = 415
+const connectionPublisherControlWriteBeforeLine = 412
+const connectionPublisherControlWriteAfterLine = 424
 const connectionInitiatorControlWriteBeforeLine = 130
 const connectionInitiatorControlWriteAfterLine = 135
 
