@@ -358,21 +358,28 @@ before an interruption requires a successor even if the Instance still records
 reservation and reserves physical space for the declared length in an anonymous
 file before acknowledging receipt readiness. The file remains private through
 validation. Publication binds the same open Instance and checks the history
-again before acquiring Route resources. The Publication retains the read-only source and its
-reservation until its worker and stream borrowers join. Initialization of a
-file-backed Publisher sends no snapshot payload. The original attachment
-supplies verified blocks of up to 16 KiB for each admitted stream. Each of
+again before acquiring Route resources. The Publication retains the read-only
+source and its reservation until its worker and stream borrowers join.
+
+Initialization of a file-backed Publisher sends no snapshot payload. On each
+valid worker request for more data, the Publisher starts a separate asynchronous
+read of up to 16 KiB, bounded by remaining bytes and stream credit. Each of
 the 64 active streams can have one physical read in progress. The first read
 allocates a private buffer bounded by the source length and 16 KiB, for up to
-1 MiB of retained source buffers across 64 streams. The Publisher clears each
-block after verifying its worker echo and clears the whole buffer at stream
-retirement or after joining all physical reads on shutdown. A failed source
-read retains its cause locally and discards that block before forwarding. A
-slow read keeps its own slot until it returns. On cancellation the Publisher interrupts
-the attachment and Services and joins all reads before releasing the source. The
-Publisher groups them into Service writes of up to 48 KiB and flushes the
-remaining bytes after worker EOF. The Service writer borrows its bytes from
-the existing 64 KiB queue until write completion or joined cancellation.
+1 MiB of retained source buffers across 64 streams. The Publisher verifies the
+worker echo against the block and clears it before reusing the buffer. A slow
+read retains its slot and buffer until the physical read returns, even if the
+stream closes. On cancellation the Publisher interrupts the attachment and
+Services and joins all reads before releasing the source. It retains the cause
+of any failed read locally, including a late failure, and discards the failed
+block. It clears the entire buffer at stream retirement or after joining all
+physical reads on shutdown.
+
+Each stream has 64 KiB of response credit. The Publisher groups verified bytes
+in a 48 KiB buffer and flushes any remaining bytes after worker EOF. The
+Service writer borrows the bytes until write completion or joined cancellation.
+During a full write, the remaining credit allows one verified echo of up to
+16 KiB. The Publisher holds this tail separately until the borrow ends.
 An explicit quota further bounds the reservation. Available storage and
 continuing authority bound the file. The installed Publisher always stages to disk.
 The document Publisher accepts `PublishSnapshot`; its bodyless
