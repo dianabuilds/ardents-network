@@ -211,3 +211,73 @@ func TestRepairRetainedStoreStageConfirmsAbsentStageUnderLease(t *testing.T) {
 	}
 	checkFloor()
 }
+
+// A stopped owner can inspect the same retained originals without a live
+// Store's publication gate. Each reader needs an independent read position.
+func TestStoppedRecordInspection(t *testing.T) {
+	raw, _, network, profile, at := descriptorfixture.Fixed(3, 0x11)
+	cfg := Config{Root: t.TempDir(), Network: network}
+	store, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, key, _, _, _ := descriptorfixture.Fixed(3, 0x12)
+	for _, proof := range [][]byte{raw, other} {
+		if _, err := store.Publish(proof, profile, at, func() error { return nil }); err != nil {
+			t.Fatal(errors.Join(err, store.Close()))
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(cfg.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := acquireStoreLease(root)
+	if err != nil {
+		t.Fatal(errors.Join(err, root.Close()))
+	}
+	defer func() {
+		if err := lease.release(); err != nil {
+			t.Error(err)
+		}
+	}()
+	c, err := retainStoreCustody(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := c.close(); !errors.Is(err, os.ErrClosed) {
+			t.Error("lost pin close error", err)
+		}
+	}()
+	floors := make(map[[32]byte]reachability.RetainedFloor)
+	if err := restoreStoreFloors(c, network, floors, storeStageRefuse); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 8)
+	for range cap(results) {
+		go func() { results <- inspectStoreCustody(c, &lease, cfg.Root) }()
+	}
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	pin := c.files[storeTargetName(key)].file
+	if err := pin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Windows reports GetFileType on an invalid handle. Compare with the
+	// original file's own Stat failure, including the operation and path.
+	_, statErr := pin.Stat()
+	var want, got *os.PathError
+	if !errors.As(statErr, &want) {
+		t.Fatal("expected a closed pin Stat failure", statErr)
+	}
+	err = inspectStoreCustody(c, &lease, cfg.Root)
+	if !errors.As(err, &got) || got.Op != want.Op || got.Path != want.Path || !errors.Is(got.Err, want.Err) {
+		t.Fatalf("inspection returned %v, want original pin failure %v", err, statErr)
+	}
+}

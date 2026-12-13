@@ -152,6 +152,9 @@ func (in *Inputs) observeRead(read func(*os.File, []byte) (int, error)) error {
 	if err := in.ctx.Err(); err != nil {
 		return err
 	}
+	// Grow only for a file we actually reach. Each read clears the
+	// entire exposed slice before reuse, growth or an error return.
+	var scratch []byte
 	for _, original := range in.files {
 		current, err := original.file.Stat()
 		if err != nil || !os.SameFile(original.info, current) || current.Mode() != original.info.Mode() {
@@ -180,7 +183,11 @@ func (in *Inputs) observeRead(read func(*os.File, []byte) (int, error)) error {
 		if !beforeOK || !afterOK || afterCtime != beforeCtime || after.Nlink != 1 || current.Size() != original.info.Size() {
 			return ErrInput
 		}
-		raw := make([]byte, len(original.raw)+1)
+		size := len(original.raw) + 1
+		if len(scratch) < size {
+			scratch = make([]byte, size)
+		}
+		raw := scratch[:size:size]
 		count, err := read(original.file, raw)
 		matches := (err == nil || err == io.EOF) && count == len(original.raw) && bytes.Equal(raw[:count], original.raw)
 		clear(raw)
