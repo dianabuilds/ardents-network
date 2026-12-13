@@ -69,22 +69,46 @@ func TestClosedOfflineCurrentConflictPersistsOnlyAuthenticatedEvidence(t *testin
 	badSignature.Raw = bytes.Clone(alternative.Raw)
 	badSignature.Raw[len(badSignature.Raw)-1] ^= 1
 	for _, test := range []struct {
-		name     string
-		input    closedIntakeEpoch
-		conflict bool
-	}{{"signed-conflict", alternative, true}, {"bad-signature", badSignature, false}, {"wrong-network", wrongNetwork, false}} {
+		name      string
+		input     closedIntakeEpoch
+		conflict  bool
+		lag       time.Duration
+		wantError string
+	}{
+		{name: "signed-conflict", input: alternative, conflict: true, wantError: "conflicting Epoch identities at number 1"},
+		{name: "bad-signature", input: badSignature, wantError: "epoch signature is invalid"},
+		{name: "wrong-network", input: wrongNetwork, wantError: "epoch network identity is wrong"},
+		{name: "uncertain-clock", input: alternative, lag: 3 * time.Second, wantError: "clock confidence is outside the two-second bound"},
+	} {
 		t.Run(test.name, func(t *testing.T) {
-			config := closedIntakeConfig(t.TempDir(), network, authority, now)
-			owner, err := state2.Open(config)
-			if err != nil {
-				t.Fatal(err)
+			// Advance both samples with State's elapsed time, including across disk I/O and reopen.
+			config := closedIntakeConfig(t.TempDir(), network, authority, time.Time{})
+			start := time.Now()
+			var lag time.Duration
+			config.Clock = func() time.Time { return now.Add(time.Since(start)) }
+			config.ObserveClock = func() time.Time { return config.Clock().Add(-lag) }
+			open := func() *state2.State {
+				t.Helper()
+				owner, err := state2.Open(config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := owner.Close(); err != nil {
+						t.Errorf("close State: %v", err)
+					}
+				})
+				return owner
 			}
-			t.Cleanup(func() { _ = owner.Close() })
+			owner := open()
 			if _, err := owner.AcceptEpoch(context.Background(), genesis.Raw, genesis.inputs, genesis.Materials); err != nil {
-				t.Fatal(err)
+				t.Fatalf("accept genesis: %v", err)
 			}
-			if _, err := owner.AcceptEpoch(context.Background(), test.input.Raw, test.input.inputs, test.input.Materials); err == nil {
-				t.Fatal("invalid or conflicting evidence was accepted")
+			lag = test.lag
+			_, refusal := owner.AcceptEpoch(context.Background(), test.input.Raw, test.input.inputs, test.input.Materials)
+			lag = 0
+			if refusal == nil || refusal.Error() != test.wantError {
+				t.Fatalf("AcceptEpoch: got %v, want %q", refusal, test.wantError)
 			}
 			view, err := owner.Current()
 			if err != nil || view.Conflicting != test.conflict || view.Digest != genesis.Digest {
@@ -93,20 +117,17 @@ func TestClosedOfflineCurrentConflictPersistsOnlyAuthenticatedEvidence(t *testin
 			if err := owner.Close(); err != nil {
 				t.Fatal(err)
 			}
-			owner, err = state2.Open(config)
-			if err != nil {
-				t.Fatal(err)
-			}
+			owner = open()
 			view, err = owner.Current()
 			if err != nil || view.Conflicting != test.conflict || view.Digest != genesis.Digest {
 				t.Fatalf("reopen lost identity/conflict: epoch=%d conflict=%t err=%v", view.Epoch, view.Conflicting, err)
 			}
 			_, err = owner.AcceptEpoch(context.Background(), successor.Raw, successor.inputs, successor.Materials)
-			if test.conflict && err == nil {
-				t.Fatal("successor erased retained conflict")
+			if test.conflict && (err == nil || err.Error() != "network state has a persistent conflict") {
+				t.Fatalf("successor after signed conflict: got %v, want persistent conflict", err)
 			}
 			if !test.conflict && err != nil {
-				t.Fatalf("unauthenticated input poisoned successor acceptance: %v", err)
+				t.Fatalf("rejected input poisoned successor acceptance: %v", err)
 			}
 		})
 	}
