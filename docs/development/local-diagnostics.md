@@ -674,6 +674,18 @@ not the collector or supervised command. Manual refresh remains available.
 The RSS plot uses at most 1000 maximum-per-bucket points on observed UTC; peak
 facts remain over the admitted sample history. The plot is not test timing.
 
+Automatic and manual refresh use one read-only `GET /refresh` request for the
+saved runs. Each request reopens the bounded history of the current run. One
+pass supplies report facts, the last filtered sample and RSS bucket peaks.
+The time axis spans the first and last observed RSS, including zero. The
+comparison uses its own assessment at the same reference time. Nothing is
+cached across refreshes. A missing or malformed summary does not hide a
+readable plot. A truncated history makes the plot unavailable while the
+report retains valid observations and marks the gap. A terminal count mismatch
+alone does not suppress the plot. The separate `/report`, `/summary` and
+`/samples` views remain available. This does not synchronize writes across
+files or bind the separate live Connection observation to a saved run.
+
 Export is browser-local and bounded to 256 KiB. The operator must open a visible
 JSON preview before download or copying. A browser download request is not
 a save receipt; copying the same preview is the fallback. That preview is frozen across automatic refresh;
