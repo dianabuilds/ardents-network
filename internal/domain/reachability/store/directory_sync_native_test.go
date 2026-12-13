@@ -265,10 +265,19 @@ func TestStoppedRecordInspection(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if err := c.files[storeTargetName(key)].file.Close(); err != nil {
+	pin := c.files[storeTargetName(key)].file
+	if err := pin.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := inspectStoreCustody(c, &lease, cfg.Root); !errors.Is(err, os.ErrClosed) {
-		t.Fatal("accepted readable path after losing original pin", err)
+	// Windows reports GetFileType on an invalid handle. Compare with the
+	// original file's own Stat failure, including the operation and path.
+	_, statErr := pin.Stat()
+	var want, got *os.PathError
+	if !errors.As(statErr, &want) {
+		t.Fatal("expected a closed pin Stat failure", statErr)
+	}
+	err = inspectStoreCustody(c, &lease, cfg.Root)
+	if !errors.As(err, &got) || got.Op != want.Op || got.Path != want.Path || !errors.Is(got.Err, want.Err) {
+		t.Fatalf("inspection returned %v, want original pin failure %v", err, statErr)
 	}
 }
