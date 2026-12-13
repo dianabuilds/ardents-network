@@ -2,7 +2,10 @@ package introduction
 
 import (
 	"bytes"
+	"encoding/binary"
 	"reflect"
+	"sort"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -31,7 +34,11 @@ func slotSnapshotWireFixture() (slotSnapshot, []byte) {
 
 func TestSlotSnapshotMatchesIndependentCanonicalBytes(t *testing.T) {
 	snapshot, expected := slotSnapshotWireFixture()
-	if got := snapshot.encode(snapshot.entries, snapshot.floor); !bytes.Equal(got, expected) {
+	// The first record survives while the second is inserted.
+	if got := snapshot.encode(expected[:160], [32]byte{8}); !bytes.Equal(got, expected) {
+		t.Fatal("claim changed canonical bytes")
+	}
+	if got := snapshot.encodeSorted(snapshot.entries, snapshot.floor); !bytes.Equal(got, expected) {
 		t.Fatal("canonical binding, sorted hashes or original expiry bytes changed")
 	}
 	decoded := slotSnapshot{binding: snapshot.binding, entries: make(map[[32]byte]time.Time)}
@@ -41,7 +48,7 @@ func TestSlotSnapshotMatchesIndependentCanonicalBytes(t *testing.T) {
 	if decoded.floor != snapshot.floor || !reflect.DeepEqual(decoded.entries, snapshot.entries) {
 		t.Fatal("decoder changed original expiries or the retained time floor")
 	}
-	if got := decoded.encode(decoded.entries, decoded.floor); !bytes.Equal(got, expected) {
+	if got := decoded.encodeSorted(decoded.entries, decoded.floor); !bytes.Equal(got, expected) {
 		t.Fatal("canonical decode changed accepted bytes")
 	}
 }
@@ -71,6 +78,65 @@ func TestSlotSnapshotRefusesDamagedOrReboundBytes(t *testing.T) {
 			if err := decoded.decode(test.change(raw)); err == nil {
 				t.Fatal("damaged or rebound non-reclaim snapshot accepted")
 			}
+		})
+	}
+}
+
+// Independent full-sort oracle retained from the original snapshot writer.
+func (h *slotSnapshot) encodeSorted(entries map[[32]byte]time.Time, floor time.Time) []byte {
+	raw := make([]byte, 0, slotHeaderSize+len(entries)*40)
+	raw = append(raw, "ARDISL01"...)
+	for _, id := range [][32]byte{h.binding.NetworkID, h.binding.ProfileDigest, h.binding.ReceiverNodeID} {
+		raw = append(raw, id[:]...)
+	}
+	raw = binary.BigEndian.AppendUint64(raw, h.binding.ReceiverDutyGeneration)
+	var seconds uint64
+	if !floor.IsZero() {
+		seconds = uint64(floor.Unix())
+	}
+	raw = binary.BigEndian.AppendUint64(raw, seconds)
+	ids := make([][32]byte, 0, len(entries))
+	for id := range entries {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(a, b int) bool { return bytes.Compare(ids[a][:], ids[b][:]) < 0 })
+	for _, id := range ids {
+		raw = append(raw, id[:]...)
+		raw = binary.BigEndian.AppendUint64(raw, uint64(entries[id].Unix()))
+	}
+	return raw
+}
+
+// Compare encoding alone after Claim has built the live map.
+func BenchmarkClaimEncoding(b *testing.B) {
+	for _, count := range []int{1, 128, 1023} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			h, _ := slotSnapshotWireFixture()
+			h.entries = make(map[[32]byte]time.Time, count+1)
+			expiry := h.floor.Add(time.Minute)
+			for i := 1; i <= count; i++ {
+				var key [32]byte
+				binary.BigEndian.PutUint64(key[:], uint64(i)<<54)
+				h.entries[key] = expiry
+			}
+			previous := h.encodeSorted(h.entries, h.floor)
+			digest := [32]byte{128, 1}
+			h.entries[digest] = expiry
+			if !bytes.Equal(h.encode(previous, digest), h.encodeSorted(h.entries, h.floor)) {
+				b.Fatal("encoding differs")
+			}
+			b.Run("sort", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					h.encodeSorted(h.entries, h.floor)
+				}
+			})
+			b.Run("insert", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					h.encode(previous, digest)
+				}
+			})
 		})
 	}
 }
