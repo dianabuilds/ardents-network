@@ -69,7 +69,7 @@ func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, 
 		result.ServiceCleanup = serviceErr
 	}()
 	for {
-		if err := owner.advance(); err != nil {
+		if err := owner.ctx.Err(); err != nil {
 			return PublisherWorkerResult{Exchange: err}
 		}
 		if incoming == nil && len(owner.streams) == 0 {
@@ -79,6 +79,7 @@ func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, 
 		if len(owner.streams) < publisherOpenLimit {
 			admissions = incoming
 		}
+		var changed *publisherStream
 		select {
 		case <-ctx.Done():
 			return PublisherWorkerResult{Exchange: ctx.Err()}
@@ -86,6 +87,7 @@ func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, 
 			if err := owner.finishSnapshotRead(read); err != nil {
 				return PublisherWorkerResult{Exchange: err, SnapshotRead: read.err}
 			}
+			changed = owner.byID[read.id]
 		case stream, ok := <-admissions:
 			if !ok {
 				incoming = nil
@@ -95,10 +97,12 @@ func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, 
 				return PublisherWorkerResult{Exchange: errors.New("document Publisher received an absent Connection")}
 			}
 			owner.streams = append(owner.streams, owner.startStream(stream))
+			continue
 		case event := <-owner.events:
 			if err := owner.fromService(event); err != nil {
 				return PublisherWorkerResult{Exchange: err}
 			}
+			changed = event.stream
 		case event := <-owner.frames:
 			if event.err != nil {
 				return PublisherWorkerResult{Exchange: errors.New("document Publisher worker exchange was interrupted")}
@@ -106,6 +110,10 @@ func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, 
 			if err := owner.fromWorker(event.frame); err != nil {
 				return PublisherWorkerResult{Exchange: err}
 			}
+			changed = owner.byID[event.frame.id]
+		}
+		if err := owner.advance(changed); err != nil {
+			return PublisherWorkerResult{Exchange: err}
 		}
 	}
 }
@@ -136,7 +144,7 @@ type publisherStream struct {
 	queued        int
 }
 
-func (owner *publisherConnections) advance() error {
+func (owner *publisherConnections) advance(stream *publisherStream) error {
 	if owner.ctx.Err() != nil {
 		return owner.ctx.Err()
 	}
@@ -144,97 +152,97 @@ func (owner *publisherConnections) advance() error {
 	if owner.source != nil {
 		minimumWrite = publisherSnapshotWriteLimit
 	}
-	// A later stream can release capacity for an earlier request. Keep the
-	// first ready requests in admission order until all releases are known.
-	var candidates [publisherActiveLimit]*publisherStream
-	ready := candidates[:0]
-	for index := 0; index < len(owner.streams); {
-		stream := owner.streams[index]
-		if stream.id != 0 && !stream.failed && !stream.writePending && !stream.responseEOF {
-			if stream.queued >= minimumWrite || (stream.queued > 0 && stream.workerEOF) {
-				var body []byte
-				if owner.source != nil {
-					// The joined Service writer borrows the queue prefix. The
-					// remaining worker credit covers only its unborrowed tail.
-					size := min(stream.queued, publisherSnapshotWriteLimit)
-					body = stream.queue[:size:size]
-				} else {
-					size := min(stream.queued, workerFrameLimit)
-					body = make([]byte, size)
-					first := copy(body, stream.queue[stream.head:min(stream.head+size, len(stream.queue))])
-					copy(body[first:], stream.queue[:size-first])
-					stream.head = (stream.head + size) % len(stream.queue)
-				}
-				stream.queued -= len(body)
-				stream.writePending, stream.writeSize = true, uint32(len(body))
-				stream.io.writes <- publisherWrite{body: body}
-			} else if stream.queued == 0 && stream.workerEOF {
-				stream.writePending = true
-				stream.io.writes <- publisherWrite{eof: true}
-			}
-		}
-		if stream.workerEOF && !stream.workerClosed && (stream.failed || stream.responseEOF && stream.remoteClean) {
-			terminal := byte(0)
-			if stream.failed {
-				terminal = 1
-			}
-			if err := owner.frame(workerFrame{kind: 5, id: stream.id, body: []byte{terminal}}); err != nil {
-				return err
-			}
-			stream.workerClosed = true
-			if stream.failed {
-				stream.io.close()
+	if stream.id != 0 && !stream.failed && !stream.writePending && !stream.responseEOF {
+		if stream.queued >= minimumWrite || (stream.queued > 0 && stream.workerEOF) {
+			var body []byte
+			if owner.source != nil {
+				// The joined Service writer borrows the queue prefix. The
+				// remaining worker credit covers only its unborrowed tail.
+				size := min(stream.queued, publisherSnapshotWriteLimit)
+				body = stream.queue[:size:size]
 			} else {
-				stream.io.finish()
+				size := min(stream.queued, workerFrameLimit)
+				body = make([]byte, size)
+				first := copy(body, stream.queue[stream.head:min(stream.head+size, len(stream.queue))])
+				copy(body[first:], stream.queue[:size-first])
+				stream.head = (stream.head + size) % len(stream.queue)
 			}
+			stream.queued -= len(body)
+			stream.writePending, stream.writeSize = true, uint32(len(body))
+			stream.io.writes <- publisherWrite{body: body}
+		} else if stream.queued == 0 && stream.workerEOF {
+			stream.writePending = true
+			stream.io.writes <- publisherWrite{eof: true}
 		}
-		if stream.ioClosed && !stream.sourceReading && (stream.id == 0 || stream.workerClosed) {
-			if stream.id != 0 {
-				delete(owner.byID, stream.id)
-				owner.active--
-			}
-			clear(stream.queue)
-			clear(stream.sourceBuffer)
-			stream.sourceBuffer, stream.sourcePending = nil, nil
-			owner.streams = slices.Delete(owner.streams, index, index+1)
-			continue
-		}
-		if stream.id == 0 && stream.requestReady && !stream.failed && len(ready) < cap(ready) {
-			ready = append(ready, stream)
-		}
-		index++
 	}
-	for _, stream := range ready {
-		if owner.active >= publisherActiveLimit {
-			break
+	if stream.workerEOF && !stream.workerClosed && (stream.failed || stream.responseEOF && stream.remoteClean) {
+		terminal := byte(0)
+		if stream.failed {
+			terminal = 1
 		}
-		if owner.lastID > math.MaxUint32-2 {
-			return errors.New("document Publisher stream IDs are exhausted")
+		if err := owner.frame(workerFrame{kind: 5, id: stream.id, body: []byte{terminal}}); err != nil {
+			return err
 		}
-		if owner.lastID == 0 {
-			owner.lastID = 1
+		stream.workerClosed = true
+		if stream.failed {
+			stream.io.close()
 		} else {
-			owner.lastID += 2
+			stream.io.finish()
 		}
-		stream.id = owner.lastID
-		stream.receiveCredit, stream.sendCredit = workerCredit, workerCredit-uint32(len(stream.request))
-		stream.queue = make([]byte, workerCredit)
-		owner.byID[stream.id] = stream
-		owner.active++
-		if err := owner.frame(workerFrame{kind: 1, id: stream.id}); err != nil {
-			return err
+	}
+	if stream.ioClosed && !stream.sourceReading && (stream.id == 0 || stream.workerClosed) {
+		if stream.id != 0 {
+			delete(owner.byID, stream.id)
+			owner.active--
 		}
-		if len(stream.request) > 0 {
-			if err := owner.frame(workerFrame{kind: 2, id: stream.id, body: stream.request}); err != nil {
-				return err
+		clear(stream.queue)
+		clear(stream.sourceBuffer)
+		stream.sourceBuffer, stream.sourcePending = nil, nil
+		index := slices.Index(owner.streams, stream)
+		owner.streams = slices.Delete(owner.streams, index, index+1)
+		// One event can free at most one active slot. Only a full
+		// worker could have ready requests waiting before this event.
+		if stream.id == 0 || owner.active != publisherActiveLimit-1 {
+			return nil
+		}
+		stream = nil
+		for _, waiting := range owner.streams {
+			if waiting.id == 0 && waiting.requestReady && !waiting.failed {
+				stream = waiting
+				break
 			}
 		}
-		stream.request = nil
-		if err := owner.frame(workerFrame{kind: 4, id: stream.id}); err != nil {
+		if stream == nil {
+			return nil
+		}
+	} else if stream.id != 0 || !stream.requestReady || stream.failed || owner.active >= publisherActiveLimit {
+		return nil
+	}
+
+	// With spare capacity every earlier ready request already has an ID.
+	if owner.lastID > math.MaxUint32-2 {
+		return errors.New("document Publisher stream IDs are exhausted")
+	}
+	if owner.lastID == 0 {
+		owner.lastID = 1
+	} else {
+		owner.lastID += 2
+	}
+	stream.id = owner.lastID
+	stream.receiveCredit, stream.sendCredit = workerCredit, workerCredit-uint32(len(stream.request))
+	stream.queue = make([]byte, workerCredit)
+	owner.byID[stream.id] = stream
+	owner.active++
+	if err := owner.frame(workerFrame{kind: 1, id: stream.id}); err != nil {
+		return err
+	}
+	if len(stream.request) > 0 {
+		if err := owner.frame(workerFrame{kind: 2, id: stream.id, body: stream.request}); err != nil {
 			return err
 		}
 	}
-	return nil
+	stream.request = nil
+	return owner.frame(workerFrame{kind: 4, id: stream.id})
 }
 
 func (owner *publisherConnections) frame(frame workerFrame) error {
