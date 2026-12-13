@@ -44,6 +44,7 @@ def resources(observations, roles):
     require(type(observations) is dict and observations.keys() == set(roles),
             "missing or unexpected role")
     totals = {}
+    seen_cohorts = set()
     for role, samples in observations.items():
         require(type(samples) is list and len(samples) >= 3, "need start, active and settled samples")
         last_time = -1
@@ -58,6 +59,8 @@ def resources(observations, roles):
             rss = number(sample["rss_kib"])
             if index == 0:
                 cohort = digest(sample["cohort"])
+                require(cohort not in seen_cohorts, "shared cohort across roles")
+                seen_cohorts.add(cohort)
                 initial_cpu, initial_rss = cpu, rss
             require(at > last_time and cpu >= last_cpu and sample["cohort"] == cohort,
                     "unordered sample, CPU reset or replaced role")
@@ -114,9 +117,9 @@ def collect(records, plan, build):
         direct = phase in ("before", "after")
         extra = " exchange_ok" if direct else " outcome"
         if phase == "warm":
-            extra += " since_cold_ns"
+            extra += " since_cold_ns publication"
         if phase == "file":
-            extra += " resources"
+            extra += " resources publication"
         fields(row, "build profile phase index bytes sha256 timing" + extra)
         require(row["build"] == build and row["profile"] == plan["profile"],
                 "mixed revision, artifact or profile")
@@ -133,10 +136,16 @@ def collect(records, plan, build):
         else:
             require(row["timing"]["AfterLast"] > 0, "missing CLI completion timing")
             result = row["outcome"]
-            fields(result, "publish_exit reader_exit clean_terminals joined withdrawn reserved_bytes")
-            require(number(result["publish_exit"]) == number(result["reader_exit"]) == 0 and
-                    number(result["clean_terminals"]) == 1 and result["joined"] is True and
-                    result["withdrawn"] is True and number(result["reserved_bytes"]) == 0, "unsuccessful completion")
+            fields(result, "reader_exit clean_terminals")
+            require(number(result["reader_exit"]) == 0 and number(result["clean_terminals"]) == 1,
+                    "unsuccessful completion")
+        # Each pair keeps its publication live across both reads.
+        if phase in ("warm", "file"):
+            publication = row["publication"]
+            fields(publication, "publish_exit joined withdrawn reserved_bytes")
+            require(number(publication["publish_exit"]) == 0 and publication["joined"] is True and
+                    publication["withdrawn"] is True and number(publication["reserved_bytes"]) == 0,
+                    "unsuccessful publication or cleanup")
         if phase == "warm":
             require(NS <= number(row["since_cold_ns"]) <= 30 * NS, "warm interval outside 1–30 s")
         return row, measured

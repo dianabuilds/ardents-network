@@ -32,8 +32,8 @@ def batch():
             return dict(build=build, profile=plan["profile"], phase=phase, index=index,
                         bytes=size, sha256=digest, timing=timing)
 
-        done = dict(publish_exit=0, reader_exit=0, clean_terminals=1, joined=True, withdrawn=True,
-                    reserved_bytes=0)
+        done = dict(reader_exit=0, clean_terminals=1)
+        publication = dict(publish_exit=0, joined=True, withdrawn=True, reserved_bytes=0)
         for index in range(plan["pairs"]):
             # Reverse order and one high outlier. A single output write has no body rate.
             delay = (20 - index) * 1_000_000
@@ -42,17 +42,20 @@ def batch():
             yield dict(cold, outcome=done)
             warm = observation("warm", 65536, plan["small_sha256"], delay,
                                1_000_000, 32768, 3_000_000, index)
-            yield dict(warm, since_cold_ns=SECOND, outcome=done)
+            yield dict(warm, since_cold_ns=SECOND, outcome=done, publication=publication)
         for phase, duration in (("before", 1_100_000_000), ("file", 2 * SECOND), ("after", SECOND)):
             row = observation(phase, 33 * MIB, plan["bulk_sha256"], 17_000_000, duration,
                               32 * MIB, 7_000_000 if phase == "file" else 0)
             if phase == "file":
-                row.update(outcome=done, resources={})
+                row.update(outcome=done, publication=publication, resources={})
                 for role, scale in (("reader", 1), ("publisher", 2)):
+                    # Identical local accounting IDs on distinct fixture hosts.
+                    host = "guest-a" if role == "reader" else "guest-b"
+                    cohort = hashlib.sha256(f"{host}/42".encode()).hexdigest()
                     row["resources"][role] = [
                         dict(phase=("start", "active", "active", "settled")[i], index=i,
                              at_ns=i * SECOND, cpu_us=300 + i * 11_000_000 * scale,
-                             rss_kib=rss * scale, cohort=hashlib.sha256(role.encode()).hexdigest())
+                             rss_kib=rss * scale, cohort=cohort)
                         for i, rss in enumerate([1024, 8192, 6144, 2048])]
             else:
                 row["exchange_ok"] = True
@@ -115,9 +118,40 @@ class FileMeasurements(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "drift"):
             reduce_rows(rows)
 
+    def test_disjoint_role_accounting(self):
+        for identical in (False, True):
+            rows = copy.deepcopy(self.rows)
+            roles = rows[-2]["resources"]
+            if identical:
+                roles["publisher"] = copy.deepcopy(roles["reader"])
+            else:
+                for sample in roles["publisher"]:
+                    sample["cohort"] = roles["reader"][0]["cohort"]
+            with self.subTest(identical=identical), self.assertRaisesRegex(ValueError, "shared cohort"):
+                reduce_rows(rows)
+
+        # Equal readings are possible. Distinguish the hosts even with the same local ID.
+        rows = copy.deepcopy(self.rows)
+        roles = rows[-2]["resources"]
+        for reader, publisher in zip(roles["reader"], roles["publisher"]):
+            publisher.update(cpu_us=reader["cpu_us"], rss_kib=reader["rss_kib"])
+        result = reduce_rows(rows)["candidate"]["file"]["roles"]
+        self.assertEqual(result["reader"], result["publisher"])
+
+    def test_shared_publication_finishes_after_warm(self):
+        rows = copy.deepcopy(self.rows)
+        self.assertNotIn("publication", rows[1])
+        self.assertEqual(set(rows[1]["outcome"]), {"reader_exit", "clean_terminals"})
+        reduce_rows(rows)
+        rows[1]["publication"] = rows[2].pop("publication")
+        with self.assertRaises(ValueError):
+            reduce_rows(rows)
+
     def test_incomplete_or_inconsistent(self):
         for name, change in {
             "no candidate": lambda r: r.__delitem__(slice(44, None)),
+            "missing pair result": lambda r: r[2].pop("publication"),
+            "pair withdrawal failed": lambda r: r[2]["publication"].update(withdrawn=False),
             "missing warm": lambda r: r.pop(2),
             "duplicate attempt": lambda r: r.insert(2, r[1]),
             "wrong index": lambda r: r[2].update(index=1),
@@ -135,16 +169,16 @@ class FileMeasurements(unittest.TestCase):
                                                           LongestGap=0, LongestGapOffset=0, Windows=0),
             "exchange failed": lambda r: r[-1].update(exchange_ok=False),
             "no window": lambda r: r[-1]["timing"].update(Windows=0),
-            "withdrawal": lambda r: r[-2]["outcome"].update(withdrawn=False),
+            "withdrawal": lambda r: r[-2]["publication"].update(withdrawn=False),
             "drift": lambda r: r[-3]["timing"].update(Elapsed=1_100_000_001),
             "gap": lambda r: r[-2]["timing"].update(LongestGapOffset=33 * MIB),
             "exit missing": lambda r: r[2]["outcome"].pop("reader_exit"),
-            "publisher failure": lambda r: r[-2]["outcome"].update(publish_exit=2),
+            "publisher failure": lambda r: r[-2]["publication"].update(publish_exit=2),
             "failed tail": lambda r: r[1]["outcome"].update(reader_exit=1),
             "boolean exit": lambda r: r[-2]["outcome"].update(reader_exit=False),
             "no terminal": lambda r: r[-2]["outcome"].update(clean_terminals=0),
-            "unjoined": lambda r: r[-2]["outcome"].update(joined=False),
-            "reserve": lambda r: r[-2]["outcome"].update(reserved_bytes=1),
+            "unjoined": lambda r: r[-2]["publication"].update(joined=False),
+            "reserve": lambda r: r[-2]["publication"].update(reserved_bytes=1),
             "missing role": lambda r: r[-2]["resources"].pop("publisher"),
             "CPU reset": lambda r: r[-2]["resources"]["reader"][-1].update(cpu_us=0),
             "changed cohort": lambda r: r[-2]["resources"]["reader"][-1].update(cohort="1" * 64),

@@ -102,8 +102,13 @@ private material out of the projection.
    65,536-byte file. Record bootstrap separately. Cold requires no cached
    destination, token stock or prepared prefix. Preserve durable floors.
    Warm opens a new Connection in the same context 1–30 seconds after that
-   verified read, without an open Connection or reserved JOIN. Prove those
-   conditions separately. A repeated CLI invocation alone cannot establish
+   verified read, without an open Connection or reserved JOIN. Keep the same
+   publication live through both reads. Each outcome covers just the Reader
+   exit and its clean Terminal. Only after the warm read does the controller
+   withdraw and join, attaching the shared publication result to the warm row.
+   The publish command may already have returned while the Publisher remains
+   active. Neither withdrawal nor Publisher shutdown precedes the warm read.
+   Prove those conditions separately. A repeated CLI invocation alone cannot establish
    temperature. The example's 20 pairs exercise nearest rank. Qualification
    requires 1,000 pairs per run, three declared seeds and the prescribed pacing.
 2. For each read project integer nanoseconds and byte counts from JourneyTiming.
@@ -133,6 +138,12 @@ private material out of the projection.
    interval, excluding both controls. Record ordered start, active and settled
    samples for Reader, Publisher and every other declared role. Retain a
    stable accounting scope per role including workers, helpers and CLI.
+   For each transfer use a cohort digest of the fixture host alias and local
+   accounting scope identity including its generation, with unambiguous
+   encoding. Equal local numbers on different hosts identify different scopes.
+   Bind the digest to the scope independently of the role name and counters.
+   Reusing a cohort across roles in a transfer always fails. Distinct digests
+   cannot prove disjoint processes. Verify membership on the host.
    Sample cumulative CPU microseconds including retired children, and sum
    concurrent process RSS in KiB. Divide CPU delta in seconds by 33 verified
    MiB once. Report initial, maximum sampled and settled absolute RSS.
