@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/generation"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 )
 
@@ -121,7 +123,7 @@ func sealPlatformGeneration(ctx context.Context, request Request, authorization 
 	if err != nil {
 		return err
 	}
-	for _, name := range generation.Names() {
+	for _, name := range generationWriteOrder(frozen) {
 		if _, err := owned.CreateFile(ctx, name); err != nil {
 			return err
 		}
@@ -174,6 +176,17 @@ func sealPlatformGeneration(ctx context.Context, request Request, authorization 
 		return err
 	}
 	return errors.Join(handle.Sync(), syncDirectDirectory(filepath.Dir(directory)), ctx.Err())
+}
+
+// Each later CreateFile and Write rechecks completed bytes. Both staging
+// paths require a fresh root and refuse partial attempts, so only the physical
+// writes use size order. Keep canonical inventory order for equal sizes.
+func generationWriteOrder(frozen map[string][]byte) []string {
+	names := generation.Names()
+	slices.SortStableFunc(names, func(a, b string) int {
+		return cmp.Compare(len(frozen[a]), len(frozen[b]))
+	})
+	return names
 }
 
 func observeVacantPlatformRoot(path string, uid, gid uint32) (result rootIdentity, returnedErr error) {
