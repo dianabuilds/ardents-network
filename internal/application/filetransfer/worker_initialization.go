@@ -102,6 +102,23 @@ func readWorkerFrame(input io.Reader, scratch ...*[workerFrameLimit]byte) (worke
 	return frame, nil
 }
 
+func (owner *workerMultiplexer) readFrame(input io.Reader) (workerFrame, error) {
+	if !owner.initial.sourced {
+		return readWorkerFrame(input)
+	}
+	frame, size, err := readWorkerFrameHeader(input)
+	if err != nil {
+		return workerFrame{}, err
+	}
+	if frame.kind == sourceBlockFrame && size > 0 {
+		frame.body, err = owner.blocks.read(input, size)
+	} else {
+		frame.body = make([]byte, size)
+		_, err = io.ReadFull(input, frame.body)
+	}
+	return frame, err
+}
+
 func readWorkerFrameHeader(input io.Reader) (workerFrame, uint32, error) {
 	var header [9]byte
 	if _, err := io.ReadFull(input, header[:]); err != nil {

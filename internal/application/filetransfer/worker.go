@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 )
 
+const workerStreamLimit = 256
+const workerOutgoingLimit = 64
 const workerCredit = 64 << 10
 
 type workerStream struct {
@@ -30,6 +32,7 @@ type workerStream struct {
 }
 
 type workerMultiplexer struct {
+	blocks          snapshotBuffers
 	initial         workerInitialization
 	streams         map[uint32]*workerStream
 	order           []uint32
@@ -65,13 +68,17 @@ func RunWorker(ctx context.Context, attachment io.ReadWriteCloser, mode WorkerMo
 	owner := workerMultiplexer{initial: initial, streams: make(map[uint32]*workerStream)}
 	frames := make(chan workerFrame)
 	failures := make(chan error, 2)
-	outgoing := make(chan workerFrame, 64)
+	outgoing := make(chan workerFrame, workerOutgoingLimit)
+	if initial.sourced {
+		// One block per stream, the outgoing queue, the writer and the reader.
+		owner.blocks.free = make(chan []byte, workerStreamLimit+cap(outgoing)+2)
+	}
 	var work sync.WaitGroup
 	work.Add(2)
 	go func() {
 		defer work.Done()
 		for {
-			frame, err := readWorkerFrame(attachment)
+			frame, err := owner.readFrame(attachment)
 			if err != nil {
 				failures <- err
 				return
@@ -79,6 +86,9 @@ func RunWorker(ctx context.Context, attachment io.ReadWriteCloser, mode WorkerMo
 			select {
 			case frames <- frame:
 			case <-lifetime.Done():
+				if initial.sourced && frame.kind == sourceBlockFrame {
+					owner.blocks.release(frame.body)
+				}
 				return
 			}
 		}
@@ -88,10 +98,12 @@ func RunWorker(ctx context.Context, attachment io.ReadWriteCloser, mode WorkerMo
 		for {
 			select {
 			case frame := <-outgoing:
-				if frame.current != nil && frame.current.closed.Load() {
-					continue
+				var err error
+				if frame.current == nil || !frame.current.closed.Load() {
+					err = writeWorkerFrame(attachment, frame)
 				}
-				if err := writeWorkerFrame(attachment, frame); err != nil {
+				owner.releaseOutput(frame)
+				if err != nil {
 					failures <- err
 					return
 				}
@@ -100,7 +112,20 @@ func RunWorker(ctx context.Context, attachment io.ReadWriteCloser, mode WorkerMo
 			}
 		}
 	}()
-	defer func() { cancel(); _ = attachment.Close(); work.Wait() }()
+	defer func() {
+		cancel()
+		_ = attachment.Close()
+		work.Wait()
+		if initial.sourced {
+			close(outgoing)
+			for frame := range outgoing {
+				owner.releaseOutput(frame)
+			}
+			for _, stream := range owner.streams {
+				owner.blocks.release(stream.output)
+			}
+		}
+	}()
 	for {
 		// Receiving input can change order. Only the send case commits this selection.
 		index, next, available := owner.nextFrame()
@@ -115,6 +140,9 @@ func RunWorker(ctx context.Context, attachment io.ReadWriteCloser, mode WorkerMo
 			return err
 		case frame := <-frames:
 			complete, err := owner.receive(frame)
+			if err != nil && initial.sourced && frame.kind == sourceBlockFrame {
+				owner.blocks.release(frame.body)
+			}
 			if err != nil || complete {
 				return err
 			}
@@ -126,7 +154,7 @@ func RunWorker(ctx context.Context, attachment io.ReadWriteCloser, mode WorkerMo
 
 func (owner *workerMultiplexer) receive(frame workerFrame) (bool, error) {
 	if frame.kind == 1 {
-		if frame.id%2 != 1 || frame.id <= owner.lastID || len(owner.streams) >= 256 || (owner.initial.mode == ReaderWorker && frame.id != 1) {
+		if frame.id%2 != 1 || frame.id <= owner.lastID || len(owner.streams) >= workerStreamLimit || (owner.initial.mode == ReaderWorker && frame.id != 1) {
 			return false, errors.New("document worker stream admission is invalid")
 		}
 		stream := &workerStream{id: frame.id, receiveCredit: workerCredit, sendCredit: workerCredit}
@@ -213,6 +241,9 @@ func (owner *workerMultiplexer) receive(frame workerFrame) (bool, error) {
 			return true, nil
 		}
 		stream.closed.Store(true)
+		if owner.initial.sourced {
+			owner.blocks.release(stream.output)
+		}
 		delete(owner.streams, frame.id)
 		for index, id := range owner.order {
 			if id == frame.id {
