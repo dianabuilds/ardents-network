@@ -218,7 +218,7 @@ func (s *storeState) checkIdentity() error {
 	if err != nil {
 		return ErrUnavailable
 	}
-	names, readErr := directory.Readdirnames(-1)
+	names, readErr := directory.Readdirnames(4)
 	closeErr := directory.Close()
 	if readErr != nil || closeErr != nil || len(names) != 3 {
 		return ErrUnavailable
@@ -253,9 +253,9 @@ func openStorage(ctx context.Context, path string, b Binding, fault func(string)
 	if err != nil {
 		return Store{}, ErrUnavailable
 	}
-	names, readErr := directory.Readdirnames(-1)
+	names, readErr := directory.Readdirnames(len(retainedFiles) + 1)
 	closeErr := directory.Close()
-	if readErr != nil || closeErr != nil || len(names) != 3 {
+	if readErr != nil || closeErr != nil || len(names) != len(retainedFiles) {
 		return Store{}, ErrUnavailable
 	}
 	for _, name := range retainedFiles {

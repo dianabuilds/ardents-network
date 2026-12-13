@@ -61,7 +61,7 @@ func openStoreMode(input Config, ctx context.Context, fresh, retained bool, conf
 		if err := validateRootPermissions(root); err != nil {
 			return nil, err
 		}
-		entries, err := os.ReadDir(root)
+		entries, err := durablefile.ReadDirectory(root, 1)
 		if err != nil || len(entries) != 0 {
 			return nil, errors.Join(errors.New("local role initialization requires a vacant root"), err)
 		}
@@ -102,7 +102,7 @@ func openStoreMode(input Config, ctx context.Context, fresh, retained bool, conf
 		}
 	}()
 	if fresh {
-		entries, err := os.ReadDir(root)
+		entries, err := durablefile.ReadDirectory(root, 2)
 		if err != nil || len(entries) != 1 || entries[0].Name() != rootLockName {
 			return nil, errors.Join(errors.New("local role initialization root changed"), err)
 		}

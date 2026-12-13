@@ -169,14 +169,8 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		}
 		// This new composition cannot adopt another owner's token history by
 		// hiding its marker beneath fresh child roots.
-		entries, err := os.ReadDir(plan.ApplicationTokenRoot)
-		if err != nil {
-			return phase, errors.Join(ErrUnavailable, err)
-		}
-		for _, entry := range entries {
-			if (entry.Name() != "reader" && entry.Name() != "publisher") || !entry.IsDir() {
-				return phase, errors.New("foreign token history")
-			}
+		if err := checkStockDirectory(plan.ApplicationTokenRoot); err != nil {
+			return phase, err
 		}
 		root := filepath.Join(plan.ApplicationTokenRoot, name)
 		holder, err := openParticipantStock(root, role, observe, check)
@@ -414,6 +408,34 @@ func runParticipant(ctx context.Context, cancel context.CancelFunc, waitNetwork 
 	}
 	cancel()
 	return errors.Join(ErrUnavailable, failure, <-network)
+}
+
+func checkStockDirectory(path string) error {
+	directory, err := os.Open(path)
+	if err != nil {
+		return errors.Join(ErrUnavailable, err)
+	}
+	entries, err := directory.ReadDir(3)
+	for err == nil && len(entries) < 3 {
+		var more []os.DirEntry
+		more, err = directory.ReadDir(3 - len(entries))
+		entries = append(entries, more...)
+	}
+	if err == io.EOF {
+		err = nil
+	}
+	if err = errors.Join(err, directory.Close()); err != nil {
+		return errors.Join(ErrUnavailable, err)
+	}
+	if len(entries) > 2 {
+		return errors.New("foreign token history")
+	}
+	for _, entry := range entries {
+		if (entry.Name() != "reader" && entry.Name() != "publisher") || !entry.IsDir() {
+			return errors.New("foreign token history")
+		}
+	}
+	return nil
 }
 
 // openParticipantStock cannot reconstruct a lost role directory or journal.

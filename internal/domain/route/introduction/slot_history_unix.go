@@ -88,6 +88,15 @@ func InitializeHistory(root string, binding Binding, fact *spending.FreshRoot) (
 	return openHistory(root, binding, fact, syncHistory)
 }
 
+// A fresh root only needs proof of vacancy. Reopen and identity checks
+// require both retained members and a probe for any third entry.
+func historyEntries(root string, fresh bool) ([]os.DirEntry, error) {
+	if fresh {
+		return durablefile.ReadDirectory(root, 1)
+	}
+	return durablefile.ReadDirectory(root, 3)
+}
+
 func openHistory(root string, binding Binding, fact *spending.FreshRoot, syncRoot func(int) error) (_ *History, result error) {
 	if !pathsyntax.IsCleanAbsolute(root) || binding.NetworkID == [32]byte{} || binding.ProfileDigest == [32]byte{} || binding.ReceiverNodeID == [32]byte{} || binding.ReceiverDutyGeneration == 0 {
 		return nil, errors.New("introduction history binding invalid")
@@ -96,7 +105,7 @@ func openHistory(root string, binding Binding, fact *spending.FreshRoot, syncRoo
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return nil, errors.Join(errors.New("introduction history private root unavailable"), err)
 	}
-	names, err := os.ReadDir(root)
+	names, err := historyEntries(root, fact != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +277,7 @@ func (files *historyFiles) verify(expected []byte) error {
 	if err != nil || heldErr != nil || !durablefile.SameFileIdentity(files.rootInfo, root) || !durablefile.SameFileIdentity(files.rootInfo, heldRoot) {
 		return errors.Join(errors.New("introduction original root changed or lost"), err, heldErr)
 	}
-	names, err := os.ReadDir(filepath.Dir(files.path))
+	names, err := historyEntries(filepath.Dir(files.path), false)
 	if err != nil || len(names) != 2 {
 		return errors.Join(errors.New("introduction history members changed or lost"), err)
 	}
