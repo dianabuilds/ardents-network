@@ -140,7 +140,7 @@ a child or sibling package an import.
 | internal/domain/endpoint | internal/domain/admission/receiving | `connection_accepted_request_installed_linux_test.go`, `installed_route_fixture_linux_test.go`, `network_admission_fixture_linux_test.go`, `permission_bootstrap_native_linux_test.go`, `publication_installed_linux_test.go`, `route_issuer_fixture_linux_test.go` |
 | internal/domain/endpoint | internal/domain/admission/token | `connection_installed_linux_test.go`, `publication_installed_linux_test.go` |
 | internal/domain/endpoint | internal/domain/connection | `connection_accepted_request_installed_linux_test.go`, `connection_authority_linux_test.go`, `connection_installed_linux_test.go`, `connection_response_loss_linux_test.go` |
-| internal/domain/endpoint | internal/domain/endpoint/session | `execution_installed_linux_test.go`, `installed_route_fixture_linux_test.go`, `publication_installed_linux_test.go` |
+| internal/domain/endpoint | internal/domain/endpoint/session | `execution_installed_linux_test.go`, `installed_route_fixture_linux_test.go`, `permission_bootstrap_native_linux_test.go`, `publication_installed_linux_test.go` |
 | internal/domain/endpoint | internal/domain/network/duty | `history_preparation_linux.go`, `history_preparation_linux_test.go` |
 | internal/domain/endpoint | internal/domain/network/epoch | `network_admission_fixture_linux_test.go` |
 | internal/domain/endpoint | internal/domain/network/source/servingdeclaration | `source_trust_preparation_linux.go` |
