@@ -494,7 +494,10 @@ waiting for physical I/O may share one observation. State closes that set of
 requests before opening either original file and samples trusted time after
 the reads. A request arriving during a read requires a subsequent read.
 Every caller checks its own work permission. A caller of
-`CurrentRuntimeContext` can withdraw while its round is queued. State
+`CurrentRuntimeContext` can withdraw while waiting for a State writer or while
+its round is queued. A waiting or active writer blocks new observations.
+Writer release only wakes waiting callers to retry the State read lock.
+Withdrawal before acquiring it leaves no pending read. State
 serializes withdrawal and admission under the queue lock and drops a round
 when its last waiter withdraws. Once admitted, each caller retains its State
 read lock until the physical read completes. An uncontended caller reads directly. During contention one

@@ -16,7 +16,7 @@ import (
 // State owns verified-decision admission, finite Source work, and publication order.
 // The durable package holds its exclusive physical root and persisted bytes.
 type State struct {
-	mu                  sync.RWMutex
+	mu                  stateLock
 	profileMu           sync.Mutex
 	runtimeMu           sync.Mutex
 	readingProfile      bool          // runtimeMu
