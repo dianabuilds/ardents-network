@@ -121,3 +121,63 @@ func TestServiceTurnRejectsMismatchBeforeDecision(t *testing.T) {
 		t.Fatal("late replay")
 	}
 }
+
+func TestServiceTurnDeclinedBeforeWrite(t *testing.T) {
+	pub := wire.Continuation{Sender: wire.RolePublisher, Generation: 1, Revision: 9, Until: 600, Recovery: 595, Logical: [32]byte{1}, Attachment: [32]byte{2}, Publication: [32]byte{3}}
+	reader := pub
+	reader.Sender = wire.RoleInitiator
+	var a, b serviceTurn
+	if err := a.propose(pub, 10, 900, 300); err != nil {
+		t.Fatal(err)
+	}
+	offer := a.output
+	a.output = wire.Record{}
+	if err := b.consume(reader, offer, 750, 301); err != nil {
+		t.Fatal(err)
+	}
+	ack := b.output
+	if err := a.consume(pub, ack, 900, 302); err != nil {
+		t.Fatal(err)
+	}
+	final := a.output
+	for _, test := range []struct {
+		base      wire.Continuation
+		turn      serviceTurn
+		duplicate wire.Record
+	}{{reader, b, offer}, {pub, a, ack}} {
+		turn := test.turn
+		pending := *turn.output.Receipt
+		turn.output = wire.Record{}
+		before := turn
+		wrong := pending
+		wrong.Generation++
+		if turn.decline(wrong) == nil || turn != before {
+			t.Fatal("accepted another generation")
+		}
+		// A duplicate arriving during funding must not survive the decision.
+		if err := turn.consume(test.base, test.duplicate, 900, 303); err != nil || turn.output.Receipt == nil {
+			t.Fatal("missing concurrent copy", err)
+		}
+		if err := turn.decline(pending); err != nil {
+			t.Fatal(err)
+		}
+		if !turn.refused || turn.output != (wire.Record{}) || turn.last.Sequence != 0 || turn.covered != 0 || !turn.retryAt.IsZero() {
+			t.Fatal("unwritten receipt had an effect")
+		}
+		decided := turn
+		for _, now := range []int64{304, 599} {
+			if err := turn.consume(test.base, test.duplicate, 900, now); err != nil || turn != decided {
+				t.Fatal("retry restarted payment", err)
+			}
+		}
+		if turn.decline(pending) == nil || turn.consume(test.base, test.duplicate, 900, 600) == nil || turn != decided {
+			t.Fatal("reapplied or extended refusal")
+		}
+		if test.base == reader && turn.consume(reader, final, 900, 305) == nil {
+			t.Fatal("accepted confirmation without local payment")
+		}
+		if test.base == pub && turn.propose(pub, 11, 950, 305) == nil {
+			t.Fatal("restarted declined turn")
+		}
+	}
+}

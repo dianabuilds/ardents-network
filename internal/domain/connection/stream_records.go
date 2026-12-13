@@ -232,13 +232,19 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 			continue
 		}
 		var writeErr error
+		var declined bool
 		if record.Receipt != nil {
-			writeErr = stream.writeServiceReceipt(records, *record.Receipt, &writer)
+			declined, writeErr = stream.writeServiceReceipt(records, *record.Receipt, &writer)
 		} else {
 			writeErr = writer.write(records.physical, record)
 		}
-		result = writeErr
+		if !declined {
+			result = writeErr
+		}
 		err = stream.commit(func() error {
+			if declined {
+				return stream.declineServiceLocked(records, *record.Receipt)
+			}
 			var finishErr error
 			finished, finishErr = stream.finishRecordWriteLocked(records, ticket, record, writeErr)
 			return finishErr
@@ -247,6 +253,10 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 			result = errors.Join(writeErr, err)
 			stream.failRecord(records, result)
 			return
+		}
+		if declined {
+			// No physical write, receipt or deadline change.
+			continue
 		}
 		if finished {
 			return

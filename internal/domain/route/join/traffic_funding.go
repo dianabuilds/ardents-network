@@ -10,6 +10,7 @@ import (
 )
 
 type trafficFunding struct {
+	until   time.Time // Zero for a byte refill.
 	request *framing.TrafficRefill
 	done    chan struct{}
 	err     error
@@ -20,6 +21,12 @@ type trafficFunding struct {
 func (f *trafficFunding) Done() <-chan struct{} { return f.done }
 
 func (f *trafficFunding) Err() error { return f.err }
+
+// A byte refill may have occupied the same slot. Its refusal is not
+// a decision on a later request for time.
+func (f *trafficFunding) refusedThrough(until time.Time) bool {
+	return f.refused && !until.IsZero() && f.until.Equal(until)
+}
 
 // Only consumers of already paid traffic can continue after a confirmed
 // refusal. Coverage and observations retain the actual decision. Keep the
@@ -68,24 +75,36 @@ func (j *Joined) RetentionEnd() time.Time {
 
 // CoverThrough shares the one outstanding refill and its retirement with
 // traffic. A preceding byte refill is joined, never treated as a time receipt.
-func (j *Joined) CoverThrough(ctx context.Context, until time.Time) error {
+// Refused is true only for this JOIN's confirmed no-grant decision. The
+// error remains observable even when previously covered work can continue.
+func (j *Joined) CoverThrough(ctx context.Context, until time.Time) (refused bool, err error) {
 	if ctx == nil || j == nil || j.channel == nil || until != until.UTC().Truncate(time.Second) || until.After(j.retention) || !until.After(j.end) {
-		return errors.New("invalid JOIN renewal bound")
+		return false, errors.New("invalid JOIN renewal bound")
 	}
 	for {
 		if err := errors.Join(ctx.Err(), j.CheckOriginal()); err != nil {
-			return err
+			return false, err
 		}
 		attempt, err := j.prepareFunding(until)
 		if err != nil || attempt == nil {
-			return err
+			return false, err
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
 		case <-attempt.done:
 			if attempt.err != nil {
-				return attempt.err
+				if !attempt.refusedThrough(until) {
+					return false, attempt.err
+				}
+				if current := errors.Join(ctx.Err(), j.CheckOriginal()); current != nil {
+					return false, errors.Join(attempt.err, current)
+				}
+				a := j.acquisition
+				a.mu.Lock()
+				live := a.stream == j && !a.closed && !j.fundingSealed && j.funding == attempt
+				a.mu.Unlock()
+				return live && j.session.Live(), attempt.err
 			}
 		}
 	}
@@ -119,7 +138,7 @@ func (j *Joined) prepareFunding(until time.Time) (*trafficFunding, error) {
 		return nil, nil
 	}
 	request, cancel := framing.NewTrafficRefill(a.ctx, end)
-	attempt := &trafficFunding{request: request, done: make(chan struct{})}
+	attempt := &trafficFunding{until: until, request: request, done: make(chan struct{})}
 	j.funding = attempt
 	go func() {
 		var err error

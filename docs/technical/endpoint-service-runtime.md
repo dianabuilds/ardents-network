@@ -1242,7 +1242,14 @@ replace them.
 Both authenticated role owners keep a logical cancellation context separate
 from their physical TLS Attachment. The initial Work Safety deadline
 remains effective until both local payment and authenticated Service
-confirmation cover the continuation. The physical ceiling on each side
+confirmation cover the continuation. If the original JOIN confirms refusal
+of that exact time request before receipt output, the writer rechecks the
+live generation, original authority and previous paid bound at commit.
+Only then may DATA, ACK and Terminal continue within that bound. The turn
+retains the refusal. An exact duplicate cannot restart payment, emit a
+receipt, change the deadline or trigger recovery. This rule excludes a byte
+refill decision, an uncertain outcome and any physical write failure.
+The physical ceiling on each side
 can be later. It does not authorize any additional byte effect. Replacement
 uses the original bounds and does not inherit the previous turn. Final owner
 retirement synchronously cancels logical authority before physical joins;

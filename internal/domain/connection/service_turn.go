@@ -10,7 +10,7 @@ import (
 // serializes both actors. A partial exchange cannot follow a replacement.
 type serviceTurn struct {
 	retryAt                          time.Time
-	repeated                         bool
+	repeated, refused                bool
 	covered                          int64 // Last effective terminal with live local payment.
 	offer, decision, lastOffer, last wire.Continuation
 	output                           wire.Record
@@ -83,6 +83,9 @@ func (t *serviceTurn) consume(base wire.Continuation, record wire.Record, ceilin
 			t.decision = offer
 			t.decision.Until = min(offer.Until, ceiling)
 		}
+		if t.refused {
+			return nil
+		}
 		reply := t.decision
 		reply.Sender = wire.RoleInitiator
 		t.output = wire.Record{Receipt: &reply}
@@ -108,13 +111,16 @@ func (t *serviceTurn) consume(base wire.Continuation, record wire.Record, ceilin
 		return errIntegrity
 	}
 	if base.Sender == wire.RoleInitiator {
-		if receipt != t.decision {
+		if t.refused || receipt != t.decision {
 			return errIntegrity
 		}
 		t.confirm(receipt)
 	} else {
 		if t.decision.Sequence != 0 && receipt != t.decision {
 			return errIntegrity
+		}
+		if t.refused {
+			return nil
 		}
 		t.retryAt = time.Time{}
 		t.decision = receipt
@@ -169,16 +175,30 @@ func (s *Stream) receiveServiceLocked(r wire.Record) error {
 	return nil
 }
 
+// decline records an unwritten decision. A duplicate can arrive while
+// coverage is being checked, so discard the queued copy as well.
+func (t *serviceTurn) decline(v wire.Continuation) error {
+	expected := v
+	expected.Sender = wire.RolePublisher
+	if t.refused || t.offer.Sequence == 0 || expected != t.decision || t.covered >= v.Until || t.output.Offer != nil || (t.output.Receipt != nil && *t.output.Receipt != v) {
+		return errIntegrity
+	}
+	t.refused = true
+	t.retryAt = time.Time{}
+	t.output = wire.Record{}
+	return nil
+}
+
 // Both receipts require fresh local payment. No state lock spans funding,
 // an output deadline change or authenticated transport I/O.
-func (s *Stream) writeServiceReceipt(records *attachmentRecords, v wire.Continuation, writer *attachmentRecordWriter) error {
+func (s *Stream) writeServiceReceipt(records *attachmentRecords, v wire.Continuation, writer *attachmentRecordWriter) (refused bool, err error) {
 	physical := s.owner.publisherJoin
 	if s.owner.role == wire.RoleInitiator {
 		physical = s.owner.initiator.physical
 	}
 	end := time.Unix(v.Until, 0).UTC()
-	if err := physical.CoverThrough(s.ctx, end); err != nil {
-		return err
+	if declined, cause := physical.CoverThrough(s.ctx, end); cause != nil {
+		return declined, cause
 	}
 	if err := s.commit(func() error {
 		if s.records != records || records.retiring || records.generation != 1 || !physical.Covers(end) {
@@ -193,10 +213,29 @@ func (s *Stream) writeServiceReceipt(records *attachmentRecords, v wire.Continua
 		turn.covered = v.Until
 		return nil
 	}); err != nil {
-		return err
+		return false, err
 	}
 	if v.Sender == wire.RolePublisher {
-		return records.physical.service.WriteServiceConfirmation(v)
+		return false, records.physical.service.WriteServiceConfirmation(v)
 	}
-	return writer.write(records.physical, wire.Record{Receipt: &v})
+	return false, writer.write(records.physical, wire.Record{Receipt: &v})
+}
+
+// Called inside the normal Stream commit, before any transport completion.
+// Only the original live pair may keep using its previously paid window.
+func (s *Stream) declineServiceLocked(records *attachmentRecords, v wire.Continuation) error {
+	if !s.continuous || s.records != records || records.retiring || records.generation != 1 || s.transfer.Generation() != records.generation ||
+		records.physical.owner != s.owner || records.physical.initiator != s.owner.initiator || records.physical.service != s.owner.service ||
+		v.Sender != s.owner.role || v.Attachment != records.physical.context || v.Generation != records.generation {
+		return errIntegrity
+	}
+	physical := s.owner.publisherJoin
+	if s.owner.role == wire.RoleInitiator {
+		physical = s.owner.initiator.physical
+	}
+	prior := s.effectiveEndLocked()
+	if v.Until <= prior || !physical.Covers(time.Unix(prior, 0)) {
+		return errIntegrity
+	}
+	return records.service.decline(v)
 }

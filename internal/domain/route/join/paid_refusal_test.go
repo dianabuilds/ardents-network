@@ -135,6 +135,9 @@ func testPaidRefusal(t *testing.T, mode string) {
 	if !errors.Is(pending.Err(), framing.ErrForwardRefused) || session.PaidUntil() != paid {
 		t.Fatal("lost refusal", pending.err)
 	}
+	if pending.refusedThrough(next) {
+		t.Fatal("byte request decided time coverage")
+	}
 	if mode == "canceled" {
 		if e := j.joinFunding(); !errors.Is(e, context.Canceled) || !errors.Is(e, framing.ErrForwardRefused) {
 			t.Fatal("lost cancellation at handoff", e)
