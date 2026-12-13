@@ -109,7 +109,7 @@ func TestInstallationNativeGenerationOwnerKeepsExactOriginalBytesAccessAndClose(
 			t.Fatal(err)
 		}
 		mode := os.FileMode(0640)
-		if name == "ardents-linux-amd64" || name == "ardents-text-linux-amd64" {
+		if name == "ardents-linux-amd64" || name == "ardents-text-linux-amd64" || name == "ardents-worker-lifetime-linux-amd64" {
 			mode = 0555
 		}
 		native := info.Sys().(*syscall.Stat_t)
@@ -373,5 +373,19 @@ func TestInstallationNativeGenerationFileRetainsCancelledDurableBirth(t *testing
 	}
 	if _, err := file.Stat(); !errors.Is(err, os.ErrClosed) {
 		t.Fatal("canceled leaf survived close", err)
+	}
+}
+
+func TestInstallationNativeGenerationRefusesNonExecutableLifetime(t *testing.T) {
+	directory, owned := nativeGeneration(t)
+	fillGeneration(t, owned)
+	if err := os.Chmod(filepath.Join(directory, "ardents-worker-lifetime-linux-amd64"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := owned.Observe(); !errors.Is(err, ErrBinding) {
+		t.Fatal("accepted changed lifetime access", err)
+	}
+	if err := owned.Close(); !errors.Is(err, ErrBinding) {
+		t.Fatal("lost lifetime access refusal", err)
 	}
 }
