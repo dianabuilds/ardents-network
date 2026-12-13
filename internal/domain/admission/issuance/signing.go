@@ -5,7 +5,6 @@ import "github.com/dianabuilds/ardents-network/internal/domain/admission/quota"
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/binary"
 	"errors"
@@ -48,23 +47,11 @@ func (store Store) sign(ctx context.Context, batch []byte) ([]byte, error) {
 	if s.closed {
 		return nil, ErrClosed
 	}
-	if err := s.checkRetained(); err != nil {
-		return nil, err
-	}
-	raw, _, err := readOwned(s.root, "issuer.keys", maximumMaterial)
+	raw, err := s.readRetained()
 	if err != nil {
-		s.failure = err
 		return nil, err
 	}
 	defer clear(raw)
-	// Open fully validated these exact material bytes and their inventory.
-	// Equality to the retained material digest preserves that proof without
-	// reparsing every immutable private key (the same argument checkRetained
-	// makes); only the target key is parsed below.
-	if sha256.Sum256(raw) != s.material {
-		s.failure = ErrUnavailable
-		return nil, ErrUnavailable
-	}
 	target := -1
 	window := uint64(request.WindowStart.Unix())
 	class := request.Class
