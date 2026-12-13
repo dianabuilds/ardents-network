@@ -172,6 +172,16 @@ func TestConfirmedIssuanceRoundTrip(t *testing.T) {
 		last = response
 		grant = c
 	}
+	later := binding.Start.Add(time.Second)
+	before, err := os.ReadFile(filepath.Join(root, "results.journal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, replay, err := r.Issue(t.Context(), grant, later)
+	if err != nil || !replay || !bytes.Equal(repeated, last) {
+		t.Fatal("advance replay floor", err)
+	}
+	clear(repeated)
 	copyOwner := r
 	if e = r.Close(); e != nil {
 		t.Fatal(e)
@@ -184,9 +194,21 @@ func TestConfirmedIssuanceRoundTrip(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer r.Close()
-	restored, replay, e := r.Issue(t.Context(), grant, binding.Start)
+	if _, _, err := r.Issue(t.Context(), grant, binding.Start); !errors.Is(err, ErrValidity) {
+		t.Fatal("lost replay floor", err)
+	}
+	restored, replay, e := r.Issue(t.Context(), grant, later)
 	if e != nil || !replay || !bytes.Equal(last, restored) {
 		t.Fatal("restart", e)
+	}
+	clear(restored)
+	again, replay, err := r.Issue(t.Context(), grant, later)
+	if err != nil || !replay || !bytes.Equal(again, last) {
+		t.Fatal("aliased restored result", err)
+	}
+	after, err := os.ReadFile(filepath.Join(root, "results.journal"))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("replay changed journal", err)
 	}
 	if _, _, e = r.Issue(t.Context(), grant, binding.End); !errors.Is(e, ErrValidity) {
 		t.Fatal(e)

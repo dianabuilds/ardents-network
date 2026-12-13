@@ -23,6 +23,12 @@ var (
 const maximumResults = 6 * 65536
 const maximumJournal = 256 << 20
 
+func resultPairSize(batchSize int) int64 {
+	const frameOverhead = 4 + sha256.Size
+	const requestPrefix = 1 + 8 // kind and checked Unix time
+	return int64(batchSize) + requestPrefix + admission.ClosedTokenBatchResultSize + 2*frameOverhead
+}
+
 var resultFiles = []string{"results.pin", "results.lock", "results.journal", "results.floor"}
 
 type savedResult struct {
@@ -134,48 +140,62 @@ func (r ResultStore) Issue(ctx context.Context, c quota.DebitConfirmation, now t
 	if exists && (sha256.Sum256(prior.raw) != sha256.Sum256(raw) || prior.kind != kind) {
 		return nil, false, ErrConflict
 	}
-	var response []byte
+	if !exists && (len(s.records) >= maximumResults || s.signatures+count > maximumResults) {
+		return nil, false, ErrCapacity
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	if exists {
-		response = prior.response
-	} else {
-		if len(s.records) >= maximumResults || s.signatures+count > maximumResults {
-			return nil, false, ErrCapacity
-		}
-		response, err = s.store.sign(ctx, raw)
-		if err != nil {
+		if err := s.advanceFloor(uint64(now.Unix())); err != nil {
 			return nil, false, err
 		}
+		return append([]byte(nil), prior.response...), true, nil
 	}
-	if ctx.Err() != nil {
-		return nil, false, ctx.Err()
+	pairSize := resultPairSize(len(raw))
+	if s.size > maximumJournal-pairSize {
+		return nil, false, ErrCapacity
+	}
+	response, err := s.store.sign(ctx, raw)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
 	}
 	request := append([]byte{byte(kind)}, binary.BigEndian.AppendUint64(nil, uint64(checked.Unix()))...)
 	request = append(request, raw...)
 	first, tail := resultFrame(s.tail, request)
 	second, last := resultFrame(tail, response)
-	if !exists && s.size+int64(len(first)+len(second)) > maximumJournal {
-		return nil, false, ErrCapacity
+	if len(response) != admission.ClosedTokenBatchResultSize || int64(len(first)+len(second)) != pairSize {
+		return nil, false, ErrInvalid
 	}
 	// Once a floor/journal mutation begins, cancellation cannot refund or abort
 	// the durability sequence. Any ambiguity terminalizes this shared owner.
-	if uint64(now.Unix()) > s.floor {
-		if err = s.saveFloor(uint64(now.Unix())); err != nil {
-			s.failure = err
-			return nil, false, errors.Join(ErrUncertain, err)
-		}
+	if err := s.advanceFloor(uint64(now.Unix())); err != nil {
+		return nil, false, err
 	}
-	if !exists {
-		if err = s.appendPair(first, second); err != nil {
-			s.failure = err
-			return nil, false, errors.Join(ErrUncertain, err)
-		}
-		s.tail = last
-		s.size += int64(len(first) + len(second))
-		s.signatures += count
-		s.records[id] = savedResult{raw: raw, response: append([]byte(nil), response...), kind: kind, checked: checked}
+	if err = s.appendPair(first, second); err != nil {
+		s.failure = err
+		return nil, false, errors.Join(ErrUncertain, err)
 	}
-	return append([]byte(nil), response...), exists, nil
+	s.tail = last
+	s.size += pairSize
+	s.signatures += count
+	s.records[id] = savedResult{raw: raw, response: append([]byte(nil), response...), kind: kind, checked: checked}
+	return append([]byte(nil), response...), false, nil
 }
+
+func (s *resultState) advanceFloor(now uint64) error {
+	if now > s.floor {
+		if err := s.saveFloor(now); err != nil {
+			s.failure = err
+			return errors.Join(ErrUncertain, err)
+		}
+	}
+	return nil
+}
+
 func (s *resultState) bindingDigest() [32]byte { return s.pinnedBindingDigest }
 
 // Check observes original result-root custody before a new debit; no result
