@@ -374,3 +374,33 @@ func TestStoreUncertainWriteSealsOwnerAndMalformedRecoveryPreservesEvidence(t *t
 		t.Fatal("damaged evidence changed", err)
 	}
 }
+
+func BenchmarkStoreLookup(b *testing.B) {
+	for _, count := range []int{1, 32, reachability.MaximumTargets} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			raw, target, network, profile, at := descriptorfixture.Fixed(3, 0x11)
+			store, err := descriptorstore.Open(descriptorstore.Config{Root: b.TempDir(), Network: network})
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Cleanup(func() {
+				if err := store.Close(); err != nil {
+					b.Error(err)
+				}
+			})
+			for i := range count {
+				proof, _, _, _, _ := descriptorfixture.Fixed(3, byte(0x11+i))
+				if outcome, err := store.Publish(proof, profile, at, func() error { return nil }); err != nil || outcome != reachability.Accepted {
+					b.Fatal(i, outcome, err)
+				}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				got, outcome, err := store.Lookup(target, profile, at)
+				if err != nil || outcome != reachability.Accepted || !bytes.Equal(got, raw) {
+					b.Fatal(outcome, err)
+				}
+			}
+		})
+	}
+}

@@ -122,7 +122,8 @@ func (store *Store) inspectCustody() error {
 	return inspectStoreCustody(store.custody, &store.lease, store.root)
 }
 
-// Pure native readback shared by independently owned live and stopped leases.
+// Keep the read buffer local to this inspection. Concurrent callers must never
+// share partial reads or retain bytes from a previous inspection.
 func inspectStoreCustody(c *storeCustody, lease *storeLease, root string) error {
 	for _, object := range []struct {
 		path string
@@ -153,7 +154,7 @@ func inspectStoreCustody(c *storeCustody, lease *storeLease, root string) error 
 	if err != nil {
 		return err
 	}
-	entries, err := directory.ReadDir(reachability.MaximumTargets + 1)
+	entries, err := directory.Readdirnames(reachability.MaximumTargets + 1)
 	if errors.Is(err, io.EOF) {
 		err = nil
 	}
@@ -162,10 +163,11 @@ func inspectStoreCustody(c *storeCustody, lease *storeLease, root string) error 
 		return errors.Join(errors.New("reachability original record inventory changed"), err)
 	}
 	for _, entry := range entries {
-		if _, retained := c.files[entry.Name()]; !retained {
+		if _, retained := c.files[entry]; !retained {
 			return errors.New("reachability original record inventory foreign")
 		}
 	}
+	var buf [reachability.MaximumDescriptorSize + 3]byte // record plus one byte to detect overflow
 	for name, retained := range c.files {
 		info, err := c.records.Lstat(name)
 		if err != nil || info.Mode() != retained.info.Mode() || !os.SameFile(info, retained.info) {
@@ -175,8 +177,24 @@ func inspectStoreCustody(c *storeCustody, lease *storeLease, root string) error 
 		if err != nil || !os.SameFile(info, pinned) {
 			return errors.Join(errors.New("reachability original record pin lost"), err)
 		}
-		raw, err := c.readRecord(name)
-		if err != nil || sha256.Sum256(raw) != retained.digest {
+		if info.Size() <= 0 || info.Size() >= int64(len(buf)) {
+			return errors.New("reachability original record length invalid")
+		}
+		// A fresh open must still resolve to the checked path and pin. Reading
+		// through EOF catches growth even after the size observation.
+		file, err := c.records.Open(name)
+		if err != nil {
+			return err
+		}
+		opened, err := file.Stat()
+		if err != nil || !os.SameFile(info, opened) {
+			return errors.Join(errors.New("reachability original record changed during open"), err, file.Close())
+		}
+		n, readErr := file.ReadAt(buf[:], 0)
+		if readErr == io.EOF {
+			readErr = nil
+		}
+		if err := errors.Join(readErr, file.Close()); err != nil || n == len(buf) || sha256.Sum256(buf[:n]) != retained.digest {
 			return errors.Join(errors.New("reachability original record changed"), err)
 		}
 	}
