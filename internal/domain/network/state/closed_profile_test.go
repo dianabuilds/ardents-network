@@ -123,3 +123,10 @@ func testClosedProfileSPKI(t testing.TB) []byte {
 	}
 	return spki
 }
+
+// SignIdleIssuerProfileForTest uses the independent fixture encoder for the
+// external-package network recovery journey.
+func SignIdleIssuerProfileForTest(t *testing.T, authority ed25519.PrivateKey, network, digest, node, record [32]byte, number uint64, now time.Time) []byte {
+	t.Helper()
+	return testClosedProfileAt(t, authority, network, digest, digest, number, now, []closedProfileNode{{nodeID: node, recordDigest: record, domain: 2, subrole: 6, generation: 1}})
+}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"time"
 )
 
 type verifiedBatch struct {
@@ -14,6 +15,8 @@ type verifiedBatch struct {
 	class                                   uint8
 	count                                   uint16
 	maxima                                  [3]uint32
+	grantStart, grantEnd                    uint64
+	bootstrapLimit                          uint8
 }
 
 func verifyBatch(ctx context.Context, raw []byte, facts admission.Facts, binding LedgerBinding) (verifiedBatch, admission.Outcome) {
@@ -22,7 +25,7 @@ func verifyBatch(ctx context.Context, raw []byte, facts admission.Facts, binding
 	if outcome != admission.Accepted {
 		return b, outcome
 	}
-	if !binding.matches(facts) {
+	if !binding.matches(facts) || request.Permission.Delegated != (binding.PermissionSigner != [32]byte{}) {
 		return b, admission.Binding
 	}
 	b.request = request.RequestID
@@ -48,7 +51,33 @@ func verifyBatch(ctx context.Context, raw []byte, facts admission.Facts, binding
 	// The permission was decoded from these exact canonical bytes (Inspect above
 	// validated them); re-encoding only to hash them again is redundant and hid
 	// an ignored error (audit AD-6).
-	b.commitment = sha256.Sum256(raw[8 : 8+admission.PermissionSize])
+	size := admission.PermissionSize
+	if request.Permission.Delegated {
+		size = admission.ShortPermissionSize
+		b.grantStart = uint64(request.Permission.NotBefore.Unix())
+		b.grantEnd = uint64(request.Permission.NotAfter.Unix())
+		b.bootstrapLimit = request.Permission.BootstrapBatches
+		if !b.validAt(facts.Now) {
+			return verifiedBatch{}, admission.Validity
+		}
+	}
+	b.commitment = sha256.Sum256(raw[8 : 8+size])
 	b.maxima = request.Permission.Maxima
 	return b, admission.Accepted
+}
+
+func (b verifiedBatch) validAt(now time.Time) bool {
+	start := time.Unix(int64(b.window), 0)
+	if b.grantEnd == 0 {
+		return !now.Before(start) && now.Before(start.Add(time.Hour))
+	}
+	return !now.Before(start) && now.Before(start.Add(31*time.Minute)) && now.Unix() >= int64(b.grantStart) && now.Unix() < int64(b.grantEnd)
+}
+
+func (b verifiedBatch) quotaKey() quotaKey {
+	window := b.window
+	if b.grantEnd != 0 {
+		window = 0
+	}
+	return quotaKey{b.permission, window, b.class}
 }

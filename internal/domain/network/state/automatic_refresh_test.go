@@ -104,12 +104,9 @@ func TestCanceledInitialRefreshDoesNotStartAutomaticWork(t *testing.T) {
 
 func TestFailedInitialRefreshDoesNotStartAutomaticWork(t *testing.T) {
 	genesis := newFixture(t)
-	successor := nextFixture(t, genesis)
-	config, closeSources := sourceEnvironment(t, genesis, successor, successor)
-	closeSources() // Both real Sources are unavailable before the initial wave.
+	config, _ := sourceClientConfig(t, genesis)
 	config.AutomaticRefreshInterval = 100 * time.Millisecond
 	config.InitialRefreshBeforeAutomatic = true
-	config.ObserveClock = config.Clock
 	ticks, results := make(chan time.Time, 1), make(chan error, 1)
 	ticks <- time.Now()
 	owner, err := state2.OpenWithAutomaticTicksForTest(config, ticks, results)
@@ -119,8 +116,21 @@ func TestFailedInitialRefreshDoesNotStartAutomaticWork(t *testing.T) {
 	if _, err := owner.Refresh(t.Context()); err == nil {
 		t.Fatal("initial wave succeeded with both Sources unavailable")
 	}
-	if err := owner.Close(); err != nil {
-		t.Fatalf("close after failed initial wave: %v", err)
+	failed, err := owner.Current()
+	if closeErr := owner.Close(); closeErr != nil {
+		t.Fatalf("close after failed initial wave: %v", closeErr)
+	}
+	if err != nil || failed.Digest != genesis.epochDigest || failed.SourceAttempts != 2 || failed.NextAutomatic.IsZero() {
+		t.Fatalf("initial wave attempts=%d outcomes=%v retry=%v err=%v", failed.SourceAttempts, failed.SourceOutcomes, failed.NextAutomatic, err)
+	}
+	// A closed loopback port can refuse the dial or exhaust its bound.
+	for _, outcome := range failed.SourceOutcomes[:2] {
+		if outcome != "unavailable" && outcome != "timeout" {
+			t.Fatalf("unexpected Source contact result %q", outcome)
+		}
+	}
+	if len(ticks) != 1 {
+		t.Fatal("failed initial wave consumed the queued automatic tick")
 	}
 	select {
 	case err := <-results:

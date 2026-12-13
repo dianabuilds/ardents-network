@@ -44,7 +44,7 @@ func (s *State) sourceConnectionActive(delta int) {
 	s.servingPredecessors = nil
 }
 
-func (s *State) resolveDistributionRequest(_ context.Context, request source2.Message) source2.Message {
+func (s *State) resolveDistributionRequest(ctx context.Context, request source2.Message) source2.Message {
 	if s.config.permitWork != nil && s.config.permitWork() != nil {
 		return source2.Message{Status: "busy"}
 	}
@@ -59,6 +59,9 @@ func (s *State) resolveDistributionRequest(_ context.Context, request source2.Me
 	decision := *s.current
 	digest := decision.Header.Digest
 	s.mu.RUnlock()
+	if request.Operation == "history" {
+		return s.serveEpochHistory(ctx, request, &decision)
+	}
 	if request.Operation == "by-digest" && request.ObjectDigest != digest {
 		return source2.Message{Status: "not-found"}
 	}
@@ -69,6 +72,18 @@ func (s *State) resolveDistributionRequest(_ context.Context, request source2.Me
 	payload, err := source2.EncodeBundle(source2.Bundle{Epoch: decision.EpochBytes, Inputs: decision.Inputs, Materials: [][]byte{material}})
 	if err != nil {
 		return source2.Message{Status: "internal"}
+	}
+	if request.Operation == "latest-profile" {
+		record, profile, err := s.storage.LoadClosedProfile(digest)
+		if err != nil || record.Conflict != [32]byte{} {
+			return source2.Message{Status: "busy"}
+		}
+		if len(profile) != 0 {
+			payload, err = source2.AttachProfile(payload, profile)
+			if err != nil {
+				return source2.Message{Status: "internal"}
+			}
+		}
 	}
 	return source2.Message{Status: "ok", ObjectDigest: digest, Payload: payload}
 }

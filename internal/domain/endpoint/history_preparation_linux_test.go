@@ -3,9 +3,11 @@
 package endpoint
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/attempts"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/duty"
@@ -24,6 +27,10 @@ import (
 )
 
 func historyPreparationPlan(t *testing.T, role string) (HeadlessPlan, source.Bundle, []byte) {
+	t.Helper()
+	return historyPlanWithSigner(t, role, false)
+}
+func historyPlanWithSigner(t *testing.T, role string, delegated bool) (HeadlessPlan, source.Bundle, []byte) {
 	t.Helper()
 	root := t.TempDir()
 	encoded := func(n byte) string { key := [32]byte{n}; return hex.EncodeToString(key[:]) }
@@ -37,6 +44,32 @@ func historyPreparationPlan(t *testing.T, role string) (HeadlessPlan, source.Bun
 			ValidFrom: facts.NotBefore, ValidUntil: facts.NotAfter, Endpoint: "127.0.0.1:4401", Carrier: "ardents-carrier-tcp-tls-v2", Capability: 2, Capacity: 3, PrivateKey: nodeKey}, RoleDomain: 2, Subrole: 6}}}
 	for _, key := range facts.TokenKeys[:facts.TokenKeyCount] {
 		spec.Keys = append(spec.Keys, networkfixture.ClosedTokenKey{WindowStart: key.WindowStart, Class: key.Class, SPKI: key.SPKI[:]})
+	}
+	if delegated {
+		offline := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{51}, 32))
+		scope := admission.PermissionSignerScope{Network: facts.NetworkID, Issuer: facts.IssuerNodeID, Duty: 1, Signer: [32]byte{52}}
+		certificate, err := admission.DelegatePermissionSigner(scope, offline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec.IssuanceAuthority = [32]byte(offline.Public().(ed25519.PublicKey))
+		spec.Delegated = &networkfixture.DelegatedAdmission{PermissionSigner: scope.Signer, ScheduleSigner: [32]byte{53}, Certificate: certificate}
+		auth := spec.Nodes[0]
+		auth.NodeID = [32]byte{54}
+		auth.Subrole = 7
+		auth.Endpoint = "127.0.0.1:4402"
+		auth.PrivateKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{55}, 32))
+		spec.Nodes = append(spec.Nodes, auth)
+		spec.NotBefore = time.Now().UTC().Truncate(time.Second).Add(-time.Minute)
+		spec.NotAfter = spec.NotBefore.Add(30 * time.Minute)
+		spec.Keys = spec.Keys[:3]
+		for i := range spec.Keys {
+			spec.Keys[i].WindowStart = spec.NotBefore
+		}
+		for i := range spec.Nodes {
+			spec.Nodes[i].ValidFrom = spec.NotBefore
+			spec.Nodes[i].ValidUntil = spec.NotAfter
+		}
 	}
 	signed, err := networkfixture.BuildClosed(spec)
 	if err != nil {
@@ -165,10 +198,130 @@ func TestParticipantInitialHistoriesAreExplicitAndRetained(t *testing.T) {
 	}
 }
 
+func TestUnopenedActivationInputsBoundToPreparedRoles(t *testing.T) {
+	for _, role := range []string{"reader", ""} {
+		t.Run("role="+role, func(t *testing.T) {
+			plan, bundle, profile := historyPreparationPlan(t, role)
+			root := filepath.Join(filepath.Dir(plan.NetworkStateRoot), "activation")
+			if err := os.Mkdir(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := PrepareHistories(t.Context(), plan, bundle, profile, root); err != nil {
+				t.Fatal(err)
+			}
+			roles := []string{"reader"}
+			if role == "" {
+				roles = append(roles, "publisher")
+			}
+			entries, err := os.ReadDir(root)
+			if err != nil || len(entries) != 4*len(roles) {
+				t.Fatalf("unexpected activation inventory: %d entries, %v", len(entries), err)
+			}
+			seen := make(map[string]bool)
+			for _, name := range roles {
+				lock, err := os.Lstat(filepath.Join(root, name+".lock"))
+				if err != nil || !lock.Mode().IsRegular() || lock.Mode().Perm() != 0600 {
+					t.Fatal("activation lease is not a private regular file", err)
+				}
+				raw, err := os.ReadFile(filepath.Join(root, name+"-registration.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var reg admission.ActivationRegistration
+				if err := json.Unmarshal(raw, &reg); err != nil {
+					t.Fatal(err)
+				}
+				if reg.Schema != "ardents-admission-registration-v1" || reg.Role != name || reg.Network != plan.NetworkID ||
+					reg.DutyGeneration == 0 || len(reg.Issuer) != 64 {
+					t.Fatal("registration differs from the prepared binding")
+				}
+				for i, slot := range []string{"first", "spare"} {
+					path := filepath.Join(root, name+"-"+slot+".seed")
+					info, err := os.Lstat(path)
+					if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+						t.Fatal("activation input is not private", err)
+					}
+					seed, err := os.ReadFile(path)
+					if err != nil || len(seed) != ed25519.SeedSize {
+						t.Fatal("invalid protected input", err)
+					}
+					key := ed25519.NewKeyFromSeed(seed)
+					clear(seed)
+					public := hex.EncodeToString(key.Public().(ed25519.PublicKey))
+					clear(key)
+					if seen[public] || public != reg.PublicKeys[i] {
+						t.Fatal("reused or mismatched activation key")
+					}
+					seen[public] = true
+				}
+			}
+			before := historyInventory(t, root)
+			if err := PrepareHistories(t.Context(), plan, bundle, profile, root); err == nil {
+				t.Fatal("second preparation accepted")
+			}
+			if !reflect.DeepEqual(before, historyInventory(t, root)) {
+				t.Fatal("activation inputs changed on retry")
+			}
+		})
+	}
+}
+
+func TestActivationRegistrationWaitsForBothDurableInputs(t *testing.T) {
+	plan, bundle, profile := historyPreparationPlan(t, "reader")
+	root := filepath.Join(filepath.Dir(plan.NetworkStateRoot), "activation")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	spare := filepath.Join(root, "reader-spare.seed")
+	// Introduce a conflicting entry after the actual vacant-root check.
+	// Preparation must preserve it and cannot publish the registration.
+	err := prepareHistories(t.Context(), plan, bundle, profile, root, func() {
+		if err := os.WriteFile(spare, []byte("existing"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatal("expected exclusive spare creation to refuse", err)
+	}
+	if raw, err := os.ReadFile(spare); err != nil || string(raw) != "existing" {
+		t.Fatal("previous spare changed", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "reader-registration.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("partial role exposed a registration", err)
+	}
+	first, err := os.Lstat(filepath.Join(root, "reader-first.seed"))
+	if err != nil || first.Size() != ed25519.SeedSize {
+		t.Fatal("expected a retained partial preparation", err)
+	}
+	if err := PrepareHistories(t.Context(), plan, bundle, profile, root); err == nil {
+		t.Fatal("partial preparation admitted another initialization")
+	}
+	current, err := os.Lstat(filepath.Join(root, "reader-first.seed"))
+	if err != nil || !os.SameFile(first, current) {
+		t.Fatal("refusal replaced the first input", err)
+	}
+}
+
+func TestActivationPreparationRefusesOverlapBeforeStateClaim(t *testing.T) {
+	plan, bundle, profile := historyPreparationPlan(t, "reader")
+	root := filepath.Join(filepath.Dir(plan.NetworkStateRoot), "activation")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	plan.ReaderPermission.RequestPath = filepath.Join(root, "request")
+	if err := PrepareHistories(t.Context(), plan, bundle, profile, root); err == nil {
+		t.Fatal("overlapping authorization inputs accepted")
+	}
+	entries, err := os.ReadDir(plan.NetworkStateRoot)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("refused preparation changed State", err)
+	}
+}
+
 func TestParticipantPartialPreparationCannotReplayOrInitializeLostHistory(t *testing.T) {
 	plan, bundle, profile := historyPreparationPlan(t, "reader")
 	ctx, cancel := context.WithCancel(t.Context())
-	err := prepareHistories(ctx, plan, bundle, profile, cancel)
+	err := prepareHistories(ctx, plan, bundle, profile, "", cancel)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal("interruption after State claim not retained", err)
 	}
@@ -361,5 +514,30 @@ func TestParticipantFundingRefusesErasedEntryWithoutReinitializing(t *testing.T)
 	entries, err = os.ReadDir(entryRoot)
 	if err != nil || len(entries) != 0 {
 		t.Fatal("participant funding recreated lost Entry history", entries, err)
+	}
+}
+
+func TestDelegatedProfilePreparesFreshEndpointBeforeRegistration(t *testing.T) {
+	plan, bundle, profile := historyPlanWithSigner(t, "", true)
+	activation := filepath.Join(filepath.Dir(plan.NetworkStateRoot), "activation")
+	if err := os.Mkdir(activation, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareHistories(t.Context(), plan, bundle, profile, activation); err != nil {
+		t.Fatal(err)
+	}
+	read := func(role string) []byte {
+		raw, err := os.ReadFile(filepath.Join(activation, role+"-registration.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	scope, err := admission.RegisteredInputs(read("reader"), read("publisher"), [32]byte{52})
+	if err != nil || scope.Network != [32]byte{1} || scope.Issuer != [32]byte{6} || scope.Duty != 1 {
+		t.Fatal("unexpected new Endpoint enrollment", err)
+	}
+	if err := PrepareHistories(t.Context(), plan, bundle, profile, activation); err == nil {
+		t.Fatal("adopted existing preparation")
 	}
 }

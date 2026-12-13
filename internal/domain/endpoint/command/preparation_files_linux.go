@@ -67,7 +67,7 @@ func preparePlansFromFiles(ctx context.Context, networkFile, sourceFile, declara
 
 // prepareHistoriesFromFiles reads the bounded inputs for first Endpoint
 // preparation. The declaration supplies storage targets and pins only.
-func prepareHistoriesFromFiles(ctx context.Context, planFile, bundleFile, profileFile string) error {
+func prepareHistoriesFromFiles(ctx context.Context, planFile, bundleFile, profileFile string, activationRoot ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -99,5 +99,5 @@ func prepareHistoriesFromFiles(ctx context.Context, planFile, bundleFile, profil
 	if err != nil {
 		return errPreparationInput
 	}
-	return endpoint.PrepareHistories(ctx, plan, bundle, profile)
+	return endpoint.PrepareHistories(ctx, plan, bundle, profile, activationRoot...)
 }

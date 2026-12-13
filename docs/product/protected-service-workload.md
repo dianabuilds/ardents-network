@@ -1,5 +1,7 @@
 # Protected Service workload
 
+[ADR-0140](../adr/0140-renew-admission-on-live-connections.md) selects authenticated renewal of Admission, same-Instance authority and live Connection leases for continuous file transfer. Installed evidence applies to the exercised artifact.
+
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC
 to the Carrier set of the nearest closed release on 2026-11-28, superseding
 [ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the Carrier set.

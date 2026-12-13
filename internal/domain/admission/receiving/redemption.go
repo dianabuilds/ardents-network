@@ -42,7 +42,7 @@ func Redeem(request Redemption, spends *spending.Ledger, clock func() time.Time,
 		}
 		return nil
 	}
-	if err != nil || !spending.ValidWindow(approval.Window) {
+	if err != nil || !spends.ValidWindow(approval.Window) {
 		return Approval{}, errors.Join(errors.New("closed admission token is unavailable"), err, release())
 	}
 	var rollback func()

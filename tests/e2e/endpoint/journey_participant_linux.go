@@ -3,6 +3,7 @@
 package endpoint
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -30,9 +31,11 @@ const (
 
 // JourneyParticipant describes the Original installed participant observed by the fixture.
 type JourneyParticipant struct {
-	Base       string
-	Original   [3]string
-	Principals [3]string
+	PrepareSuccessor func()
+	Registration     []byte
+	Base             string
+	Original         [3]string
+	Principals       [3]string
 }
 
 // RunJourneyParticipant provisions and platform-led-launches one
@@ -41,7 +44,7 @@ type JourneyParticipant struct {
 // no start-guard.json) and the S1 platform launch (platform main unit + canonical
 // workers, systemd start without root ACK, F-25 pre-start transfer).
 func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network SignedNetwork,
-	largeTransfer bool, approve func(base, role string, request []byte) []byte, exercise func(JourneyParticipant)) {
+	largeTransfer bool, approve func(base, role string, request []byte) []byte, issueService func([]byte) []byte, exercise func(JourneyParticipant)) {
 	t.Helper()
 	for _, dir := range []string{base, etcDir} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
@@ -80,7 +83,12 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 	if err != nil {
 		t.Fatal(err)
 	}
-	sources := StartLaunchSources(t, base, etcDir, config, network.Epoch, network.Inputs, network.Materials)
+	var sources launchSources
+	if len(network.Previous) == 0 {
+		sources = StartLaunchSources(t, base, etcDir, config, network.Epoch, network.Inputs, network.Materials)
+	} else {
+		sources = StartLaunchSources(t, base, etcDir, config, network.Epoch, network.Inputs, network.Materials, launchHistory{network.Previous, network.Profile})
+	}
 	rootAuthority := releasefixture.NewReleaseAuthority(t, time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC))
 	resources := NativeResources(t)
 	resources["ardents-text-linux-amd64"] = buildNativeProgram(t, os.Getenv("ARDENTS_PREBUILT_DOCUMENT_WORKER"), "internal/application/filetransfer/worker")
@@ -131,6 +139,11 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 		declaration.Headless.SnapshotRoot = filepath.Join(base, "snapshot-storage")
 		declaration.Headless.SnapshotQuotaBytes = 64 << 20
 	}
+	if network.OnlineAdmission {
+		declaration.Headless.ActivationRoot = filepath.Join(base, "activation")
+		declaration.Headless.ReaderPermission = requestinput.Permission{}
+		declaration.Headless.PublisherPermission = requestinput.Permission{}
+	}
 	boundRequest, err := json.Marshal(declaration)
 	if err != nil {
 		t.Fatal(err)
@@ -152,12 +165,34 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 	}
 	program := filepath.Join(installationRoot, "generations", selected.GenerationDigest, "ardents-linux-amd64")
 	credential := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}
-	PrepareLaunchRoots(t, base, program, request, prepareHistoryOperation, uid, gid,
-		network.Epoch, network.Profile, network.Inputs, network.Materials)
+	if len(network.Previous) == 0 {
+		PrepareLaunchRoots(t, base, program, request, prepareHistoryOperation, uid, gid,
+			network.Epoch, network.Profile, network.Inputs, network.Materials)
+	} else {
+		prepareIdleJourney(t, base, declaration.Headless, network.Previous[0], credential)
+	}
 	InstallNativeUnit(t, requestPath, candidateBundle, program)
 	original := StartOriginalEndpoint(t)
-	InitializeInstalledServiceInstance(t, program, credential, base, network.NetworkID)
-	GrantOriginalPermissions(t, base, original[1], uid, gid, 60*time.Second, approve)
+	first := initialServiceInstance(t, program, credential, base, network.NetworkID, issueService)
+	var prepareSuccessor func()
+	if issueService != nil {
+		prepareSuccessor = func() {
+			installServiceInstance(t, program, credential, base, network.NetworkID, issueService, first, RestartCredentialLifetime)
+		}
+	}
+	var registration []byte
+	if network.OnlineAdmission {
+		name := os.Getenv(JourneyRoleEnv)
+		if name != "reader" && name != "publisher" {
+			t.Fatal("invalid enrollment role")
+		}
+		registration, err = os.ReadFile(filepath.Join(declaration.Headless.ActivationRoot, name+"-registration.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		GrantOriginalPermissions(t, base, original[1], uid, gid, 60*time.Second, approve)
+	}
 	if current := StartupIdentity(t, t.Context()); current != original {
 		t.Fatal("accepted permission lost original invocation", current)
 	}
@@ -173,7 +208,13 @@ func RunJourneyParticipant(t *testing.T, binary, base, etcDir string, network Si
 		}
 	})
 	t.Logf("guest platform-led Endpoint reached Service readiness; MainPID=%s InvocationID=%s", original[0], original[1])
-	exercise(JourneyParticipant{Base: base, Original: original, Principals: principals})
+	exercise(JourneyParticipant{PrepareSuccessor: prepareSuccessor, Registration: registration, Base: base, Original: original, Principals: principals})
+	if network.OnlineAdmission {
+		after, err := os.ReadFile(filepath.Join(installationRoot, "selection.json"))
+		if err != nil || !bytes.Equal(after, selection) {
+			t.Fatal("installed journey changed the original selection", err)
+		}
+	}
 }
 
 // DumpJourneyJournal logs the installed participant diagnostics.

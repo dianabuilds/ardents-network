@@ -51,10 +51,11 @@ func openReceiving(root string, receiver Receiver, observe func() (Observation, 
 		return nil, errors.New("receiver observer absent")
 	}
 	o := &Owner{receiver: receiver, observe: observe, serial: make(chan struct{}, 1), denied: make(chan struct{})}
-	if _, err := o.current(); err != nil {
+	observation, err := o.current()
+	if err != nil {
 		return nil, err
 	}
-	ledger, err := openSpend(root, spending.Binding{NetworkID: receiver.NetworkID, ProfileDigest: receiver.ProfileDigest, ReceiverNodeID: receiver.NodeID, ReceiverDutyGeneration: receiver.DutyGeneration})
+	ledger, err := openSpend(root, spending.Binding{NetworkID: receiver.NetworkID, ProfileDigest: receiver.ProfileDigest, ReceiverNodeID: receiver.NodeID, ReceiverDutyGeneration: receiver.DutyGeneration, ShortCohorts: observation.Profile.PermissionSignerKey != [32]byte{}})
 	if err != nil {
 		return nil, err
 	}
@@ -136,12 +137,13 @@ func (o *Owner) checkAttempt(ctx context.Context, prior Grant) error {
 // Copies share one idempotent release and cannot renew the original deadline.
 type Grant struct{ state *grantState }
 type grantState struct {
-	owner     *Owner
-	allowance Allowance
-	ended     atomic.Bool
-	once      sync.Once
-	release   func() error
-	err       error
+	owner        *Owner
+	allowance    Allowance
+	hasSuccessor bool // Read and set only by admissions holding owner.serial.
+	ended        atomic.Bool
+	once         sync.Once
+	release      func() error
+	err          error
 }
 
 func (g Grant) Allowance() Allowance {
@@ -177,7 +179,8 @@ func (o *Owner) Accept(ctx context.Context, class admission.Class, raw []byte, d
 	return o.admit(ctx, class, raw, deadline, Grant{}, 0, reserve)
 }
 
-// Refill requires a still-live original Grant and retains its deadline.
+// Refill advances one live Grant once and retains its deadline. The physical
+// work owner still holds the predecessor reservation until its work joins.
 func (o *Owner) Refill(ctx context.Context, prior Grant, remaining uint64, raw []byte, reserve func() (func() error, error)) (Grant, error) {
 	if o != nil {
 		o.ledger.InvalidateFreshRoot()
@@ -199,6 +202,9 @@ func (o *Owner) admit(ctx context.Context, class admission.Class, raw []byte, de
 		return Grant{}, err
 	}
 	defer end()
+	if prior.state != nil && prior.state.hasSuccessor {
+		return Grant{}, errors.New("admission grant already has a successor")
+	}
 	// The preceding serialized attempt may have lost the journal while this
 	// request was queued. Neither a new channel nor a refill can reserve then.
 	if cause := context.Cause(o.SpendFailure()); cause != nil {
@@ -245,7 +251,7 @@ func (o *Owner) admit(ctx context.Context, class admission.Class, raw []byte, de
 			return ctx.Err()
 		}
 		v, err := o.current()
-		if err != nil || ctx.Err() != nil || v.Profile != initial.Profile || !v.Now.Before(allowance.Deadline()) || allowance.Deadline().After(v.NotAfter) || (prior.state != nil && prior.state.ended.Load()) {
+		if err != nil || ctx.Err() != nil || v.Profile != initial.Profile || !redeemableWindow(initial.Profile, window, v.Now) || !v.Now.Before(allowance.Deadline()) || allowance.Deadline().After(v.NotAfter) || (prior.state != nil && prior.state.ended.Load()) {
 			return errors.Join(errors.New("admission changed during commit"), err, ctx.Err())
 		}
 		currentTime = v.Now
@@ -277,6 +283,9 @@ func (o *Owner) admit(ctx context.Context, class admission.Class, raw []byte, de
 		return Grant{}, errors.Join(errors.New("admission retired before transfer"), ctx.Err(), releaseErr)
 	}
 	defer o.mu.Unlock()
+	if prior.state != nil {
+		prior.state.hasSuccessor = true
+	}
 	return Grant{&grantState{owner: o, allowance: allowance, release: approval.Release}}, nil
 }
 

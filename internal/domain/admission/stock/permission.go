@@ -34,10 +34,17 @@ type permission struct {
 // permission. Exact retry does not consume another batch; retirement and failed
 // transport do not refund the allocation.
 func (perm *permission) BootstrapAllowance() uint8 {
-	if perm == nil || perm.batches >= 2 {
+	if perm == nil {
 		return 0
 	}
-	return 2 - perm.batches
+	limit := uint8(2)
+	if perm.accepted.Delegated {
+		limit = perm.accepted.BootstrapBatches
+	}
+	if perm.batches >= limit {
+		return 0
+	}
+	return limit - perm.batches
 }
 
 // HasAccepted inspects retained state under the Owner lock.
@@ -93,6 +100,10 @@ func (perm *permission) retainedRequest(scope requestScope) ([]byte, [32]byte, b
 	return bytes.Clone(perm.public), perm.digest, true, nil
 }
 
+func emptyPermission(profile admission.AuthorityFacts) *permission {
+	return &permission{profile: profile, stockMetric: measurement.Track(runtimeevent.AdmissionStockTokens)}
+}
+
 func preparePermission(scope requestScope) (*permission, []byte, [32]byte, error) {
 	request, holder, err := admission.PreparePermissionRequest(scope.profile.IssuanceAuthorityKey,
 		scope.profile.NetworkID, scope.profile.IssuerNodeID, scope.profile.IssuerDutyGeneration,
@@ -105,8 +116,8 @@ func preparePermission(scope requestScope) (*permission, []byte, [32]byte, error
 		clear(holder)
 		return nil, nil, [32]byte{}, err
 	}
-	permission := &permission{stockMetric: measurement.Track(runtimeevent.AdmissionStockTokens), profile: scope.profile, request: request, public: public,
-		digest: sha256.Sum256(public), holder: holder}
+	permission := emptyPermission(scope.profile)
+	permission.request, permission.public, permission.digest, permission.holder = request, public, sha256.Sum256(public), holder
 	return permission, bytes.Clone(public), permission.digest, nil
 }
 

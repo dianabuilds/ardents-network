@@ -19,9 +19,10 @@ import (
 type nodeReleaseRole string
 
 const (
-	forwardingReleaseRole nodeReleaseRole = "forwarding"
-	joinReleaseRole       nodeReleaseRole = "join"
-	descriptorReleaseRole nodeReleaseRole = "descriptor"
+	forwardingReleaseRole    nodeReleaseRole = "forwarding"
+	joinReleaseRole          nodeReleaseRole = "join"
+	authorizationReleaseRole nodeReleaseRole = "authorization"
+	descriptorReleaseRole    nodeReleaseRole = "descriptor"
 )
 
 type nodeReleaseArtifacts struct {
@@ -36,6 +37,8 @@ func (r nodeReleaseRole) artifacts() (nodeReleaseArtifacts, bool) {
 		return nodeReleaseArtifacts{infrastructure.ForwardingDescriptorName, infrastructure.ForwardingTemplateName, infrastructure.ForwardingGenerationTarget}, true
 	case joinReleaseRole:
 		return nodeReleaseArtifacts{infrastructure.JoinDescriptorName, infrastructure.JoinTemplateName, infrastructure.JoinGenerationTarget}, true
+	case authorizationReleaseRole:
+		return nodeReleaseArtifacts{infrastructure.AuthorizationDescriptorName, infrastructure.AuthorizationTemplateName, infrastructure.AuthorizationGenerationTarget}, true
 	case descriptorReleaseRole:
 		return nodeReleaseArtifacts{infrastructure.DescriptorArtifactName, infrastructure.DescriptorTemplateName, infrastructure.DescriptorGenerationTarget}, true
 	default:

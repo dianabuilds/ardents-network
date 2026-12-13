@@ -44,6 +44,49 @@ func (p *BootstrapPrefix) Issue(ctx context.Context, end time.Time, begin func(I
 	return p.lifetime.Issue(ctx, end, begin)
 }
 
+// Permission requests one decision from the exact State-pinned authorization
+// duty under the original finite Bootstrap Prefix.
+func (p *BootstrapPrefix) Permission(ctx context.Context, end time.Time, proof role.PermissionProof) ([]byte, error) {
+	if p == nil {
+		return nil, net.ErrClosed
+	}
+	return p.lifetime.Permission(ctx, end, proof)
+}
+
+// Permission uses an already paid Source and its original Control presentation.
+func (h *SourceHandle) Permission(ctx context.Context, end time.Time, proof role.PermissionProof) ([]byte, error) {
+	if err := h.Check(); err != nil {
+		return nil, err
+	}
+	raw, err := h.generation.physical.Permission(ctx, end, proof)
+	if err = errors.Join(err, h.Check()); err != nil {
+		clear(raw)
+		return nil, err
+	}
+	return raw, nil
+}
+
+func (p *Prefix) Permission(ctx context.Context, end time.Time, proof role.PermissionProof) ([]byte, error) {
+	if proof == nil {
+		return nil, errors.New("Permission intent absent")
+	}
+	var response []byte
+	err := p.exchangePermissionOrBatch(ctx, end, ardp.PurposeAuthorization, func(b IssuerBinding) (IssuerBatch, error) {
+		return IssuerBatch{Deadline: b.Deadline, Complete: func(raw []byte, err error, current func() error) error {
+			if err = errors.Join(err, current()); err != nil {
+				return err
+			}
+			response = bytes.Clone(raw)
+			return nil
+		}}, nil
+	}, proof)
+	if err != nil {
+		clear(response)
+		return nil, err
+	}
+	return response, nil
+}
+
 func (p *BootstrapPrefix) Close() error {
 	if p == nil {
 		return nil

@@ -91,7 +91,7 @@ func (vault *Vault) Execute(ctx context.Context, operation Operation, secrets Se
 		vault.storage.operation = nil
 	}()
 	secrets = vaultSecretInput{vault: vault, input: secrets}
-	if operation.Kind != OperationIssueAdmissionPermission && (len(operation.AdmissionRequest) != 0 || operation.AdmissionRequestCommitment != [32]byte{}) {
+	if operation.Kind != OperationIssueAdmissionPermission && operation.Kind != OperationDelegateAdmissionSigner && (len(operation.AdmissionRequest) != 0 || operation.AdmissionRequestCommitment != [32]byte{}) {
 		return Receipt{}, ErrInvalid
 	}
 	if operation.Kind != OperationIssueServiceCredential && (len(operation.ServiceRequest) != 0 || operation.ServiceRequestCommitment != [32]byte{}) {
@@ -104,6 +104,8 @@ func (vault *Vault) Execute(ctx context.Context, operation Operation, secrets Se
 		return vault.issueServiceCredential(ctx, operation, secrets)
 	case OperationCreateAdmissionAuthority:
 		return vault.createAdmissionAuthority(ctx, operation, secrets)
+	case OperationDelegateAdmissionSigner:
+		return vault.delegateAdmissionSigner(ctx, operation, secrets)
 	case OperationIssueAdmissionPermission:
 		return vault.issueAdmissionPermission(ctx, operation, secrets)
 	case OperationVerifyVaultRecord:

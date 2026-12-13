@@ -37,6 +37,15 @@ func (ledger *Ledger) InvalidateFreshRoot() {
 	ledger.freshRootPhase.Store(0)
 }
 
+// BeginDuty binds a companion history to the original ledger's exact public
+// duty. The journal itself supplies the cohort format from its signed profile.
+func (fact *FreshRoot) BeginDuty(network, profile, receiver [32]byte, duty uint64) (*RootInitialization, error) {
+	if fact == nil || fact.owner == nil {
+		return nil, errors.New("fresh receiving root unavailable")
+	}
+	return fact.Begin(Binding{NetworkID: network, ProfileDigest: profile, ReceiverNodeID: receiver, ReceiverDutyGeneration: duty, ShortCohorts: fact.owner.binding.ShortCohorts})
+}
+
 // Begin consumes the fact for exactly the original public receiving binding.
 // A failed consumption also spends the fact; it cannot select another binding.
 func (fact *FreshRoot) Begin(binding Binding) (*RootInitialization, error) {

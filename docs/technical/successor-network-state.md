@@ -38,17 +38,34 @@ joined erasure remain unexported command responsibilities. Custody, Admission,
 Source and Release acquire no new rights. The precise protected-file and retained
 failure rules belong to the [operation](../operations/qualification-release.md#initial-state-and-node-keys).
 
+## Recovering missed Epochs after idle time
+
+An Endpoint with an expired, retained closed Epoch can use its existing
+digest-attempt budget to fetch the advertised predecessor history. Sources
+serve signed ancestry of their current tip within the original materialization,
+identity/family guard, chain-length and 1 MiB response bounds. The request
+names the predecessor of the advertised tip. Each historical Epoch verifies at
+its signed opening and links by number and digest to the retained current.
+Only a current verified tip can advance the active floor. A missing link
+leaves the previous floor in place. Application work also needs the tip's
+current authenticated closed profile. After an expired closed Epoch, the
+ordinary latest request can ask for the Source's current signed profile in
+the same response. A provisioned holder checks it against the State signer,
+Issuer, retained membership keys, roles, family, Carrier and duty generations.
+Missing evidence leaves the retained floor in place. Concurrent valid profiles
+for the same new Epoch must agree before the new profile becomes usable.
+
 ## Model and invariants
 
-Canonical Control's `forwarding prepare-profile` and `sign-profile` are fixed
-offline initial-profile consumers. Preparation verifies the actual signed Epoch
+The `infrastructure provision forwarding prepare-profile` and `sign-profile`
+commands prepare and sign the hourly ARDCPR03 profile. Preparation verifies the actual signed Epoch
 bundle under independent Network/State public pins and retains its original
 materialization index. Explicit Node duty declarations are joined to exact signed
 Record digests/generations; Network's `BindMembership` and `BindAcceptedState`
 decide assignment/issuer/interval consistency. The actual public Admission
 inventory must have complete canonical class/hour cohorts and an issuer Node
 signer matching the verified Record. Its local digest grants no authority.
-Closedprofile owns ARDCPR03 grammar and its distinct signing transcript. The
+The `closedprofile` package owns the grammar and signing transcript. The
 separately supplied permission authority differs from State and Node keys.
 The signer rebuilds the frozen public plan and compares exact reviewed bytes
 and SHA-256 before opening the original root-protected matching State key.
@@ -246,13 +263,21 @@ uses that same transcript owner. Neither operation accepts State or receives a k
 `ardents-next network prepare-initial-node-record`, `prepare-initial-epoch` and
 `prepare-closed-profile` directly consume those public preparation contracts.
 They accept closed, bounded public JSON declarations and emit exact unsigned
-ARNR-v2 generation-one, AREP-v3 initial Epoch, or ARDCPR03 bytes. The Epoch
-preparation owner accepts an optional exact `Carrier` constraint; this command
-requires TCP/TLS for every signed Record. Empty constraint preserves historical
-preparation, and historical readers retain their signed bytes. The command
+bytes for a generation-one ARNR-v2 Record, an AREP-v3 initial Epoch or
+an ARDCPR03 or ARDCPR04 profile. Epoch preparation preserves the TCP/TLS or QUIC Carrier declared by
+each signed Record. The command
 does not decode Records, recompute assignment, redraw the seed or own SPKI rules.
 Profile preparation rejects fractional or negative wire times before encoding;
 it verifies public grammar, not live membership or State readiness.
+
+The [profile plan](../reference/commands.md) selects the signing domain.
+ARDCPR03 uses hourly token keys. ARDCPR04 requires the offline Permission
+delegation, distinct Permission and schedule keys, one Issuer (2/6) and
+one Authorization duty (2/7). Its three classes cover each consecutive
+30-minute cohort from the start of the profile. State joins both duties
+to the signed Records and checks their separate keys and families.
+The [delegated profile](private-admission.md#delegation-for-short-permissions)
+changes neither the Epoch format nor the Route version.
 
 Node provisioning owns a fresh output directory under an explicitly selected
 caller-owned 0700 Linux directory. The operator chooses storage for the
@@ -281,8 +306,9 @@ reviewed commitment, original reference and independently pinned State authority
 matches its protected private key, signs the public owner's validated transcript
 and verifies before durable `profile.bin` output. The Admission permission
 authority carried inside the body is a separate right; it supplies no State pin.
-Its maximum six-hour interval, original inputs and post-I/O custody/time checks
-survive until acknowledgement. Receipt leaves State acceptance false. Profile
+The original interval (at most six hours for ARDCPR03 and three hours
+for ARDCPR04), inputs and post-I/O custody/time checks remain binding
+through acknowledgement. Receipt leaves State acceptance false. Profile
 has no Carrier; genuine State membership/currentness and runtime transport
 eligibility remain their owners' decisions. Key/trust preparation, operational
 ceremony and installed qualification remain separate.

@@ -27,7 +27,7 @@ import (
 // Signed in-process byte fixtures isolate the Release handoff. No process,
 // system manager, network, initial independent pin or startup is simulated.
 func TestPlatformRuntimeReleaseUsesRetainedFloorsAndOriginalProof(t *testing.T) {
-	for _, role := range []string{"source", "forwarding", "issuer", "descriptor", "introduction", "join"} {
+	for _, role := range []string{"source", "forwarding", "issuer", "descriptor", "introduction", "join", "authorization"} {
 		t.Run(role, func(t *testing.T) {
 			program := []byte("signed program fixture")
 			dir, _, _ := releasefixture.InfrastructureDistribution(t, t.TempDir(), program, nil, 1, nil, role, []byte(systemd.InfrastructureTemplate()))

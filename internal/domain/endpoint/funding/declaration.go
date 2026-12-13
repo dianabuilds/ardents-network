@@ -24,5 +24,5 @@ type Declaration struct {
 
 // Plan returns the unchanged local bounds for validation by their owners.
 func (d Declaration) Plan() Plan {
-	return Plan(d)
+	return Plan{EntryRoot: d.EntryRoot, InteriorRoot: d.InteriorRoot, SourceInteriorRoot: d.SourceInteriorRoot, ResponderInteriorRoot: d.ResponderInteriorRoot, HostingRoot: d.HostingRoot, Domain: d.Domain, Deadline: d.Deadline, Work: d.Work, Termination: d.Termination, Exclusions: d.Exclusions}
 }
