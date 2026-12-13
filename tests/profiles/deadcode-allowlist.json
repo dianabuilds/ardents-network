@@ -2817,6 +2817,43 @@
         "rationale": "The Unix Introduction slot history consumes the original duty initialization on a fresh protected root. Windows excludes that filesystem owner.",
         "owner": "Admission spending and Route Introduction",
         "retirement": "Remove when Windows opens this duty root or the initializer is retired."
+      },
+      {
+        "symbols": [
+          "internal/domain/endpoint/funding.Flow.ClosePayment",
+          "internal/domain/endpoint/funding.Flow.PresentTransfer",
+          "internal/domain/endpoint/funding.Flow.preparePaymentOpening",
+          "internal/domain/endpoint/funding.paymentSource.close",
+          "internal/domain/endpoint/funding.paymentSource.current",
+          "internal/domain/route/selection.Leg.CheckRetainedDuties"
+        ],
+        "classification": "Retained payment Source on the original JOIN",
+        "rationale": "Linux Reader and Publisher use PresentTransfer for paid traffic and ClosePayment before releasing Stock. Scheduled selection expiry requires a new payment opening while the original assignments remain current. Windows refuses this physical Endpoint composition.",
+        "owner": "Endpoint funding and Route selection",
+        "retirement": "Remove each symbol when Windows production supports the corresponding Endpoint payment path or the operation is retired."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/ardp.Hello.InitialEnd",
+          "internal/domain/route/ardp.Hello.PaymentBytes",
+          "internal/domain/route/ardp.RefuseForward",
+          "internal/domain/route/join/pairing.joinSide.confirmedEnd"
+        ],
+        "classification": "Receiving Forward coverage and refusal",
+        "rationale": "The Unix Receiver and paired JOIN account for the initial HELLO, enforce the confirmed expiry and return a refusal on the original channel. Windows production has no receiving role.",
+        "owner": "Route Receiver and JOIN pairing",
+        "retirement": "Remove each symbol when Windows production runs the receiving role or that operation is retired."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/prefix.JoinChannel.paymentDue",
+          "internal/domain/route/prefix.JoinChannel.renewTime",
+          "internal/domain/route/prefix.Prefix.firstPayment"
+        ],
+        "classification": "Forward interval negotiation on the original Prefix",
+        "rationale": "Windows refuses native Prefix opening. Linux production checks initial coverage and payment timing on the traffic path. Only the native Permission fixture currently requests shorter coverage, so the Linux call graph does not demonstrate ordinary time renewal.",
+        "owner": "Route Prefix and Endpoint funding",
+        "retirement": "Remove each symbol when Windows production opens the funded Prefix or the operation is retired. Recheck activation when Service continuity supplies the negotiated interval."
       }
     ]
   },
@@ -2853,28 +2890,16 @@
           "internal/domain/endpoint/funding.OpenParents",
           "internal/domain/endpoint/funding.OpenSource",
           "internal/domain/endpoint/funding.OpenReaderSource",
-          "internal/domain/endpoint/funding.openSource",
-          "internal/domain/endpoint/funding.selectPrefixLeg",
           "internal/domain/endpoint/funding.Parents.Budget",
           "internal/domain/endpoint/funding.Parents.Close",
           "internal/domain/endpoint/funding.Parents.Entry",
           "internal/domain/endpoint/funding.Parents.Matches",
-          "internal/domain/endpoint/funding.PreparePrefix",
-          "internal/domain/endpoint/funding.PrepareSelectedPrefix"
+          "internal/domain/endpoint/funding.PreparePrefix"
         ],
         "classification": "Linux-native funding Source/Prefix/Parents composition covered by Linux-tagged tests, no Windows test path (internal/domain/endpoint/funding, P1-B batch 2 #787)",
         "rationale": "The portable funding tests (preparation_test.go) exercise Stock coordination and the Entry/Interior continuation presentation, including the shared issuance and deadline helpers. The remaining Source, Prefix, Parents and bootstrap operations reach native roots through the Unix-family session composition or Linux-only Reader/Publisher composition. Windows refuses those native operations, so the listed symbols remain unreachable in its native-tag test analysis. They also carry the batch-2 Windows production allowance. The Linux native-tag test analysis remains empty.",
         "owner": "Product Owner and Codex; endpoint funding composition",
         "retirement": "Remove each exact Windows entry when a selected genuine portable test or production path reaches it (a later dependency-chain batch de-tags the session Open compositions and endpoint publisher/reader consumers), or when the owning operation is retired. The Linux native-tag test analysis must remain empty."
-      },
-      {
-        "symbols": [
-          "internal/domain/route/prefix.OpenDuringSetup"
-        ],
-        "classification": "Prepared Endpoint Source composition",
-        "rationale": "The Endpoint funding owner uses a separate setup context to open the original Route Source. The Windows Endpoint cannot open this Source, and the installed preparation coverage runs on Linux.",
-        "owner": "Route Prefix and Endpoint Reader",
-        "retirement": "Remove when a genuine Windows test or production caller opens the prepared Source."
       },
       {
         "symbols": [

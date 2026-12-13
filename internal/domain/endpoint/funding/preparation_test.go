@@ -172,3 +172,19 @@ func TestPaidControlRefill(t *testing.T) {
 		})
 	}
 }
+
+// Absence of a donor is normal before rotation. Once a donor is retained,
+// a nil physical Prefix cannot prove that its users have joined.
+func TestPaymentCloseRequiresPhysicalJoin(t *testing.T) {
+	flow := &Flow{payment: &paymentSource{}}
+	if err := flow.ClosePayment(); err != nil {
+		t.Fatal(err)
+	}
+	donor := &Flow{}
+	flow.payment.flow = donor
+	for range 2 {
+		if err := flow.ClosePayment(); err == nil || flow.payment.flow != donor {
+			t.Fatal("unconfirmed payment Source was released")
+		}
+	}
+}
