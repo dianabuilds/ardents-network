@@ -328,7 +328,7 @@ func TestReceiveFullQueueDefersBytesUntilTheyCanBeAdmitted(t *testing.T) {
 			t.Fatal("deferred bytes stalled behind consumption", n, err)
 		}
 	}
-	if !bytes.Equal(got, expected) || !ledger.terminal || len(ledger.pending) != 0 {
+	if !bytes.Equal(got, expected) || !ledger.terminal || ledger.pendingSize != 0 {
 		t.Fatal("deferred bytes were repeated, lost or reordered", len(got), len(expected))
 	}
 }
