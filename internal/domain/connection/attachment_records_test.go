@@ -277,6 +277,7 @@ type recordReaderFixture struct {
 	locked   func(action func())
 	offer    func(wire.Record)
 	consumed func() int
+	commits  func() int
 	end      func()
 }
 
@@ -309,8 +310,10 @@ func newRecordReader(t *testing.T) recordReaderFixture {
 	stream.records = records
 	reader, writer := io.Pipe()
 	committed := make(chan struct{}, 64)
+	commits := 0
 	commit := func(action func() error, delivery func()) error {
 		stream.mu.Lock()
+		commits++
 		defer stream.mu.Unlock()
 		if err := action(); err != nil {
 			return err
@@ -361,6 +364,10 @@ func newRecordReader(t *testing.T) recordReaderFixture {
 				t.Fatal(err)
 			}
 			offered <- encoded.Bytes()
+		},
+		commits: func() int {
+			synctest.Wait()
+			return commits
 		},
 		// Every record the actor consumed left the scripted wire.
 		consumed: func() int {
@@ -474,14 +481,13 @@ func TestRecordReaderDecodesBehindDeferredDataOnlyForAcknowledgementDemand(t *te
 		body := make([]byte, blockSize)
 		fixture.locked(func() {
 			for range 5 {
-				if n, err := stream.transfer.Read(body); n != blockSize || err != nil {
+				if n, err := stream.readApplicationLocked(body); n != blockSize || err != nil {
 					t.Fatal("queued bytes were not delivered", n, err)
 				}
 			}
 			if stream.transfer.ReceiveDeferred() != 0 {
 				t.Fatal("consumption did not admit the deferred Data record")
 			}
-			stream.notifyLocked(recordReadReady)
 		})
 		if got := fixture.consumed(); got != 9 || !fixture.recordsWait() {
 			t.Fatal("the reader did not resume after Application consumption", got)
@@ -502,6 +508,76 @@ func TestRecordReaderDecodesBehindDeferredDataOnlyForAcknowledgementDemand(t *te
 			}
 		default:
 			t.Fatal("the reader actor did not finish")
+		}
+	})
+}
+
+// Let the actual reader finish each wakeup before the next partial read.
+// The fixture counts entries into its lock-only commit, including rechecks.
+func TestDeferredReadWakeups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newRecordReader(t)
+		stream := f.stream
+		const size = wire.MaximumContinuousDataBytes
+		const capacity = 256 << 10
+		const chunk = 4 << 10
+		offer := func(offset, length int) {
+			f.offer(wire.Record{Data: &wire.Data{AttachmentGeneration: initialAttachmentGeneration, Offset: uint64(offset), Payload: uniformBlock(length)}})
+		}
+		// Leave 48 KiB unacknowledged so the next 64 KiB ACK becomes
+		// due during the partial reads, before the reader can resume.
+		for i := 0; i < capacity-size; i += size {
+			offer(i, min(size, capacity-size-i))
+		}
+		synctest.Wait()
+		f.locked(func() {
+			record, ticket, err := stream.transfer.BeginRecordWrite(size)
+			if err != nil || ticket == nil || record.Acknowledgement == nil || record.Acknowledgement.Offset != capacity-size {
+				t.Fatal("initial ACK", err)
+			}
+			if err := stream.transfer.FinishRecordWrite(ticket, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+		offer(capacity-size, size)
+		offer(capacity, size)
+		offer(capacity+size, 1)
+		if f.consumed() != 7 || stream.transfer.ReceiveDeferred() != size {
+			t.Fatal("expected one full record deferred")
+		}
+		start := f.commits()
+		wakes := 0
+		body := make([]byte, chunk)
+		for i := range size / chunk {
+			var reader, writer <-chan struct{}
+			f.locked(func() {
+				reader = stream.changed[recordReadReady]
+				writer = stream.changeLocked(recordWriteReady)
+				n, err := stream.readApplicationLocked(body)
+				if n != chunk || err != nil {
+					t.Fatal(n, err)
+				}
+			})
+			synctest.Wait()
+			select {
+			case <-reader:
+				wakes++
+			default:
+			}
+			if (i+1)*chunk == (64<<10)-size {
+				select {
+				case <-writer:
+				default:
+					t.Fatal("partial read lost the writer's ACK notification")
+				}
+			}
+			if i+1 < size/chunk && f.consumed() != 7 {
+				t.Fatal("premature decode")
+			}
+		}
+		t.Logf("wakes=%d reader commits=%d consumed=%d", wakes, f.commits()-start, f.consumed())
+		if wakes != 1 || f.commits()-start != 2 || f.consumed() != 8 {
+			t.Error("expected one wake, one recheck and one new record")
 		}
 	})
 }

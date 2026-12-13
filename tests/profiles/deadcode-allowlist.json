@@ -1914,6 +1914,7 @@
           "internal/domain/connection.Stream.notifySendSpaceLocked",
           "internal/domain/connection.Stream.prepareInitiatorReplacement",
           "internal/domain/connection.Stream.readAheadRoomLocked",
+          "internal/domain/connection.Stream.readApplicationLocked",
           "internal/domain/connection.Stream.readBehindLocked",
           "internal/domain/connection.Stream.readRecordLocked",
           "internal/domain/connection.Stream.readRecords",
