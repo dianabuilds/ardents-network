@@ -69,6 +69,11 @@ func TestForwardByteReceiptKeepsOriginalPhysicalExpiry(t *testing.T) {
 }
 
 func TestDelayedForwardReceiptRetriesOriginalPosition(t *testing.T) {
+	t.Run("accepted", func(t *testing.T) { testDelayedForwardReceipt(t, false) })
+	t.Run("refused", func(t *testing.T) { testDelayedForwardReceipt(t, true) })
+}
+
+func testDelayedForwardReceipt(t *testing.T, refuse bool) {
 	synctest.Test(t, func(t *testing.T) {
 		local, peer := net.Pipe()
 		defer peer.Close()
@@ -88,12 +93,17 @@ func TestDelayedForwardReceiptRetriesOriginalPosition(t *testing.T) {
 				served <- errors.New("retry changed original frame")
 				return
 			}
-			committed, err := ardp.CommitForward(first, end, limit)
+			var decision ardp.ForwardReceipt
+			if refuse {
+				decision, err = ardp.RefuseForward(first, end)
+			} else {
+				decision, err = ardp.CommitForward(first, end, limit)
+			}
 			if err != nil {
 				served <- err
 				return
 			}
-			receipt, err := committed.Frame()
+			receipt, err := decision.Frame()
 			if err == nil {
 				err = ardp.WriteFrame(peer, receipt)
 			}
@@ -114,7 +124,11 @@ func TestDelayedForwardReceiptRetriesOriginalPosition(t *testing.T) {
 			}
 			return nil
 		})
-		if err != nil {
+		if refuse {
+			if !errors.Is(err, ErrForwardRefused) {
+				t.Fatal("missing authenticated refusal", err)
+			}
+		} else if err != nil {
 			t.Fatal(err)
 		}
 		if err := <-served; err != nil {
@@ -126,8 +140,11 @@ func TestDelayedForwardReceiptRetriesOriginalPosition(t *testing.T) {
 		}
 		// The first request is the only installation witness; both copies
 		// of the request and both receipts remain real wire charges.
-		const remaining = limit - 451 - 2*72
-		if !s.HasRemaining(remaining) || s.HasRemaining(remaining+1) {
+		remaining := uint64(limit - 451 - 2*72)
+		if refuse {
+			remaining = initial - 2*451 - 2*72
+		}
+		if !s.PaidUntil().Equal(end) || !s.HasRemaining(remaining) || s.HasRemaining(remaining+1) {
 			t.Fatal("duplicate changed byte position or restored credit")
 		}
 	})
