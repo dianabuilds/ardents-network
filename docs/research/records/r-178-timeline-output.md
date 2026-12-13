@@ -1,7 +1,7 @@
 ---
 id: R-178
 title: Can Timeline keep one output helper across events?
-status: review
+status: rejected
 owner: Codex
 started: 2026-12-13
 reviewed: 2026-12-13
@@ -225,6 +225,9 @@ No such change is proposed for other writers or accepted here.
 
 ## Disposition
 
-Ready for review. The existing exit rule excludes the measured model.
+Research complete. Reuse with acknowledgement per write and Wait at Close
+is rejected under the current contract. Timing and idle costs apply only to
+the measured macOS pipe. The rejection follows from the missing per-write
+exit evidence, independent of the size of the speedup.
 Only this record and the question index change. No ADR, product change or
 follow-up implementation selected. Discard the temporary overlays after review.
