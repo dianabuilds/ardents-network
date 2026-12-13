@@ -99,20 +99,18 @@ func (s *State) Read(body []byte) (int, error) {
 
 // ReadReady reports whether a nonempty Application read would return bytes or EOF.
 func (s *State) ReadReady() bool {
-	return s.receive.readAt != s.receive.next || len(s.receive.pending) > 0 || s.receive.terminal
+	return s.receive.readAt != s.receive.next || s.receive.pendingSize > 0 || s.receive.terminal
 }
 
 // ReceiveDeferred reports the fresh bytes retained beyond the unread queue.
-func (s *State) ReceiveDeferred() int { return len(s.receive.pending) }
+func (s *State) ReceiveDeferred() int { return s.receive.pendingSize }
 
 // DropReceivePending forgets the bytes this Attachment delivered beyond next.
 // They were never acknowledged, so the peer replays them and renews its
 // Terminal after recovery. The caller holds the Stream lock of the retiring
 // Attachment before any replacement is prepared.
 func (s *State) DropReceivePending() {
-	if len(s.receive.pending) > 0 {
-		s.receive.dropPending()
-	}
+	s.receive.dropPending()
 }
 
 func (s *State) Write(body []byte) error {
@@ -173,7 +171,7 @@ func (s *State) AcceptRecord(record wire.Record) error {
 		}
 		// The peer's Terminal is final for its direction at once; only the
 		// EOF of the deferred bytes before it waits for their delivery.
-		_, err := s.terminal.receiveTerminal(*record.Terminal, s.receive.next+uint64(len(s.receive.pending)), false)
+		_, err := s.terminal.receiveTerminal(*record.Terminal, s.receive.next+uint64(s.receive.pendingSize), false)
 		return err
 	case record.Acknowledgement != nil:
 		value := *record.Acknowledgement
@@ -209,7 +207,7 @@ func (s *State) TerminalComplete() bool { return s.terminal.complete(s.send.base
 func (s *State) PeerConfirmedTerminal() bool { return s.terminal.peerConfirmed(s.send.base) }
 
 func (s *State) DeliveryComplete() bool {
-	return s.receive.readAt == s.receive.next && len(s.receive.pending) == 0 && s.TerminalComplete()
+	return s.receive.readAt == s.receive.next && s.receive.pendingSize == 0 && s.TerminalComplete()
 }
 
 // Retire releases storage and measurements after all actors have joined and
@@ -219,7 +217,7 @@ func (s *State) Retire() {
 	s.receive.retireObservation()
 	s.send.data = nil
 	s.receive.data = nil
-	s.receive.pending = nil
+	s.receive.releasePending()
 }
 
 // ReceiveReadAhead bounds the fresh bytes a Stream retains beyond its unread
