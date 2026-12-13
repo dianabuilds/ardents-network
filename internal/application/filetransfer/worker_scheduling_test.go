@@ -17,7 +17,7 @@ func BenchmarkWorkerScheduling(b *testing.B) {
 			}
 			b.ReportAllocs()
 			for b.Loop() {
-				frame, index, ok := owner.nextFrame()
+				index, frame, ok := owner.nextFrame()
 				if !ok {
 					b.Fatal("no ready frame")
 				}
@@ -48,7 +48,7 @@ func TestWorkerSchedulingDiscardsSelectionOnInput(t *testing.T) {
 	send := func(ids ...uint32) {
 		t.Helper()
 		for _, id := range ids {
-			f, index, ok := owner.nextFrame()
+			index, f, ok := owner.nextFrame()
 			if !ok || f.kind != 2 || f.id != id || len(f.body) != workerFrameLimit {
 				t.Fatalf("want DATA for %d, got kind %d id %d size %d", id, f.kind, f.id, len(f.body))
 			}
@@ -57,7 +57,7 @@ func TestWorkerSchedulingDiscardsSelectionOnInput(t *testing.T) {
 	}
 	// ID 3 has no EOF. After wrapping, input retires the selected ID 5.
 	send(1, 5, 7, 9, 1)
-	pending, _, ok := owner.nextFrame()
+	_, pending, ok := owner.nextFrame()
 	if !ok || pending.id != 5 {
 		t.Fatal("expected pending stream 5")
 	}
@@ -70,7 +70,7 @@ func TestWorkerSchedulingDiscardsSelectionOnInput(t *testing.T) {
 	}
 	send(7, 9, 1, 7, 9, 1, 7, 9)
 	for _, id := range []uint32{1, 7, 9} {
-		f, index, ok := owner.nextFrame()
+		index, f, ok := owner.nextFrame()
 		if !ok || f.kind != 4 || f.id != id {
 			t.Fatalf("want EOF for %d, got kind %d id %d", id, f.kind, f.id)
 		}
@@ -86,7 +86,7 @@ func TestWorkerSchedulingResultAfterTerminal(t *testing.T) {
 	if _, err := owner.receive(workerFrame{kind: 1, id: 1}); err != nil {
 		t.Fatal(err)
 	}
-	eof, index, ok := owner.nextFrame()
+	index, eof, ok := owner.nextFrame()
 	if !ok || eof.kind != 4 || eof.id != 1 {
 		t.Fatal("missing reader EOF")
 	}
@@ -97,7 +97,7 @@ func TestWorkerSchedulingResultAfterTerminal(t *testing.T) {
 		}
 	}
 	for _, kind := range []byte{6, 4} {
-		frame, index, ok := owner.nextFrame()
+		index, frame, ok := owner.nextFrame()
 		if !ok || frame.kind != kind || frame.id != 2 || index != 0 || len(owner.order) != 1 || owner.order[0] != 2 {
 			t.Fatalf("want kind %d on sole result stream, got kind %d id %d index %d order %v", kind, frame.kind, frame.id, index, owner.order)
 		}

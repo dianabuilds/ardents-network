@@ -103,7 +103,7 @@ func RunWorker(ctx context.Context, attachment io.ReadWriteCloser, mode WorkerMo
 	defer func() { cancel(); _ = attachment.Close(); work.Wait() }()
 	for {
 		// Receiving input can change order. Only the send case commits this selection.
-		next, index, available := owner.nextFrame()
+		index, next, available := owner.nextFrame()
 		var output chan workerFrame
 		if available {
 			output = outgoing
