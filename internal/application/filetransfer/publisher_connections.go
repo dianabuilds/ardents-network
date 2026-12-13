@@ -202,23 +202,24 @@ func (owner *publisherConnections) advance(stream *publisherStream) error {
 		owner.streams = slices.Delete(owner.streams, index, index+1)
 		// One event can free at most one active slot. Only a full
 		// worker could have ready requests waiting before this event.
-		if stream.id != 0 && owner.active == publisherActiveLimit-1 {
-			for _, waiting := range owner.streams {
-				if waiting.id == 0 && waiting.requestReady && !waiting.failed {
-					return owner.open(waiting)
-				}
+		if stream.id == 0 || owner.active != publisherActiveLimit-1 {
+			return nil
+		}
+		stream = nil
+		for _, waiting := range owner.streams {
+			if waiting.id == 0 && waiting.requestReady && !waiting.failed {
+				stream = waiting
+				break
 			}
 		}
+		if stream == nil {
+			return nil
+		}
+	} else if stream.id != 0 || !stream.requestReady || stream.failed || owner.active >= publisherActiveLimit {
 		return nil
 	}
-	// With spare capacity every earlier ready request already has an ID.
-	if stream.id == 0 && stream.requestReady && !stream.failed && owner.active < publisherActiveLimit {
-		return owner.open(stream)
-	}
-	return nil
-}
 
-func (owner *publisherConnections) open(stream *publisherStream) error {
+	// With spare capacity every earlier ready request already has an ID.
 	if owner.lastID > math.MaxUint32-2 {
 		return errors.New("document Publisher stream IDs are exhausted")
 	}
