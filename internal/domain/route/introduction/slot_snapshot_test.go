@@ -34,7 +34,11 @@ func slotSnapshotWireFixture() (slotSnapshot, []byte) {
 
 func TestSlotSnapshotMatchesIndependentCanonicalBytes(t *testing.T) {
 	snapshot, expected := slotSnapshotWireFixture()
-	if got := snapshot.encode(snapshot.entries, snapshot.floor); !bytes.Equal(got, expected) {
+	// The first record survives while the second is inserted.
+	if got := snapshot.encode(expected[:160], [32]byte{8}); !bytes.Equal(got, expected) {
+		t.Fatal("claim changed canonical bytes")
+	}
+	if got := snapshot.encodeSorted(snapshot.entries, snapshot.floor); !bytes.Equal(got, expected) {
 		t.Fatal("canonical binding, sorted hashes or original expiry bytes changed")
 	}
 	decoded := slotSnapshot{binding: snapshot.binding, entries: make(map[[32]byte]time.Time)}
@@ -44,7 +48,7 @@ func TestSlotSnapshotMatchesIndependentCanonicalBytes(t *testing.T) {
 	if decoded.floor != snapshot.floor || !reflect.DeepEqual(decoded.entries, snapshot.entries) {
 		t.Fatal("decoder changed original expiries or the retained time floor")
 	}
-	if got := decoded.encode(decoded.entries, decoded.floor); !bytes.Equal(got, expected) {
+	if got := decoded.encodeSorted(decoded.entries, decoded.floor); !bytes.Equal(got, expected) {
 		t.Fatal("canonical decode changed accepted bytes")
 	}
 }
@@ -79,7 +83,7 @@ func TestSlotSnapshotRefusesDamagedOrReboundBytes(t *testing.T) {
 }
 
 // Independent full-sort oracle retained from the original snapshot writer.
-func (h *slotSnapshot) encode(entries map[[32]byte]time.Time, floor time.Time) []byte {
+func (h *slotSnapshot) encodeSorted(entries map[[32]byte]time.Time, floor time.Time) []byte {
 	raw := make([]byte, 0, slotHeaderSize+len(entries)*40)
 	raw = append(raw, "ARDISL01"...)
 	for _, id := range [][32]byte{h.binding.NetworkID, h.binding.ProfileDigest, h.binding.ReceiverNodeID} {
@@ -115,22 +119,22 @@ func BenchmarkClaimEncoding(b *testing.B) {
 				binary.BigEndian.PutUint64(key[:], uint64(i)<<54)
 				h.entries[key] = expiry
 			}
-			previous := h.encode(h.entries, h.floor)
+			previous := h.encodeSorted(h.entries, h.floor)
 			digest := [32]byte{128, 1}
 			h.entries[digest] = expiry
-			if !bytes.Equal(h.encodeClaim(previous, digest, expiry, h.floor, len(h.entries)), h.encode(h.entries, h.floor)) {
+			if !bytes.Equal(h.encode(previous, digest), h.encodeSorted(h.entries, h.floor)) {
 				b.Fatal("encoding differs")
 			}
 			b.Run("sort", func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					h.encode(h.entries, h.floor)
+					h.encodeSorted(h.entries, h.floor)
 				}
 			})
 			b.Run("insert", func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					h.encodeClaim(previous, digest, expiry, h.floor, len(h.entries))
+					h.encode(previous, digest)
 				}
 			})
 		})

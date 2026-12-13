@@ -23,7 +23,7 @@ func snapshotFixture(t testing.TB, count int) (*History, Binding) {
 			binary.BigEndian.PutUint64(key[:], uint64(i))
 			h.entries[key] = h.floor.Add(time.Minute)
 		}
-		h.raw = h.encode(h.entries, h.floor)
+		h.raw = h.encodeSorted(h.entries, h.floor)
 		if err := h.store.commit(h.raw); err != nil {
 			t.Fatal(err)
 		}

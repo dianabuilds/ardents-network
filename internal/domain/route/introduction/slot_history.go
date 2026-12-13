@@ -171,15 +171,15 @@ func (h *History) Claim(slot [32]byte, expiry, now time.Time) error {
 		return errors.New("introduction history capacity exhausted")
 	}
 	next[digest] = expiry
-	floor := now.UTC().Truncate(time.Second)
-	raw := h.encodeClaim(h.raw, digest, expiry, floor, len(next))
+	candidate := slotSnapshot{binding: h.binding, entries: next, floor: now.UTC().Truncate(time.Second)}
+	raw := candidate.encode(h.raw, digest)
 	if err := h.localCheck(); err != nil {
 		return err
 	}
 	if err := h.store.commit(raw); err != nil {
 		return h.fail(err)
 	}
-	h.entries, h.floor, h.raw = next, floor, raw
+	h.entries, h.floor, h.raw = next, candidate.floor, raw
 	return h.localCheck()
 }
 

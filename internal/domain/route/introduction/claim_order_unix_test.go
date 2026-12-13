@@ -32,7 +32,7 @@ func TestClaimSnapshotOrder(t *testing.T) {
 		maps.DeleteFunc(want, func(_ [32]byte, end time.Time) bool { return !end.After(now) })
 		want[sha256.Sum256(slots[i][:])] = expiry
 		floor := now.Truncate(time.Second)
-		expected := h.encode(want, floor)
+		expected := h.encodeSorted(want, floor)
 		data, err := os.ReadFile(filepath.Join(root, slotHistoryName))
 		if err != nil || !bytes.Equal(data, expected) || cap(h.raw) != len(expected) || !bytes.Equal(h.raw, expected) || h.floor != floor || !maps.Equal(h.entries, want) {
 			t.Fatalf("claim %d differs from full ordering: %v", i, err)
@@ -79,14 +79,14 @@ func TestClaimAtHistoryLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	prior := bytes.Clone(h.raw)
-	if len(prior) != 120+1024*40 || !bytes.Equal(prior, h.encode(h.entries, now)) {
+	if len(prior) != 120+1024*40 || !bytes.Equal(prior, h.encodeSorted(h.entries, now)) {
 		t.Fatal("last slot differs")
 	}
 	if err := h.Claim([32]byte{2}, now.Add(2*time.Minute), now); err == nil || !bytes.Equal(h.raw, prior) || h.Check() != nil {
 		t.Fatal("full history changed", err)
 	}
 	now = now.Add(time.Minute)
-	if err := h.Claim([32]byte{2}, now.Add(time.Minute), now); err != nil || len(h.entries) != 2 || !bytes.Equal(h.raw, h.encode(h.entries, now)) {
+	if err := h.Claim([32]byte{2}, now.Add(time.Minute), now); err != nil || len(h.entries) != 2 || !bytes.Equal(h.raw, h.encodeSorted(h.entries, now)) {
 		t.Fatal("mass expiry differs", err)
 	}
 }
