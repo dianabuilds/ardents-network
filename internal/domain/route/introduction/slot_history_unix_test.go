@@ -21,7 +21,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/spending"
 )
 
-func historyTestRoot(t *testing.T) string {
+func historyTestRoot(t testing.TB) string {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
@@ -30,7 +30,7 @@ func historyTestRoot(t *testing.T) string {
 	return root
 }
 
-func newHistoryFixture(t *testing.T) (*History, *spending.Ledger, string, Binding) {
+func newHistoryFixture(t testing.TB) (*History, *spending.Ledger, string, Binding) {
 	t.Helper()
 	binding := Binding{NetworkID: [32]byte{1}, ProfileDigest: [32]byte{2}, ReceiverNodeID: [32]byte{3}, ReceiverDutyGeneration: 4}
 	ledger, err := spending.Open(t.TempDir(), spending.Binding{NetworkID: binding.NetworkID, ProfileDigest: binding.ProfileDigest, ReceiverNodeID: binding.ReceiverNodeID, ReceiverDutyGeneration: binding.ReceiverDutyGeneration})
@@ -186,6 +186,7 @@ func TestHistoryLossDamageAndRebindingNeverInitializeAgain(t *testing.T) {
 func TestHistoryUncertainReplaceTerminalizesWithoutErasingClaim(t *testing.T) {
 	history, _, root, binding := newHistoryFixture(t)
 	now := time.Unix(1_800_000_000, 0).UTC()
+	prior := bytes.Clone(history.raw)
 	failure := errors.New("directory sync unavailable after rename")
 	history.store.(*historyFiles).replace = func(rootfd int, raw []byte) (*os.File, error) {
 		snapshot, err := replaceHistory(rootfd, raw)
@@ -196,6 +197,9 @@ func TestHistoryUncertainReplaceTerminalizesWithoutErasingClaim(t *testing.T) {
 	}
 	if err := history.Claim([32]byte{7}, now.Add(time.Minute), now); !errors.Is(err, failure) {
 		t.Fatal(err)
+	}
+	if len(history.entries) != 0 || !history.floor.IsZero() || !bytes.Equal(history.raw, prior) {
+		t.Fatal("uncertain replacement advanced accepted history")
 	}
 	if err := history.Claim([32]byte{8}, now.Add(time.Minute), now); !errors.Is(err, failure) {
 		t.Fatal("uncertain owner continued", err)

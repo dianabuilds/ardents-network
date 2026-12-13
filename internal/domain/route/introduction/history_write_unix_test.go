@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -36,6 +37,7 @@ func TestHistoryNativePartialWriteRetainsFailureAndFootprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	entries, floor := maps.Clone(history.entries), history.floor
 	var original syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &original); err != nil {
 		t.Fatal(err)
@@ -58,6 +60,9 @@ func TestHistoryNativePartialWriteRetainsFailureAndFootprint(t *testing.T) {
 	}
 	if !errors.Is(first, io.ErrShortWrite) && !errors.Is(first, syscall.EFBIG) {
 		t.Fatal("actual one-byte write did not fail", first)
+	}
+	if !maps.Equal(entries, history.entries) || floor != history.floor || !bytes.Equal(prior, history.raw) {
+		t.Fatal("partial write advanced accepted history")
 	}
 	names, err := os.ReadDir(root)
 	if err != nil {

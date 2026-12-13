@@ -120,9 +120,9 @@ func (s *identityState) check() error {
 	if e != nil {
 		return ErrUnavailable
 	}
-	names, e := d.Readdirnames(-1)
+	names, e := d.Readdirnames(len(retainedFiles) + 1)
 	closeErr := d.Close()
-	if e != nil || closeErr != nil || len(names) != 3 {
+	if e != nil || closeErr != nil || len(names) != len(retainedFiles) {
 		return ErrUnavailable
 	}
 	for _, n := range names {

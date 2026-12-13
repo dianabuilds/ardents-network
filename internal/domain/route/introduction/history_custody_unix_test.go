@@ -259,3 +259,20 @@ func TestHistoryOriginalReplacementCannotAdoptForeignInodeOrRestoredRoot(t *test
 		})
 	}
 }
+
+func TestHistoryExtraMemberRefusesLiveAndReopen(t *testing.T) {
+	history, _, root, binding := newHistoryFixture(t)
+	if err := os.WriteFile(filepath.Join(root, "foreign"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if history.Check() == nil {
+		t.Fatal("live history accepted a third member")
+	}
+	if history.Close() == nil {
+		t.Fatal("lost history failure")
+	}
+	if reopened, err := OpenHistory(root, binding); err == nil {
+		_ = reopened.Close()
+		t.Fatal("reopened history with a third member")
+	}
+}

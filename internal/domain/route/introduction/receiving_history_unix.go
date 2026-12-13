@@ -4,7 +4,6 @@ package introduction
 
 import (
 	"errors"
-	"os"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/receiving"
 )
@@ -32,7 +31,7 @@ func openReceivingRegistry(root string, binding Binding, receivingOwner *receivi
 	if receivingOwner == nil {
 		return nil, errors.New("introduction receiving owner absent")
 	}
-	names, err := os.ReadDir(root)
+	names, err := historyEntries(root, true)
 	if err != nil {
 		return nil, err
 	}

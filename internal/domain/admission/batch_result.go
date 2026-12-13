@@ -7,7 +7,8 @@ import (
 const (
 	closedTokenOutcomeMagic       = "ARDIOR01"
 	closedTokenTerminalResultSize = 16 << 10
-	closedTokenOutcomeSize        = closedTokenTerminalResultSize - 32 - 1 - 4
+	// ClosedTokenBatchResultSize is the padded issuer payload inside RESULT.
+	ClosedTokenBatchResultSize = closedTokenTerminalResultSize - 32 - 1 - 4
 )
 
 // EncodeClosedTokenBatchResult returns the fixed-size issuer payload for every
@@ -17,7 +18,7 @@ func EncodeClosedTokenBatchResult(result ClosedTokenBatchResult) ([]byte, error)
 	if !validClosedTokenBatchResult(result) {
 		return nil, errors.New("closed token batch result is invalid")
 	}
-	raw := make([]byte, closedTokenOutcomeSize)
+	raw := make([]byte, ClosedTokenBatchResultSize)
 	copy(raw[:8], closedTokenOutcomeMagic)
 	raw[8] = byte(result.Status)
 	raw[9] = byte(len(result.Signatures))
@@ -59,7 +60,7 @@ func allZeroClosedTokenBytes(raw []byte) bool {
 // DecodeClosedTokenBatchResult accepts only one fixed 16 KiB result and
 // requires canonical zero padding to avoid a secondary response vocabulary.
 func DecodeClosedTokenBatchResult(raw []byte) (ClosedTokenBatchResult, error) {
-	if len(raw) != closedTokenOutcomeSize || string(raw[:8]) != closedTokenOutcomeMagic {
+	if len(raw) != ClosedTokenBatchResultSize || string(raw[:8]) != closedTokenOutcomeMagic {
 		return ClosedTokenBatchResult{}, errors.New("closed token batch result framing is invalid")
 	}
 	result := ClosedTokenBatchResult{Status: ClosedTokenBatchStatus(raw[8])}

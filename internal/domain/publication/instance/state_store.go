@@ -3,14 +3,34 @@ package instance
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 )
 
+// Read one entry beyond the permitted layout. All mismatches here have
+// the same refusal, so directory order does not affect the result.
+func layoutEntries(path string, expected int) ([]os.DirEntry, error) {
+	directory, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := directory.ReadDir(expected + 1)
+	for err == nil && len(entries) <= expected {
+		var more []os.DirEntry
+		more, err = directory.ReadDir(expected + 1 - len(entries))
+		entries = append(entries, more...)
+	}
+	if err == io.EOF {
+		err = nil
+	}
+	return entries, errors.Join(err, directory.Close())
+}
+
 // inspectLayout classifies existing bytes without creating a lease or repairing
 // missing state. A complete retained root is rechecked under its actual lease.
 func inspectLayout(path string) (bool, error) {
-	entries, err := os.ReadDir(path)
+	entries, err := layoutEntries(path, 3)
 	if err != nil || len(entries) > 3 {
 		return false, ErrInvalid
 	}
@@ -39,7 +59,7 @@ func inspectLayout(path string) (bool, error) {
 
 func (root *Root) prepareLayout(fresh bool) error {
 	if fresh {
-		entries, err := os.ReadDir(root.path)
+		entries, err := layoutEntries(root.path, 1)
 		if err != nil || len(entries) != 1 || entries[0].Name() != lockName {
 			return ErrInvalid
 		}
