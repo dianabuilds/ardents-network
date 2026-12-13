@@ -147,10 +147,18 @@ func (state *hostingState) observe(reading counters.Reading, now time.Time) erro
 	return nil
 }
 
-func (state hostingState) observation(now time.Time) Observation {
-	limit, err := state.Policy.limit()
+// checkedPeriod pairs one journal read with its validated policy limit.
+// Only hostingState is persisted. Time, usage and reservations can change
+// within the transaction, so each observation still computes pressure anew.
+type checkedPeriod struct {
+	hostingState
+	limit uint64
+}
+
+func (state checkedPeriod) observation(now time.Time) Observation {
+	limit := state.limit
 	result := Observation{UsedBytes: state.Used, ReservedBytes: state.Reserved, Protect: true, Drain: true}
-	if err != nil || now.Before(state.Policy.Start) || !now.Before(state.Policy.End) || state.Used > limit || state.Reserved > limit-state.Used {
+	if now.Before(state.Policy.Start) || !now.Before(state.Policy.End) || state.Used > limit || state.Reserved > limit-state.Used {
 		return result
 	}
 	result.RemainingBytes = limit - state.Used - state.Reserved
