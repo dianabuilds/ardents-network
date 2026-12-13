@@ -140,71 +140,71 @@ func readHostingFile(root *os.Root, name string, maximum int64) ([]byte, error) 
 	return body, nil
 }
 
-func (j periodJournal) readState(forSample bool) (hostingState, error) {
+func (j periodJournal) readState(forSample bool) (checkedPeriod, error) {
 	if _, err := j.root.Lstat(periodPendingFile); err == nil {
-		return hostingState{}, errors.Join(ErrUncertain, errors.New("hosting state has an unfinished write"))
+		return checkedPeriod{}, errors.Join(ErrUncertain, errors.New("hosting state has an unfinished write"))
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return hostingState{}, errors.New("hosting pending file is unavailable")
+		return checkedPeriod{}, errors.New("hosting pending file is unavailable")
 	}
 	// Rename can make a file-synced replacement visible even when the writer's
 	// directory sync failed. Sample may reuse these bytes without a write of
 	// its own, so confirm the directory before readback under the same lease.
 	if forSample {
 		if err := j.syncDirectory(); err != nil {
-			return hostingState{}, errors.Join(ErrUncertain, err)
+			return checkedPeriod{}, errors.Join(ErrUncertain, err)
 		}
 	}
 	return readCommittedHostingState(j.root)
 }
 
-func readCommittedHostingState(root *os.Root) (hostingState, error) {
+func readCommittedHostingState(root *os.Root) (checkedPeriod, error) {
 	raw, err := readHostingFile(root, periodStateFile, maxPeriodStateBytes)
 	if err != nil {
-		return hostingState{}, err
+		return checkedPeriod{}, err
 	}
 	pin, err := readHostingFile(root, periodPolicyPinFile, periodPolicyPinBytes)
 	if err != nil {
-		return hostingState{}, err
+		return checkedPeriod{}, err
 	}
 	return decodeCommittedHostingState(raw, pin)
 }
 
 // Shared byte validation lends no root, lease or live accounting authority.
-func decodeCommittedHostingState(raw, pin []byte) (hostingState, error) {
+func decodeCommittedHostingState(raw, pin []byte) (checkedPeriod, error) {
 	var state hostingState
 	var envelope struct {
 		State  json.RawMessage `json:"state"`
 		SHA256 string          `json:"sha256"`
 	}
 	if err := decodeHostingCanonical(raw, &envelope); err != nil {
-		return state, err
+		return checkedPeriod{}, err
 	}
 	digest := sha256.Sum256(envelope.State)
 	if envelope.SHA256 != hex.EncodeToString(digest[:]) {
-		return state, errors.New("hosting state checksum differs")
+		return checkedPeriod{}, errors.New("hosting state checksum differs")
 	}
 	if err := decodeHostingCanonical(envelope.State, &state); err != nil {
-		return state, err
+		return checkedPeriod{}, err
 	}
 	limit, err := state.Policy.limit()
 	if err != nil || state.Schema != hostingSchema || state.Used < state.Policy.InitialUsedBytes || state.Reserved > limit ||
 		state.Observed.Before(state.Policy.Start) || state.Reading.Boot == "" || len(state.Reading.Interfaces) != len(state.Policy.Interfaces) {
-		return state, errors.New("hosting state is invalid")
+		return checkedPeriod{}, errors.New("hosting state is invalid")
 	}
 	for index, name := range state.Policy.Interfaces {
 		if state.Reading.Interfaces[index].Name != name || state.Reading.Interfaces[index].Index == 0 {
-			return state, errors.New("hosting state interface differs")
+			return checkedPeriod{}, errors.New("hosting state interface differs")
 		}
 	}
 	policyBytes, err := json.Marshal(state.Policy)
 	if err != nil {
-		return state, err
+		return checkedPeriod{}, err
 	}
 	policyDigest := sha256.Sum256(policyBytes)
 	if string(pin) != hex.EncodeToString(policyDigest[:]) {
-		return state, errors.New("hosting policy binding differs")
+		return checkedPeriod{}, errors.New("hosting policy binding differs")
 	}
-	return state, nil
+	return checkedPeriod{hostingState: state, limit: limit}, nil
 }
 
 func decodeHostingCanonical(raw []byte, output any) error {
