@@ -158,3 +158,25 @@ func TestAttachmentRecordReaderReusesOnlyItsOwnBody(t *testing.T) {
 		replacement.Discard()
 	}
 }
+
+func TestAttachmentRecordReaderCountsEachTruncationAfterPrefetch(t *testing.T) {
+	data, terminal := recordInputFixture(t, 3)
+	for cut := 0; cut < len(terminal); cut++ {
+		source := bytes.NewReader(append(bytes.Clone(data), terminal[:cut]...))
+		input := NewStreamReader(source)
+		if _, n, err := input.ReadRecord(); err != nil || n != len(data) {
+			t.Fatal(n, err)
+		}
+		got, n, err := input.ReadRecord()
+		want := io.ErrUnexpectedEOF
+		// Prefix, length and body are separate fields for truncation purposes.
+		if cut == 0 || cut == 30 || cut == 32 {
+			want = io.EOF
+		}
+		if got != (wire.StreamRecord{}) || n != cut || !errors.Is(err, want) || errors.Is(err, wire.ErrInvalidRecord) ||
+			errors.Is(err, io.ErrUnexpectedEOF) != (want == io.ErrUnexpectedEOF) {
+			t.Fatal("wrong truncated record", cut, n, err)
+		}
+		input.Discard()
+	}
+}

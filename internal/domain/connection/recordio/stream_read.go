@@ -15,6 +15,7 @@ type StreamReader struct {
 	buffer     [16 << 10]byte // One full TLS plaintext record.
 	body       []byte
 	start, end int
+	received   int
 	failure    error
 	continuous bool
 }
@@ -31,6 +32,13 @@ func NewContinuousStreamReader(reader io.Reader) *StreamReader {
 
 // Read supplies plaintext to the wire decoder.
 func (input *StreamReader) Read(body []byte) (int, error) {
+	// Count bytes delivered to the decoder, excluding prefetched successors.
+	n, err := input.read(body)
+	input.received += n
+	return n, err
+}
+
+func (input *StreamReader) read(body []byte) (int, error) {
 	if input.failure != nil {
 		return 0, input.failure
 	}
@@ -60,14 +68,15 @@ func (input *StreamReader) consume(body []byte) int {
 // ReadRecord reads one Stream record and reports the plaintext bytes consumed.
 // Data.Payload belongs to this reader until the next ReadRecord or Discard.
 func (input *StreamReader) ReadRecord() (wire.StreamRecord, int, error) {
-	observed := observedRecordRead{reader: input}
-	record, err := wire.ReadBorrowedStream(&observed, &input.body, input.continuous)
+	// Only an empty TLS tail can qualify for the truncation exception.
+	input.received = 0
+	record, err := wire.ReadBorrowedStream(input, &input.body, input.continuous)
 	if input.failure != nil {
 		// ReadFull can hide an error accompanying enough bytes. A complete
 		// buffered record must not hide that original transport/owner failure.
-		return wire.StreamRecord{}, observed.received, errors.Join(err, input.failure)
+		return wire.StreamRecord{}, input.received, errors.Join(err, input.failure)
 	}
-	return record, observed.received, err
+	return record, input.received, err
 }
 
 // Discard clears the reader scratch space and drops its transport reference.
@@ -77,18 +86,4 @@ func (input *StreamReader) Discard() {
 	clear(input.buffer[:])
 	input.start, input.end = 0, 0
 	input.reader = nil
-}
-
-// Record parsing must observe no additional plaintext for a TLS-tail
-// truncation exception. A partially received Service record is not an empty
-// TLS tail, even when its final physical error is EOF.
-type observedRecordRead struct {
-	reader   io.Reader
-	received int
-}
-
-func (read *observedRecordRead) Read(body []byte) (int, error) {
-	n, err := read.reader.Read(body)
-	read.received += n
-	return n, err
 }
