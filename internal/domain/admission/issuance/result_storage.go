@@ -123,7 +123,10 @@ func initializeResults(ctx context.Context, path string, b quota.LedgerBinding, 
 	if err != nil {
 		return err
 	}
-	names, readErr := directory.Readdirnames(-1)
+	names, readErr := directory.Readdirnames(len(files) + 1)
+	if readErr == io.EOF {
+		readErr = nil
+	}
 	if err = errors.Join(readErr, directory.Close()); err != nil {
 		return err
 	}
@@ -148,9 +151,9 @@ func (s *resultState) check() error {
 	if e != nil {
 		return ErrUnavailable
 	}
-	names, e := d.Readdirnames(-1)
+	names, e := d.Readdirnames(len(resultFiles) + 1)
 	closeErr := d.Close()
-	if e != nil || closeErr != nil || len(names) != 4 {
+	if e != nil || closeErr != nil || len(names) != len(resultFiles) {
 		return ErrUnavailable
 	}
 	for _, name := range names {

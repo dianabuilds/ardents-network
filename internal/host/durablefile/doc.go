@@ -11,6 +11,7 @@
 // links.
 //
 // Responsibility clusters and their tests:
+//   - bounded directory inventory: directory_inventory.go (directory_inventory_test.go)
 //   - bounded read: bounded_read.go (bounded_read_test.go)
 //   - exclusive creation and staged replacement: exclusive_write.go,
 //     staged_replace.go (staged_replace_test.go)

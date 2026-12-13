@@ -12,6 +12,7 @@ import (
 )
 
 const (
+	maxRootEntries = 9
 	rootMarkerName = ".ardents-local-roles-v1"
 	rootMarker     = "ardents-local-roles-v1\n"
 	rootLockName   = ".ardents-local-roles-lock"
@@ -49,8 +50,8 @@ func verifyRootEntries(root string, create, claim bool) (bool, error) {
 	if err == nil && !bytes.Equal(marker, []byte(rootMarker)) || err != nil && !os.IsNotExist(err) {
 		return false, errors.New("local role ownership marker is invalid")
 	}
-	entries, readErr := os.ReadDir(root)
-	if readErr != nil || len(entries) > 9 {
+	entries, readErr := durablefile.ReadDirectory(root, maxRootEntries+1)
+	if readErr != nil || len(entries) > maxRootEntries {
 		return false, errors.New("local role root exceeds its entry bound")
 	}
 	if os.IsNotExist(err) {
@@ -91,7 +92,7 @@ func prepareRoot(root string, create bool, lease rootLease, syncDirectory func(s
 		if !create {
 			return errors.New("local role state root is not initialized")
 		}
-		entries, readErr := os.ReadDir(root)
+		entries, readErr := durablefile.ReadDirectory(root, 2)
 		if readErr != nil || len(entries) != 1 || entries[0].Name() != rootLockName {
 			return errors.New("refusing to claim a non-empty local role root")
 		}
@@ -105,8 +106,8 @@ func prepareRoot(root string, create bool, lease rootLease, syncDirectory func(s
 	} else if !bytes.Equal(marker, []byte(rootMarker)) {
 		return errors.New("local role ownership marker is invalid")
 	}
-	entries, err := os.ReadDir(root)
-	if err != nil || len(entries) > 9 {
+	entries, err := durablefile.ReadDirectory(root, maxRootEntries+1)
+	if err != nil || len(entries) > maxRootEntries {
 		return errors.New("local role root exceeds its entry bound")
 	}
 	for _, entry := range entries {
