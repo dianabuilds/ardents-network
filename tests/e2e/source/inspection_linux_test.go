@@ -92,9 +92,16 @@ func TestSourceInspectionUsesOriginalCredentialAndOneContact(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	ready, joined := make(chan error, 1), make(chan error, 1)
 	var contacts atomic.Int32
+	replace := make(chan string, 1)
+	replaced := make(chan error, 1)
 	go func() {
 		joined <- serving.Serve(ctx, ready, nil, nil, func(context.Context, source.Message) source.Message {
 			contacts.Add(1)
+			select {
+			case path := <-replace:
+				replaced <- os.Rename(path, path+".held")
+			default:
+			}
 			return source.Message{Status: "not-found"}
 		})
 	}()
@@ -151,5 +158,25 @@ func TestSourceInspectionUsesOriginalCredentialAndOneContact(t *testing.T) {
 	output, err = command.Output()
 	if command.ProcessState == nil || command.ProcessState.ExitCode() != 1 || len(output) != 0 || contacts.Load() != 1 {
 		t.Fatalf("expected credential refusal without stdout or another contact: %v, stdout %q, stderr %q, contacts %d", err, output, &diagnostic, contacts.Load())
+	}
+
+	if err := os.Chmod(paths[2], 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Remove each original link after the authenticated request but before
+	// the valid reply. The command must withhold that reply.
+	for i, path := range paths {
+		replace <- path
+		command = exec.CommandContext(t.Context(), binary, args...)
+		output, err = command.Output()
+		if command.ProcessState == nil || command.ProcessState.ExitCode() != 1 || len(output) != 0 || contacts.Load() != int32(i+2) {
+			t.Fatalf("input %d: expected refusal after contact, err %v, stdout bytes %d, contacts %d", i, err, len(output), contacts.Load())
+		}
+		if err := <-replaced; err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".held", path); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
