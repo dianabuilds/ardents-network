@@ -22,14 +22,14 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuerprofile/signing"
 )
 
-func profileOwners(t *testing.T) (Store, signing.Store, string, Inventory, string, string) {
+func profileOwners(t testing.TB, hours int) (Store, signing.Store, string, Inventory, string, string) {
 	t.Helper()
 	base := t.TempDir()
 	if e := os.Chmod(base, 0700); e != nil {
 		t.Fatal(e)
 	}
 	private := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{11}, 32))
-	b := testBinding(1)
+	b := testBinding(hours)
 	b.Signer = [32]byte(private.Public().(ed25519.PublicKey))
 	keyRoot := filepath.Join(base, "keys")
 	if e := Initialize(t.Context(), keyRoot, b); e != nil {
@@ -65,7 +65,7 @@ func profileOwners(t *testing.T) (Store, signing.Store, string, Inventory, strin
 	return keys, identity, filepath.Join(base, "profile"), v, keyRoot, identityRoot
 }
 func TestProfileRealSigningCopyAndReopen(t *testing.T) {
-	keys, identity, root, v, _, _ := profileOwners(t)
+	keys, identity, root, v, _, _ := profileOwners(t, 1)
 	if _, e := identity.SignIssuerProfile(t.Context(), issuerprofile.Request{}); !errors.Is(e, signing.ErrInvalid) {
 		t.Fatal(e)
 	}
@@ -132,7 +132,7 @@ func TestProfileRealSigningCopyAndReopen(t *testing.T) {
 	}
 }
 func TestProfileFaultsTamperingAndForeignRoots(t *testing.T) {
-	keys, identity, _, v, keyRoot, identityRoot := profileOwners(t)
+	keys, identity, _, v, keyRoot, identityRoot := profileOwners(t, 1)
 	request, e := profileRequest(v)
 	if e != nil {
 		t.Fatal(e)
@@ -273,7 +273,7 @@ func TestProfileProcessCrashPreservesExactBytes(t *testing.T) {
 			runtime.KeepAlive(profile)
 		}
 	}
-	keys, identity, root, v, keyRoot, identityRoot := profileOwners(t)
+	keys, identity, root, v, keyRoot, identityRoot := profileOwners(t, 1)
 	if e := InitializeProfile(t.Context(), root, keys, identity); e != nil {
 		t.Fatal(e)
 	}
@@ -349,5 +349,74 @@ func TestProfileProcessCrashPreservesExactBytes(t *testing.T) {
 	after, e := profile.Bytes()
 	if e != nil || !bytes.Equal(before, after) {
 		t.Fatal("crash changed profile")
+	}
+}
+
+func BenchmarkProfileBytes(b *testing.B) {
+	for _, hours := range []int{1, 3, 6} {
+		b.Run((time.Duration(hours) * time.Hour).String(), func(b *testing.B) {
+			keys, identity, root, _, _, _ := profileOwners(b, hours)
+			if err := InitializeProfile(b.Context(), root, keys, identity); err != nil {
+				b.Fatal(err)
+			}
+			profile, err := OpenProfile(b.Context(), root, keys)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer profile.Close()
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := profile.Bytes(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestProfileRefusesLostKeyOwner(t *testing.T) {
+	for _, name := range []string{"closed", "restored"} {
+		t.Run(name, func(t *testing.T) {
+			keys, identity, root, _, keyRoot, _ := profileOwners(t, 1)
+			if err := InitializeProfile(t.Context(), root, keys, identity); err != nil {
+				t.Fatal(err)
+			}
+			profile, err := OpenProfile(t.Context(), root, keys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer profile.Close()
+			copyOwner := profile
+			original := filepath.Join(keyRoot, "issuer.keys")
+			held := filepath.Join(t.TempDir(), "held")
+			cause := ErrClosed
+			if name == "closed" {
+				if err := keys.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				cause = ErrUnavailable
+				if err := os.Rename(original, held); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if raw, err := profile.Bytes(); !errors.Is(err, ErrUncertain) || raw != nil {
+				t.Fatal("lost keys accepted", err)
+			}
+			if name == "restored" {
+				if err := os.Rename(held, original); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if raw, err := copyOwner.Bytes(); !errors.Is(err, ErrUncertain) || raw != nil {
+				t.Fatal("profile revived", err)
+			}
+			if err := keys.Check(); !errors.Is(err, cause) {
+				t.Fatal("key owner cause", err)
+			}
+			if err := copyOwner.Close(); !errors.Is(err, cause) {
+				t.Fatal("profile close cause", err)
+			}
+		})
 	}
 }

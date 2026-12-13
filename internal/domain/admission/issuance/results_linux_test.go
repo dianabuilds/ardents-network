@@ -213,6 +213,29 @@ func TestConfirmedIssuanceRoundTrip(t *testing.T) {
 	if _, _, e = r.Issue(t.Context(), grant, binding.End); !errors.Is(e, ErrValidity) {
 		t.Fatal(e)
 	}
+	original := filepath.Join(store.state.path, "issuer.keys")
+	held := filepath.Join(t.TempDir(), "held")
+	if err := os.Rename(original, held); err != nil {
+		t.Fatal(err)
+	}
+	refuseRetry := func(owner ResultStore) {
+		t.Helper()
+		if response, replay, err := owner.Issue(t.Context(), grant, later); !errors.Is(err, ErrUncertain) || replay || response != nil {
+			t.Fatal("retry after key loss", err, replay)
+		}
+	}
+	copyOwner = r
+	refuseRetry(r)
+	if err := os.Rename(held, original); err != nil {
+		t.Fatal(err)
+	}
+	refuseRetry(copyOwner)
+	if err := store.Check(); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("key loss forgotten", err)
+	}
+	if err := r.Close(); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("lost close cause", err)
+	}
 }
 func TestResultWriteFaultsAndReopen(t *testing.T) {
 	store, v, _ := resultOwners(t)

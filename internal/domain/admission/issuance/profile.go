@@ -84,7 +84,7 @@ func InitializeProfile(ctx context.Context, path string, keys Store, identity si
 	if err = validateProfile(raw, v); err != nil {
 		return err
 	}
-	if _, err = keys.Inventory(); err != nil {
+	if err = keys.Check(); err != nil {
 		return err
 	}
 	if _, err = identity.Public(); err != nil {
@@ -122,7 +122,7 @@ func OpenProfile(ctx context.Context, path string, keys Store) (ProfileStore, er
 	return openProfileStorage(ctx, path, keys, v, nil)
 }
 func (s *profileState) check() error {
-	_, err := s.keys.Inventory()
+	err := s.keys.Check()
 	return errors.Join(err, s.files.checkIdentity())
 }
 func (p ProfileStore) Bytes() ([]byte, error) {
