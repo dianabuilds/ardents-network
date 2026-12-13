@@ -25,9 +25,16 @@ type ClosedTokenKey struct {
 	SPKI        []byte
 }
 
+// DelegatedAdmission carries public signer pins and the independent offline certificate.
+type DelegatedAdmission struct {
+	PermissionSigner, ScheduleSigner [32]byte
+	Certificate                      []byte
+}
+
 // ClosedSpec is signed input data only. The receiving test must open State and
 // accept these bytes; this builder cannot create trusted runtime projections.
 type ClosedSpec struct {
+	Delegated                          *DelegatedAdmission
 	NetworkID, Seed, IssuanceAuthority [32]byte
 	Previous                           [32]byte
 	Number                             uint64
@@ -91,15 +98,30 @@ func BuildClosed(spec ClosedSpec) (Closed, error) {
 	}
 	keys := append([]ClosedTokenKey(nil), spec.Keys...)
 	if len(keys) == 0 {
-		spki, err := closedFixtureSPKI()
-		if err != nil {
-			return Closed{}, err
+		count := byte(1)
+		start := spec.NotBefore.Truncate(time.Hour)
+		if spec.Delegated != nil {
+			count = 3
+			start = spec.NotBefore
 		}
-		keys = []ClosedTokenKey{{WindowStart: spec.NotBefore.Truncate(time.Hour), Class: 1, SPKI: spki}}
+		for class := byte(1); class <= count; class++ {
+			spki, err := closedFixtureSPKI()
+			if err != nil {
+				return Closed{}, err
+			}
+			keys = append(keys, ClosedTokenKey{WindowStart: start, Class: class, SPKI: spki})
+		}
 	}
 	var body bytes.Buffer
-	body.WriteString("ARDCPR03")
-	u16(&body, 3)
+	purpose := "ardents-closed-profile-v3\x00"
+	if spec.Delegated != nil {
+		body.WriteString("ARDCPR04")
+		u16(&body, 4)
+		purpose = "ardents-closed-profile-v4\x00"
+	} else {
+		body.WriteString("ARDCPR03")
+		u16(&body, 3)
+	}
 	body.Write(spec.NetworkID[:])
 	body.Write(epoch.Digest[:])
 	u64(&body, spec.Number)
@@ -108,6 +130,11 @@ func BuildClosed(spec ClosedSpec) (Closed, error) {
 	i64(&body, spec.NotAfter.Unix())
 	body.Write(issuer[:])
 	body.Write(spec.IssuanceAuthority[:])
+	if spec.Delegated != nil {
+		body.Write(spec.Delegated.PermissionSigner[:])
+		body.Write(spec.Delegated.ScheduleSigner[:])
+		body.Write(spec.Delegated.Certificate)
+	}
 	u16(&body, uint16(len(nodes)))
 	for index, node := range nodes {
 		digest := sha256.Sum256(records[index].Raw)
@@ -125,6 +152,6 @@ func BuildClosed(spec ClosedSpec) (Closed, error) {
 		body.Write(key.SPKI)
 	}
 	raw := body.Bytes()
-	raw = append(raw, ed25519.Sign(spec.Authority, append([]byte("ardents-closed-profile-v3\x00"), raw...))...)
+	raw = append(raw, ed25519.Sign(spec.Authority, append([]byte(purpose), raw...))...)
 	return Closed{Epoch: epoch, Profile: raw, Nodes: nodes}, nil
 }

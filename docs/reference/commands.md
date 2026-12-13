@@ -30,7 +30,7 @@ go build -trimpath -buildvcs=false -o ardents ./cmd/ardents-next
 --authority-key HEX32 --issuance-authority-key HEX32 --bundle ABSOLUTE_BUNDLE
 --token-inventory ABSOLUTE_PUBLIC_INVENTORY --duty NODE_HEX32:DOMAIN:SUBROLE
 --output FRESH_ABSOLUTE_DIRECTORY` prepares only the initial signed Epoch's
-closed profile. Repeat `--duty` up to 32 times in canonical Node-ID order;
+hourly ARDCPR03 profile. Repeat `--duty` up to 32 times in canonical Node-ID order;
 every other option is required once. Domains/subroles are the existing closed
 profile numbers. No role or family is selected automatically. The genuine
 canonical token-key producer's public inventory supplies the fixed aligned
@@ -208,7 +208,7 @@ The Linux-amd64 infrastructure commands in `ardents-next` implement public
 artifact preparation and separate Source authentication under ADR-0123:
 
 - `infrastructure prepare-runtime-descriptor <role> <release-identity> <positive-version> <program> <unit-template> <fresh-output>` writes `infrastructure-<role>.json`.
-- `infrastructure prepare-runtime-inventory <role> <seven-file-directory> <fresh-output>` writes `infrastructure-enrollment.json` for the selected role and its signed metadata. The fixed roles are `source`, `forwarding`, `issuer`, `descriptor`, `introduction` and `join`.
+- `infrastructure prepare-runtime-inventory <role> <seven-file-directory> <fresh-output>` writes `infrastructure-enrollment.json` for the selected role and its signed metadata. The fixed roles are `source`, `forwarding`, `issuer`, `descriptor`, `introduction`, `join` and `authorization`.
 - `infrastructure authenticate-initial <distribution> <independent-inventory-pin> <new-release-history> <environment> <network> <reference-time>` checks its actual executing artifact and two fresh Release proofs.
 - `infrastructure authenticate-candidate <distribution> <retained-release-history> <environment> <network> <reference-time>` requires complete retained floors and supplies no initial-pin provenance.
 
@@ -291,9 +291,10 @@ Record emits `node-record.bin`; Epoch emits `epoch.bin`, Source-ordered
 receipt reports verified signatures and leaves State acceptance and installed
 qualification false. Profile emits only `profile.bin`; its strict declaration
 additionally supplies the independent `state_authority_key` pin, distinct from
-the Admission authority inside the profile. It signs the public owner's fixed
-ARDCPR03 transcript within the original maximum six-hour validity and finite
-reference bounds. No private bytes enter arguments or receipts. These
+the Admission authority inside the profile and from any delegated signers.
+It signs the transcript for the exact nested plan, ARDCPR03 or ARDCPR04,
+within the original profile interval and finite reference bounds.
+No private bytes enter arguments or receipts. These
 operations require root on Linux and refuse other platforms.
 
 [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md) returned QUIC
@@ -365,6 +366,16 @@ No private key, State root or signer field is accepted.
 | `prepare-initial-node-record` / `ardents-initial-node-record-plan-v1` | `network_id`, `node_id`, `valid_from`, `valid_until`, `family`, `endpoint`, `carrier`, `capacity`, `public_key` | `node-record.signing-input` |
 | `prepare-initial-epoch` / `ardents-initial-epoch-plan-v1` | `network_id`, `assignment_seed`, `valid_from`, `valid_until`, `domains`, `records`, `authority_keys` | `epoch.unsigned` |
 | `prepare-closed-profile` / `ardents-closed-profile-plan-v1` | `network_id`, `state_generation`, `epoch_digest`, `issuer_node_id`, `issuance_authority_key`, `epoch`, `not_before`, `not_after`, `nodes`, `token_keys` | `profile.unsigned` |
+| `prepare-closed-profile` / `ardents-delegated-profile-plan-v1` | Same fields plus `permission_signer_key`, `schedule_signer_key` and `permission_delegation` | `profile.unsigned` |
+
+The hourly plan produces ARDCPR03 with a validity of at most six hours.
+The [delegated plan](../technical/private-admission.md#delegation-for-short-permissions)
+produces ARDCPR04. Encode the two 32-byte public keys and the 176-byte
+delegation certificate as lowercase hex. Supply the unique Issuer (domain
+2, subrole 6) and Authorization (domain 2, subrole 7) duties. Supply classes
+1, 2 and 3 in order for each consecutive 30-minute interval starting at
+`not_before` and ending at `not_after`. The limit of 18 keys allows three
+hours. Use the same nested plan for `network sign-closed-profile`.
 
 Record generation is fixed to one. Carrier must be `ardents-carrier-tcp-tls-v2`
 or `ardents-carrier-quic-v2`, and the Record keeps the Carrier it declares.
@@ -424,7 +435,7 @@ Use [the fixed infrastructure unit template](../../internal/host/systemd/infrast
 pre-start verification use the admitted Ubuntu system manager. Existing installation data remains on disk.
 
 Before first Endpoint runtime, the actual runtime principal runs
-`ardents endpoint prepare-history HEADLESS_PLAN BUNDLE SIGNED_PROFILE`.
+`ardents endpoint prepare-history HEADLESS_PLAN BUNDLE SIGNED_PROFILE [ACTIVATION_ROOT]`.
 The bounded v2 Headless declaration supplies only trust, clock and storage
 targets here; it is not accepting runtime-plan validation. `BUNDLE` uses the
 existing Source bundle framing and `SIGNED_PROFILE` the signed closed profile.
@@ -434,6 +445,60 @@ initialization of participation, empty Entry/role Interior histories and
 Reader[/Publisher] Stock. No Route member is drawn. No permission,
 worker, Source transport, Service or Startup is created. All owners join before
 the fixed `history-preparation` diagnostic reports `prepared`; stdout is empty.
+For cold Admission provisioning, supply a separate vacant owner-only (0700)
+`ACTIVATION_ROOT`. Each prepared role gets independent `first` and `spare`
+Ed25519 seeds in owner-only files. Transfer only the role's
+`reader-registration.json` or `publisher-registration.json` to the
+authorization role through protected provisioning. It contains the Network,
+Issuer duty and generation, local role and both public keys. The private seed
+files stay with the Endpoint. Registration data alone grants no Permission.
+On the protected Linux authorization host, first run
+`ardents admission prepare-permission-signer NETWORK ISSUER DUTY NEW_ROOT`.
+Send the resulting public `delegation-request.bin` to offline Custody for
+`delegate-admission-signer` and transfer its reported SHA-256 independently.
+Use the certificate when preparing the closed profile for the Endpoints.
+The independent signer seed stays in its root-only inventory.
+
+On the provisioning side, inspect the original public exports with
+`ardents admission inspect-permission-inputs DELEGATION_REQUEST READER_REGISTRATION PUBLISHER_REGISTRATION`.
+It verifies the shared scope and distinct keys, then reports the SHA-256 of each
+file for transfer over the independent approval channel.
+
+On the signer host, run
+`ardents admission enroll-permission-inputs SIGNER_ROOT READER_REGISTRATION READER_SHA256 PUBLISHER_REGISTRATION PUBLISHER_SHA256`.
+Supply the two independently approved commitments. The command admits four
+distinct public inputs for that signer's Network and Issuer duty and publishes
+them once into its fixed enrollment directory. Repeating either preparation
+refuses the existing output.
+
+To withdraw one Reader or Publisher, stop the authorization process and wait
+for its original owner to exit. On its Linux host run
+`ardents admission withdraw-permission-enrollment SIGNER_ROOT REGISTRATION_SHA256`
+with the approved digest from inspection, then restart the same duty and root.
+The command takes the same exclusive lease as the signer. A successful repeat
+is idempotent. The other role keeps its inputs and balance. Previously delivered
+Permissions and admitted work retain their finite bounds.
+
+For a provisioned Authorization journal, stop the service and wait for its
+processes to exit. As the dedicated `ardents-authorization` account, run
+`ardents admission withdraw-permission-enrollment SIGNER_INVENTORY REGISTRATION_SHA256 ENROLLMENT_ROOT`.
+The command reopens the same exclusive enrollment history, verifies the public
+scope and key, and durably withdraws the selected registration before reporting
+success. Reopen the retained history on the next service start.
+
+For a fresh Issuer key store under a delegated duty, `ardents issuance initialize`
+accepts `cohort_seconds` set to the string `1800` in the key binding. Start
+and end must span one to six complete half-hour cohorts. The public inventory
+contains the three independently generated class keys for each cohort. Use
+these public keys when preparing the initial State profile.
+
+For a fresh delegated Issuer quota root, `ardents admission initialize --config FILE`
+accepts the ordinary ledger declaration with two additional hex fields in
+`binding`, `permission_signer_key` and `permission_delegation`. Supply the
+offline authority, profile digest and complete ordered half-hour keys of the
+same duty. Initialization verifies the delegation and creates the empty
+quota journal. It refuses an existing root.
+
 Partial/completed preparation refuses retry without cleanup or reset. Ordinary
 `endpoint start-installed` requires retained State and role Stock, including
 the role child directory. Shared Entry and each role Interior also open retained.
@@ -501,7 +566,7 @@ still determine whether the launch can accept work.
 | Route | Purpose |
 |---|---|
 | `network accept-epoch --config PATH` | Verify signed Epoch, inputs and materializations with the Network State owner. Reports whether the accepted Epoch is current or pending. The bounded JSON uses `network`, `epoch`, `inputs` and `materials`. |
-| `network accept-profile --config PATH` | Submit a signed `ARDCPR03` to an existing State root using `network` and `profile` in a bounded JSON plan. An exact retry is harmless. A different valid digest records durable conflict. |
+| `network accept-profile --config PATH` | Submit a signed `ARDCPR03` or `ARDCPR04` to an existing State root using `network` and `profile` in a bounded JSON plan. An exact retry is harmless. A different valid digest records durable conflict. |
 | `enrollment verify <bundle-root> <manifest-sha256>` | Recheck the running executable and the pinned v6 Endpoint inventory. Establish first-execution trust using the external pin procedure. |
 | `diagnostics timeline` | Read app or journalctl JSON lines from standard input and project bounded local runtime events. |
 | `endpoint withdraw <administration-socket>` | Send a withdrawal request to the local Administration socket and render its bounded receipt. The Publisher must expose that socket to the authorized local caller. |
@@ -976,7 +1041,7 @@ ardents-next issuance inspect-public-profile PROFILE NODE_KEY NETWORK_ID ISSUER_
 ```
 
 Use canonical lowercase hex for public keys and identifiers. The first
-command verifies a signed ARDCPR03 profile against the explicitly pinned
+command verifies a signed ARDCPR03 or ARDCPR04 profile against the explicitly pinned
 State context and RFC3339 time. The second accepts the raw signed public
 issuer profile and verifies its Node key and Network/issuer bindings before
 returning its public token inventory. State acceptance remains a separate

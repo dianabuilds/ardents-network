@@ -11,7 +11,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/host/commandoutput"
 )
 
-var errUsage = errors.New("usage: ardents-custody <create-service-authority|issue-service-credential|create-admission-authority|issue-admission-permission|verify-record|export-recovery-bundle|restore-recovery-bundle|purge-record> [flags]")
+var errUsage = errors.New("usage: ardents-custody <create-service-authority|issue-service-credential|create-admission-authority|issue-admission-permission|delegate-admission-signer|verify-record|export-recovery-bundle|restore-recovery-bundle|purge-record> [flags]")
 
 // Run executes the custody command with the supplied terminal and output streams.
 func Run(ctx context.Context, arguments []string, output, prompts io.Writer, terminal *os.File) (result error) {
@@ -55,7 +55,7 @@ func run(ctx context.Context, arguments []string, output io.Writer, input custod
 	switch arguments[0] {
 	case "create-service-authority", "issue-service-credential":
 		return serviceAuthority(ctx, arguments[0], arguments[1:], output, input)
-	case "create-admission-authority", "issue-admission-permission":
+	case "create-admission-authority", "issue-admission-permission", "delegate-admission-signer":
 		return admissionAuthority(ctx, arguments[0], arguments[1:], output, input)
 	case "verify-record":
 		return verifyRecord(ctx, arguments[1:], output, input)

@@ -31,6 +31,7 @@ const (
 type Binding struct {
 	NetworkID, ProfileDigest, ReceiverNodeID [32]byte
 	ReceiverDutyGeneration                   uint64
+	ShortCohorts                             bool
 }
 
 // Ledger durably burns a token before Route can enable a lane.
@@ -203,11 +204,11 @@ func (ledger *Ledger) Close() error {
 // its time floor, so a backward clock cannot revive deleted spends after reopen.
 func (ledger *Ledger) Spend(token []byte, window, now time.Time) error {
 	ledger.InvalidateFreshRoot()
-	if ledger == nil || ledger.reportFailure == nil || len(token) != 354 || !ValidWindow(window) || now.IsZero() {
+	if ledger == nil || ledger.reportFailure == nil || len(token) != 354 || !ledger.ValidWindow(window) || now.IsZero() {
 		return errors.New("closed token spend is invalid")
 	}
 	now = now.UTC()
-	if now.Before(window) || !now.Before(window.Add(time.Hour)) {
+	if now.Before(window) || !now.Before(window.Add(ledger.redemptionLifetime())) {
 		return errors.New("closed token redemption window is unavailable")
 	}
 	digest := sha256.Sum256(token)
@@ -247,13 +248,13 @@ func (ledger *Ledger) prune(now time.Time) error {
 	// Nothing expires before the earliest retained window lapses; skip the
 	// full-map scan (audit AD-4). This is exactly the prior len-equality
 	// early-return, reached without copying the map on every Spend.
-	if len(ledger.spent) == 0 || now.Before(ledger.earliestWindow.Add(time.Hour+time.Minute)) {
+	if len(ledger.spent) == 0 || now.Before(ledger.earliestWindow.Add(ledger.redemptionLifetime()+time.Minute)) {
 		return nil
 	}
 	retained := make(map[[32]byte]time.Time, len(ledger.spent))
 	var earliest time.Time
 	for digest, window := range ledger.spent {
-		if now.Before(window.Add(time.Hour + time.Minute)) {
+		if now.Before(window.Add(ledger.redemptionLifetime() + time.Minute)) {
 			retained[digest] = window
 			if earliest.IsZero() || window.Before(earliest) {
 				earliest = window
@@ -295,14 +296,27 @@ func validBinding(binding Binding) bool {
 	return binding.NetworkID != [32]byte{} && binding.ProfileDigest != [32]byte{} && binding.ReceiverNodeID != [32]byte{} && binding.ReceiverDutyGeneration != 0
 }
 
-// ValidWindow accepts only a canonical UTC hourly token-spend window.
-func ValidWindow(window time.Time) bool {
-	return !window.IsZero() && window == window.UTC() && window == window.Truncate(time.Hour)
+// ValidWindow checks the window grammar selected when this journal was opened.
+func (ledger *Ledger) ValidWindow(window time.Time) bool {
+	if ledger == nil || window.IsZero() || window != window.UTC() || window.Unix() < 0 || window.Nanosecond() != 0 {
+		return false
+	}
+	return ledger.binding.ShortCohorts || window == window.Truncate(time.Hour)
+}
+func (ledger *Ledger) redemptionLifetime() time.Duration {
+	if ledger.binding.ShortCohorts {
+		return 32 * time.Minute
+	}
+	return time.Hour
 }
 
 func encodeClosedSpendHeader(binding Binding) []byte {
 	raw := make([]byte, 0, closedSpendLedgerHeaderSize)
-	raw = append(raw, closedSpendLedgerMagic...)
+	magic := closedSpendLedgerMagic
+	if binding.ShortCohorts {
+		magic = "ARDSPN02"
+	}
+	raw = append(raw, magic...)
 	for _, value := range [][32]byte{binding.NetworkID, binding.ProfileDigest, binding.ReceiverNodeID} {
 		raw = append(raw, value[:]...)
 	}
@@ -313,7 +327,7 @@ func encodeClosedSpendHeader(binding Binding) []byte {
 // complete record after an incomplete one is ambiguous and must remain intact
 // for operator investigation rather than silently discarding a spent token.
 func decodeLedgerWithRepair(path string, binding Binding, raw []byte, repair func(string, int64) error) (*Ledger, error) {
-	if len(raw) < closedSpendLedgerHeaderSize || !bytes.Equal(raw[:8], []byte(closedSpendLedgerMagic)) || !bytes.Equal(raw[:closedSpendLedgerHeaderSize], encodeClosedSpendHeader(binding)) {
+	if len(raw) < closedSpendLedgerHeaderSize || !bytes.Equal(raw[:closedSpendLedgerHeaderSize], encodeClosedSpendHeader(binding)) {
 		return nil, errors.New("closed spend ledger cannot be rebound")
 	}
 	ledger := newSpendLedger(path, binding)
@@ -341,7 +355,7 @@ func decodeLedgerWithRepair(path string, binding Binding, raw []byte, repair fun
 			repairAt = offset
 			break
 		}
-		if !ValidWindow(window) || digest == [32]byte{} || ledger.spent[digest] != (time.Time{}) || len(ledger.spent) >= maximumClosedSpends {
+		if !ledger.ValidWindow(window) || digest == [32]byte{} || ledger.spent[digest] != (time.Time{}) || len(ledger.spent) >= maximumClosedSpends {
 			return nil, errors.New("closed spend ledger record is invalid")
 		}
 		ledger.spent[digest] = window
@@ -415,7 +429,7 @@ func (ledger *Ledger) pruneJournal(spends map[[32]byte]time.Time, floor time.Tim
 	raw = append(raw, record...)
 	for _, digest := range digests {
 		window := spends[digest]
-		if !ValidWindow(window) {
+		if !ledger.ValidWindow(window) {
 			return errors.New("closed spend ledger record is invalid")
 		}
 		record := make([]byte, closedSpendRecordSize)

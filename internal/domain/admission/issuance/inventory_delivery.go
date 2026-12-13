@@ -44,11 +44,12 @@ func DeliverInventory(ctx context.Context, root string, binding Binding, path st
 }
 
 type inventoryBinding struct {
-	Network string `json:"network"`
-	Issuer  string `json:"issuer"`
-	Signer  string `json:"signer"`
-	Start   string `json:"start"`
-	End     string `json:"end"`
+	Network       string `json:"network"`
+	Issuer        string `json:"issuer"`
+	Signer        string `json:"signer"`
+	Start         string `json:"start"`
+	End           string `json:"end"`
+	CohortSeconds string `json:"cohort_seconds,omitempty"`
 }
 type inventoryEntry struct {
 	Window string `json:"window"`
@@ -62,10 +63,14 @@ func marshalInventory(v Inventory) ([]byte, error) {
 	for _, key := range v.Keys {
 		entries = append(entries, inventoryEntry{time.Unix(int64(key.Window), 0).UTC().Format(time.RFC3339), key.Class, hex.EncodeToString(key.SPKI)})
 	}
+	schema, span := "ardents-issuer-public-inventory-v1", ""
+	if b.ShortCohorts {
+		schema, span = "ardents-issuer-public-inventory-v2", "1800"
+	}
 	return json.Marshal(struct {
 		Schema  string           `json:"schema"`
 		Binding inventoryBinding `json:"binding"`
 		Keys    []inventoryEntry `json:"keys"`
 		Digest  string           `json:"digest"`
-	}{"ardents-issuer-public-inventory-v1", inventoryBinding{hex.EncodeToString(b.Network[:]), hex.EncodeToString(b.Issuer[:]), hex.EncodeToString(b.Signer[:]), b.Start.Format(time.RFC3339), b.End.Format(time.RFC3339)}, entries, hex.EncodeToString(v.Digest[:])})
+	}{schema, inventoryBinding{hex.EncodeToString(b.Network[:]), hex.EncodeToString(b.Issuer[:]), hex.EncodeToString(b.Signer[:]), b.Start.Format(time.RFC3339), b.End.Format(time.RFC3339), span}, entries, hex.EncodeToString(v.Digest[:])})
 }

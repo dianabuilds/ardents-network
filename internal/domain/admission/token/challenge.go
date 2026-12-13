@@ -26,6 +26,7 @@ type ClosedTokenContext struct {
 	ReceiverDutyGeneration                                 uint64
 	Class                                                  uint8
 	WindowStart                                            time.Time
+	ShortCohort                                            bool
 }
 
 // ClosedTokenChallenge creates the RFC 9577 challenge and the matching token
@@ -34,7 +35,7 @@ type ClosedTokenContext struct {
 func ClosedTokenChallenge(context ClosedTokenContext, spki []byte, nonce [32]byte) ([]byte, []byte, [32]byte, error) {
 	if context.NetworkID == [32]byte{} || context.ProfileDigest == [32]byte{} || context.ReceiverNodeID == [32]byte{} ||
 		context.IssuerNodeID == [32]byte{} || context.ReceiverDutyGeneration == 0 || context.Class < 1 || context.Class > 3 ||
-		context.WindowStart.IsZero() || context.WindowStart != context.WindowStart.UTC() || context.WindowStart.Truncate(time.Hour) != context.WindowStart ||
+		context.WindowStart.IsZero() || context.WindowStart != context.WindowStart.UTC() || context.WindowStart.Nanosecond() != 0 || (!context.ShortCohort && context.WindowStart.Truncate(time.Hour) != context.WindowStart) ||
 		nonce == [32]byte{} || !issuerprofile.ValidateTokenSPKI(spki) {
 		return nil, nil, [32]byte{}, errors.New("closed token context is invalid")
 	}
@@ -64,7 +65,11 @@ func ClosedTokenChallenge(context ClosedTokenContext, spki []byte, nonce [32]byt
 
 func closedTokenRedemptionContext(context ClosedTokenContext) [32]byte {
 	input := make([]byte, 0, len("ardents-admission-context-v1\x00")+32*3+8+1+8)
-	input = append(input, "ardents-admission-context-v1\x00"...)
+	if context.ShortCohort {
+		input = append(input, "ardents-admission-context-v2\x00"...)
+	} else {
+		input = append(input, "ardents-admission-context-v1\x00"...)
+	}
 	for _, value := range [][32]byte{context.NetworkID, context.ProfileDigest, context.ReceiverNodeID} {
 		input = append(input, value[:]...)
 	}

@@ -32,7 +32,7 @@ func TestBootstrapFlightPreservesCanonicalRecords(t *testing.T) {
 	if err != nil || !bytes.Equal(flight, wanted) {
 		t.Fatalf("bootstrap flight changed canonical records: %x, %v", flight, err)
 	}
-	hello.Purpose = 8
+	hello.Purpose = 9
 	if flight, err := bootstrapFlight(hello); err == nil || len(flight) != 0 {
 		t.Fatal("invalid HELLO produced a partial flight", err)
 	}

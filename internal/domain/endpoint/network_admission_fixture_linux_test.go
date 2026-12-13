@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
+	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuance"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuer"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/quota"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/receiving"
@@ -33,6 +34,8 @@ func TestMain(m *testing.M) {
 // This fixture supplies signed bytes, never a trusted RuntimeView or claimed
 // AuthorityFacts. Every observation traverses the opened new Network owner.
 type networkAdmissionFixture struct {
+	seedIdle         bool
+	history          []networkfixture.ObservedEpoch
 	current          func() (network.RuntimeView, error)
 	authority        admissionAuthority
 	profile          admission.AuthorityFacts
@@ -57,6 +60,33 @@ func newNetworkAdmissionFixture(t *testing.T, prepare ...func(*networkAdmissionF
 	start, end := spec.NotBefore, spec.NotAfter
 	for _, option := range prepare {
 		option(f)
+	}
+	if d := f.spec.Delegated; d != nil {
+		permissionAuthority = f.spec.IssuanceAuthority
+		start, end = f.spec.NotBefore, f.spec.NotAfter
+		f.plan.KeyRoot = filepath.Join(dir, "delegated-keys")
+		f.plan.KeyBinding.Start, f.plan.KeyBinding.End, f.plan.KeyBinding.ShortCohorts = start, end, true
+		if err := issuance.Initialize(t.Context(), f.plan.KeyRoot, f.plan.KeyBinding); err != nil {
+			t.Fatal(err)
+		}
+		keys, err := issuance.Open(t.Context(), f.plan.KeyRoot, f.plan.KeyBinding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inventory, err = keys.Inventory()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := keys.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.spec.Keys = nil
+		for _, key := range inventory.Keys {
+			f.spec.Keys = append(f.spec.Keys, networkfixture.ClosedTokenKey{Class: key.Class, WindowStart: time.Unix(int64(key.Window), 0).UTC(), SPKI: key.SPKI})
+		}
+	}
+	if f.seedIdle {
+		f.history = networkfixture.IdleAdmissionHistory(t, &f.spec)
 	}
 	var lastClock atomic.Value
 	var largestObservationGap atomic.Int64
@@ -88,6 +118,9 @@ func newNetworkAdmissionFixture(t *testing.T, prepare ...func(*networkAdmissionF
 			}
 			return now
 		}}
+	if len(f.history) != 0 {
+		networkinputs.SeedObservedHistory(t, config, f.history)
+	}
 	owner, err := state.Open(config)
 	if err != nil {
 		t.Fatal(err)
@@ -136,6 +169,10 @@ func newNetworkAdmissionFixture(t *testing.T, prepare ...func(*networkAdmissionF
 	}
 	f.receiver = receiving.Receiver{NetworkID: networkID, StateGeneration: f.profile.StateGeneration, StateDigest: f.profile.StateDigest, ProfileDigest: f.profile.Digest, NodeID: receiverID, DutyGeneration: 9}
 	f.plan.AdmissionBinding = quota.LedgerBinding{Network: networkID, Issuer: issuerID, Authority: permissionAuthority, Profile: f.profile.Digest, Duty: 7, Start: start, End: end, Keys: inventory.Keys}
+	if d := f.spec.Delegated; d != nil {
+		f.plan.AdmissionBinding.PermissionSigner = d.PermissionSigner
+		copy(f.plan.AdmissionBinding.SignerCertificate[:], d.Certificate)
+	}
 	if err := quota.Initialize(f.plan.AdmissionRoot, f.plan.AdmissionBinding); err != nil {
 		t.Fatal(err)
 	}

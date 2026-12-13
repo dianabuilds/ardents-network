@@ -69,14 +69,14 @@ func (input terminalSecretInput) Confirm(ctx context.Context, prompt custody.Con
 }
 
 func (input terminalSecretInput) ReadServiceRequestCommitment(ctx context.Context) ([32]byte, error) {
-	return input.readRequestCommitment(ctx, "service-request")
+	return input.readRequestCommitment(ctx, "service-request", "requesting Endpoint")
 }
 
 func (input terminalSecretInput) ReadAdmissionRequestCommitment(ctx context.Context) ([32]byte, error) {
-	return input.readRequestCommitment(ctx, "admission-request")
+	return input.readRequestCommitment(ctx, "admission-request", "independent approval channel")
 }
 
-func (input terminalSecretInput) readRequestCommitment(ctx context.Context, name string) ([32]byte, error) {
+func (input terminalSecretInput) readRequestCommitment(ctx context.Context, name, source string) ([32]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return [32]byte{}, err
 	}
@@ -84,7 +84,7 @@ func (input terminalSecretInput) readRequestCommitment(ctx context.Context, name
 		return [32]byte{}, errors.New(name + " commitment requires an interactive terminal")
 	}
 	raw, err := readTerminalLine(ctx, input.terminal, false, func() error {
-		_, err := fmt.Fprintf(commandoutput.Writer(ctx, input.prompts), "%s SHA-256 from the requesting Endpoint: ", name)
+		_, err := fmt.Fprintf(commandoutput.Writer(ctx, input.prompts), "%s SHA-256 from the %s: ", name, source)
 		return err
 	})
 	line := string(raw)

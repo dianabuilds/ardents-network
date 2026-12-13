@@ -243,7 +243,8 @@ func openResults(ctx context.Context, path string, store Store, b quota.LedgerBi
 		if kind != quota.Bootstrap && kind != quota.Admitted {
 			return ResultStore{}, ErrUnavailable
 		}
-		if outcome := quota.ValidateBatch(ctx, raw, s.binding, checked); outcome != admission.Accepted {
+		id, count, outcome := quota.ValidateBatch(ctx, raw, s.binding, checked)
+		if outcome != admission.Accepted {
 			if outcome == admission.Canceled {
 				return ResultStore{}, ctx.Err()
 			}
@@ -256,12 +257,10 @@ func openResults(ctx context.Context, path string, store Store, b quota.LedgerBi
 		if !bytes.Equal(expected, response) {
 			return ResultStore{}, ErrUnavailable
 		}
-		var id [32]byte
-		copy(id[:], raw[236:268])
 		if _, ok := s.records[id]; ok {
 			return ResultStore{}, ErrUnavailable
 		}
-		s.signatures += int(raw[624])
+		s.signatures += count
 		if len(s.records) >= maximumResults || s.signatures > maximumResults {
 			return ResultStore{}, ErrUnavailable
 		}

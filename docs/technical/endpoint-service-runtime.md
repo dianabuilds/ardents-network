@@ -239,7 +239,12 @@ issuance policy and the original whole-operation deadline. Existing Forward
 Stock requires no additional issuer Control reserve; missing Forward is funded
 through the existing class-specific exchanges. Preparation also leaves one
 unpresented Forward for each original Source parent so a later Reader Job can
-open its own Source through the retained pair. A live Reader parent refill
+open its own Source through the retained pair. Reader preparation also keeps
+one unpresented Control for the Descriptor lookup on a replacement Source.
+The signed member inventory selects the resolution duty. Preparation issues
+only missing stock from the same allocation. The replacement checks the duty
+again and spends the token at its own HELLO before preparing its Introduction
+and JOIN. A live Reader parent refill
 uses a separate Forward for the same recipient, issuing it through that exact
 Source if needed. Stock leaves the successor token unpresented even when the
 refill lacks allocation. A Reader keeps issuer Control for the successor
@@ -251,6 +256,16 @@ replaces the later HELLO and live-authority checks. The live Source retains
 the exact batch for ordinary retry after a failed issuer exchange. Reader
 retirement discards its own incomplete batch after the Source and its issuer
 exchanges join. The reserved allocation stays consumed.
+
+For delegated issuance, Reader includes its already known Forward deficit
+when it needs a new Permission for Route Control. Each class still has a
+separate blind issuance and its own issuer presentation. A paid Permission
+exchange uses one Authorization Control and can use another for the exact
+retry after a lost reply. The holder requests two replacements when it
+holds a pair and one when a previous exchange left a third. It funds these
+rights in the pending Control batch, replacing the issuer presentation once.
+A successful refill leaves two or three Authorization Controls. The signer
+charges the full Permission before delivery, even if work is interrupted.
 
 Endpoint context composition serializes issuance admission with its retained
 Source-operation reservation, but one private issuance operation owns each

@@ -69,7 +69,7 @@ func DecodeOpen(body []byte) (Open, error) {
 		return Open{}, errors.New("route OPEN deadline invalid")
 	}
 	o.Deadline = time.Unix(int64(seconds), 0).UTC()
-	if o.RecipientNodeID == [32]byte{} || o.RecipientDutyGeneration == 0 || (o.Purpose != 1 && o.Purpose != 3 && o.Purpose != 7 && o.Purpose != 4 && o.Purpose != 5 && o.Purpose != 6) {
+	if o.RecipientNodeID == [32]byte{} || o.RecipientDutyGeneration == 0 || (o.Purpose != 1 && o.Purpose != 3 && o.Purpose != 7 && o.Purpose != 4 && o.Purpose != 5 && o.Purpose != 6 && o.Purpose != uint8(PurposeAuthorization)) {
 		return Open{}, errors.New("route OPEN facts invalid")
 	}
 	return o, nil

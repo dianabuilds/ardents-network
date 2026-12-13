@@ -223,7 +223,9 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 		case "tests/e2e/endpoint/launch_roots_linux.go":
 			return explicitImportResult(local == "internal/domain/network/source")
 		case "tests/e2e/endpoint/launch_sources_linux.go":
-			return explicitImportResult(local == "internal/domain/network/state" || local == "tests/e2e/source")
+			return explicitImportResult(local == "internal/domain/network/state" || local == "tests/e2e/source" || local == "tests/epochfixture/network" || local == "tests/networkfixture")
+		case "tests/e2e/endpoint/idle_preparation_linux.go":
+			return explicitImportResult(local == "internal/domain/endpoint/plan" || local == "tests/epochfixture/network")
 		case "tests/e2e/endpoint/launch_stand_linux.go":
 			return explicitImportResult(local == "internal/domain/network/state" || local == "tests/epochfixture/network")
 		case "tests/e2e/endpoint/native_startup_linux.go":

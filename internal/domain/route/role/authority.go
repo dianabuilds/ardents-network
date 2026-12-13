@@ -100,6 +100,9 @@ func (a Authority) ObserveHello(h ardp.Hello, outer bool) (network.RuntimeView, 
 		return network.RuntimeView{}, m, err
 	}
 	p := a.Profile
+	if h.Purpose == ardp.PurposeAuthorization && (outer || v.AuthorizationNodeID() != m.NodeID) {
+		return network.RuntimeView{}, network.Member{}, errors.New("authorization duty differs from current profile")
+	}
 	if h.NetworkID != p.Network || h.StateGeneration != p.Generation || h.StateDigest != p.EpochDigest || h.ProfileDigest != p.Digest || h.RecipientNodeID != m.NodeID || h.RecipientDutyGeneration != m.DutyGeneration || !time.Now().Before(h.Deadline) || h.Deadline.After(m.NotAfter()) || h.Deadline.After(p.NotAfter) || (outer && h.Purpose != ardp.PurposeForwarding) || (!outer && !route.PurposePermitsDuty(uint8(h.Purpose), m.RoleDomain, m.Subrole)) {
 		return network.RuntimeView{}, network.Member{}, errors.New("route HELLO binding unavailable")
 	}
