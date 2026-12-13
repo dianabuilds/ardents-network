@@ -61,7 +61,7 @@ func PrepareSelectedPrefix(ctx context.Context, plan Plan, leg selection.Leg, bu
 	if err := ctx.Err(); err != nil {
 		return prefix.Config{}, errors.Join(err, release())
 	}
-	return prefix.Config{Leg: leg, Current: authority.Current, Observer: authority.observer, NetworkWitness: witness, Deadline: plan.Deadline, Release: release,
+	return prefix.Config{Leg: leg, Current: authority.Current, Observer: authority.observer, NetworkWitness: witness, Deadline: plan.Deadline, ForwardInterval: plan.ForwardInterval, Release: release,
 		HoldRefill: reservation.HoldRefill, Present: func(caller context.Context, hello ardp.Hello) ([]byte, error) {
 			presentation := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration, StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID, RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
 			if err := authority.presentation(presentation); err != nil {

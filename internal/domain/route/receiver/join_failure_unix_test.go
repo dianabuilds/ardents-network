@@ -202,7 +202,7 @@ func TestJoinCloseRetainsAcceptedSessionEvidence(t *testing.T) {
 			}
 			pairs := r.newJoinPairing()
 			hello := ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}
-			err = pairs.Serve(t.Context(), endedJoinRequest{lane}, hello, 32<<20, nil, capacity, lane.InterruptIO, nil)
+			err = pairs.Serve(t.Context(), endedJoinRequest{lane}, hello, 32<<20, nil, capacity, lane.InterruptIO, nil, nil)
 			if !errors.Is(err, syscall.EPIPE) || !errors.Is(r.err, syscall.EPIPE) {
 				t.Fatal("Pairing lost the failed CLOSE", err, r.err)
 			}

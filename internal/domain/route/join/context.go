@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 
@@ -22,6 +23,7 @@ import (
 // live traffic and any refill holds before returning the original.
 type ContextConfig struct {
 	Source, Responder *selection.Owner
+	ForwardInterval   time.Duration
 	Current           func() (network.RuntimeView, error)
 	Present           role.Presentation
 	Deadline          time.Time
@@ -334,6 +336,14 @@ func (c *Context) openPrefix(g *joinContextOpening, owner *selection.Owner, sour
 		deadline = end.UTC().Truncate(time.Second)
 	}
 	config := prefix.Config{Leg: leg, Current: func() (network.RuntimeView, error) { return c.openingCurrent(g) }, Present: c.config.Present, Deadline: deadline, Release: release, HoldRefill: holdRefill}
+	if c.config.ForwardInterval != 0 && (source != nil || c.config.Responder == nil) {
+		// The console uses its original retained Stock for each payment.
+		// The Publisher's separate issuing Source does not carry JOIN traffic.
+		config.ForwardInterval = c.config.ForwardInterval
+		config.PresentTransfer = func(ctx context.Context, h ardp.Hello, _ *prefix.Prefix) ([]byte, error) {
+			return c.config.Present(ctx, h)
+		}
+	}
 	var p *prefix.Prefix
 	if source == nil {
 		p, err = prefix.Open(g.ctx, config)

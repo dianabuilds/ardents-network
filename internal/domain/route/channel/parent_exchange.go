@@ -21,6 +21,7 @@ var ErrForwardRefused = errors.New("forward successor refused")
 // keeping another accounting witness or capacity counter.
 type parentExchange struct {
 	originalEnd  time.Time
+	timeOnly     bool
 	request      [32]byte // incoming sequenced exchange, guarded by Session.mu
 	repeat       bool
 	expected     ardp.ForwardReceipt
@@ -40,6 +41,11 @@ func (x *parentExchange) checkReceipt(f ardp.Frame) error {
 		if err == nil && got.Sequence == x.expected.Sequence && got.Request == x.expected.Request && got.Bytes == 0 && got.Until.Equal(x.originalEnd) {
 			return ErrForwardRefused
 		}
+		if x.timeOnly && err == nil && got.Bytes != 0 && got.Bytes <= x.remaining {
+			// Opposite-direction frames may have crossed this request.
+			// The peer reports its own witness, never new local credit.
+			got.Bytes = x.expected.Bytes
+		}
 		if err != nil || got != x.expected {
 			return errors.New("forward receipt differs from pending successor")
 		}
@@ -55,10 +61,15 @@ func (x *parentExchange) checkReceipt(f ardp.Frame) error {
 // ForwardFrame binds the next request of this original channel. Its caller
 // already owns the pending exchange. Only the sole reader commits a receipt.
 func (s *Session) ForwardFrame(binding [32]byte, until time.Time, raw []byte) (ardp.Frame, error) {
+	return s.PaymentFrame(binding, until, raw, true)
+}
+
+// PaymentFrame binds a byte or time successor to this physical predecessor.
+func (s *Session) PaymentFrame(binding [32]byte, until time.Time, raw []byte, refill bool) (ardp.Frame, error) {
 	s.mu.Lock()
 	last := s.lastForward
 	s.mu.Unlock()
-	return (ardp.ForwardRequest{Binding: binding, Previous: last.Request, Sequence: last.Sequence + 1, RefillBytes: true, Until: until, Token: raw}).Frame()
+	return (ardp.ForwardRequest{Binding: binding, Previous: last.Request, Sequence: last.Sequence + 1, RefillBytes: refill, Until: until, Token: raw}).Frame()
 }
 
 func (e *refillCapacityDelta) Error() string { return "route refill capacity changed before output" }
@@ -75,7 +86,7 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		return errors.New("route replenishment parent unavailable")
 	}
 	traffic, _ := caller.(*TrafficRefill)
-	exchange := &parentExchange{remaining: remaining, traffic: traffic, originalEnd: end}
+	exchange := &parentExchange{remaining: remaining, traffic: traffic, originalEnd: s.confirmedForwardEnd()}
 	s.exchange = exchange
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); s.exchange = nil; s.mu.Unlock() }()
@@ -100,7 +111,12 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 	}
 	defer clear(frame.Body)
 	if frame.Kind == ardp.KindForwardRenew {
-		exchange.expected, err = ardp.CommitForward(frame, end, remaining)
+		request, decodeErr := ardp.DecodeForwardRequest(frame)
+		if decodeErr != nil || request.Until.Before(exchange.originalEnd) || request.Until.After(end) || !request.RefillBytes && !request.Until.After(exchange.originalEnd) {
+			return errors.New("invalid Forward payment bounds")
+		}
+		exchange.timeOnly = !request.RefillBytes
+		exchange.expected, err = ardp.CommitForward(frame, request.Until, remaining)
 		if err != nil {
 			return err
 		}
@@ -140,7 +156,7 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 			<-interrupted
 		}
 	}()
-	exchange.requiresHold = len(holds) != 0 && holds[0] != nil
+	exchange.requiresHold = !exchange.timeOnly && len(holds) != 0 && holds[0] != nil
 	for {
 		if err := check(); err != nil {
 			return err
@@ -238,6 +254,22 @@ func (s *Session) AcceptParent(ctx context.Context, witness, remaining uint64) e
 	}
 	return s.WriteParentReceipt(ctx, accepted)
 }
+
+// StartPayment bounds a newly prepared holder before its reader starts.
+// The caller has already verified ACCEPT and retains the hard operation end.
+func (s *Session) StartPayment(first time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.started || s.stopped || s.expiry != nil || !first.Before(s.end) || !time.Now().Before(first) {
+		return errors.New("invalid initial Forward payment")
+	}
+	s.paidEnd.Store(&first)
+	s.expiry = time.AfterFunc(time.Until(first), s.expireForward)
+	return nil
+}
+
+// PaidUntil reports the current local payment, never an OPEN extension.
+func (s *Session) PaidUntil() time.Time { return s.confirmedForwardEnd() }
 
 func (s *Session) confirmedForwardEnd() time.Time {
 	if end := s.paidEnd.Load(); end != nil {

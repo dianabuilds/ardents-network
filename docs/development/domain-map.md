@@ -519,13 +519,18 @@ For a paired JOIN the receiving Endpoint reserves its offered window in the
 original framing budget before sending the JOIN operation. Rendezvous binds
 the two directional grants to those offers. The joined Endpoint lane holds
 its reserved receive storage through physical retirement.
-Its version 2 data JOIN TLS profile pins the exact wire edition before token
+The data JOIN TLS profile pins the exact lease wire edition before token
 presentation. The holder chooses the largest offer that fits the original
 framing budget with its existing staging and room for maximum nested output.
 For live paid output, JOIN starts its original funding attempt at the
 low-water threshold. The framing writer holds paid wire charges on the exact
 nested Forwarding lanes before emitting a JOIN frame. Rendezvous retains and
 joins one refill worker per side, while the physical pumps forward paid bytes.
+Admission owns each irreversible spend and Hosting owns the independent
+provider reservations. Receiver retains those holds through physical join.
+Channel owns the payment timer and matching FORWARD_RECEIPT. Prefix orders
+Entry, Interior and local JOIN payments. Pairing tracks each side separately.
+ADMIT alone cannot advance time. Connection retains the Work Safety ceiling.
 
 ## Node composition: original lifetime boundary
 

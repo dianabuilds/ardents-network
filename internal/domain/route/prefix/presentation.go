@@ -35,7 +35,7 @@ func exchangeRefill(s *framing.Session, ctx, caller context.Context, hello ardp.
 			return ardp.Frame{}, errors.New("route refill token length invalid")
 		}
 		if binding != [32]byte{} {
-			return s.ForwardFrame(binding, hello.Deadline, raw)
+			return s.ForwardFrame(binding, s.PaidUntil(), raw)
 		}
 		return ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, raw...)}, nil
 	}, holds...)

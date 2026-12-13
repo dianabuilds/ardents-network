@@ -120,6 +120,7 @@ type Handlers struct {
 	// RenewableForward keeps the original OPEN ceiling while allowing an
 	// authenticated, separately paid Forward parent to advance its own time.
 	RenewableForward bool
+	FirstUntil       time.Time
 }
 
 // Prepare leaves reading stopped so a dedicated accepted lane can be
@@ -145,6 +146,9 @@ func Prepare(ctx context.Context, conn net.Conn, end time.Time, limit uint64, ch
 		chargeOutput:  handlers.Output,
 	}
 	if handlers.RenewableForward {
+		if !handlers.FirstUntil.IsZero() {
+			end = MinDeadline(end, handlers.FirstUntil)
+		}
 		s.paidEnd.Store(&end)
 		s.mu.Lock()
 		s.expiry = time.AfterFunc(time.Until(end), s.expireForward)
@@ -258,6 +262,11 @@ func (s *Session) read() {
 			s.mu.Unlock()
 			return
 		}
+		if paid := s.paidEnd.Load(); paid != nil && !time.Now().Before(*paid) {
+			s.mu.Unlock()
+			s.Retire(context.DeadlineExceeded)
+			return
+		}
 		cost := uint64(ardp.HeaderSize + len(f.Body))
 		repeat := false
 		if f.Kind == ardp.KindForwardReceipt && s.repeatReceipt.Sequence != 0 && s.repeatReceipt == s.lastForward {
@@ -266,17 +275,33 @@ func (s *Session) read() {
 		}
 		refillAccepted := !repeat && f.Lane == 0 && (f.Kind == ardp.KindAccept || f.Kind == ardp.KindForwardReceipt) && s.exchange != nil && s.exchange.reply != nil && s.exchange.charged
 		if refillAccepted {
+			if s.exchange.timeOnly {
+				// All earlier output reached this peer before the request.
+				// Its receipt may include additional crossed input but
+				// cannot grant more than remained at our request.
+				s.exchange.remaining = s.limit - s.exchange.witness
+			}
 			acceptErr := s.exchange.checkReceipt(f)
 			refillBytes := s.exchange.remaining
 			refused := errors.Is(acceptErr, ErrForwardRefused)
 			if acceptErr != nil && !refused || s.exchange.caller == nil || s.exchange.caller.Err() != nil ||
-				!refused && (s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes || cost > refillBytes || s.used-s.exchange.witness+s.outputHeldLocked() > refillBytes-cost) {
+				!refused && !s.exchange.timeOnly && (s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes || cost > refillBytes || s.used-s.exchange.witness+s.outputHeldLocked() > refillBytes-cost) {
 				s.mu.Unlock()
 				s.Retire(errors.Join(errors.New("route refill acknowledgement refused"), acceptErr))
 				return
 			}
 			// Replacement precedes the ACK debit; concurrent debits remain used.
-			if !refused {
+			if !refused && s.exchange.expected.Until.After(s.exchange.originalEnd) {
+				if s.paidEnd.Load() == nil || !s.confirmedForwardEnd().Equal(s.exchange.originalEnd) || !time.Now().Before(s.exchange.originalEnd) {
+					s.mu.Unlock()
+					s.Retire(context.DeadlineExceeded)
+					return
+				}
+				next := s.exchange.expected.Until
+				s.paidEnd.Store(&next)
+				s.expiry.Reset(time.Until(next))
+			}
+			if !refused && !s.exchange.timeOnly {
 				s.limit = s.exchange.witness + refillBytes
 				s.signalPaidOutputLocked()
 			}
@@ -327,6 +352,11 @@ func (s *Session) read() {
 				s.exchange = &parentExchange{charged: true, witness: s.used}
 				if f.Kind == ardp.KindForwardRenew {
 					s.exchange.request = sha256.Sum256(f.Body)
+					// A selected BYTES still belongs to the existing limit.
+					// Its deadline gate will debit or return it independently.
+					if request, err := ardp.DecodeForwardRequest(f); err == nil && !request.RefillBytes {
+						remaining = s.limit - s.used
+					}
 				}
 				witness := s.used
 				s.children.Add(1)

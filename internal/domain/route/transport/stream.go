@@ -24,6 +24,6 @@ const (
 	ClosedCarrierTCP   CarrierProfile = "ardents-carrier-tcp-tls-v2"
 	ClosedCarrierQUIC  CarrierProfile = "ardents-carrier-quic-v2"
 	ClosedRouteProfile                = "ardents-route-v3"
-	ClosedRouteALPN                   = ClosedRouteProfile + "-forward-lease-1"
-	ClosedJoinRoleALPN                = ClosedRouteProfile + "-data-join-lease-1"
+	ClosedRouteALPN                   = ClosedRouteProfile + "-forward-lease-2"
+	ClosedJoinRoleALPN                = ClosedRouteProfile + "-data-join-lease-2"
 )

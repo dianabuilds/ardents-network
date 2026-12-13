@@ -217,7 +217,7 @@ The original lane lends it to one writer at a time for one bounded TLS write.
 TLS clears the used bytes before returning the borrow. The Session interrupts
 and joins its writers, then clears and drops the whole buffer before returning
 the original reservation. [ADR-0139](../adr/0139-expand-the-funded-data-join-receive-window.md)
-pins the version 2 data JOIN ALPN before presenting JOIN admission. The version 2
+defines the funded receive window. The [current ALPN](protected-route-protocol.md) pins the lease edition before presentation. The version 2
 JOIN and RESULT bind the exact offers. Setup, control,
 headers, data and terminal traffic count toward paid allowance. CREDIT returns
 only after consumption. [ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md)
@@ -225,7 +225,17 @@ permits one in-flight class-2 ADMIT per active side on lane zero. The receiving
 owner holds additional Hosting capacity before durable spend and acknowledges
 only on the requesting side after restoring its allowance at the request's
 accounting position. The paired credit, original deadline and charged
-traffic survive the exchange. Forwarding parents keep their own paid accounts.
+traffic survive that ADMIT exchange. Forwarding parents keep their own paid accounts.
+
+A shorter initial Forward payment on a delegated opening leaves the original
+HELLO and OPEN bounds intact. During traffic, the holder checks payment at
+half the requested interval or 120 seconds before expiry, whichever is
+earlier. It confirms Entry, Interior and its own JOIN side in that order.
+Neither the opposite side nor a child can pay a parent. Each side requires
+its own FORWARD_RECEIPT. A time-only request leaves all existing byte
+charges intact. The [wire contract](protected-route-protocol.md) defines
+the single exact retransmission and the end of an unresolved exchange.
+Cancellation joins the selected exchange before returning its reservations.
 
 An Endpoint can drain JOIN bytes accepted and debited by its framing reader
 while its Forwarding allowance is being replenished. An empty read prepares

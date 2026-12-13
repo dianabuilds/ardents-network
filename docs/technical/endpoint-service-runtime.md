@@ -229,8 +229,16 @@ batch. During an accepted incoming capsule, the retained Responder first checks
 whether its original parents need a refill. If so, one issuance batch funds the
 missing Rendezvous and parent Stock through the original Source, using current
 observations for all three roles. Each role still presents its own token at its
-original HELLO. Each refill retains its original deadline, byte accounting,
+original HELLO. Each ADMIT refill retains its original deadline, byte accounting,
 durable spend and any explicitly configured provider reservation.
+
+For a negotiated shorter Forward interval the Reader and Publisher each
+present fresh class-2 rights on their original Entry, Interior and paired
+JOIN channels. The [paid JOIN owner](successor-route-join.md) checks each
+receipt separately. Only a confirmed payment can advance a paid expiry.
+The original Work Safety, selection and Service bounds still apply. The
+full initial interval remains the default. A Route receipt supplies no
+authenticated continuation of a Service Connection.
 
 The Reader's Connection composition requests missing Stock for its already
 selected recipients through that same acquired Source before constructing the

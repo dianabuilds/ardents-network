@@ -2,6 +2,7 @@ package prefix
 
 import (
 	"context"
+	"errors"
 	"net"
 	"time"
 
@@ -51,6 +52,15 @@ func (p *Prefix) presentRoleLane(ctx, caller context.Context, lane *framing.Lane
 	hello, err := authority.FreshHello(end, purpose, false)
 	if err != nil {
 		return conn, ardp.Hello{}, err
+	}
+	if purpose == ardp.PurposeDataJoin && p.config.ForwardInterval != 0 {
+		paid := framing.MinDeadline(p.entry.PaidUntil(), p.interior.PaidUntil())
+		if paid.Before(end) {
+			hello.FirstUntil = paid
+		}
+		if setup.After(hello.InitialEnd()) {
+			return conn, ardp.Hello{}, errors.New("JOIN setup exceeds paid parents")
+		}
 	}
 	present := p.config.Present
 	if len(presenter) == 1 && presenter[0] != nil {

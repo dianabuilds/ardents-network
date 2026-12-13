@@ -33,9 +33,9 @@ ADR-0081 selects successor Carrier profiles
 [ADR-0137](../adr/0137-reserve-forwarding-credit-before-admission.md)
 selects advance reservation for Forwarding credit and larger dedicated JOIN
 frames. The Carrier and ordinary inner role TLS use ALPN
-`ardents-route-v3-forward-lease-1` under signed Network profile `ardents-route-v3`.
+`ardents-route-v3-forward-lease-2` under signed Network profile `ardents-route-v3`.
 The [live Admission decision](../adr/0140-renew-admission-on-live-connections.md) versions both ALPNs for sequenced receipts. The funded receive window follows [ADR-0139](../adr/0139-expand-the-funded-data-join-receive-window.md). Use
-`ardents-route-v3-data-join-lease-1` only for the inner TLS channel on an authenticated
+`ardents-route-v3-data-join-lease-2` only for the inner TLS channel on an authenticated
 data JOIN OPEN. The holder and Rendezvous pin that ALPN before the role's
 HELLO and ADMIT. A peer of an incompatible JOIN edition fails this handshake.
 Both Carriers carry the same protected lane and inner TLS
@@ -437,7 +437,7 @@ reader may serve lane-zero control and another eligible child; no unaccounted
 asynchronous forwarding queue exists. CLOSE cancels and joins that pending
 child only before releasing its lane reservation.
 
-[ADR-0085](../adr/0085-bound-forwarding-replenishment.md), replenishment
+[ADR-0085](../adr/0085-bound-forwarding-replenishment.md), a class-2 ADMIT after admission
 changes only the parent's remaining byte reserve: after the complete
 post-initial ADMIT has been debited, it becomes exactly 32 MiB rather than an
 additional allowance. It never changes the peer, purpose, context, child
@@ -472,8 +472,8 @@ ID or nonce is copied into a different hop's identifier namespace.
 
 | Kind | Body and valid use |
 |---|---|
-| 1 HELLO | Network[32], State-generation[32], State-digest[32], profile-digest[32], recipient-Node[32], recipient-duty-generation u64, purpose u8, fresh channel-nonce[32], absolute-deadline u64. Exactly 209 bytes; lane zero, once after TLS. |
-| 2 ADMIT | class u8, token[354]. Exactly 355 bytes; lane zero once for initial admission. A later class-2 ADMIT on lane zero replenishes the original admitted forwarding parent or the requesting side of a paired JOIN. Other purposes and child lanes reject it. |
+| 1 HELLO | Network[32], State-generation[32], State-digest[32], profile-digest[32], recipient-Node[32], recipient-duty-generation u64, purpose u8, fresh channel-nonce[32], absolute-deadline u64. Exactly 209 bytes by default. In the lease-2 edition, a delegated Forwarding or data JOIN holder requesting a shorter initial payment appends its first paid expiry u64 (217 bytes total). Lane zero once after TLS. |
+| 2 ADMIT | class u8, token[354]. Exactly 355 bytes; lane zero once for initial admission. A later class-2 ADMIT on lane zero replenishes the original admitted forwarding parent or the requesting side of a paired JOIN. Other purposes and child lanes reject it. A sequenced decision excludes any subsequent ADMIT on that side. |
 | 3 BOOTSTRAP | operation u8: public evidence=1 or restricted Admission bootstrap=2 (Issuer or Authorization). Exactly one byte; lane zero only, under the finite bootstrap contract. |
 | 4 OPEN | next-Node[32], next-duty-generation u64, next-purpose u8, deadline u64. Exactly 49 bytes on an Endpoint-role channel. On an authenticated Node Carrier append mandatory restriction u8 (0=no additional restriction, 1=restricted Admission bootstrap only), exactly 50 bytes. The authenticated channel state fixes the grammar; fresh child after the corresponding parent admission or bounded Node allocation below. |
 | 5 ACCEPT | status u8 (0 accepted, 1 unavailable, 2 exhausted, 3 stale/incompatible, 4 withdrawn), credit u32. Exactly 5 bytes; credit zero on refusal. No detailed path-conflict oracle. |
@@ -487,6 +487,31 @@ ID or nonce is copied into a different hop's identifier namespace.
 | 13 FORWARDING_CREDIT | Exactly u32 = 1,572,864. On lane zero the holder offers and the receiver echoes it after each reserves its receiving memory, before initial paid Forwarding ADMIT. On an eligible child of that admitted parent it raises one direction's window from 64 KiB once after that child claims the original reservation. Other roles and Node Carrier lanes refuse it. |
 | 14 FORWARD_RENEW | Lane zero, 435 bytes. Original channel exporter binding[32], sequence u64 starting at 1, predecessor request SHA-256[32] (all zero on the first request), byte-refill flag u8 (0 or 1), requested absolute expiry u64, fresh class-2 token[354]. The binding is derived locally from the original HELLO and its TLS exporter. |
 | 15 FORWARD_RECEIPT | Lane zero, 56 bytes. Sequence u64, SHA-256 of the exact request body[32], granted absolute expiry u64, granted bytes u64 at the accounted request position. A zero byte field refuses the proposal and reports the still-confirmed deadline. It consumes a request sequence and leaves the prior bytes and expiry in force. These fields cover this side only. The exact duplicate returns the same receipt with no new reserve, spend or grant installation. |
+
+The optional initial expiry is a positive absolute Unix second strictly
+before HELLO expiry. It must still be live at admission. Authenticate the
+entire HELLO through the original exporter. Refuse invalid bounds, outer
+Node use, Bootstrap or a missing delegated authority before spend. The
+first grant and provider reservation use the shorter bound. HELLO and any
+enclosing OPEN remain hard ceilings. The extra eight bytes count against
+each affected account. No extra rights arise from a later hard ceiling.
+
+On an active side, FORWARD_RENEW and its FORWARD_RECEIPT are distinct
+from ADMIT and ACCEPT. Serialize one outstanding exchange. Charge the full
+request to the predecessor. Verify authority and reserve the successor
+before spending. Install the paid effect before responding. Only the
+matching receipt confirms that effect at the holder. A time-only payment
+retains each side's byte limit including any pending writer reservation.
+A byte refill restores 32 MiB at the charged request position, preserving
+intervening debits. Debit receipts and retransmissions like other frames.
+
+After five seconds without a receipt the holder may retransmit the same
+request once on the same authenticated channel within its existing bounds.
+An exact duplicate returns the saved decision. A changed request on that
+sequence, a skipped predecessor or a conflicting receipt retires the channel.
+A definite refusal leaves prior coverage intact. Unresolved ambiguity ends
+at cancellation, loss of authority, loss of the channel or the earlier
+applicable deadline. Never retry the token on a replacement channel.
 
 Purposes are issuer=1, Name=2, reachability=3, Introduction registration=4,
 Introduction submission=5, data join=6, forwarding=7 and Permission authorization=8. Unknown purposes
@@ -952,7 +977,7 @@ of ADMIT to the old allowance, keep the current receive credit and absolute
 deadline, and restore 32 MiB at the request's accounting position only after
 durable spend and any additional capacity required by the [configured provider quota](../adr/0138-make-relay-provider-quotas-optional.md). Charge the serialized lane-zero
 ACCEPT on that same side to the new allowance. Traffic charged concurrently
-survives the transition. An ambiguous exchange retires that channel. Reserve
+survives the transition. An ambiguous ADMIT retires that channel. Reserve
 before allocation or effects; exhaustion refuses. Source JOIN and Introduction
 submission run concurrently after their independent tokens are available and
 durably marked. Source does not await JOIN acknowledgement before delivering

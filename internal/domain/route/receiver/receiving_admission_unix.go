@@ -143,7 +143,7 @@ func receiveAdmission(ctx context.Context, a role.Authority, admit Admit, bindin
 	}
 	// The caller receives the Grant even on post-spend/ACK failure and joins
 	// its transport before releasing it. Admission never owns that join.
-	if grant.Allowance().Deadline() != h.Deadline {
+	if grant.Allowance().Deadline() != h.InitialEnd() {
 		return grant, errors.New("route admitted horizon differs")
 	}
 	return grant, observeAdmissionHello(ctx, a, h)

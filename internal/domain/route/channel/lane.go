@@ -799,6 +799,13 @@ func (l *Lane) releaseQueuedLocked(size uint64) {
 }
 
 func (l *Lane) frameDeadline(f ardp.Frame, terminal bool) time.Time {
+	end := l.frameBound(f, terminal)
+	if paid := l.s.paidEnd.Load(); paid != nil {
+		return MinDeadline(end, *paid)
+	}
+	return end
+}
+func (l *Lane) frameBound(f ardp.Frame, terminal bool) time.Time {
 	if terminal {
 		return MinDeadline(l.cleanupEnd, l.s.end)
 	}

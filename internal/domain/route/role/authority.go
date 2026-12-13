@@ -100,6 +100,9 @@ func (a Authority) ObserveHello(h ardp.Hello, outer bool) (network.RuntimeView, 
 		return network.RuntimeView{}, m, err
 	}
 	p := a.Profile
+	if !h.FirstUntil.IsZero() && (outer || !ardp.ValidHello(h) || v.AuthorizationNodeID() == [32]byte{} || !time.Now().Before(h.FirstUntil)) {
+		return network.RuntimeView{}, network.Member{}, errors.New("initial Forward interval unavailable")
+	}
 	if h.Purpose == ardp.PurposeAuthorization && (outer || v.AuthorizationNodeID() != m.NodeID) {
 		return network.RuntimeView{}, network.Member{}, errors.New("authorization duty differs from current profile")
 	}

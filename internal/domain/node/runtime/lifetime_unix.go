@@ -413,7 +413,7 @@ func receivingBinding(view network.RuntimeView, m network.Member) receiving.Rece
 // termination, cover the joint class allowance, reobserve again, then hold the
 // reservation through the Route borrower. Each role keeps its own purpose check.
 func (l *nodeLifetime) acceptWithReservation(ctx context.Context, class admission.Class, raw []byte, c receiver.Channel, work, termination hosting.Traffic) (receiving.Grant, error) {
-	return l.receiving.Accept(ctx, class, raw, c.Hello.Deadline, func() (func() error, error) {
+	return l.receiving.Accept(ctx, class, raw, c.Hello.InitialEnd(), func() (func() error, error) {
 		return l.reserveForAdmission(ctx, class, c, work, termination)
 	})
 }
@@ -451,7 +451,7 @@ func (l *nodeLifetime) reserveChannel(ctx context.Context, c receiver.Channel, c
 	}
 	limit := class.ByteLimit()
 	return l.budget.Reserve(ctx, hosting.ReservationRequest{
-		Work: work, Termination: termination, WorkUntil: c.Hello.Deadline, HoldUntil: c.Hello.Deadline.Add(5 * time.Second),
+		Work: work, Termination: termination, WorkUntil: c.Hello.InitialEnd(), HoldUntil: c.Hello.InitialEnd().Add(5 * time.Second),
 		RequiredWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
 	})
 }

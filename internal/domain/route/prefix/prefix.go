@@ -38,6 +38,7 @@ type Config struct {
 	// PresentTransfer funds only a parent or JOIN side of an already joined stream.
 	PresentTransfer func(context.Context, ardp.Hello, *Prefix) ([]byte, error)
 	Deadline        time.Time
+	ForwardInterval time.Duration
 	Release         func() error
 	HoldRefill      func(context.Context, uint64) (func() error, error)
 }
@@ -246,6 +247,9 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 			}
 		}
 	}()
+	if d := config.ForwardInterval; d != 0 && (bootstrapMode || config.PresentTransfer == nil || config.HoldRefill == nil || d < 2*time.Second || d%time.Second != 0 || d > admission.ForwardClass.Lifetime()) {
+		return nil, errors.New("unsupported Forward payment interval")
+	}
 	queueBytes, allowance := uint64(4<<20), admission.ForwardClass.ByteLimit()-role.AdmissionWireBytes
 	if bootstrapMode {
 		queueBytes, allowance = 256<<10, bootstrap.LaneBytes-(3*ardp.HeaderSize+209+1+5)
@@ -312,6 +316,7 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 		return nil, err
 	}
 	h, err := a.FreshHello(config.Deadline, ardp.PurposeForwarding, false)
+	h.FirstUntil = p.firstPayment(h.Deadline)
 	if err == nil {
 		err = presentForwardingParent(childContext, ctx, conn, a, h, config.Present, entryReceive)
 	}
@@ -335,7 +340,7 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 			return nil, err
 		}
 	}
-	p.entry = framing.Prepare(childContext, conn, config.Deadline, allowance, check, false, queues, framing.Handlers{})
+	p.entry = framing.Prepare(childContext, conn, config.Deadline, allowance-h.PaymentBytes(), check, false, queues, framing.Handlers{RenewableForward: !h.FirstUntil.IsZero(), FirstUntil: h.FirstUntil})
 	if entryReceive != nil {
 		if err := p.entry.UseForwardingReceive(entryReceive); err != nil {
 			return nil, err
@@ -359,6 +364,7 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 		return nil, err
 	}
 	h, err = a.FreshHello(config.Deadline, ardp.PurposeForwarding, false)
+	h.FirstUntil = p.entryHello.FirstUntil
 	if err == nil {
 		err = presentForwardingParent(childContext, ctx, secured, a, h, config.Present, interiorReceive)
 	}
@@ -380,7 +386,7 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 			return nil, err
 		}
 	}
-	p.interior = framing.Prepare(childContext, transport.Retain(secured), config.Deadline, allowance, check, false, queues, framing.Handlers{})
+	p.interior = framing.Prepare(childContext, transport.Retain(secured), config.Deadline, allowance-h.PaymentBytes(), check, false, queues, framing.Handlers{RenewableForward: !h.FirstUntil.IsZero(), FirstUntil: h.FirstUntil})
 	if interiorReceive != nil {
 		if err := p.interior.UseForwardingReceive(interiorReceive); err != nil {
 			return nil, err

@@ -57,6 +57,7 @@ func (p *paymentSource) current(ctx context.Context, original *Flow, view networ
 		}
 	}
 	plan := original.plan
+	plan.ForwardInterval = 0 // The donor carries no live JOIN.
 	plan.Deadline = minRouteDeadline(until, view.ProfileBinding().NotAfter, now.Add(admission.ForwardClass.Lifetime())).UTC().Truncate(time.Second)
 	if end, ok := p.operation.Deadline(); ok {
 		plan.Deadline = minRouteDeadline(plan.Deadline, end.UTC().Truncate(time.Second))

@@ -152,7 +152,12 @@ func (t *JoinChannel) PrepareJoined(check func() error, receive *framing.JoinRec
 		t.binding = binding
 	}
 	joined, lane, err := t.owner.PrepareNegotiatedJoined(t.lifetime, t.conn, t.end,
-		admission.ForwardClass.ByteLimit()-role.AdmissionWireBytes-2*ardp.HeaderSize-4096-16384, check, receive, sendCredit)
+		admission.ForwardClass.ByteLimit()-role.AdmissionWireBytes-t.hello.PaymentBytes()-2*ardp.HeaderSize-4096-16384, check, receive, sendCredit)
+	if err == nil && !t.hello.FirstUntil.IsZero() {
+		if err = joined.StartPayment(t.hello.FirstUntil); err != nil {
+			return nil, nil, errors.Join(err, joined.Close())
+		}
+	}
 	if err == nil {
 		t.joined = joined
 	}
@@ -173,7 +178,7 @@ func (t *JoinChannel) TrafficReady() bool {
 		return false
 	}
 	p := t.prefix
-	return p.config.HoldRefill == nil || (p.entry.HasRemaining(joinRefillThreshold) &&
+	return p.config.HoldRefill == nil || (!t.paymentDue() && p.entry.HasRemaining(joinRefillThreshold) &&
 		p.interior.HasRemaining(joinRefillThreshold) && t.joined.HasRemaining(joinRefillThreshold))
 }
 
@@ -194,6 +199,11 @@ func (t *JoinChannel) FundTraffic(ctx context.Context) error {
 		return err
 	}
 	defer release()
+	if t.paymentDue() {
+		if err := t.renewTime(ctx); err != nil {
+			return err
+		}
+	}
 	if !p.entry.HasRemaining(joinRefillThreshold) || !p.interior.HasRemaining(joinRefillThreshold) {
 		if err := p.replenish(ctx, joinRefillThreshold); err != nil {
 			return err
@@ -212,4 +222,62 @@ func (t *JoinChannel) FundTraffic(ctx context.Context) error {
 		}
 	}
 	return exchangeRefill(joined, ctx, ctx, t.hello, t.binding, present)
+}
+
+// The original caller, selection and Work Safety have already bounded end.
+// Without a shorter requested payment, retain the full first interval.
+func (p *Prefix) firstPayment(end time.Time) time.Time {
+	if d := p.config.ForwardInterval; d > 0 {
+		first := time.Now().UTC().Truncate(time.Second).Add(d)
+		if first.Before(end) {
+			return first
+		}
+	}
+	return time.Time{}
+}
+
+func (t *JoinChannel) paymentDue() bool {
+	d := t.prefix.config.ForwardInterval
+	if d == 0 {
+		return false
+	}
+	end := t.joined.PaidUntil()
+	return end.Before(t.end) && !time.Now().Add(min(d/2, 120*time.Second)).Before(end)
+}
+
+// The Prefix funding turn spans all three receipts. A sibling can already
+// have paid either parent. A failed child never rolls that effect back.
+func (t *JoinChannel) renewTime(ctx context.Context) error {
+	p := t.prefix
+	until := framing.MinDeadline(t.end, time.Now().UTC().Truncate(time.Second).Add(p.config.ForwardInterval))
+	for _, leg := range []struct {
+		s       *framing.Session
+		h       ardp.Hello
+		binding [32]byte
+	}{
+		{p.entry, p.entryHello, p.entryBinding}, {p.interior, p.interiorHello, p.interiorBinding}, {t.joined, t.hello, t.binding},
+	} {
+		if err := p.originalCurrent(nil); err != nil {
+			return err
+		}
+		prior := leg.s.PaidUntil()
+		if !leg.s.Live() || !time.Now().Before(prior) || until.After(leg.h.Deadline) || leg.binding == [32]byte{} || p.config.PresentTransfer == nil {
+			return errors.New("Forward payment outside live original channel")
+		}
+		if !until.After(prior) {
+			continue
+		}
+		err := leg.s.ExchangeParent(ctx, ctx, leg.h.Deadline, admission.ForwardClass.ByteLimit(), func(c context.Context) (ardp.Frame, error) {
+			raw, err := p.config.PresentTransfer(c, leg.h, p)
+			defer clear(raw)
+			if err != nil {
+				return ardp.Frame{}, err
+			}
+			return leg.s.PaymentFrame(leg.binding, until, raw, false)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return p.originalCurrent(nil)
 }

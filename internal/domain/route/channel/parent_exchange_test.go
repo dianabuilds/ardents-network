@@ -681,3 +681,144 @@ func TestForwardTimeReceiptRetainsOriginalParentAndOpenCeiling(t *testing.T) {
 		}
 	})
 }
+
+// Stop the selected BYTES before its debit. A time-only receipt must not
+// turn this transient reservation into a second permanent charge.
+type heldForwardOutput struct {
+	net.Conn
+	entered, resume chan struct{}
+	once            atomic.Bool
+}
+
+func (c *heldForwardOutput) SetWriteDeadline(end time.Time) error {
+	if c.once.CompareAndSwap(false, true) {
+		close(c.entered)
+		<-c.resume
+	}
+	return c.Conn.SetWriteDeadline(end)
+}
+
+func TestTimeOnlyReceiptPreservesSelectedOutput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer peer.Close()
+		c := &heldForwardOutput{Conn: local, entered: make(chan struct{}), resume: make(chan struct{})}
+		const limit = 32 << 20
+		prior := time.Now().UTC().Add(time.Minute)
+		next := prior.Add(time.Minute)
+		seen := make(chan uint64, 1)
+		var s *Session
+		s = Prepare(t.Context(), c, prior, limit, nil, false, NewBudget(64<<20), Handlers{RenewableForward: true, ParentControl: func(ctx context.Context, f ardp.Frame, witness, remaining uint64) error {
+			seen <- remaining
+			r, err := ardp.CommitForward(f, next, remaining)
+			if err != nil {
+				return err
+			}
+			if err = s.InstallForwardTime(prior, next); err != nil {
+				return err
+			}
+			return s.AcceptForwardReceipt(ctx, witness, r)
+		}})
+		defer s.Close()
+		l := lifecycleLane(t, s, 1)
+		defer l.Close()
+		s.Start()
+		done := make(chan error, 1)
+		go func() { _, err := l.Write([]byte("payload")); done <- err }()
+		<-c.entered
+		request, err := (ardp.ForwardRequest{Binding: [32]byte{8}, Sequence: 1, Until: next, Token: make([]byte, 354)}).Frame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = ardp.WriteFrame(peer, request); err != nil {
+			t.Fatal(err)
+		}
+		remaining := <-seen
+		close(c.resume)
+		data, err := ardp.ReadFrame(peer)
+		if err != nil || data.Kind != ardp.KindBytes {
+			t.Fatal("data", err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		ack, err := ardp.ReadFrame(peer)
+		if err != nil || ack.Kind != ardp.KindForwardReceipt {
+			t.Fatal("receipt", err)
+		}
+		synctest.Wait()
+		if remaining != limit-451 || s.limit != limit || s.used != 451+72+ardp.HeaderSize+7 {
+			t.Fatalf("remaining %d, limit %d, used %d", remaining, s.limit, s.used)
+		}
+		peer.Close()
+	})
+}
+
+// Both original framing owners run their real timers. The receiver omits
+// the first reply, so the holder must reuse its pending request exactly.
+func TestTwoPaymentsWithinOriginalOpening(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		start := time.Now().UTC()
+		hard, first := start.Add(time.Minute), start.Add(20*time.Second)
+		const limit = 32 << 20
+		binding := [32]byte{9}
+		var server *Session
+		var last ardp.ForwardReceipt
+		installs, replies := 0, 0
+		server = Prepare(t.Context(), peer, hard, limit, nil, false, NewBudget(4<<20), Handlers{RenewableForward: true, FirstUntil: first, ParentControl: func(ctx context.Context, f ardp.Frame, witness, remaining uint64) error {
+			request, replay, err := last.CheckNext(f, binding)
+			if err != nil {
+				return err
+			}
+			if !replay {
+				if err := server.InstallForwardTime(server.PaidUntil(), request.Until); err != nil {
+					return err
+				}
+				last, err = ardp.CommitForward(f, request.Until, remaining)
+				if err != nil {
+					return err
+				}
+				installs++
+				if installs == 1 {
+					return nil
+				}
+			}
+			replies++
+			frame, err := last.Frame()
+			if err != nil {
+				return err
+			}
+			return server.WriteParentReceipt(ctx, frame)
+		}})
+		defer server.Close()
+		client := Prepare(t.Context(), local, hard, limit, nil, false, NewBudget(4<<20), Handlers{})
+		defer client.Close()
+		if err := client.StartPayment(first); err != nil {
+			t.Fatal(err)
+		}
+		server.Start()
+		client.Start()
+		presentations := 0
+		for _, n := range []int{1, 2} {
+			time.Sleep(time.Until(client.PaidUntil().Add(-10 * time.Second)))
+			until := first.Add(time.Duration(n) * 10 * time.Second)
+			err := client.ExchangeParent(t.Context(), t.Context(), hard, limit, func(context.Context) (ardp.Frame, error) {
+				presentations++
+				return client.PaymentFrame(binding, until, make([]byte, 354), false)
+			})
+			if err != nil || !client.PaidUntil().Equal(until) || !server.PaidUntil().Equal(until) {
+				t.Fatal("time payment", n, err)
+			}
+		}
+		synctest.Wait()
+		if installs != 2 || presentations != 2 || replies != 2 || client.used != 3*451+2*72 || server.used != client.used || client.limit != limit || server.limit != limit {
+			t.Fatal("retry changed paid effects", installs, presentations, replies, client.used, server.used)
+		}
+		time.Sleep(time.Until(client.PaidUntil()))
+		synctest.Wait()
+		if client.Live() || server.Live() || !time.Now().Before(hard) {
+			t.Fatal("unpaid remainder was used")
+		}
+	})
+}

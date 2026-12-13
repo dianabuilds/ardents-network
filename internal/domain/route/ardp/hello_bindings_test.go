@@ -51,3 +51,31 @@ func TestHelloDeadlineRange(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstForwardPaymentWithinHello(t *testing.T) {
+	raw := make([]byte, 217)
+	for i := range 5 {
+		raw[i*32] = byte(i + 1)
+	}
+	raw[167], raw[169], raw[208] = 1, 1, 30
+	for _, purpose := range []Purpose{PurposeDataJoin, PurposeForwarding, PurposeAuthorization, PurposeIssuer} {
+		raw[168] = byte(purpose)
+		for _, paid := range []byte{0, 1, 29, 30, 31} {
+			raw[216] = paid
+			h, err := DecodeHello(raw)
+			if (purpose != PurposeDataJoin && purpose != PurposeForwarding) || paid == 0 || paid >= 30 {
+				if err == nil {
+					t.Fatal("accepted invalid payment", purpose, paid)
+				}
+				continue
+			}
+			if err != nil || h.InitialEnd().Unix() != int64(paid) || h.Deadline.Unix() != 30 || h.PaymentBytes() != 8 {
+				t.Fatal("independent opening limits", err)
+			}
+			wire, err := EncodeHello(h)
+			if err != nil || !bytes.Equal(wire, raw) {
+				t.Fatal("changed HELLO", err)
+			}
+		}
+	}
+}

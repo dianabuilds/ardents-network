@@ -74,7 +74,7 @@ func OpenJoinContext(ctx context.Context, plan funding.Plan, authority funding.A
 		deadline = end.UTC().Truncate(time.Second)
 	}
 	owner, err = routejoin.NewJoinContext(ctx, routejoin.ContextConfig{
-		Source: source, Responder: responder, Current: authority.Current, Deadline: deadline, Exclusions: plan.Exclusions,
+		Source: source, Responder: responder, Current: authority.Current, Deadline: deadline, ForwardInterval: plan.ForwardInterval, Exclusions: plan.Exclusions,
 		Reserve: func(caller context.Context) (func() error, func(context.Context, uint64) (func() error, error), error) {
 			reservation, err := plan.ReserveTraffic(caller, budget, deadline)
 			if err != nil {
