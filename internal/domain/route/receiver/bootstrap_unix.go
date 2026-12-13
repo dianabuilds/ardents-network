@@ -5,6 +5,7 @@ package receiver
 import (
 	"context"
 	"errors"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	"net"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -13,14 +14,19 @@ import (
 	issuertransport "github.com/dianabuilds/ardents-network/internal/domain/route/issuer"
 )
 
+// BootstrapWorkBytes is the full joint traffic the receiver can accept under
+// one restricted lane. Its provider reserves this before any role operation.
+const BootstrapWorkBytes = bootstrap.LaneBytes
+
 // serveBootstrap owns one finite incoming bootstrap lifetime, independently of
 // receiving Admission. The concrete Receiver composition has native root owners;
 // its channel, queue and output mechanisms remain the portable implementations.
 func (r *Receiver) serveBootstrap(ctx, wait context.Context, conn net.Conn, outer *framing.Lane, h ardp.Hello, claim *bootstrap.Claim) (result error) {
 	m, err := r.config.Authority.Hello(h, false)
 	issuerDuty := m.RoleDomain == 2 && m.Subrole == 6 && h.Purpose == ardp.PurposeIssuer
+	authorizationDuty := m.RoleDomain == 2 && m.Subrole == 7 && h.Purpose == ardp.PurposeAuthorization
 	forwardingDuty := h.Purpose == ardp.PurposeForwarding && m.RoleDomain == 1 && (m.Subrole == 1 || m.Subrole == 2)
-	if err = errors.Join(err, admissionWaitErr(wait)); err != nil || (!issuerDuty && !forwardingDuty) {
+	if err = errors.Join(err, admissionWaitErr(wait)); err != nil || (!issuerDuty && !authorizationDuty && !forwardingDuty) {
 		return errors.Join(errors.New("bootstrap forwarding duty unavailable"), err)
 	}
 	ctx, cancel := context.WithDeadline(ctx, h.Deadline)
@@ -68,7 +74,7 @@ func (r *Receiver) serveBootstrap(ctx, wait context.Context, conn net.Conn, oute
 		if err = errors.Join(err, admissionWaitErr(wait)); err != nil || release == nil {
 			return errors.Join(errors.New("bootstrap Entry physical capacity unavailable"), err)
 		}
-	} else if (!issuerDuty && m.Subrole != 2) || claim == nil {
+	} else if (!issuerDuty && !authorizationDuty && m.Subrole != 2) || claim == nil {
 		return errors.New("bootstrap incoming restricted claim absent")
 	}
 	if h.Deadline.After(claim.Deadline()) {
@@ -103,8 +109,11 @@ func (r *Receiver) serveBootstrap(ctx, wait context.Context, conn net.Conn, oute
 	if err := check(); err != nil {
 		return err
 	}
+	if authorizationDuty {
+		return role.ServePermission(ctx, conn, h, r.config.DecidePermission, check)
+	}
 	if issuerDuty {
-		return issuertransport.Serve(ctx, conn, h, bootstrap.LaneBytes-setupBytes, check, func(ctx context.Context, request []byte) ([]byte, error) { return r.config.Issue(ctx, request, true) })
+		return issuertransport.Serve(ctx, conn, h, BootstrapWorkBytes-setupBytes, check, func(ctx context.Context, request []byte) ([]byte, error) { return r.config.Issue(ctx, request, true) })
 	}
 	handlers := framing.Handlers{Open: func(ctx context.Context, l *framing.Lane, body []byte) error {
 		restriction, err := claim.Restriction()
@@ -118,7 +127,7 @@ func (r *Receiver) serveBootstrap(ctx, wait context.Context, conn net.Conn, oute
 		// frames at their original claim. Entry charges its direct framing once.
 		handlers.Output = claim.ChargeOutput
 	}
-	s = framing.Prepare(ctx, conn, h.Deadline, bootstrap.LaneBytes-setupBytes, check, false, r.bootstrap.Queues(), handlers)
+	s = framing.Prepare(ctx, conn, h.Deadline, BootstrapWorkBytes-setupBytes, check, false, r.bootstrap.Queues(), handlers)
 	if outer == nil {
 		untrackAccepted = r.trackAcceptedSession(s)
 	}

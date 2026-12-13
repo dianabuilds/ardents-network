@@ -6,6 +6,8 @@ revised: 2026-12-01
 
 # Keep a byte transfer on its authenticated connection
 
+[ADR-0140](../adr/0140-renew-admission-on-live-connections.md) selects authenticated renewal of Admission, same-Instance authority and live Connection leases for continuous file transfer. Installed evidence applies to the exercised artifact.
+
 [ADR-0134](0134-use-one-application-byte-stream.md) selects the same
 bidirectional Application stream for files and interactive input. The Product
 Owner selected continuous delivery on the original healthy channel. This

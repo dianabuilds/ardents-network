@@ -63,6 +63,8 @@ func networkFixtureImport(source, dependency, local string, localImport bool) im
 	}
 	if strings.HasPrefix(source, "tests/networkfixture/") && localImport {
 		switch source {
+		case "tests/networkfixture/observed_history.go":
+			return explicitImportResult(local == "internal/domain/network/state" || local == "internal/domain/network/duty" || local == "tests/epochfixture/network")
 		case "tests/networkfixture/genesis.go":
 			return explicitImportResult(local == "internal/domain/admission/issuance" || local == "internal/domain/admission/issuer" || local == "internal/domain/admission/quota" || local == "internal/domain/network/epoch" || local == "tests/epochfixture/network")
 		case "tests/networkfixture/work_authority.go", "tests/networkfixture/loopback_test.go":
@@ -105,6 +107,7 @@ func networkFixtureImport(source, dependency, local string, localImport bool) im
 			"internal/domain/node/receive/join_fixture_linux_test.go",
 			"internal/domain/node/receive/issuer_control_linux_test.go",
 			"internal/domain/node/receive/receiver_fixture_linux_test.go",
+			"tests/e2e/endpoint/launch_sources_linux.go",
 			"tests/e2e/endpointcli/endpoint_history_linux_test.go",
 			"tests/e2e/endpointinstalled/launch_refusals_native_linux_test.go",
 			"tests/e2e/endpointinstalled/launch_replacement_native_linux_test.go",

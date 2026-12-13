@@ -20,7 +20,7 @@ func (authority routeAdmissionAuthority) observe() (network.RuntimeView, admissi
 	if err != nil {
 		return network.RuntimeView{}, admission.AuthorityFacts{}, time.Time{}, err
 	}
-	facts, now := admission.FactsFromNetworkProfile(view.Profile()), view.ObservedAt()
+	facts, now := admission.IssuerFactsFromNetworkProfile(view.Profile()), view.ObservedAt()
 	return view, facts, now, facts.ValidateAt(now)
 }
 

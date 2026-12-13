@@ -387,6 +387,29 @@ func TestReaderBoundsDeferredBytesToOnePeerReplayWindow(t *testing.T) {
 				t.Fatal("read-ahead reserved the wrong number of owner windows", budget.windows)
 			}
 
+			// Cross the window boundary by one byte while still holding
+			// deferred data. Each read must let the reader reconsider demand.
+			// The first read also admits bytes into any space left by
+			// the whole records that initially filled the queue.
+			free := (256 << 10) % record
+			for i, size := range []int{tc.max - tc.limit - free - 1, 1} {
+				wait := decide(stream).changed
+				stream.mu.Lock()
+				n, err := stream.readApplicationLocked(make([]byte, size))
+				stream.mu.Unlock()
+				if n != size || err != nil {
+					t.Fatal("partial read", n, err)
+				}
+				select {
+				case <-wait:
+				default:
+					t.Fatal("partial read lost the ACK waiter's wakeup")
+				}
+				if held := decide(stream).changed != nil; held != (i == 0) || stream.transfer.ReceiveDeferred() != tc.limit+1-i {
+					t.Fatal("wrong read-ahead decision at boundary", stream.transfer.ReceiveDeferred())
+				}
+			}
+
 			close(stream.records.readerDone)
 			close(stream.records.writerDone)
 			stream.retire()
@@ -504,17 +527,23 @@ func TestCleanTailBehindDeferredBytesWaitsForTheirDelivery(t *testing.T) {
 
 	body := make([]byte, blockSize)
 	for remaining := 6 * blockSize; remaining != 0; {
-		n, err := state.Read(body[:min(remaining, blockSize)])
+		n, err := stream.readApplicationLocked(body[:min(remaining, blockSize)])
 		if n == 0 || err != nil {
 			t.Fatal("deferred bytes stalled behind consumption", n, err)
 		}
 		remaining -= n
 	}
-	if n, err := state.Read(body); n != 0 || !errors.Is(err, io.EOF) {
+	eofWait := stream.changeLocked(recordReadReady)
+	if n, err := stream.readApplicationLocked(body); n != 0 || !errors.Is(err, io.EOF) {
 		t.Fatal("EOF did not follow the delivered bytes", n, err)
 	}
+	select {
+	case <-eofWait:
+	default:
+		t.Fatal("EOF did not wake the tail reader")
+	}
 	stream.mu.Lock()
-	stream.readEOF, stream.settled = true, true
+	stream.settled = true
 	tail = stream.readTailLocked(stream.records, io.EOF, 0, nil)
 	stream.mu.Unlock()
 	if !tail.finished || !tail.retire || tail.err != nil || tail.changed != nil {

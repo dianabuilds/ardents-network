@@ -37,6 +37,15 @@ func sourceStatusError(status string) error {
 	}
 }
 
+func temporarySourceContact(err error) bool {
+	switch classifySourceOutcome(err) {
+	case journal.OutcomeNotFound, journal.OutcomeBusy, journal.OutcomeUnavailable, journal.OutcomeTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
 func classifySourceOutcome(err error) byte {
 	if err == nil {
 		return journal.OutcomeValid

@@ -33,10 +33,10 @@ func TestInteriorRetainsDeterministicPairAndOriginalHorizon(t *testing.T) {
 }
 
 func TestPurposeAssignmentMatrix(t *testing.T) {
-	for purpose := uint8(1); purpose <= 8; purpose++ {
+	for purpose := uint8(1); purpose <= 9; purpose++ {
 		for domain := uint8(1); domain <= 4; domain++ {
-			for subrole := uint8(1); subrole <= 6; subrole++ {
-				expected := purpose == 1 && domain == 2 && subrole == 6 || (purpose == 2 || purpose == 3) && domain == 2 && subrole == 5 || (purpose == 4 || purpose == 5) && domain == 4 && subrole == 3 || purpose == 6 && domain == 2 && subrole == 4 || purpose == 7 && (domain == 1 || domain == 3 || domain == 4) && (subrole == 1 || subrole == 2)
+			for subrole := uint8(1); subrole <= 8; subrole++ {
+				expected := purpose == 8 && domain == 2 && subrole == 7 || purpose == 1 && domain == 2 && subrole == 6 || (purpose == 2 || purpose == 3) && domain == 2 && subrole == 5 || (purpose == 4 || purpose == 5) && domain == 4 && subrole == 3 || purpose == 6 && domain == 2 && subrole == 4 || purpose == 7 && (domain == 1 || domain == 3 || domain == 4) && (subrole == 1 || subrole == 2)
 				if PurposePermitsDuty(purpose, domain, subrole) != expected {
 					t.Fatalf("purpose %d, domain %d, subrole %d", purpose, domain, subrole)
 				}

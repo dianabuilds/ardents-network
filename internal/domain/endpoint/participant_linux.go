@@ -127,7 +127,7 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		result = errors.Join(result, network.Close())
 	}()
 	phase = "network-refresh"
-	if _, err := network.Refresh(ctx); err != nil {
+	if _, err := network.RefreshAtStartup(ctx); err != nil {
 		return phase, errors.Join(ErrUnavailable, err)
 	}
 	// State checks the participant context before reading its live authority.
@@ -153,6 +153,7 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		return err
 	}
 	holders := make(map[string]*stock.Owner)
+	sessions := make(map[string]*activationSession)
 	permissions := make([]participantPermission, 0, 2)
 	phase = "permission-bootstrap"
 	for index, permission := range []PermissionPlan{plan.ReaderPermission, plan.PublisherPermission} {
@@ -186,6 +187,25 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		defer func() {
 			result = errors.Join(result, holder.Close())
 		}()
+		facts, _, err := observe()
+		if err != nil {
+			return phase, err
+		}
+		if (plan.ActivationRoot != "") != (facts.PermissionSignerKey != [32]byte{}) {
+			return phase, errors.New("installed Permission mode differs from signed profile")
+		}
+		if plan.ActivationRoot != "" {
+			if permission != (PermissionPlan{}) {
+				return phase, errors.New("conflicting installed Permission inputs")
+			}
+			session, err := openActivationSession(ctx, plan.ActivationRoot, name)
+			if err != nil {
+				return phase, err
+			}
+			sessions[name] = session
+			defer func() { result = errors.Join(result, session.close()) }()
+			continue
+		}
 		grant := participantPermission{plan: permission, name: name, holder: holder}
 		if _, err := grant.exchange(ctx, observe, preparationCheck, report); err != nil {
 			return phase, err
@@ -202,10 +222,28 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 			return phase, errors.Join(ErrUnavailable, err)
 		}
 	}
+	checkReadiness := func() error {
+		if plan.ActivationRoot == "" {
+			return checkSelectedPermissions(ctx, observe, holders, plan.Role)
+		}
+		facts, _, err := observe()
+		if err != nil || facts.PermissionSignerKey == [32]byte{} {
+			return errors.Join(err, errActivation)
+		}
+		for _, session := range sessions {
+			if err := session.check(ctx); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	}
 	var administrationFailure <-chan error
 	{
 		phase = "service-route"
 		readerPlan := funding.Plan{EntryRoot: filepath.Join(plan.EntryStateRoot, "entry"), InteriorRoot: filepath.Join(plan.EntryStateRoot, "reader-interior"), Domain: 1}
+		if s := sessions["reader"]; s != nil {
+			readerPlan.Permission = s.obtain
+		}
 		routes, err := funding.OpenParents(readerPlan, authority)
 		if err != nil {
 			return phase, errors.Join(ErrUnavailable, err)
@@ -219,6 +257,9 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 		if plan.Role == "" {
 			phase = "administration-listener"
 			publisherPlan := readerPlan
+			if s := sessions["publisher"]; s != nil {
+				publisherPlan.Permission = s.obtain
+			}
 			publisherPlan.Domain = 4
 			publisherPlan.InteriorRoot = filepath.Join(plan.EntryStateRoot, "introduction-interior")
 			publisherPlan.SourceInteriorRoot = filepath.Join(plan.EntryStateRoot, "publisher-source-interior")
@@ -249,7 +290,7 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 			if err != nil {
 				return phase, errors.Join(ErrUnavailable, err)
 			}
-			if err := checkSelectedPermissions(ctx, observe, holders, plan.Role); err != nil {
+			if err := checkReadiness(); err != nil {
 				return phase, errors.Join(ErrUnavailable, err)
 			}
 			administrationServer, err := administration.Listen(plan.AdministrationSocket, publisherOwner,
@@ -272,7 +313,7 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 			return phase, errors.Join(ErrUnavailable, err)
 		}
 		phase = "reader-listener"
-		if err := checkSelectedPermissions(ctx, observe, holders, plan.Role); err != nil {
+		if err := checkReadiness(); err != nil {
 			return phase, errors.Join(ErrUnavailable, err)
 		}
 		server, err := endpointserver.Listen(plan.ApplicationSocket, readerOwner)

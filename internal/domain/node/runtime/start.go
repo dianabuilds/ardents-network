@@ -25,6 +25,8 @@ func StartReceivingRole[P nodeplan.Receiving](ctx context.Context, owner *state.
 		return startDescriptor(ctx, authority, declared, retained)
 	case nodeplan.IntroductionPlan:
 		return startIntroduction(ctx, authority, declared, retained)
+	case nodeplan.AuthorizationPlan:
+		return startAuthorization(ctx, authority, declared, retained)
 	case nodeplan.JoinPlan:
 		return startJoin(ctx, authority, declared, retained)
 	}

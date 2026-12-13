@@ -104,7 +104,10 @@ func decodeResultSetup(fields map[string]json.RawMessage, absolute func(string) 
 func DecodeSetupLedgerBinding(raw []byte) (quota.LedgerBinding, error) {
 	fields, err := resultFields(raw, "network", "issuer", "authority", "profile", "duty", "start", "end", "keys")
 	if err != nil {
-		return quota.LedgerBinding{}, err
+		fields, err = resultFields(raw, "network", "issuer", "authority", "profile", "duty", "start", "end", "keys", "permission_signer_key", "permission_delegation")
+		if err != nil {
+			return quota.LedgerBinding{}, err
+		}
 	}
 	return DecodeLedgerBinding(raw, fields)
 }
@@ -144,14 +147,16 @@ func hasJSONFields(fields map[string]json.RawMessage, keys ...string) bool {
 }
 
 type admissionBindingInput struct {
-	Network   string              `json:"network"`
-	Issuer    string              `json:"issuer"`
-	Authority string              `json:"authority"`
-	Profile   string              `json:"profile"`
-	Duty      string              `json:"duty"`
-	Start     string              `json:"start"`
-	End       string              `json:"end"`
-	Keys      []admissionKeyInput `json:"keys"`
+	Network              string              `json:"network"`
+	Issuer               string              `json:"issuer"`
+	Authority            string              `json:"authority"`
+	Profile              string              `json:"profile"`
+	Duty                 string              `json:"duty"`
+	Start                string              `json:"start"`
+	End                  string              `json:"end"`
+	PermissionSigner     string              `json:"permission_signer_key"`
+	PermissionDelegation string              `json:"permission_delegation"`
+	Keys                 []admissionKeyInput `json:"keys"`
 }
 type admissionKeyInput struct {
 	Window string `json:"window"`
@@ -159,11 +164,12 @@ type admissionKeyInput struct {
 	SPKI   string `json:"spki"`
 }
 type issuanceBindingInput struct {
-	Network string `json:"network"`
-	Issuer  string `json:"issuer"`
-	Signer  string `json:"signer"`
-	Start   string `json:"start"`
-	End     string `json:"end"`
+	CohortSeconds string `json:"cohort_seconds"`
+	Network       string `json:"network"`
+	Issuer        string `json:"issuer"`
+	Signer        string `json:"signer"`
+	Start         string `json:"start"`
+	End           string `json:"end"`
 }
 
 // DecodeLedgerBinding parses a declaration whose caller has checked its exact outer fields.
@@ -183,6 +189,15 @@ func DecodeLedgerBinding(raw []byte, fields map[string]json.RawMessage) (quota.L
 			return binding, bad
 		}
 		*item.target = b
+	}
+	if _, delegated := fields["permission_signer_key"]; delegated {
+		signer, ok := hex32.Decode(input.PermissionSigner)
+		cert, err := admissionHex(input.PermissionDelegation, len(binding.SignerCertificate))
+		if !ok || err != nil {
+			return binding, bad
+		}
+		binding.PermissionSigner = signer
+		copy(binding.SignerCertificate[:], cert)
 	}
 	var err error
 	binding.Duty, err = admissionNumber(input.Duty, 64)
@@ -229,12 +244,19 @@ func DecodeLedgerBinding(raw []byte, fields map[string]json.RawMessage) (quota.L
 
 func DecodeKeyBinding(raw []byte) (Binding, error) {
 	var binding Binding
-	if !exactJSONFields(raw, "network", "issuer", "signer", "start", "end") {
+	short := exactJSONFields(raw, "network", "issuer", "signer", "start", "end", "cohort_seconds")
+	if !short && !exactJSONFields(raw, "network", "issuer", "signer", "start", "end") {
 		return binding, ErrInvalid
 	}
 	var b issuanceBindingInput
 	if json.Unmarshal(raw, &b) != nil {
 		return binding, ErrInvalid
+	}
+	if short {
+		if b.CohortSeconds != "1800" {
+			return binding, ErrInvalid
+		}
+		binding.ShortCohorts = true
 	}
 	for _, item := range []struct {
 		value  string

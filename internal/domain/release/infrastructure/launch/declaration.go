@@ -50,7 +50,7 @@ func independentRoots(roots ...string) bool {
 
 func valid(p Declaration) bool {
 	switch p.Role {
-	case "source", "forwarding", "issuer", "descriptor", "introduction", "join":
+	case "source", "forwarding", "issuer", "descriptor", "introduction", "join", "authorization":
 		return validInfrastructure(p)
 	default:
 		return false
@@ -75,6 +75,8 @@ func validInfrastructure(p Declaration) bool {
 	wanted := 2
 	if p.Role == "source" {
 		wanted = 3
+	} else if p.Role == "authorization" {
+		wanted = 4
 	}
 	if len(p.Inputs) != wanted {
 		return false
@@ -111,6 +113,19 @@ func credentialPaths(role string, raw []byte) ([]string, error) {
 		seen[path] = true
 		paths = append(paths, path)
 	}
+	if role == "authorization" {
+		var inventory string
+		if json.Unmarshal(fields["signer_inventory"], &inventory) != nil || !below("/etc/ardents", inventory) {
+			return nil, ErrInput
+		}
+		for _, name := range []string{"delegation-request.bin", "permission-signer.seed"} {
+			input := path.Join(inventory, name)
+			if seen[input] {
+				return nil, ErrInput
+			}
+			paths = append(paths, input)
+		}
+	}
 	return paths, nil
 }
 
@@ -139,6 +154,8 @@ func writableRoots(role string, raw []byte) ([]string, error) {
 		names = names[:1]
 	case "introduction":
 		names = append(names, "introduction_root")
+	case "authorization":
+		names = append(names, "enrollment_root")
 	case "descriptor":
 		names = append(names, "descriptor_root")
 	case "issuer":

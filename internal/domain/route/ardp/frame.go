@@ -84,13 +84,14 @@ func validShape(kind uint8, lane uint32, size int, joined bool) bool {
 type Purpose uint8
 
 const (
-	PurposeIssuer       Purpose = 1
-	PurposeName         Purpose = 2
-	PurposeReachability Purpose = 3
-	PurposeIntroduction Purpose = 4
-	PurposeSubmission   Purpose = 5
-	PurposeDataJoin     Purpose = 6
-	PurposeForwarding   Purpose = 7
+	PurposeIssuer        Purpose = 1
+	PurposeName          Purpose = 2
+	PurposeReachability  Purpose = 3
+	PurposeIntroduction  Purpose = 4
+	PurposeSubmission    Purpose = 5
+	PurposeDataJoin      Purpose = 6
+	PurposeForwarding    Purpose = 7
+	PurposeAuthorization Purpose = 8
 )
 
 // Frame is one bounded generation-3 ARDP frame. Lane zero is used
@@ -318,7 +319,11 @@ func ValidHello(hello Hello) bool {
 		hello.Deadline == hello.Deadline.UTC().Truncate(time.Second)
 }
 
+// AdmissionService identifies the two bounded control exchanges with a
+// separately held terminal reservation. It grants no choice of recipient.
+func (p Purpose) AdmissionService() bool { return p == PurposeIssuer || p == PurposeAuthorization }
+
 // ValidPurpose checks the selected generation-3 purpose vocabulary.
 func ValidPurpose(purpose Purpose) bool {
-	return purpose >= PurposeIssuer && purpose <= PurposeForwarding
+	return purpose >= PurposeIssuer && purpose <= PurposeAuthorization
 }

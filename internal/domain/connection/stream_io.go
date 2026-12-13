@@ -30,22 +30,7 @@ func (stream *Stream) Read(destination []byte) (int, error) {
 		var readErr error
 		var changed <-chan struct{}
 		err := stream.commitHandoff(nil, func() {
-			before := stream.transfer.Progress()
-			deferred := stream.transfer.ReceiveDeferred()
-			n, readErr = stream.transfer.Read(destination)
-			if readErr == io.EOF {
-				stream.readEOF = true
-			}
-			// Only admitted deferred bytes change byte state and renew progress.
-			stream.noteRecordProgressLocked(before)
-			if n != 0 || readErr != nil {
-				stream.notifyLocked(recordReadReady)
-			}
-			if deferred > 0 && stream.transfer.RecordWritePending() {
-				// Freed capacity admitted deferred bytes: their ACK, or the
-				// Terminal behind them, is now due from the record writer.
-				stream.notifyLocked(recordWriteReady)
-			}
+			n, readErr = stream.readApplicationLocked(destination)
 			if n != 0 || readErr != nil || len(destination) == 0 {
 				return
 			}
@@ -59,6 +44,28 @@ func (stream *Stream) Read(destination []byte) (int, error) {
 		}
 		stream.waitChange(changed)
 	}
+}
+
+func (stream *Stream) readApplicationLocked(destination []byte) (n int, readErr error) {
+	before := stream.transfer.Progress()
+	deferred := stream.transfer.ReceiveDeferred()
+	n, readErr = stream.transfer.Read(destination)
+	if readErr == io.EOF {
+		stream.readEOF = true
+	}
+	// Only admitted deferred bytes change byte state and renew progress.
+	stream.noteRecordProgressLocked(before)
+	// Without ACK demand the reader cannot decode past any remaining
+	// deferred bytes. With demand even a partial drain may reopen the window.
+	if readErr != nil || n != 0 && (stream.writeAwaitsACK || stream.transfer.ReceiveDeferred() == 0) {
+		stream.notifyLocked(recordReadReady)
+	}
+	if deferred > 0 && stream.transfer.RecordWritePending() {
+		// Freed capacity admitted deferred bytes: their ACK, or the
+		// Terminal behind them, is now due from the record writer.
+		stream.notifyLocked(recordWriteReady)
+	}
+	return n, readErr
 }
 
 func (stream *Stream) Write(body []byte) (int, error) {

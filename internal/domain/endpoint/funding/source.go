@@ -70,7 +70,7 @@ func (flow *Flow) challenges(view *network.RuntimeView, class uint8, receivers [
 		result = append(result, token.ClosedTokenContext{NetworkID: view.ProfileBinding().Network,
 			ProfileDigest: view.ProfileBinding().Digest, IssuerNodeID: view.IssuerNodeID(),
 			ReceiverNodeID: id, ReceiverDutyGeneration: member.DutyGeneration, Class: class,
-			WindowStart: view.ObservedAt().UTC().Truncate(time.Hour)})
+			WindowStart: admission.IssuingCohort(view.ProfileBinding().NotBefore, view.ObservedAt(), view.AuthorizationNodeID() != [32]byte{}), ShortCohort: view.AuthorizationNodeID() != [32]byte{}})
 	}
 	return result, nil
 }
@@ -191,7 +191,7 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 	if keepIssuerControl && (!issuerControl || hello.Purpose != ardp.PurposeIssuer) {
 		return nil, errors.New("issuer presentation differs for Reader refill")
 	}
-	if issuerControl {
+	if issuerControl || hello.Purpose == ardp.PurposeAuthorization {
 		presentation.KeepIssuerControl = keepIssuerControl
 		return flow.holder.Take(ctx, presentation, uint8(class))
 	}
@@ -239,7 +239,8 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 		issuingSource = source
 	}
 	end := minRouteDeadline(flow.plan.Deadline, hello.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
-	if err := flow.fundMissing(ctx, preparation, issuingSource, class, requested, end, flow.reader && refilling != nil); err != nil {
+	demand := stockDemand{tokens: requested, keepIssuerControl: flow.reader && refilling != nil}
+	if err := flow.fundMissing(ctx, preparation, issuingSource, demand, end); err != nil {
 		return nil, err
 	}
 	return flow.holder.Take(ctx, presentation, uint8(class))
@@ -393,13 +394,20 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 	}
 	flow.issuer = issuer.NodeID
-	flow.openingHour = view.ObservedAt().UTC().Truncate(time.Hour)
+	if (view.AuthorizationNodeID() != [32]byte{}) != (plan.Permission != nil) {
+		return nil, selection.Leg{}, nil, errors.Join(errors.New("endpoint Permission mode differs from signed State"), config.Release())
+	}
+	flow.openingHour = admission.IssuingCohort(view.ProfileBinding().NotBefore, view.ObservedAt(), view.AuthorizationNodeID() != [32]byte{})
 	if opening.controls < 1 || opening.controls > admission.MaximumBatchTokens {
 		return nil, selection.Leg{}, nil, errors.Join(errors.New("initial issuer Control stock count invalid"), config.Release())
 	}
 	controlReceivers := make([][32]byte, opening.controls)
 	for index := range controlReceivers {
 		controlReceivers[index] = flow.issuer
+	}
+	if plan.Permission != nil {
+		// A paid grant replay uses a new role channel and consumes its own Control.
+		controlReceivers = append(controlReceivers, view.AuthorizationNodeID(), view.AuthorizationNodeID())
 	}
 	if opening.resolution {
 		// The signed inventory determines this recipient before bootstrap.
@@ -409,6 +417,18 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 			return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 		}
 		controlReceivers = append(controlReceivers, duty.NodeID)
+	}
+	if plan.Permission != nil {
+		// The cold exchange opens the two forwarding parents and funds the
+		// known Control recipients. Subsequent demand uses the paid Source.
+		need := [3]uint32{uint32(len(controlReceivers)), 2, 0}
+		current, err := preparation.CanIssue(need)
+		if err == nil && !current {
+			err = flow.obtain(ctx, preparation, need, true, nil)
+		}
+		if err != nil {
+			return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
+		}
 	}
 	if err := flow.bootstrap(ctx, preparation, plan.Deadline, controlReceivers, false); err != nil {
 		cleanup := config.Release()

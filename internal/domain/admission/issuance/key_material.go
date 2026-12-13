@@ -15,9 +15,17 @@ import (
 const materialMagic = "ARDIKM01"
 const maximumMaterial = 64 << 10
 
+func (b Binding) materialMagic() string {
+	if b.ShortCohorts {
+		return "ARDIKM02"
+	}
+	return materialMagic
+}
+
 func generate(ctx context.Context, b Binding) ([]byte, error) {
-	raw := append([]byte(materialMagic), bindingBytes(b)...)
-	count := int((b.End.Unix()-b.Start.Unix())/3600) * 3
+	prefix := b.materialMagic()
+	raw := append([]byte(prefix), bindingBytes(b)...)
+	count := int((b.End.Unix()-b.Start.Unix())/b.cohortSeconds()) * 3
 	raw = binary.BigEndian.AppendUint16(raw, uint16(count))
 	for i := range count {
 		if err := ctx.Err(); err != nil {
@@ -34,7 +42,7 @@ func generate(ctx context.Context, b Binding) ([]byte, error) {
 			return nil, ErrUnavailable
 		}
 		der := x509.MarshalPKCS1PrivateKey(key)
-		raw = binary.BigEndian.AppendUint64(raw, uint64(b.Start.Unix()+int64(i/3)*3600))
+		raw = binary.BigEndian.AppendUint64(raw, uint64(b.Start.Unix()+int64(i/3)*b.cohortSeconds()))
 		raw = append(raw, byte(i%3+1))
 		raw = binary.BigEndian.AppendUint16(raw, uint16(len(der)))
 		raw = append(raw, der...)
@@ -48,16 +56,19 @@ func generate(ctx context.Context, b Binding) ([]byte, error) {
 }
 
 func decodeMaterial(raw []byte, b Binding) (Inventory, error) {
-	if !b.valid() || len(raw) > maximumMaterial || len(raw) < 122 || string(raw[:8]) != materialMagic || !bytes.Equal(raw[8:120], bindingBytes(b)) {
+	prefix := b.materialMagic()
+	bound := bindingBytes(b)
+	end := 8 + len(bound)
+	if !b.valid() || len(raw) > maximumMaterial || len(raw) < end+2 || string(raw[:8]) != prefix || !bytes.Equal(raw[8:end], bound) {
 		return Inventory{}, ErrUnavailable
 	}
-	count := int(binary.BigEndian.Uint16(raw[120:122]))
-	if count != int((b.End.Unix()-b.Start.Unix())/3600)*3 {
+	count := int(binary.BigEndian.Uint16(raw[end : end+2]))
+	if count != int((b.End.Unix()-b.Start.Unix())/b.cohortSeconds())*3 {
 		return Inventory{}, ErrUnavailable
 	}
 	inventory := Inventory{Binding: b}
 	seen := map[[32]byte]bool{}
-	offset := 122
+	offset := end + 2
 	for i := range count {
 		if len(raw)-offset < 11 {
 			return Inventory{}, ErrUnavailable
@@ -66,7 +77,7 @@ func decodeMaterial(raw []byte, b Binding) (Inventory, error) {
 		class := raw[offset+8]
 		n := int(binary.BigEndian.Uint16(raw[offset+9:]))
 		offset += 11
-		if window != uint64(b.Start.Unix()+int64(i/3)*3600) || class != byte(i%3+1) || n == 0 || len(raw)-offset < n {
+		if window != uint64(b.Start.Unix()+int64(i/3)*b.cohortSeconds()) || class != byte(i%3+1) || n == 0 || len(raw)-offset < n {
 			return Inventory{}, ErrUnavailable
 		}
 		der := raw[offset : offset+n]

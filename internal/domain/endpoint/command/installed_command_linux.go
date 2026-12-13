@@ -27,7 +27,7 @@ func Run(ctx context.Context, args []string, diagnostic io.Writer) int {
 		return runEndpointPlanConstruction(ctx, args[1:], diagnostic)
 	}
 	if args[0] == "prepare-history" {
-		if len(args) != 4 {
+		if len(args) != 4 && len(args) != 5 {
 			return 2
 		}
 		return runEndpointHistoryPreparation(ctx, args[1:], diagnostic)

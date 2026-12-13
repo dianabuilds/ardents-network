@@ -98,7 +98,7 @@ adjacent peer and the next hop it must open, not a supplied complete path.
 Preserve the current Role Domain and Entry/Interior Set contracts. In the
 closed profile, duty subroles are disjoint for the assignment lifetime:
 endpoint adjacency, interior forwarding, Introduction delivery, data joining,
-resolution and issuance cannot be combined on the same Node to bridge a
+resolution, issuance and Permission authorization cannot be combined on the same Node to bridge a
 forbidden observation. Known-family exclusions apply as well. A role change
 requires expiry/drain of every old assignment, not a new advertised key alone.
 
@@ -119,7 +119,7 @@ has no signing or acceptance authority. Verify the existing current Epoch first,
 then verify the profile against that exact Epoch and its authenticated authority;
 an Application, issuer or Node certificate cannot supply this trust root.
 
-All integers are unsigned big-endian. The unsigned body is `ARDCPR03`[8],
+All integers are unsigned big-endian. The hourly profile body is `ARDCPR03`[8],
 version u16=3, Network[32], State-generation[32], Epoch u64, Epoch-digest[32],
 not-before u64, not-after u64, issuer-Node[32], issuance-authority-key[32],
 Node-count u16, that many Node entries, key-count u16 and that many token-key
@@ -128,6 +128,19 @@ entries. Append one Ed25519 signature[64] over the domain
 of the complete signed record. The closed State verifier owns acceptance and
 returns an immutable verified profile; credential code consumes its narrow
 issuer/key/permission projection, never an unchecked raw-profile callback.
+
+[ADR-0140](../adr/0140-renew-admission-on-live-connections.md) adds the
+[delegated profile](private-admission.md#delegation-for-short-permissions)
+for short Permissions. Its magic is `ARDCPR04`[8], version u16=4 and State
+signature domain `ardents-closed-profile-v4\0`. After issuance-authority-key
+and before Node-count it inserts the Permission signer key[32], schedule
+signer key[32] and offline delegation certificate[176], in that order.
+The certificate binds the Network, Issuer Node, Issuer duty generation
+and Permission signer. State checks the separate signing purposes and
+joins the public facts to its authenticated Epoch. All other field widths
+and the digest rule remain unchanged. The signed profile version selects
+the grammar. Neither a failed verification nor a missing duty permits
+fallback. The Epoch envelope and Route framing remain generation 3.
 
 The pinned closed State itself has one accepted envelope: new closed Epochs
 are admitted only as AREP v3, and a retired v1/v2 envelope is refused with a
@@ -149,7 +162,10 @@ duplicates. Domain values are Initiator=1, Rendezvous=2, Responder=3,
 Introduction=4. Subroles are adjacent=1, interior=2, Introduction delivery=3,
 data join=4, resolution=5 and issuance=6. Adjacent/interior use one of the three
 adjacent Domains Initiator (1), Responder (3) and Introduction (4); Rendezvous (2) is never adjacent. Delivery uses Introduction; data join/resolution/issuance use
-Rendezvous. The issuer entry is the sole issuance subrole. Current Node Records
+Rendezvous. The issuer entry is the sole issuance subrole.
+Only the delegated profile admits subrole 7 (Authorization). It requires
+exactly one such Rendezvous duty, with a different Node key and family
+from the Issuer. Current Node Records
 supply the exact address, Ed25519 key, family and selected Carrier; their digest,
 identity, assignment and duty must match: the State verifier joins each entry's Role-Domain to the assignment the accepted Epoch gives that record's family, refusing an unknown or mismatched assignment before durable acceptance and on every read-back (ADR-0103). No address/key is duplicated in this
 profile. Subroles refine existing Role Domains; they do not create new ones.
@@ -161,8 +177,11 @@ must reject them for a generation-3 duty before any dial.
 Token-key entries are window-start u64, class u8, DER-length u16 and the exact
 RSA-PSS SPKI bytes from the [admission contract](private-admission.md).
 Sort by window-start then class and reject duplicate pairs or reused keys.
-There are at most 32 Node entries and 18 token-key entries: three classes for
-each aligned hour of a profile's at-most-six-hour validity. No individual holder
+Both profiles allow at most 32 Node entries and 18 token-key entries.
+The hourly profile uses three classes per aligned hour for up to six hours.
+The delegated profile requires consecutive 30-minute cohorts starting at
+not-before, each with classes 1, 2 and 3 in order, ending exactly at
+not-after. The same key-count limit thus covers at most three hours. No individual holder
 gets a different configuration. Each token window lies inside the signed
 profile and Epoch validity. The complete public State/profile inventory remains
 inside the qualification owner's 64 KiB cap.
@@ -325,8 +344,8 @@ at-most-ten-second I/O deadline within the current authority. An ordinary
 OPEN declares its maximum child lifetime within the parent; the receiver
 independently limits pending TLS, HELLO and admission to ten seconds. Only the
 actual receiving admission may extend that child's I/O beyond the pending
-interval: class 2 for forwarding, or class 1 for the issuer or resolution
-duty's one-operation Control channel. Each remains bounded by its own lease. The receipt is matched
+interval: class 2 for forwarding, or class 1 for a single Issuer, Authorization or
+resolution Control exchange. Each remains bounded by its own lease. The receipt is matched
 to the exact inner TLS object, HELLO and exporter before the outer child accepts
 that lifetime.
 HELLO alone cannot extend a child. Restricted issuer-bootstrap OPEN and its
@@ -455,20 +474,20 @@ ID or nonce is copied into a different hop's identifier namespace.
 |---|---|
 | 1 HELLO | Network[32], State-generation[32], State-digest[32], profile-digest[32], recipient-Node[32], recipient-duty-generation u64, purpose u8, fresh channel-nonce[32], absolute-deadline u64. Exactly 209 bytes; lane zero, once after TLS. |
 | 2 ADMIT | class u8, token[354]. Exactly 355 bytes; lane zero once for initial admission. A later class-2 ADMIT on lane zero replenishes the original admitted forwarding parent or the requesting side of a paired JOIN. Other purposes and child lanes reject it. |
-| 3 BOOTSTRAP | operation u8: public evidence=1 or issuer=2. Exactly one byte; lane zero only, under the finite bootstrap contract. |
-| 4 OPEN | next-Node[32], next-duty-generation u64, next-purpose u8, deadline u64. Exactly 49 bytes on an Endpoint-role channel. On an authenticated Node Carrier append mandatory restriction u8 (0=no additional restriction, 1=issuer-bootstrap only), exactly 50 bytes. The authenticated channel state fixes the grammar; fresh child after the corresponding parent admission or bounded Node allocation below. |
+| 3 BOOTSTRAP | operation u8: public evidence=1 or restricted Admission bootstrap=2 (Issuer or Authorization). Exactly one byte; lane zero only, under the finite bootstrap contract. |
+| 4 OPEN | next-Node[32], next-duty-generation u64, next-purpose u8, deadline u64. Exactly 49 bytes on an Endpoint-role channel. On an authenticated Node Carrier append mandatory restriction u8 (0=no additional restriction, 1=restricted Admission bootstrap only), exactly 50 bytes. The authenticated channel state fixes the grammar; fresh child after the corresponding parent admission or bounded Node allocation below. |
 | 5 ACCEPT | status u8 (0 accepted, 1 unavailable, 2 exhausted, 3 stale/incompatible, 4 withdrawn), credit u32. Exactly 5 bytes; credit zero on refusal. No detailed path-conflict oracle. |
 | 6 BYTES | 1 through 16,384 bytes on an accepted lane. An activated dedicated JOIN lane 1 permits up to 65,536 bytes. Both require current credit and parent budgets. A pending OPEN permits at most 4,096 total bytes of the next TLS handshake under the separately reserved handshake allowance. Until the terminal role these bytes are opaque to the forwarding role. |
 | 7 CREDIT | u32 additional byte credit, from 1 through 65,536, only for a live accepted lane. Reject overflow or credit above its fixed receive-window maximum. |
 | 8 EOF | Empty body; closes only the sender's lane direction after preceding BYTES. |
 | 9 CLOSE | One terminal status byte using ACCEPT's classes plus cancelled=5 and timeout=6; closes the lane and all its descendants. No child creation afterward. |
-| 10 OPERATION | terminal-operation u8, request-nonce[32], payload. Total body exactly 4,096 or 16,384 bytes as selected below. Allowed only at the exact current recipient role; private payload sizes are fixed as below. |
-| 11 RESULT | matching request-nonce[32], status u8, result-length u32, result bytes and zero padding to the operation's fixed bound. |
+| 10 OPERATION | For Authorization use the Permission envelope below. Otherwise terminal-operation u8, request-nonce[32], payload. Total body exactly 4,096 or 16,384 bytes as selected below. Allowed only at the exact current recipient role; private payload sizes are fixed as below. |
+| 11 RESULT | For Authorization use the Permission envelope below. Otherwise matching request-nonce[32], status u8, result-length u32, result bytes and zero padding to the operation's fixed bound. |
 | 12 KEEPALIVE | Empty body, lane zero; answered once with the same kind only on a role-designated initiator/responder direction to prevent echo loops. |
 | 13 FORWARDING_CREDIT | Exactly u32 = 1,572,864. On lane zero the holder offers and the receiver echoes it after each reserves its receiving memory, before initial paid Forwarding ADMIT. On an eligible child of that admitted parent it raises one direction's window from 64 KiB once after that child claims the original reservation. Other roles and Node Carrier lanes refuse it. |
 
 Purposes are issuer=1, Name=2, reachability=3, Introduction registration=4,
-Introduction submission=5, data join=6 and forwarding=7. Unknown purposes
+Introduction submission=5, data join=6, forwarding=7 and Permission authorization=8. Unknown purposes
 are rejected. For generation 3, the following is the normative purpose-to-duty
 assignment table. It checks only that a recipient assignment is eligible for a
 purpose; it is additional to the Role-Domain/known-family and role-transition
@@ -479,6 +498,7 @@ arbitrary route.
 | Purpose | Permitted recipient assignment |
 |---|---|
 | issuer | Rendezvous / issuance |
+| Permission authorization | Rendezvous / Authorization, only the unique recipient in the current delegated profile |
 | Name | Rendezvous / resolution |
 | reachability | Rendezvous / resolution |
 | Introduction registration | Introduction / Introduction delivery |
@@ -486,9 +506,9 @@ arbitrary route.
 | data join | Rendezvous / data join |
 | forwarding | one of Initiator, Responder or Introduction / endpoint adjacency or interior forwarding |
 
-The table is an interpretation rule for the existing signed Node-entry
-Role-Domain and subrole fields; it adds no field and does not change the
-`ARDCPR03` profile grammar. The HELLO is itself protected by the recipient TLS channel.
+The table interprets the signed Role-Domain and subrole fields.
+Purpose 8 is valid only on the inner role channel for the exact
+Authorization duty. The hourly profile retains its original assignments. The HELLO is itself protected by the recipient TLS channel.
 It binds the full channel to current verified public facts; it contains no
 Name, Target, Persona, permission ID or Isolation Context identifier.
 Before ADMIT/BOOTSTRAP, a role channel permits HELLO and termination.
@@ -508,7 +528,7 @@ and their State-authorized duties. The dialer sends HELLO on lane zero with
 purpose=forwarding, the receiving Node/duty and the exact current State/profile
 binding; the receiver verifies every field before ACCEPT. This outer
 `HELLO=forwarding` is its own Carrier state, not a lookup of the inner OPEN's
-recipient assignment: it may establish a bounded Carrier to an issuer or
+recipient assignment: it may establish a bounded Carrier to an Issuer, Authorization or
 Introduction duty even though those duties are not forwarding destinations.
 It authorizes only bounded creation of inner channels. This HELLO and the
 TLS-authenticated public peer identities replace the old LegBinding record;
@@ -517,11 +537,13 @@ The receiver cannot substitute a peer or return a different profile in ACCEPT.
 
 [ADR-0082](../adr/0082-bind-bootstrap-restriction-to-node-child.md) amends the
 outer OPEN with a mandatory child-local restriction byte. An honest forwarding
-Node derives it from the actual incoming channel reservation: issuer bootstrap
-sets 1, ordinary admission sets 0. Value 0 grants nothing at the recipient. A
-restricted child is bound before TLS allocation, permits only forwarding or
-issuer purpose under the exact bootstrap route, and refuses private ADMIT even
-with a valid token. Every further child retains the restriction. The Endpoint's
+Node derives it from the actual incoming channel reservation. Restricted
+Bootstrap sets 1 and ordinary admission sets 0. Value 0 grants nothing at
+the recipient. Bind a restricted child before TLS allocation. Only the
+exact Bootstrap forwarding path and its Issuer destination are eligible,
+plus the one pinned Authorization destination under ADR-0140 for a
+delegated profile. A restricted child refuses private ADMIT even with a
+valid token. Every further child retains the restriction. The Endpoint's
 49-byte role OPEN cannot supply, remove or replace it. No frame or successful
 issuance relabels an existing child; private work uses fresh children after real
 admission at every required hop. Mixed restricted/ordinary children share the
@@ -572,6 +594,18 @@ Use TLS exporter label `EXPORTER-ardents-channel-v3` and
 SHA-256(exact HELLO body) as exporter context, returning 32 bytes.
 Admission and local lane state retain this binding. Do not publish it, put it
 in a token challenge, or compare exporters across roles.
+
+### Permission exchange
+
+After restricted Bootstrap or paid Control admission, the Authorization
+role handles one exchange on lane zero. The [role codec](../../internal/domain/route/role/permission_exchange.go)
+uses a big-endian u16 length, the exact body and zero padding. OPERATION
+is 4,096 bytes including a 286-byte proof bound to the current TLS exporter.
+RESULT is 16,384 bytes including a 208-byte activation receipt or a
+237-byte short Permission. Reject any other length or nonzero padding.
+Admission verifies the request and owns the decision and retained result.
+Both peers finish the exchange with a TLS write half-close and require
+peer EOF. A new exchange requires a fresh role channel.
 
 ## Flow control and scheduling
 
@@ -767,7 +801,8 @@ The private verifier requires the current expected profile as well as Target
 and Network. Lookup and publication OPERATIONs are carried on lane zero inside
 their dedicated, already admitted terminal TLS channel; the receiving purpose
 and exact body decoder remain mandatory after generic frame validation.
-Terminal operation IDs are issue=1, Descriptor lookup=2, register=3,
+Outside the [Permission exchange](#permission-exchange), terminal
+operation IDs are issue=1, Descriptor lookup=2, register=3,
 submit capsule=4, join=5, publish Descriptor=6 and withdraw slot=7. No other
 operation is accepted. One operation uses one admitted terminal channel;
 publication registration alone keeps its bounded delivery channel open.

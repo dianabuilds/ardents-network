@@ -20,25 +20,27 @@ import (
 const RolloverProbeBytes = 256 << 10
 
 // PairMessage belongs to the local test controller.
-// It carries public signed inputs, actual permission requests/responses and
+// It carries public signed inputs, Permission and Service Credential exchanges and
 // explicit fixture commands. No private key, live owner or accepting flag is sent.
 type PairMessage struct {
-	Operation          string
-	Role               string
-	Nonce              string
-	Network            *SignedNetwork
-	LargeTransfer      bool `json:",omitempty"`
-	PermissionRollover bool `json:",omitempty"`
-	Body               []byte
-	Stream             *JourneyStream      `json:",omitempty"`
-	Reference          *[2]JourneyStream   `json:",omitempty"`
-	Proof              *JourneyStreamProof `json:",omitempty"`
-	Timing             *JourneyTiming      `json:",omitempty"`
-	PeakRSSKiB         uint64              `json:",omitempty"`
-	Link               string
-	Failure            string
-	Original           [3]string
-	Principals         [3]string
+	Operation            string
+	Role                 string
+	Nonce                string
+	Network              *SignedNetwork
+	ServiceCredential    bool  `json:",omitempty"`
+	LargeTransfer        bool  `json:",omitempty"`
+	OutputBytesPerSecond int64 `json:",omitempty"`
+	PermissionRollover   bool  `json:",omitempty"`
+	Body                 []byte
+	Stream               *JourneyStream      `json:",omitempty"`
+	Reference            *[2]JourneyStream   `json:",omitempty"`
+	Proof                *JourneyStreamProof `json:",omitempty"`
+	Timing               *JourneyTiming      `json:",omitempty"`
+	PeakRSSKiB           uint64              `json:",omitempty"`
+	Link                 string
+	Failure              string
+	Original             [3]string
+	Principals           [3]string
 }
 
 // SendPairMessage writes one bounded controller message.

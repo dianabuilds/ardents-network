@@ -1,7 +1,7 @@
 # Node-role platform lifecycle operator procedure
 
 The selected node-role platform path (Forwarding, JOIN, Descriptor, Issuer,
-Introduction) uses platform-led delivery:
+Introduction and Authorization) uses platform-led delivery:
 [ADR-0125](../adr/0125-separate-software-delivery-and-infrastructure-deployment.md)
 separates software delivery from infrastructure deployment and removes Installation
 as a standalone domain. The platform delivers files and manages the process;
@@ -62,7 +62,7 @@ the Issuer's separately prepared Admission/key/results roots).
    --private-key ... --work TX:RX --termination TX:RX --retirement-wait-ms N
    --output PLAN.json` writes the role's exact runtime plan JSON from operator
    inputs (`--descriptor-root` for Descriptor, `--introduction-root` for
-   Introduction, `--issuance` and `--bootstrap-work` for Issuer). It validates the
+   Introduction, `--signer-inventory` and `--enrollment-root` for Authorization, `--issuance` and `--bootstrap-work` for Issuer). It validates the
    closed grammar and role-specific roots before exclusive output creation. For an unmetered Forwarding or JOIN installation omit all three flags `--hosting-root`, `--work` and `--termination`. Omit the Hosting directory from the launch declaration’s writable roots. To change an existing metered installation, stop it, prepare and pin the new plan and install the matching unit before relaunch. Preserve the original journal for any other users of that allowance. A
    completed write and close precede the success receipt. It performs no State acceptance, no `hosting.Initialize` and no root
    creation; those stay the separate commands above. The produced plan decodes
@@ -81,6 +81,32 @@ the Issuer's separately prepared Admission/key/results roots).
    path supplies no first-history initialization.
 9. `systemctl start ardents-ROLE` runs the mandatory privileged `platform check`
    pre-start, then the retained runtime.
+
+### Authorization custody and enrollment
+
+Use the [Permission enrollment commands](../reference/commands.md) to prepare a
+fresh signer and both approved registrations before the first invocation.
+Create an exclusive system account and group named `ardents-authorization`.
+The runtime inventory under `/etc/ardents` has root-owned, searchable
+ancestors with no group or other write permission. Install the public
+`delegation-request.bin` root-owned 0644 and the original
+`permission-signer.seed` root:ardents-authorization 0640. Pin these two files
+alongside the TLS certificate and TLS private key in the launch declaration.
+The TLS key has the same protected access and a separate cryptographic identity.
+
+Move the entire freshly prepared `enrollments` directory on the same
+filesystem to the declared runtime enrollment root under
+`/var/lib/ardents/roles/authorization` before its first use. Keep the parent
+root-controlled, set the directory to the service UID and 0700, and grant
+that UID 0600 access to its original five entries (`lock`, `current`,
+`snapshot-0` and the two registration files). Subsequent invocations reopen
+the original journal, including all later snapshots and consumed-input
+records. Grant write access only to the declared role data roots. Use the
+provider's original authorized Hosting allowance. Stop and join the service
+before the operator's enrollment withdrawal or a retained relaunch.
+
+Accept the exact public infrastructure bootstrap receipt under ADR-0123
+Decision 6 before the first isolated installed execution.
 
 ## Stop and clean-stop verification
 

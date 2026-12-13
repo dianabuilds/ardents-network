@@ -44,6 +44,10 @@ func (h *SourceHandle) Issue(ctx context.Context, end time.Time, begin func(Issu
 }
 
 func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerBinding) (IssuerBatch, error)) (result error) {
+	return p.exchangePermissionOrBatch(caller, end, ardp.PurposeIssuer, begin, nil)
+}
+
+func (p *Prefix) exchangePermissionOrBatch(caller context.Context, end time.Time, purpose ardp.Purpose, begin func(IssuerBinding) (IssuerBatch, error), proof role.PermissionProof) (result error) {
 	if caller != nil {
 		if bound, ok := caller.Deadline(); ok && bound.Before(end) {
 			end = bound.UTC().Truncate(time.Second)
@@ -77,7 +81,11 @@ func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerB
 	if err = errors.Join(err, checkLocal()); err != nil {
 		return err
 	}
-	duty, err := p.config.Leg.IssuerDuty(view)
+	selectDuty := p.config.Leg.IssuerDuty
+	if purpose == ardp.PurposeAuthorization {
+		selectDuty = p.config.Leg.AuthorizationDuty
+	}
+	duty, err := selectDuty(view)
 	if err != nil {
 		return err
 	}
@@ -90,7 +98,7 @@ func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerB
 		if err != nil {
 			return err
 		}
-		current, err := p.config.Leg.IssuerDuty(v)
+		current, err := selectDuty(v)
 		if err != nil || current != duty {
 			return errors.Join(errors.New("route original issuer changed"), err)
 		}
@@ -141,7 +149,7 @@ func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerB
 		return err
 	}
 	defer release()
-	lane, interruption, err := p.openRoleLane(ctx, caller, duty, ardp.PurposeIssuer, end)
+	lane, interruption, err := p.openRoleLane(ctx, caller, duty, purpose, end)
 	if err != nil {
 		return err
 	}
@@ -152,7 +160,7 @@ func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerB
 	if err != nil {
 		return err
 	}
-	conn, _, err := p.presentRoleLane(ctx, caller, lane, authority, member, ardp.PurposeIssuer, end, end, p.bootstrap, batch.Present)
+	conn, hello, err := p.presentRoleLane(ctx, caller, lane, authority, member, purpose, end, end, p.bootstrap, batch.Present)
 	if conn != nil {
 		defer func() { result = errors.Join(result, conn.Close()) }()
 	}
@@ -162,7 +170,11 @@ func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerB
 	if err := check(); err != nil {
 		return err
 	}
-	payload, err = issuertransport.Exchange(conn, batch.Request, check)
+	if purpose == ardp.PurposeAuthorization {
+		payload, err = role.RequestPermission(conn, hello, proof, check)
+	} else {
+		payload, err = issuertransport.Exchange(conn, batch.Request, check)
+	}
 	if err != nil {
 		return err
 	}

@@ -10,7 +10,7 @@ import (
 
 // SeedNetworkState publishes the signed test Epoch and profile through State.
 // It closes the original owner before the command opens that history.
-func SeedNetworkState(t testing.TB, networkID, key [32]byte, bundle networkfixture.Closed, clock string) state.AuthorityDeclaration {
+func SeedNetworkState(t testing.TB, networkID, key [32]byte, bundle networkfixture.Closed, clock string, previous ...networkfixture.ObservedEpoch) state.AuthorityDeclaration {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -20,6 +20,9 @@ func SeedNetworkState(t testing.TB, networkID, key [32]byte, bundle networkfixtu
 	config, err := plan.Config()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(previous) != 0 {
+		SeedObservedHistory(t, config, previous)
 	}
 	owner, err := state.Open(config)
 	if err != nil {

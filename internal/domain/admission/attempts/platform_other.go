@@ -13,6 +13,7 @@ type Attempt struct {
 	Profile, Receiver [32]byte
 	Duty              uint64
 	Window            time.Time
+	ShortCohort       bool
 	Class             uint8
 	Nonce             [32]byte
 }

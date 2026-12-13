@@ -25,7 +25,7 @@ func InfrastructureReference() time.Time {
 // InfrastructureDistribution writes the original signed infrastructure test bundle.
 func InfrastructureDistribution(t testing.TB, parent string, binary []byte, authority *ReleaseAuthority, version int64, mutate func(map[string]*metadata.TargetFiles), invocation string, unitOverride ...[]byte) (string, string, map[string][]byte) {
 	t.Helper()
-	if invocation != "source" && invocation != "forwarding" && invocation != "issuer" && invocation != "descriptor" && invocation != "introduction" && invocation != "join" {
+	if invocation != "source" && invocation != "forwarding" && invocation != "issuer" && invocation != "descriptor" && invocation != "introduction" && invocation != "join" && invocation != "authorization" {
 		t.Fatal("unsupported test artifact invocation")
 	}
 	unitName, descriptorName := "ardents-"+invocation+".service", "infrastructure-"+invocation+".json"

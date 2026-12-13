@@ -15,6 +15,10 @@ const (
 	JoinDescriptorName   = "infrastructure-join.json"
 	JoinTemplateName     = "ardents-join.service"
 
+	AuthorizationGenerationTarget = "ardents/linux-amd64/infrastructure/authorization"
+	AuthorizationDescriptorName   = "infrastructure-authorization.json"
+	AuthorizationTemplateName     = "ardents-authorization.service"
+
 	DescriptorGenerationTarget = "ardents/linux-amd64/infrastructure/descriptor"
 	DescriptorArtifactName     = "infrastructure-descriptor.json"
 	DescriptorTemplateName     = "ardents-descriptor.service"
@@ -28,6 +32,8 @@ func runtimeNames(role string) (descriptor, template, target string, ok bool) {
 		return ForwardingDescriptorName, ForwardingTemplateName, ForwardingGenerationTarget, true
 	case "join":
 		return JoinDescriptorName, JoinTemplateName, JoinGenerationTarget, true
+	case "authorization":
+		return AuthorizationDescriptorName, AuthorizationTemplateName, AuthorizationGenerationTarget, true
 	case "descriptor":
 		return DescriptorArtifactName, DescriptorTemplateName, DescriptorGenerationTarget, true
 	case "issuer", "introduction":

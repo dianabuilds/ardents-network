@@ -45,7 +45,8 @@ type ReceiverConfig struct {
 	ReserveBootstrap func(context.Context, time.Time) (func() error, error)
 	// Issue calls the genuine issuing owner with the exact canonical batch.
 	// The transport derives bootstrap from its immutable incoming claim.
-	Issue func(context.Context, []byte, bool) ([]byte, error)
+	Issue            func(context.Context, []byte, bool) ([]byte, error)
+	DecidePermission role.PermissionDecision
 	// Introduction is borrowed from a ready original Route owner. Composition
 	// alone closes its native History after this Receiver's physical join.
 	Introduction *introduction.Registry
@@ -95,8 +96,9 @@ func Listen(ctx context.Context, config ReceiverConfig) (*Receiver, error) {
 	introductionDuty := m.RoleDomain == 4 && m.Subrole == 3
 	joinDuty := m.RoleDomain == 2 && m.Subrole == 4
 	issuerDuty := m.RoleDomain == 2 && m.Subrole == 6
+	authorizationDuty := m.RoleDomain == 2 && m.Subrole == 7
 	resolutionDuty := m.RoleDomain == 2 && m.Subrole == 5
-	if !ok || len(key) != ed25519.PrivateKeySize || string(key.Public().(ed25519.PublicKey)) != string(m.PublicKey[:]) || (!forwarding && !introductionDuty && !joinDuty && !issuerDuty && !resolutionDuty) || (issuerDuty && config.Issue == nil) || (resolutionDuty != (config.DescriptorStore != nil)) {
+	if !ok || len(key) != ed25519.PrivateKeySize || string(key.Public().(ed25519.PublicKey)) != string(m.PublicKey[:]) || (!forwarding && !introductionDuty && !joinDuty && !issuerDuty && !authorizationDuty && !resolutionDuty) || (issuerDuty && config.Issue == nil) || authorizationDuty != (config.DecidePermission != nil) || (resolutionDuty != (config.DescriptorStore != nil)) {
 		return nil, errors.New("route receiving duty or private key differs")
 	}
 	if err := ValidateCarrier(m.CarrierProfile); err != nil {
@@ -104,8 +106,8 @@ func Listen(ctx context.Context, config ReceiverConfig) (*Receiver, error) {
 	}
 	child, cancel := context.WithCancel(ctx)
 	r := &Receiver{config: config, ctx: child, cancel: cancel, connections: make(map[net.Conn]struct{}), done: make(chan struct{}), queues: framing.NewBudget(64 << 20), bootstrap: bootstrap.NewBudget()}
-	r.joins = pairing.NewPairing(r.record)
-	if issuerDuty {
+	r.joins = r.newJoinPairing()
+	if issuerDuty || authorizationDuty {
 		r.issuerWork = make(chan struct{}, 1)
 		r.issuerWaiting = make(chan struct{}, 1)
 	}
@@ -186,7 +188,7 @@ func adjacentPeer(v network.RuntimeView, m network.Member, key [32]byte) (networ
 		expectedSubrole = 2
 		allowedDomain = peer.RoleDomain == 1 || peer.RoleDomain == 3
 	}
-	if m.RoleDomain == 2 && (m.Subrole == 5 || m.Subrole == 6) {
+	if m.RoleDomain == 2 && (m.Subrole == 5 || m.Subrole == 6 || m.Subrole == 7) {
 		expectedSubrole = 2
 		allowedDomain = peer.RoleDomain == 1
 	}
@@ -445,11 +447,11 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 		if m.RoleDomain == 4 && m.Subrole == 3 && !introductionChildPermitted(peer.RoleDomain, opened.Purpose) {
 			return errors.New("route Introduction child purpose differs from adjacent Node")
 		}
-		if !((m.Subrole == 2 && opened.Purpose == 7) || (m.RoleDomain == 4 && m.Subrole == 3 && (opened.Purpose == 4 || opened.Purpose == 5)) || (m.RoleDomain == 2 && m.Subrole == 4 && opened.Purpose == 6) || (m.RoleDomain == 2 && m.Subrole == 5 && opened.Purpose == 3) || (m.RoleDomain == 2 && m.Subrole == 6 && opened.Purpose == 1)) {
+		if !((m.Subrole == 2 && opened.Purpose == 7) || (m.RoleDomain == 4 && m.Subrole == 3 && (opened.Purpose == 4 || opened.Purpose == 5)) || (m.RoleDomain == 2 && m.Subrole == 4 && opened.Purpose == 6) || (m.RoleDomain == 2 && m.Subrole == 5 && opened.Purpose == 3) || (m.RoleDomain == 2 && m.Subrole == 6 && opened.Purpose == 1) || (m.RoleDomain == 2 && m.Subrole == 7 && opened.Purpose == uint8(ardp.PurposeAuthorization))) {
 			return errors.New("route Interior child unavailable")
 		}
 		if nodeOpen.Restriction == ardp.IssuerBootstrapChild {
-			if !(m.RoleDomain == 1 && m.Subrole == 2 && opened.Purpose == uint8(ardp.PurposeForwarding)) && !(m.RoleDomain == 2 && m.Subrole == 6 && opened.Purpose == uint8(ardp.PurposeIssuer)) {
+			if !(m.RoleDomain == 1 && m.Subrole == 2 && opened.Purpose == uint8(ardp.PurposeForwarding)) && !(m.RoleDomain == 2 && m.Subrole == 6 && opened.Purpose == uint8(ardp.PurposeIssuer)) && !(m.RoleDomain == 2 && m.Subrole == 7 && opened.Purpose == uint8(ardp.PurposeAuthorization)) {
 				return errors.New("bootstrap child duty unavailable")
 			}
 			claim, err = adjacency.Reserve(opened.Deadline)
@@ -535,18 +537,51 @@ func (r *Receiver) setOuterDeadline(conn net.Conn, deadline time.Time) error {
 func (r *Receiver) finishSession(s *framing.Session) error {
 	err := s.Close()
 	if physical := s.PhysicalFailure(); physical != nil {
-		evidence := physical
-		r.mu.Lock()
-		for accepted := range r.acceptedFrames {
-			if accepted.OwnsPeerPhysicalFailure(physical) {
-				evidence = &acceptedPeerFailure{cause: physical, session: accepted}
-				break
-			}
-		}
-		r.mu.Unlock()
-		r.recordWithPeerEvidence(fmt.Errorf("route receiving framing retirement: %w", physical), evidence)
+		r.recordWithPeerEvidence(fmt.Errorf("route receiving framing retirement: %w", physical), r.frameEvidence(physical))
 	}
 	return err
+}
+
+// Pairing retains the lower lane's CLOSE as well as the enclosing Session.
+// Both sides are still tracked until Serve returns. Keep the original result
+// and check each side's physical owner before either handler can leave.
+func (r *Receiver) newJoinPairing() *pairing.Pairing {
+	return pairing.NewPairing(func(err error) {
+		if err != nil {
+			r.recordWithPeerEvidence(err, r.frameEvidence(err))
+		}
+	})
+}
+
+func (r *Receiver) frameEvidence(err error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.frameEvidenceLocked(err)
+}
+
+func (r *Receiver) frameEvidenceLocked(err error) error {
+	for accepted := range r.acceptedFrames {
+		if accepted.OwnsPeerPhysicalFailure(err) {
+			return &acceptedPeerFailure{cause: err, session: accepted}
+		}
+	}
+	// A paired result can contain one physical failure from each Carrier.
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return err
+	}
+	children := joined.Unwrap()
+	if len(children) == 0 {
+		return err
+	}
+	evidence := make([]error, len(children))
+	for i, child := range children {
+		if child == nil {
+			return err
+		}
+		evidence[i] = r.frameEvidenceLocked(child)
+	}
+	return errors.Join(evidence...)
 }
 
 func (r *Receiver) trackAcceptedSession(s *framing.Session) func() {
@@ -707,7 +742,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	if err != nil {
 		return err
 	}
-	if h.Purpose == ardp.PurposeIssuer {
+	if h.Purpose.AdmissionService() {
 		ordinaryIssuer = bootstrapClaim == nil
 		releaseIssuer, err = r.holdIssuer(wait, bootstrapClaim != nil)
 		if err == nil {
@@ -742,7 +777,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		return err
 	}
 	finishWait()
-	if h.Purpose == ardp.PurposeIssuer && capacity.issuerTerminal == nil {
+	if h.Purpose.AdmissionService() && capacity.issuerTerminal == nil {
 		return errors.New("route Issuer termination reservation absent")
 	}
 	if err := conn.SetDeadline(h.Deadline); err != nil {
@@ -758,6 +793,11 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	}
 	check := func() error { _, err := r.config.Authority.Hello(h, false); return err }
 	if err := check(); err != nil {
+		return err
+	}
+	if h.Purpose == ardp.PurposeAuthorization {
+		err := role.ServePermission(ctx, conn, h, r.config.DecidePermission, check)
+		issuerComplete = err == nil
 		return err
 	}
 	if h.Purpose == ardp.PurposeIssuer {
@@ -787,11 +827,12 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	// exact role channel. New rights remain held until physical retirement.
 	var refill pairing.Refill
 	if r.config.Refill != nil && (h.Purpose == ardp.PurposeForwarding || h.Purpose == ardp.PurposeDataJoin) {
+		currentGrant := grant
 		refill = func(ctx context.Context, remaining uint64, token []byte) (uint64, error) {
 			if err := errors.Join(ctx.Err(), check()); err != nil {
 				return 0, err
 			}
-			next, err := r.config.Refill(ctx, start, grant, remaining, token)
+			next, err := r.config.Refill(ctx, start, currentGrant, remaining, token)
 			additions = append(additions, next)
 			if err := errors.Join(err, ctx.Err(), check()); err != nil {
 				return 0, err
@@ -799,6 +840,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 			if next.Allowance().Deadline() != h.Deadline {
 				return 0, errors.New("route refill horizon differs")
 			}
+			currentGrant = next
 			return next.Allowance().Bytes(), nil
 		}
 	}
@@ -859,12 +901,13 @@ func (r *Receiver) forward(ctx context.Context, source *framing.Lane, parent ard
 	registration := local.RoleDomain == 4 && local.Subrole == 2 && opened.Purpose == 4
 	join := (local.RoleDomain == 1 || local.RoleDomain == 3) && local.Subrole == 2 && opened.Purpose == 6
 	issuance := local.RoleDomain == 1 && local.Subrole == 2 && opened.Purpose == uint8(ardp.PurposeIssuer)
+	authorization := local.RoleDomain == 1 && local.Subrole == 2 && opened.Purpose == uint8(ardp.PurposeAuthorization)
 	resolution := local.RoleDomain == 1 && local.Subrole == 2 && opened.Purpose == uint8(ardp.PurposeReachability)
 	submission := local.RoleDomain == 1 && local.Subrole == 2 && opened.Purpose == uint8(ardp.PurposeSubmission)
-	if restriction == ardp.IssuerBootstrapChild && (local.RoleDomain != 1 || (!forwarding && !issuance)) {
+	if restriction == ardp.IssuerBootstrapChild && (local.RoleDomain != 1 || (!forwarding && !issuance && !authorization)) {
 		return errors.New("restricted forwarding destination unavailable")
 	}
-	if (!forwarding && !registration && !join && !issuance && !resolution && !submission) || opened.Deadline.After(parent.Deadline) {
+	if (!forwarding && !registration && !join && !issuance && !authorization && !resolution && !submission) || opened.Deadline.After(parent.Deadline) {
 		return errors.New("route prefix next-hop unavailable")
 	}
 	if err := source.Bound(opened.Deadline); err != nil {
@@ -892,6 +935,12 @@ func (r *Receiver) forward(ctx context.Context, source *framing.Lane, parent ard
 		expectedSubrole, expectedDomain = 6, 2
 		if next.NodeID != v.IssuerNodeID() {
 			return errors.New("route exact current issuer unavailable")
+		}
+	}
+	if authorization {
+		expectedSubrole, expectedDomain = 7, 2
+		if next.NodeID != v.AuthorizationNodeID() {
+			return errors.New("route exact current authorization duty unavailable")
 		}
 	}
 	if resolution {

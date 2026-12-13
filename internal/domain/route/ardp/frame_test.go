@@ -72,7 +72,19 @@ func TestCanonicalHelloAndAcceptBytes(t *testing.T) {
 	if err != nil || !bytes.Equal(encoded, oracle) {
 		t.Fatalf("fixed HELLO encode: %x %v", encoded, err)
 	}
-	hello.Purpose = 8
+	// The delegated signer has its own fixed purpose octet.
+	authorization := append([]byte(nil), oracle...)
+	authorization[168] = 8
+	hello.Purpose = PurposeAuthorization
+	encoded, err = EncodeHello(hello)
+	if err != nil || !bytes.Equal(encoded, authorization) {
+		t.Fatal("authorization HELLO differs", err)
+	}
+	decoded, err := DecodeHello(authorization)
+	if err != nil || decoded.Purpose != PurposeAuthorization {
+		t.Fatal("authorization HELLO refused", err)
+	}
+	hello.Purpose = 9
 	if _, err := EncodeHello(hello); err == nil {
 		t.Fatal("unknown Purpose accepted")
 	}

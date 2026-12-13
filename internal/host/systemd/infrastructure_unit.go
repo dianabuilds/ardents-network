@@ -20,6 +20,9 @@ type InfrastructureUnit struct {
 // InfrastructureAccount is the fixed service account for an admitted
 // infrastructure role.
 func InfrastructureAccount(role string) string {
+	if role == "authorization" {
+		return "ardents-authorization"
+	}
 	if role == "source" {
 		return "ardents-source"
 	}
