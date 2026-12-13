@@ -262,7 +262,7 @@ func (t *JoinChannel) renewTime(ctx context.Context) error {
 		}
 		prior := leg.s.PaidUntil()
 		if !leg.s.Live() || !time.Now().Before(prior) || until.After(leg.h.Deadline) || leg.binding == [32]byte{} || p.config.PresentTransfer == nil {
-			return errors.New("Forward payment outside live original channel")
+			return errors.New("cannot pay outside the original live Forward channel")
 		}
 		if !until.After(prior) {
 			continue

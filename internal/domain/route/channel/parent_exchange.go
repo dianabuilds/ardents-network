@@ -295,10 +295,10 @@ func (s *Session) expireForward() {
 func (s *Session) InstallForwardTime(prior, next time.Time) error {
 	check := func() error {
 		if s.paidEnd.Load() == nil || s.stopped || s.ctx.Err() != nil || !s.confirmedForwardEnd().Equal(prior) || !time.Now().Before(prior) || !next.After(prior) {
-			return errors.New("Forward parent cannot advance its confirmed time")
+			return errors.New("cannot advance confirmed time for Forward parent")
 		}
 		if hard, ok := s.ctx.Deadline(); ok && next.After(hard) {
-			return errors.New("Forward successor exceeds its caller")
+			return errors.New("requested Forward successor exceeds caller deadline")
 		}
 		return nil
 	}
