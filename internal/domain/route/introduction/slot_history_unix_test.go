@@ -21,7 +21,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/spending"
 )
 
-func historyTestRoot(t *testing.T) string {
+func historyTestRoot(t testing.TB) string {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
@@ -30,7 +30,7 @@ func historyTestRoot(t *testing.T) string {
 	return root
 }
 
-func newHistoryFixture(t *testing.T) (*History, *spending.Ledger, string, Binding) {
+func newHistoryFixture(t testing.TB) (*History, *spending.Ledger, string, Binding) {
 	t.Helper()
 	binding := Binding{NetworkID: [32]byte{1}, ProfileDigest: [32]byte{2}, ReceiverNodeID: [32]byte{3}, ReceiverDutyGeneration: 4}
 	ledger, err := spending.Open(t.TempDir(), spending.Binding{NetworkID: binding.NetworkID, ProfileDigest: binding.ProfileDigest, ReceiverNodeID: binding.ReceiverNodeID, ReceiverDutyGeneration: binding.ReceiverDutyGeneration})
