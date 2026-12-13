@@ -731,7 +731,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 	run := hex.EncodeToString(runNonce[:16])
 	readerDir := readerScratch(t, run)
 	remoteDir := "/root/xh-" + run
-	publisherDir := publisherDirectory(remoteDir)
+	publisherDir := publisherDirectory{remoteDir, hex.EncodeToString(runNonce[16:])}
 	crossHostRun(t, t.Context(), publisherSSH, publisherDir.prepare())
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -814,7 +814,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			script := crossHostCleanupScript(bases[i], etcDirs[i])
 			var cleanup *exec.Cmd
 			if i == 0 {
-				script = publisherDir.guard(60) + script
+				script = publisherDir.retire() + script
 				cleanup = exec.CommandContext(ctx, "ssh", append(crossHostSSHArgs(), publisherSSH, "bash", "-s")...)
 			} else {
 				cleanup = exec.CommandContext(ctx, "bash", "-s")

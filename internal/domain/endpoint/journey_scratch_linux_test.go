@@ -20,8 +20,12 @@ func readerScratch(t *testing.T, run string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	original, err := os.Lstat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		if err := os.RemoveAll(root); err != nil {
+		if err := removeReaderScratch(root, original); err != nil {
 			t.Errorf("journey reader scratch cleanup: %v", err)
 		}
 	})
@@ -32,16 +36,29 @@ func setReaderScratch(cmd *exec.Cmd, root string) {
 	cmd.Env = append(cmd.Environ(), "TMPDIR="+root)
 }
 
+func removeReaderScratch(root string, original os.FileInfo) error {
+	current, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(original, current) {
+		return errors.New("reader directory replaced")
+	}
+	return os.RemoveAll(root)
+}
+
 // Only the controller chooses this path, under /root on the Publisher.
 // An exclusive mkdir must succeed before registering removal.
-type publisherDirectory string
+type publisherDirectory struct{ path, owner string }
 
 func (dir publisherDirectory) assignment() string {
-	return "run_dir='" + strings.ReplaceAll(string(dir), "'", "'\\''") + "'\n"
+	return "run_dir='" + strings.ReplaceAll(dir.path, "'", "'\\''") + "'\nowner=" + dir.owner + "\n"
 }
 
 func (dir publisherDirectory) prepare() string {
-	return dir.assignment() + "mkdir -m 700 -- \"$run_dir\"\n"
+	return dir.assignment() + `mkdir -m 700 -- "$run_dir" || exit 1
+mkdir -m 700 -- "$run_dir/$owner" || { rmdir -- "$run_dir"; exit 1; }
+`
 }
 
 // An SSH exit does not prove that the Publisher exited. Keep the directory
@@ -50,13 +67,20 @@ func (dir publisherDirectory) prepare() string {
 func (dir publisherDirectory) guard(waitSeconds int) string {
 	return dir.assignment() + fmt.Sprintf(`exec 9<"$run_dir" || exit 1
 flock -w %d 9 || { echo 'publisher directory busy' >&2; exit 1; }
-[[ ! -L "$run_dir" && "$run_dir" -ef /proc/self/fd/9 ]] || exit 1
+[[ ! -L "$run_dir" && "$run_dir" -ef /proc/self/fd/9 && -d "$run_dir/$owner" ]] || exit 1
 `, waitSeconds)
 }
 
 func (dir publisherDirectory) launch() string {
-	return dir.guard(0) + `mkdir -m 700 -- "$run_dir/tmp" || exit 1
+	return dir.guard(0) + `[[ ! -e "$run_dir/closed" ]] || exit 1
+mkdir -m 700 -- "$run_dir/tmp" || exit 1
 export TMPDIR="$run_dir/tmp"
+`
+}
+
+// Fence a delayed SSH launch before releasing the host restoration lock.
+func (dir publisherDirectory) retire() string {
+	return dir.guard(60) + `mkdir -m 700 -- "$run_dir/closed" || exit 1
 `
 }
 
@@ -83,9 +107,9 @@ func TestJourneyScratch(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			roots[1] = readerScratch(t, mode)
 			roots[0] = filepath.Join(parent, "xh-' "+mode)
-			dir := publisherDirectory(roots[0])
+			dir := publisherDirectory{roots[0], "owner"}
 			if mode == "partial" {
-				if err := exec.Command("bash", "-c", publisherDirectory(sibling).prepare()).Run(); err == nil {
+				if err := exec.Command("bash", "-c", (publisherDirectory{sibling, "owner"}).prepare()).Run(); err == nil {
 					t.Fatal("adopted existing run")
 				}
 				return
@@ -180,5 +204,44 @@ printf %s "$tail" >> "$input"
 		if data, err := os.ReadFile(neighbor); err != nil || string(data) != "evidence" {
 			t.Fatalf("neighbor: %q %v", data, err)
 		}
+	}
+}
+
+func TestJourneyScratchOwnership(t *testing.T) {
+	parent := t.TempDir()
+	t.Setenv("TMPDIR", parent)
+	root := readerScratch(t, "original")
+	original, err := os.Lstat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if err := removeReaderScratch(other, original); err == nil {
+		t.Fatal("accepted foreign Reader directory")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := publisherDirectory{filepath.Join(parent, "publisher"), "original"}
+	run := func(script string) error { return exec.Command("bash", "-c", script).Run() }
+	if err := run(dir.prepare()); err != nil {
+		t.Fatal(err)
+	}
+	foreign := publisherDirectory{dir.path, "other"}
+	if run(foreign.remove(0)) == nil {
+		t.Fatal("removed foreign Publisher directory")
+	}
+	if err := run(dir.retire()); err != nil {
+		t.Fatal(err)
+	}
+	if run(dir.launch()) == nil {
+		t.Fatal("delayed launch after host restoration")
+	}
+	if err := run(dir.remove(0)); err != nil {
+		t.Fatal(err)
+	}
+	if run(dir.launch()) == nil {
+		t.Fatal("recreated retired directory")
 	}
 }
