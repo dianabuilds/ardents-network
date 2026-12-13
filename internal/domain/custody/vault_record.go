@@ -108,14 +108,41 @@ func verifyPersistedEnvelope(directory *vaultDirectory, name string, expected []
 }
 
 func (vault *Vault) reserveRecordSpace(incoming int64) error {
-	var count int
-	var total int64
+	if incoming < 0 || incoming > maximumVaultBytes {
+		return ErrInvalid
+	}
+	space := recordSpace{slots: maximumVaultRecords, bytes: maximumVaultBytes - incoming}
 	for _, directory := range []string{vault.records, vault.quarantine} {
-		dir := vault.storage.directory(directory)
-		entries, err := dir.list()
-		if err != nil {
+		if err := space.accountDirectory(vault.storage.directory(directory)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type recordSpace struct {
+	slots int
+	bytes int64
+}
+
+func (space *recordSpace) accountDirectory(dir *vaultDirectory) (resultErr error) {
+	file, err := dir.root.Open(".")
+	if err != nil {
+		return fmt.Errorf("open vault records: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
+	const batchSize = 128
+	for {
+		entries, err := file.ReadDir(min(batchSize, space.slots))
+		if err != nil && err != io.EOF {
 			return fmt.Errorf("list vault records: %w", err)
 		}
+		// The incoming record needs one slot. A full batch can prove
+		// refusal without inspecting any of its files.
+		if len(entries) >= space.slots {
+			return ErrInvalid
+		}
+		space.slots -= len(entries)
 		for _, entry := range entries {
 			if entry.IsDir() || !validRecordFilename(entry.Name()) {
 				return fmt.Errorf("vault record root: %w", ErrInvalid)
@@ -124,14 +151,15 @@ func (vault *Vault) reserveRecordSpace(incoming int64) error {
 			if err != nil || !info.Mode().IsRegular() {
 				return fmt.Errorf("inspect vault record: %w", errors.Join(ErrInvalid, err))
 			}
-			count++
-			total += info.Size()
+			if info.Size() > space.bytes {
+				return ErrInvalid
+			}
+			space.bytes -= info.Size()
+		}
+		if err == io.EOF {
+			return nil
 		}
 	}
-	if count >= maximumVaultRecords || incoming > maximumVaultBytes || total > maximumVaultBytes-incoming {
-		return ErrInvalid
-	}
-	return nil
 }
 
 func validRecordFilename(value string) bool {

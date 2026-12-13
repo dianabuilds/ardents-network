@@ -43,19 +43,7 @@ func (p *Publisher) NextAuthentication(ctx context.Context) (_ *connection.Authe
 			p.mu.Unlock()
 			return nil, p.stoppedAcquisition(ctx)
 		}
-		// Each retained initial candidate must still be eligible when claimed.
-		for len(p.readyInitial) > 0 {
-			candidate := p.readyInitial[0]
-			p.readyInitial[0] = nil
-			p.readyInitial = p.readyInitial[1:]
-			p.readyMetric.Add(-1)
-			if p.readyForInitialAuthentication(candidate) {
-				candidate.serviceClaimed = true
-				state = candidate
-				p.flights.Add(1)
-				break
-			}
-		}
+		state = p.claimInitial()
 		p.mu.Unlock()
 		if state == nil {
 			select {
