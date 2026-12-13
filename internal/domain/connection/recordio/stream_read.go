@@ -8,16 +8,14 @@ import (
 )
 
 // One reader actor owns the prefetch and lazily acquired body scratch.
-// Every prefetched record still crosses the Stream's original-owner commit
-// barrier. The receive/replay ledger keeps its separate 256 KiB bound.
+// Prefetch preserves the Stream commit barrier and separate 256 KiB ledger.
 type StreamReader struct {
-	reader     io.Reader
-	buffer     [16 << 10]byte // One full TLS plaintext record.
-	body       []byte
-	start, end int
-	received   int
-	failure    error
-	continuous bool
+	reader               io.Reader
+	buffer               [16 << 10]byte // One full TLS plaintext record.
+	body                 []byte
+	start, end, received int
+	failure              error
+	continuous           bool
 }
 
 // NewStreamReader binds one record reader to the actor's physical input.
@@ -32,13 +30,6 @@ func NewContinuousStreamReader(reader io.Reader) *StreamReader {
 
 // Read supplies plaintext to the wire decoder.
 func (input *StreamReader) Read(body []byte) (int, error) {
-	// Count bytes delivered to the decoder, excluding prefetched successors.
-	n, err := input.read(body)
-	input.received += n
-	return n, err
-}
-
-func (input *StreamReader) read(body []byte) (int, error) {
 	if input.failure != nil {
 		return 0, input.failure
 	}
@@ -50,6 +41,7 @@ func (input *StreamReader) read(body []byte) (int, error) {
 	}
 	if len(body) >= len(input.buffer) {
 		n, err := input.reader.Read(body)
+		input.received += n
 		input.failure = err
 		return n, err
 	}
@@ -62,6 +54,7 @@ func (input *StreamReader) consume(body []byte) int {
 	n := copy(body, input.buffer[input.start:input.end])
 	clear(input.buffer[input.start : input.start+n])
 	input.start += n
+	input.received += n // Exclude prefetched bytes until delivered.
 	return n
 }
 
