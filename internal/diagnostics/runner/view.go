@@ -184,6 +184,59 @@ func boolNumber(value bool) int {
 	return 0
 }
 
+type panelRefresh struct {
+	Report  assistantReport `json:"report"`
+	Summary *summary        `json:"summary"`
+	Plot    *samplePlot     `json:"plot"`
+}
+
+type rssPoint struct {
+	At  time.Time `json:"at"`
+	RSS uint64    `json:"rss_bytes"`
+}
+
+type samplePlot struct {
+	Last   *panelProcessSample `json:"last"`
+	Start  time.Time           `json:"start"`
+	End    time.Time           `json:"end"`
+	Points []rssPoint          `json:"points"`
+}
+
+func readSamplePlot(root *os.Root, report *runReport, expected uint64) *samplePlot {
+	var last panelProcessSample
+	var observations []rssPoint
+	err := scanSamples(root, report, expected, func(s panelProcessSample) {
+		last = s
+		if s.RSS != nil {
+			observations = append(observations, rssPoint{s.At, *s.RSS})
+		}
+	})
+	if err != nil {
+		return nil
+	}
+	plot := &samplePlot{Points: []rssPoint{}}
+	if !last.At.IsZero() {
+		clean := filterPanelSample(last)
+		plot.Last = &clean
+	}
+	if len(observations) == 0 {
+		return plot
+	}
+	// Bucket only observed RSS. A peak need not be at either time boundary.
+	plot.Start, plot.End = observations[0].At, observations[len(observations)-1].At
+	step := (len(observations) + 999) / 1000
+	for i := 0; i < len(observations); i += step {
+		peak := observations[i]
+		for _, point := range observations[i+1 : min(i+step, len(observations))] {
+			if point.RSS > peak.RSS {
+				peak = point
+			}
+		}
+		plot.Points = append(plot.Points, peak)
+	}
+	return plot
+}
+
 func captureViewHandler(dir, compare, socket string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -203,6 +256,30 @@ func captureViewHandler(dir, compare, socket string) http.Handler {
 			return
 		}
 		json.NewEncoder(w).Encode(observation)
+	})
+	mux.HandleFunc("GET /refresh", func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now().UTC()
+		var panel panelRefresh
+		run := assessSelectedRun(dir, now, &panel)
+		panel.Report = compareRun(run, compare, now)
+		w.Header().Set("Content-Type", "application/json")
+		// Stored times can decode but fail RFC3339 encoding (e.g. +24:00).
+		// Keep an unencodable section from hiding the other observations.
+		body, err := json.Marshal(panel)
+		if err != nil {
+			if _, err := json.Marshal(panel.Summary); err != nil {
+				panel.Summary = nil
+			}
+			if _, err := json.Marshal(panel.Plot); err != nil {
+				panel.Plot = nil
+			}
+			if _, err := json.Marshal(panel.Report); err != nil {
+				panel.Report = assistantReport{Run: assessRunRoot(nil, now)}
+			}
+			json.NewEncoder(w).Encode(panel)
+			return
+		}
+		w.Write(body)
 	})
 	mux.HandleFunc("GET /report", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -331,7 +408,15 @@ function renderRun(a){let r=a.run;let bad=!r.complete||r.timed_out||r.interrupte
 function renderComparison(c){let root=$('comparison-content');root.replaceChildren();if(!c){notice(root,'Второй прогон не выбран. Его директория задаётся при запуске serve.');return}notice(root,'Условия: '+c.conditions+' · '+((c.differences||[]).join(', ')||'известных различий нет'));notice(root,'Другой прогон: '+(statusNames[c.other.status]||c.other.status)+' · exit '+c.other.exit_code+' · сбор '+(c.other.complete?'полный':'неполный'),c.other.exit_code!==0||!c.other.complete?'bad':'');notice(root,'Разница времени supervisor: '+duration(c.duration_difference_seconds)+'. Ускорение не установлено.');let table=element('table');let head=element('tr');for(let label of ['Ресурс','Другой прогон','Текущий прогон'])head.append(element('th',label));table.append(head);for(let [key,v] of Object.entries(c.resource_changes||{})){let row=element('tr');for(let value of [key,v.before,v.after])row.append(element('td',value));table.append(row)}root.append(table);let details=element('details');details.append(element('summary','Пробелы другого прогона'));for(let g of c.other.gaps||[])notice(details,c.other.gap_descriptions[g]||g);root.append(details)}
 function renderEvents(){let filter=$('event-filter').value;let rows=latestEvents.filter(e=>filter==='all'||filter==='failure'&&(e.failure||e.state==='FAILED'||/failed|permission-required/.test(e.kind))||filter==='lifecycle'&&e.kind==='lifecycle'||filter==='resource'&&/resource/.test(e.kind));let table=$('events');table.replaceChildren();for(let e of rows){let row=element('tr');for(let key of ['observed_at','kind','state','carrier','failure','delivery'])row.append(element('td',(key==='state'?(e.phase||e.state):key==='failure'?(e.outcome||e.failure):e[key])||'—'));table.append(row)}text('event-empty',rows.length?'':'В выбранном tail нет таких наблюдений');$('event-empty').hidden=rows.length>0}
 function renderSummary(s){text('sample-count',s.samples);text('losses','Потери: raw '+s.raw_dropped_bytes+' B · events '+s.event_dropped_bytes+' B · samples '+s.sample_dropped_bytes+' B');text('health',JSON.stringify(s,null,2));text('resource-state',s.last_resource?JSON.stringify(s.last_resource,null,2):'Resource event не получен');text('peaks',JSON.stringify(s.peak||{},null,2));latestEvents=(s.last_events||[]).slice(-32).reverse();renderEvents()}
-function renderSamples(rows){let svg=$('rss');svg.replaceChildren();let last=rows.at(-1);text('sample',JSON.stringify(last||{samples:'нет наблюдений'},null,2));rows=rows.filter(r=>Number.isFinite(r.rss_bytes));if(!rows.length){text('rss-scale','Нет наблюдений RSS');text('time-start','—');text('time-end','—');return}let max=1;for(let r of rows)max=Math.max(max,r.rss_bytes);text('rss-scale','Шкала: 0 — '+bytes(max));text('time-start',rows[0].at);text('time-end',rows.at(-1).at);let points=[];let step=Math.max(1,Math.ceil(rows.length/1000));let first=Date.parse(rows[0].at),end=Date.parse(rows.at(-1).at);for(let i=0;i<rows.length;i+=step){let peak=rows[i];for(let j=i+1;j<Math.min(i+step,rows.length);j++)if(rows[j].rss_bytes>peak.rss_bytes)peak=rows[j];let x=end>first?(Date.parse(peak.at)-first)*1000/(end-first):500;points.push([x,180-170*peak.rss_bytes/max].join(','))}let path=document.createElementNS('http://www.w3.org/2000/svg','polyline');path.setAttribute('points',points.join(' '));path.setAttribute('fill','none');path.setAttribute('stroke','#83b9ff');path.setAttribute('stroke-width','2');svg.append(path)}
+function renderSamples(plot){
+ let svg=$('rss');svg.replaceChildren();
+ text('sample',plot?JSON.stringify(plot.last||{samples:'нет наблюдений'},null,2):'История выборок недоступна');
+ if(!plot||!plot.points.length){text('rss-scale',plot?'Нет наблюдений RSS':'История RSS недоступна');text('time-start','—');text('time-end','—');return}
+ let max=Math.max(1,...plot.points.map(p=>p.rss_bytes));
+ text('rss-scale','Шкала: 0 — '+bytes(max));text('time-start',plot.start);text('time-end',plot.end);
+ let first=Date.parse(plot.start),end=Date.parse(plot.end);
+ let points=plot.points.map(p=>[end>first?(Date.parse(p.at)-first)*1000/(end-first):500,180-170*p.rss_bytes/max].join(','));
+ let path=document.createElementNS('http://www.w3.org/2000/svg','polyline');path.setAttribute('points',points.join(' '));path.setAttribute('fill','none');path.setAttribute('stroke','#83b9ff');path.setAttribute('stroke-width','2');svg.append(path)}
 // Select fields explicitly. The optional provenance is visible before download.
 function exportRun(r,provenance){let result={status:r.status,complete:r.complete,finished:r.finished,exit_code:r.exit_code,timed_out:r.timed_out,interrupted:r.interrupted,source_changed:r.source_changed,duration_seconds:r.duration_seconds,resource_facts:r.resource_facts,container_pressure_peaks:r.container_pressure_peaks,failures:(r.failures||[]).map(f=>({owner:f.owner,kind:f.kind,state:f.state,category:f.category,record:f.record})),gaps:r.gaps,gap_descriptions:r.gap_descriptions,next_checks:r.next_checks};if(r.first_observed_failure){let f=r.first_observed_failure;result.first_observed_failure={owner:f.owner,kind:f.kind,state:f.state,category:f.category,record:f.record}}if(provenance)result.conditions=r.conditions;return result}
 function invalidateExport(){exportText=null;$('export-preview').hidden=true;$('download-export').disabled=true;$('copy-export').disabled=true;text('export-status','Настройки изменены. Откройте новый предпросмотр.');text('export-preview','')}
@@ -345,7 +430,12 @@ const connectionStages={'admission':'Admission','activation':'Активация
 function renderConnection(a){const states={'unselected':'Источник не выбран','waiting':'Ожидаем первую Reader операцию','active':'Операция выполняется','joined':'Cleanup завершён и joined','expired':'Окно захвата истекло','incomplete':'Наблюдения неполны'};text('connection-state',states[a.state]||'Наблюдения недоступны');text('connection-outcome',a.state==='unselected'?'Для подключения укажите connection-socket при запуске панели.':'Исход: '+({completed:'завершено',failed:'отказ',canceled:'отмена',deadline:'истёк срок'}[a.outcome]||'ещё не наблюдён')+' · потеряно записей: '+a.lost_records);let root=$('connection-records');root.replaceChildren();for(let r of a.records||[]){let row=element('tr');let state={started:'начало',completed:'завершён',failed:'отказ',canceled:'отмена',deadline:'истёк срок'}[r.state]||'неизвестно';if(r.context_stop)state+=' · Context: '+({canceled:'отменён',deadline:'срок истёк'}[r.context_stop]||'неизвестно');let values=[connectionStages[r.stage]||'Неизвестный этап',state,(r.elapsed_ns/1e6).toFixed(3)+' мс',r.duration_ns===undefined?'—':(r.duration_ns/1e6).toFixed(3)+' мс',r.state==='started'?(r.remaining_budget_ns===undefined?'не наблюдён':(r.remaining_budget_ns/1e6).toFixed(3)+' мс'):'—'];for(let v of values)row.append(element('td',v));root.append(row)}text('connection-gaps',a.state==='unselected'?'':('Без наблюдения завершения: '+((a.missing_stages||[]).map(s=>connectionStages[s]||s).join(', ')||'нет')))}
 async function updateConnection(){try{let response=await fetch('/connection',{cache:'no-store'});if(!response.ok)throw Error('unavailable');renderConnection(await response.json())}catch{renderConnection({state:'unavailable',records:[],missing_stages:[]});text('connection-outcome','Свежий снимок не получен. Исход и завершение неизвестны.');text('connection-gaps','Проверьте выбранный приватный процесс и доступ к его socket.')}}
 
-async function update(manual=false){if(busy||paused&&!manual)return;busy=true;try{let reportResponse=await fetch('/report',{cache:'no-store'});if(!reportResponse.ok)throw Error('Отчёт недоступен');let a=await reportResponse.json();latest=a;let key=JSON.stringify(a);if(key!==renderedReport){renderRun(a);renderedReport=key}$('preview-export').disabled=false;let responses=await Promise.all([fetch('/summary',{cache:'no-store'}),fetch('/samples',{cache:'no-store'})]);if(responses[0].ok)renderSummary(await responses[0].json());else{latestEvents=[];renderEvents();text('sample-count','—');text('losses','Summary недоступен');text('health','Summary недоступен');text('resource-state','Resource event недоступен');text('peaks','—')}if(responses[1].ok){let body=await responses[1].text();renderSamples(body.trim().split('\n').filter(Boolean).map(x=>JSON.parse(x)))}else renderSamples([]);text('refresh-state',(paused?'Пауза · ':'Обновлено · ')+new Date().toLocaleTimeString('ru-RU'))}catch{latest=null;renderedReport=null;$('preview-export').disabled=true;text('capture','Текущий сбор неизвестен');text('exit','Текущий exit неизвестен');if(exportText!==null)text('export-status','Свежие данные недоступны. Просмотренный снимок сохранён; скачать можно прежний JSON.');text('status','Наблюдения недоступны');$('overview').className='card full hero bad';text('verdict','Не удалось получить полный ответ. Предыдущие показатели могут быть устаревшими.');text('refresh-state','Ошибка обновления')}finally{await updateConnection();busy=false}}
+async function update(manual=false){if(busy||paused&&!manual)return;busy=true;try{let response=await fetch('/refresh',{cache:'no-store'});
+ if(!response.ok)throw Error('Отчёт недоступен');
+ let {report:a,summary,plot}=await response.json();
+ latest=a;let key=JSON.stringify(a);if(key!==renderedReport){renderRun(a);renderedReport=key}
+ $('preview-export').disabled=false;
+ if(summary)renderSummary(summary);else{latestEvents=[];renderEvents();text('sample-count','—');text('losses','Summary недоступен');text('health','Summary недоступен');text('resource-state','Resource event недоступен');text('peaks','—')}renderSamples(plot);text('refresh-state',(paused?'Пауза · ':'Обновлено · ')+new Date().toLocaleTimeString('ru-RU'))}catch{latest=null;renderedReport=null;$('preview-export').disabled=true;text('capture','Текущий сбор неизвестен');text('exit','Текущий exit неизвестен');if(exportText!==null)text('export-status','Свежие данные недоступны. Просмотренный снимок сохранён; скачать можно прежний JSON.');text('status','Наблюдения недоступны');$('overview').className='card full hero bad';text('verdict','Не удалось получить полный ответ. Предыдущие показатели могут быть устаревшими.');text('refresh-state','Ошибка обновления')}finally{await updateConnection();busy=false}}
 update();setInterval(()=>update(),2000);
 </script></html>`
 
