@@ -86,8 +86,13 @@ func readRecord(reader io.Reader, dataLimit int, scratch *[]byte) (Record, error
 	if scratch == nil {
 		body = make([]byte, size)
 	} else {
-		if len(*scratch) != dataHeaderSize+dataLimit {
-			*scratch = make([]byte, dataHeaderSize+dataLimit)
+		// The previous borrow ends here. Grow geometrically for a run of
+		// increasing lengths, without copying any previous plaintext.
+		bound := dataHeaderSize + dataLimit
+		if len(*scratch) < size || len(*scratch) > bound {
+			next := min(bound, max(size, 2*len(*scratch)))
+			clear(*scratch)
+			*scratch = make([]byte, next)
 		}
 		body = (*scratch)[:size:size]
 	}

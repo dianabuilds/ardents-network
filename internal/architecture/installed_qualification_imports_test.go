@@ -30,6 +30,9 @@ func installedQualificationImport(source, dependency, local string, localImport 
 			}
 			fallthrough
 		case "internal/domain/endpoint/installed_enrollment_linux_test.go":
+			if source == "internal/domain/endpoint/installed_enrollment_linux_test.go" && local == "tests/e2e/endpoint" {
+				return importAllowed
+			}
 			if local == "tests/e2e/node/processfixture" || local == "tests/epochfixture/network" || local == "tests/networkfixture" {
 				return importAllowed
 			}

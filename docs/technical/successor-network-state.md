@@ -57,15 +57,15 @@ for the same new Epoch must agree before the new profile becomes usable.
 
 ## Model and invariants
 
-Canonical Control's `forwarding prepare-profile` and `sign-profile` are fixed
-offline initial-profile consumers. Preparation verifies the actual signed Epoch
+The `infrastructure provision forwarding prepare-profile` and `sign-profile`
+commands prepare and sign the hourly ARDCPR03 profile. Preparation verifies the actual signed Epoch
 bundle under independent Network/State public pins and retains its original
 materialization index. Explicit Node duty declarations are joined to exact signed
 Record digests/generations; Network's `BindMembership` and `BindAcceptedState`
 decide assignment/issuer/interval consistency. The actual public Admission
 inventory must have complete canonical class/hour cohorts and an issuer Node
 signer matching the verified Record. Its local digest grants no authority.
-Closedprofile owns ARDCPR03 grammar and its distinct signing transcript. The
+The `closedprofile` package owns the grammar and signing transcript. The
 separately supplied permission authority differs from State and Node keys.
 The signer rebuilds the frozen public plan and compares exact reviewed bytes
 and SHA-256 before opening the original root-protected matching State key.
@@ -263,13 +263,21 @@ uses that same transcript owner. Neither operation accepts State or receives a k
 `ardents-next network prepare-initial-node-record`, `prepare-initial-epoch` and
 `prepare-closed-profile` directly consume those public preparation contracts.
 They accept closed, bounded public JSON declarations and emit exact unsigned
-ARNR-v2 generation-one, AREP-v3 initial Epoch, or ARDCPR03 bytes. The Epoch
-preparation owner accepts an optional exact `Carrier` constraint; this command
-requires TCP/TLS for every signed Record. Empty constraint preserves historical
-preparation, and historical readers retain their signed bytes. The command
+bytes for a generation-one ARNR-v2 Record, an AREP-v3 initial Epoch or
+an ARDCPR03 or ARDCPR04 profile. Epoch preparation preserves the TCP/TLS or QUIC Carrier declared by
+each signed Record. The command
 does not decode Records, recompute assignment, redraw the seed or own SPKI rules.
 Profile preparation rejects fractional or negative wire times before encoding;
 it verifies public grammar, not live membership or State readiness.
+
+The [profile plan](../reference/commands.md) selects the signing domain.
+ARDCPR03 uses hourly token keys. ARDCPR04 requires the offline Permission
+delegation, distinct Permission and schedule keys, one Issuer (2/6) and
+one Authorization duty (2/7). Its three classes cover each consecutive
+30-minute cohort from the start of the profile. State joins both duties
+to the signed Records and checks their separate keys and families.
+The [delegated profile](private-admission.md#delegation-for-short-permissions)
+changes neither the Epoch format nor the Route version.
 
 Node provisioning owns a fresh output directory under an explicitly selected
 caller-owned 0700 Linux directory. The operator chooses storage for the
@@ -298,8 +306,9 @@ reviewed commitment, original reference and independently pinned State authority
 matches its protected private key, signs the public owner's validated transcript
 and verifies before durable `profile.bin` output. The Admission permission
 authority carried inside the body is a separate right; it supplies no State pin.
-Its maximum six-hour interval, original inputs and post-I/O custody/time checks
-survive until acknowledgement. Receipt leaves State acceptance false. Profile
+The original interval (at most six hours for ARDCPR03 and three hours
+for ARDCPR04), inputs and post-I/O custody/time checks remain binding
+through acknowledgement. Receipt leaves State acceptance false. Profile
 has no Carrier; genuine State membership/currentness and runtime transport
 eligibility remain their owners' decisions. Key/trust preparation, operational
 ceremony and installed qualification remain separate.
@@ -511,14 +520,19 @@ waiting for physical I/O may share one observation. State closes that set of
 requests before opening either original file and samples trusted time after
 the reads. A request arriving during a read requires a subsequent read.
 Every caller checks its own work permission. A caller of
-`CurrentRuntimeContext` can withdraw while its round is queued. State
+`CurrentRuntimeContext` can withdraw while waiting for a State writer or while
+its round is queued. A waiting or active writer blocks new observations.
+Writer release only wakes waiting callers to retry the State read lock.
+Withdrawal before acquiring it leaves no pending read. State
 serializes withdrawal and admission under the queue lock and drops a round
 when its last waiter withdraws. Once admitted, each caller retains its State
 read lock until the physical read completes. An uncontended caller reads directly. During contention one
 State worker drains successive queued rounds and exits when the queue is empty.
-Sequential observations always reread disk. The immutable `RuntimeView`
-is unchanged. State compares the verified digest of the exact bytes with the
-freshly read acceptance record. When the read bytes equal the entire original
+Sequential observations always reread disk. Each immutable `RuntimeView`
+has its own observation time on a single copy of the bound membership.
+Views share immutable member records and indexes. State compares the verified
+digest of the exact bytes with the freshly read acceptance record.
+When the read bytes equal the entire original
 authenticated profile for the same authority and Epoch, State uses that
 profile's verified digest. Any different bytes require signature verification.
 The witness cannot replace fresh reads, authenticate copied
@@ -535,8 +549,10 @@ The active observation round reuses one signed-profile buffer, bounded by the
 maximum profile size plus one overflow byte. Its acceptance-record reader uses
 separate fixed-size scratch. Each original file is reopened and read through
 EOF or the overflow byte. The verified profile and returned RuntimeView own
-their data and cannot be changed by the next round. The durable root reuses
-only the two path strings for the exact generation under its storage mutex.
+their data and cannot be changed by the next round. Under its storage mutex the
+durable root reuses the two path strings for the exact generation and a fixed
+acceptance-record buffer. It clears that buffer before unlocking, including
+on read failure.
 On Linux the bounded reader owns one private blocking descriptor at a time and
 reads it directly through EOF or the overflow byte. It preserves the original
 open, read and close error boundary. Other platforms use the same bounded

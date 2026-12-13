@@ -29,6 +29,7 @@ type publisherConnections struct {
 	attachment     io.ReadWriteCloser
 	attachmentOnce sync.Once
 	attachmentErr  error
+	echoes         *snapshotBuffers
 	frames         chan workerReadResult
 	workerDone     chan struct{}
 	events         chan publisherEvent
@@ -43,18 +44,26 @@ type publisherConnections struct {
 	closers        sync.WaitGroup
 }
 
-func newPublisherConnections(parent context.Context, attachment io.ReadWriteCloser) *publisherConnections {
+func newPublisherConnections(parent context.Context, attachment io.ReadWriteCloser, snapshot bool) *publisherConnections {
 	ctx, cancel := context.WithCancel(parent)
 	owner := &publisherConnections{ctx: ctx, cancel: cancel, attachment: attachment,
 		frames: make(chan workerReadResult, 1), events: make(chan publisherEvent), workerDone: make(chan struct{}),
 		byID: make(map[uint32]*publisherStream)}
+	if snapshot {
+		// One verified tail per active stream, one event being processed,
+		// the buffered event and the next read.
+		owner.echoes = &snapshotBuffers{free: make(chan []byte, publisherActiveLimit+cap(owner.frames)+2)}
+	}
 	go func() {
 		defer close(owner.workerDone)
 		for {
-			frame, err := readWorkerOutput(attachment)
+			frame, err := readWorkerOutput(attachment, owner.echoes)
 			select {
 			case owner.frames <- workerReadResult{frame: frame, err: err}:
 			case <-ctx.Done():
+				if owner.echoes != nil && frame.kind == 2 {
+					owner.echoes.release(frame.body)
+				}
 				return
 			}
 			if err != nil {
@@ -80,9 +89,20 @@ func (owner *publisherConnections) close() (attachmentErr, serviceErr, readErr e
 		<-stream.io.closed
 		serviceErr = errors.Join(serviceErr, stream.io.cleanupErr)
 		clear(stream.queue)
+		if owner.echoes != nil {
+			owner.echoes.release(stream.tail)
+		}
 	}
 	owner.closers.Wait()
 	<-owner.workerDone
+	if owner.echoes != nil {
+		close(owner.frames)
+		for event := range owner.frames {
+			if event.frame.kind == 2 {
+				owner.echoes.release(event.frame.body)
+			}
+		}
+	}
 	if owner.sourceReads != nil {
 		// A read may still be writing into its stream's buffer.
 		owner.sourceReaders.Wait()

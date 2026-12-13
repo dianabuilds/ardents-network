@@ -72,15 +72,19 @@ For the protected linux-amd64 generation, build the document worker from
 `ARDENTS_ALPHA_BUNDLE_TEXT`. The protected inventory records it as
 `ardents-text-linux-amd64`. The installed systemd units launch it. The same
 static root must contain `protected-endpoint.json`, the two worker service
-units, two worker sockets, `50-ardents-text.rules`, `ardents-text.conf` and
+units, two worker sockets, both lifetime service templates,
+`ardents-worker-lifetime.conf`, `50-ardents-text.rules`, `ardents-text.conf` and
 `ardents-endpoint.service`. Any one of these inputs selects the whole required
-group. Partial presence refuses. The headless bundle has six manifest entries.
-A complete protected bundle has 15, within the existing cap.
+group. Build the monitor from `./cmd/ardents-worker-lifetime` for
+`CGO_ENABLED=0 GOOS=linux GOARCH=amd64` with the same reproducible build
+flags. Place it in the signed static root as `ardents-worker-lifetime-linux-amd64`.
+A partial or v1 protected inventory is refused. The headless bundle has six manifest entries.
+A complete protected bundle has 19, within the existing cap.
 
 The descriptor must already exist before its exact bytes are signed as the
 protected target in the same Release set as the Endpoint executable. The
 assembler never regenerates it after signing. Its thin Go validation adapter
-uses the enrollment owner's canonical grammar and checks all nine digests,
+uses the enrollment owner's canonical grammar and checks all thirteen digests,
 both before copying and against the complete staged inventory before manifest
 publication. This validates content consistency, not signing provenance,
 fresh Release authorization, execution permission or installed readiness.

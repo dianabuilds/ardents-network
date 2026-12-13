@@ -145,17 +145,26 @@ func (owner *Budget) Close() error {
 }
 
 func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
-	change func(*hostingState, time.Time) error) (returnedState hostingState, returnedObservation Observation, returnedErr error) {
+	change func(*checkedPeriod, time.Time) error) (returnedState checkedPeriod, returnedObservation Observation, returnedErr error) {
 	defer measurement.Begin(runtimeevent.HostingTransaction).End()
+	entered := false
 	defer func() {
+		// Even a failure before entry invalidates the sample. Once admitted,
+		// finish publication before handing the gate to the next transaction.
 		if returnedErr != nil {
 			measurement.Unavailable(runtimeevent.HostingObservedUsed)
 			measurement.Unavailable(runtimeevent.HostingObservedReserved)
 			measurement.Unavailable(runtimeevent.HostingObservedRemaining)
 		}
+		if entered {
+			if errors.Is(returnedErr, ErrUncertain) {
+				owner.reportUncertainty(returnedErr)
+			}
+			owner.leave()
+		}
 	}()
 
-	var empty hostingState
+	var empty checkedPeriod
 	unavailable := Observation{Protect: true, Drain: true}
 	if owner == nil || owner.budgetState == nil || ctx == nil || ctx.Err() != nil {
 		if ctx != nil && ctx.Err() != nil {
@@ -166,14 +175,7 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 	if err := owner.enter(ctx); err != nil {
 		return empty, unavailable, err
 	}
-	defer func() {
-		// Publish before another transaction can enter. The worker returns
-		// its own result and never waits for consumers of the signal.
-		if errors.Is(returnedErr, ErrUncertain) {
-			owner.reportUncertainty(returnedErr)
-		}
-		owner.leave()
-	}()
+	entered = true
 	if owner.closed || ctx.Err() != nil {
 		if ctx.Err() != nil {
 			return empty, unavailable, ctx.Err()
@@ -224,7 +226,7 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 	}
 	// Even a refused reservation must retain already incurred host traffic.
 	if !recent || change != nil {
-		if err := owner.writeState(state); err != nil {
+		if err := owner.writeState(state.hostingState); err != nil {
 			return empty, unavailable, errors.Join(ErrUncertain, err, lease.close())
 		}
 	}
@@ -232,9 +234,11 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 		return empty, unavailable, errors.Join(ErrUncertain, refusal, err)
 	}
 	observation := state.observation(owner.now())
-	measurement.ObserveLast(runtimeevent.HostingObservedUsed, observation.UsedBytes)
-	measurement.ObserveLast(runtimeevent.HostingObservedReserved, observation.ReservedBytes)
-	measurement.ObserveLast(runtimeevent.HostingObservedRemaining, observation.RemainingBytes)
+	if refusal == nil {
+		measurement.ObserveLast(runtimeevent.HostingObservedUsed, observation.UsedBytes)
+		measurement.ObserveLast(runtimeevent.HostingObservedReserved, observation.ReservedBytes)
+		measurement.ObserveLast(runtimeevent.HostingObservedRemaining, observation.RemainingBytes)
+	}
 	return state, observation, refusal
 }
 

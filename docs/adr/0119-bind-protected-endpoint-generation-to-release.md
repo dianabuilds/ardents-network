@@ -11,7 +11,7 @@ date: 2026-09-30
 established that enrollment-v3 authenticates declared bytes but has no protected
 worker inventory projection. Existing replacement authorization covers only the
 executable. Root-installed worker digests establish local integrity, not Release
-provenance. The Product Owner accepted the contract on 2026-09-30.
+provenance. The Product Owner accepted the contract on 2026-09-30 and selected a single protected generation format for Ubuntu 22.04, 24.04 and 26.04 on 2026-12-11.
 
 ## Decision
 
@@ -26,16 +26,22 @@ provenance. The Product Owner accepted the contract on 2026-09-30.
    commitment semantics remain unchanged; no field is overloaded.
 3. The canonical descriptor has exactly `schema`, `platform`,
    `release_identity`, `release_version`, `files`; schema is
-   `ardents-protected-endpoint-artifact-v1`, maximum 16 KiB. `files` contains
-   exact lowercase SHA-256 digests for `ardents-linux-amd64`,
-   `ardents-text-linux-amd64`, `ardents-text-reader@.service`,
-   `ardents-text-publisher@.service`, both corresponding `.socket` files,
-   `50-ardents-text.rules`, `ardents-text.conf`, and
-   `ardents-endpoint.service`. Reject unknown/duplicate fields, noncanonical
-   bytes and incomplete inventories. No mutable plans, roots, permissions or
-   private keys occur in it. Exclude enrollment manifest/metadata digests to
-   avoid a signing cycle. The complete distribution counts 27 manifest entries
-   within the existing 32-entry cap; individual file bounds remain unchanged.
+   `ardents-protected-endpoint-artifact-v2`, maximum 16 KiB. The thirteen
+   SHA-256 entries bind the Endpoint and document worker executables, the
+   reader and publisher worker templates and sockets, `50-ardents-text.rules`,
+   `ardents-text.conf`, `ardents-endpoint.service`, and the following lifetime
+   resources: `ardents-worker-lifetime-linux-amd64`, `ardents-reader-lifetime@.service`,
+   `ardents-publisher-lifetime@.service` and `ardents-worker-lifetime.conf`.
+   Enrollment rejects the retired v1 schema, missing, additional or mixed
+   members, duplicate fields and noncanonical bytes. The current v6 protected
+   distribution has 19 manifest entries within the 32-entry limit.
+   The first protected v2 install uses independently enrolled complete v2
+   inputs. Subsequent v2 generations use the existing replacement and Release
+   floor rules. A v1 protected installation cannot serve as its predecessor.
+   The retained non-secret lifetime connection identifies one activation and
+   its original Endpoint process. Closing it ends the unprivileged lifetime
+   service. The manager retires its bound worker cgroup. See
+   [the mechanism decision](../research/records/r-175-worker-stop.md).
 4. The protected installation owner requires two fresh opaque authorizations
    from identical admitted metadata, local environment and reference time.
    Require equal Targets floors/digest, release identity/version, platform,

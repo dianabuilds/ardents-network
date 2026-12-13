@@ -1,8 +1,8 @@
 [Unit]
 Description=Ardents fixed text reader worker
 
-BindsTo=ardents-endpoint.service
-After=ardents-endpoint.service
+BindsTo=ardents-endpoint.service ardents-reader-lifetime@%i.service
+After=ardents-endpoint.service ardents-reader-lifetime@%i.service
 CollectMode=inactive-or-failed
 
 [Service]
@@ -13,7 +13,7 @@ RootDirectory=/usr/lib/ardents/text-worker-root
 WorkingDirectory=/
 Environment=GOMAXPROCS=2 GOMEMLIMIT=96MiB
 DynamicUser=yes
-User=ardtxt-r-%i
+User=r%i
 SupplementaryGroups=
 CapabilityBoundingSet=
 AmbientCapabilities=
@@ -34,7 +34,7 @@ LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX
 SystemCallArchitectures=native
 MemoryDenyWriteExecute=yes
-SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register bpf ptrace process_vm_readv process_vm_writev perf_event_open keyctl add_key request_key userfaultfd @mount @module @reboot @swap @raw-io
+SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register bpf ptrace process_vm_readv process_vm_writev perf_event_open keyctl add_key request_key userfaultfd open_tree @mount @module @reboot @swap @raw-io
 MemoryMax=128M
 TasksMax=32
 LimitCORE=0

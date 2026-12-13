@@ -37,11 +37,12 @@ var errDirectoryBound = errors.New("directory exceeds its entry bound")
 
 // Root owns the only writer lease and physical State-root transaction.
 type Root struct {
-	profilePaths closedProfilePaths // root.mu; names only
-	limits       Limits
-	mu           sync.Mutex
-	path         string
-	lease        rootLease
+	profilePaths  closedProfilePaths               // root.mu; names only
+	profileRecord [closedProfileStateSize + 1]byte // root.mu; never returned
+	limits        Limits
+	mu            sync.Mutex
+	path          string
+	lease         rootLease
 	// stagingRetained is fixed at opening. A read-only opening removes no
 	// staging, so its reads skip the staging that an interrupted transaction
 	// left instead of failing below it.

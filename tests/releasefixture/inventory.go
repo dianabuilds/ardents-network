@@ -66,7 +66,7 @@ func signedRelease(t *testing.T, command string, platform string, protected, gen
 	if protected {
 		// Exact ADR-0119 names, independently spelled rather than projected
 		// from the consumer's exclusion list.
-		names := []string{"ardents-linux-amd64", "ardents-text-linux-amd64", "ardents-text-reader@.service", "ardents-text-publisher@.service", "ardents-text-reader.socket", "ardents-text-publisher.socket", "50-ardents-text.rules", "ardents-text.conf", "ardents-endpoint.service"}
+		names := []string{"ardents-linux-amd64", "ardents-text-linux-amd64", "ardents-text-reader@.service", "ardents-text-publisher@.service", "ardents-text-reader.socket", "ardents-text-publisher.socket", "ardents-worker-lifetime-linux-amd64", "ardents-reader-lifetime@.service", "ardents-publisher-lifetime@.service", "ardents-worker-lifetime.conf", "50-ardents-text.rules", "ardents-text.conf", "ardents-endpoint.service"}
 		digests := make(map[string]string)
 		for _, name := range names {
 			if name != program {
@@ -82,7 +82,7 @@ func signedRelease(t *testing.T, command string, platform string, protected, gen
 		if err != nil {
 			t.Fatal(err)
 		}
-		protectedFiles["protected-endpoint.json"] = []byte(fmt.Sprintf("{\"schema\":\"ardents-protected-endpoint-artifact-v1\",\"platform\":\"linux-amd64\",\"release_identity\":\"new-release-fixture\",\"release_version\":%d,\"files\":%s}\n", releaseVersion, encoded))
+		protectedFiles["protected-endpoint.json"] = []byte(fmt.Sprintf("{\"schema\":\"ardents-protected-endpoint-artifact-v2\",\"platform\":\"linux-amd64\",\"release_identity\":\"new-release-fixture\",\"release_version\":%d,\"files\":%s}\n", releaseVersion, encoded))
 	}
 	digest := sha256.Sum256(binary)
 	hexDigest := hex.EncodeToString(digest[:])

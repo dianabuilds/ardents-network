@@ -121,7 +121,7 @@ platform-launch-unit:
 	go test ./internal/domain/network/source/serving -run '^TestSourceCancellationJoinsWaitAndCloseBeforeCompletion$$' -count=1 -timeout=3m
 	go test ./internal/domain/node/provisioning/sourcegenesis -run '^TestSourceInitialNetworkPlanKeepsDistinctPurposeAndPublicPins$$' -count=1 -timeout=3m
 	go test ./internal/host/artifacts -run '^TestArtifactInputs' -count=1 -timeout=3m
-	go test ./internal/host/process -run '^TestDedicatedAccountIDs$$' -count=1 -timeout=3m
+	go test ./internal/host/process/account -run '^TestDedicatedAccountIDs$$' -count=1 -timeout=3m
 	go test ./internal/domain/network/state -run '^Test(Source(Participation|Completion|InitialPreparation|PreparationConfig).*|FreshStateAuthenticatesOnceAndRetainedOpeningKeepsHistory|RetainedStateReopensRealSignedHistoryAndKeepsSuccessorFloor|RetainedStateDoesNotInitializeAbsentOrEmptiedRoot)$$' -count=1 -timeout=3m
 	go test ./internal/domain/network/duty -run '^TestSourceCompletionInspectionPolicyRefusesUnjoinedProducer$$' -count=1 -timeout=3m
 	go test ./internal/domain/route/introduction -run '^TestRetainedReceivingRegistryPreservesClaimAndRejectsErasedHistory$$' -count=1 -timeout=3m

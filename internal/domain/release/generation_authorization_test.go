@@ -35,7 +35,7 @@ func TestTwoFreshTargetsShareMetadataAndRejectSubstitutedGeneration(t *testing.T
 	// These are independently assembled signed target bytes. Resource parsing
 	// and coherent installation remain with Enrollment/Installation.
 	resources := map[string]string{}
-	for _, name := range []string{"ardents-linux-amd64", "ardents-text-linux-amd64", "ardents-text-reader@.service", "ardents-text-publisher@.service", "ardents-text-reader.socket", "ardents-text-publisher.socket", "50-ardents-text.rules", "ardents-text.conf", "ardents-endpoint.service"} {
+	for _, name := range []string{"ardents-linux-amd64", "ardents-text-linux-amd64", "ardents-text-reader@.service", "ardents-text-publisher@.service", "ardents-text-reader.socket", "ardents-text-publisher.socket", "ardents-worker-lifetime-linux-amd64", "ardents-reader-lifetime@.service", "ardents-publisher-lifetime@.service", "ardents-worker-lifetime.conf", "50-ardents-text.rules", "ardents-text.conf", "ardents-endpoint.service"} {
 		b := []byte("test-resource:" + name)
 		if name == "ardents-linux-amd64" {
 			b = h.input.Artifact
@@ -49,7 +49,7 @@ func TestTwoFreshTargetsShareMetadataAndRejectSubstitutedGeneration(t *testing.T
 		Release  string            `json:"release_identity"`
 		Version  int64             `json:"release_version"`
 		Files    map[string]string `json:"files"`
-	}{"ardents-protected-endpoint-artifact-v1", "linux-amd64", fields["release_identity"].(string), 1, resources})
+	}{"ardents-protected-endpoint-artifact-v2", "linux-amd64", fields["release_identity"].(string), 1, resources})
 	if err != nil {
 		t.Fatal(err)
 	}

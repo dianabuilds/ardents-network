@@ -32,6 +32,21 @@ func ProtectedFileMode(info os.FileInfo, private bool) bool {
 		info.Mode() == info.Mode().Perm() && info.Mode().Perm()&0022 == 0 && (!private || info.Mode() == 0600)
 }
 
+// PrivateJournalEntry checks a dedicated service's existing directory or data file.
+func PrivateJournalEntry(info os.FileInfo, uid uint32, directory bool) bool {
+	if info == nil || uid == 0 {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uid {
+		return false
+	}
+	if directory {
+		return info.Mode() == os.ModeDir|0700
+	}
+	return stat.Nlink == 1 && info.Mode() == 0600
+}
+
 // OpenProtectedInput joins root-controlled ancestors with one retained bounded file.
 func OpenProtectedInput(ctx context.Context, path string, maximum int64, private bool) (input *ProtectedInput, err error) {
 	if ctx == nil {

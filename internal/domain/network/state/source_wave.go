@@ -47,7 +47,9 @@ func (s *State) completeSourceWaveWithConflictCommit(started time.Time, base *ep
 		// Keep refresh ownership until the live contact guard has been demoted.
 		// Failed or uncertain terminal writes leave the guard live.
 		if !s.closed && !s.distribution.CycleActive {
-			resultErr = errors.Join(resultErr, s.releaseSourceWaveLocked())
+			if releaseErr := s.releaseSourceWaveLocked(); releaseErr != nil {
+				resultErr = errors.Join(resultErr, releaseErr)
+			}
 		}
 		s.refreshing = false
 	}()
@@ -84,7 +86,11 @@ func (s *State) completeSourceWaveWithConflictCommit(started time.Time, base *ep
 		if err := finishWaveStateWithRejection(&state, now, summary.outcomes, true, clockErr != nil); err != nil {
 			return Snapshot{}, errors.Join(errRejectedSourceWave, selectionErr, clockErr, err)
 		}
-		return Snapshot{}, errors.Join(errRejectedSourceWave, selectionErr, clockErr, s.commitDistributionWithControl(state, commit))
+		commitErr := s.commitDistributionWithControl(state, commit)
+		if clockErr == nil && commitErr == nil && selectionErr == errHistoryUnavailable {
+			return Snapshot{}, sourceRetryAfter(time.Unix(state.NextAutomatic, 0).Sub(now))
+		}
+		return Snapshot{}, errors.Join(errRejectedSourceWave, selectionErr, clockErr, commitErr)
 	}
 	now, err := trustedNow(s.config, s.distribution)
 	if err != nil {
@@ -95,10 +101,15 @@ func (s *State) completeSourceWaveWithConflictCommit(started time.Time, base *ep
 			return Snapshot{}, err
 		}
 		failures := []error{errRefreshUnavailable, errors.New("finite source wave produced no valid state")}
+		temporary := len(results) == 2 && base != nil && s.config.acceptedProfile == closedRouteProfile && !now.Before(base.Header.ValidUntil)
 		for _, result := range results {
+			temporary = temporary && temporarySourceContact(result.err)
 			if result.err != nil {
 				failures = append(failures, fmt.Errorf("source %d: %w", result.index+1, result.err))
 			}
+		}
+		if temporary {
+			return Snapshot{}, sourceRetryAfter(time.Unix(s.distribution.NextAutomatic, 0).Sub(now))
 		}
 		return Snapshot{}, errors.Join(failures...)
 	}

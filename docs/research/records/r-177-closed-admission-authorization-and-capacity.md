@@ -897,3 +897,69 @@ Accepted by the Product Owner on 2026-12-12 and recorded in
 [ADR-0140](../../adr/0140-renew-admission-on-live-connections.md).
 The implementation and installed acceptance ledger is
 [T49](https://github.com/dianabuilds/ardents-network/issues/1248).
+
+### Installed evidence for the separate lease candidate
+
+On 2026-12-12 the two installed Ubuntu Endpoints on candidate
+`f8716c199c13e0f3ffcc42728b8f0e61f9563f9f` delivered 34,603,008 bytes
+after 48 simulated idle hours on healthy TCP/TLS and QUIC. Useful body
+rates were 1.73 and 1.01 MiB/s respectively. The QUIC run's direct TCP
+reference drifted 48.6%, which limits comparison across builds. With an
+interrupted Attachment, TCP/TLS reached its recovery bound after 28,655,616
+bytes. QUIC delivered the complete file at 1.31 MiB/s and then failed the
+Route retirement check on a physical close write. Both interrupted trials
+failed their acceptance criteria. A separate controlled-clock Route check
+carried data on the original JOIN at 1,801 seconds using already confirmed
+renewal decisions on both sides. The installed trials did not establish
+Work Safety renewal across 1,800 seconds or Credential renewal across 24 h.
+[Candidate receipt](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7649784938)
+
+The ordinary preparation and offline delegation commands have also been
+exercised together on pinned Linux executables. This is a separate boundary
+from installed role delivery. ADR-0123 Decision 2 enumerates six infrastructure
+descriptor targets. Its list lacks the authorization role selected by ADR-0140.
+An installed acceptance run needs a delivery decision, an exact descriptor
+and its corresponding bootstrap receipt. The development receiver used by
+the installed Endpoint fixture does not supply those artifacts.
+[Delivery boundary](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7649971369)
+
+The Product Owner subsequently accepted the separate Authorization target on
+2026-12-12. The [ADR-0123 amendment](../../adr/0123-bind-installed-infrastructure-generations.md#permission-authorization-delivery-amendment-2026-12-12)
+records the selected descriptor target and Node lifecycle. Acceptance of an
+exact bootstrap receipt and installed execution are subsequent evidence.
+[Delivery decision](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7650044828)
+
+
+On candidate `351c84443`, both installed Endpoints completed the first
+33 MiB file (TCP/TLS 2.00 MiB/s, QUIC 1.36 MiB/s). Both original services
+stopped and restarted with fresh invocation IDs. After explicit withdrawal
+of the first Publication, the new publish stopped at
+`publication-instance-successor-required` on both Carriers before Admission.
+The paired restart result is 0/2. The subsequent target implementation on
+the T43-integrated tree separately exercised offline Authorization signing
+and verified its signed pair in a Linux/amd64 process. The effective instance
+floor and the installed signer bootstrap still require their own evidence.
+[Exact observations](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7650140587)
+
+The platform declaration now binds Authorization to its own service account,
+TLS key, delegated signing key and enrollment root. The isolated Linux service
+account test prepared the signer and both registrations, moved the original
+checkpoint, refused withdrawal under root in installed mode, durably withdrew
+one registration as the service UID, and repeated the operation in a new
+process with an identical checkpoint. This exercises the operator and native
+journal. The paired installed test above still used the development receiver.
+
+On source `311493e27657cffdb45ee747e54c67b0c26a608c` (including T43),
+the repository quick check and the Linux service-account withdrawal/reopen
+check passed. Two project-controlled builds using Go 1.27.5 linux/amd64 and
+the read-only Git snapshot reproduced the same executable SHA-256,
+`4d9ac8582a0bad96bac8149334c6669d845e0890531480c90732cf878b7385bc`.
+Both programs prepared the same Authorization descriptor. The protected
+initial signer and public inventory commands produced version 1 of the
+Node/Authorization Release pair for the isolated qualification cohort.
+The eight-file inventory pin is
+`0fe4188ce1b2c2d4614eaa36e8226d9a85cc400f87de635b561a358869be38de`.
+The implementation, builds and five Release keys were under the same
+operator. The public receipt records the exact roots, files, scope and expiry.
+Its creation preceded Product Owner acceptance and installed execution.
+[Public bootstrap receipt](https://github.com/dianabuilds/ardents-network/issues/1248#issuecomment-7650594355)

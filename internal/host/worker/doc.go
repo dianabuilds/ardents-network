@@ -10,7 +10,8 @@
 // result before any native effect (manager_refusal.go).
 //
 // Instance equality includes the private Linux inventory and cleanup scope.
-// Cleanup pins the original events descriptor before readiness. Only the
+// Cleanup pins the original events descriptor and the authenticated lifetime
+// connection before readiness. Only the
 // installed tests can open separate scope evidence handles. See the platform
 // guarantee matrix in docs/technical/application-confinement.md.
 //

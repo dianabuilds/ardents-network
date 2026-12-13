@@ -3,6 +3,7 @@
 package endpoint
 
 import (
+	"bufio"
 	"context"
 	"os"
 	"os/exec"
@@ -37,20 +38,27 @@ func waitPermissionEvent(t testing.TB, invocation, phase, role string, bound tim
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), bound)
 	defer cancel()
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		raw, err := exec.CommandContext(ctx, "journalctl", "--no-pager", "-o", "cat", "_SYSTEMD_INVOCATION_ID="+invocation).CombinedOutput()
-		if err != nil {
-			t.Fatalf("observe original %s %s journal: %v: %s", role, phase, err, raw)
-		}
-		if hasPermissionEvent(raw, phase, role) {
+	// Include existing entries and then follow the same invocation. Respawning
+	// journalctl while the Endpoint starts competes with the launch being timed.
+	command := exec.CommandContext(ctx, "journalctl", "--follow", "--lines=all", "--no-pager", "-o", "cat", "_SYSTEMD_INVOCATION_ID="+invocation)
+	output, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatalf("open original %s %s journal: %v", role, phase, err)
+	}
+	events := bufio.NewScanner(output)
+	for events.Scan() {
+		if hasPermissionEvent(events.Bytes(), phase, role) && ctx.Err() == nil {
+			cancel()
+			_ = command.Wait()
 			return
 		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("original %s %s observation exceeded the bound: %v", role, phase, ctx.Err())
-		case <-tick.C:
-		}
 	}
+	readErr := events.Err()
+	cause := ctx.Err()
+	cancel()
+	waitErr := command.Wait()
+	t.Fatalf("original %s %s journal ended before the event: context=%v read=%v process=%v", role, phase, cause, readErr, waitErr)
 }

@@ -64,6 +64,7 @@ var endpointUnavailable = []commandTransition{
 var commandReports = []commandReport{
 	{"node.forwarding", "node", nodeRepairTransitions},
 	{"node.issuer", "node", nodeTransitions},
+	{"node.authorization", "node", nodeTransitions},
 	{"node.descriptor", "node", nodeRepairTransitions},
 	{"node.introduction", "node", nodeRepairTransitions},
 	{"node.join", "node", nodeRepairTransitions},
@@ -104,6 +105,7 @@ var commandReports = []commandReport{
 	{"release.verify-initial", "release", commandResults},
 	{"publication.prepare-root", "publication", commandResults},
 	{"publication.instance-initialize", "publication", commandResults},
+	{"publication.instance-successor", "publication", commandResults},
 	{"publication.instance-request", "publication", commandResults},
 	{"publication.instance-accept", "publication", commandResults},
 	{"execution.prepare-permission", "execution", commandResults},

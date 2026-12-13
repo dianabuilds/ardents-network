@@ -47,8 +47,11 @@ func (vault *Vault) restoreBundle(ctx context.Context, operation Operation, secr
 		return Receipt{}, err
 	}
 	retained, found := floorFor(floors, state.Binding)
-	if found && !floorEqualsState(retained, state) && !strictlyHigher(state, retained) {
-		return Receipt{}, ErrInvalid
+	advance := !found || !floorEqualsState(retained, state)
+	if advance {
+		if err := checkFloorCapacity(floors, state); err != nil {
+			return Receipt{}, err
+		}
 	}
 	vaultPassword, err := readPassword(ctx, secrets, SecretPromptVaultCreate)
 	if err != nil {
@@ -80,7 +83,7 @@ func (vault *Vault) restoreBundle(ctx context.Context, operation Operation, secr
 	if err := vault.publishQuarantineRecord(recordID, envelopeBytes); err != nil {
 		return Receipt{}, err
 	}
-	if !found || !floorEqualsState(retained, state) {
+	if advance {
 		if err := vault.advanceFloor(state); err != nil {
 			return Receipt{}, err
 		}

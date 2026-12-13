@@ -156,7 +156,7 @@ func listenIssuer(ctx context.Context, config IssuerConfig, retained bool) (_ *I
 		return nil, errors.Join(errors.New("original issuing roots unavailable"), f.issuing.Err())
 	}
 	binding := receivingBinding(view, m)
-	if err := f.openReceiving(retained, binding, func() (receiving.Observation, error) { return f.observeReceiving(binding) }); err != nil {
+	if err := f.openReceiving(retained, binding); err != nil {
 		return nil, err
 	}
 	if _, err := f.current(); err != nil {

@@ -137,6 +137,10 @@ func TestOutputHelperStartsOutsideOwnerSignalGroup(t *testing.T) {
 		_ = lease.Close()
 		_, _ = child.Wait()
 	}()
+	session, err := unix.Getsid(child.Pid)
+	if err != nil || session != child.Pid {
+		t.Fatalf("helper session = %d, PID = %d, error = %v", session, child.Pid, err)
+	}
 	group, err := unix.Getpgid(child.Pid)
 	if err != nil {
 		t.Fatal(err)

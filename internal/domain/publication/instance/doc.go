@@ -28,7 +28,8 @@
 //     root_refusal_unix_test.go, lifecycle_unix_test.go,
 //     custody_other_test.go.
 //   - I3 public request preparation and original root closure:
-//     request_preparation.go. Tests: request_test.go.
+//     request_preparation.go, successor.go. Tests: request_test.go,
+//     successor_unix_test.go.
 //   - I4 binding: binding.go, generation_consumption.go. Tests:
 //     binding_linux_test.go, binding_coalescing_linux_test.go,
 //     binding_observation_linux_test.go.

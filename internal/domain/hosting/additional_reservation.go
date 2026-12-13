@@ -74,7 +74,7 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 	}
 	var reserved uint64
 	mutating := false
-	state, _, err := owner.transact(ctx, 0, func(state *hostingState, now time.Time) error {
+	state, _, err := owner.transact(ctx, 0, func(state *checkedPeriod, now time.Time) error {
 		if cause := context.Cause(owner.uncertainty); cause != nil {
 			return cause
 		}
@@ -112,18 +112,41 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 	addition := &Reservation{reservationState: &reservationState{owner: owner, bytes: reserved, parent: p,
 		request: ReservationRequest{Work: Traffic{Tx: additional.Work.Tx, Rx: additional.Work.Rx}, WorkUntil: request.WorkUntil, HoldUntil: request.HoldUntil}}}
 	p.mu.Unlock()
-	transferredAt := owner.now()
-	p.mu.Lock()
-	sealed := p.sealed || p.released
-	p.mu.Unlock()
-	handoffErr := ctx.Err()
-	if sealed || transferredAt.Before(state.Observed) || !transferredAt.Before(request.WorkUntil) {
-		handoffErr = errors.Join(ErrCapacity, handoffErr)
-	}
+	handoffErr := p.checkAdditionalHandoff(ctx, state.Observed, request.WorkUntil)
 	if handoffErr != nil {
 		return nil, errors.Join(handoffErr, addition.ReleaseJoined())
 	}
 	return addition, nil
+}
+
+// The clock can reenter Release. Keep it outside mu, and never use a
+// pre-wait observation to authorize work after another journal transaction.
+func (p *reservationState) checkAdditionalHandoff(ctx context.Context, observed, until time.Time) error {
+	before := p.owner.now()
+	for {
+		p.mu.Lock()
+		sealed := p.sealed || p.released
+		p.mu.Unlock()
+		if sealed || before.Before(observed) || !before.Before(until) {
+			return errors.Join(ErrCapacity, ctx.Err())
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		now := p.owner.now()
+		if now.Before(before) || !now.Before(until) {
+			return errors.Join(ErrCapacity, ctx.Err())
+		}
+		if p.mu.TryLock() {
+			sealed = p.sealed || p.released
+			p.mu.Unlock()
+			if sealed {
+				return errors.Join(ErrCapacity, ctx.Err())
+			}
+			return ctx.Err()
+		}
+		before = now
+	}
 }
 
 // ReturnThroughOriginal transfers a joined addition's return to its original

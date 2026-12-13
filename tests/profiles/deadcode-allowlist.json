@@ -363,7 +363,8 @@
           "tests/e2e/endpoint.AssertInstalledConnectionAuthorityLoss",
           "tests/e2e/endpoint.InstalledConnectionWorkerIdentity",
           "tests/e2e/endpoint.StopInstalledConnectionWorker",
-          "tests/e2e/endpoint.StopInstalledExecutionWorker"
+          "tests/e2e/endpoint.StopInstalledExecutionWorker",
+          "tests/e2e/endpoint.installedWorkerPeer"
         ],
         "classification": "native Connection authority and Worker observation fixture",
         "rationale": "Installed tests observe the original worker, inject a real retirement and verify guarded reads and physical cleanup.",
@@ -423,17 +424,23 @@
           "tests/e2e/endpoint.InstalledPairAwaitRefresh",
           "tests/e2e/endpoint.InstalledPairStoredProof",
           "tests/e2e/endpoint.VerifyInstalledDocumentRefresh",
+          "tests/e2e/endpoint.checkInstanceAcceptance",
+          "tests/e2e/endpoint.initialServiceInstance",
+          "tests/e2e/endpoint.installServiceInstance",
           "tests/e2e/endpoint.installedStoredProof",
           "tests/e2e/endpoint.requireFreshDescriptor"
         ],
         "classification": "native Endpoint Service setup and refresh observation",
-        "rationale": "Installed Service tests initialize a Credential through the compiled CLI and observe acknowledged descriptor revisions in the actual receiving Store.",
+        "rationale": "Installed Service tests prepare initial and successor Instance requests through the compiled CLI, check the accepted Credential digest and generation, and observe acknowledged descriptor revisions in the receiving Store.",
         "owner": "Endpoint Service tests",
         "retirement": "Remove with the last installed Service fixture consumer."
       },
       {
         "symbols": [
           "tests/e2e/endpoint.InstallRecoveryInstance",
+          "tests/e2e/endpoint.JourneyServiceAuthority.CheckLink",
+          "tests/e2e/endpoint.JourneyServiceAuthority.Issue",
+          "tests/e2e/endpoint.NewJourneyServiceAuthority",
           "tests/e2e/endpoint.RecoveryPinnedCommand",
           "tests/e2e/endpoint.issueRecoveryInstance",
           "tests/e2e/endpoint.recoveryCustodyCapture.Write",
@@ -443,9 +450,9 @@
           "tests/e2e/endpoint.recoveryInstanceCommand"
         ],
         "classification": "native Custody and Instance process fixture",
-        "rationale": "Installed recovery tests acquire and verify an actual Credential through the pinned Custody and Endpoint executables.",
-        "owner": "Endpoint recovery tests",
-        "retirement": "Remove with the last installed Credential recovery scenario."
+        "rationale": "Installed recovery and restart tests drive pinned Custody and Endpoint executables. The restart controller retains one Service Authority, approves separate requests and checks both Links against the issued Target.",
+        "owner": "Endpoint recovery and restart tests",
+        "retirement": "Remove each symbol when its last installed Credential scenario retires."
       },
       {
         "symbols": [
@@ -579,7 +586,6 @@
       {
         "symbols": [
           "tests/e2e/endpoint.BootPairGuest",
-          "tests/e2e/endpoint.BuildNativeWorker",
           "tests/e2e/endpoint.BuildSignedNetwork",
           "tests/e2e/endpoint.CopyNativeDistribution",
           "tests/e2e/endpoint.CreateNativeAccount",
@@ -588,6 +594,7 @@
           "tests/e2e/endpoint.InstallNativeUnit",
           "tests/e2e/endpoint.NativeLaunch",
           "tests/e2e/endpoint.NativeResources",
+          "tests/e2e/endpoint.buildNativeProgram",
           "tests/e2e/endpoint.PairGuest.Name",
           "tests/e2e/endpoint.PairGuest.Rootfs",
           "tests/e2e/endpoint.ReceivePairMessage",
@@ -715,13 +722,14 @@
       },
       {
         "symbols": [
+          "tests/e2e/endpoint.DelegateJourneyPermissionSigner",
           "tests/e2e/endpoint.PacedJourneyOutput",
           "tests/e2e/endpoint.journeyPacedOutput.Write",
           "tests/e2e/endpoint.prepareIdleJourney",
           "tests/e2e/endpoint.waitJourneyBytes"
         ],
         "classification": "Installed file consumer and historical preparation fixtures",
-        "rationale": "The tagged journey controller prepares the retained Endpoint history before the simulated idle interval and paces the CLI output to cross real Permission expiry. The installed test executable drives these helpers.",
+        "rationale": "The tagged journey controller delegates the test Permission signer through offline Custody, prepares retained Endpoint history before simulated idle and paces CLI output to cross real Permission expiry. The installed test executable drives these helpers.",
         "owner": "Installed Endpoint qualification",
         "retirement": "Remove when the corresponding installed native scenario or its fixture retires."
       },
@@ -1117,6 +1125,7 @@
           "internal/domain/publication/runtime.Publisher.Withdraw",
           "internal/domain/publication/runtime.Publisher.acceptingPair",
           "internal/domain/publication/runtime.Publisher.check",
+          "internal/domain/publication/runtime.Publisher.claimInitial",
           "internal/domain/publication/runtime.Publisher.closeRegistration",
           "internal/domain/publication/runtime.Publisher.compactReadyInitial",
           "internal/domain/publication/runtime.Publisher.drain",
@@ -1130,6 +1139,7 @@
           "internal/domain/publication/runtime.Publisher.readyForInitialAuthentication",
           "internal/domain/publication/runtime.Publisher.receiveIntroductions",
           "internal/domain/publication/runtime.Publisher.refusePreparation",
+          "internal/domain/publication/runtime.Publisher.releaseReadySlot",
           "internal/domain/publication/runtime.Publisher.retirePredecessor",
           "internal/domain/publication/runtime.Publisher.schedule",
           "internal/domain/publication/runtime.Publisher.stop",
@@ -1985,7 +1995,6 @@
           "internal/domain/connection/recordio.StreamReader.consume",
           "internal/domain/connection/recordio.WriteInitialRequest",
           "internal/domain/connection/recordio.newInitialReader",
-          "internal/domain/connection/recordio.observedRecordRead.Read",
           "internal/domain/connection/recordio.originalRead.Read",
           "internal/domain/connection/recordio.originalRead.result",
           "internal/domain/connection/transfer.ConfirmsInstallation",
@@ -2048,14 +2057,17 @@
           "internal/domain/connection/transfer.newSendLedger",
           "internal/domain/connection/transfer.newState",
           "internal/domain/connection/transfer.newTerminalExchange",
+          "internal/domain/connection/transfer.putWindow",
           "internal/domain/connection/transfer.receiveLedger.accept",
           "internal/domain/connection/transfer.receiveLedger.admit",
           "internal/domain/connection/transfer.receiveLedger.advance",
           "internal/domain/connection/transfer.receiveLedger.checkReplacement",
           "internal/domain/connection/transfer.receiveLedger.closeInput",
+          "internal/domain/connection/transfer.receiveLedger.deferBytes",
           "internal/domain/connection/transfer.receiveLedger.dropPending",
           "internal/domain/connection/transfer.receiveLedger.read",
           "internal/domain/connection/transfer.receiveLedger.readSize",
+          "internal/domain/connection/transfer.receiveLedger.releasePending",
           "internal/domain/connection/transfer.receiveLedger.replace",
           "internal/domain/connection/transfer.receiveLedger.retireObservation",
           "internal/domain/connection/transfer.sendLedger.accept",
@@ -2116,7 +2128,6 @@
           "internal/domain/connection/wire.encodeEnvelope",
           "internal/domain/connection/wire.readRecord",
           "internal/domain/connection/wire.readRecordHeader",
-          "internal/domain/connection/wire.recordHeaderInput.Read",
           "internal/domain/connection/wire.recordKindSize",
           "internal/domain/connection/wire.validRole",
           "internal/domain/connection/wire.verifyInstanceProof",
@@ -2639,10 +2650,14 @@
           "internal/application/filetransfer.readerConnectionState.fromResult",
           "internal/application/filetransfer.readerConnectionState.fromService",
           "internal/application/filetransfer.readerConnectionState.fromWorker",
+          "internal/application/filetransfer.snapshotBuffers.read",
+          "internal/application/filetransfer.snapshotBuffers.release",
           "internal/application/filetransfer.startReaderConnectionIO",
           "internal/application/filetransfer.workerMultiplexer.nextFrame",
           "internal/application/filetransfer.workerMultiplexer.prepareResult",
+          "internal/application/filetransfer.workerMultiplexer.readFrame",
           "internal/application/filetransfer.workerMultiplexer.receive",
+          "internal/application/filetransfer.workerMultiplexer.releaseOutput",
           "internal/application/filetransfer.workerMultiplexer.sent",
           "internal/application/filetransfer.writeWorkerBytes",
           "internal/application/filetransfer.writeWorkerFrame",
@@ -2719,6 +2734,15 @@
       },
       {
         "symbols": [
+          "internal/domain/network/state.State.RefreshAtStartup"
+        ],
+        "classification": "Portable signed history recovery at installed Endpoint startup",
+        "rationale": "The Linux Endpoint participant waits for missing history on its original invocation. Windows has no installed participant. Portable tests exercise both the temporary history gap and retained conflict against two TLS Sources.",
+        "owner": "Network State and installed Endpoint startup",
+        "retirement": "Remove when Windows production starts a participant through this operation or the operation retires. Linux production and Windows tests must continue to reach it."
+      },
+      {
+        "symbols": [
           "internal/domain/admission/authorization.InitialHistory",
           "internal/domain/admission/authorization.Intent.CheckGrant",
           "internal/domain/admission/authorization.Intent.Commitment",
@@ -2772,16 +2796,16 @@
       },
       {
         "symbols": [
-          "internal/domain/admission.FactsFromNetworkProfile",
           "internal/domain/admission.IssuingCohort",
           "internal/domain/admission/stock.Preparation.CanIssue",
           "internal/domain/admission/stock.Preparation.ObtainPermission",
           "internal/domain/admission/stock.permission.pruneExpired",
           "internal/domain/endpoint/funding.Flow.missingIssuerControls",
-          "internal/domain/endpoint/funding.Flow.obtain"
+          "internal/domain/endpoint/funding.Flow.obtain",
+          "internal/domain/endpoint/funding.paidControlRefill"
         ],
         "classification": "Enrolled Endpoint stock and paid refill",
-        "rationale": "The installed Linux Reader and Publisher request scoped grants and obtain missing stock on their original Source. Windows omits the installed Endpoint and its funding composition.",
+        "rationale": "The installed Linux Reader and Publisher request scoped grants and obtain missing stock on their original Source. Flow.fundMissing calls paidControlRefill for the paid grant. Windows omits the installed Endpoint and its funding composition. The portable TestPaidControlRefill exercises the replacement counts on Windows.",
         "owner": "Endpoint funding and Admission stock",
         "retirement": "Remove when the matching Windows installed consumer reaches the symbol or the funding operation retires."
       },

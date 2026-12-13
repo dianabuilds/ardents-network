@@ -17,7 +17,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/release/infrastructure"
 	"github.com/dianabuilds/ardents-network/internal/encoding/strictjson"
 	"github.com/dianabuilds/ardents-network/internal/host/artifacts"
-	"github.com/dianabuilds/ardents-network/internal/host/process"
+	"github.com/dianabuilds/ardents-network/internal/host/process/account"
 	"github.com/dianabuilds/ardents-network/internal/host/systemd"
 )
 
@@ -100,7 +100,9 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 	}
 	for index, name := range names {
 		var raw []byte
-		if decl.Role != "source" && index == 1 {
+		nodeTLSKey := decl.Role != "source" && index == 1
+		delegatedSeed := decl.Role == "authorization" && index == 3
+		if nodeTLSKey || delegatedSeed {
 			raw, err = files.ReadNodeRuntimeKey(name, credentialLimit, systemd.InfrastructureAccount(decl.Role), nodeUID, nodeGID, operation != CheckStart)
 		} else {
 			raw, err = files.ReadRuntime(name, credentialLimit, index == 1, systemd.InfrastructureAccount(decl.Role))
@@ -256,7 +258,7 @@ func readPlatformAccount(files *artifacts.PlatformInputs, name string) (uint32, 
 	if err != nil {
 		return 0, 0, err
 	}
-	uid, gid, ok := process.DedicatedAccountIDs(passwd, group, name)
+	uid, gid, ok := account.DedicatedIDs(passwd, group, name)
 	if !ok {
 		return 0, 0, ErrInput
 	}

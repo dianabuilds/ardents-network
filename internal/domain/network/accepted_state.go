@@ -31,16 +31,45 @@ func BindAcceptedState(epoch EpochFacts, generation [32]byte, profile ProfileFac
 	return AcceptedState{epoch: epoch, profile: profile.copied(), membership: membership}, nil
 }
 
+// SameRecoveryDuties compares retained duties across authenticated Epochs.
+// Recovery may inspect expired history. Live use still requires Observe.
+func (previous *AcceptedState) SameRecoveryDuties(next *AcceptedState) bool {
+	if previous == nil || next == nil || previous.epoch.Network != next.epoch.Network {
+		return false
+	}
+	a, b := &previous.profile, &next.profile
+	if a.PermissionSignerKey != b.PermissionSignerKey || a.ScheduleSignerKey != b.ScheduleSignerKey ||
+		a.AuthorizationNodeID != b.AuthorizationNodeID || a.IssuanceAuthorityKey != b.IssuanceAuthorityKey ||
+		a.IssuerNodeID != b.IssuerNodeID {
+		return false
+	}
+	old, members := previous.membership.members, next.membership.members
+	if len(old) == 0 || len(old) != len(members) {
+		return false
+	}
+	for i := range members {
+		p, m := &old[i], &members[i]
+		if p.NodeID != m.NodeID || p.PublicKey != m.PublicKey || p.FamilyID != m.FamilyID ||
+			p.DutyGeneration != m.DutyGeneration || p.RoleDomain != m.RoleDomain ||
+			p.Subrole != m.Subrole || p.CarrierProfile != m.CarrierProfile {
+			return false
+		}
+	}
+	return true
+}
+
 // RuntimeView is an immutable, bounded observation, never an operation lease.
 // Consumers must obtain a new observation at their existing admission points.
 type RuntimeView struct {
-	accepted   AcceptedState
-	observed   TrustedTime
-	membership Membership
+	accepted AcceptedState
+	observed TrustedTime
 }
 
 func (accepted AcceptedState) Observe(observed TrustedTime) (RuntimeView, error) {
-	view := RuntimeView{accepted: accepted, observed: observed, membership: accepted.membership.Observe(observed.Instant())}
+	// The value receiver is a private copy. Only its observation time changes;
+	// the immutable member records and indexes stay shared.
+	accepted.membership = accepted.membership.Observe(observed.Instant())
+	view := RuntimeView{accepted: accepted, observed: observed}
 	if err := view.Check(observed.Instant()); err != nil {
 		return RuntimeView{}, err
 	}
@@ -84,18 +113,18 @@ func (view RuntimeView) Check(now time.Time) error {
 	return nil
 }
 
-func (view RuntimeView) Members() []Member { return view.membership.Members() }
+func (view RuntimeView) Members() []Member { return view.accepted.membership.Members() }
 
 func (view RuntimeView) Member(id [32]byte, now time.Time) (Member, error) {
 	if err := view.Check(now); err != nil {
 		return Member{}, err
 	}
-	return view.membership.Member(id, now)
+	return view.accepted.membership.Member(id, now)
 }
 
 func (view RuntimeView) MemberByKey(key [32]byte, now time.Time) (Member, error) {
 	if err := view.Check(now); err != nil {
 		return Member{}, err
 	}
-	return view.membership.MemberByKey(key, now)
+	return view.accepted.membership.MemberByKey(key, now)
 }

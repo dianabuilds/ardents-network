@@ -27,7 +27,12 @@ type Generation struct {
 
 // Reserve checks the verified Credential against this original root, its actual
 // floor and any retained predecessor validity. Close waits for this reservation.
-func (root *Root) Reserve(ctx context.Context, credential publication.Credential) (*Generation, error) {
+// A successor supplies its one authenticated predecessor for reconciliation
+// under this same lock. A spent generation still takes the redaction path.
+func (root *Root) Reserve(ctx context.Context, credential publication.Credential, predecessor ...publication.Credential) (*Generation, error) {
+	if len(predecessor) > 1 || len(predecessor) == 1 && predecessor[0].Delegation().Generation == 0 {
+		return nil, errors.New("publication predecessor invalid")
+	}
 	if root == nil || ctx == nil {
 		return nil, errors.New("publication root unavailable")
 	}
@@ -50,6 +55,11 @@ func (root *Root) Reserve(ctx context.Context, credential publication.Credential
 	}
 	if floor >= value.Generation {
 		return nil, ErrConsumed
+	}
+	if len(predecessor) == 1 {
+		if err := root.checkRetired(ctx, predecessor[0]); err != nil {
+			return nil, err
+		}
 	}
 	if root.predecessor.NotAfter.After(value.NotBefore) {
 		return nil, errors.New("publication successor overlaps predecessor")

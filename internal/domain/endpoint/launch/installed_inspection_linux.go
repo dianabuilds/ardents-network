@@ -93,7 +93,7 @@ func (reader *installedFiles) inspectFixedResources(ctx context.Context, checked
 	digests := make(map[string]string)
 	for filename, name := range fixedResourceNames() {
 		mode := os.FileMode(0644)
-		if name == "ardents-text-linux-amd64" {
+		if name == "ardents-text-linux-amd64" || name == "ardents-worker-lifetime-linux-amd64" {
 			mode = 0555
 		}
 		if name == "ardents-endpoint.service" {
@@ -103,14 +103,14 @@ func (reader *installedFiles) inspectFixedResources(ctx context.Context, checked
 		if err != nil || !bytes.Equal(body, checked.files[name]) {
 			return errors.Join(ErrBinding, err)
 		}
-		if name != "ardents-text.conf" {
+		if name != "ardents-text.conf" && name != "ardents-worker-lifetime.conf" {
 			digests[filename] = digestHex(body)
 		}
 	}
 	manifest, err := canonicalJSON(struct {
 		Schema string            `json:"schema"`
 		Files  map[string]string `json:"files"`
-	}{"ardents-text-worker-artifact-v1", digests})
+	}{"ardents-text-worker-artifact-v2", digests})
 	if err != nil {
 		return err
 	}

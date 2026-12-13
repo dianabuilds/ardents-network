@@ -18,7 +18,9 @@ platform-led system-unit composition in `ardents-next`. An explicit
 `platform initialize-trust <launch> <independent-enrollment-pin>` authenticates
 the initial protected Endpoint bundle through Enrollment and establishes both
 target floors through Release. The operation uses the actual enrolled executable
-and the declared Release root. With that exact history already committed,
+and the declared Release root. Trust initialization, generation staging and
+the pre-start check each have a two-minute command deadline. An earlier caller
+deadline still applies. With that exact history already committed,
 `platform stage-endpoint` seals the generation for the platform-provided
 account and vacant mutable roots. It rejects later Release metadata, preexisting
 installation roots and nonempty mutable roots. The full original generation and
@@ -255,6 +257,16 @@ the exact batch for ordinary retry after a failed issuer exchange. Reader
 retirement discards its own incomplete batch after the Source and its issuer
 exchanges join. The reserved allocation stays consumed.
 
+For delegated issuance, Reader includes its already known Forward deficit
+when it needs a new Permission for Route Control. Each class still has a
+separate blind issuance and its own issuer presentation. A paid Permission
+exchange uses one Authorization Control and can use another for the exact
+retry after a lost reply. The holder requests two replacements when it
+holds a pair and one when a previous exchange left a third. It funds these
+rights in the pending Control batch, replacing the issuer presentation once.
+A successful refill leaves two or three Authorization Controls. The signer
+charges the full Permission before delivery, even if work is interrupted.
+
 Endpoint context composition serializes issuance admission with its retained
 Source-operation reservation, but one private issuance operation owns each
 admitted attempt's network context, cancellation, issuer presentation and
@@ -361,21 +373,28 @@ before an interruption requires a successor even if the Instance still records
 reservation and reserves physical space for the declared length in an anonymous
 file before acknowledging receipt readiness. The file remains private through
 validation. Publication binds the same open Instance and checks the history
-again before acquiring Route resources. The Publication retains the read-only source and its
-reservation until its worker and stream borrowers join. Initialization of a
-file-backed Publisher sends no snapshot payload. The original attachment
-supplies verified blocks of up to 16 KiB for each admitted stream. Each of
+again before acquiring Route resources. The Publication retains the read-only
+source and its reservation until its worker and stream borrowers join.
+
+Initialization of a file-backed Publisher sends no snapshot payload. On each
+valid worker request for more data, the Publisher starts a separate asynchronous
+read of up to 16 KiB, bounded by remaining bytes and stream credit. Each of
 the 64 active streams can have one physical read in progress. The first read
 allocates a private buffer bounded by the source length and 16 KiB, for up to
-1 MiB of retained source buffers across 64 streams. The Publisher clears each
-block after verifying its worker echo and clears the whole buffer at stream
-retirement or after joining all physical reads on shutdown. A failed source
-read retains its cause locally and discards that block before forwarding. A
-slow read keeps its own slot until it returns. On cancellation the Publisher interrupts
-the attachment and Services and joins all reads before releasing the source. The
-Publisher groups them into Service writes of up to 48 KiB and flushes the
-remaining bytes after worker EOF. The Service writer borrows its bytes from
-the existing 64 KiB queue until write completion or joined cancellation.
+1 MiB of retained source buffers across 64 streams. The Publisher verifies the
+worker echo against the block and clears it before reusing the buffer. A slow
+read retains its slot and buffer until the physical read returns, even if the
+stream closes. On cancellation the Publisher interrupts the attachment and
+Services and joins all reads before releasing the source. It retains the cause
+of any failed read locally, including a late failure, and discards the failed
+block. It clears the entire buffer at stream retirement or after joining all
+physical reads on shutdown.
+
+Each stream has 64 KiB of response credit. The Publisher groups verified bytes
+in a 48 KiB buffer and flushes any remaining bytes after worker EOF. The
+Service writer borrows the bytes until write completion or joined cancellation.
+During a full write, the remaining credit allows one verified echo of up to
+16 KiB. The Publisher holds this tail separately until the borrow ends.
 An explicit quota further bounds the reservation. Available storage and
 continuing authority bound the file. The installed Publisher always stages to disk.
 The document Publisher accepts `PublishSnapshot`; its bodyless
@@ -1221,13 +1240,21 @@ prefix refuses before fresh-byte admission. Full unread capacity applies
 backpressure without evicting bytes: the record's fresh suffix stays in one
 deferred range beyond the accepted cursor, unacknowledged, until Application
 consumption admits it into the buffer in order. Every later record is checked
-against both the buffer and that range. The peer's Terminal is final for its
+against both the buffer and that range. The deferred range uses a separate
+ring allocated on first deferral. It grows within the current read-ahead
+bound. Admission clears the transferred slots. Once empty, the ring keeps
+at most one record of capacity. Recovery and retirement clear and release
+that storage. Only live bytes count toward the receive gauge and read-ahead.
+The peer's Terminal is final for its
 direction at once and admits no later Data; only the EOF of the bytes before
 it waits for their delivery. Authenticated replacement retains both
 the received and consumed cursors and the original directional byte limit.
 Each Attachment reader additionally owns 16 KiB of private prefetch scratch and
 lazily allocates one separate record body after the envelope length passes its
-original bound. The body holds up to 16 KiB or 48 KiB of Data plus its 59-byte
+original bound. The first allocation matches that length. A larger record
+clears and replaces the body with at least twice the previous size, capped
+at the profile bound. Smaller records reuse it until the reader discards
+and clears it. The body holds up to 16 KiB or 48 KiB of Data plus its 59-byte
 body header, for 32,827 or 65,595 bytes of usable scratch in total. The Go
 allocator can round the allocations up. A complete Data record borrows the
 body until the synchronous receive commit copies its fresh bytes into the
@@ -1701,13 +1728,44 @@ issuance, and cannot overlap a predecessor for the same Target. There is no
 automatic Credential renewal route. The C0 successor rule is an implementation
 limit, not a permanent product requirement.
 
-After `CommitPublished`, the Instance root deliberately no longer retains the
-private material needed to reopen that published generation. A real
-participant restart therefore fails at `Credential()` before it could call
-`OpenBinding()`; a successor cannot begin before the predecessor's terminal
-`NotAfter`. Deleting a root or publication floor, or changing Target, is not a
-recovery procedure for that Service. A later, separately selected design may
-change this limitation, but the maintained runtime has no such recovery path.
+Consumption advances the reserved Publication floor and redacts the stored
+Instance key. Only the original live binding can still sign. Restart cannot
+recover that key or resume a Connection. After withdrawal and physical
+closure of both owners, wait until the signed predecessor `NotAfter` (UTC).
+The operator can recover this second from the original public request with
+`ardents-next publication instance-request <instance-root>`.
+
+Run `ardents-next publication instance-successor <instance-root> <publication-root> <target> <network> <not-before> <not-after>`
+with the same configured roots, lowercase hex identifiers and whole UTC
+seconds. Both actual time and the requested start must reach the predecessor
+end. Equality is allowed. Even a one-second overlap refuses. The durable
+owner takes the original exclusive lease, requires the exact spent floor
+and refuses a remaining current publication. The Instance owner checks the
+previous signed response and creates a fresh private key locally. Repeating
+the exact preparation returns the same public request. Changing the interval
+cannot replace a pending request.
+
+Transfer the decoded request for separate interactive approval by the same
+Service Authority. Use the previous issuance receipt's `record_id` for
+`ardents-custody issue-service-credential` and confirm the SHA-256 of the
+entire new request. Return only the public response to the host. Run
+`ardents-next publication instance-accept <instance-root> <response-file> <publication-root>`.
+The initial two-argument acceptance cannot accept a successor. Verification
+requires the exact request, same Authority, Target and Network, a different
+Instance key and a strictly higher generation. Acceptance leaves the floor
+unchanged. A separate publication rechecks time and history on reservation
+and burns the new generation on consumption. No live refresh window applies.
+
+Canonical v3 Instance state adds optional `publication_pair` on consumption
+and `predecessor` (one public request and signed response) during succession.
+The path digest binds the configured absolute paths across commands. It
+cannot detect complete storage replacement at those paths. The signed
+predecessor and the independently reopened decimal floor are both required.
+Older records still decode unchanged. An already consumed record without
+the pair cannot prove which history was used and stays unavailable. Older
+readers refuse extended records. There is no automatic adoption, downgrade,
+root reset or wire change. A failed post-rename sync needs independent
+reopen and exact retry before acknowledgement.
 
 ## Endpoint process contract
 

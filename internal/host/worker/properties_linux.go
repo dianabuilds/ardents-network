@@ -5,6 +5,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -22,7 +23,15 @@ func verifyPropertiesVersion(inv inventory, unit, service properties, name, role
 	if !workerUnitBindingVerified(inv, unit, service, name, role, cgroup) {
 		return errors.New("document worker unit binding is unavailable")
 	}
-	if !unit.exact("BindsTo", "as", []string{"ardents-endpoint.service"}) || !unitAfterEndpoint(unit) {
+	dependencies := []string{"ardents-endpoint.service"}
+	if inv == applicationInventory {
+		lifetime, ok := workerLifetime(name, role)
+		if !ok || !hasUnitDependency(unit, "After", lifetime.unit) {
+			return errLifetime
+		}
+		dependencies = append(dependencies, lifetime.unit)
+	}
+	if !unitDependencyList(unit, "BindsTo", dependencies...) || !unitAfterEndpoint(unit) {
 		return errors.New("document worker Endpoint lifetime binding is unavailable")
 	}
 	if !service.exact("Delegate", "b", false) || !unit.exact("DropInPaths", "as", []string{}) || !unit.exact("JoinsNamespaceOf", "as", []string{}) || !service.exact("MainPID", "u", pid) {
@@ -80,6 +89,11 @@ func sliceVerified(inv inventory, service properties) bool {
 }
 
 func verifyExec(inv inventory, service properties, role string, pid uint32) error {
+	program := "/" + inv.prefix
+	return verifyServiceExec(service, program, []string{program, "worker-" + role}, pid)
+}
+
+func verifyServiceExec(service properties, executable string, argv []string, pid uint32) error {
 	value, ok := service["ExecStartEx"]
 	var entries [][]json.RawMessage
 	if !ok || value.Type != "a(sasasttttuii)" || json.Unmarshal(value.Data, &entries) != nil || len(entries) != 1 || len(entries[0]) != 10 {
@@ -89,8 +103,8 @@ func verifyExec(inv inventory, service properties, role string, pid uint32) erro
 	var program string
 	var arguments []string
 	var observedPID uint32
-	if json.Unmarshal(parts[0], &program) != nil || program != "/"+inv.prefix || json.Unmarshal(parts[1], &arguments) != nil ||
-		len(arguments) != 2 || arguments[0] != program || arguments[1] != "worker-"+role ||
+	if json.Unmarshal(parts[0], &program) != nil || program != executable || json.Unmarshal(parts[1], &arguments) != nil ||
+		!slices.Equal(arguments, argv) ||
 		strings.TrimSpace(string(parts[2])) != "[]" || json.Unmarshal(parts[7], &observedPID) != nil || observedPID != pid {
 		return errors.New("document worker executable binding is unavailable")
 	}

@@ -7,8 +7,8 @@ import (
 	"errors"
 )
 
-// SigningTranscript validates an exact unsigned ARDCPR03 body against the
-// explicit public State context and returns its fixed-purpose signing message.
+// SigningTranscript validates the unsigned ARDCPR03 or ARDCPR04 body against
+// the public State context and binds the message to its version-specific domain.
 // It grants no State acceptance or private-key access. Authority is the pinned
 // State signer, distinct from the Admission authority carried inside the body.
 // The offline producers are Linux-only. Verification uses the same portable

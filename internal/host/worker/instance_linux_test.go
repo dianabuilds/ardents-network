@@ -11,18 +11,18 @@ import (
 func TestDocumentWorkerInventoryRetainsFailedAndActivatingInstances(t *testing.T) {
 	body := `[[["ardents-text-reader@0-12-997.service","","loaded","failed","failed","","/unit/a",0,"","/"],["ardents-text-reader@1-12-997.service","","loaded","activating","start","","/unit/b",0,"","/"]]]`
 	answer := value{Type: "a(ssssssouso)", Data: json.RawMessage(body)}
-	found, err := decodeInstances(applicationInventory, answer, "reader", "-12-997.service")
+	found, err := decodeInstances(applicationInventory, answer, "reader", "12", "997")
 	if err != nil || len(found) != 2 || found["ardents-text-reader@0-12-997.service"].Active != "failed" || found["ardents-text-reader@1-12-997.service"].Active != "activating" {
 		t.Fatalf("incomplete activation baseline: %v, %v", found, err)
 	}
 	for _, invalid := range []string{"null", "[null]", strings.Replace(body, "@1-12-997", "@1-13-997", 1), strings.Replace(body, "@1-12-997", "@0-12-997", 1), strings.Replace(body, `"activating"`, `null`, 1)} {
 		answer.Data = json.RawMessage(invalid)
-		if _, err := decodeInstances(applicationInventory, answer, "reader", "-12-997.service"); err == nil {
+		if _, err := decodeInstances(applicationInventory, answer, "reader", "12", "997"); err == nil {
 			t.Fatal("ambiguous or incomplete system inventory admitted")
 		}
 	}
 	answer.Data = json.RawMessage(`[[]]`)
-	if found, err := decodeInstances(applicationInventory, answer, "reader", "-12-997.service"); err != nil || found == nil || len(found) != 0 {
+	if found, err := decodeInstances(applicationInventory, answer, "reader", "12", "997"); err != nil || found == nil || len(found) != 0 {
 		t.Fatal("valid empty baseline refused")
 	}
 }
@@ -77,7 +77,7 @@ func TestDocumentWorkerInventoryWaitsForExactQueuedStart(t *testing.T) {
 		{"failed", strings.Replace(pending, `"inactive"`, `"failed"`, 1), false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			observed, err := decodeInstances(applicationInventory, value{Type: "a(ssssssouso)", Data: json.RawMessage(test.body)}, "reader", "-12-997.service")
+			observed, err := decodeInstances(applicationInventory, value{Type: "a(ssssssouso)", Data: json.RawMessage(test.body)}, "reader", "12", "997")
 			var got string
 			if err == nil {
 				got, _, err = selectNewInstance(listing{}, observed, "")
@@ -96,15 +96,15 @@ func TestStreamWorkerInventoryIsSeparateFromText(t *testing.T) {
 	const streamName = "ardents-stream-qualification-reader@0-12-997.service"
 	body := `[[["` + streamName + `","","loaded","activating","start","","/unit/a",0,"","/"]]]`
 	answer := value{Type: "a(ssssssouso)", Data: json.RawMessage(body)}
-	found, err := decodeInstances(streamInventory, answer, "reader", "-12-997.service")
+	found, err := decodeInstances(streamInventory, answer, "reader", "12", "997")
 	if err != nil || len(found) != 1 || found[streamName].Active != "activating" {
 		t.Fatalf("qualification activation baseline refused: %v, %v", found, err)
 	}
-	if _, err := decodeInstances(applicationInventory, answer, "reader", "-12-997.service"); err == nil {
+	if _, err := decodeInstances(applicationInventory, answer, "reader", "12", "997"); err == nil {
 		t.Fatal("text inventory admitted a qualification unit")
 	}
 	textBody := `[[["ardents-text-reader@0-12-997.service","","loaded","active","running","","/unit/a",0,"","/"]]]`
-	if _, err := decodeInstances(streamInventory, value{Type: "a(ssssssouso)", Data: json.RawMessage(textBody)}, "reader", "-12-997.service"); err == nil {
+	if _, err := decodeInstances(streamInventory, value{Type: "a(ssssssouso)", Data: json.RawMessage(textBody)}, "reader", "12", "997"); err == nil {
 		t.Fatal("stream inventory admitted an ordinary text unit")
 	}
 }
@@ -129,6 +129,27 @@ func TestDocumentWorkerInventoryRetainsQueuedCandidate(t *testing.T) {
 	} {
 		if _, _, err := selectNewInstance(before, after, candidate); err == nil {
 			t.Fatal("candidate disappearance, substitution or ambiguity admitted")
+		}
+	}
+}
+
+func TestDocumentWorkerListingBindsSystemd259Peer(t *testing.T) {
+	for _, tc := range []struct {
+		instance string
+		valid    bool
+	}{
+		{"0-8-12-997", true}, {"0-8-12_345-997", true},
+		{"0-12-9_12-997", false}, {"0-8-112_345-997", false}, {"0-8-12_345-1997", false},
+	} {
+		name := "ardents-text-reader@" + tc.instance + ".service"
+		row := []any{name, "", "loaded", "active", "running", "", "/unit/a", 0, "", "/"}
+		body, err := json.Marshal([][][]any{{row}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		units, err := decodeInstances(applicationInventory, value{Type: "a(ssssssouso)", Data: body}, "reader", "12", "997")
+		if tc.valid != (err == nil) || (tc.valid && units[name].Active != "active") {
+			t.Errorf("%s: listing=%v err=%v", name, units, err)
 		}
 	}
 }

@@ -361,6 +361,9 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		}
 		return allowedStandardImport(dependency)
 	}
+	if source == "cmd/ardents-worker-lifetime/command.go" && localImport {
+		return local == "internal/host/worker"
+	}
 	if source == "cmd/ardents-next/enrollment.go" && localImport {
 		return local == "internal/domain/enrollment"
 	}
@@ -491,6 +494,9 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		return false
 	}
 	if !inZone {
+		if source == "tests/e2e/service/publication_consumption_linux_test.go" && (dependency == modulePath+"/internal/domain/publication/durable" || dependency == modulePath+"/internal/domain/publication/instance") {
+			return true
+		}
 		if (source == "tests/e2e/service/service_custody_process_linux_test.go" || source == "tests/e2e/service/headless_instance_acquisition_process_test.go") && dependency == modulePath+"/internal/domain/publication" {
 			return true
 		}

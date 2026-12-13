@@ -107,7 +107,7 @@ func Listen(ctx context.Context, config ReceiverConfig) (*Receiver, error) {
 	}
 	child, cancel := context.WithCancel(ctx)
 	r := &Receiver{config: config, ctx: child, cancel: cancel, connections: make(map[net.Conn]struct{}), done: make(chan struct{}), queues: framing.NewBudget(64 << 20), bootstrap: bootstrap.NewBudget()}
-	r.joins = pairing.NewPairing(r.record)
+	r.joins = r.newJoinPairing()
 	if issuerDuty || authorizationDuty {
 		r.issuerWork = make(chan struct{}, 1)
 		r.issuerWaiting = make(chan struct{}, 1)
@@ -538,18 +538,51 @@ func (r *Receiver) setOuterDeadline(conn net.Conn, deadline time.Time) error {
 func (r *Receiver) finishSession(s *framing.Session) error {
 	err := s.Close()
 	if physical := s.PhysicalFailure(); physical != nil {
-		evidence := physical
-		r.mu.Lock()
-		for accepted := range r.acceptedFrames {
-			if accepted.OwnsPeerPhysicalFailure(physical) {
-				evidence = &acceptedPeerFailure{cause: physical, session: accepted}
-				break
-			}
-		}
-		r.mu.Unlock()
-		r.recordWithPeerEvidence(fmt.Errorf("route receiving framing retirement: %w", physical), evidence)
+		r.recordWithPeerEvidence(fmt.Errorf("route receiving framing retirement: %w", physical), r.frameEvidence(physical))
 	}
 	return err
+}
+
+// Pairing retains the lower lane's CLOSE as well as the enclosing Session.
+// Both sides are still tracked until Serve returns. Keep the original result
+// and check each side's physical owner before either handler can leave.
+func (r *Receiver) newJoinPairing() *pairing.Pairing {
+	return pairing.NewPairing(func(err error) {
+		if err != nil {
+			r.recordWithPeerEvidence(err, r.frameEvidence(err))
+		}
+	})
+}
+
+func (r *Receiver) frameEvidence(err error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.frameEvidenceLocked(err)
+}
+
+func (r *Receiver) frameEvidenceLocked(err error) error {
+	for accepted := range r.acceptedFrames {
+		if accepted.OwnsPeerPhysicalFailure(err) {
+			return &acceptedPeerFailure{cause: err, session: accepted}
+		}
+	}
+	// A paired result can contain one physical failure from each Carrier.
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return err
+	}
+	children := joined.Unwrap()
+	if len(children) == 0 {
+		return err
+	}
+	evidence := make([]error, len(children))
+	for i, child := range children {
+		if child == nil {
+			return err
+		}
+		evidence[i] = r.frameEvidenceLocked(child)
+	}
+	return errors.Join(evidence...)
 }
 
 func (r *Receiver) trackAcceptedSession(s *framing.Session) func() {

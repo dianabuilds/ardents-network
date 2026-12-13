@@ -13,7 +13,7 @@ type workerReadResult struct {
 
 // readWorkerOutput is the opposite direction from readWorkerFrame: the worker
 // cannot OPEN a Service stream, and only it can announce a bounded RESULT.
-func readWorkerOutput(input io.Reader) (workerFrame, error) {
+func readWorkerOutput(input io.Reader, blocks *snapshotBuffers) (workerFrame, error) {
 	var header [9]byte
 	if _, err := io.ReadFull(input, header[:]); err != nil {
 		return workerFrame{}, err
@@ -23,7 +23,13 @@ func readWorkerOutput(input io.Reader) (workerFrame, error) {
 	if !valid {
 		return workerFrame{}, errors.New("document worker output frame is invalid")
 	}
-	frame := workerFrame{kind: kind, id: id, body: make([]byte, size)}
+	frame := workerFrame{kind: kind, id: id}
+	if blocks != nil && kind == 2 {
+		body, err := blocks.read(input, size)
+		frame.body = body
+		return frame, err
+	}
+	frame.body = make([]byte, size)
 	if _, err := io.ReadFull(input, frame.body); err != nil {
 		return workerFrame{}, err
 	}

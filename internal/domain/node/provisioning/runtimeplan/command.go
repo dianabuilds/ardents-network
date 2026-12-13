@@ -56,6 +56,8 @@ func preparePlanFlags(role string, args []string) (map[string]string, error) {
 	}
 	switch role {
 	case "forwarding", "join":
+	case "authorization":
+		allowed["signer-inventory"], allowed["enrollment-root"] = true, true
 	case "descriptor":
 		allowed["descriptor-root"] = true
 	case "introduction":

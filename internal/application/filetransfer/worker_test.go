@@ -237,3 +237,28 @@ func TestPublisherRejectsOnlyMalformedDocumentStream(t *testing.T) {
 		})
 	}
 }
+
+func TestPublisherWorkerJoinsBlockedOutputOnInputFailure(t *testing.T) {
+	peer, done := startDocumentWorker(t, filetransferapp.PublisherWorker, make([]byte, 64<<10))
+	// Leave the writer blocked inside its first frame while input continues.
+	writeWorkerWire(t, peer, 1, 1, nil)
+	writeWorkerWire(t, peer, 4, 1, nil)
+	var first [1]byte
+	if _, err := io.ReadFull(peer, first[:]); err != nil || first[0] != 2 {
+		t.Fatalf("first DATA byte %d: %v", first[0], err)
+	}
+	for id := uint32(3); id <= 41; id += 2 {
+		writeWorkerWire(t, peer, 1, id, nil)
+		writeWorkerWire(t, peer, 4, id, nil)
+	}
+	writeWorkerWire(t, peer, 5, 1, []byte{0})
+	writeWorkerWire(t, peer, 5, 1, []byte{0})
+	select {
+	case err := <-done:
+		if err == nil || err.Error() != "document worker stream is unsolicited" {
+			t.Fatalf("lost input failure: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("worker did not interrupt and join blocked output")
+	}
+}

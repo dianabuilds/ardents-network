@@ -105,6 +105,31 @@ func TestAcceptedStateRejectsMixedGenerationsAndProfiles(t *testing.T) {
 	if err := view.MatchDuty(duty, records[0].ValidUntil); err == nil {
 		t.Fatal("expired member retained duty authority under a live profile")
 	}
+	t.Run("independent observation times", func(t *testing.T) {
+		expiry := records[0].ValidUntil
+		clock, err := network.ConfirmTime(network.ClockEvidence{Wall: expiry, Independent: expiry}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		later, err := accepted.Observe(clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// An earlier caller time must not revive a member that had expired
+		// when the later view was created.
+		if _, err := later.Member(duty.NodeID, now); err == nil {
+			t.Fatal("expired member found by ID")
+		}
+		if _, err := later.MemberByKey(duty.PublicKey, now); err == nil {
+			t.Fatal("expired member found by key")
+		}
+		if later.Members()[0].Current(now) || later.MatchDuty(duty, now) == nil {
+			t.Fatal("expired member regained duty")
+		}
+		if !view.Members()[0].Current(now) || view.MatchDuty(duty, now) != nil {
+			t.Fatal("later observation changed the earlier view")
+		}
+	})
 	duty.RecordGeneration++
 	if err := view.MatchDuty(duty, now); err == nil {
 		t.Fatal("old assignment accepted")
@@ -306,6 +331,53 @@ func TestRuntimeIdentityAccessorsEqualCopiedProfileFacts(t *testing.T) {
 	if zero.ProfileBinding() != (network.ProfileBinding{}) || zero.IssuerNodeID() != [32]byte{} ||
 		zero.ProfileBinding() != zero.Profile().ProfileBinding || zero.IssuerNodeID() != zero.Profile().IssuerNodeID {
 		t.Fatal("zero observation exposed identity facts")
+	}
+}
+
+func TestRecoveryDutiesBindAuthorityAndEveryMember(t *testing.T) {
+	now := time.Unix(1800000000, 0).UTC()
+	binding := membershipProfile(now)
+	epoch := network.EpochFacts{Network: binding.Network, Number: binding.Epoch, Digest: binding.EpochDigest, ValidFrom: binding.NotBefore, ValidUntil: binding.NotAfter}
+	bind := func(change string) network.AcceptedState {
+		t.Helper()
+		roles, records := membershipInputs(now)
+		p := network.ProfileFacts{ProfileBinding: binding, IssuanceAuthorityKey: [32]byte{7},
+			IssuerNodeID: records[0].NodeID, IssuerDutyGeneration: records[0].Generation,
+			TokenKeys: []network.TokenKey{{WindowStart: now, Class: 1}}}
+		switch change {
+		case "authority":
+			p.IssuanceAuthorityKey[0]++
+		case "carrier":
+			records[0].CarrierProfile = "ardents-carrier-quic-v2"
+		case "family":
+			records[0].FamilyID[0]++
+		case "generation":
+			records[0].Generation++
+			roles[0].Generation++
+			p.IssuerDutyGeneration++
+		case "token window":
+			p.TokenKeys[0].WindowStart = now.Add(time.Hour)
+		}
+		m, err := network.BindMembership(binding, roles, records)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := network.BindAcceptedState(epoch, binding.Generation, p, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	old := bind("")
+	for _, change := range []string{"authority", "carrier", "family", "generation", "token window"} {
+		next := bind(change)
+		if old.SameRecoveryDuties(&next) != (change == "token window") {
+			t.Errorf("unexpected recovery decision for %s", change)
+		}
+	}
+	var empty network.AcceptedState
+	if empty.SameRecoveryDuties(&empty) || old.SameRecoveryDuties(nil) {
+		t.Fatal("unbound duties matched")
 	}
 }
 

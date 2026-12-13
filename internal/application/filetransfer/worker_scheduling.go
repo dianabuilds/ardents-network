@@ -4,36 +4,38 @@ import "encoding/binary"
 
 // nextFrame schedules one available frame per stream in round-robin order.
 // Snapshot/result slices are shared immutable data, never copied per Connection.
-func (owner *workerMultiplexer) nextFrame() (workerFrame, bool) {
+func (owner *workerMultiplexer) nextFrame() (int, workerFrame, bool) {
 	if owner.readerResult && !owner.resultAnnounced {
+		// Reader terminal processing replaces its sole stream (1) with RESULT (2).
 		if result := owner.streams[2]; result != nil {
-			return workerFrame{kind: 6, id: 2, body: result.header, current: result}, true
+			return 0, workerFrame{kind: 6, id: 2, body: result.header, current: result}, true
 		}
 	}
 	for offset := range len(owner.order) {
-		stream := owner.streams[owner.order[(owner.cursor+offset)%len(owner.order)]]
+		index := (owner.cursor + offset) % len(owner.order)
+		stream := owner.streams[owner.order[index]]
 		if stream.rejected {
 			if !stream.closeSent {
-				return workerFrame{kind: 5, id: stream.id, body: []byte{1}, current: stream}, true
+				return index, workerFrame{kind: 5, id: stream.id, body: []byte{1}, current: stream}, true
 			}
 			continue
 		}
 		if stream.id%2 == 1 && stream.receiveCredit < workerCredit && !stream.receivedEOF {
 			body := make([]byte, 4)
 			binary.BigEndian.PutUint32(body, workerCredit-stream.receiveCredit)
-			return workerFrame{kind: 3, id: stream.id, body: body, current: stream}, true
+			return index, workerFrame{kind: 3, id: stream.id, body: body, current: stream}, true
 		}
 		if !stream.ready || stream.sentEOF {
 			continue
 		}
 		if owner.initial.sourced && len(stream.output) == 0 && !stream.sourceEnded {
 			if stream.sendCredit > 0 && !stream.sourceWaiting {
-				return workerFrame{kind: sourceRequestFrame, id: stream.id, current: stream}, true
+				return index, workerFrame{kind: sourceRequestFrame, id: stream.id, current: stream}, true
 			}
 			continue
 		}
 		if stream.offset == len(stream.header)+len(stream.output) {
-			return workerFrame{kind: 4, id: stream.id, current: stream}, true
+			return index, workerFrame{kind: 4, id: stream.id, current: stream}, true
 		}
 		if stream.sendCredit == 0 {
 			continue
@@ -45,13 +47,21 @@ func (owner *workerMultiplexer) nextFrame() (workerFrame, bool) {
 			body = stream.output[stream.offset-len(stream.header):]
 		}
 		length := min(len(body), workerFrameLimit, int(stream.sendCredit))
-		return workerFrame{kind: 2, id: stream.id, body: body[:length], current: stream}, true
+		return index, workerFrame{kind: 2, id: stream.id, body: body[:length], current: stream}, true
 	}
-	return workerFrame{}, false
+	return 0, workerFrame{}, false
 }
 
-func (owner *workerMultiplexer) sent(frame workerFrame) {
-	stream := owner.streams[frame.id]
+// A source reply fits a single DATA frame by the receive credit check.
+// Only the writer (or shutdown after its join) releases a committed frame.
+func (owner *workerMultiplexer) releaseOutput(frame workerFrame) {
+	if owner.initial.sourced && frame.kind == 2 {
+		owner.blocks.release(frame.body)
+	}
+}
+
+func (owner *workerMultiplexer) sent(frame workerFrame, index int) {
+	stream := frame.current
 	switch frame.kind {
 	case 2:
 		stream.offset += len(frame.body)
@@ -73,10 +83,5 @@ func (owner *workerMultiplexer) sent(frame workerFrame) {
 		owner.resultAnnounced = true
 		stream.header = nil
 	}
-	for index, id := range owner.order {
-		if id == frame.id {
-			owner.cursor = index + 1
-			return
-		}
-	}
+	owner.cursor = index + 1
 }

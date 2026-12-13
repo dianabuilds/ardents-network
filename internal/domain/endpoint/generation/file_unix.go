@@ -137,7 +137,7 @@ func ownedFile(info os.FileInfo) bool {
 func fileMode(name string) (os.FileMode, bool) {
 	for _, allowed := range Names() {
 		if name == allowed {
-			if name == "ardents-linux-amd64" || name == "ardents-text-linux-amd64" {
+			if name == "ardents-linux-amd64" || name == "ardents-text-linux-amd64" || name == "ardents-worker-lifetime-linux-amd64" {
 				return 0555, true
 			}
 			return 0640, true

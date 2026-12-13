@@ -60,19 +60,26 @@ func FactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts {
 	if profile.PermissionSignerKey != [32]byte{} || profile.ScheduleSignerKey != [32]byte{} || profile.AuthorizationNodeID != [32]byte{} {
 		return AuthorityFacts{}
 	}
-	return IssuerFactsFromNetworkProfile(profile)
+	return copyAuthorityFacts(profile)
 }
 
 // IssuerFactsFromNetworkProfile carries the independent signer pin to the
 // Issuer. The retained ledger verifies the original offline certificate.
 // Callers obtain the profile from their current Network observation.
 func IssuerFactsFromNetworkProfile(profile network.ProfileFacts) AuthorityFacts {
-	delegated := profile.PermissionSignerKey != [32]byte{} || profile.ScheduleSignerKey != [32]byte{} || profile.AuthorizationNodeID != [32]byte{}
-	if delegated && (profile.PermissionSignerKey == [32]byte{} || profile.ScheduleSignerKey == [32]byte{} || profile.AuthorizationNodeID == [32]byte{} ||
+	if profile.PermissionSignerKey == [32]byte{} {
+		// The hourly projection also rejects a partial delegation.
+		return FactsFromNetworkProfile(profile)
+	}
+	if profile.ScheduleSignerKey == [32]byte{} || profile.AuthorizationNodeID == [32]byte{} ||
 		profile.AuthorizationNodeID == profile.IssuerNodeID || profile.ScheduleSignerKey == profile.PermissionSignerKey || profile.PermissionSignerKey == profile.IssuanceAuthorityKey ||
-		profile.ScheduleSignerKey == profile.IssuanceAuthorityKey) {
+		profile.ScheduleSignerKey == profile.IssuanceAuthorityKey {
 		return AuthorityFacts{}
 	}
+	return copyAuthorityFacts(profile)
+}
+
+func copyAuthorityFacts(profile network.ProfileFacts) AuthorityFacts {
 	if len(profile.TokenKeys) > len((AuthorityFacts{}).TokenKeys) {
 		return AuthorityFacts{}
 	}

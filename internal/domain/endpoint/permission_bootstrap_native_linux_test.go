@@ -60,7 +60,7 @@ func writePermissionTestFile(t *testing.T, path string, raw []byte) {
 func TestPermissionSignerThroughBootstrap(t *testing.T) {
 	build := processfixture.CommandBuild{Repository: "../../..", Name: "ardents-next"}
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
-		for _, mode := range []string{"exact-replay", "automatic"} {
+		for _, mode := range []string{"exact-replay", "underfunded", "automatic"} {
 			t.Run(string(carrier)+"/"+mode, func(t *testing.T) {
 				root := t.TempDir()
 				spec, issuerPlan, _ := networkfixture.PrepareNetworkGenesis(t, root)
@@ -243,6 +243,9 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					}
 					if n == authorizer.NodeID {
 						plan["permission_signer_root"] = signerRoot
+						if mode == "underfunded" {
+							plan["work"] = hosting.Traffic{Tx: 1, Rx: 1}
+						}
 					}
 					raw, err := json.Marshal(plan)
 					if err != nil {
@@ -275,7 +278,7 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					return funding.NetworkFacts(v)
 				}
 				authority := funding.Observe(owner.CurrentRuntime, owner.CurrentRuntimeWitness, funding.PresentationGuard(owner.CurrentRuntime))
-				if mode == "exact-replay" {
+				if mode != "automatic" {
 					budget := openReceivingFixtureBudget(t)
 					exchange := func(intent authorization.Intent, key ed25519.PrivateKey) ([]byte, error) {
 						end := time.Now().Add(bootstrap.Lifetime).UTC().Truncate(time.Second)
@@ -298,6 +301,16 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 						t.Fatal(err)
 					}
 					receipt, err := exchange(intent, oldKey)
+					if mode == "underfunded" {
+						if err == nil || len(receipt) != 0 {
+							t.Fatal("underfunded Bootstrap produced an activation")
+						}
+						current, readErr := os.ReadFile(filepath.Join(enrollment, "current"))
+						if readErr != nil || !bytes.Equal(current, guard) {
+							t.Fatal("underfunded Bootstrap changed signer checkpoint", readErr)
+						}
+						return
+					}
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -440,6 +453,11 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					obtain := func(ctx context.Context, f admission.AuthorityFacts, holder [32]byte, maxima [3]uint32, cold bool, exchange funding.PermissionExchange) (admission.Permission, error) {
 						if !cold {
 							warm++
+							// The first paid grant is replayed. The next two replenish
+							// both controls in one batch, then reuse the spare.
+							if warm == 2 && maxima != [3]uint32{4, 2, 0} || warm == 3 && maxima != [3]uint32{3, 2, 0} {
+								t.Fatalf("paid grant %d requested %v", warm, maxima)
+							}
 						}
 						return session.obtain(ctx, f, holder, maxima, cold, func(ctx context.Context, prove role.PermissionProof) ([]byte, error) {
 							raw, err := exchange(ctx, prove)
@@ -474,6 +492,14 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					}
 					if warm != 1 {
 						t.Fatalf("expected one paid successor on retained Source, got %d", warm)
+					}
+					// Each additional opening needs another Forward for each
+					// original parent, even when the two legs coincide.
+					if err := flow.PrepareInitialOpening(t.Context(), retained, retained); err != nil {
+						t.Fatal("paid opening after lost grant reply", err)
+					}
+					if err := flow.PrepareInitialOpening(t.Context(), retained, retained, retained); err != nil || warm != 3 {
+						t.Fatal("paid opening with spare Control", warm, err)
 					}
 					if err := paid.Close(); err != nil {
 						t.Fatal(err)

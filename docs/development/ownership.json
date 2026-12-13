@@ -76,6 +76,7 @@
         "internal/application/endpointstream/",
         "internal/host/console/",
         "internal/application/filetransfer/",
+        "cmd/ardents-worker-lifetime/",
         "packaging/document-worker/",
         "tests/qualification/document-worker-policy/"
       ],
@@ -96,6 +97,7 @@
       "owner": "text-application",
       "include_prefixes": [
         "internal/application/filetransfer/",
+        "cmd/ardents-worker-lifetime/",
         "packaging/document-worker/",
         "tests/qualification/document-worker-policy/"
       ],

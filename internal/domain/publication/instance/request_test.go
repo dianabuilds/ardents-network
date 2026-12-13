@@ -15,7 +15,11 @@ import (
 
 // External Authority issuance is fixture input, not a maintained signing API.
 func fixtureResponse(request publication.RequestView, generation uint64, caps uint32) []byte {
-	authority := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x11}, 32))
+	return fixtureAuthorityResponse(request, generation, caps, 0x11)
+}
+
+func fixtureAuthorityResponse(request publication.RequestView, generation uint64, caps uint32, seed byte) []byte {
+	authority := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, 32))
 	public := authority.Public().(ed25519.PublicKey)
 	target := sha256.Sum256(append([]byte("ardents-service-target-v3\x00"), public...))
 	raw := append([]byte{0, 3}, public...)

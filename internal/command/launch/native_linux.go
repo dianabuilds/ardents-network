@@ -20,12 +20,18 @@ func Run(ctx context.Context, args []string, out io.Writer) int {
 	if ctx == nil || ctx.Err() != nil || os.Geteuid() != 0 || len(args) < 2 {
 		return 2
 	}
+	// Trust initialization, staging and pre-start verification authenticate the
+	// signed distribution. Unit rendering has a separate, shorter budget.
+	timeout := 2 * time.Minute
+	if args[0] == "unit" {
+		timeout = 30 * time.Second
+	}
+	bounded, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	if args[0] == "stage-endpoint" {
 		if len(args) != 2 && len(args) != 3 {
 			return 2
 		}
-		bounded, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		defer cancel()
 		var err error
 		if len(args) == 3 {
 			err = endpointlaunch.StagePlatformReplacement(bounded, args[1], args[2])
@@ -44,8 +50,6 @@ func Run(ctx context.Context, args []string, out io.Writer) int {
 	if (args[0] != "unit" && args[0] != "check" && !initial) || (args[0] == "unit" && len(args) != 2) || (args[0] != "unit" && len(args) != 3) {
 		return 2
 	}
-	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	files := &artifacts.PlatformInputs{}
 	err := executePlatformCheck(bounded, args, out, files)
 	err = errors.Join(err, files.Close(), bounded.Err())

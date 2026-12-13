@@ -28,7 +28,10 @@ const logLimit = 16 << 20
 const recordLimit = 4 << 20
 const lineLimit = 16 << 10
 
+type captureWrite func(*os.File, []byte) (int, error)
+
 type boundedFile struct {
+	write                   captureWrite
 	file                    *os.File
 	limit, written, dropped int64
 	failure                 error
@@ -42,7 +45,7 @@ func (f *boundedFile) Write(body []byte) (int, error) {
 	}
 	written := 0
 	if len(body) > 0 && f.failure == nil {
-		n, err := f.file.Write(body)
+		n, err := f.write(f.file, body)
 		written = n
 		f.written += int64(n)
 		if err != nil {
@@ -69,7 +72,7 @@ func openBounded(dir, name string, limit int64) (*boundedFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &boundedFile{file: f, limit: limit}, nil
+	return &boundedFile{write: (*os.File).Write, file: f, limit: limit}, nil
 }
 
 type event struct {
@@ -173,14 +176,6 @@ func project(body []byte) (event, string) {
 	return e, ""
 }
 func (p *projection) line(body []byte) {
-	// go test -json wraps product output. Unwrap only its string Output, never arbitrary fields.
-	var wrapper struct {
-		Action string
-		Output string
-	}
-	if json.Unmarshal(body, &wrapper) == nil && wrapper.Action == "output" {
-		body = []byte(strings.TrimSpace(wrapper.Output))
-	}
 	e, reason := project(body)
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -217,6 +212,8 @@ func (p *projection) line(body []byte) {
 	}
 }
 func drain(reader io.Reader, raw *boundedFile, p *projection, stdout bool) error {
+	lines := make(testLines)
+	defer lines.finishAll(p)
 	buffer := bufio.NewReaderSize(reader, lineLimit)
 	line := make([]byte, 0, lineLimit)
 	oversized := false
@@ -246,11 +243,10 @@ func drain(reader io.Reader, raw *boundedFile, p *projection, stdout bool) error
 		}
 		if err != bufio.ErrBufferFull {
 			if oversized {
-				p.mu.Lock()
-				p.summary.OversizedLines++
-				p.mu.Unlock()
+				lines.finishAll(p)
+				p.oversized()
 			} else if len(bytes.TrimSpace(line)) > 0 {
-				p.line(bytes.TrimSpace(line))
+				lines.accept(p, bytes.TrimSpace(line))
 			}
 			line = line[:0]
 			oversized = false
@@ -264,10 +260,14 @@ func drain(reader io.Reader, raw *boundedFile, p *projection, stdout bool) error
 	}
 }
 
-func supervise(dir, source string, command []string, timeout time.Duration, raw bool, conditions reportConditions) (outcome error) {
+func supervise(dir, source string, command []string, timeout time.Duration, raw bool, conditions reportConditions) error {
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(signalCtx, timeout)
+	return capture(signalCtx, dir, source, command, timeout, raw, conditions, (*os.File).Write)
+}
+
+func capture(parent context.Context, dir, source string, command []string, timeout time.Duration, raw bool, conditions reportConditions, write captureWrite) (outcome error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	p := &projection{summary: summary{Started: time.Now().UTC(), ExitCode: -1, Counts: map[string]uint64{}, Peak: map[string]float64{}}}
 	terminalWritten := false
@@ -314,6 +314,7 @@ func supervise(dir, source string, command []string, timeout time.Duration, raw 
 		return err
 	}
 	defer func() { outcome = errors.Join(outcome, samples.Close()) }()
+	events.write, samples.write = write, write
 	p.events = events
 	var stdoutRaw, stderrRaw *boundedFile
 	if raw {
@@ -360,59 +361,18 @@ func supervise(dir, source string, command []string, timeout time.Duration, raw 
 	drains := make(chan error, 2)
 	go func() { drains <- drain(stdoutR, stdoutRaw, p, true) }()
 	go func() { drains <- drain(stderrR, stderrRaw, p, false) }()
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	var commandErr error
-	waiting := true
-	for waiting {
-		select {
-		case commandErr = <-done:
-			waiting = false
-		case <-ctx.Done():
-			p.mu.Lock()
-			p.summary.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
-			p.summary.Interrupted = !p.summary.TimedOut
-			p.mu.Unlock()
-			syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-			timer := time.NewTimer(3 * time.Second)
-			select {
-			case commandErr = <-done:
-				if !timer.Stop() {
-					<-timer.C
-				}
-			case <-timer.C:
-				syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-				commandErr = <-done
-			}
-			waiting = false
-		case at := <-tick.C:
-			if err := p.snapshot(dir); err != nil {
-				p.mu.Lock()
-				p.summary.CaptureIncomplete = true
-				p.mu.Unlock()
-			}
-			sample, sampleErr := sampleGroup(cmd.Process.Pid, at)
-			p.mu.Lock()
-			if sampleErr != nil {
-				p.summary.SampleFailures++
-			} else {
-				p.summary.Samples++
-			}
-			p.mu.Unlock()
-			if sampleErr == nil {
-				body, _ := json.Marshal(sample)
-				samples.Write(append(body, '\n'))
-				p.mu.Lock()
-				p.summary.SampleDroppedBytes = samples.dropped
-				p.summary.CaptureIncomplete = p.summary.CaptureIncomplete || samples.dropped > 0 || samples.failure != nil
-				p.mu.Unlock()
-			}
-		}
-	}
-	// A child may exit while descendants still hold pipes; kill the owned group and bound draining.
-	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	// Keep the group leader waitable until all group signals and observations
+	// are over. Neither the stop path nor its grace timer touches the projection.
+	observe, stop := context.WithCancel(ctx)
+	collected := make(chan error, 1)
+	go func() {
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		collected <- p.collectSamples(observe, dir, cmd.Process.Pid, samples, write, tick.C, os.ReadFile)
+	}()
+	stopErr := stopGroup(ctx, cmd.Process.Pid, stop)
+	collectionErr := <-collected
+	commandErr := cmd.Wait()
 	var drainErr error
 	for range 2 {
 		select {
@@ -436,7 +396,11 @@ func supervise(dir, source string, command []string, timeout time.Duration, raw 
 		p.summary.Interrupted = !p.summary.TimedOut
 	}
 	p.summary.Finished = time.Now().UTC()
-	p.summary.ExitCode = cmd.ProcessState.ExitCode()
+	if cmd.ProcessState != nil {
+		p.summary.ExitCode = cmd.ProcessState.ExitCode()
+	} else {
+		p.summary.CaptureIncomplete = true
+	}
 	if stdoutRaw != nil {
 		p.summary.RawDroppedBytes = stdoutRaw.dropped + stderrRaw.dropped
 	}
@@ -450,14 +414,120 @@ func supervise(dir, source string, command []string, timeout time.Duration, raw 
 	if stdoutRaw != nil {
 		closeErr = errors.Join(closeErr, stdoutRaw.Close(), stderrRaw.Close())
 	}
-	p.summary.CaptureIncomplete = p.summary.CaptureIncomplete || closeErr != nil
+	captureErr := errors.Join(stopErr, collectionErr, closeErr)
+	p.summary.CaptureIncomplete = p.summary.CaptureIncomplete || captureErr != nil
 	terminalWritten = true
-	summaryErr := errors.Join(closeErr, writeJSON(filepath.Join(dir, "summary.json"), p.summary))
+	summaryErr := errors.Join(captureErr, writeJSON(filepath.Join(dir, "summary.json"), p.summary))
 	fmt.Printf("evidence: %s; exit=%d timeout=%t incomplete=%t\n", dir, p.summary.ExitCode, p.summary.TimedOut, p.summary.CaptureIncomplete)
 	if p.summary.TimedOut || p.summary.Interrupted || p.summary.CaptureIncomplete {
 		return errors.Join(commandErr, drainErr, summaryErr, errors.New("diagnostic run failed, interrupted, or incomplete"))
 	}
 	return errors.Join(commandErr, drainErr, summaryErr)
+}
+
+// Observe exit without reaping. Linux accepts a null siginfo pointer for
+// waitid. WNOWAIT keeps the leader PID (and thus the group ID) reserved
+// until the sole cmd.Wait in capture, even if every descendant has exited.
+func observeExit(pid int) error {
+	const pPID = 1
+	for {
+		_, _, errno := syscall.Syscall6(syscall.SYS_WAITID, pPID, uintptr(pid), 0, syscall.WEXITED|syscall.WNOWAIT, 0, 0)
+		switch errno {
+		case syscall.EINTR:
+			continue
+		case 0:
+			return nil
+		default:
+			return errno
+		}
+	}
+}
+
+func stopGroup(ctx context.Context, pid int, stopSampling context.CancelFunc) error {
+	exited := make(chan error, 1)
+	go func() {
+		err := observeExit(pid)
+		// Close admission before publishing exit, independently of group cleanup.
+		stopSampling()
+		exited <- err
+	}()
+	var termErr, exitErr error
+	select {
+	case exitErr = <-exited:
+	case <-ctx.Done():
+		termErr = signalGroup(pid, syscall.SIGTERM)
+		timer := time.NewTimer(3 * time.Second)
+		defer timer.Stop()
+		select {
+		case exitErr = <-exited:
+		case <-timer.C:
+			killErr := signalGroup(pid, syscall.SIGKILL)
+			return errors.Join(termErr, killErr, <-exited)
+		}
+	}
+	// With no waitable child the number is no longer ours. Otherwise remove
+	// any descendants still holding output pipes, including on normal exit.
+	if errors.Is(exitErr, syscall.ECHILD) {
+		return errors.Join(termErr, exitErr)
+	}
+	return errors.Join(termErr, exitErr, signalGroup(pid, syscall.SIGKILL))
+}
+
+func signalGroup(pid int, sig syscall.Signal) error {
+	err := syscall.Kill(-pid, sig)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return err
+}
+
+func (p *projection) collectSamples(ctx context.Context, dir string, group int, samples *boundedFile, write captureWrite, ticks <-chan time.Time, readFile func(string) ([]byte, error)) error {
+	var liveErr, groupErr error
+	for {
+		select {
+		case <-ctx.Done():
+			return errors.Join(liveErr, groupErr)
+		case at := <-ticks:
+			if ctx.Err() != nil {
+				return errors.Join(liveErr, groupErr)
+			}
+			if err := p.snapshot(dir, write); err != nil {
+				if liveErr == nil {
+					liveErr = err
+				}
+				p.mu.Lock()
+				p.summary.CaptureIncomplete = true
+				p.mu.Unlock()
+			}
+			if ctx.Err() != nil {
+				return errors.Join(liveErr, groupErr)
+			}
+			// The preceding check admits this scan. Keep its result even if
+			// cancellation arrives during a read or while waiting for the lock.
+			sample, sampleErr := sampleGroup(group, at, readFile)
+			if sampleErr == nil && sample.Processes == 0 {
+				continue
+			}
+			p.mu.Lock()
+			if sampleErr != nil {
+				if groupErr == nil {
+					groupErr = sampleErr
+				}
+				p.summary.SampleFailures++
+			} else {
+				p.summary.Samples++
+			}
+			p.mu.Unlock()
+			if sampleErr == nil {
+				body, _ := json.Marshal(sample)
+				samples.Write(append(body, '\n'))
+				p.mu.Lock()
+				p.summary.SampleDroppedBytes = samples.dropped
+				p.summary.CaptureIncomplete = p.summary.CaptureIncomplete || samples.dropped > 0 || samples.failure != nil
+				p.mu.Unlock()
+			}
+		}
+	}
 }
 
 func query(parent context.Context, dir, name string, args ...string) string {
@@ -485,35 +555,72 @@ type processSample struct {
 	Unavailable []string           `json:"unavailable,omitempty"`
 }
 
-func sampleGroup(group int, at time.Time) (processSample, error) {
-	s := processSample{At: at.UTC(), Network: map[string]uint64{}}
-	entries, err := os.ReadDir("/proc")
+type sampleDirectory interface {
+	Readdirnames(int) ([]string, error)
+	Close() error
+}
+
+type openSampleDirectory func(string) (sampleDirectory, error)
+
+func (open openSampleDirectory) walk(path string, visit func(string) error) error {
+	dir, err := open(path)
 	if err != nil {
-		return s, err
+		return err
 	}
-	for _, entry := range entries {
-		if _, err := strconv.Atoi(entry.Name()); err != nil {
-			continue
+	defer dir.Close()
+	for {
+		names, err := dir.Readdirnames(128)
+		for _, name := range names {
+			if err := visit(name); err != nil {
+				return err
+			}
 		}
-		root := filepath.Join("/proc", entry.Name())
-		body, err := os.ReadFile(filepath.Join(root, "stat"))
+		if err == io.EOF {
+			return nil
+		}
 		if err != nil {
-			continue
+			return err
+		}
+	}
+}
+
+func sampleGroup(group int, at time.Time, readFile func(string) ([]byte, error)) (processSample, error) {
+	return sampleGroupFrom(group, at, readFile, func(path string) (sampleDirectory, error) { return os.Open(path) })
+}
+
+func sampleGroupFrom(group int, at time.Time, readFile func(string) ([]byte, error), open openSampleDirectory) (processSample, error) {
+	s := processSample{At: at.UTC(), Network: map[string]uint64{}}
+	observed := 0
+	exitedLeader := false
+	err := open.walk("/proc", func(name string) error {
+		pid, err := strconv.Atoi(name)
+		if err != nil {
+			return nil
+		}
+		root := filepath.Join("/proc", name)
+		body, err := readFile(filepath.Join(root, "stat"))
+		if err != nil {
+			return nil
 		}
 		end := bytes.LastIndexByte(body, ')')
 		if end < 0 {
-			continue
+			return nil
 		}
 		fields := strings.Fields(string(body[end+1:]))
 		if len(fields) < 22 {
-			continue
+			return nil
 		}
 		pgid, _ := strconv.Atoi(fields[2])
 		if pgid != group {
-			continue
+			return nil
 		}
-		if s.Processes >= 1024 {
-			return s, errors.New("process observation bound exceeded")
+		if observed >= 1024 {
+			return errors.New("process observation bound exceeded")
+		}
+		observed++
+		if fields[0] == "Z" {
+			exitedLeader = exitedLeader || pid == group
+			return nil
 		}
 		s.Processes++
 		user, _ := strconv.ParseUint(fields[11], 10, 64)
@@ -523,17 +630,31 @@ func sampleGroup(group int, at time.Time) (processSample, error) {
 		s.Threads += threads
 		pages, _ := strconv.ParseUint(fields[21], 10, 64)
 		s.RSSBytes += pages * uint64(os.Getpagesize())
-		fds, err := os.ReadDir(filepath.Join(root, "fd"))
+		// Commit only complete descriptor counts for each process.
+		var fds uint64
+		err = open.walk(filepath.Join(root, "fd"), func(string) error {
+			fds++
+			return nil
+		})
 		if err == nil {
-			s.FDs += uint64(len(fds))
+			s.FDs += fds
 		} else if len(s.Unavailable) == 0 {
 			s.Unavailable = append(s.Unavailable, "some_process_fds")
 		}
+		return nil
+	})
+	if err != nil {
+		return s, err
+	}
+	// WNOWAIT pins the leader. Only positive evidence of its exit and
+	// no live observation can end a scan without a sample or a failure.
+	if s.Processes == 0 && exitedLeader {
+		return s, nil
 	}
 	if s.Processes == 0 {
 		return s, errors.New("process group unavailable at sample")
 	}
-	snmp, err := os.ReadFile("/proc/net/snmp")
+	snmp, err := readFile("/proc/net/snmp")
 	if err != nil {
 		return s, err
 	}

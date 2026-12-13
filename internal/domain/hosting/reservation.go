@@ -81,7 +81,7 @@ func (owner *Budget) reserveBefore(ctx context.Context, request ReservationReque
 		return nil, ErrInvalid
 	}
 	var reserved, workBytes uint64
-	state, _, err := owner.transact(ctx, 0, func(state *hostingState, now time.Time) error {
+	state, _, err := owner.transact(ctx, 0, func(state *checkedPeriod, now time.Time) error {
 		if cause := context.Cause(owner.uncertainty); cause != nil {
 			return cause
 		}
@@ -169,7 +169,7 @@ func (reservation *Reservation) Release(ctx context.Context) error {
 		return reservation.additionErr
 	}
 	mutating := false
-	_, _, reservation.err = reservation.owner.transact(ctx, 0, func(state *hostingState, _ time.Time) error {
+	_, _, reservation.err = reservation.owner.transact(ctx, 0, func(state *checkedPeriod, _ time.Time) error {
 		mutating = true
 		if reservation.bytes > state.Reserved {
 			return errors.New("hosting reservation continuity is unavailable")

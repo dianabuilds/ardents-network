@@ -276,7 +276,11 @@ For the development `route receive` command, cancellation after the Receiver
 joins reports `canceled` and exits 130 when its complete retained failure is
 exclusively peer retirement of accepted Carriers. The Receiver associates each
 physical witness with its original accepted framing Session or Carrier close;
-the diagnostic stage alone is not such a witness. Any independent listener,
+the diagnostic stage alone is not such a witness. JOIN Pairing and the
+enclosing Session can both retain the same failed lane CLOSE. Before the
+handlers return, the Receiver checks each reported failure against its own
+accepted Session, including when the two sides used different Carriers.
+Both original reports retain their causes. Any independent listener,
 physical, reservation or owner cleanup failure reports `failed` and exits 1,
 including a mixed result. The original Session and Receiver errors remain
 available, and all owners close before the final command report.

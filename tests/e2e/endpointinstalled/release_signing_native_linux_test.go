@@ -54,6 +54,7 @@ func TestEndpointReleaseNativeSigning(t *testing.T) {
 	signer := build("signer", "./scripts/sign-qualification-release.go")
 	program := build("ardents-linux-amd64", "./cmd/ardents-next")
 	worker := build("ardents-text-linux-amd64", "./internal/application/filetransfer/worker")
+	lifetime := build("ardents-worker-lifetime-linux-amd64", "./cmd/ardents-worker-lifetime")
 	keys := filepath.Join(root, "keys")
 	run := func(binary string, args ...string) ([]byte, error) {
 		t.Helper()
@@ -69,7 +70,7 @@ func TestEndpointReleaseNativeSigning(t *testing.T) {
 		{"ardents-linux-amd64", program}, {"ardents-text-linux-amd64", worker},
 		{"ardents-text-reader@.service", ""}, {"ardents-text-publisher@.service", ""},
 		{"ardents-text-reader.socket", ""}, {"ardents-text-publisher.socket", ""},
-		{"50-ardents-text.rules", ""}, {"ardents-text.conf", ""}, {"ardents-endpoint.service", ""},
+		{"ardents-worker-lifetime-linux-amd64", lifetime}, {"ardents-reader-lifetime@.service", ""}, {"ardents-publisher-lifetime@.service", ""}, {"ardents-worker-lifetime.conf", ""}, {"50-ardents-text.rules", ""}, {"ardents-text.conf", ""}, {"ardents-endpoint.service", ""},
 	} {
 		path := entry.path
 		if path == "" {
@@ -97,7 +98,7 @@ func TestEndpointReleaseNativeSigning(t *testing.T) {
 		Identity string            `json:"release_identity"`
 		Version  int               `json:"release_version"`
 		Files    map[string]string `json:"files"`
-	}{"ardents-protected-endpoint-artifact-v1", "linux-amd64", "fixture-release", 1, files})
+	}{"ardents-protected-endpoint-artifact-v2", "linux-amd64", "fixture-release", 1, files})
 	if err != nil {
 		t.Fatal(err)
 	}

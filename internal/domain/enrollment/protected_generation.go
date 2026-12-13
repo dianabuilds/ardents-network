@@ -17,7 +17,7 @@ type protectedDescriptor struct {
 func protectedNames() []string {
 	return []string{"ardents-linux-amd64", "ardents-text-linux-amd64", "ardents-text-reader@.service",
 		"ardents-text-publisher@.service", "ardents-text-reader.socket", "ardents-text-publisher.socket",
-		"50-ardents-text.rules", "ardents-text.conf", "ardents-endpoint.service"}
+		"ardents-worker-lifetime-linux-amd64", "ardents-reader-lifetime@.service", "ardents-publisher-lifetime@.service", "ardents-worker-lifetime.conf", "50-ardents-text.rules", "ardents-text.conf", "ardents-endpoint.service"}
 }
 
 // ValidateProtectedGeneration checks only the canonical static resource group.
@@ -68,8 +68,8 @@ func verifyProtected(files map[string][]byte, platform, artifact, release string
 	if err != nil || !bytes.Equal(raw, append(canonical, '\n')) {
 		return false, ErrInventory
 	}
-	if generation.Schema != "ardents-protected-endpoint-artifact-v1" || generation.Platform != platform ||
-		generation.ReleaseIdentity != release || generation.ReleaseVersion < 1 || len(generation.Files) != 9 {
+	if generation.Schema != "ardents-protected-endpoint-artifact-v2" || generation.Platform != platform ||
+		generation.ReleaseIdentity != release || generation.ReleaseVersion < 1 || len(generation.Files) != len(protectedNames()) {
 		return false, ErrBinding
 	}
 	for _, name := range protectedNames() {

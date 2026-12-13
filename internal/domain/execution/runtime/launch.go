@@ -49,10 +49,10 @@ func New(config execution.Config) (*Owner, error) {
 
 func pinWorkerCleanup(instance worker.Instance, firstFailure func(error)) (func() error, error) {
 	cleanup, err := worker.NewCleanup(instance, firstFailure)
-	if err != nil {
+	if cleanup == nil {
 		return nil, err
 	}
-	return cleanup.Close, nil
+	return cleanup.Close, err
 }
 
 // Failed reports the original generation failure before its physical join.

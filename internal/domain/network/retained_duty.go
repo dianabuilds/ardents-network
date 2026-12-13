@@ -51,7 +51,7 @@ func (view RuntimeView) MemberForDuty(duty RetainedDuty, now time.Time) (Member,
 		!duty.Epoch.ValidFrom.Equal(view.accepted.epoch.ValidFrom) || !duty.Epoch.ValidUntil.Equal(view.accepted.epoch.ValidUntil) {
 		return Member{}, errors.New("network observation does not match retained duty")
 	}
-	member, err := view.membership.Member(duty.NodeID, now)
+	member, err := view.accepted.membership.Member(duty.NodeID, now)
 	if err != nil || member.DutyGeneration != duty.RecordGeneration || member.PublicKey != duty.PublicKey || member.FamilyID != duty.FamilyID ||
 		member.Assignment != duty.Assignment || member.Endpoint != duty.Endpoint || member.CarrierProfile != duty.CarrierProfile ||
 		!member.ValidFrom.Equal(duty.RecordValidFrom) || !member.ValidUntil.Equal(duty.RecordValidUntil) {

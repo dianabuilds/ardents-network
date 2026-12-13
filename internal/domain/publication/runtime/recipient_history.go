@@ -22,6 +22,7 @@ type recipientHistory struct {
 	ctx      context.Context
 	closed   bool
 	entries  map[[32]byte]*openingReservation
+	earliest *openingReservation // Earliest accepted entry. Pending openings belong to their callers.
 	attempts []time.Time
 	last     time.Time
 	users    sync.WaitGroup
@@ -76,6 +77,7 @@ func newRecipientHistory(original executionruntime.AdministrationContext) *recip
 		if err, completed := original.Completion(); completed && err == nil {
 			history.mu.Lock()
 			clear(history.entries)
+			history.earliest = nil
 			history.attempts = nil
 			history.mu.Unlock()
 		}
@@ -92,9 +94,17 @@ func (history *recipientHistory) reserve(nonce [32]byte, expiry, registrationEnd
 		return nil, errors.New("publisher opening history unavailable")
 	}
 	history.last = now
-	for key, entry := range history.entries {
-		if entry.accepted && !now.Before(entry.retainUntil) {
-			delete(history.entries, key)
+	if history.earliest != nil && !now.Before(history.earliest.retainUntil) {
+		history.earliest = nil
+		for key, entry := range history.entries {
+			if !entry.accepted {
+				continue
+			}
+			if !now.Before(entry.retainUntil) {
+				delete(history.entries, key)
+			} else if history.earliest == nil || entry.retainUntil.Before(history.earliest.retainUntil) {
+				history.earliest = entry
+			}
 		}
 	}
 	if history.entries[nonce] != nil {
@@ -133,6 +143,10 @@ func (reservation *openingReservation) commit(now time.Time) error {
 	}
 	history.last = now
 	reservation.accepted = true
+	// Overlapping registrations may commit in either order.
+	if history.earliest == nil || reservation.retainUntil.Before(history.earliest.retainUntil) {
+		history.earliest = reservation
+	}
 	return nil
 }
 

@@ -392,3 +392,99 @@ func TestPublisherSnapshotClosedWorkerRetainsPhysicalFailure(t *testing.T) {
 		stream.assertResponse(t, nil)
 	})
 }
+
+func TestPublisherSnapshotProgressAcrossCreditWindows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Distinct blocks and a short tail expose reordering and lost final writes.
+		var body []byte
+		for block := range 17 {
+			body = append(body, bytes.Repeat([]byte{byte(block)}, 16<<10)...)
+		}
+		body = append(body, 0xff)
+		h, _ := startSnapshotExchange(t, bytes.NewReader(body), int64(len(body)), true)
+		gate := make(chan struct{})
+		slow := newPublisherFixture(nil, gate)
+		h.admit(t, slow)
+		<-slow.started
+		first, second := newPublisherFixture(nil, nil), newPublisherFixture(nil, nil)
+		h.admit(t, first)
+		h.admit(t, second)
+		synctest.Wait()
+		// Both neighbors require repeated credit returns while the first
+		// Service still borrows its queue prefix.
+		first.assertResponse(t, body)
+		second.assertResponse(t, body)
+		close(gate)
+		h.drain(t)
+		slow.assertResponse(t, body)
+	})
+}
+
+func TestSnapshotWorkerFullOutputQueue(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			host, peer := net.Pipe()
+			defer host.Close()
+			done := make(chan error, 1)
+			go func() { done <- filetransfer.RunWorker(ctx, peer, filetransfer.PublisherWorker) }()
+			if err := filetransfer.InitializeSnapshotWorker(ctx, host, [32]byte{1}); err != nil {
+				t.Fatal(err)
+			}
+			// Obtain requests first. With no reads below, even DATA alone exceeds
+			// the writer and 64 queued frames. Further replies stay on their streams.
+			const streams = 67
+			for i := range streams {
+				id := uint32(2*i + 1)
+				writeWorkerWire(t, host, 1, id, nil)
+				writeWorkerWire(t, host, 4, id, nil)
+				expectSnapshotFrame(t, host, 7, id, nil)
+			}
+			block := func(i int) []byte { return bytes.Repeat([]byte{byte(i + 1)}, (16<<10)-i) }
+			for i := range streams {
+				writeWorkerWire(t, host, 8, uint32(2*i+1), block(i))
+			}
+			synctest.Wait()
+			if !stop {
+				seen := make(map[uint32]bool)
+				for len(seen) < streams {
+					frame := readWorkerWire(t, host)
+					if frame.kind == 7 {
+						continue
+					}
+					if frame.kind != 2 || frame.id%2 != 1 || frame.id > 2*streams-1 || seen[frame.id] || !bytes.Equal(frame.body, block(int(frame.id/2))) {
+						t.Fatalf("invalid queued echo for %d", frame.id)
+					}
+					seen[frame.id] = true
+				}
+			}
+			cancel()
+			if err := <-done; err == nil {
+				t.Fatal("cancelled worker reported success")
+			}
+		})
+	}
+}
+
+func TestSnapshotShortTailBehindBlockedWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		body := append(bytes.Repeat([]byte{0x23}, 48<<10), 0x01, 0x02, 0x03)
+		h, _ := startSnapshotExchange(t, bytes.NewReader(body), int64(len(body)), true)
+		gate := make(chan struct{})
+		slow := &snapshotPublisherFixture{publisherFixture: newPublisherFixture(nil, gate)}
+		h.admit(t, slow)
+		<-slow.started
+		synctest.Wait()
+		neighbor := newPublisherFixture(nil, nil)
+		h.admit(t, neighbor)
+		<-neighbor.closed
+		neighbor.assertResponse(t, body)
+		close(gate)
+		h.drain(t)
+		slow.assertResponse(t, body)
+		if len(slow.writes) != 2 || slow.writes[0] != 48<<10 || slow.writes[1] != 3 {
+			t.Fatalf("write sizes %v", slow.writes)
+		}
+	})
+}

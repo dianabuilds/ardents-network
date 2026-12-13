@@ -26,6 +26,8 @@ func RunAdmission(ctx context.Context, args []string, out, diagnostic io.Writer)
 			return inspectPermissionInputs(ctx, args[1:], out)
 		case "prepare-permission-signer":
 			return preparePermissionSigner(ctx, args[1:], out)
+		case "withdraw-permission-enrollment":
+			return withdrawPermissionEnrollment(ctx, args[1:], out)
 		case "enroll-permission-inputs":
 			return enrollPermissionInputs(ctx, args[1:], out)
 		}

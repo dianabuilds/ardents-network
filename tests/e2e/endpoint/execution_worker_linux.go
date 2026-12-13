@@ -35,10 +35,13 @@ func StopInstalledExecutionWorker(t *testing.T, ctx context.Context, role string
 		t.Fatal("loss fixture requires exactly one active original worker")
 	}
 	fields := strings.Fields(rows[0])
-	if len(fields) == 0 || !regexp.MustCompile(`^ardents-text-`+role+`@[0-9]+-[1-9][0-9]*-[1-9][0-9]*\.service$`).MatchString(fields[0]) {
+	if len(fields) == 0 {
 		t.Fatal("loss fixture worker identity is unavailable")
 	}
 	unit := fields[0]
+	if _, _, ok := installedWorkerPeer(unit, role); !ok {
+		t.Fatal("loss fixture worker identity is unavailable")
+	}
 	observe := func() string {
 		return command("--system", "show", unit, "-p", "InvocationID", "-p", "MainPID", "-p", "ControlGroup")
 	}

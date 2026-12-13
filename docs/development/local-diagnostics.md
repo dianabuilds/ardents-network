@@ -301,7 +301,11 @@ bounded sink joins retain timeout and write/close failures rather than declare
 incomplete cleanup successful. Uninterruptible OS I/O can exceed an individual
 worker's join bound and must remain a failed outcome.
 
-Structured stdout and stderr use the shared safe projection. Unknown or oversized
+Structured stdout and stderr use the shared safe projection. Events and resource
+samples have separate sequences in monitor delivery order. Retained events and
+console events follow the memory tail order, and sample history follows the
+latest-sample updates. Each sink can have independent gaps. These sequences
+cannot reconstruct emission order across stdout and stderr. Unknown or oversized
 output becomes fixed notices; raw stream retention is explicit private engineering
 capture, never HTTP access. Source arguments and private raw paths do not enter
 the live status. Continuous metric history, local alerts and the final
@@ -535,6 +539,14 @@ or cross-command correlation.
    Keep race and performance runs separate. Delete sensitive evidence explicitly
    after diagnosis according to the local owner's retention decision.
 
+The runner cancels sampling before publishing the leader's exit to group
+cleanup. The cancellation check after the live snapshot admits a process scan.
+An admitted scan retains its observations and failures even if exit overlaps
+the scan. Zombies count toward the scan bound but supply no live measurements.
+If only zombies are seen, the waitable zombie leader confirms the end of
+sampling without a record or loss. Missing group evidence alone remains a
+failure. The runner joins sampling before reaping the leader.
+
 Finite command collector limits: 16 KiB per input line; 256 recent lifecycle/pressure transitions and one latest periodic resource sample; 16 MiB per
 raw stream; 4 MiB per event/sample file; 1024 observed group processes; one-second
 sampling; maximum caller duration 24 h. Saturation continues pipe draining and
@@ -661,6 +673,18 @@ tail; it cannot establish a first overall failure. Pause stops browser polling,
 not the collector or supervised command. Manual refresh remains available.
 The RSS plot uses at most 1000 maximum-per-bucket points on observed UTC; peak
 facts remain over the admitted sample history. The plot is not test timing.
+
+Automatic and manual refresh use one read-only `GET /refresh` request for the
+saved runs. Each request reopens the bounded history of the current run. One
+pass supplies report facts, the last filtered sample and RSS bucket peaks.
+The time axis spans the first and last observed RSS, including zero. The
+comparison uses its own assessment at the same reference time. Nothing is
+cached across refreshes. A missing or malformed summary does not hide a
+readable plot. A truncated history makes the plot unavailable while the
+report retains valid observations and marks the gap. A terminal count mismatch
+alone does not suppress the plot. The separate `/report`, `/summary` and
+`/samples` views remain available. This does not synchronize writes across
+files or bind the separate live Connection observation to a saved run.
 
 Export is browser-local and bounded to 256 KiB. The operator must open a visible
 JSON preview before download or copying. A browser download request is not

@@ -66,6 +66,46 @@ the two authenticated Sources have the signed successors. Installed service
 startup and both file commands use the current guest clock. The healthy case
 checks ordinary Forward issuance under a successor Permission while the two
 original JOIN sides remain open. The loss case interrupts a live Attachment.
+For online enrollment the controller also supplies the independently pinned
+offline `/usr/lib/ardents/qualification/ardents-custody` and its
+`ARDENTS_RECOVERY_CUSTODY_SHA256`. Set `ARDENTS_AUTHORIZATION_DISTRIBUTION` to the
+installed, root-private eight-file Authorization distribution on the controller and
+`ARDENTS_AUTHORIZATION_INVENTORY_SHA256` to the separately accepted
+inventory pin. Its enrolled executable has mode 0700 and the other files
+0600. The pinned journey program must match the signed executable. Use a
+guest clock inside the release's validity and new-work window. The driver
+provisions the dedicated Authorization account, initializes Release trust,
+installs the rendered unit, and checks the post-issuance enrollment checkpoint
+after a joined stop and retained restart. The signer host prepares its own key.
+The controller approves the public request through the Custody terminal.
+The installed Endpoint exports its public registration. The Reader restart
+case reuses the same published Link after the first verified transfer and
+reopens the original enrollment journal before the next read. It keeps the
+Publisher invocation live throughout both transfers. The fixture sizes its
+loopback Hosting allowance for both reads before opening any receiver.
+Both reads share the original history. Each file beyond the initial JOIN
+allowance must refill both sides, with four distinct admissions across the
+two reads and zero outstanding reserve at completion. Replacing an Attachment
+within a single read still counts the payload once. A separate restart
+case first completes a file with both original installations. It stops and
+starts each Endpoint, retains the approved inputs, verifies new service
+invocation IDs and requests a second file under the new invocations.
+That request needs a [successor Instance](../technical/endpoint-service-runtime.md#service-credential-and-publication-limit)
+after withdrawal. A fresh process alone cannot reopen the consumed generation.
+For this case the controller keeps one offline Service Authority in Custody
+across both invocations. Before first issuance it checks that two consecutive
+three-minute Credentials fit the signed State and leave at least one minute
+for cleanup within the original participant timeout. After withdrawal and
+restart, the Publisher waits for the first signed NotAfter on its own clock.
+The second interval begins at that exact second. Other profiles keep their
+original durations. Each public request needs its own terminal approval.
+The controller compares the request received over the fixture channel with
+the SHA-256 of the request reopened on the Publisher host and read separately
+over SSH. Each issuance uses the latest Custody record. Check the accepted
+Credential digest and generation, the unchanged Target and Network, and the
+second file's length and SHA-256. A successor requires a new Instance key and
+cannot start before the previous Credential's NotAfter.
+
 The separate `TestNativeInstalledAutomaticAdmissionFileExpiry` case drains a
 64 MiB file at 256 KiB/s. It requires the signer to issue another Permission
 more than 120 seconds after the second original JOIN admission. Only the
@@ -74,6 +114,8 @@ unpaced file runs supply comparative throughput measurements.
 ```sh
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFile(Loss)?$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFileExpiry$' -v -count=1 -timeout=25m
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionReaderRestart$' -v -count=1 -timeout=25m
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionRestart$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuation$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuationQUIC$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointUnidirectionalByteStream$' -v -count=1 -timeout=25m
@@ -4054,17 +4096,24 @@ that participant:
   root-driver run on the admitted host.
   To avoid packaging a compiler and module cache inside a disposable reader
   guest, the driver can use the same independently built static `journey.test`,
-  `ardents-next` and `ardents-document-worker` under `ARDENTS_XH_PREBUILT_DIR`.
+  `ardents-next`, `ardents-document-worker` and `ardents-worker-lifetime` under `ARDENTS_XH_PREBUILT_DIR`.
   Supply their external digests as `ARDENTS_XH_PARTICIPANT_SHA256`,
-  `ARDENTS_XH_ENDPOINT_SHA256` and `ARDENTS_XH_WORKER_SHA256`. The controller
-  verifies all three pins before it starts either installed participant.
+  `ARDENTS_XH_ENDPOINT_SHA256`, `ARDENTS_XH_WORKER_SHA256` and
+  `ARDENTS_XH_LIFETIME_SHA256`. The controller verifies all four pins before
+  it starts either installed participant.
 
 - `TestNativeInstalledEndpointPermissionRollover` uses the same two disposable
   host managers and controller with `ARDENTS_XH_ROLLOVER_CARRIER` set to the
   selected TCP/TLS or QUIC Carrier. Run each Carrier in a fresh pair. The
-  controller positions both guest clocks before creating signed Network inputs,
-  pauses the Publisher after its first bounded payload prefix, and verifies that
-  both original JOIN side admissions and original absolute deadlines were
+  controller selects the next UTC hour that leaves seven minutes for cold
+  installation and initial admission, using its guest clock after staging the
+  binaries. It positions both guests seven minutes before that boundary, creates
+  the signed Network inputs and starts the Publisher as soon as both participants
+  have their initial Permissions. The Reader connects with the original Link
+  35 seconds before the boundary, or as soon as the Link is ready if later.
+  The first payload must still arrive before the boundary. The test pauses the
+  Publisher after its first bounded payload prefix and verifies that both
+  original JOIN side admissions and original absolute deadlines were
   established in the preceding window. After the boundary, the same CLI stream
   sends a second bounded portion from its existing reserve while the fresh
   Permissions are still pending. The controller then approves the original

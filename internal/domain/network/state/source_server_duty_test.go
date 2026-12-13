@@ -20,7 +20,7 @@ import (
 func TestServingSourceDutyTracksAcceptedSuccessor(t *testing.T) {
 	genesis := newFixture(t)
 	successor := nextFixture(t, genesis)
-	config := installedServingSourceConfig(t, genesis)
+	config := advancingServingSourceConfig(t, genesis)
 	serving, err := state2.Open(config)
 	if err != nil {
 		t.Fatal(err)
@@ -57,17 +57,7 @@ func TestServingSourceDutyProtectsRealResponseAfterEpochExpiry(t *testing.T) {
 	genesis := newFixture(t)
 	now := time.Unix(genesis.now, 0).UTC()
 	config := fixtureConfig(genesis, t.TempDir(), now)
-	installed, err := state2.Open(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := installed.AcceptEpoch(t.Context(), genesis.epoch, genesis.inputs, genesis.materializations); err != nil {
-		_ = installed.Close()
-		t.Fatal(err)
-	}
-	if err := installed.Close(); err != nil {
-		t.Fatal(err)
-	}
+	installSourceGenesis(t, genesis, config)
 
 	clientAuthority := makeTestAuthority(t, 0x81, "expiry-client-root")
 	client := makeTestLeaf(t, clientAuthority, 0x82, "expiry-client.test", false)
@@ -124,7 +114,7 @@ func TestServingSourceDutyProtectsRealResponseAfterEpochExpiry(t *testing.T) {
 // role must not publish its new State decision.
 func TestServingSourceDutyRejectsConflictingSuccessor(t *testing.T) {
 	genesis := newFixture(t)
-	config := installedServingSourceConfig(t, genesis)
+	config := advancingServingSourceConfig(t, genesis)
 	serving, err := state2.Open(config)
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +215,7 @@ func TestServingSourceDutyTracksSourceWaveSuccessor(t *testing.T) {
 func TestServingSourceRetiresWhenDutyRootDisappears(t *testing.T) {
 	genesis := newFixture(t)
 	successor := nextFixture(t, genesis)
-	config := installedServingSourceConfig(t, genesis)
+	config := advancingServingSourceConfig(t, genesis)
 	serving, err := state2.Open(config)
 	if err != nil {
 		t.Fatal(err)
@@ -256,18 +246,35 @@ func installedServingSourceConfig(t *testing.T, genesis fixture) state2.Config {
 	t.Helper()
 	now := time.Unix(genesis.now, 0).UTC()
 	config := fixtureConfig(genesis, t.TempDir(), now)
+	installSourceGenesis(t, genesis, config)
+	return configureSourceServer(t, config)
+}
+
+func advancingServingSourceConfig(t *testing.T, genesis fixture) state2.Config {
+	t.Helper()
+	// Keep one clock across durable genesis acceptance, reopen and succession.
+	now := time.Unix(genesis.now, 0).UTC()
+	config := fixtureConfig(genesis, t.TempDir(), now)
+	config.Now = time.Time{}
+	config.Clock = advancingVerificationClock(now)
+	config.ObserveClock = config.Clock
+	installSourceGenesis(t, genesis, config)
+	return configureSourceServer(t, config)
+}
+
+func installSourceGenesis(t *testing.T, genesis fixture, config state2.Config) {
+	t.Helper()
 	installed, err := state2.Open(config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := installed.AcceptEpoch(context.Background(), genesis.epoch, genesis.inputs, genesis.materializations); err != nil {
+	if _, err := installed.AcceptEpoch(t.Context(), genesis.epoch, genesis.inputs, genesis.materializations); err != nil {
 		_ = installed.Close()
 		t.Fatal(err)
 	}
 	if err := installed.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return configureSourceServer(t, config)
 }
 
 func configureSourceServer(t *testing.T, config state2.Config) state2.Config {
@@ -291,7 +298,7 @@ func configureSourceServerWithClient(t *testing.T, config state2.Config) (state2
 func TestServingSourceDutyKeepsOpeningRoleRootAfterChdir(t *testing.T) {
 	genesis := newFixture(t)
 	successor := nextFixture(t, genesis)
-	config := installedServingSourceConfig(t, genesis)
+	config := advancingServingSourceConfig(t, genesis)
 	openingDirectory := t.TempDir()
 	laterDirectory := t.TempDir()
 	t.Chdir(openingDirectory)

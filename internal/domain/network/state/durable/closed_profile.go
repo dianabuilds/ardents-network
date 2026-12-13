@@ -106,8 +106,8 @@ func (root *Root) readClosedProfileLocked(generation [32]byte, scratch []byte) (
 		return ClosedProfileState{}, nil, err
 	}
 	paths := root.closedProfilePathsLocked(generation)
-	var record [closedProfileStateSize + 1]byte
-	stateRaw, err := durablefile.ReadBoundedInto(paths.state, record[:], "file exceeds its framing bound")
+	defer clear(root.profileRecord[:])
+	stateRaw, err := durablefile.ReadBoundedInto(paths.state, root.profileRecord[:], "file exceeds its framing bound")
 	if os.IsNotExist(err) {
 		// A crash can leave the immutable bytes before the state record. They
 		// are not accepted until State verifies an exact retry and CommitClosedProfile

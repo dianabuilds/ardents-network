@@ -41,6 +41,7 @@ type journal struct {
 	Revision      uint64
 	Previous      [32]byte
 	Roles         [2]enrollment
+	RetiredKeys   *[32]byte `json:",omitempty"`
 }
 
 var bursts = [2][4]uint32{{32, 32, 0, 2}, {32, 32, 2, 2}}
