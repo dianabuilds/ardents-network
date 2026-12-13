@@ -183,8 +183,8 @@ func TestArtifactInputsScratchLifetime(t *testing.T) {
 			in := NewInputs(ctx)
 			defer in.Close()
 			root := unixTempDir(t)
-			values := []string{"longest input", "x", "middle"}
-			for i, name := range []string{"a", "b", "c"} {
+			values := []string{"longest input", "x", "middle", "larger than the first"}
+			for i, name := range []string{"a", "b", "c", "d"} {
 				path := filepath.Join(root, name)
 				if err := os.WriteFile(path, []byte(values[i]), 0600); err != nil {
 					t.Fatal(err)
@@ -194,14 +194,19 @@ func TestArtifactInputsScratchLifetime(t *testing.T) {
 				}
 			}
 			injected := errors.New("read failed")
-			var first []byte
+			var scratch []byte
 			calls := 0
 			err := in.observeRead(func(file *os.File, raw []byte) (int, error) {
-				if calls == 0 {
-					first = raw
+				if !bytes.Equal(scratch, make([]byte, len(scratch))) {
+					t.Fatal("previous scratch not cleared", calls)
 				}
-				if &raw[0] != &first[0] || len(raw) != len(values[calls])+1 || cap(raw) != len(raw) || !bytes.Equal(first, make([]byte, len(first))) {
-					t.Fatal("expected one cleared, exactly sliced buffer", calls)
+				if len(raw) != len(values[calls])+1 || cap(raw) != len(raw) {
+					t.Fatal("incorrect growth probe", calls)
+				}
+				if len(raw) > len(scratch) {
+					scratch = raw
+				} else if &raw[0] != &scratch[0] {
+					t.Fatal("scratch not reused", calls)
 				}
 				calls++
 				n, err := file.ReadAt(raw, 0)
@@ -219,7 +224,7 @@ func TestArtifactInputsScratchLifetime(t *testing.T) {
 				}
 				return n, err
 			})
-			want := 3
+			want := len(values)
 			switch mode {
 			case "success":
 				if err != nil {
@@ -235,7 +240,7 @@ func TestArtifactInputsScratchLifetime(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if calls != want || !bytes.Equal(first, make([]byte, len(first))) {
+			if calls != want || !bytes.Equal(scratch, make([]byte, len(scratch))) {
 				t.Fatal("read count or scratch cleanup", calls)
 			}
 		})
