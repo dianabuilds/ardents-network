@@ -1218,7 +1218,12 @@ prefix refuses before fresh-byte admission. Full unread capacity applies
 backpressure without evicting bytes: the record's fresh suffix stays in one
 deferred range beyond the accepted cursor, unacknowledged, until Application
 consumption admits it into the buffer in order. Every later record is checked
-against both the buffer and that range. The peer's Terminal is final for its
+against both the buffer and that range. The deferred range uses a separate
+ring allocated on first deferral. It grows within the current read-ahead
+bound. Admission clears the transferred slots. Once empty, the ring keeps
+at most one record of capacity. Recovery and retirement clear and release
+that storage. Only live bytes count toward the receive gauge and read-ahead.
+The peer's Terminal is final for its
 direction at once and admits no later Data; only the EOF of the bytes before
 it waits for their delivery. Authenticated replacement retains both
 the received and consumed cursors and the original directional byte limit.
