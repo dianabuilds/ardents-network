@@ -141,9 +141,11 @@ func TestStoreDurableIdentityAndCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := v.Digest
+	original := v.canonical()
 	v.Keys[0].SPKI[0] ^= 1
+	v.Keys[1] = v.Keys[2]
 	again, err := s.Inventory()
-	if err != nil || again.Keys[0].SPKI[0] == v.Keys[0].SPKI[0] {
+	if err != nil || again.Keys[0].SPKI[0] == v.Keys[0].SPKI[0] || !bytes.Equal(again.canonical(), original) {
 		t.Fatal("mutable inventory", err)
 	}
 	if _, e := Open(t.Context(), root, b); !errors.Is(e, ErrBusy) {
