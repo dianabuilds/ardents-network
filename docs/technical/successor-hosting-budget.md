@@ -203,8 +203,10 @@ emission, ExtendJoint reserves the extra work against the same original and
 combines its return with the pending addition. It cannot extend time. Once
 the serialized write has completed and the sole reader has consumed the
 reply, Prefix returns the superseded addition with ReleaseJoined. This keeps
-the original open for later work. An incomplete exchange blocks a third
-addition. Final retirement joins the physical users before transferring any
+the original open for later work. When the current JOIN funding request
+confirms a refusal, only the unused pending addition returns. The active
+reservation stays in force. A failed return retains its error and owner
+until physical retirement. An incomplete exchange blocks a third addition. Final retirement joins the physical users before transferring any
 remaining returns through the original.
 
 On the receiving side each paid interval owns its work and termination.

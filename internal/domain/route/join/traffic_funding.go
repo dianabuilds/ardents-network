@@ -14,10 +14,24 @@ type trafficFunding struct {
 	done    chan struct{}
 	err     error
 	stop    error
+	refused bool
 }
 
 func (f *trafficFunding) Done() <-chan struct{} { return f.done }
-func (f *trafficFunding) Err() error            { return f.err }
+
+func (f *trafficFunding) Err() error { return f.err }
+
+// Only consumers of already paid traffic can continue after a confirmed
+// refusal. Coverage and observations retain the actual decision. Keep the
+// attempt latched so another frame cannot start another exchange.
+type paidTraffic struct{ *trafficFunding }
+
+func (f paidTraffic) Err() error {
+	if f.refused {
+		return nil
+	}
+	return f.err
+}
 
 func (j *Joined) creditFundingReady() bool {
 	if j.trafficReady == nil || !j.trafficReady() {
@@ -37,7 +51,7 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 	if attempt == nil {
 		return nil, err
 	}
-	return attempt, err
+	return paidTraffic{attempt}, err
 }
 
 // RetentionEnd is the immutable ceiling of the actual OPEN. It proves
@@ -118,11 +132,16 @@ func (j *Joined) prepareFunding(until time.Time) (*trafficFunding, error) {
 			}
 		}
 		stop := request.Err()
+		refused := framing.ConfirmedForwardRefusal(request, err)
+		if stop != nil && refused {
+			err = errors.Join(err, stop)
+		}
 		cancel()
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		attempt.err = err
 		attempt.stop = stop
+		attempt.refused = refused && stop == nil
 		if err == nil {
 			j.funding = nil
 		}
@@ -141,7 +160,7 @@ func (j *Joined) joinFunding() error {
 	if attempt != nil {
 		<-attempt.done
 		if !framing.OnlyCancellation(attempt.err, attempt.stop) {
-			return attempt.err
+			return paidTraffic{attempt}.Err()
 		}
 	}
 	return nil

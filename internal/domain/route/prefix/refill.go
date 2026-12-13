@@ -134,6 +134,15 @@ func (p *Prefix) replenishEntry(op, ctx context.Context, present func(context.Co
 		return err
 	}
 	if err := replenishParent(p.entry, op, ctx, p.entryHello, p.entryBinding, present, hold); err != nil {
+		// A definite refusal joined the request without replacing the
+		// active grant. Return only its unused addition. On ambiguity or
+		// failed return, keep ownership through final physical retirement.
+		if framing.ConfirmedForwardRefusal(ctx, err) && p.pendingRefill != nil {
+			if releaseErr := p.pendingRefill.ReleaseJoined(); releaseErr != nil {
+				return errors.Join(err, releaseErr)
+			}
+			p.pendingRefill = nil
+		}
 		return err
 	}
 	// The serialized request finished writing and the sole reader

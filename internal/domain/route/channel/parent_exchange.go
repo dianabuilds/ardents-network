@@ -20,6 +20,7 @@ var ErrForwardRefused = errors.New("forward successor refused")
 // to the session lock; the control lane borrows this same state rather than
 // keeping another accounting witness or capacity counter.
 type parentExchange struct {
+	refusal      error
 	originalEnd  time.Time
 	timeOnly     bool
 	request      [32]byte // incoming sequenced exchange, guarded by Session.mu
@@ -227,8 +228,15 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		}
 	}
 	err = exchange.checkReceipt(accepted)
-	if errors.Is(err, ErrForwardRefused) {
-		return errors.Join(err, check())
+	if err == ErrForwardRefused {
+		if current := check(); current != nil {
+			return errors.Join(err, current)
+		}
+		if !time.Now().Before(exchange.originalEnd) {
+			return errors.Join(err, context.DeadlineExceeded)
+		}
+		exchange.refusal = errors.Join(err)
+		return exchange.refusal
 	}
 	// The sole reader committed and debited ACCEPT before handoff. Observe
 	// current authority once for the caller's completion of that transition.

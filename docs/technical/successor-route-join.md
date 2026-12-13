@@ -280,6 +280,15 @@ larger envelope can replace the same Session's smaller idle block, for example
 when bulk traffic follows TLS handshake records. The charge returns on reuse,
 replacement, competing capacity demand, or after the owning Session's writers
 join on close.
+
+A matching Forward refusal with a successful authority check settles the
+funding attempt without a grant. Keep the decision on this JOIN. A concurrent
+or later coverage request still observes the refusal. Reads, BYTES and
+CREDIT can use the previous paid bounds without starting another exchange.
+Exhaustion still stops output. A refusal alone does not fail retirement.
+Cancellation, loss of authority, missing receipts and independent failures
+remain errors.
+
 Close cancels and joins the original funding attempt before returning the
 parent and retains an independent funding failure in the joined work result.
 After the initiator completes its Service Terminal exchange, it seals new
