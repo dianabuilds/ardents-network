@@ -95,7 +95,7 @@ func (owner *readerConnectionIO) close() error {
 func (owner *readerConnectionIO) readWorker() {
 	defer owner.workers.Done()
 	for {
-		frame, err := readWorkerOutput(owner.attachment)
+		frame, err := readWorkerOutput(owner.attachment, nil)
 		select {
 		case owner.frames <- workerReadResult{frame: frame, err: err}:
 		case <-owner.ctx.Done():
