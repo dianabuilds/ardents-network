@@ -27,6 +27,7 @@ type Permission struct {
 // and its Connection Interface, without selecting a Service Target or Route.
 type Headless struct {
 	Role                 string     `json:"role,omitempty"`
+	ActivationRoot       string     `json:"activation_root,omitempty"`
 	ApplicationTokenRoot string     `json:"text_token_root,omitempty"`
 	ReaderPermission     Permission `json:"reader_permission"`
 	PublisherPermission  Permission `json:"publisher_permission"`
@@ -267,15 +268,23 @@ func validateTextFields(plan Headless) error {
 	if plan.TransitAcquisitionRoot != "" || plan.BytesEachDirection != 0 || plan.AlphaCorpusStateRoot != "" || plan.AlphaCorpusAuthority != "" || plan.AlphaCohort != "" {
 		return errors.New("endpoint runtime plan cannot select legacy acquisition or interfaces")
 	}
-	paths := []string{plan.NetworkStateRoot, plan.EntryStateRoot, plan.LocalRoleStateRoot, plan.ApplicationTokenRoot, plan.ApplicationSocket, plan.ReaderPermission.RequestPath, plan.ReaderPermission.ResponsePath}
+	paths := []string{plan.NetworkStateRoot, plan.EntryStateRoot, plan.LocalRoleStateRoot, plan.ApplicationTokenRoot, plan.ApplicationSocket}
 	permissions := []Permission{plan.ReaderPermission}
 	if plan.Role == "reader" {
 		if plan.PublicationRoot != "" || plan.ServiceInstanceRoot != "" || plan.AdministrationSocket != "" || plan.AdministrationPrincipal != "" || plan.PublisherPermission != (Permission{}) {
 			return errors.New("reader runtime cannot select Publisher inputs")
 		}
 	} else {
-		paths = append(paths, plan.PublicationRoot, plan.ServiceInstanceRoot, plan.AdministrationSocket, plan.PublisherPermission.RequestPath, plan.PublisherPermission.ResponsePath)
+		paths = append(paths, plan.PublicationRoot, plan.ServiceInstanceRoot, plan.AdministrationSocket)
 		permissions = append(permissions, plan.PublisherPermission)
+	}
+	if plan.ActivationRoot != "" {
+		paths = append(paths, plan.ActivationRoot)
+		permissions = nil
+	} else {
+		for _, p := range permissions {
+			paths = append(paths, p.RequestPath, p.ResponsePath)
+		}
 	}
 	seen := make(map[string]bool)
 	for _, path := range paths {
@@ -301,6 +310,17 @@ func validateTextFields(plan Headless) error {
 // one retained directory. Both declaration decoding and write projection
 // must refuse a layout that the handover cannot open.
 func validatePermissionParents(plan Headless) error {
+	if plan.ActivationRoot != "" {
+		if !unitPath(plan.ActivationRoot) || plan.ActivationRoot == "/" || plan.ReaderPermission != (Permission{}) || plan.PublisherPermission != (Permission{}) {
+			return errors.New("invalid online Permission declaration")
+		}
+		for _, path := range []string{plan.NetworkStateRoot, plan.EntryStateRoot, plan.LocalRoleStateRoot, plan.ApplicationTokenRoot, plan.ApplicationSocket, plan.AdministrationSocket, plan.PublicationRoot, plan.ServiceInstanceRoot, plan.TimeConfidenceFile, plan.SnapshotRoot, plan.NetworkSourcePlan} {
+			if path != "" && pathsOverlap(path, plan.ActivationRoot) {
+				return errors.New("activation root overlaps another Endpoint input")
+			}
+		}
+		return nil
+	}
 	permissions := []Permission{plan.ReaderPermission}
 	if plan.Role != "reader" {
 		permissions = append(permissions, plan.PublisherPermission)
@@ -388,10 +408,15 @@ func DecodeDeclaration(raw []byte) (Declaration, error) {
 		}
 	}
 	paths := append(MutableRoots(request.Headless), request.Headless.ApplicationSocket, request.Headless.TimeConfidenceFile,
-		request.Headless.ReaderPermission.RequestPath, request.Headless.ReaderPermission.ResponsePath,
 		request.Source.ClientCertificate, request.Source.ClientKey)
 	if request.Headless.Role == "" {
-		paths = append(paths, request.Headless.AdministrationSocket, request.Headless.PublisherPermission.RequestPath, request.Headless.PublisherPermission.ResponsePath)
+		paths = append(paths, request.Headless.AdministrationSocket)
+	}
+	if request.Headless.ActivationRoot == "" {
+		paths = append(paths, request.Headless.ReaderPermission.RequestPath, request.Headless.ReaderPermission.ResponsePath)
+		if request.Headless.Role == "" {
+			paths = append(paths, request.Headless.PublisherPermission.RequestPath, request.Headless.PublisherPermission.ResponsePath)
+		}
 	}
 	for _, member := range request.Source.Sources {
 		paths = append(paths, member.RootCA)
@@ -449,6 +474,9 @@ func pathsOverlap(left, right string) bool {
 
 func MutableRoots(plan Headless) []string {
 	roots := []string{plan.NetworkStateRoot, plan.EntryStateRoot, plan.LocalRoleStateRoot, plan.ApplicationTokenRoot}
+	if plan.ActivationRoot != "" {
+		roots = append(roots, plan.ActivationRoot)
+	}
 	if plan.Role == "" {
 		roots = append(roots, plan.PublicationRoot, plan.ServiceInstanceRoot)
 		if plan.SnapshotRoot != "" {

@@ -28,6 +28,16 @@ type Generation struct {
 	Activate bool
 }
 
+// ReadGeneration reads only the immutable generation selected by a verified digest.
+func (root *Root) ReadGeneration(digest [32]byte) (Generation, error) {
+	root.mu.Lock()
+	defer root.mu.Unlock()
+	if err := root.available(); err != nil {
+		return Generation{}, err
+	}
+	return loadStateGeneration(filepath.Join(root.path, "generations"), fmt.Sprintf("%x", digest), root.limits)
+}
+
 func (root *Root) LoadState() (string, []Generation, error) {
 	root.mu.Lock()
 	defer root.mu.Unlock()

@@ -190,8 +190,11 @@ cleanup. A refused response never refunds a committed debit.
 
 receiving.Owner composes authority observation, verification bounds, token
 verification, reservation acquisition, durable spending and finite allowance.
-The allowance is bounded by both profile and duty; refill retains the original
-deadline. A successful Grant transfers reservation release to the work owner.
+Both profile and duty bound the allowance. A byte refill retains the original
+deadline. Forwarding and JOIN use the last accepted Grant for their next
+refill. Once Receiving hands off its successor, another request using that
+predecessor is refused before reservation and spend. The work owner keeps
+each transferred reservation through physical join.
 Closing Receiving does not release already accepted work.
 
 Receiving retains each original operation before waiting for its separate

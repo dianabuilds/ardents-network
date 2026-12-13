@@ -90,6 +90,12 @@ func decodedPreparePlanFacts(t *testing.T, role string, raw []byte) (*nodeplan.N
 			t.Fatal("produced JOIN plan fails invocation checks")
 		}
 		return p.Network, p.ProcessProfile, []string{p.ParticipationRoot, p.SpendRoot, p.HostingRoot}, p.RetirementWaitMS
+	case "authorization":
+		p, err := nodeplan.DecodeAuthorizationPlan(raw)
+		if err != nil || !p.ValidInvocation() {
+			t.Fatal("invalid prepared Authorization plan", err)
+		}
+		return p.Network, p.ProcessProfile, []string{p.ParticipationRoot, p.SpendRoot, p.HostingRoot, p.SignerInventory, p.EnrollmentRoot}, p.RetirementWaitMS
 	case "descriptor":
 		p, err := nodeplan.DecodeDescriptorPlan(raw)
 		if err != nil {
@@ -133,6 +139,7 @@ func TestPreparePlanPreservesInvocationFacts(t *testing.T) {
 		{"descriptor", nodeplan.DescriptorProfile},
 		{"introduction", nodeplan.IntroductionProfile},
 		{"issuer", nodeplan.IssuerProfile},
+		{"authorization", nodeplan.AuthorizationProfile},
 	}
 	for _, role := range roles {
 		t.Run(role.name, func(t *testing.T) {
@@ -140,6 +147,9 @@ func TestPreparePlanPreservesInvocationFacts(t *testing.T) {
 			writePreparePlanNetwork(t, base)
 			extra := map[string]string{}
 			switch role.name {
+			case "authorization":
+				extra["signer-inventory"] = filepath.Join(base, "signer")
+				extra["enrollment-root"] = filepath.Join(base, "enrollments")
 			case "descriptor":
 				extra["descriptor-root"] = filepath.Join(base, "store")
 			case "introduction":

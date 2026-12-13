@@ -20,6 +20,36 @@ func installedQualificationImport(source, dependency, local string, localImport 
 			return importAllowed
 		}
 	}
+	// Fixed fixtures publish signed State, launch compiled role processes, and
+	// serve the retained historical chain in the two selected admission profiles.
+	if localImport {
+		switch source {
+		case "internal/domain/endpoint/permission_bootstrap_native_linux_test.go":
+			if local == "internal/domain/route/role" {
+				return importAllowed
+			}
+			fallthrough
+		case "internal/domain/endpoint/installed_enrollment_linux_test.go":
+			if source == "internal/domain/endpoint/installed_enrollment_linux_test.go" && local == "tests/e2e/endpoint" {
+				return importAllowed
+			}
+			if local == "tests/e2e/node/processfixture" || local == "tests/epochfixture/network" || local == "tests/networkfixture" {
+				return importAllowed
+			}
+		case "internal/domain/endpoint/installed_service_linux_test.go":
+			if local == "tests/e2e/node/processfixture" {
+				return importAllowed
+			}
+		case "internal/domain/endpoint/installed_idle_history_native_linux_test.go":
+			if local == "tests/epochfixture/network" {
+				return importAllowed
+			}
+		case "internal/domain/endpoint/permission_idle_history_native_linux_test.go":
+			if local == "tests/e2e/source" || local == "tests/networkfixture" || local == "tests/epochfixture/network" {
+				return importAllowed
+			}
+		}
+	}
 	// Installed Endpoint tests have exact fixture edges and exercise the original composition.
 	if localImport {
 		switch source {

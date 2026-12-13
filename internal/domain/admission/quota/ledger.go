@@ -186,8 +186,8 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 	if s.closing || ctx.Err() != nil {
 		return admission.Canceled
 	}
-	// The batch's v1 Permission starts at its authenticated key window.
-	if !s.lastSeal.Before(time.Unix(int64(b.window), 0).Add(time.Hour)) {
+	// A committed debit consumes capacity even if the grant or key expired during I/O.
+	if !b.validAt(s.lastSeal) {
 		return admission.Validity
 	}
 	mint()
@@ -197,14 +197,21 @@ func (l *Ledger) debit(ctx context.Context, raw []byte, f admission.Facts, kind 
 func (s *ledgerState) permissionCapacity(b verifiedBatch, kind Kind) bool {
 	q := s.permissions[b.permission]
 	count, maximum := uint64(b.count), uint64(b.maxima[b.class-1])
+	limit := uint8(2)
+	if b.grantEnd != 0 {
+		limit = b.bootstrapLimit
+		if kind == Bootstrap && b.class == 3 {
+			return false
+		}
+	}
 	return len(s.records) < maximumDebits && count <= maximum &&
-		s.used[quotaKey{b.permission, b.window, b.class}] <= maximum-count &&
-		(kind != Bootstrap || q.bootstrap < 2)
+		s.used[b.quotaKey()] <= maximum-count &&
+		(kind != Bootstrap || q.bootstrap < limit)
 }
 func (s *ledgerState) accept(r debitRecord) {
 	b := r.batch
 	s.records[b.request] = r
-	s.used[quotaKey{b.permission, b.window, b.class}] += uint64(b.count)
+	s.used[b.quotaKey()] += uint64(b.count)
 	q := s.permissions[b.permission]
 	q.commitment = b.commitment
 	q.maxima = b.maxima
@@ -267,6 +274,8 @@ func (s *ledgerState) inject(phase string) error {
 // prevent changed maxima/holder under one permission ID from enlarging quota.
 const recordSize = 32*4 + 8 + 1 + 1 + 2 + 12 + 8 + 32 + 1
 
+const shortRecordSize = recordSize + 2*8 + 1
+
 func recordBytes(r debitRecord, tail [32]byte) []byte {
 	b := r.batch
 	raw := make([]byte, 0, recordSize)
@@ -280,6 +289,11 @@ func recordBytes(r debitRecord, tail [32]byte) []byte {
 		raw = binary.BigEndian.AppendUint32(raw, max)
 	}
 	raw = binary.BigEndian.AppendUint64(raw, r.now)
+	if b.grantEnd != 0 {
+		raw = binary.BigEndian.AppendUint64(raw, b.grantStart)
+		raw = binary.BigEndian.AppendUint64(raw, b.grantEnd)
+		raw = append(raw, b.bootstrapLimit)
+	}
 	hash := sha256.New()
 	_, _ = hash.Write(tail[:])
 	_, _ = hash.Write(raw)

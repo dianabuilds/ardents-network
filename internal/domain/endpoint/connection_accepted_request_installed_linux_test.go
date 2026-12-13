@@ -47,14 +47,17 @@ type installedRecoverySpends struct {
 	presentations           processfixture.AdmissionPresentations
 	joinAccepted            atomic.Int64
 	joinRefilled            atomic.Int64
-	joinRefillSides         sync.Map // Local authenticated channel bindings.
+	originalJoinedAt        atomic.Int64
+	successorAfter          time.Duration
+	paidSuccessors          atomic.Int64 // Successful ordinary Forward issuance after both original JOIN roles opened.
+	joinRefillSides         sync.Map     // Local authenticated channel bindings.
 	joinBudget              *hosting.Budget
 	rolloverBoundary        time.Time
 	joinDeadlines           sync.Map // Only used by the installed rollover profile.
 	rolloverBootstrap       sync.Map // [Permission ID, Request ID] to the committed fresh-window batch.
 	rolloverEntryBootstraps atomic.Int32
-	rolloverFirstRefill     chan struct{}
-	rolloverUnblock         sync.Once
+	firstJoinRefill         chan struct{}
+	notifyFirstJoinRefill   sync.Once
 	invalidWindow           atomic.Bool
 }
 
@@ -76,8 +79,8 @@ func (proof *installedRecoverySpends) observeRefill(refill receiver.Refill, id [
 			}
 			proof.joinRefillSides.Store(channel.Binding, struct{}{})
 			proof.joinRefilled.Add(1)
-			if proof.rolloverFirstRefill != nil {
-				proof.rolloverUnblock.Do(func() { close(proof.rolloverFirstRefill) })
+			if proof.firstJoinRefill != nil {
+				proof.notifyFirstJoinRefill.Do(func() { close(proof.firstJoinRefill) })
 			}
 		}
 		return grant, err
@@ -205,7 +208,9 @@ func (proof *installedRecoverySpends) observeAdmission(admit receiver.Admit, id 
 			if !proof.rolloverBoundary.IsZero() {
 				proof.joinDeadlines.Store(channel.Binding, grant.Allowance().Deadline())
 			}
-			proof.joinAccepted.Add(1)
+			if proof.joinAccepted.Add(1) == 2 {
+				proof.originalJoinedAt.Store(time.Now().Unix())
+			}
 		}
 		return grant, err
 	}
@@ -301,4 +306,69 @@ func (pinned installedRecoveryWorker) requireJoined(t *testing.T, parent context
 		case <-ticker.C:
 		}
 	}
+}
+
+// Retain the original Rendezvous separately from the installed Endpoints.
+// A new listener uses the same duty, spend journal and Hosting budget.
+type installedFileAttachmentLoss struct {
+	original      *receiver.Receiver
+	config        receiver.ReceiverConfig
+	originalClose error
+}
+
+func (loss *installedFileAttachmentLoss) observe(id [32]byte, config receiver.ReceiverConfig, original *receiver.Receiver) {
+	if id == installedRecoveryRendezvous {
+		loss.config, loss.original = config, original
+	}
+}
+
+// Cleanup rereads the original actor's joined result after the fault worker
+// has been joined. Every other receiver or replacement failure remains fatal.
+func (loss *installedFileAttachmentLoss) expectedClose(err error) bool {
+	return err != nil && err == loss.originalClose
+}
+
+// Losing the real Rendezvous after a paid refill puts the cut inside the
+// installed read. Neither Endpoint nor its CLI receives a fault-control call.
+func readThroughAttachmentLoss(t *testing.T, loss *installedFileAttachmentLoss, proof *installedRecoverySpends, read func()) {
+	t.Helper()
+	if loss.original == nil {
+		t.Fatal("missing original file Rendezvous")
+	}
+	finished := make(chan struct{})
+	joined := make(chan error, 1)
+	go func() {
+		select {
+		case <-proof.firstJoinRefill:
+		case <-finished:
+			joined <- errors.New("file read returned before a paid JOIN refill")
+			return
+		case <-t.Context().Done():
+			joined <- t.Context().Err()
+			return
+		}
+		if proof.joinAccepted.Load() != 2 {
+			joined <- errors.New("file lost its original two JOIN admissions before injection")
+			return
+		}
+		at := time.Now()
+		loss.originalClose = loss.original.Close()
+		next, err := receiver.Listen(t.Context(), loss.config)
+		if err == nil {
+			t.Cleanup(func() {
+				if err := next.Close(); err != nil {
+					t.Error("replacement Rendezvous cleanup", err)
+				}
+			})
+			t.Logf("reopened original Rendezvous duty after %s; retained original close result: %v", time.Since(at), loss.originalClose)
+		}
+		joined <- err
+	}()
+	defer func() {
+		close(finished)
+		if err := <-joined; err != nil {
+			t.Error("installed file Attachment interruption", err)
+		}
+	}()
+	read()
 }

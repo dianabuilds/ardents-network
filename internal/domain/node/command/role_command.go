@@ -29,6 +29,8 @@ func RunRole(ctx context.Context, operation string, args []string, out, diagnost
 	switch operation {
 	case "forwarding":
 		return runNodeReceiving(ctx, forwardingOperation, args, out, diagnostic, false, nodeplan.DecodeForwardingPlan)
+	case "authorization":
+		return runNodeReceiving(ctx, name, args, out, diagnostic, true, nodeplan.DecodeAuthorizationPlan)
 	case "issuer":
 		return runNodeIssuer(ctx, args, out, diagnostic)
 	case "descriptor":

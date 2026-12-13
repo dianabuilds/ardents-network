@@ -6,6 +6,13 @@ import "strings"
 func nodeAndSourceCommandImport(source, dependency, local string, localImport bool) importPermission {
 	if localImport {
 		switch source {
+		case "internal/domain/node/runtime/authorization_linux.go":
+			switch local {
+			case "internal/domain/admission", "internal/domain/admission/authorization", "internal/domain/admission/receiving", "internal/domain/hosting", "internal/domain/network",
+				"internal/domain/node/admission", "internal/domain/node/plan", "internal/domain/route/ardp", "internal/domain/route/receiver", "internal/domain/route/role", "internal/host/artifacts":
+				return importAllowed
+			}
+			return importDenied
 		case "internal/domain/node/runtime/credential_unix.go", "internal/domain/node/runtime/join_credential_unix.go":
 			return explicitImportResult(local == "internal/host/durablefile" || local == "internal/host/pathsyntax")
 		}

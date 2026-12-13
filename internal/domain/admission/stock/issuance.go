@@ -45,7 +45,7 @@ func (o *Owner) begin(intent IssuanceIntent, preparation *Preparation) (Attempt,
 	defer o.users.Done()
 	profile, at, observedErr := o.observeAndLock()
 	defer o.mu.Unlock()
-	if o.preparing != preparation || preparation != nil && (preparation.self != preparation || preparation.ctx.Err() != nil) {
+	if o.preparing != preparation || preparation != nil && (preparation.authorizing || preparation.self != preparation || preparation.ctx.Err() != nil) {
 		return Attempt{}, errors.New("original stock preparation is unavailable")
 	}
 	p, now, err := o.current(profile, at, observedErr)

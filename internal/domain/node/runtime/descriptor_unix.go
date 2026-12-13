@@ -160,7 +160,7 @@ func listenDescriptor(ctx context.Context, config DescriptorConfig, retained boo
 		return nil, err
 	}
 	binding := receivingBinding(view, m)
-	if err := f.openReceiving(retained, binding, func() (receiving.Observation, error) { return f.observeReceiving(binding) }); err != nil {
+	if err := f.openReceiving(retained, binding); err != nil {
 		return nil, err
 	}
 	if _, err := f.current(); err != nil {
