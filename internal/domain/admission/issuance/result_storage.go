@@ -163,10 +163,7 @@ func (s *resultState) check() error {
 			return ErrUnavailable
 		}
 	}
-	if _, e := s.store.Inventory(); e != nil {
-		return e
-	}
-	return nil
+	return s.store.Check()
 }
 func openResults(ctx context.Context, path string, store Store, b quota.LedgerBinding, pin []byte, fault func(string) error) (_ ResultStore, err error) {
 	root, identity, err := ownedRoot(path)
