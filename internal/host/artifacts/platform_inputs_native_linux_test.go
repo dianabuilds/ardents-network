@@ -120,3 +120,57 @@ func TestNodeKeyOfflineBootstrapDoesNotRequireAccount(t *testing.T) {
 		t.Fatal("non-root start accepted an unbound root-only key")
 	}
 }
+
+type failingExecutableClose struct {
+	*os.File
+	failure error
+}
+
+func (f failingExecutableClose) Close() error { return errors.Join(f.File.Close(), f.failure) }
+
+func TestRunningExecutableRequiresOriginalFile(t *testing.T) {
+	path, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRunningExecutable(path, raw); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("close")
+	if err := checkExecutableFile(failingExecutableClose{f, failure}, path, raw); !errors.Is(err, failure) {
+		t.Fatal("close", err)
+	}
+	replacement := filepath.Join(t.TempDir(), "program")
+	if err := os.WriteFile(replacement, raw, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRunningExecutable(replacement, raw); !errors.Is(err, ErrInput) {
+		t.Fatal("same bytes at another inode", err)
+	}
+	held, err := os.Open(replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := replacement + ".new"
+	if err := os.WriteFile(next, raw, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkExecutableFile(held, replacement, raw); !errors.Is(err, ErrInput) {
+		t.Fatal("replaced path", err)
+	}
+	raw[len(raw)-1] ^= 1
+	if err := CheckRunningExecutable(path, raw); !errors.Is(err, ErrInput) {
+		t.Fatal("changed bytes", err)
+	}
+}
