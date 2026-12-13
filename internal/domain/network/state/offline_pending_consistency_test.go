@@ -16,7 +16,9 @@ import (
 
 func TestOfflineAcceptRejectsCandidateConflictingWithPendingEpoch(t *testing.T) {
 	genesis := newFixture(t)
-	pending := futureFixture(t, genesis, genesis.now+20)
+	// Allow slow Source setup and storage up to the last whole second
+	// before the rejected future Record becomes eligible at genesis + 60s.
+	pending := futureFixture(t, genesis, genesis.now+59)
 	conflicting := nextFixtureWithSeed(t, genesis, "offline-pending-conflict")
 	config, closeSources := sourceEnvironment(t, genesis, pending, pending)
 	defer closeSources()
@@ -31,7 +33,7 @@ func TestOfflineAcceptRejectsCandidateConflictingWithPendingEpoch(t *testing.T) 
 		t.Fatalf("stage pending Epoch: %v", err)
 	}
 	if staged.PendingEpoch != pendingEpoch || staged.PendingDigest != pending.epochDigest {
-		t.Fatalf("staged snapshot=%+v", staged)
+		t.Fatalf("stage pending: epoch=%d pending=%d digestMatch=%t", staged.Epoch, staged.PendingEpoch, staged.PendingDigest == pending.epochDigest)
 	}
 	if err := endpoint.Close(); err != nil {
 		t.Fatal(err)
@@ -59,8 +61,9 @@ func TestOfflineAcceptRejectsCandidateConflictingWithPendingEpoch(t *testing.T) 
 	}
 	defer restarted.Close()
 	current, err := restarted.Current()
-	if err != nil || !current.Conflicting || current.Epoch != genesisEpoch {
-		t.Fatalf("reopened conflict snapshot=%+v err=%v", current, err)
+	if err != nil || !current.Conflicting || current.Epoch != genesisEpoch || current.Digest != genesis.epochDigest ||
+		current.PendingEpoch != pendingEpoch || current.PendingDigest != pending.epochDigest {
+		t.Fatalf("reopened conflict: epoch=%d pending=%d conflict=%t err=%v", current.Epoch, current.PendingEpoch, current.Conflicting, err)
 	}
 	if _, err := restarted.AcceptEpoch(context.Background(), pending.epoch, pending.inputs, pending.materializations); err == nil || !strings.Contains(err.Error(), "persistent") {
 		t.Fatalf("accept after durable conflict returned %v", err)
