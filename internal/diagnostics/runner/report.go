@@ -203,12 +203,16 @@ func validJSONValue(d *json.Decoder, depth int) bool {
 	return err == nil
 }
 
-func assessRun(dir string, now time.Time) (result runReport) {
+func assessRun(dir string, now time.Time) runReport {
+	return assessSelectedRun(dir, now, nil)
+}
+
+func assessSelectedRun(dir string, now time.Time, panel *panelRefresh) (result runReport) {
 	root, err := openEvidenceRoot(dir)
 	if err != nil {
 		return assessRunRoot(nil, now)
 	}
-	result = assessRunRoot(root, now)
+	result = assessEvidence(root, now, panel)
 	if err := root.Close(); err != nil {
 		result.gap("evidence-close-failed")
 		result.Complete = false
@@ -219,7 +223,11 @@ func assessRun(dir string, now time.Time) (result runReport) {
 
 // Assessment uses the supplied root, so a private package and the ordinary
 // report share one interpretation without reopening a selected pathname.
-func assessRunRoot(root *os.Root, now time.Time) (result runReport) {
+func assessRunRoot(root *os.Root, now time.Time) runReport {
+	return assessEvidence(root, now, nil)
+}
+
+func assessEvidence(root *os.Root, now time.Time, panel *panelRefresh) (result runReport) {
 	result.Status = "unavailable"
 	result.ExitCode = -1
 	result.ResourceFacts = map[string]uint64{}
@@ -233,6 +241,14 @@ func assessRunRoot(root *os.Root, now time.Time) (result runReport) {
 	if root == nil {
 		result.gap("evidence-unavailable")
 		return
+	}
+	// A refused summary stops assessment, but the plot remains independently readable.
+	if panel != nil {
+		defer func() {
+			if result.Status == "unavailable" {
+				panel.Plot = readSamplePlot(root, nil, 0)
+			}
+		}()
 	}
 	var manifest struct {
 		Schema    string `json:"schema"`
@@ -293,7 +309,16 @@ func assessRunRoot(root *os.Root, now time.Time) (result runReport) {
 	}
 	var s summary
 	var keys map[string]json.RawMessage
-	if err != nil || !validJSONRecord(body) || json.Unmarshal(body, &s) != nil || json.Unmarshal(body, &keys) != nil {
+	if err != nil || !validJSONRecord(body) || json.Unmarshal(body, &s) != nil {
+		result.gap("summary-unavailable-or-invalid")
+		return
+	}
+	if panel != nil {
+		if clean, err := safeSummaryForPanel(s); err == nil {
+			panel.Summary = &clean
+		}
+	}
+	if json.Unmarshal(body, &keys) != nil {
 		result.gap("summary-unavailable-or-invalid")
 		return
 	}
@@ -364,7 +389,11 @@ func assessRunRoot(root *os.Root, now time.Time) (result runReport) {
 			result.gap("domain-instruments-unobserved")
 		}
 	}
-	readReportSamples(root, &result, s.Samples)
+	if panel == nil {
+		readReportSamples(root, &result, s.Samples)
+	} else {
+		panel.Plot = readSamplePlot(root, &result, s.Samples)
+	}
 	if result.FirstObserved == nil {
 		result.gap("first-owner-failure-not-observed")
 	}
@@ -527,79 +556,112 @@ func safeMeasurementEvent(e event) bool {
 }
 
 func readReportSamples(root *os.Root, r *runReport, expected uint64) {
+	_ = scanSamples(root, r, expected, nil)
+}
+
+// A malformed row invalidates the panel history. Assessment still retains
+// independent facts from other rows, even those following a malformed row.
+func scanSamples(root *os.Root, r *runReport, expected uint64, visit func(panelProcessSample)) error {
 	body, _, err := readEvidence(root, "samples.ndjson", recordLimit)
 	if err != nil {
-		r.gap("resource-samples-unavailable")
-		r.Complete = false
-		return
+		if r != nil {
+			r.gap("resource-samples-unavailable")
+			r.Complete = false
+		}
+		return err
+	}
+	invalid := func() {
+		err = errors.New("sample history invalid or truncated")
+		if r != nil {
+			r.gap("resource-samples-invalid-or-truncated")
+			r.Complete = false
+		}
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(body))
 	scanner.Buffer(make([]byte, 4096), lineLimit)
 	rows := 0
 	for scanner.Scan() {
 		rows++
-		var s struct {
+		if rows > 65536 {
+			invalid()
+			return err
+		}
+		var raw struct {
 			processSample
 			RSS json.RawMessage `json:"rss_bytes"`
 		}
-		if rows > 65536 {
-			r.gap("resource-samples-invalid-or-truncated")
-			r.Complete = false
-			return
-		}
-		if !validJSONRecord(scanner.Bytes()) || json.Unmarshal(scanner.Bytes(), &s) != nil || s.At.IsZero() {
-			r.gap("resource-samples-invalid-or-truncated")
-			r.Complete = false
+		if !validJSONRecord(scanner.Bytes()) || json.Unmarshal(scanner.Bytes(), &raw) != nil || raw.At.IsZero() {
+			invalid()
+			if r == nil {
+				return err
+			}
 			continue
 		}
-		for _, key := range strings.Fields("memory.current memory.max pids.current pids.max memory.events:max memory.events:high memory.events:oom memory.events:oom_kill cpu.stat:throttled_usec cpu.stat:nr_throttled") {
-			if value, ok := s.Cgroup[key]; ok {
-				if old, observed := r.ResourceFacts[key]; !observed || value > old {
-					r.ResourceFacts[key] = value
-				}
+		s := panelProcessSample{processSample: raw.processSample}
+		validRSS := len(raw.RSS) == 0 || json.Unmarshal(raw.RSS, &s.RSS) == nil
+		if slices.Contains(s.Unavailable, "rss_bytes") {
+			s.RSS = nil
+		}
+		if !validRSS {
+			invalid()
+			if r == nil {
+				return err
 			}
 		}
-		var rss *uint64
-		if len(s.RSS) > 0 && json.Unmarshal(s.RSS, &rss) != nil {
-			r.gap("resource-samples-invalid-or-truncated")
-			r.Complete = false
-		} else if rss != nil && !slices.Contains(s.Unavailable, "rss_bytes") {
-			if old, observed := r.ResourceFacts["process-group-rss-peak"]; !observed || *rss > old {
-				r.ResourceFacts["process-group-rss-peak"] = *rss
-			}
-		} else {
-			r.gap("some-resource-observations-unavailable")
+		if r != nil {
+			r.observeSample(s, validRSS)
 		}
-		if len(s.Unavailable) > 0 {
-			r.gap("some-resource-observations-unavailable")
+		if visit != nil && err == nil {
+			visit(s)
 		}
-		for _, n := range s.Pressure {
-			if n < 0 || n > 100 || math.IsNaN(n) || math.IsInf(n, 0) {
-				r.gap("resource-samples-invalid-or-truncated")
-				r.Complete = false
-			}
-		}
-		for _, key := range strings.Fields("cpu memory io") {
-			if value, ok := s.Pressure[key]; ok && value >= 0 && value <= 100 && !math.IsNaN(value) && !math.IsInf(value, 0) {
-				if old, observed := r.PressurePeaks[key]; !observed || value > old {
-					r.PressurePeaks[key] = value
-				}
-			}
-		}
-
 	}
 	if scanner.Err() != nil || len(body) > 0 && body[len(body)-1] != '\n' {
-		r.gap("resource-samples-invalid-or-truncated")
-		r.Complete = false
+		invalid()
 	}
-	if r.Finished && uint64(rows) != expected {
-		r.gap("resource-sample-count-mismatch")
-		r.Complete = false
+	if r != nil {
+		if r.Finished && uint64(rows) != expected {
+			r.gap("resource-sample-count-mismatch")
+			r.Complete = false
+		}
+		if rows == 0 {
+			r.gap("resource-samples-not-observed")
+		}
+		r.gap("container-counters-not-attributed-to-owner")
 	}
-	if rows == 0 {
-		r.gap("resource-samples-not-observed")
+	return err
+}
+
+func (r *runReport) observeSample(s panelProcessSample, validRSS bool) {
+	for _, key := range strings.Fields("memory.current memory.max pids.current pids.max memory.events:max memory.events:high memory.events:oom memory.events:oom_kill cpu.stat:throttled_usec cpu.stat:nr_throttled") {
+		if value, ok := s.Cgroup[key]; ok {
+			if old, observed := r.ResourceFacts[key]; !observed || value > old {
+				r.ResourceFacts[key] = value
+			}
+		}
 	}
-	r.gap("container-counters-not-attributed-to-owner")
+	if validRSS && s.RSS != nil {
+		if old, observed := r.ResourceFacts["process-group-rss-peak"]; !observed || *s.RSS > old {
+			r.ResourceFacts["process-group-rss-peak"] = *s.RSS
+		}
+	} else if validRSS {
+		r.gap("some-resource-observations-unavailable")
+	}
+	if len(s.Unavailable) > 0 {
+		r.gap("some-resource-observations-unavailable")
+	}
+	for _, n := range s.Pressure {
+		if n < 0 || n > 100 || math.IsNaN(n) || math.IsInf(n, 0) {
+			r.gap("resource-samples-invalid-or-truncated")
+			r.Complete = false
+		}
+	}
+	for _, key := range strings.Fields("cpu memory io") {
+		if value, ok := s.Pressure[key]; ok && value >= 0 && value <= 100 && !math.IsNaN(value) && !math.IsInf(value, 0) {
+			if old, observed := r.PressurePeaks[key]; !observed || value > old {
+				r.PressurePeaks[key] = value
+			}
+		}
+	}
 }
 
 func nextChecks(r runReport) []reportCheck {
@@ -637,7 +699,11 @@ func nextChecks(r runReport) []reportCheck {
 }
 
 func buildAssistantReport(dir, compare string, now time.Time) assistantReport {
-	report := assistantReport{Run: assessRun(dir, now)}
+	return compareRun(assessRun(dir, now), compare, now)
+}
+
+func compareRun(run runReport, compare string, now time.Time) assistantReport {
+	report := assistantReport{Run: run}
 	if compare == "" {
 		return report
 	}
@@ -845,53 +911,39 @@ func safeSamplesForPanel(dir string) ([]panelProcessSample, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, _, err := readEvidence(root, "samples.ndjson", recordLimit)
-	err = errors.Join(err, root.Close())
-	if err != nil {
+	rows := []panelProcessSample{}
+	err = scanSamples(root, nil, 0, func(s panelProcessSample) { rows = append(rows, filterPanelSample(s)) })
+	if err = errors.Join(err, root.Close()); err != nil {
 		return nil, err
 	}
-	scanner := bufio.NewScanner(bytes.NewReader(body))
-	scanner.Buffer(make([]byte, 4096), lineLimit)
-	rows := []panelProcessSample{}
-	for scanner.Scan() {
-		if len(rows) >= 65536 || !validJSONRecord(scanner.Bytes()) {
-			return nil, errors.New("sample record invalid")
-		}
-		var s panelProcessSample
-		if json.Unmarshal(scanner.Bytes(), &s) != nil || s.At.IsZero() {
-			return nil, errors.New("sample record invalid")
-		}
-		cg := map[string]uint64{}
-		for _, k := range strings.Fields("memory.current memory.max pids.current pids.max memory.events:max memory.events:high memory.events:oom memory.events:oom_kill cpu.stat:usage_usec cpu.stat:throttled_usec cpu.stat:nr_throttled") {
-			if v, ok := s.Cgroup[k]; ok {
-				cg[k] = v
-			}
-		}
-		network := map[string]uint64{}
-		for _, k := range strings.Fields("Tcp:RetransSegs Tcp:InErrs Tcp:OutRsts Tcp:CurrEstab Udp:InErrors Udp:RcvbufErrors Udp:SndbufErrors") {
-			if v, ok := s.Network[k]; ok {
-				network[k] = v
-			}
-		}
-		s.Cgroup = cg
-		s.Network = network
-		s.Pressure = filterReportNumbers(s.Pressure, strings.Fields("cpu memory io"))
-		if slices.Contains(s.Unavailable, "rss_bytes") {
-			s.RSS = nil
-		}
-		unavailable := []string{}
-		for _, v := range s.Unavailable {
-			if selected(v, "rss_bytes some_process_fds memory.current memory.max pids.current pids.max cpu.stat memory.events cpu.pressure memory.pressure io.pressure") != "" {
-				unavailable = append(unavailable, v)
-			}
-		}
-		s.Unavailable = unavailable
-		rows = append(rows, s)
-	}
-	if scanner.Err() != nil || len(body) > 0 && body[len(body)-1] != '\n' {
-		return nil, errors.New("sample history truncated")
-	}
 	return rows, nil
+}
+
+func filterPanelSample(s panelProcessSample) panelProcessSample {
+	cg := map[string]uint64{}
+	for _, k := range strings.Fields("memory.current memory.max pids.current pids.max memory.events:max memory.events:high memory.events:oom memory.events:oom_kill cpu.stat:usage_usec cpu.stat:throttled_usec cpu.stat:nr_throttled") {
+		if v, ok := s.Cgroup[k]; ok {
+			cg[k] = v
+		}
+	}
+	network := map[string]uint64{}
+	for _, k := range strings.Fields("Tcp:RetransSegs Tcp:InErrs Tcp:OutRsts Tcp:CurrEstab Udp:InErrors Udp:RcvbufErrors Udp:SndbufErrors") {
+		if v, ok := s.Network[k]; ok {
+			network[k] = v
+		}
+	}
+	s.Cgroup = cg
+	s.Network = network
+	s.Pressure = filterReportNumbers(s.Pressure, strings.Fields("cpu memory io"))
+
+	unavailable := []string{}
+	for _, v := range s.Unavailable {
+		if selected(v, "rss_bytes some_process_fds memory.current memory.max pids.current pids.max cpu.stat memory.events cpu.pressure memory.pressure io.pressure") != "" {
+			unavailable = append(unavailable, v)
+		}
+	}
+	s.Unavailable = unavailable
+	return s
 }
 
 func readReportTools(root *os.Root, r *runReport) {
