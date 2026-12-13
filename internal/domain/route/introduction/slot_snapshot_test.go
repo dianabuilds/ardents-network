@@ -2,7 +2,10 @@ package introduction
 
 import (
 	"bytes"
+	"encoding/binary"
 	"reflect"
+	"sort"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -71,6 +74,65 @@ func TestSlotSnapshotRefusesDamagedOrReboundBytes(t *testing.T) {
 			if err := decoded.decode(test.change(raw)); err == nil {
 				t.Fatal("damaged or rebound non-reclaim snapshot accepted")
 			}
+		})
+	}
+}
+
+// Independent full-sort oracle retained from the original snapshot writer.
+func (h *slotSnapshot) encode(entries map[[32]byte]time.Time, floor time.Time) []byte {
+	raw := make([]byte, 0, slotHeaderSize+len(entries)*40)
+	raw = append(raw, "ARDISL01"...)
+	for _, id := range [][32]byte{h.binding.NetworkID, h.binding.ProfileDigest, h.binding.ReceiverNodeID} {
+		raw = append(raw, id[:]...)
+	}
+	raw = binary.BigEndian.AppendUint64(raw, h.binding.ReceiverDutyGeneration)
+	var seconds uint64
+	if !floor.IsZero() {
+		seconds = uint64(floor.Unix())
+	}
+	raw = binary.BigEndian.AppendUint64(raw, seconds)
+	ids := make([][32]byte, 0, len(entries))
+	for id := range entries {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(a, b int) bool { return bytes.Compare(ids[a][:], ids[b][:]) < 0 })
+	for _, id := range ids {
+		raw = append(raw, id[:]...)
+		raw = binary.BigEndian.AppendUint64(raw, uint64(entries[id].Unix()))
+	}
+	return raw
+}
+
+// Compare encoding alone after Claim has built the live map.
+func BenchmarkClaimEncoding(b *testing.B) {
+	for _, count := range []int{1, 128, 1023} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			h, _ := slotSnapshotWireFixture()
+			h.entries = make(map[[32]byte]time.Time, count+1)
+			expiry := h.floor.Add(time.Minute)
+			for i := 1; i <= count; i++ {
+				var key [32]byte
+				binary.BigEndian.PutUint64(key[:], uint64(i)<<54)
+				h.entries[key] = expiry
+			}
+			previous := h.encode(h.entries, h.floor)
+			digest := [32]byte{128, 1}
+			h.entries[digest] = expiry
+			if !bytes.Equal(h.encodeClaim(previous, digest, expiry, h.floor, len(h.entries)), h.encode(h.entries, h.floor)) {
+				b.Fatal("encoding differs")
+			}
+			b.Run("sort", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					h.encode(h.entries, h.floor)
+				}
+			})
+			b.Run("insert", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					h.encodeClaim(previous, digest, expiry, h.floor, len(h.entries))
+				}
+			})
 		})
 	}
 }

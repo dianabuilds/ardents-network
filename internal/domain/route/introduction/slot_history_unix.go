@@ -178,7 +178,7 @@ func openHistory(root string, binding Binding, fact *spending.FreshRoot, syncRoo
 			return nil, err
 		}
 		file := os.NewFile(uintptr(historyFd), filepath.Join(root, slotHistoryName))
-		raw := h.encode(h.entries, time.Time{})
+		raw := h.header(0, time.Time{})
 		_, writeErr := file.Write(raw)
 		if writeErr == nil {
 			writeErr = file.Sync()

@@ -186,6 +186,7 @@ func TestHistoryLossDamageAndRebindingNeverInitializeAgain(t *testing.T) {
 func TestHistoryUncertainReplaceTerminalizesWithoutErasingClaim(t *testing.T) {
 	history, _, root, binding := newHistoryFixture(t)
 	now := time.Unix(1_800_000_000, 0).UTC()
+	prior := bytes.Clone(history.raw)
 	failure := errors.New("directory sync unavailable after rename")
 	history.store.(*historyFiles).replace = func(rootfd int, raw []byte) (*os.File, error) {
 		snapshot, err := replaceHistory(rootfd, raw)
@@ -196,6 +197,9 @@ func TestHistoryUncertainReplaceTerminalizesWithoutErasingClaim(t *testing.T) {
 	}
 	if err := history.Claim([32]byte{7}, now.Add(time.Minute), now); !errors.Is(err, failure) {
 		t.Fatal(err)
+	}
+	if len(history.entries) != 0 || !history.floor.IsZero() || !bytes.Equal(history.raw, prior) {
+		t.Fatal("uncertain replacement advanced accepted history")
 	}
 	if err := history.Claim([32]byte{8}, now.Add(time.Minute), now); !errors.Is(err, failure) {
 		t.Fatal("uncertain owner continued", err)

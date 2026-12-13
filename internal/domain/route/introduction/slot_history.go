@@ -172,7 +172,7 @@ func (h *History) Claim(slot [32]byte, expiry, now time.Time) error {
 	}
 	next[digest] = expiry
 	floor := now.UTC().Truncate(time.Second)
-	raw := h.encode(next, floor)
+	raw := h.encodeClaim(h.raw, digest, expiry, floor, len(next))
 	if err := h.localCheck(); err != nil {
 		return err
 	}
