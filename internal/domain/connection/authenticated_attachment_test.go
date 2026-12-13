@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/recipient"
@@ -196,4 +197,60 @@ func TestRecipientBindingCannotSupplyOriginalOperation(t *testing.T) {
 
 func deriveRecipientBinding(proof publication.Proof, profile [32]byte, request capsule.Request, plaintextDigest [32]byte, localEnd, now time.Time) (recipient.Facts, error) {
 	return deriveRecipientGeneration(proof, profile, request, plaintextDigest, localEnd, now, 1)
+}
+
+func TestRegistrationRevisionCannotExtendInitialServiceLifetime(t *testing.T) {
+	proof, request, now := bindingInputs(t)
+	end := now.Add(600 * time.Second)
+	maximum := now.Add(900 * time.Second)
+	request.WorkSafetyNotAfter = end.Unix()
+	request.WorkSafetyMaximum = maximum.Unix()
+	request.NoNewRecoveryAfter = end.Unix() - 5
+	derive := func(localEnd time.Time) (recipient.Facts, error) {
+		digest, err := request.Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return deriveRecipientGeneration(proof, request.ProfileDigest, request, digest, localEnd, now, request.AttachmentGeneration)
+	}
+	if _, err := derive(end); !errors.Is(err, recipient.ErrBinding) {
+		t.Fatal("maximum exceeded original local coverage", err)
+	}
+	initial, err := derive(maximum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Revision++
+	request.AttachmentGeneration++
+	replacement, err := derive(maximum)
+	if err != nil || replacement.Logical != initial.Logical || replacement.Attachment == initial.Attachment || replacement.Identity != initial.Identity {
+		t.Fatal("revision changed logical authority or reused attachment", err)
+	}
+	request.WorkSafetyNotAfter++
+	changed, err := derive(maximum)
+	if err != nil || changed.Logical == initial.Logical {
+		t.Fatal("editing the initial expiry preserved its transcript", err)
+	}
+
+	// Replay the verified relative lifetime on the controlled clock. There
+	// is no authenticated Service continuation in this control.
+	synctest.Test(t, func(t *testing.T) {
+		caller, stop := context.WithTimeout(t.Context(), maximum.Sub(now))
+		defer stop()
+		firstEnd := time.Now().Add(time.Unix(initial.Identity.WorkSafetyNotAfter, 0).Sub(now))
+		logical, cancel, physical, closePhysical := initiatorLifetimes(caller, firstEnd)
+		defer cancel()
+		defer closePhysical()
+		time.Sleep(599 * time.Second)
+		if logical.Err() != nil || physical.Err() != nil {
+			t.Fatal("lost live initial interval")
+		}
+		for _, second := range []int{600, 601} {
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if caller.Err() != nil || !errors.Is(logical.Err(), context.DeadlineExceeded) || !errors.Is(physical.Err(), context.DeadlineExceeded) {
+				t.Fatal("unconfirmed continuation", second)
+			}
+		}
+	})
 }

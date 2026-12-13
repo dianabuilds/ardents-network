@@ -1112,6 +1112,7 @@
           "internal/domain/publication/instance.Root.CheckGeneration",
           "internal/domain/publication/instance.Root.reconcileGeneration",
           "internal/domain/publication/instance.openHPKE",
+          "internal/domain/publication/runtime.Config.registrationEnd",
           "internal/domain/publication/runtime.IntroductionOpening.Binding",
           "internal/domain/publication/runtime.IntroductionOpening.Candidate",
           "internal/domain/publication/runtime.IntroductionOpening.Close",

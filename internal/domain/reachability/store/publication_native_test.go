@@ -404,3 +404,50 @@ func BenchmarkStoreLookup(b *testing.B) {
 		})
 	}
 }
+
+func TestHigherRegistrationRevisionKeepsPublicationAcrossFirstExpiry(t *testing.T) {
+	raw, target, network, profile, start := descriptorfixture.Fixed(3, 0x11)
+	store, err := descriptorstore.Open(descriptorstore.Config{Root: t.TempDir(), Network: network})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	publish := func(raw []byte, at time.Time) reachability.Descriptor {
+		t.Helper()
+		proof, err := reachability.Verify(raw, target, network, profile, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome, err := store.Publish(raw, profile, at, func() error { return nil }); err != nil || outcome != reachability.Accepted {
+			t.Fatal(outcome, err)
+		}
+		return proof
+	}
+	first := publish(raw, start)
+	refresh := start.Add(300 * time.Second)
+	next := descriptorfixture.ResignFixed(raw, func(b []byte) {
+		binary.BigEndian.PutUint64(b[162:170], first.Introduction.Revision+1)
+		b[202]++
+		b[234]++
+		binary.BigEndian.PutUint64(b[266:274], uint64(refresh.Unix()))
+		binary.BigEndian.PutUint64(b[274:282], uint64(refresh.Add(600*time.Second).Unix()))
+	})
+	second := publish(next, refresh)
+	if second.PublicationDigest != first.PublicationDigest || second.Introduction.Slot == first.Introduction.Slot || second.Introduction.RecipientKey == first.Introduction.RecipientKey {
+		t.Fatal("replacement binding differs")
+	}
+	for _, seconds := range []int{599, 600, 601} {
+		at := start.Add(time.Duration(seconds) * time.Second)
+		if (first.Current(at) == nil) != (seconds < 600) || second.Current(at) != nil {
+			t.Fatal("registration validity", seconds)
+		}
+		got, outcome, err := store.Lookup(target, profile, at)
+		if err != nil || outcome != reachability.Accepted || !bytes.Equal(got, next) {
+			t.Fatal("lookup after revision", seconds, outcome, err)
+		}
+	}
+}

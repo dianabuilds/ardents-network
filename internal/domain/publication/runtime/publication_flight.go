@@ -169,16 +169,7 @@ func (p *Publisher) switchPairLocked(pair *registrationPair) error {
 // Only the first Receipt can establish that the candidate retired at this
 // boundary. An observation failure may race with a later registration stop.
 func (p *Publisher) preparePair(pair *registrationPair, revision uint64, initial bool) (retiredBeforeReceipt bool, err error) {
-	value := p.credential.Delegation()
-	end := time.Now().Add(600 * time.Second).UTC().Truncate(time.Second)
-	for _, bound := range []time.Time{p.config.Deadline, value.NotAfter, p.config.Duty.RecordValidUntil, p.config.Duty.Epoch.ValidUntil} {
-		if bound.Before(end) {
-			end = bound.UTC().Truncate(time.Second)
-		}
-	}
-	if bound, ok := pair.ctx.Deadline(); ok && bound.Before(end) {
-		end = bound.UTC().Truncate(time.Second)
-	}
+	end := p.config.registrationEnd(pair.ctx, p.credential.Delegation().NotAfter)
 	registration, err := introduction.Register(pair.ctx, p.config.Introduction, introduction.RegistrationConfig{Duty: p.config.Duty, Revision: revision, Deadline: end})
 	if err != nil {
 		return false, err
@@ -247,4 +238,19 @@ func (p *Publisher) refusePreparation(pair, current *registrationPair, retiredBe
 		return errors.Join(cause, err)
 	}
 	return cause
+}
+
+// registrationEnd bounds one REGISTER, including a replacement. A fresh
+// interval cannot move the enclosing operation or the original Route.
+func (config *Config) registrationEnd(ctx context.Context, credentialEnd time.Time) time.Time {
+	end := time.Now().Add(600 * time.Second).UTC().Truncate(time.Second)
+	for _, bound := range []time.Time{config.Deadline, credentialEnd, config.Duty.RecordValidUntil, config.Duty.Epoch.ValidUntil} {
+		if bound.Before(end) {
+			end = bound.UTC().Truncate(time.Second)
+		}
+	}
+	if bound, ok := ctx.Deadline(); ok && bound.Before(end) {
+		end = bound.UTC().Truncate(time.Second)
+	}
+	return end
 }
