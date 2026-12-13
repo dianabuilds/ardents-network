@@ -43,13 +43,8 @@ func RenewChannel(ctx context.Context, c receiver.Channel, original receiving.Gr
 		if request.Until.After(priorEnd) {
 			var err error
 			successor, err = budget.ReserveSuccessor(ctx, held, priorEnd, request.Until)
-			if err == hosting.ErrCapacity {
-				// Only a definite refusal before the reservation transaction
-				// can leave this original role running. Retain mixed I/O errors.
-				return nil, receiver.ErrSuccessorCapacity
-			}
 			if err != nil {
-				return nil, err
+				return nil, forwardReservationError(err)
 			}
 			// No physical work can use an unaccepted time generation. Admission
 			// returns this independent handle immediately on a failed spend.
@@ -62,7 +57,7 @@ func RenewChannel(ctx context.Context, c receiver.Channel, original receiving.Gr
 			RequiredOriginalWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
 		})
 		if err != nil {
-			return nil, err
+			return nil, forwardReservationError(err)
 		}
 		reserved = additional
 		return rollback, nil
@@ -79,4 +74,13 @@ func RenewChannel(ctx context.Context, c receiver.Channel, original receiving.Gr
 		reserved = nil
 	}
 	return grant, successor, nil
+}
+
+// Only the exact pre-commit refusal leaves the previous coverage usable.
+// Hosting joins handoff failures with the return result, even on a clean return.
+func forwardReservationError(err error) error {
+	if err == hosting.ErrCapacity {
+		return receiver.ErrSuccessorCapacity
+	}
+	return err
 }

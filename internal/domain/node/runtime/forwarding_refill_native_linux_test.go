@@ -52,7 +52,7 @@ func TestDirectForwardingJoinedReturn(t *testing.T) {
 			t.Fatalf("direct profile requires absent %s: %v", socket, err)
 		}
 	}
-	testParentRefillAndReopen(t, true, []string{"contended-original", "contended-refill", "receipt-replay"})
+	testParentRefillAndReopen(t, true, []string{"contended-original", "contended-refill", "receipt-replay", "capacity-replay"})
 }
 
 func TestDirectForwardingJournalRetirement(t *testing.T) {
@@ -121,7 +121,7 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 						StateDigest: facts.StateDigest, ProfileDigest: facts.Digest, NodeID: id, DutyGeneration: member.DutyGeneration}
 					guardPresentation := funding.PresentationGuard(authority.CurrentRuntime)
 					count := uint32(2)
-					if mode == "receipt-replay" {
+					if mode == "receipt-replay" || mode == "capacity-replay" {
 						count++
 					}
 					holder := refillStock(t, spec.Authority, issuerPlan, receiver, facts, now, count, observe)
@@ -292,7 +292,7 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 						return
 					}
 					var blocker *hosting.Reservation
-					if mode == "capacity-before-spend" {
+					if mode == "capacity-before-spend" || mode == "capacity-replay" {
 						// Leave space for real in-flight Carrier packets, then charge
 						// actual loopback traffic through the provider's live counters.
 						// A 501-byte snapshot margin can disappear before Reserve's
@@ -308,10 +308,10 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 							t.Fatal("actual provider traffic did not establish capacity loss", depleted, err)
 						}
 					}
-					if mode == "receipt-replay" {
+					if mode == "receipt-replay" || mode == "capacity-replay" {
 						unused := take()
 						defer clear(unused)
-						checkOriginalForwardReplay(t, conn, hello, unused, second, filepath.Join(spend, "closed-token-spends"), budget, before.ReservedBytes)
+						checkOriginalForwardReplay(t, conn, hello, unused, second, filepath.Join(spend, "closed-token-spends"), budget, before.ReservedBytes, blocker)
 					} else {
 						if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, second...)}); err != nil {
 							t.Fatal(err)
@@ -579,7 +579,7 @@ func chargeNativeLoopbackBudget(t *testing.T) {
 
 // Originate the proposal on the TLS connection that actually spent the first
 // token. The second transmission must ACK the old effect and charge only wire.
-func checkOriginalForwardReplay(t *testing.T, conn net.Conn, hello ardp.Hello, refusedToken, token []byte, journal string, budget *hosting.Budget, initial uint64) {
+func checkOriginalForwardReplay(t *testing.T, conn net.Conn, hello ardp.Hello, refusedToken, token []byte, journal string, budget *hosting.Budget, initial uint64, blocker *hosting.Reservation) {
 	t.Helper()
 	export, err := transport.ClosedRoleTLSExporter(conn)
 	if err != nil {
@@ -595,7 +595,12 @@ func checkOriginalForwardReplay(t *testing.T, conn net.Conn, hello ardp.Hello, r
 		t.Fatal("exporter", err)
 	}
 	defer clear(key)
-	refused, err := (ardp.ForwardRequest{Binding: [32]byte(key), Sequence: 1, Until: hello.Deadline.Add(time.Minute), Token: refusedToken}).Frame()
+	proposal := ardp.ForwardRequest{Binding: [32]byte(key), Sequence: 1, Until: hello.Deadline.Add(time.Minute), Token: refusedToken}
+	if blocker != nil {
+		proposal.Until = hello.Deadline
+		proposal.RefillBytes = true
+	}
+	refused, err := proposal.Frame()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -605,7 +610,7 @@ func checkOriginalForwardReplay(t *testing.T, conn net.Conn, hello ardp.Hello, r
 		t.Fatal(err)
 	}
 	refusalHash := sha256.Sum256(refused.Body)
-	for range 2 {
+	for attempt := range 2 {
 		if err := ardp.WriteFrame(conn, refused); err != nil {
 			t.Fatal(err)
 		}
@@ -621,8 +626,15 @@ func checkOriginalForwardReplay(t *testing.T, conn net.Conn, hello ardp.Hello, r
 		if err != nil || !bytes.Equal(committed, originalJournal) {
 			t.Fatal("refusal changed journal", err)
 		}
+		if attempt == 0 && blocker != nil {
+			// Restore capacity before replay. Only a retained refusal can
+			// precede a successful distinct refill on this same channel.
+			if err := blocker.ReleaseJoined(); err != nil {
+				t.Fatal(err)
+			}
+		}
 		held, err := budget.Observe(t.Context())
-		if err != nil || held.ReservedBytes != initial {
+		if err != nil || held.ReservedBytes != initial || held.Protect {
 			t.Fatal("refusal changed capacity", held.ReservedBytes, err)
 		}
 	}
