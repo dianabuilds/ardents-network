@@ -17,6 +17,8 @@ import (
 // Connection. The original acquisition remains held until Close joins all
 // framing and lower-channel borrowers.
 type Joined struct {
+	channel       *prefix.JoinChannel
+	retention     time.Time
 	fund          func(context.Context) error
 	trafficReady  func() bool
 	funding       *trafficFunding // Guarded by acquisition.mu.
@@ -127,7 +129,11 @@ func (j *Joined) CommitOriginal(ctx context.Context, handoff func(func() error) 
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		check := func() error {
-			if a.self != a || a.closed || a.stream != j || !time.Now().Before(j.end) {
+			end := j.end
+			if j.retention.After(j.end) {
+				end = j.session.PaidUntil()
+			}
+			if a.self != a || a.closed || a.stream != j || !time.Now().Before(end) {
 				return errors.New("route JOIN original handoff retired")
 			}
 			return errors.Join(ctx.Err(), a.caller.Err(), a.ctx.Err(), checkParents())

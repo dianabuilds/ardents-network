@@ -101,11 +101,11 @@ func (b *ResponderJoinBorrow) CheckRecipient(duty network.RetainedDuty, end time
 	return errors.Join(b.pair.CheckRecipient(duty, end), b.CheckLocal())
 }
 
-func (b *ResponderJoinBorrow) OpenChannel(ctx, caller context.Context, duty network.RetainedDuty, end, setup time.Time) (*JoinChannel, uint8, error) {
+func (b *ResponderJoinBorrow) OpenChannel(ctx, caller context.Context, duty network.RetainedDuty, end, setup, first time.Time) (*JoinChannel, uint8, error) {
 	if err := b.CheckOriginal(); err != nil {
 		return nil, 0, err
 	}
-	return b.pair.OpenChannel(ctx, caller, duty, end, setup)
+	return b.pair.OpenChannel(ctx, caller, duty, end, setup, first)
 }
 
 func (b *ResponderJoinBorrow) Publish(ctx, caller, operation context.Context, action func(func() error) error) error {

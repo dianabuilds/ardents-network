@@ -22,6 +22,9 @@ const (
 	kindData            = byte(4)
 	kindAcknowledgement = byte(5)
 	kindTerminal        = byte(6)
+	kindOffer           = byte(8)
+	kindReceipt         = byte(9)
+	continuationBytes   = 1 + 5*8 + 4*32
 
 	commonHeaderSize = 2 + 1 + 1 + len(Profile)
 	dataHeaderSize   = commonHeaderSize + 8 + 8 + 2
@@ -133,6 +136,8 @@ func readStream(reader io.Reader, dataLimit int, scratch *[]byte) (StreamRecord,
 		return StreamRecord{}, err
 	}
 	switch {
+	case record.Offer != nil || record.Receipt != nil:
+		return StreamRecord{Offer: record.Offer, Receipt: record.Receipt}, nil
 	case record.Data != nil:
 		return StreamRecord{Data: record.Data}, nil
 	case record.Acknowledgement != nil:
@@ -212,10 +217,25 @@ func recordKindSize(record Record, dataLimit int) (byte, int, error) {
 	if record.Terminal != nil {
 		count++
 	}
+	if record.Offer != nil {
+		count++
+	}
+	if record.Receipt != nil {
+		count++
+	}
 	if count != 1 {
 		return 0, 0, errors.New("native connection record is not one closed kind")
 	}
 	switch {
+	case record.Offer != nil || record.Receipt != nil:
+		kind, value := kindOffer, record.Offer
+		if value == nil {
+			kind, value = kindReceipt, record.Receipt
+		}
+		if dataLimit != MaximumContinuousDataBytes || !value.valid(kind) {
+			return 0, 0, ErrInvalidRecord
+		}
+		return kind, continuationBytes, nil
 	case record.Challenge != nil:
 		value := record.Challenge
 		if value.Network == [32]byte{} || value.Target == [32]byte{} || value.Context == [32]byte{} ||
@@ -268,6 +288,12 @@ func recordKindSize(record Record, dataLimit int) (byte, int, error) {
 // which encodeEnvelope sized exactly. It performs no validation or allocation.
 func appendRecordPayload(record Record, kind byte, dst []byte) {
 	switch kind {
+	case kindOffer, kindReceipt:
+		v := record.Offer
+		if v == nil {
+			v = record.Receipt
+		}
+		v.encode(dst)
 	case kindChallenge:
 		value := record.Challenge
 		copy(dst[0:32], value.Network[:])
@@ -321,6 +347,19 @@ func decodeRecord(body []byte, dataLimit int) (Record, error) {
 	}
 	kind, payload := body[2], body[commonHeaderSize:]
 	switch kind {
+	case kindOffer, kindReceipt:
+		if dataLimit != MaximumContinuousDataBytes || len(payload) != continuationBytes {
+			return Record{}, ErrInvalidRecord
+		}
+		var v Continuation
+		v.decode(payload)
+		if !v.valid(kind) {
+			return Record{}, ErrInvalidRecord
+		}
+		if kind == kindOffer {
+			return Record{Offer: &v}, nil
+		}
+		return Record{Receipt: &v}, nil
 	case kindChallenge:
 		if len(payload) != 136 {
 			return Record{}, errors.New("native InstanceChallenge length is invalid")

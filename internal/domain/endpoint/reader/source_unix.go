@@ -133,6 +133,9 @@ func (route *readerRoute) openSource(ctx context.Context, operation *executionru
 		PrepareSource:      opening.PrepareSource,
 		WorkSafetyNotAfter: opening.WorkUntil, WorkSafetyMaximum: opening.WorkUntil, NoNewRecoveryAfter: opening.NoNewRecoveryAfter,
 	}
+	if plan.Permission != nil && plan.ForwardInterval == 0 {
+		config.ForwardUntil = opening.WorkUntil
+	}
 	source, err = connection.NewInitiatorSource(config)
 	if err != nil {
 		return nil, nil, err

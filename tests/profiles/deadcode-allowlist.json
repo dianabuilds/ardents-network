@@ -746,6 +746,77 @@
     "windows-amd64": [
       {
         "symbols": [
+          "internal/domain/connection.InitiatorBinding.terminalEnd",
+          "internal/domain/connection.Stream.effectiveEndLocked",
+          "internal/domain/connection.Stream.terminalCloseCutoffLocked"
+        ],
+        "classification": "Linux Service continuation in Service Connection lifetime",
+        "rationale": "Reader attachment checks and the Stream watcher fence application effects and the final CLOSE wait. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Service Connection lifetime",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/connection.Stream.OfferRegistration",
+          "internal/domain/connection.Stream.receiveServiceLocked",
+          "internal/domain/connection.Stream.serviceBaseLocked",
+          "internal/domain/connection.Stream.writeServiceReceipt",
+          "internal/domain/connection.serviceTurn.confirm",
+          "internal/domain/connection.serviceTurn.consume",
+          "internal/domain/connection.serviceTurn.next",
+          "internal/domain/connection.serviceTurn.propose",
+          "internal/domain/connection.serviceTurn.written"
+        ],
+        "classification": "Linux Service continuation in Service Connection record actors",
+        "rationale": "Publisher refresh queues an offer after Store acceptance. The original Stream reader and writer consume the decision and sequence both authenticated receipts. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Service Connection record actors",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/connection/wire.Continuation.ReceiptCommitment",
+          "internal/domain/connection/wire.Continuation.decode",
+          "internal/domain/connection/wire.Continuation.encode",
+          "internal/domain/connection/wire.Continuation.valid"
+        ],
+        "classification": "Linux Service continuation in Service Connection wire",
+        "rationale": "The continuous record codec encodes and validates offers and receipts. Both roles bind the next decision to the prior receipt. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Service Connection wire",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/publication/instance.ServiceAttachment.RegistrationBound",
+          "internal/domain/publication/instance.ServiceAttachment.WriteServiceConfirmation"
+        ],
+        "classification": "Linux Service continuation in Publication Instance",
+        "rationale": "Publisher authentication rechecks a registered recipient. The original Service writer confirms the matched decision over its live TLS Attachment. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Publication Instance",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/join.Joined.CoverThrough",
+          "internal/domain/route/join.Joined.Covers",
+          "internal/domain/route/join.Joined.RetentionEnd",
+          "internal/domain/route/join.Joined.prepareFunding"
+        ],
+        "classification": "Linux Service continuation in Route JOIN",
+        "rationale": "Both authenticators use the physical opening limit. The record actors share one funding attempt with traffic and check the original paid end before confirmation. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Route JOIN",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/prefix.JoinChannel.PayThrough"
+        ],
+        "classification": "Linux Service continuation in Route Prefix",
+        "rationale": "The original Joined funding owner pays through the requested end in Entry, Interior and JOIN order. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Route Prefix",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
           "internal/application/administration.drainMalformedTail",
           "internal/application/administration.receiveSnapshotBody",
           "internal/application/administration.server.publishSnapshot",

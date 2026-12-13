@@ -510,3 +510,208 @@ func TestInitiatorReplacementRejectionRetainsFirstSetupFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceSettlementFreezesOnlyCoveredCloseCutoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Now().Unix()
+		ctx, cancel := context.WithDeadline(t.Context(), time.Unix(at+900, 0))
+		defer cancel()
+		owner := &AuthenticatedAttachment{identity: wire.LogicalIdentity{WorkSafetyNotAfter: at + 600, NoNewRecoveryAfter: at + 595}}
+		stream := &Stream{owner: owner, ctx: ctx, records: &attachmentRecords{}}
+		turn := &stream.records.service
+		turn.decision.Until = at + 750
+		turn.covered = at + 750
+		if stream.terminalCloseCutoffLocked() != at+595 {
+			t.Fatal("pending confirmation moved CLOSE")
+		}
+		turn.last = turn.decision
+		turn.covered = at + 600
+		if stream.terminalCloseCutoffLocked() != at+595 {
+			t.Fatal("unpaid decision moved CLOSE")
+		}
+		turn.covered = at + 750
+		time.Sleep(601 * time.Second)
+		stream.closeCutoff = stream.terminalCloseCutoffLocked()
+		if stream.closeCutoff != at+745 || owner.identity.NoNewRecoveryAfter != at+595 {
+			t.Fatal("wrong retirement or recovery boundary")
+		}
+		if err := stream.beginRecoveryEpisodeLocked(1, io.ErrUnexpectedEOF); err == nil || stream.recovery != nil {
+			t.Fatal("late physical loss started recovery")
+		}
+		turn.last.Until, turn.covered = at+850, at+850
+		if stream.closeCutoff != at+745 {
+			t.Fatal("late receipt changed settlement")
+		}
+		owner.identity.NoNewRecoveryAfter = at + 590
+		if stream.terminalCloseCutoffLocked() != at+840 {
+			t.Fatal("used a constant margin")
+		}
+	})
+}
+
+func TestContinuedSettlementWaitsForOriginalCloseAndWriter(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		until, paid, caller, stop int64
+	}{
+		{"pending", 0, 750, 900, 601},
+		{"unpaid", 750, 600, 900, 601},
+		{"missing", 750, 750, 900, 745},
+		{"earlier-caller", 750, 750, 710, 705},
+		{"cancel", 750, 750, 900, 602},
+		{"tail-before-cutoff", 750, 750, 900, 744},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				at := time.Now().Unix()
+				ctx, cancel := context.WithDeadline(t.Context(), time.Unix(at+tc.caller, 0))
+				defer cancel()
+				owner := &AuthenticatedAttachment{identity: wire.LogicalIdentity{WorkSafetyNotAfter: at + 600, NoNewRecoveryAfter: at + 595}}
+				owner.self = owner
+				records := &attachmentRecords{readerDone: make(chan struct{}), writerDone: make(chan struct{})}
+				close(records.readerDone)
+				records.service.decision.Until = at + 750
+				if tc.until != 0 {
+					records.service.last.Until = at + tc.until
+				}
+				records.service.covered = at + tc.paid
+				s := &Stream{ctx: ctx, cancel: cancel, owner: owner, records: records, transfer: completedTransfer(t), settled: true, readEOF: true,
+					settledDone: make(chan struct{}), watcherDone: make(chan struct{}), outcome: make(chan endpointstream.Outcome, 1), joined: make(chan struct{})}
+				s.self = s
+				time.Sleep(601 * time.Second)
+				s.closeCutoff = s.terminalCloseCutoffLocked()
+				close(s.settledDone)
+				go s.watchLifetime()
+				synctest.Wait()
+				if tc.stop > 601 {
+					s.mu.Lock()
+					records.service.last.Until, records.service.covered = at+880, at+880
+					s.mu.Unlock()
+					time.Sleep(time.Until(time.Unix(at+tc.stop, 0)) - time.Nanosecond)
+					synctest.Wait()
+					if ctx.Err() != nil {
+						t.Fatal("early interruption", ctx.Err())
+					}
+					time.Sleep(time.Nanosecond)
+				}
+				want := error(context.DeadlineExceeded)
+				switch tc.name {
+				case "cancel":
+					cancel()
+					want = context.Canceled
+				case "tail-before-cutoff":
+					// Observe the tail decision only. Retirement must still demand the
+					// actual proof from the original JOIN, absent in this fixture.
+					s.mu.Lock()
+					step := s.readTailLocked(records, io.EOF, 0, nil)
+					if !step.retire || !step.finished || step.err != nil {
+						s.mu.Unlock()
+						t.Fatal("completed tail rejected", step)
+					}
+					s.sealRetirementLocked(nil)
+					s.mu.Unlock()
+					want = errTerminalCloseMissing
+				}
+				synctest.Wait()
+				if ctx.Err() == nil {
+					t.Fatal("missed cutoff")
+				}
+				select {
+				case <-s.Done():
+					t.Fatal("published before writer joined")
+				default:
+				}
+				close(records.writerDone)
+				if outcome := <-s.Done(); outcome.Class != endpointstream.IndeterminateFailure {
+					t.Fatal("no physical proof", outcome)
+				}
+				if err := s.Close(); !errors.Is(err, want) || (want == context.DeadlineExceeded && !errors.Is(err, errTerminalCloseMissing)) {
+					t.Fatal("lost failure", err)
+				}
+			})
+		})
+	}
+}
+
+func TestServiceWatcherRetriesOnceAndRequiresBothBounds(t *testing.T) {
+	for _, mode := range []string{"lost", "payment-only", "confirmation-only", "both", "replaced"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				at := time.Now().Unix()
+				owner := &AuthenticatedAttachment{role: wire.RolePublisher, identity: wire.LogicalIdentity{WorkSafetyNotAfter: at + 600, NoNewRecoveryAfter: at + 595}}
+				owner.self = owner
+				s := newContinuousTestStream(t, t.Context(), owner, &ReplayBudget{})
+				r := s.records
+				close(r.readerDone)
+				close(r.writerDone)
+				go s.watchLifetime()
+				synctest.Wait()
+				time.Sleep(300 * time.Second)
+				s.mu.Lock()
+				base := s.serviceBaseLocked()
+				if err := r.service.propose(base, 2, at+750, at+300); err != nil {
+					s.mu.Unlock()
+					t.Fatal(err)
+				}
+				sent := r.service.output
+				r.service.output = wire.Record{}
+				_, err := s.finishRecordWriteLocked(r, nil, sent, nil)
+				s.mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(149 * time.Second)
+				synctest.Wait()
+				s.mu.Lock()
+				early := r.service.output.Offer != nil
+				s.mu.Unlock()
+				if early {
+					t.Fatal("early retry")
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				s.mu.Lock()
+				retry := r.service.output
+				if retry.Offer == nil || *retry.Offer != *sent.Offer {
+					s.mu.Unlock()
+					t.Fatal("missing exact retry")
+				}
+				r.service.output = wire.Record{}
+				_, err = s.finishRecordWriteLocked(r, nil, retry, nil)
+				switch mode {
+				case "payment-only":
+					r.service.covered = at + 750
+				case "confirmation-only":
+					r.service.confirm(*sent.Offer)
+				case "both", "replaced":
+					r.service.covered = at + 750
+					r.service.confirm(*sent.Offer)
+					if mode == "replaced" {
+						r.generation = 2
+					}
+				}
+				s.mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				stop := at + 600
+				if mode == "both" {
+					stop = at + 750
+				}
+				time.Sleep(time.Until(time.Unix(stop, 0)) - time.Nanosecond)
+				synctest.Wait()
+				s.mu.Lock()
+				late := r.service.output.Offer != nil
+				s.mu.Unlock()
+				if s.ctx.Err() != nil || late {
+					t.Fatal("early expiry or repeated retry")
+				}
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				if s.ctx.Err() == nil || !errors.Is(s.Close(), context.DeadlineExceeded) {
+					t.Fatal("missing exact expiry")
+				}
+			})
+		})
+	}
+}

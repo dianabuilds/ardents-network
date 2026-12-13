@@ -22,6 +22,7 @@ const (
 	applicationWriteReady
 	recordReadReady
 	recordWriteReady
+	serviceClockChanged
 	streamEventCount
 )
 
@@ -48,7 +49,8 @@ type Stream struct {
 	failure           error
 	closing           bool
 	settled           bool
-	readEOF           bool // original Application received directional EOF
+	closeCutoff       int64 // Frozen at settlement under Stream.mu.
+	readEOF           bool  // original Application received directional EOF
 	outcome           chan endpointstream.Outcome
 	records           *attachmentRecords
 	publisherRoute    *publisherRecoveryRoute
@@ -166,6 +168,9 @@ func (stream *Stream) checkLocked() error {
 	}
 	if err := stream.ctx.Err(); err != nil {
 		return errors.Join(stream.failure, context.Cause(stream.ctx))
+	}
+	if stream.owner != nil && stream.owner.identity.WorkSafetyNotAfter != 0 && time.Now().Unix() >= stream.effectiveEndLocked() {
+		return context.DeadlineExceeded
 	}
 	return stream.owner.checkLogicalCommit()
 }

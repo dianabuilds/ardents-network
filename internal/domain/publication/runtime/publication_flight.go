@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"github.com/dianabuilds/ardents-network/internal/domain/connection"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/introduction"
@@ -139,6 +140,23 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 	select {
 	case p.wake <- struct{}{}:
 	default:
+	}
+	if current != nil && p.config.Responder.PresentTransfer != nil {
+		if err := pair.check(p, ctx); err != nil {
+			return "", err
+		}
+		p.mu.Lock()
+		var live []*connection.Stream
+		if !p.closed && p.current == pair {
+			for _, stream := range p.connections {
+				live = append(live, stream)
+			}
+		}
+		p.mu.Unlock()
+		for _, stream := range live {
+			// A stopped transfer cannot revoke a successfully registered pair.
+			stream.OfferRegistration(pair.recipient)
+		}
 	}
 	return p.Link(ctx)
 }

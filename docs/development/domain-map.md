@@ -534,7 +534,13 @@ does. Prefix returns the prior Entry addition after the serialized write and
 reply, keeping unresolved additions through physical join.
 Channel owns the payment timer and matching FORWARD_RECEIPT. Prefix orders
 Entry, Interior and local JOIN payments. Pairing tracks each side separately.
-ADMIT alone cannot advance time. Connection retains the Work Safety ceiling.
+ADMIT alone cannot advance time. The original JOIN keeps separate initial
+payment and physical opening limits. Publication supplies the live Instance
+recipient after the replacement Store acknowledgement. Connection owns the
+proposed, acknowledged and confirmed Service interval on the initial
+Attachment. Instance fences the actual Publisher confirmation write.
+Only both paid coverage and a confirmed Service turn permit later work.
+Neither moves the original recovery cutoff.
 
 ## Node composition: original lifetime boundary
 

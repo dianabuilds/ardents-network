@@ -227,8 +227,18 @@ only on the requesting side after restoring its allowance at the request's
 accounting position. The paired credit, original deadline and charged
 traffic survive that ADMIT exchange. Forwarding parents keep their own paid accounts.
 
+For a delegated continuous transfer each Endpoint may retain its own
+independently checked physical ceiling at the initial opening. The first
+JOIN payment ends at the exact original Service bound. Both binding checks
+still require equality of that first end and the setup deadline. The
+opposite side need not have the same physical ceiling. A Service receipt
+uses the existing funding turn to cover the requested end before its write.
+A concurrent byte refill must finish first. Skip a paid leg only after
+checking its liveness and binding. A repeated covered end spends nothing.
+No payment changes either original physical ceiling or the recovery cutoff.
+
 A shorter initial Forward payment on a delegated opening leaves the original
-HELLO and OPEN bounds intact. During traffic, the holder checks payment at
+HELLO and OPEN bounds intact. For periodic payment the holder checks at
 a lead time equal to the smaller of half the requested interval and
 120 seconds before expiry. It confirms Entry, Interior and its own JOIN side in that order.
 Neither the opposite side nor a child can pay a parent. Each side requires

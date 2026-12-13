@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/filetransfer"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
@@ -114,6 +115,9 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 		return Publication{}, err
 	}
 	value := credential.Delegation()
+	if routePlan.Permission != nil && value.NotAfter.Before(routePlan.Deadline) {
+		routePlan.Deadline = value.NotAfter
+	}
 	if value.Network != view.ProfileBinding().Network {
 		return Publication{}, errors.Join(errPublicationInstance, errors.New("publisher Credential Network mismatch"))
 	}
@@ -174,6 +178,11 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 	responderConfig.Present = flow.OpeningPresentation(responderConfig.Leg)
 	if routePlan.Permission != nil {
 		responderConfig.PresentTransfer = flow.PresentTransfer
+		for _, end := range []time.Time{sourceLeg.NotAfter, introConfig.Deadline, responderConfig.Deadline} {
+			if end.Before(routePlan.Deadline) {
+				routePlan.Deadline = end
+			}
+		}
 	}
 	// Stock preparation grants no physical Responder: its first opening stays
 	// after capsule validation and nonce commitment under the live Publisher.

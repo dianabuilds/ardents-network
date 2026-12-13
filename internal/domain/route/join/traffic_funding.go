@@ -1,8 +1,10 @@
 package join
 
 import (
+	"context"
 	"errors"
 	"net"
+	"time"
 
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
@@ -31,6 +33,51 @@ func (j *Joined) creditFundingReady() bool {
 // Readers can leave that attempt to finish after consuming paid input.
 // A completed failure stays available to the next network operation.
 func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
+	attempt, err := j.prepareFunding(time.Time{})
+	if attempt == nil {
+		return nil, err
+	}
+	return attempt, err
+}
+
+// RetentionEnd is the immutable ceiling of the actual OPEN. It proves
+// neither payment nor mutual acceptance of a later Service deadline.
+func (j *Joined) RetentionEnd() time.Time {
+	if j == nil {
+		return time.Time{}
+	}
+	if j.retention.IsZero() {
+		return j.end
+	}
+	return j.retention
+}
+
+// CoverThrough shares the one outstanding refill and its retirement with
+// traffic. A preceding byte refill is joined, never treated as a time receipt.
+func (j *Joined) CoverThrough(ctx context.Context, until time.Time) error {
+	if ctx == nil || j == nil || j.channel == nil || until != until.UTC().Truncate(time.Second) || until.After(j.retention) || !until.After(j.end) {
+		return errors.New("invalid JOIN renewal bound")
+	}
+	for {
+		if err := errors.Join(ctx.Err(), j.CheckOriginal()); err != nil {
+			return err
+		}
+		attempt, err := j.prepareFunding(until)
+		if err != nil || attempt == nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-attempt.done:
+			if attempt.err != nil {
+				return attempt.err
+			}
+		}
+	}
+}
+
+func (j *Joined) prepareFunding(until time.Time) (*trafficFunding, error) {
 	a := j.acquisition
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -43,14 +90,33 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 	if j.funding != nil {
 		return j.funding, nil
 	}
-	if j.trafficReady != nil && j.trafficReady() {
+	end := j.end
+	if j.retention.After(j.end) {
+		end = j.session.PaidUntil()
+	}
+	if !until.IsZero() {
+		if !time.Now().Before(end) {
+			return nil, context.DeadlineExceeded
+		}
+		if !until.After(end) {
+			return nil, nil
+		}
+	} else if j.trafficReady != nil && j.trafficReady() {
 		return nil, nil
 	}
-	request, cancel := framing.NewTrafficRefill(a.ctx, j.end)
+	request, cancel := framing.NewTrafficRefill(a.ctx, end)
 	attempt := &trafficFunding{request: request, done: make(chan struct{})}
 	j.funding = attempt
 	go func() {
-		err := j.fund(request)
+		var err error
+		if until.IsZero() {
+			err = j.fund(request)
+		} else {
+			err = j.channel.PayThrough(request, until)
+			if err == nil && j.session.PaidUntil().Before(until) {
+				err = errors.New("JOIN time receipt missing")
+			}
+		}
 		stop := request.Err()
 		cancel()
 		a.mu.Lock()
@@ -79,4 +145,10 @@ func (j *Joined) joinFunding() error {
 		}
 	}
 	return nil
+}
+
+// Covers compares the confirmed original JOIN payment at a local commit.
+// This local comparison cannot replace CheckOriginal.
+func (j *Joined) Covers(end time.Time) bool {
+	return j != nil && j.session != nil && !end.IsZero() && !end.After(j.retention) && !end.After(j.session.PaidUntil()) && time.Now().Before(end)
 }

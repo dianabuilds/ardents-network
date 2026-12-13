@@ -19,6 +19,9 @@ type Config struct {
 	Duty                    network.RetainedDuty
 	Secret, Context         [32]byte
 	Deadline, SetupDeadline time.Time
+	// RetainUntil is the independently covered local OPEN ceiling. Deadline
+	// stays the exact first payment and intent for an extended opening.
+	RetainUntil time.Time
 }
 
 // Join performs exactly one genuine terminal TLS/admission/JOIN exchange. A
@@ -28,7 +31,17 @@ func (a *Acquisition) Join(ctx context.Context, config Config) (_ *Joined, resul
 	if a == nil || a.self != a || ctx == nil || config.Secret == [32]byte{} || config.Context == [32]byte{} || !time.Now().Before(config.Deadline) || config.Deadline != config.Deadline.UTC().Truncate(time.Second) || config.Deadline.After(time.Now().Add(admission.ForwardClass.Lifetime())) || !time.Now().Before(config.SetupDeadline) || config.SetupDeadline != config.SetupDeadline.UTC().Truncate(time.Second) || config.SetupDeadline.After(config.Deadline) {
 		return nil, errors.New("route JOIN intent bounds invalid")
 	}
-	if end, exists := ctx.Deadline(); exists && config.Deadline.After(end) {
+	hard, first := config.Deadline, time.Time{}
+	if !config.RetainUntil.IsZero() {
+		hard = config.RetainUntil
+		if hard != hard.UTC().Truncate(time.Second) || hard.Before(config.Deadline) || hard.After(time.Now().Add(admission.ForwardClass.Lifetime())) {
+			return nil, errors.New("invalid JOIN retention")
+		}
+		if config.Deadline.Before(hard) {
+			first = config.Deadline
+		}
+	}
+	if end, exists := ctx.Deadline(); exists && hard.After(end) {
 		return nil, errors.New("route JOIN exceeds caller bound")
 	}
 	a.mu.Lock()
@@ -41,7 +54,7 @@ func (a *Acquisition) Join(ctx context.Context, config Config) (_ *Joined, resul
 	opening := a.opening
 	a.mu.Unlock()
 	defer close(opening)
-	child, cancel := context.WithDeadline(a.ctx, config.Deadline)
+	child, cancel := context.WithDeadline(a.ctx, hard)
 	callerDone := make(chan struct{})
 	stopCaller := context.AfterFunc(ctx, func() { defer close(callerDone); cancel() })
 	defer func() {
@@ -56,7 +69,7 @@ func (a *Acquisition) Join(ctx context.Context, config Config) (_ *Joined, resul
 		}
 		// Prefix freshly verifies the original legs and their exact recipient.
 		// Scoped claims also fence that observation with their logical owners.
-		if err := a.borrows.CheckRecipient(config.Duty, config.Deadline); err != nil {
+		if err := a.borrows.CheckRecipient(config.Duty, hard); err != nil {
 			return err
 		}
 		return ctx.Err()
@@ -71,7 +84,7 @@ func (a *Acquisition) Join(ctx context.Context, config Config) (_ *Joined, resul
 	if err := check(); err != nil {
 		return nil, err
 	}
-	terminal, side, err := a.borrows.OpenChannel(child, ctx, config.Duty, config.Deadline, config.SetupDeadline)
+	terminal, side, err := a.borrows.OpenChannel(child, ctx, config.Duty, hard, config.SetupDeadline, first)
 	var joined *Joined
 	var receive *framing.JoinReceiveReservation
 	defer func() {
@@ -126,7 +139,7 @@ func (a *Acquisition) Join(ctx context.Context, config Config) (_ *Joined, resul
 	if err != nil {
 		return nil, err
 	}
-	joined = &Joined{fund: terminal.FundTraffic, trafficReady: terminal.TrafficReady, acquisition: a, session: session, lane: lane, parent: terminal, retiring: make(chan struct{}), watcherDone: make(chan struct{}), end: config.Deadline,
+	joined = &Joined{fund: terminal.FundTraffic, trafficReady: terminal.TrafficReady, acquisition: a, session: session, lane: lane, parent: terminal, retiring: make(chan struct{}), watcherDone: make(chan struct{}), end: config.Deadline, retention: hard, channel: terminal,
 		setupEnd: config.SetupDeadline, side: side, secretDigest: sha256.Sum256(config.Secret[:]), intent: config.Context}
 	go joined.watch(ctx)
 	session.Start()

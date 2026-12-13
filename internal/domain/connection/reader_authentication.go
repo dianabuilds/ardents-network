@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
@@ -21,9 +22,14 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
 
+func (b *InitiatorBinding) terminalEnd() int64 {
+	return max(b.identity.WorkSafetyNotAfter, b.confirmed.Load())
+}
+
 // InitiatorBinding retains the independently verified destination and original
 // Reader context. The local secret context/salt are not capsule fields.
 type InitiatorBinding struct {
+	confirmed                     atomic.Int64
 	self                          *InitiatorBinding
 	operation                     *executionruntime.Operation
 	setup                         context.Context
@@ -109,7 +115,7 @@ func (binding *InitiatorBinding) checkWithJoin(setup bool, physical *join.Joined
 	}
 	now := time.Now()
 	value := binding.proof.Delegation()
-	if now.Before(value.NotBefore) || !now.Before(value.NotAfter) || !now.Before(time.Unix(binding.identity.WorkSafetyNotAfter, 0)) {
+	if now.Before(value.NotBefore) || !now.Before(value.NotAfter) || !now.Before(time.Unix(binding.terminalEnd(), 0)) {
 		return errIntegrity
 	}
 	if setup && (binding.setup.Err() != nil || !now.Before(binding.expires)) {
@@ -133,7 +139,7 @@ func AuthenticateInitiator(ctx context.Context, binding *InitiatorBinding, physi
 	if err := errors.Join(ctx.Err(), binding.check(true), physical.CheckSourceBinding(binding.joinSecretDigest, binding.joinContext, time.Unix(binding.identity.WorkSafetyNotAfter, 0), binding.expires)); err != nil {
 		return nil, err
 	}
-	logicalContext, cancelLogical, child, cancel := initiatorLifetimes(binding.operation.Context(), time.Unix(binding.identity.WorkSafetyNotAfter, 0))
+	logicalContext, cancelLogical, child, cancel := initiatorLifetimes(binding.operation.Context(), physical.RetentionEnd())
 	attachment := &initiatorAttachment{binding: binding, physical: physical, ctx: child, cancel: cancel, watcherDone: make(chan struct{})}
 	attachment.self = attachment
 	attachment.connection = newInstanceTLSBatchClient(initiatorTLSBorrow{attachment: attachment}, binding.identity.Instance, physical.RecordWriteLimit(), physical.RetainTLSBatch)

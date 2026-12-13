@@ -94,7 +94,7 @@ func (attachment *initiatorAttachment) checkLocked() error {
 	}
 	now := time.Now()
 	proof := attachment.binding.proof.Delegation()
-	if now.Before(proof.NotBefore) || !now.Before(proof.NotAfter) || !now.Before(time.Unix(attachment.binding.identity.WorkSafetyNotAfter, 0)) {
+	if now.Before(proof.NotBefore) || !now.Before(proof.NotAfter) || !now.Before(time.Unix(attachment.binding.terminalEnd(), 0)) {
 		return errIntegrity
 	}
 	if !attachment.initialComplete && (attachment.binding.setup.Err() != nil || !now.Before(attachment.binding.expires) ||

@@ -112,7 +112,7 @@ func (b *acquisitionLifetimeClaim) CheckRecipient(network.RetainedDuty, time.Tim
 	}
 	return errors.New("no authenticated recipient fixture")
 }
-func (b *acquisitionLifetimeClaim) OpenChannel(context.Context, context.Context, network.RetainedDuty, time.Time, time.Time) (*prefix.JoinChannel, uint8, error) {
+func (b *acquisitionLifetimeClaim) OpenChannel(context.Context, context.Context, network.RetainedDuty, time.Time, time.Time, time.Time) (*prefix.JoinChannel, uint8, error) {
 	return nil, 0, errors.New("no successful channel fixture")
 }
 func (b *acquisitionLifetimeClaim) Publish(_ context.Context, _ context.Context, _ context.Context, handoff func(func() error) error) error {

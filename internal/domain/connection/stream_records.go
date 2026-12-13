@@ -16,6 +16,7 @@ import (
 // Only OpenStream constructs the initial owner from sealed authentication.
 type attachmentRecords struct {
 	generation                 uint64
+	service                    serviceTurn
 	physical                   attachmentIO
 	readerDone, writerDone     chan struct{}
 	retiring                   bool // Stream.mu seals both actors before interruption.
@@ -52,7 +53,7 @@ func (stream *Stream) readRecords(records *attachmentRecords, input *recordio.St
 	defer input.Discard()
 	for {
 		decoded, received, readErr := input.ReadRecord()
-		record := wire.Record{Data: decoded.Data, Acknowledgement: decoded.Acknowledgement, Terminal: decoded.Terminal}
+		record := wire.Record{Data: decoded.Data, Acknowledgement: decoded.Acknowledgement, Terminal: decoded.Terminal, Offer: decoded.Offer, Receipt: decoded.Receipt}
 		result = readErr
 		// The decoded clean CLOSE is an immutable fact of this exact child,
 		// not logical authority. Observe it outside the consumer state lock;
@@ -93,6 +94,13 @@ func (stream *Stream) readRecords(records *attachmentRecords, input *recordio.St
 				stream.failRecord(records, result)
 				return
 			}
+			if v := record.Receipt; v != nil && v.Sender == wire.RolePublisher && !step.finished && stream.owner.role == wire.RoleInitiator {
+				if err := records.physical.initiator.physical.SetDeadline(time.Unix(v.Until, 0)); err != nil {
+					result = err
+					stream.failRecord(records, err)
+					return
+				}
+			}
 			if step.retire {
 				result = nil // The authenticated Terminal authorized retirement.
 			}
@@ -120,6 +128,12 @@ func (stream *Stream) failRecord(records *attachmentRecords, cause error) {
 }
 
 func (stream *Stream) acceptRecordLocked(record wire.Record) error {
+	if record.Offer != nil || record.Receipt != nil {
+		if record.Data != nil || record.Acknowledgement != nil || record.Terminal != nil || record.Challenge != nil || record.Proof != nil || record.Continuity != nil {
+			return errIntegrity
+		}
+		return stream.receiveServiceLocked(record)
+	}
 	if stream.settled && record.Data != nil {
 		return errIntegrity
 	}
@@ -193,6 +207,11 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 			if stream.records != records || stream.transfer.Generation() != records.generation {
 				return errIntegrity
 			}
+			if records.service.output.Offer != nil || records.service.output.Receipt != nil {
+				record = records.service.output
+				records.service.output = wire.Record{}
+				return nil
+			}
 			var err error
 			record, ticket, err = stream.transfer.BeginRecordWriteInto(writer.dataLimit, &writer.snapshot)
 			if ticket == nil && err == nil {
@@ -212,7 +231,12 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 			stream.waitChange(changed)
 			continue
 		}
-		writeErr := writer.write(records.physical, record)
+		var writeErr error
+		if record.Receipt != nil {
+			writeErr = stream.writeServiceReceipt(records, *record.Receipt, &writer)
+		} else {
+			writeErr = writer.write(records.physical, record)
+		}
 		result = writeErr
 		err = stream.commit(func() error {
 			var finishErr error
@@ -227,6 +251,13 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 		if finished {
 			return
 		}
+		if v := record.Receipt; v != nil && v.Sender == wire.RolePublisher {
+			if err := stream.owner.publisherJoin.SetDeadline(time.Unix(v.Until, 0)); err != nil {
+				result = err
+				stream.failRecord(records, err)
+				return
+			}
+		}
 	}
 }
 
@@ -236,7 +267,22 @@ func (stream *Stream) finishRecordWriteLocked(records *attachmentRecords, ticket
 	}
 	before := stream.transfer.Progress()
 	unsent, replay := stream.transfer.SendSpace()
-	err := stream.transfer.FinishRecordWrite(ticket, writeErr)
+	var err error
+	if record.Receipt != nil || record.Offer != nil {
+		err = writeErr
+		if err == nil && !records.retiring {
+			turn := &records.service
+			turn.written(record)
+			if offer := record.Offer; offer != nil && turn.offer == *offer && turn.decision.Sequence == 0 && !turn.repeated {
+				now := time.Now()
+				end := time.Unix(stream.effectiveEndLocked(), 0)
+				turn.retryAt = now.Add(end.Sub(now) / 2)
+				stream.notifyLocked(serviceClockChanged)
+			}
+		}
+	} else {
+		err = stream.transfer.FinishRecordWrite(ticket, writeErr)
+	}
 	if records.retiring {
 		return true, nil
 	}
@@ -271,7 +317,7 @@ func (stream *Stream) idleWriterChange(records *attachmentRecords) <-chan struct
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 	if records.retiring || stream.records != records ||
-		stream.ctx.Err() != nil || stream.transfer.Generation() != records.generation || stream.transfer.RecordWritePending() {
+		records.service.output.Offer != nil || records.service.output.Receipt != nil || stream.ctx.Err() != nil || stream.transfer.Generation() != records.generation || stream.transfer.RecordWritePending() {
 		return nil
 	}
 	return stream.changeLocked(recordWriteReady)

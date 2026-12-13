@@ -396,7 +396,7 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 	if err != nil {
 		return nil, selection.Leg{}, nil, err
 	}
-	if opening.payment {
+	if opening.payment || plan.Permission != nil && !opening.reader {
 		plan.Deadline = minRouteDeadline(plan.Deadline, leg.NotAfter)
 	}
 	if opening.reader {

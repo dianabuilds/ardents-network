@@ -104,7 +104,7 @@ func (owner *AuthenticatedAttachment) checkLogicalCommit() error {
 	value := binding.proof.Delegation()
 	now := time.Now()
 	if value.Network != owner.identity.Network || value.Target != owner.identity.Target || value.Instance != owner.identity.Instance || value.Generation != owner.identity.InstanceGeneration ||
-		now.Before(value.NotBefore) || !now.Before(value.NotAfter) || !now.Before(time.Unix(owner.identity.WorkSafetyNotAfter, 0)) {
+		now.Before(value.NotBefore) || !now.Before(value.NotAfter) || !now.Before(time.Unix(binding.terminalEnd(), 0)) {
 		return errIntegrity
 	}
 	return binding.source.ctx.Err()

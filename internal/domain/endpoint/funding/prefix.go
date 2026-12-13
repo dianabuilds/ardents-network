@@ -52,6 +52,9 @@ func PrepareSelectedPrefix(ctx context.Context, plan Plan, leg selection.Leg, bu
 	if err := witness.CheckCommit(leg.Profile); err != nil {
 		return prefix.Config{}, err
 	}
+	if plan.Permission != nil {
+		plan.Deadline = minRouteDeadline(plan.Deadline, leg.NotAfter)
+	}
 	reservation, err := plan.ReserveTraffic(ctx, budget, plan.Deadline)
 	if err != nil {
 		return prefix.Config{}, err

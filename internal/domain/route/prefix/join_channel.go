@@ -42,7 +42,7 @@ type JoinChannel struct {
 // Even a failed opening returns its exact partial setup for joined retirement.
 // Its caller retains that physical result before completing the acquisition's
 // opening, so concurrent Close cannot lose a late setup failure.
-func (p *Prefix) openJoinChannel(ctx, caller context.Context, duty network.RetainedDuty, end, setup time.Time) (*JoinChannel, error) {
+func (p *Prefix) openJoinChannel(ctx, caller context.Context, duty network.RetainedDuty, end, setup, first time.Time) (*JoinChannel, error) {
 	t := &JoinChannel{prefix: p, ctx: ctx, lifetime: p.ctx, owner: p.interior, end: end}
 	var err error
 	t.release, err = p.interior.HoldControl()
@@ -58,7 +58,7 @@ func (p *Prefix) openJoinChannel(ctx, caller context.Context, duty network.Retai
 	if err != nil {
 		return t, err
 	}
-	t.conn, t.hello, err = p.presentRoleLane(ctx, caller, t.parent, authority, member, ardp.PurposeDataJoin, end, setup, false)
+	t.conn, t.hello, err = p.presentRoleLane(ctx, caller, t.parent, authority, member, ardp.PurposeDataJoin, end, setup, first, false)
 	return t, err
 }
 
@@ -200,7 +200,7 @@ func (t *JoinChannel) FundTraffic(ctx context.Context) error {
 	}
 	defer release()
 	if t.paymentDue() {
-		if err := t.renewTime(ctx); err != nil {
+		if err := t.renewTime(ctx, framing.MinDeadline(t.end, time.Now().UTC().Truncate(time.Second).Add(p.config.ForwardInterval))); err != nil {
 			return err
 		}
 	}
@@ -247,9 +247,8 @@ func (t *JoinChannel) paymentDue() bool {
 
 // The Prefix funding turn spans all three receipts. A sibling can already
 // have paid either parent. A failed child never rolls that effect back.
-func (t *JoinChannel) renewTime(ctx context.Context) error {
+func (t *JoinChannel) renewTime(ctx context.Context, until time.Time) error {
 	p := t.prefix
-	until := framing.MinDeadline(t.end, time.Now().UTC().Truncate(time.Second).Add(p.config.ForwardInterval))
 	for _, leg := range []struct {
 		s       *framing.Session
 		h       ardp.Hello
@@ -280,4 +279,18 @@ func (t *JoinChannel) renewTime(ctx context.Context) error {
 		}
 	}
 	return p.originalCurrent(nil)
+}
+
+// PayThrough holds the same exclusive funding turn as byte replenishment.
+// The original HELLO and both paid parents remain independently binding.
+func (t *JoinChannel) PayThrough(ctx context.Context, until time.Time) error {
+	if t == nil || t.joined == nil || t.prefix == nil || ctx == nil || until.After(t.end) || !time.Now().Before(until) {
+		return errors.New("invalid JOIN time coverage")
+	}
+	release, err := t.prefix.beginFunding(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return t.renewTime(ctx, until)
 }

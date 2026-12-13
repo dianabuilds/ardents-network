@@ -26,6 +26,7 @@ type IntroductionOpening struct {
 	reservation *openingReservation
 	binding     *connection.RecipientBinding
 	stream      *connection.Stream
+	retention   time.Time
 	rendezvous  network.RetainedDuty
 	responder   *prefix.ResponderHandle
 	once        sync.Once
@@ -103,6 +104,9 @@ func (p *Publisher) OpenIntroduction(ctx context.Context, envelope capsule.Envel
 		return nil, err
 	}
 	if request.AttachmentGeneration == 1 {
+		if p.config.Responder.PresentTransfer != nil && p.config.Responder.ForwardInterval == 0 {
+			opening.retention = end.UTC().Truncate(time.Second)
+		}
 		opening.binding, err = connection.BindRecipient(opening.private.Context(), p.config.Operation, proof.Publication, pair.receipt.Facts().Profile, request, digest, end)
 	} else {
 		opening.stream, err = p.findConnection(request, digest)
