@@ -225,3 +225,84 @@ func TestRecipientHistoryExpiredCommitDoesNotRetainNonce(t *testing.T) {
 	}
 	replacement.release()
 }
+
+// One registration, four openings per second, no eligible cleanup.
+func BenchmarkRecipientHistoryRegistration(b *testing.B) {
+	start := time.Unix(1000, 0)
+	end := start.Add(5 * time.Minute)
+	for b.Loop() {
+		history := accountingHistory()
+		for i := range 256 {
+			at := start.Add(time.Duration(i/4) * time.Second)
+			r, err := history.reserve(accountingNonce(uint64(i+1)), at.Add(time.Second), end, at)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if err := r.commit(at); err != nil {
+				b.Fatal(err)
+			}
+			r.release()
+		}
+	}
+}
+
+func TestRecipientHistoryOverlappingRegistrations(t *testing.T) {
+	h := accountingHistory()
+	first := &Publisher{history: h}
+	next := &Publisher{history: h}
+	start := time.Unix(1000, 0)
+	early := start.Add(time.Minute)
+	late := early.Add(time.Minute)
+	reserve := func(p *Publisher, id uint64, end, at time.Time) *IntroductionOpening {
+		t.Helper()
+		r, err := p.history.reserve(accountingNonce(id), end, end, at)
+		if err != nil {
+			t.Fatal(id, err)
+		}
+		p.flights.Add(1)
+		o := &IntroductionOpening{publisher: p, reservation: r}
+		t.Cleanup(o.Close)
+		return o
+	}
+	commit := func(o *IntroductionOpening, at time.Time) {
+		t.Helper()
+		if err := o.reservation.commit(at); err != nil {
+			t.Fatal(err)
+		}
+		o.Close()
+	}
+	delayed := reserve(first, 1, early, start)
+	pending := reserve(first, 2, early, start)
+	later := reserve(next, 3, late, start)
+	commit(later, start)
+	if h.earliest != later.reservation {
+		t.Fatal("pending openings scheduled for cleanup")
+	}
+	commit(delayed, start.Add(time.Second))
+	if h.earliest != delayed.reservation {
+		t.Fatal("delayed acceptance did not advance cleanup")
+	}
+	horizon := early.Add(time.Minute)
+	end := late.Add(2 * time.Minute)
+	refuse := func(id uint64, at time.Time, reason string) {
+		t.Helper()
+		if _, err := next.history.reserve(accountingNonce(id), end, end, at); err == nil || err.Error() != reason {
+			t.Fatalf("nonce %d at %v: %v, want %s", id, at, err, reason)
+		}
+	}
+	const duplicate = "publisher delivery nonce already reserved"
+	refuse(1, horizon.Add(-time.Nanosecond), duplicate)
+	reserve(next, 1, end, horizon).Close()
+	if h.earliest != later.reservation {
+		t.Fatal("cleanup lost next registration")
+	}
+	refuse(3, horizon.Add(-time.Nanosecond), "publisher opening history unavailable")
+	refuse(3, horizon, duplicate)
+	refuse(2, horizon, duplicate)
+	pending.Close()
+	reserve(next, 2, end, horizon).Close()
+	reserve(next, 3, end, late.Add(time.Minute)).Close()
+	if h.earliest != nil || len(h.entries) != 0 {
+		t.Fatal("empty history still has scheduled cleanup")
+	}
+}
