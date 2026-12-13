@@ -14,11 +14,12 @@ import (
 // Observe the first cancellation poll after key selection, before BlindSign.
 type signingObservation struct {
 	context.Context
+	once    sync.Once
 	observe func()
 }
 
-func (c signingObservation) Err() error {
-	c.observe()
+func (c *signingObservation) Err() error {
+	c.once.Do(c.observe)
 	return c.Context.Err()
 }
 
@@ -45,7 +46,7 @@ func TestSignReadsMaterialOnceOnEachSide(t *testing.T) {
 			t.Fatalf("want one material access and close, got %d event bytes, %v", n, err)
 		}
 	}
-	response, err := store.sign(signingObservation{t.Context(), sync.OnceFunc(check)}, batch)
+	response, err := store.sign(&signingObservation{Context: t.Context(), observe: check}, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,12 +76,12 @@ func TestSignRefusesMaterialChangeDuringOperation(t *testing.T) {
 			t.Fatal("metadata changed", err)
 		}
 	}
-	ctx := signingObservation{t.Context(), sync.OnceFunc(func() {
+	ctx := &signingObservation{Context: t.Context(), observe: func() {
 		// Change an unselected key without changing the retained metadata.
 		original[len(original)-1] ^= 1
 		write(original)
 		original[len(original)-1] ^= 1
-	})}
+	}}
 	response, first := store.sign(ctx, batch)
 	if response != nil || !errors.Is(first, ErrUnavailable) {
 		t.Fatal("changed material", first)
