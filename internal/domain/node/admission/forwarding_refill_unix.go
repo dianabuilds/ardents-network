@@ -24,7 +24,13 @@ func RenewChannel(ctx context.Context, c receiver.Channel, original receiving.Gr
 	}
 	priorEnd := original.Allowance().Deadline()
 	var successor *hosting.Reservation
-	var returnSuccessor func() error
+	var reserved *hosting.Reservation
+	rollback := func() error {
+		if reserved == nil {
+			return nil
+		}
+		return reserved.ReleaseJoined()
+	}
 	grant, err := owner.Renew(ctx, original, remaining, raw, request, func() (func() error, error) {
 		if err := c.CheckRefillCapacity(); err != nil {
 			return nil, err
@@ -47,8 +53,8 @@ func RenewChannel(ctx context.Context, c receiver.Channel, original receiving.Gr
 			}
 			// No physical work can use an unaccepted time generation. Admission
 			// returns this independent handle immediately on a failed spend.
-			returnSuccessor = successor.ReleaseJoined
-			return func() error { return returnSuccessor() }, nil
+			reserved = successor
+			return rollback, nil
 		}
 		delta := limit - remaining
 		additional, err := budget.ReserveAdditionalJoint(ctx, held, hosting.AdditionalReservationRequest{
@@ -58,24 +64,19 @@ func RenewChannel(ctx context.Context, c receiver.Channel, original receiving.Gr
 		if err != nil {
 			return nil, err
 		}
-		release, err := c.HoldRefillReservation(additional.ReturnThroughOriginal)
-		if err != nil {
-			return additional.ReleaseJoined, err
-		}
-		return release, nil
+		reserved = additional
+		return rollback, nil
 	})
 	if err != nil {
 		return receiving.Grant{}, nil, err
 	}
-	if successor != nil {
-		// Until publication the callback returns the independent reservation
-		// directly. Once transferred, byte additions must join and return
-		// through this generation before it releases its own termination.
-		release, holdErr := c.HoldRefillReservation(successor.ReleaseJoined)
-		if holdErr != nil {
-			return receiving.Grant{}, nil, errors.Join(holdErr, grant.Release())
+	if reserved != nil {
+		if err := c.HoldRefillReservation(reserved.ReleaseJoined, successor != nil); err != nil {
+			return receiving.Grant{}, nil, errors.Join(err, grant.Release())
 		}
-		returnSuccessor = release
+		// The channel owns return from now on, including cancellation
+		// between durable spend and receipt publication.
+		reserved = nil
 	}
 	return grant, successor, nil
 }

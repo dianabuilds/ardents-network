@@ -676,7 +676,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	var grant receiving.Grant
 	var s *framing.Session
 	var untrackAccepted func()
-	var additions []receiving.Grant
+	var previous receiving.Grant
 	var releaseIssuer func()
 	var releaseDescriptor func()
 	var ordinaryIssuer, issuerComplete bool
@@ -714,11 +714,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		} else {
 			result = errors.Join(result, conn.Close())
 		}
-		var additionalErr error
-		for i := len(additions) - 1; i >= 0; i-- {
-			additionalErr = errors.Join(additionalErr, additions[i].Release())
-		}
-		releaseErr := errors.Join(additionalErr, capacity.finish(), grant.Release())
+		releaseErr := errors.Join(previous.Release(), grant.Release(), capacity.finish())
 		r.record(releaseErr)
 		result = errors.Join(result, releaseErr)
 		if releaseIssuer != nil {
@@ -850,19 +846,23 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		})
 	}
 	// The original binding contains the verified HELLO and exporter of this
-	// exact role channel. New rights remain held until physical retirement.
+	// exact role channel. Each grant outlives its last physical user.
 	var refill pairing.Refill
 	var renew pairing.Renew
 	var last ardp.ForwardReceipt
 	if r.config.Refill != nil && (h.Purpose == ardp.PurposeForwarding || h.Purpose == ardp.PurposeDataJoin) {
-		currentGrant := grant
 		redeem := func(ctx context.Context, remaining uint64, token []byte, effects receiving.ForwardRenewal) (uint64, error) {
 			if err := errors.Join(ctx.Err(), check()); err != nil {
 				return 0, err
 			}
-			next, err := r.config.Refill(ctx, start, currentGrant, remaining, token, effects)
+			if err := errors.Join(previous.Release(), capacity.joinPrevious()); err != nil {
+				r.record(err)
+				return 0, err
+			}
+			previous = receiving.Grant{}
+			next, err := r.config.Refill(ctx, start, grant, remaining, token, effects)
 			if next.Allowance().Bytes() != 0 {
-				additions = append(additions, next)
+				previous, grant = grant, next
 			}
 			if currentErr := errors.Join(ctx.Err(), check()); currentErr != nil {
 				return 0, currentErr
@@ -873,11 +873,10 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 			if !next.Allowance().Deadline().Equal(effects.Until) {
 				return 0, errors.New("route refill horizon differs")
 			}
-			currentGrant = next
 			return next.Allowance().Bytes(), nil
 		}
 		refill = func(ctx context.Context, remaining uint64, raw []byte) (uint64, error) {
-			return redeem(ctx, remaining, raw, receiving.ForwardRenewal{Until: currentGrant.Allowance().Deadline(), RefillBytes: true})
+			return redeem(ctx, remaining, raw, receiving.ForwardRenewal{Until: grant.Allowance().Deadline(), RefillBytes: true})
 		}
 		renew = func(ctx context.Context, remaining uint64, frame ardp.Frame) (ardp.ForwardReceipt, bool, error) {
 			if err := errors.Join(ctx.Err(), check()); err != nil {
@@ -887,7 +886,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 			if err != nil || replay {
 				return last, replay, err
 			}
-			prior := currentGrant.Allowance().Deadline()
+			prior := grant.Allowance().Deadline()
 			if !request.Until.Equal(prior) {
 				// The direct parent has no enclosing OPEN. A nested role must
 				// also fit its independently confirmed enclosing Carrier lane.

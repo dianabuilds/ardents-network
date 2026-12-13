@@ -49,6 +49,20 @@ func TestEndpointRefillRetainsOriginalUntilJoined(t *testing.T) {
 	before := 2*limit + plan.Termination.Tx
 	check(before)
 	const delta = 1028
+	for range 16 {
+		hold, err := original.HoldRefill(ctx, delta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hold.ExtendJoint(ctx, 3); err != nil {
+			t.Fatal(err)
+		}
+		check(before + delta + 3)
+		if err := hold.ReleaseJoined(); err != nil {
+			t.Fatal(err)
+		}
+		check(before)
+	}
 	release, err := original.HoldRefill(ctx, delta)
 	if err != nil || release == nil {
 		t.Fatal("missing joint refill", err)
@@ -65,7 +79,7 @@ func TestEndpointRefillRetainsOriginalUntilJoined(t *testing.T) {
 	if undo, err := original.HoldRefill(ctx, delta); !errors.Is(err, hosting.ErrUnavailable) || undo != nil {
 		t.Fatal("retiring original accepted another refill", err)
 	}
-	if err := release(); err != nil {
+	if err := release.ReturnThroughOriginal(); err != nil {
 		t.Fatal(err)
 	}
 	check(before + delta)

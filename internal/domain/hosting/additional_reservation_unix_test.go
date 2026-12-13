@@ -389,3 +389,50 @@ func TestSuccessorKeepsItsOwnWorkAndTerminationAfterOriginalJoin(t *testing.T) {
 	}
 	requireHeld(0)
 }
+
+func TestJointTopUpsStayBoundedAndKeepMeasuredUse(t *testing.T) {
+	root, reading, now := hostingFixture(t)
+	b := openHostingFixture(t, root, reading, now)
+	ctx := t.Context()
+	original, err := b.Reserve(ctx, ReservationRequest{Work: Traffic{Tx: 300}, Termination: Traffic{Tx: 30}, WorkUntil: now.Add(time.Minute), HoldUntil: now.Add(2 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var current *Reservation
+	for i := range 32 {
+		next, err := b.ReserveAdditionalJoint(ctx, original, AdditionalReservationRequest{Work: JointTraffic{Tx: 10, Rx: 10, Total: 10}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 4 {
+			if err := next.ExtendJoint(ctx, 5); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := next.ExtendJoint(ctx, 1000); !errors.Is(err, ErrCapacity) {
+			t.Fatal("missing refusal", err)
+		}
+		reading.Interfaces[0].Tx++
+		*now = now.Add(time.Second)
+		view, err := b.Observe(ctx)
+		if err != nil || view.ReservedBytes != uint64(330+30*min(2, i+1)) || original.borrowers != uint64(min(2, i+1)) {
+			t.Fatal("unbounded topups", i, view, err)
+		}
+		if current != nil {
+			if err := errors.Join(current.ReleaseJoined(), current.ReleaseJoined()); err != nil {
+				t.Fatal(err)
+			}
+			if err := current.ExtendJoint(ctx, 1); !errors.Is(err, ErrUnavailable) {
+				t.Fatal("retired addition accepted work", err)
+			}
+		}
+		current = next
+	}
+	if err := errors.Join(current.ReturnThroughOriginal(), original.ReleaseJoined()); err != nil {
+		t.Fatal(err)
+	}
+	view, err := b.Observe(ctx)
+	if err != nil || view.ReservedBytes != 0 || view.UsedBytes != 132 {
+		t.Fatal("observed use refunded or hold leaked", view, err)
+	}
+}

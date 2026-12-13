@@ -246,15 +246,18 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 				if c.Hello.Purpose.AdmissionService() {
 					return nodeadmission.HoldIssuerReservation(c, reservation)
 				}
+				if class != admission.ForwardClass {
+					return c.HoldReservation(reservation.ReleaseJoined)
+				}
 				reservationMu.Lock()
 				reservations[c] = reservation
 				reservationMu.Unlock()
-				return c.HoldReservation(func() error {
+				return c.HoldForwardReservation(func() error {
 					reservationMu.Lock()
 					delete(reservations, c)
 					reservationMu.Unlock()
-					return reservation.ReleaseJoined()
-				})
+					return nil
+				}, reservation.ReleaseJoined)
 			})
 		},
 		Refill: func(ctx context.Context, c routereceiver.Channel, original receiving.Grant, remaining uint64, raw []byte, request receiving.ForwardRenewal) (receiving.Grant, error) {

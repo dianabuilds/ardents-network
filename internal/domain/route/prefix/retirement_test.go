@@ -308,3 +308,25 @@ func TestPrefixIdleRetainsLatePhysicalFailureAndConcurrentCloseJoins(t *testing.
 		t.Fatal("idle joined capacity release count", released.Load())
 	}
 }
+
+func TestClosingEntryRefillWithPendingReturnJoinsPhysicalRead(t *testing.T) {
+	gate := make(chan struct{})
+	// Explicit cancellation can retire readiness before physical join.
+	p, entry, _, original, cleanup := idlePhysicalPrefix(t, gate, nil, true)
+	defer cleanup()
+	a, b := &entryHoldProbe{}, &entryHoldProbe{}
+	p.activeRefill, p.pendingRefill = a, b
+	p.cancel()
+	<-p.Done()
+	done := make(chan error, 1)
+	go func() { done <- p.Close() }()
+	<-entry.readReturned
+	if a.returns != 0 || b.returns != 0 || original.Load() != 0 {
+		t.Error("pending capacity released during read")
+	}
+	close(gate)
+	first := <-done
+	if again := p.Close(); !errors.Is(first, context.Canceled) || again != first || a.returns != 1 || b.returns != 1 || original.Load() != 1 {
+		t.Fatal("close lost return ownership", first, again)
+	}
+}

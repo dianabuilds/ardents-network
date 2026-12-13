@@ -229,13 +229,23 @@ traffic survive that ADMIT exchange. Forwarding parents keep their own paid acco
 
 A shorter initial Forward payment on a delegated opening leaves the original
 HELLO and OPEN bounds intact. During traffic, the holder checks payment at
-half the requested interval or 120 seconds before expiry, whichever is
-earlier. It confirms Entry, Interior and its own JOIN side in that order.
+a lead time equal to the smaller of half the requested interval and
+120 seconds before expiry. It confirms Entry, Interior and its own JOIN side in that order.
 Neither the opposite side nor a child can pay a parent. Each side requires
 its own FORWARD_RECEIPT. A time-only request leaves all existing byte
 charges intact. The [wire contract](protected-route-protocol.md) defines
 the single exact retransmission and the end of an unresolved exchange.
 Cancellation joins the selected exchange before returning its reservations.
+
+Receiver keeps the current Grant and at most one predecessor on each role
+channel even without provider accounting. Before redeeming a distinct next
+request, the sole reader has consumed that request and the previous worker
+has finished its serialized physical reply. Earlier writes and the overlapping
+read have therefore joined. Receiver can now return the predecessor's
+superseded coverage. A replay cannot advance this boundary. A failed return
+blocks the next spend. If there is no such boundary, final channel shutdown
+joins the physical users before return. Lane storage, JOIN position and
+channel registration survive every payment change.
 
 An Endpoint can drain JOIN bytes accepted and debited by its framing reader
 while its Forwarding allowance is being replenished. An empty read prepares

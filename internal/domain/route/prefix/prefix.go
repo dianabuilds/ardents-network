@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,7 +39,7 @@ type Config struct {
 	Deadline        time.Time
 	ForwardInterval time.Duration
 	Release         func() error
-	HoldRefill      func(context.Context, uint64) (func() error, error)
+	HoldRefill      func(context.Context, uint64) (RefillHold, error)
 }
 
 // NetworkObserver binds the same observation operation, including its
@@ -65,7 +64,7 @@ type Prefix struct {
 	entryHello, interiorHello     ardp.Hello
 	entryBinding, interiorBinding [32]byte
 	refills                       map[*prefixRefill]struct{}
-	refillReturns                 []func() error
+	activeRefill, pendingRefill   RefillHold
 	child                         *framing.Lane
 	ctx                           context.Context
 	caller                        context.Context
@@ -579,11 +578,14 @@ func (p *Prefix) closeOpening() error {
 		physical = errors.Join(physical, p.entry.PhysicalFailure())
 	}
 	if p.release != nil {
-		for _, release := range slices.Backward(p.refillReturns) {
-			cleanup := release()
-			joined = errors.Join(joined, cleanup)
-			physical = errors.Join(physical, cleanup)
+		for _, held := range []RefillHold{p.pendingRefill, p.activeRefill} {
+			if held != nil {
+				cleanup := held.ReturnThroughOriginal()
+				joined = errors.Join(joined, cleanup)
+				physical = errors.Join(physical, cleanup)
+			}
 		}
+		p.pendingRefill, p.activeRefill = nil, nil
 		cleanup := p.release()
 		joined = errors.Join(joined, cleanup)
 		physical = errors.Join(physical, cleanup)

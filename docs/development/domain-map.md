@@ -527,7 +527,11 @@ low-water threshold. The framing writer holds paid wire charges on the exact
 nested Forwarding lanes before emitting a JOIN frame. Rendezvous retains and
 joins one refill worker per side, while the physical pumps forward paid bytes.
 Admission owns each irreversible spend and Hosting owns the independent
-provider reservations. Receiver retains those holds through physical join.
+provider reservations. Receiver retains current and retiring coverage
+through each generation's last physical user. The next distinct request
+after a completed reply joins the predecessor, otherwise channel retirement
+does. Prefix returns the prior Entry addition after the serialized write and
+reply, keeping unresolved additions through physical join.
 Channel owns the payment timer and matching FORWARD_RECEIPT. Prefix orders
 Entry, Interior and local JOIN payments. Pairing tracks each side separately.
 ADMIT alone cannot advance time. Connection retains the Work Safety ceiling.

@@ -248,8 +248,8 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					clear(rawKey)
 					capacity := uint64(100)
 					if mode == "lease" || mode == "lease-capacity" {
-						// Both JOIN sides can hold the original and two additional
-						// generations until physical join. Each reserves Tx and Rx.
+						// Keep enough headroom to detect a leaked third generation
+						// separately from failure to reserve the second.
 						if mode != "lease-capacity" || n != ([32]byte{20}) {
 							capacity = 512
 						}
@@ -760,19 +760,25 @@ func (m leaseMeter) read(t *testing.T) (uint64, uint64) {
 func checkLeaseSpends(t *testing.T, meters []leaseMeter, renewals uint64) {
 	t.Helper()
 	const reservation = 2 * ((32 << 20) + (64 << 10))
-	var total, paired uint64
+	var total, paired, live uint64
 	for _, m := range meters {
 		held, spends := m.read(t)
-		if held != spends*reservation {
-			t.Fatal("original physical holds and durable spends differ", held, spends)
+		// By the second successor the next complete request and the
+		// previous physical receipt have joined the first generation.
+		if held%reservation != 0 || held > spends*reservation || (renewals < 2 && held != spends*reservation) {
+			t.Fatal("invalid physical holds and durable spends", held, spends)
 		}
+		live += held / reservation
 		total += spends
 		if m.join {
 			paired = spends
+			if held != 2*(1+min(renewals, 1))*reservation {
+				t.Fatal("JOIN retained an extra payment or released a live one", held)
+			}
 		}
 	}
 	// The second Source serves the Publisher but carries no JOIN traffic.
-	if total != 8+6*renewals || paired != 2+2*renewals {
-		t.Fatal("wrong number of paid generations", total, paired)
+	if total != 8+6*renewals || paired != 2+2*renewals || live != 8+6*min(renewals, 1) {
+		t.Fatal("wrong number of paid generations", total, paired, live)
 	}
 }

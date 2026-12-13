@@ -300,7 +300,7 @@ func (f *forwarding) admit(ctx context.Context, c receiver.Channel, raw []byte) 
 	if err != nil || class != admission.ForwardClass {
 		return receiving.Grant{}, errors.Join(errors.New("original Forwarding purpose differs"), err)
 	}
-	return f.receiving.Accept(ctx, class, raw, c.Hello.Deadline, func() (func() error, error) {
+	return f.receiving.Accept(ctx, class, raw, c.Hello.InitialEnd(), func() (func() error, error) {
 		held, err := f.reserveChannel(ctx, c, class, f.config.Work, f.config.Termination)
 		if err != nil {
 			return nil, err

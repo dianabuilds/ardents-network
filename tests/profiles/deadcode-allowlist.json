@@ -1634,6 +1634,7 @@
           "internal/domain/route/prefix.Prefix.originalCurrent",
           "internal/domain/route/prefix.Prefix.presentRoleLane",
           "internal/domain/route/prefix.Prefix.replenish",
+          "internal/domain/route/prefix.Prefix.replenishEntry",
           "internal/domain/route/prefix.Prefix.retainBorrowLocked",
           "internal/domain/route/prefix.Prefix.retainOpeningLocked",
           "internal/domain/route/prefix.Prefix.sealLocked",

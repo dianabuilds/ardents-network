@@ -467,14 +467,14 @@ func (l *nodeLifetime) holdChannelReservation(c receiver.Channel, held *hosting.
 	}
 	l.refillReservations[c] = held
 	l.mu.Unlock()
-	return c.HoldReservation(func() error {
-		// Seal refill lookup before returning capacity. The channel's callback
-		// keeps the original handle through Hosting's bounded lease wait.
+	return c.HoldForwardReservation(func() error {
+		// The lookup belongs to the physical channel, independently of
+		// which payment generation covers the final traffic.
 		l.mu.Lock()
 		delete(l.refillReservations, c)
 		l.mu.Unlock()
-		return held.ReleaseJoined()
-	})
+		return nil
+	}, held.ReleaseJoined)
 }
 
 func (l *nodeLifetime) refill(ctx context.Context, c receiver.Channel, original receiving.Grant, remaining uint64, raw []byte, request receiving.ForwardRenewal) (receiving.Grant, error) {

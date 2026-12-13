@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -82,4 +83,33 @@ func minRouteDeadline(end time.Time, bounds ...time.Time) time.Time {
 		}
 	}
 	return end
+}
+
+// ReserveOpening gives each physical JOIN Prefix its own local traffic budget.
+func (plan Plan) ReserveOpening(budget *hosting.Budget, end time.Time) func(context.Context) (func() error, func(context.Context, uint64) (prefix.RefillHold, error), error) {
+	return func(ctx context.Context) (func() error, func(context.Context, uint64) (prefix.RefillHold, error), error) {
+		r, err := plan.ReserveTraffic(ctx, budget, end)
+		if err != nil {
+			return nil, nil, err
+		}
+		return r.ReleaseJoined, r.HoldRefill, nil
+	}
+}
+
+func (r TrafficReservation) HoldRefill(ctx context.Context, additional uint64) (prefix.RefillHold, error) {
+	if ctx == nil {
+		return nil, errors.New("endpoint refill context is absent")
+	}
+	if r.budget == nil {
+		return nil, ctx.Err()
+	}
+	limit := admission.ForwardClass.ByteLimit()
+	held, err := r.budget.ReserveAdditionalJoint(ctx, r.held, hosting.AdditionalReservationRequest{
+		Work:                 hosting.JointTraffic{Tx: additional, Rx: additional, Total: additional},
+		RequiredOriginalWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return held, nil
 }
