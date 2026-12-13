@@ -8,15 +8,14 @@ import (
 )
 
 // One reader actor owns the prefetch and lazily acquired body scratch.
-// Every prefetched record still crosses the Stream's original-owner commit
-// barrier. The receive/replay ledger keeps its separate 256 KiB bound.
+// Prefetch preserves the Stream commit barrier and separate 256 KiB ledger.
 type StreamReader struct {
-	reader     io.Reader
-	buffer     [16 << 10]byte // One full TLS plaintext record.
-	body       []byte
-	start, end int
-	failure    error
-	continuous bool
+	reader               io.Reader
+	buffer               [16 << 10]byte // One full TLS plaintext record.
+	body                 []byte
+	start, end, received int
+	failure              error
+	continuous           bool
 }
 
 // NewStreamReader binds one record reader to the actor's physical input.
@@ -42,6 +41,7 @@ func (input *StreamReader) Read(body []byte) (int, error) {
 	}
 	if len(body) >= len(input.buffer) {
 		n, err := input.reader.Read(body)
+		input.received += n
 		input.failure = err
 		return n, err
 	}
@@ -54,20 +54,22 @@ func (input *StreamReader) consume(body []byte) int {
 	n := copy(body, input.buffer[input.start:input.end])
 	clear(input.buffer[input.start : input.start+n])
 	input.start += n
+	input.received += n // Exclude prefetched bytes until delivered.
 	return n
 }
 
 // ReadRecord reads one Stream record and reports the plaintext bytes consumed.
 // Data.Payload belongs to this reader until the next ReadRecord or Discard.
 func (input *StreamReader) ReadRecord() (wire.StreamRecord, int, error) {
-	observed := observedRecordRead{reader: input}
-	record, err := wire.ReadBorrowedStream(&observed, &input.body, input.continuous)
+	// Only an empty TLS tail can qualify for the truncation exception.
+	input.received = 0
+	record, err := wire.ReadBorrowedStream(input, &input.body, input.continuous)
 	if input.failure != nil {
 		// ReadFull can hide an error accompanying enough bytes. A complete
 		// buffered record must not hide that original transport/owner failure.
-		return wire.StreamRecord{}, observed.received, errors.Join(err, input.failure)
+		return wire.StreamRecord{}, input.received, errors.Join(err, input.failure)
 	}
-	return record, observed.received, err
+	return record, input.received, err
 }
 
 // Discard clears the reader scratch space and drops its transport reference.
@@ -77,18 +79,4 @@ func (input *StreamReader) Discard() {
 	clear(input.buffer[:])
 	input.start, input.end = 0, 0
 	input.reader = nil
-}
-
-// Record parsing must observe no additional plaintext for a TLS-tail
-// truncation exception. A partially received Service record is not an empty
-// TLS tail, even when its final physical error is EOF.
-type observedRecordRead struct {
-	reader   io.Reader
-	received int
-}
-
-func (read *observedRecordRead) Read(body []byte) (int, error) {
-	n, err := read.reader.Read(body)
-	read.received += n
-	return n, err
 }

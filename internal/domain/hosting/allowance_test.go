@@ -34,7 +34,8 @@ func TestObservationNeverWrapsOrLendsReservedBytes(t *testing.T) {
 	}{
 		{math.MaxUint64 - 10, 5, 5, false}, {math.MaxUint64, 0, 0, true}, {math.MaxUint64, 1, 0, true},
 	} {
-		got := (hostingState{Policy: p, Used: tc.used, Reserved: tc.reserved}).observation(now)
+		state := hostingState{Policy: p, Used: tc.used, Reserved: tc.reserved}
+		got := (checkedPeriod{hostingState: state, limit: math.MaxUint64}).observation(now)
 		if got.RemainingBytes != tc.remaining || got.Drain != tc.drain {
 			t.Fatalf("%+v -> %+v", tc, got)
 		}

@@ -98,3 +98,47 @@ func TestBorrowedStreamKeepsHeaderChecksBeforeBodyAcquisition(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordHeaderAllocation(t *testing.T) {
+	frame := independentEnvelope(6, independentOffsets(1, 1))
+	var source bytes.Reader
+	// The fixed header can escape through io.Reader. No secondary reader or
+	// separate prefix and length buffers are needed.
+	if got := testing.AllocsPerRun(100, func() {
+		source.Reset(frame)
+		if _, err := readRecordHeader(&source, MaximumDataBytes); err != nil {
+			t.Fatal(err)
+		}
+	}); got > 1 {
+		t.Fatalf("header allocated %g objects, want at most one", got)
+	}
+}
+
+func TestRecordHeaderRejectsPrefixBeforeLength(t *testing.T) {
+	frame := independentEnvelope(6, independentOffsets(1, 1))
+	frame[0] ^= 1
+	for _, chunk := range []int{1, 5, 30, 31, 32} {
+		reader := &recordHeaderTransport{Reader: bytes.NewReader(frame), chunk: chunk}
+		var scratch []byte
+		_, err := ReadBorrowedStream(reader, &scratch, false)
+		if !errors.Is(err, ErrInvalidRecord) || reader.Len() != len(frame)-max(30, chunk) || scratch != nil {
+			t.Fatal("invalid prefix read further or acquired body", chunk, reader.Len(), err)
+		}
+	}
+}
+
+func TestRecordHeaderFieldFailureWithBytes(t *testing.T) {
+	frame := independentEnvelope(6, independentOffsets(1, 1))
+	cause := errors.New("transport failed")
+	for _, chunk := range []int{1, 29, 30, 31, 32} {
+		reader := &recordHeaderTransport{Reader: bytes.NewReader(frame), chunk: chunk, failure: cause}
+		_, err := readRecordHeader(reader, MaximumDataBytes)
+		want := "transport failed\ntransport failed"
+		if chunk == 32 {
+			want = "transport failed"
+		}
+		if reader.reads != 1 || reader.Len() != len(frame)-chunk || !errors.Is(err, cause) || err.Error() != want {
+			t.Fatal("field and physical errors changed", chunk, err)
+		}
+	}
+}

@@ -1,7 +1,6 @@
 package wire
 
 import (
-	"bufio"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -12,38 +11,31 @@ import (
 // A partial read can already reveal an invalid prefix, without waiting for
 // the length bytes that a malicious peer might never send.
 func readRecordHeader(reader io.Reader, maximumBodySize int) (int, error) {
-	input := &recordHeaderInput{reader: reader}
-	bound := len(connectionPrefix) + 2
-	header := bufio.NewReaderSize(io.LimitReader(input, int64(bound)), bound)
-	prefix := make([]byte, len(connectionPrefix))
-	if _, err := io.ReadFull(header, prefix); err != nil {
-		return 0, errors.Join(err, input.failure)
+	const prefixSize = len(connectionPrefix)
+	var header [prefixSize + 2]byte
+	var failure error
+	for used := 0; used < len(header); {
+		n, err := reader.Read(header[used:])
+		if used < prefixSize && used+n >= prefixSize && string(header[:prefixSize]) != connectionPrefix {
+			return 0, errors.Join(ErrInvalidRecord, errors.New("native connection record prefix is invalid"), err)
+		}
+		used += n
+		if err != nil {
+			if used == len(header) {
+				failure = err
+				break
+			}
+			// Preserve ReadFull's per-field truncation and the original cause.
+			fieldErr := err
+			if err == io.EOF && used != 0 && used != prefixSize {
+				fieldErr = io.ErrUnexpectedEOF
+			}
+			return 0, errors.Join(fieldErr, err)
+		}
 	}
-	if string(prefix) != connectionPrefix {
-		return 0, errors.Join(ErrInvalidRecord, errors.New("native connection record prefix is invalid"), input.failure)
-	}
-	var length [2]byte
-	if _, err := io.ReadFull(header, length[:]); err != nil {
-		return 0, errors.Join(err, input.failure)
-	}
-	size := int(binary.BigEndian.Uint16(length[:]))
+	size := int(binary.BigEndian.Uint16(header[prefixSize:]))
 	if size < commonHeaderSize || size > maximumBodySize {
-		return 0, errors.Join(ErrInvalidRecord, errors.New("native connection record body is outside its bound"), input.failure)
+		return 0, errors.Join(ErrInvalidRecord, errors.New("native connection record body is outside its bound"), failure)
 	}
-	return size, input.failure
-}
-
-// Buffering a complete header must not hide a failed original read and then
-// resume body acquisition through the underlying reader as if it succeeded.
-type recordHeaderInput struct {
-	reader  io.Reader
-	failure error
-}
-
-func (input *recordHeaderInput) Read(body []byte) (int, error) {
-	n, err := input.reader.Read(body)
-	if err != nil && input.failure == nil {
-		input.failure = err
-	}
-	return n, err
+	return size, failure
 }

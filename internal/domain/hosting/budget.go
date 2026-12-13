@@ -145,7 +145,7 @@ func (owner *Budget) Close() error {
 }
 
 func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
-	change func(*hostingState, time.Time) error) (returnedState hostingState, returnedObservation Observation, returnedErr error) {
+	change func(*checkedPeriod, time.Time) error) (returnedState checkedPeriod, returnedObservation Observation, returnedErr error) {
 	defer measurement.Begin(runtimeevent.HostingTransaction).End()
 	entered := false
 	defer func() {
@@ -164,7 +164,7 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 		}
 	}()
 
-	var empty hostingState
+	var empty checkedPeriod
 	unavailable := Observation{Protect: true, Drain: true}
 	if owner == nil || owner.budgetState == nil || ctx == nil || ctx.Err() != nil {
 		if ctx != nil && ctx.Err() != nil {
@@ -226,7 +226,7 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 	}
 	// Even a refused reservation must retain already incurred host traffic.
 	if !recent || change != nil {
-		if err := owner.writeState(state); err != nil {
+		if err := owner.writeState(state.hostingState); err != nil {
 			return empty, unavailable, errors.Join(ErrUncertain, err, lease.close())
 		}
 	}
