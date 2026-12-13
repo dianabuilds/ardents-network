@@ -122,27 +122,31 @@ func (store Store) Check() error {
 }
 
 func (s *storeState) checkRetained() error {
+	raw, err := s.readRetained()
+	clear(raw)
+	return err
+}
+
+// readRetained runs under mu. The caller must clear the verified bytes before
+// releasing mu. Open already validated the full inventory for this digest.
+func (s *storeState) readRetained() ([]byte, error) {
 	if s.failure != nil {
-		return s.failure
+		return nil, s.failure
 	}
-	err := s.checkIdentity()
-	if err == nil {
-		var raw []byte
-		raw, _, err = readOwned(s.root, "issuer.keys", maximumMaterial)
-		if err == nil {
-			if sha256.Sum256(raw) != s.material {
-				err = ErrUnavailable
-			}
-		}
-		// Open fully validated these exact material bytes and their inventory.
-		// Equality to that retained digest preserves the proof without reparsing
-		// every immutable private key during each native custody observation.
-		clear(raw)
+	if err := s.checkIdentity(); err != nil {
+		s.failure = errors.Join(ErrUnavailable, err)
+		return nil, s.failure
+	}
+	raw, info, err := readOwned(s.root, "issuer.keys", maximumMaterial)
+	if err == nil && (!sameIdentity(s.files["issuer.keys"], info) || sha256.Sum256(raw) != s.material) {
+		err = ErrUnavailable
 	}
 	if err != nil {
+		clear(raw)
 		s.failure = errors.Join(ErrUnavailable, err)
+		return nil, s.failure
 	}
-	return s.failure
+	return raw, nil
 }
 
 // OperatorAvailability reports the local operation refusal before input access.
