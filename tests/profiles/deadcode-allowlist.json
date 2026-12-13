@@ -774,6 +774,35 @@
       },
       {
         "symbols": [
+          "internal/domain/connection.Stream.declineServiceLocked",
+          "internal/domain/connection.serviceTurn.decline"
+        ],
+        "classification": "Linux Endpoint forward renewal refusal",
+        "rationale": "In Linux ardents-next, Stream.writeRecords commits a pre-write refusal through declineServiceLocked. The service turn retains that decision and removes any queued duplicate. Windows production cannot open the original JOIN through endpoint/session.OpenJoinContext.",
+        "owner": "Service Connection record actors",
+        "retirement": "Remove declineServiceLocked when Windows reaches the Stream writer or that commit path retires. Remove serviceTurn.decline when Windows handles the turn or the retained refusal retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/join.paidTraffic.Err",
+          "internal/domain/route/join.trafficFunding.refusedThrough"
+        ],
+        "classification": "Linux Endpoint forward renewal refusal",
+        "rationale": "In Linux ardents-next, Joined.joinFunding uses paidTraffic.Err to preserve independent failures. Joined.CoverThrough checks refusedThrough to distinguish the exact time request from a concurrent byte refill. Windows production cannot open the original JOIN through endpoint/session.OpenJoinContext.",
+        "owner": "Route JOIN",
+        "retirement": "Remove paidTraffic.Err when Windows reaches this traffic or cleanup path or the Linux consumer retires. Remove refusedThrough when Windows reaches CoverThrough or the time request check retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/channel.ConfirmedForwardRefusal"
+        ],
+        "classification": "Linux Endpoint forward renewal refusal",
+        "rationale": "In Linux ardents-next, Joined.prepareFunding and Prefix.replenishEntry check the exact decision from the selected exchange before preserving paid traffic. Windows production cannot open the original JOIN through endpoint/session.OpenJoinContext.",
+        "owner": "Route Channel",
+        "retirement": "Remove ConfirmedForwardRefusal when Windows reaches the exchange decision or the Linux consumers retire."
+      },
+      {
+        "symbols": [
           "internal/domain/connection/wire.Continuation.ReceiptCommitment",
           "internal/domain/connection/wire.Continuation.decode",
           "internal/domain/connection/wire.Continuation.encode",
