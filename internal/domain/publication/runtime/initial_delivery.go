@@ -31,6 +31,7 @@ type initialDelivery struct {
 	callerOnce     sync.Once
 	closeOnce      sync.Once
 	nonce          [32]byte
+	readySlot      int  // Publisher.mu; valid only while the slot points back to this delivery.
 	wireJoined     bool // Publisher.mu owns publication of this retained state.
 	serviceClaimed bool // The same mutex admits exactly one initial Service setup.
 }
@@ -128,6 +129,7 @@ func (p *Publisher) queueInitial(state *initialDelivery) {
 	if !p.readyForInitialAuthentication(state) {
 		return
 	}
+	state.readySlot = len(p.readyInitial)
 	p.readyInitial = append(p.readyInitial, state)
 	p.readyMetric.Add(1)
 	if len(p.readyInitial) > 2*maximumInitialDeliveries {
@@ -144,18 +146,53 @@ func (p *Publisher) readyForInitialAuthentication(state *initialDelivery) bool {
 		state.opening.stream == nil && state.ctx.Err() == nil
 }
 
-// compactReadyInitial removes stale entries in place and preserves the
-// order in which deliveries joined. Caller owns Publisher.mu.
-func (p *Publisher) compactReadyInitial() {
-	ready := p.readyInitial[:0]
-	for _, state := range p.readyInitial {
-		if p.readyForInitialAuthentication(state) {
-			ready = append(ready, state)
+// releaseReadySlot debits an occupied slot exactly once, whether expiry,
+// compaction or authentication gets there first. Caller owns Publisher.mu.
+func (p *Publisher) releaseReadySlot(i int) {
+	if p.readyInitial[i] != nil {
+		p.readyInitial[i] = nil
+		p.readyMetric.Add(-1)
+	}
+}
+
+// claimInitial rechecks eligibility in join order. Keep indices stable until
+// compaction so closing another delivery needs no scan. Caller owns Publisher.mu.
+func (p *Publisher) claimInitial() *initialDelivery {
+	for p.readyHead < len(p.readyInitial) {
+		i := p.readyHead
+		p.readyHead++
+		candidate := p.readyInitial[i]
+		if candidate == nil {
+			continue
+		}
+		p.releaseReadySlot(i)
+		if p.readyForInitialAuthentication(candidate) {
+			candidate.serviceClaimed = true
+			p.flights.Add(1)
+			return candidate
 		}
 	}
-	p.readyMetric.Add(int64(len(ready)) - int64(len(p.readyInitial)))
+	return nil
+}
+
+// compactReadyInitial moves occupied slots without charging them again.
+// Caller owns Publisher.mu.
+func (p *Publisher) compactReadyInitial() {
+	ready := p.readyInitial[:0]
+	for i, state := range p.readyInitial {
+		if state == nil {
+			continue
+		}
+		if !p.readyForInitialAuthentication(state) {
+			p.releaseReadySlot(i)
+			continue
+		}
+		state.readySlot = len(ready)
+		ready = append(ready, state)
+	}
 	clear(p.readyInitial[len(ready):])
 	p.readyInitial = ready
+	p.readyHead = 0
 }
 
 func (state *initialDelivery) commitResponder(action func(func() error) error) error {
@@ -201,6 +238,9 @@ func (state *initialDelivery) close() {
 		p := state.publisher
 		p.mu.Lock()
 		if p.initialDeliveries[state.nonce] == state {
+			if i := state.readySlot; i < len(p.readyInitial) && p.readyInitial[i] == state {
+				p.releaseReadySlot(i)
+			}
 			delete(p.initialDeliveries, state.nonce)
 			p.initialMetric.Add(-1)
 		}

@@ -72,7 +72,8 @@ type Publisher struct {
 	responderScope                *prefix.ResponderScope
 	sourceScope                   *prefix.SourceScope
 	initialDeliveries             map[[32]byte]*initialDelivery
-	readyInitial                  []*initialDelivery // wireJoined candidates; guarded by mu, lazy-compacted
+	readyInitial                  []*initialDelivery // mu; nil slots have already been debited
+	readyHead                     int
 	initialUsers                  sync.WaitGroup
 	initialWake                   chan struct{}
 	connections                   map[[32]byte]*connection.Stream
@@ -347,7 +348,9 @@ func (p *Publisher) drain() {
 	p.cleanupErr = physical
 	p.config.Operation.RetainCleanup(physical)
 	p.mu.Lock()
-	p.readyMetric.Decrease(uint64(len(p.readyInitial)))
+	// Every initial user has joined and released its own candidate slot.
+	p.readyInitial = nil
+	p.readyHead = 0
 	p.readyMetric = measurement.Gauge{}
 	p.mu.Unlock()
 	p.cleanupJoined.Store(true)
