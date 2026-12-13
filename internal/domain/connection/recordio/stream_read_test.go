@@ -158,3 +158,42 @@ func TestAttachmentRecordReaderReusesOnlyItsOwnBody(t *testing.T) {
 		replacement.Discard()
 	}
 }
+
+func TestAttachmentRecordReaderCountsEachTruncationAfterPrefetch(t *testing.T) {
+	data, terminal := recordInputFixture(t, 3)
+	for cut := 0; cut < len(terminal); cut++ {
+		source := bytes.NewReader(append(bytes.Clone(data), terminal[:cut]...))
+		input := NewStreamReader(source)
+		if _, n, err := input.ReadRecord(); err != nil || n != len(data) {
+			t.Fatal(n, err)
+		}
+		got, n, err := input.ReadRecord()
+		want := io.ErrUnexpectedEOF
+		// Prefix, length and body are separate fields for truncation purposes.
+		if cut == 0 || cut == 30 || cut == 32 {
+			want = io.EOF
+		}
+		if got != (wire.StreamRecord{}) || n != cut || !errors.Is(err, want) || errors.Is(err, wire.ErrInvalidRecord) ||
+			errors.Is(err, io.ErrUnexpectedEOF) != (want == io.ErrUnexpectedEOF) {
+			t.Fatal("wrong truncated record", cut, n, err)
+		}
+		input.Discard()
+	}
+}
+
+func TestAttachmentRecordReaderCountsTruncatedDirectBody(t *testing.T) {
+	var frame bytes.Buffer
+	if err := wire.WriteContinuousRecord(&frame, wire.Record{Data: &wire.Data{
+		AttachmentGeneration: 1, Payload: make([]byte, wire.MaximumContinuousDataBytes),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	cut := frame.Len() - 1
+	transport := &recordInputTransport{Reader: bytes.NewReader(frame.Bytes()[:cut])}
+	input := NewContinuousStreamReader(transport)
+	defer input.Discard()
+	got, n, err := input.ReadRecord()
+	if got != (wire.StreamRecord{}) || n != cut || !errors.Is(err, io.ErrUnexpectedEOF) || transport.reads != 3 {
+		t.Fatal("truncated body spanning prefetch, direct read and EOF", n, err, transport.reads)
+	}
+}
