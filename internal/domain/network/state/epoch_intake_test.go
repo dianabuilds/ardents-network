@@ -83,9 +83,8 @@ func TestClosedOfflineCurrentConflictPersistsOnlyAuthenticatedEvidence(t *testin
 		t.Run(test.name, func(t *testing.T) {
 			// Advance both samples with State's elapsed time, including across disk I/O and reopen.
 			config := closedIntakeConfig(t.TempDir(), network, authority, time.Time{})
-			start := time.Now()
 			var lag time.Duration
-			config.Clock = func() time.Time { return now.Add(time.Since(start)) }
+			config.Clock = advancingVerificationClock(now)
 			config.ObserveClock = func() time.Time { return config.Clock().Add(-lag) }
 			open := func() *state2.State {
 				t.Helper()
