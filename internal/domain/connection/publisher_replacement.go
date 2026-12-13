@@ -387,19 +387,21 @@ func (stream *Stream) BindPublisherRecipient(ctx context.Context, operation *exe
 	return binding, nil
 }
 
-// PublisherContext is a copied full-tuple commitment for private dispatch,
-// never a permission, accepted generation or successful recovery flag.
-func (stream *Stream) PublisherContext() ([32]byte, error) {
+// PublisherContext copies the full-tuple commitment and original registration
+// revision for local dispatch. Neither grants authority to continue.
+func (stream *Stream) PublisherContext() ([32]byte, uint64, error) {
 	if stream == nil || stream.self != stream {
-		return [32]byte{}, errIntegrity
+		return [32]byte{}, 0, errIntegrity
 	}
 	var logical [32]byte
+	var revision uint64
 	err := stream.commit(func() error {
 		if stream.owner.role != wire.RolePublisher || stream.publisherRoute == nil {
 			return errIntegrity
 		}
 		logical = stream.owner.logical
+		revision = stream.owner.recipientRevision
 		return nil
 	})
-	return logical, err
+	return logical, revision, err
 }

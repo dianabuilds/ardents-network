@@ -53,19 +53,35 @@ func (input *journeyPacedReader) Read(dst []byte) (int, error) {
 	return input.source.Read(dst[:size])
 }
 
+// The Service continuation fixture drains a prefix slowly, then leaves
+// a full Forward grant of useful work to complete at normal speed.
+const (
+	ContinuationRate   = 52 << 10
+	ContinuationPrefix = 32 << 20
+)
+
 // PacedJourneyOutput represents a consumer draining a real CLI at the specified rate.
 func PacedJourneyOutput(ctx context.Context, out io.Writer, rate int64) io.Writer {
 	return &journeyPacedOutput{ctx: ctx, out: out, rate: rate}
 }
 
 type journeyPacedOutput struct {
-	ctx  context.Context
-	out  io.Writer
-	rate int64
+	ctx   context.Context
+	out   io.Writer
+	rate  int64
+	paced int64
 }
 
 func (o *journeyPacedOutput) Write(p []byte) (int, error) {
-	if err := waitJourneyBytes(o.ctx, int64(len(p)), o.rate); err != nil {
+	size := int64(len(p))
+	if o.rate == ContinuationRate {
+		size = min(size, ContinuationPrefix-o.paced)
+		if size == 0 {
+			return o.out.Write(p)
+		}
+		o.paced += size
+	}
+	if err := waitJourneyBytes(o.ctx, size, o.rate); err != nil {
 		return 0, err
 	}
 	return o.out.Write(p)

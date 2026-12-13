@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/connection"
 )
@@ -51,5 +52,85 @@ func TestCompactReadyInitialKeepsOriginalOrder(t *testing.T) {
 		if state != nil {
 			t.Fatal("compaction retained an obsolete queue reference")
 		}
+	}
+}
+
+// Exercise only Publication's two linearization points. No owner here
+// supplies authentication, payment or authority to write a Service record.
+func TestRegistrationSwitchAndRetentionChooseOneDelivery(t *testing.T) {
+	for _, order := range []string{"retain-before-ack", "ack-before-retain"} {
+		t.Run(order, func(t *testing.T) {
+			now := time.Now()
+			old := &registrationPair{firstACK: now, cutoff: now.Add(time.Minute)}
+			next := &registrationPair{}
+			p := &Publisher{current: old, pending: next, connections: make(map[[32]byte]*connection.Stream)}
+			stream := new(connection.Stream)
+			var live []*connection.Stream
+			var candidate *registrationPair
+			var err error
+			barrier := make(chan struct{})
+			complete := make(chan struct{})
+			go func() {
+				defer close(complete)
+				if order == "ack-before-retain" {
+					<-barrier
+				}
+				p.mu.Lock()
+				candidate, err = p.retainStream([32]byte{1}, stream)
+				p.mu.Unlock()
+				if order == "retain-before-ack" {
+					close(barrier)
+				}
+			}()
+			if order == "retain-before-ack" {
+				<-barrier
+			}
+			p.mu.Lock()
+			live = p.switchPairLocked(next, now, now.Add(10*time.Minute))
+			p.mu.Unlock()
+			if order == "ack-before-retain" {
+				close(barrier)
+			}
+			<-complete
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.connectionUsers.Done()
+			if order == "retain-before-ack" {
+				if candidate != old || len(live) != 1 || live[0] != stream {
+					t.Fatal("pending pair surfaced or existing stream missed ACK")
+				}
+			} else if candidate != next || len(live) != 0 {
+				t.Fatal("late retention missed current or duplicated ACK")
+			}
+			if !p.acceptingPair(candidate, now) && candidate != old {
+				t.Fatal("invalid acknowledged pair")
+			}
+		})
+	}
+}
+func TestRegistrationRetentionExcludesUnacknowledgedOrStoppedPair(t *testing.T) {
+	for _, mode := range []string{"pending", "no-ack", "expired", "withdrawn"} {
+		t.Run(mode, func(t *testing.T) {
+			now := time.Now()
+			p := &Publisher{pending: &registrationPair{}, connections: make(map[[32]byte]*connection.Stream)}
+			switch mode {
+			case "no-ack":
+				p.current = &registrationPair{cutoff: now.Add(time.Minute)}
+			case "expired":
+				p.current = &registrationPair{firstACK: now.Add(-time.Minute), cutoff: now}
+			case "withdrawn":
+				p.closed = true
+			}
+			p.mu.Lock()
+			pair, err := p.retainStream([32]byte{1}, new(connection.Stream))
+			p.mu.Unlock()
+			if err == nil {
+				p.connectionUsers.Done()
+			}
+			if pair != nil || (err != nil) != p.closed {
+				t.Fatal("unauthorized registration proposed", err)
+			}
+		})
 	}
 }

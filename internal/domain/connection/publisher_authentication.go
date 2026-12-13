@@ -164,7 +164,7 @@ func (s *Stream) OfferRegistration(recipient *instance.Recipient) {
 			return nil
 		}
 		t := &s.records.service
-		if t.offer.Sequence != 0 || t.output.Receipt != nil {
+		if revision <= s.recipientRevision || revision <= t.last.Revision || t.offer.Sequence != 0 || t.output.Receipt != nil {
 			return nil
 		}
 		if err := t.propose(s.serviceBaseLocked(), revision, until, time.Now().Unix()); err != nil {

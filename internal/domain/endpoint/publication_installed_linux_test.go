@@ -743,9 +743,9 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 			if err != nil {
 				return receiving.Grant{}, err
 			}
-			return owner.Accept(ctx, class, raw, channel.Hello.Deadline, func() (func() error, error) {
+			return owner.Accept(ctx, class, raw, channel.Hello.InitialEnd(), func() (func() error, error) {
 				if refill && (channel.Hello.Purpose == ardp.PurposeForwarding || channel.Hello.Purpose == ardp.PurposeDataJoin) {
-					limit, end := class.ByteLimit(), channel.Hello.Deadline
+					limit, end := class.ByteLimit(), channel.Hello.InitialEnd()
 					held, err := budget.Reserve(ctx, hosting.ReservationRequest{
 						Work:        hosting.Traffic{Tx: limit, Rx: limit},
 						Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10},

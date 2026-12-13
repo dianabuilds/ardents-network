@@ -115,6 +115,7 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 	if err := pair.check(p, ctx); err != nil {
 		return "", err
 	}
+	var live []*connection.Stream
 	stopOnError := false
 	err = source.Commit(func(checkSource func() error) error {
 		p.mu.Lock()
@@ -126,9 +127,25 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 			return err
 		}
 		return pair.registration.CommitReceipt(pair.receipt, func() error {
-			err := p.switchPairLocked(pair)
-			stopOnError = err != nil
-			return err
+			now := time.Now()
+			if p.current != nil {
+				prior := p.current
+				cutoff := prior.cutoff
+				if bound := now.Add(60 * time.Second); bound.Before(cutoff) {
+					cutoff = bound
+				}
+				// Seal the private accepting boundary synchronously with the first
+				// switch. Timer scheduling/physical join may be late; neither can
+				// extend this recipient's authority or change its signed expiry.
+				if err := prior.recipient.LimitAcceptance(cutoff); err != nil {
+					stopOnError = true
+					return err
+				}
+				prior.cutoff = cutoff
+				p.predecessor = prior
+			}
+			live = p.switchPairLocked(pair, now, pair.receipt.Facts().Expiry)
+			return nil
 		})
 	})
 	if err != nil {
@@ -141,18 +158,10 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 	case p.wake <- struct{}{}:
 	default:
 	}
-	if current != nil && p.config.Responder.PresentTransfer != nil {
+	if len(live) > 0 && p.config.Responder.PresentTransfer != nil {
 		if err := pair.check(p, ctx); err != nil {
 			return "", err
 		}
-		p.mu.Lock()
-		var live []*connection.Stream
-		if !p.closed && p.current == pair {
-			for _, stream := range p.connections {
-				live = append(live, stream)
-			}
-		}
-		p.mu.Unlock()
 		for _, stream := range live {
 			// A stopped transfer cannot revoke a successfully registered pair.
 			stream.OfferRegistration(pair.recipient)
@@ -161,27 +170,17 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 	return p.Link(ctx)
 }
 
-// The Publisher mutex and the candidate's exact receipt seal are held.
-func (p *Publisher) switchPairLocked(pair *registrationPair) error {
-	now := time.Now()
-	if p.current != nil {
-		prior := p.current
-		cutoff := prior.cutoff
-		if bound := now.Add(60 * time.Second); bound.Before(cutoff) {
-			cutoff = bound
-		}
-		// Seal the private accepting boundary synchronously with the first
-		// switch. Timer scheduling/physical join may be late; neither can
-		// extend this recipient's authority or change its signed expiry.
-		if err := prior.recipient.LimitAcceptance(cutoff); err != nil {
-			return err
-		}
-		prior.cutoff = cutoff
-		p.predecessor = prior
-	}
-	pair.firstACK, pair.cutoff = now, pair.receipt.Facts().Expiry
+// The Publisher mutex and the candidate receipt seal are held. Capture
+// the exact pre-switch users here. Later admissions see this same pair in
+// retainStream instead. No Connection calls run under either barrier.
+func (p *Publisher) switchPairLocked(pair *registrationPair, now, expiry time.Time) []*connection.Stream {
+	pair.firstACK, pair.cutoff = now, expiry
 	p.current, p.pending = pair, nil
-	return nil
+	live := make([]*connection.Stream, 0, len(p.connections))
+	for _, s := range p.connections {
+		live = append(live, s)
+	}
+	return live
 }
 
 // Only the first Receipt can establish that the candidate retired at this

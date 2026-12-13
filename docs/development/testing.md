@@ -111,9 +111,28 @@ The separate `TestNativeInstalledAutomaticAdmissionFileExpiry` case drains a
 more than 120 seconds after the second original JOIN admission. Only the
 unpaced file runs supply comparative throughput measurements.
 
+The separate Service continuation case uses the same 64 MiB file as FileExpiry.
+Only the first 32 MiB drain at 52 KiB/s (about 630.15 s). The remaining
+32 MiB drain without pacing. Before reading, require another 45 s
+for completion inside the original participant deadline. At 601 s after
+observing the first signed Descriptor, the controller requires an active
+Rendezvous reservation and a time-only successor beyond the observation
+on each of the two original JOIN sides. Each must start at the first
+registration expiry and preserve remaining bytes. Require a successful
+byte refill begun on a continued original JOIN after that observation.
+Draining buffered output alone is insufficient. Both direct TCP controls
+use the same one-way input (seed 3) and empty reply. Check a higher signed
+revision with a fresh slot and recipient key for the same Publication
+before withdrawal. Require the original processes, exact byte count and
+SHA-256, successful stream and withdrawal, joined participants and receivers,
+and zero residual JOIN reservations. This checks a live paid interval and
+clean completion. Output pacing alone cannot locate individual wire bytes
+or establish continuity beyond 1,800 s.
+
 ```sh
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFile(Loss)?$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionFileExpiry$' -v -count=1 -timeout=25m
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionServiceContinuation$' -v -count=1 -timeout=30m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionReaderRestart$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledAutomaticAdmissionRestart$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuation$' -v -count=1 -timeout=25m

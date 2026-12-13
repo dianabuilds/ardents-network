@@ -642,7 +642,11 @@ use SHA-256 of the preceding canonical Publisher receipt envelope.
   same Publication has a verified Store acknowledgement. Sequence starts
   at one and advances by one without wrap. Retain one pending decision
   beside the latest confirmed one. Neither a new slot nor a Lookup grants
-  additional time.
+  additional time. The Store acknowledgement and the snapshot of retained
+  streams share one Publication lock. A stream retained afterwards checks
+  the acknowledged current recipient against its original revision. A
+  predecessor accepted during overlap therefore sees the switch in exactly
+  one order. Neither path calls Connection under the Publication lock.
 * Kind 9 from Reader returns the earlier of the offered end and its own
   independently covered end, preserving the other fields except sender.
   Kind 9 from Publisher confirms that exact decision as Publisher. Neither
