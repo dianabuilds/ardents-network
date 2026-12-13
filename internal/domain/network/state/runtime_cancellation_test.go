@@ -3,6 +3,8 @@ package state
 import (
 	"context"
 	"errors"
+	"runtime"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -107,6 +109,118 @@ func TestQueuedRuntimeCancellation(t *testing.T) {
 					t.Errorf("physical observations = %d, want %d", reads, want)
 				}
 			})
+		})
+	}
+}
+
+// Signal when the observation has passed PermitWork and obtained its
+// cancellation channel. The writer cannot finish until the test releases it.
+type runtimeCaller struct {
+	context.Context
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (c *runtimeCaller) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.entered) })
+	return c.Context.Done()
+}
+
+func TestRuntimeCancellationBeforeStateRead(t *testing.T) {
+	for _, scenario := range []string{"source commit", "waiting writer with live neighbor"} {
+		t.Run(scenario, func(t *testing.T) {
+			owner, raw := closedProfileStoreFixture(t)
+			if _, err := owner.AcceptClosedProfile(raw); err != nil {
+				t.Fatal(err)
+			}
+			next, expired, err := proposeSourceCycle(owner.distribution, owner.config.clock(), [32]byte{1})
+			if err != nil || expired {
+				t.Fatalf("propose Source cycle: expired=%v err=%v", expired, err)
+			}
+			clock := owner.config.observe
+			reads := 0
+			owner.config.observe = func() time.Time {
+				reads++
+				if !owner.distribution.CycleActive {
+					t.Error("observation overtook Source commit")
+				}
+				return clock()
+			}
+			pending := scenario == "waiting writer with live neighbor"
+			if pending {
+				owner.mu.RLock()
+			}
+			held, release := make(chan struct{}), make(chan struct{})
+			committed := make(chan error, 1)
+			go func() {
+				owner.mu.Lock()
+				defer owner.mu.Unlock()
+				committed <- owner.commitDistributionWithControl(next, func(name string, data []byte) error {
+					close(held)
+					<-release
+					return owner.storage.CommitControl(name, data)
+				})
+			}()
+			if pending {
+				// Prove the writer is queued behind the original read, before it
+				// has entered the commit callback.
+				for owner.mu.TryRLock() {
+					owner.mu.RUnlock()
+					runtime.Gosched()
+				}
+			} else {
+				<-held
+			}
+
+			observe := func(ctx context.Context) <-chan error {
+				c := &runtimeCaller{Context: ctx, entered: make(chan struct{})}
+				result := make(chan error, 1)
+				go func() { _, err := owner.CurrentRuntimeContext(c); result <- err }()
+				<-c.entered
+				return result
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			request := observe(ctx)
+			var neighbor <-chan error
+			if pending {
+				neighbor = observe(t.Context())
+			}
+			cancel()
+			select {
+			case err := <-request:
+				if err != context.Canceled {
+					t.Errorf("withdrawal: %v", err)
+				}
+				request = nil
+			case <-time.After(time.Second):
+				t.Error("canceled observation waited for the State writer")
+			}
+			if pending {
+				owner.mu.RUnlock()
+				<-held
+			}
+			if len(neighbor) != 0 {
+				t.Error("live caller returned before publication")
+			}
+			close(release)
+			if err := <-committed; err != nil {
+				t.Error(err)
+			}
+			if request != nil {
+				<-request
+			}
+			want := 0
+			if neighbor != nil {
+				want++
+				if err := <-neighbor; err != nil {
+					t.Error(err)
+				}
+			}
+			owner.mu.Lock()
+			defer owner.mu.Unlock()
+			if reads != want || owner.readingProfile || owner.pendingRead != nil {
+				t.Errorf("observations=%d want %d, active=%v queued=%v", reads, want, owner.readingProfile, owner.pendingRead != nil)
+			}
 		})
 	}
 }
