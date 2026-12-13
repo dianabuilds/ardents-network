@@ -728,13 +728,16 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 	if _, err := rand.Read(runNonce[:]); err != nil {
 		t.Fatal(err)
 	}
-	remoteDir := "/root/xh-" + hex.EncodeToString(runNonce[:6])
-	crossHostRun(t, t.Context(), publisherSSH, "mkdir -p "+remoteDir+"\n")
+	run := hex.EncodeToString(runNonce[:16])
+	readerDir := readerScratch(t, run)
+	remoteDir := "/root/xh-" + run
+	publisherDir := publisherDirectory(remoteDir)
+	crossHostRun(t, t.Context(), publisherSSH, publisherDir.prepare())
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		remove := exec.CommandContext(ctx, "ssh", append(crossHostSSHArgs(), publisherSSH, "bash", "-s")...)
-		remove.Stdin = strings.NewReader("rm -rf " + remoteDir + "\n")
+		remove.Stdin = strings.NewReader(publisherDir.remove(60))
 		if output, err := remove.CombinedOutput(); err != nil {
 			t.Errorf("journey publisher artifact cleanup: %v: %s", err, output)
 		}
@@ -797,8 +800,9 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			}
 			if !joined[i] {
 				if err := commands[i].Wait(); err != nil {
-					t.Errorf("journey participant cleanup: %v\n%s", err, outputs[i].String())
+					t.Errorf("journey participant cleanup: %v", err)
 				}
+				t.Log(outputs[i].String())
 			}
 		}
 		// Restore the hosts only after the original participants have joined.
@@ -810,6 +814,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			script := crossHostCleanupScript(bases[i], etcDirs[i])
 			var cleanup *exec.Cmd
 			if i == 0 {
+				script = publisherDir.guard(60) + script
 				cleanup = exec.CommandContext(ctx, "ssh", append(crossHostSSHArgs(), publisherSSH, "bash", "-s")...)
 			} else {
 				cleanup = exec.CommandContext(ctx, "bash", "-s")
@@ -834,7 +839,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		etcDirs[i] = filepath.Join("/etc/ardents", "journey-"+nonces[i])
 		address := listener.Addr().String()
 		if remote {
-			script := fmt.Sprintf("exec env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"+
+			script := publisherDir.launch() + fmt.Sprintf("exec env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"+
 				" ARDENTS_PREBUILT_WORKER_LIFETIME=%s/ardents-worker-lifetime ARDENTS_PREBUILT_NEXT=%s/ardents-next ARDENTS_PREBUILT_DOCUMENT_WORKER=%s/ardents-document-worker ARDENTS_JOURNEY_HISTORY_TEST=%s/history.test"+
 				" %s=%s %s=%s %s=%s %s=%s"+
 				" %s/journey.test -test.run='^TestNativeEndpointPlatformLedJourneyParticipant$' -test.v -test.timeout=%s\n",
@@ -861,6 +866,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			endpointfixture.JourneyRoleEnv+"="+role,
 			endpointfixture.JourneyNonceEnv+"="+nonces[i],
 			endpointfixture.JourneyAddressEnv+"="+address)
+		setReaderScratch(command, readerDir)
 		command.Stdout, command.Stderr = &outputs[i], &outputs[i]
 		if err := command.Start(); err != nil {
 			t.Fatal(err)
@@ -891,7 +897,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 						alive[i] = fmt.Sprintf("pid=%d kill0=%v", command.Process.Pid, syscall.Kill(command.Process.Pid, 0))
 					}
 				}
-				t.Fatalf("journey participants did not connect: %v (%s; %s)\n%s\n%s", err, alive[0], alive[1], outputs[0].String(), outputs[1].String())
+				t.Fatalf("journey participants did not connect: %v (%s; %s)", err, alive[0], alive[1])
 			}
 			if err := conn.SetDeadline(time.Now().Add(participantTimeout)); err != nil {
 				_ = conn.Close()
