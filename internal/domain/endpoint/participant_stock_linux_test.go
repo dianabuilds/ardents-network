@@ -127,3 +127,25 @@ func TestParticipantStockRequiresExistingHistory(t *testing.T) {
 		t.Fatal("refusal recreated lost directory", err)
 	}
 }
+
+func TestStockDirectoryInventory(t *testing.T) {
+	root := t.TempDir()
+	if err := checkStockDirectory(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"publisher", "reader", "foreign"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkStockDirectory(root); (err != nil) != (name == "foreign") {
+			t.Fatalf("after adding %s: %v", name, err)
+		}
+	}
+	root = t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "reader"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkStockDirectory(root); err == nil {
+		t.Fatal("regular file accepted as Reader Stock")
+	}
+}

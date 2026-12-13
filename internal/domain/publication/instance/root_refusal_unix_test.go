@@ -12,7 +12,7 @@ import (
 )
 
 func TestNativeInstanceRefusesIncompleteAndForeignRootsUnchanged(t *testing.T) {
-	for _, scenario := range []string{"foreign", "old-marker", "unknown-marker", "marker-only", "lock-only", "state-only", "missing-lock", "missing-state", "bad-state", "retired-marker"} {
+	for _, scenario := range []string{"foreign", "old-marker", "unknown-marker", "marker-only", "lock-only", "state-only", "missing-lock", "missing-state", "bad-state", "retired-marker", "extra"} {
 		t.Run(scenario, func(t *testing.T) {
 			config := nativeConfig(t)
 			if err := os.Mkdir(config.Root, 0700); err != nil {
@@ -54,6 +54,8 @@ func TestNativeInstanceRefusesIncompleteAndForeignRootsUnchanged(t *testing.T) {
 					if err := os.Remove(filepath.Join(config.Root, name)); err != nil {
 						t.Fatal(err)
 					}
+				case "extra":
+					write("foreign", "")
 				case "bad-state":
 					write(stateName, "retained damaged state")
 				case "retired-marker":

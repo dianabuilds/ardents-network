@@ -144,7 +144,7 @@ func openLedger(path string, binding LedgerBinding, fault func(string) error) (_
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	names, readErr := entries.Readdirnames(-1)
+	names, readErr := entries.Readdirnames(len(ledgerFiles) + 1)
 	closeErr := entries.Close()
 	if readErr != nil || closeErr != nil || len(names) != len(ledgerFiles) {
 		return nil, ErrUnavailable
