@@ -4,12 +4,15 @@ package enrollment
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"testing/iotest"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment/infrastructureinventory"
 	"testing"
@@ -102,5 +105,74 @@ func TestInfrastructurePinPrecedesInventoryParsing(t *testing.T) {
 				t.Fatalf("refusal returned facts=%t file=%t error=%v, want %v", facts, file, err, scenario.want)
 			}
 		})
+	}
+}
+
+func TestInfrastructureProgramReadsThroughEOF(t *testing.T) {
+	raw := bytes.Repeat([]byte("abc"), 22000)
+	failure := errors.New("terminal read")
+	for _, tt := range []struct {
+		name  string
+		input io.Reader
+		match bool
+		err   error
+	}{
+		{"fragmented", iotest.HalfReader(bytes.NewReader(raw)), true, nil},
+		{"final data with EOF", iotest.DataErrReader(bytes.NewReader(raw)), true, nil},
+		{"short", bytes.NewReader(raw[:len(raw)-1]), false, nil},
+		{"extra", io.MultiReader(bytes.NewReader(raw), strings.NewReader("x")), false, nil},
+		{"terminal error", iotest.DataErrReader(io.MultiReader(bytes.NewReader(raw), iotest.ErrReader(failure))), false, failure},
+		{"error after mismatch", io.MultiReader(strings.NewReader("x"), iotest.ErrReader(failure)), false, failure},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := matchesInfrastructureProgram(tt.input, raw)
+			if got != tt.match || !errors.Is(err, tt.err) {
+				t.Fatalf("match %t, error %v", got, err)
+			}
+		})
+	}
+}
+
+type failingProcessClose struct {
+	*os.File
+	failure error
+}
+
+func (f failingProcessClose) Close() error { return errors.Join(f.File.Close(), f.failure) }
+
+func TestInfrastructureRunningProgram(t *testing.T) {
+	raw, err := os.ReadFile("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyInfrastructureProcess(t.Context(), info, raw); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "copy")
+	if err := os.WriteFile(path, raw, 0700); err != nil {
+		t.Fatal(err)
+	}
+	copyInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyInfrastructureProcess(t.Context(), copyInfo, raw); !errors.Is(err, ErrBinding) {
+		t.Fatal("copy", err)
+	}
+	f, err := os.Open("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	failure := errors.New("close")
+	raw[len(raw)-1] ^= 1
+	err = checkInfrastructureProcess(ctx, failingProcessClose{f, failure}, info, raw)
+	if !errors.Is(err, ErrBinding) || !errors.Is(err, context.Canceled) || !errors.Is(err, failure) {
+		t.Fatal("lost refusal", err)
 	}
 }

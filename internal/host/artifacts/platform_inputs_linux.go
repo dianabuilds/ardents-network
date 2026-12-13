@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -269,7 +270,7 @@ func (f *PlatformInputs) Close() error {
 
 // CheckRunningExecutable compares the actual mapped executable identity and
 // bytes with the original root-controlled enrolled artifact.
-func CheckRunningExecutable(path string, wanted []byte) (result error) {
+func CheckRunningExecutable(path string, wanted []byte) error {
 	if !pathsyntax.LiteralPOSIXPath(path) {
 		return ErrInput
 	}
@@ -277,6 +278,10 @@ func CheckRunningExecutable(path string, wanted []byte) (result error) {
 	if err != nil {
 		return err
 	}
+	return checkExecutableFile(self, path, wanted)
+}
+
+func checkExecutableFile(self fs.File, path string, wanted []byte) (result error) {
 	defer func() { result = errors.Join(result, self.Close()) }()
 	actual, err := self.Stat()
 	if err != nil {
@@ -286,9 +291,26 @@ func CheckRunningExecutable(path string, wanted []byte) (result error) {
 	if err != nil || !os.SameFile(actual, original) || !ProtectedFileMode(original, false) {
 		return ErrInput
 	}
-	raw, err := io.ReadAll(io.LimitReader(self, 64<<20+1))
-	if err != nil || !bytes.Equal(raw, wanted) {
+	return compareExecutable(self, wanted)
+}
+
+func compareExecutable(r io.Reader, wanted []byte) error {
+	if len(wanted) > 64<<20 {
 		return ErrInput
 	}
-	return nil
+	var block [32 << 10]byte
+	for {
+		// Include one extra byte on the final read to detect a longer file.
+		n, err := r.Read(block[:min(len(block), len(wanted)+1)])
+		if n > len(wanted) || !bytes.Equal(block[:n], wanted[:n]) {
+			return ErrInput
+		}
+		wanted = wanted[n:]
+		if err == io.EOF && len(wanted) == 0 {
+			return nil
+		}
+		if err != nil {
+			return ErrInput
+		}
+	}
 }
