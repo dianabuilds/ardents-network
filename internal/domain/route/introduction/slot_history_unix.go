@@ -293,9 +293,16 @@ func (files *historyFiles) verify(expected []byte) error {
 	if err != nil || !durablefile.SameFileIdentity(files.snapshotInfo, heldSnapshot) {
 		return errors.Join(errors.New("introduction original snapshot custody changed"), err)
 	}
-	raw, err := io.ReadAll(io.NewSectionReader(files.snapshot, 0, int64(slotHeaderSize+slotMaximum*40+1)))
+	// Read past the expected end on the pinned descriptor. Only EOF at
+	// exactly that boundary proves there is no extra byte.
+	raw := make([]byte, len(expected)+1)
+	n, err := files.snapshot.ReadAt(raw, 0)
+	exact := err == io.EOF && bytes.Equal(raw[:n], expected)
+	if err == io.EOF {
+		err = nil
+	}
 	after, statErr := files.snapshot.Stat()
-	if err != nil || statErr != nil || !durablefile.SameFileIdentity(files.snapshotInfo, after) || !bytes.Equal(raw, expected) {
+	if err != nil || statErr != nil || !durablefile.SameFileIdentity(files.snapshotInfo, after) || !exact {
 		return errors.Join(errors.New("introduction history changed or lost"), err, statErr)
 	}
 	return nil
