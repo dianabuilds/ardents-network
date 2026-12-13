@@ -47,7 +47,9 @@ func (s *State) currentRuntimeWitness(ctx context.Context) (RuntimeWitness, erro
 		}
 	}
 	done := ctx.Done()
-	s.mu.RLock()
+	if !s.mu.lockObservation(done) {
+		return RuntimeWitness{}, ctx.Err()
+	}
 	defer s.mu.RUnlock()
 	// The uncontended caller owns its read directly. Every admitted caller
 	// holds this read lock through the physical observation.
