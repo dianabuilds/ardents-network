@@ -392,3 +392,30 @@ func TestPublisherSnapshotClosedWorkerRetainsPhysicalFailure(t *testing.T) {
 		stream.assertResponse(t, nil)
 	})
 }
+
+func TestPublisherSnapshotProgressAcrossCreditWindows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Distinct blocks and a short tail expose reordering and lost final writes.
+		var body []byte
+		for block := range 17 {
+			body = append(body, bytes.Repeat([]byte{byte(block)}, 16<<10)...)
+		}
+		body = append(body, 0xff)
+		h, _ := startSnapshotExchange(t, bytes.NewReader(body), int64(len(body)), true)
+		gate := make(chan struct{})
+		slow := newPublisherFixture(nil, gate)
+		h.admit(t, slow)
+		<-slow.started
+		first, second := newPublisherFixture(nil, nil), newPublisherFixture(nil, nil)
+		h.admit(t, first)
+		h.admit(t, second)
+		synctest.Wait()
+		// Both neighbors require repeated credit returns while the first
+		// Service still borrows its queue prefix.
+		first.assertResponse(t, body)
+		second.assertResponse(t, body)
+		close(gate)
+		h.drain(t)
+		slow.assertResponse(t, body)
+	})
+}
