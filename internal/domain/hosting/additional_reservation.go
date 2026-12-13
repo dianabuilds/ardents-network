@@ -68,7 +68,7 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 	request := p.request
 	var reserved uint64
 	mutating := false
-	state, _, err := owner.transact(ctx, 0, func(state *hostingState, now time.Time) error {
+	state, _, err := owner.transact(ctx, 0, func(state *checkedPeriod, now time.Time) error {
 		if cause := context.Cause(owner.uncertainty); cause != nil {
 			return cause
 		}

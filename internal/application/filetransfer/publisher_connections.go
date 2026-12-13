@@ -50,7 +50,7 @@ func serveWorkerConnections(ctx context.Context, attachment io.ReadWriteCloser, 
 	if ctx.Err() != nil {
 		return PublisherWorkerResult{Exchange: errors.Join(ctx.Err(), attachment.Close())}
 	}
-	owner := newPublisherConnections(ctx, attachment)
+	owner := newPublisherConnections(ctx, attachment, source != nil)
 	owner.source, owner.sourceSize = source, size
 	if source != nil {
 		// Each active stream reserves at most one result. Readers can always
@@ -139,6 +139,7 @@ type publisherStream struct {
 	sourceBuffer  []byte
 	sourcePending []byte
 	sourceEOF     bool
+	tail          []byte
 	queue         []byte
 	head          int
 	queued        int
@@ -156,8 +157,8 @@ func (owner *publisherConnections) advance(stream *publisherStream) error {
 		if stream.queued >= minimumWrite || (stream.queued > 0 && stream.workerEOF) {
 			var body []byte
 			if owner.source != nil {
-				// The joined Service writer borrows the queue prefix. The
-				// remaining worker credit covers only its unborrowed tail.
+				// A full write leaves credit for just one verified echo.
+				// Keep that echo separately until this borrow ends.
 				size := min(stream.queued, publisherSnapshotWriteLimit)
 				body = stream.queue[:size:size]
 			} else {
@@ -230,7 +231,11 @@ func (owner *publisherConnections) advance(stream *publisherStream) error {
 	}
 	stream.id = owner.lastID
 	stream.receiveCredit, stream.sendCredit = workerCredit, workerCredit-uint32(len(stream.request))
-	stream.queue = make([]byte, workerCredit)
+	queueSize := workerCredit
+	if owner.source != nil {
+		queueSize = publisherSnapshotWriteLimit
+	}
+	stream.queue = make([]byte, queueSize)
 	owner.byID[stream.id] = stream
 	owner.active++
 	if err := owner.frame(workerFrame{kind: 1, id: stream.id}); err != nil {

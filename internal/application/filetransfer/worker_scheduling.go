@@ -52,6 +52,14 @@ func (owner *workerMultiplexer) nextFrame() (int, workerFrame, bool) {
 	return 0, workerFrame{}, false
 }
 
+// A source reply fits a single DATA frame by the receive credit check.
+// Only the writer (or shutdown after its join) releases a committed frame.
+func (owner *workerMultiplexer) releaseOutput(frame workerFrame) {
+	if owner.initial.sourced && frame.kind == 2 {
+		owner.blocks.release(frame.body)
+	}
+}
+
 func (owner *workerMultiplexer) sent(frame workerFrame, index int) {
 	stream := frame.current
 	switch frame.kind {

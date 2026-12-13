@@ -52,11 +52,10 @@ func (owner *publisherConnections) fromService(event publisherEvent) error {
 func (owner *publisherConnections) finishWrite(stream *publisherStream) uint32 {
 	released := stream.writeSize
 	if owner.source != nil && released != 0 {
-		// The writer has returned. Move verified bytes received during its
-		// borrow to the start of the queue before replenishing credit.
-		end := int(released) + stream.queued
-		copy(stream.queue, stream.queue[int(released):end])
-		clear(stream.queue[stream.queued:end])
+		clear(stream.queue[:released])
+		copy(stream.queue, stream.tail)
+		owner.echoes.release(stream.tail)
+		stream.tail = nil
 	}
 	stream.writePending, stream.writeSize = false, 0
 	return released
@@ -72,6 +71,8 @@ func (owner *publisherConnections) failStream(stream *publisherStream) error {
 		// Cancellation interrupts the asynchronous writer. Its prefix must
 		// remain untouched until its own completion or joined close.
 		clear(stream.queue[stream.writeSize:])
+		owner.echoes.release(stream.tail)
+		stream.tail = nil
 	} else {
 		clear(stream.queue)
 	}
@@ -79,6 +80,9 @@ func (owner *publisherConnections) failStream(stream *publisherStream) error {
 }
 
 func (owner *publisherConnections) fromWorker(frame workerFrame) error {
+	if owner.echoes != nil && frame.kind == 2 {
+		defer func() { owner.echoes.release(frame.body) }()
+	}
 	stream := owner.byID[frame.id]
 	if stream == nil || stream.workerEOF || stream.workerClosed {
 		return errors.New("document Publisher worker emitted an unsolicited stream")
@@ -107,10 +111,18 @@ func (owner *publisherConnections) fromWorker(frame workerFrame) error {
 			// already-authorized bounded response to its worker terminal barrier.
 			return owner.releaseCredit(stream, size)
 		}
-		held := stream.queued
-		if owner.source != nil {
-			held += int(stream.writeSize)
+		if owner.source != nil && stream.writePending {
+			// A non-final write is exactly 48 KiB. The remaining 16 KiB
+			// permits one block, possibly a short final block.
+			if stream.tail != nil || len(frame.body) > workerCredit-int(stream.writeSize) {
+				return errors.New("document Publisher response queue exceeds its bound")
+			}
+			stream.tail = frame.body
+			stream.queued = len(frame.body)
+			frame.body = nil
+			return nil
 		}
+		held := stream.queued
 		if len(frame.body) > len(stream.queue)-held {
 			return errors.New("document Publisher response queue exceeds its bound")
 		}
