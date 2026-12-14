@@ -628,3 +628,53 @@ return. The checked owner premises still require tests in the changed code.
 **Disposition.** Implement only this zero-exposure case. Retain one active
 return per channel plus one pending decision. No new durable identity or
 confirmation from the peer. The general bound above still applies.
+
+## Preparation versus the first blocked frame
+
+The falsifiers were recorded in [#1388](https://github.com/dianabuilds/ardents-network/issues/1388#issuecomment-7699203284).
+The separate readiness experiment preserves the old immediate-need trace.
+For warm 40 Mbit/s over 600 s, with 5% extra bytes, target four and
+four Control per grant, these are the first unsatisfied deadlines of the
+look-ahead model. The second column asks for payment only at frame need.
+The third treats a preparation request below 16 MiB as immediately due.
+
+| Streams | Frame need | Early request | First quota wait in FIFO | First blocked frame in FIFO |
+| --- | --- | --- | --- | --- |
+| 1 | 466 s | 437 s | 226 s | 242 s |
+| 16 | 511 s | 358 s | 162 s | 178 s |
+| 64 | none | 205 s | 206 s | 210 s |
+
+At 205 s the early oracle has 64 simultaneous requests and 128 cumulative
+against at most 114 whole new rights. With zero extra bytes that early
+failure moves to 215 s. Neither is a measured stall. The last two columns
+use a separate policy without foreknowledge. Two parent accounts and
+round-robin leaves pay every frame. Cold openings request all rights at
+zero. Prepared openings assume existing rights and full buckets. A single
+serial issuer selects up to 32 already requested rights each second when
+idle and charges four Control per batch. Only replies one second later
+increase paid volume. A blocked frame delays the entire workload without
+catch-up. Integer-second ticks, 64 KiB chunks and the optional 120 s pause
+are synthetic. For 64 warm streams this policy delivered 2,399,272,960
+charged bytes, against 1,107,230,720 with single-right grants. Cold batched
+delivery reached 1,778,319,360. A separate injected permanent refusal at
+3 s allowed 33,488,896 bytes through the first shared account before the
+next uncovered frame at 6 s. No new grant followed refusal.
+
+The product at 8c4f82a97 serializes missing presentations in Endpoint
+Funding. It can group the two opening parents, request a retained Reader
+successor and issue only missing challenges. It has no common queue
+collecting 64 future JOIN requests. Prepared Session JOIN consumes local
+stock directly. Neither the initial stock nor the fixed four-Control cost
+is a universal promise. A batch profile that improves this trace can still
+delay a scarce recipient and reveal demand through size and timing.
+No tariff, scheduling or mixed-denomination change follows.
+
+**Physical control.** Against the same candidate the Hosting probe adds
+32 MiB to synthetic Tx, resolves one unused attempt and exposes one refill
+per step. With 4,128 MiB plus 210 bytes total, 100 initially used, a
+100-byte watermark and 10 termination bytes, the one borrower retains
+64, 544 and 2,080 MiB of work after 1, 16 and 64 steps. A second channel
+fits at the first two observations and fails at the last until physical
+return. All 64 unexposed attempts return separately. The aggregate interface
+has no per-channel attribution. This is a measured owner limit under
+controlled readings, without evidence of a 2 GiB physical transfer.

@@ -157,3 +157,23 @@ the last unit of margin. It finds 28 states and three counterexamples when
 selection, uncertainty or exact return is mishandled. Retain as a finite
 regression. Actual writer ordering, durable admission and release faults
 are separate product checks.
+
+## Early preparation and competition
+
+Can a preparation shortage precede an uncovered frame, and can a second
+borrower still fit? From the research checkout run the following with
+Python 3 and a clean product checkout of 8c4f82a97 on macOS or Linux.
+
+```sh
+python3 -B experiments/r-179-transfer-funding/readiness.py
+python3 -B experiments/r-179-transfer-funding/settlement.py /path/to/product competition
+```
+
+The first compares both deadline oracles, then models queued, issued,
+acknowledged, blocked and refused work separately. Expect 205 s for the
+64-stream early deadline with overhead and 210 s for the first blocked
+frame under the separate queued policy. The second uses a temporary Go
+overlay. Expect one borrower, 2,080 MiB plus ten bytes held after 64
+exposures and a competing admission only after final return at that
+boundary. Retain both regressions. No machine installation or network
+performance conclusion follows.

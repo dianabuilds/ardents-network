@@ -73,7 +73,8 @@ def repeated():
                   "end MiB", (width * end) >> 20)
 
 
-def owner(root):
+def owner(root, competition=False):
+    probe, test = ("competition", "TestFundingHolds") if competition else ("settlement", "TestSettlementAmbiguity")
     root = Path(root).resolve()
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=root):
         raise ValueError("use a clean candidate checkout")
@@ -81,18 +82,20 @@ def owner(root):
     with tempfile.TemporaryDirectory() as temp:
         overlay = Path(temp) / "overlay.json"
         name = root / "internal/domain/hosting/settlement_probe_test.go"
-        src = Path(__file__).resolve().with_name("settlement_test.go.in")
+        src = Path(__file__).resolve().with_name(probe + "_test.go.in")
         overlay.write_text(json.dumps({"Replace": {str(name): str(src)}}))
         result = subprocess.run(["go", "test", "-race", "-count=1", "-v", "-overlay=" + str(overlay),
-                                 "-run", "^TestSettlementAmbiguity$", "./internal/domain/hosting"],
+                                 "-run", "^" + test + "$", "./internal/domain/hosting"],
                                 cwd=root, stdout=subprocess.PIPE, text=True)
         print(result.stdout)
         result.check_returncode()
-        check("--- PASS: TestSettlementAmbiguity (" in result.stdout)
+        check("--- PASS: " + test + " (" in result.stdout)
 
 
 if __name__ == "__main__":
     finite()
     repeated()
-    if len(sys.argv) == 2:
+    if len(sys.argv) == 3 and sys.argv[2] == "competition":
+        owner(sys.argv[1], True)
+    elif len(sys.argv) == 2:
         owner(sys.argv[1])
