@@ -1,6 +1,7 @@
 """Run two active local carriers and sample the independent whole interface."""
 from pathlib import Path
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,17 @@ with tempfile.TemporaryDirectory() as tmp:
         src = src.replace('// IMPORT','roletls "github.com/dianabuilds/ardents-network/internal/domain/route/transport/tls"' if tls else '')
         src = src.replace('adapter.','roletls.' if tls else '')
         binary = build(temp,name,'route/transport/'+name,src)
+        if sys.argv[2:] == ['custody']:
+            test = (here / 'custody_test.go.in').read_text()
+            host = build(temp, 'custody', 'hosting', test)
+            result = subprocess.run([host, '-test.run=^TestLiveUnattributed$', '-test.v',
+                                     '-test.timeout=90s'], env=dict(os.environ, R179_CARRIER=binary),
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            print(name, result.stdout, flush=True)
+            result.check_returncode()
+            if '--- PASS: TestLiveUnattributed (' not in result.stdout:
+                raise SystemExit('missing live case')
+            continue
         with subprocess.Popen([binary,'-test.run=^TestMeterTraffic$','-test.timeout=75s'],
                               stdin=subprocess.PIPE,stdout=subprocess.PIPE) as p:
             try:

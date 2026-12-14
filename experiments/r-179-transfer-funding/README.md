@@ -201,3 +201,29 @@ participants finish 4,032 turns under either independent settlement or an
 exact cumulative completion count, versus 63 with a single ordered prefix.
 Keep as a research regression. The certified count is a conditional input.
 No actual meter supplies that count in this experiment.
+
+## Can a local accounting owner return one joined portion?
+
+Hypothesis. A trusted point that accounts every delivery on its entire
+link can release each closed portion independently. Reject if a copied,
+wrong or missing receipt frees work, a reboot of the counters goes
+unnoticed, a crash creates credit, another borrower can oversubscribe,
+or repeated successful settlement accumulates held work.
+
+Use a clean product checkout at 76a39aefa, the project Go toolchain
+with race support and Python 3.9+ on macOS or Linux. Permit loopback
+sockets and interface counter reads. Run from the research checkout.
+
+```sh
+python3 -B experiments/r-179-transfer-funding/custody.py /path/to/clean-product
+python3 -B experiments/r-179-transfer-funding/meter.py /path/to/clean-product custody
+```
+
+The first command uses temporary overlays, disposable local journals,
+a closed in-memory link and child processes that intentionally exit 71.
+For 64 consecutive 32 MiB deliveries expect peaks of 2,080 and 64 MiB
+plus ten termination bytes. A withheld receipt leaves its own portion
+held. The second command checks the opposite case with the actual host
+counters and two live Carrier connections. Expect no early return.
+Keep both controls. Only the closed link supplies attributed receipts.
+Neither test installs a meter or qualifies a production interface.

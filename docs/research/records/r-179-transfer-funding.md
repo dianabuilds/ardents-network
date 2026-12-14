@@ -761,3 +761,97 @@ The model assumes atomic persistence and trusted receipts. It does not
 implement the meter, custody transfer or recovery in Hosting. Retain existing
 coverage while neither platform exposes the necessary witness. No new
 provider format, rate, trust root or weaker quota is selected.
+
+## Local accounting with one independently joined portion
+
+On 2026-12-14 the PO allowed this trust boundary conditional on proof
+without reducing the provider guarantee. The local owner must account
+the entire selected interface set, including unrelated work, under the
+same immutable period and directions. The [preconditions and failure
+cases](https://github.com/dianabuilds/ardents-network/issues/1388#issuecomment-7700902467)
+apply to the [reproduction](../../../experiments/r-179-transfer-funding/README.md#can-a-local-accounting-owner-return-one-joined-portion)
+against 76a39aefa1d48031f3222ca2457d5548879197f4.
+
+### Conditional safety argument
+
+Keep the provider debit equal to the measured floor plus all outstanding
+reservations. A new portion must fit alongside original work, termination,
+other reservations and the watermark. It can be exposed once. Its owner
+must close all sources of future charge for that portion and prove that
+all counted effects are included in the measurement used at return.
+This includes late work and overhead in the provider's units. A partial
+write or a payload acknowledgement cannot establish this condition.
+
+Before return, the outstanding amount covers that portion. At return its
+possible unmeasured liability is zero. Under the period lease Hosting
+remeasures, checks continuity and subtracts only the exact reservation.
+Every other liability keeps its cover and no measured byte is subtracted.
+Induction over serialized returns permits any completion order. Each
+receipt refers to the original live object and Budget. A second use
+observes the recorded result. No caller-selected byte credit, durable
+peer identity or cross-role balance is required. This argument assumes
+coverage of the work before settlement. It cannot bound unrelated future
+traffic or establish a worst-case retransmission cost.
+
+### Evidence and scope
+
+The controlled point owns both ends of a fresh Go pipe per delivery,
+counts every read in its configured direction, waits for the writer and
+reader, and observes the same Hosting period before issuing its private
+receipt. No later traffic is possible on that pipe. The point includes
+1,234 unrelated incoming bytes. With an initial floor of 100 bytes and
+32 MiB sent each way, Tx, Rx and combined usage reached 33,554,532,
+33,555,766 and 67,110,198 bytes respectively. Cancelling observation
+after a further 123-byte delivery retained the whole addition and the
+original reservation. A later aggregate observation did not recover it.
+
+With controlled counters and a genuine shared period journal, withholding
+one receipt at widths 1, 16 and 64 left exactly one additional 32 MiB
+portion after each round. The other participants completed 0, 960 and
+4,032 turns respectively. The caller bounded outstanding portions to one
+per participant. The largest sampled period files were 513, 523 and 528
+bytes. This measures file size, not peak memory or a production queue.
+Each participant keeps its initial work and termination cover throughout.
+Only the healthy participants continue while the first is paused.
+
+Child process exits before return, after syncing the pending file and
+after syncing the directory before replying gave respectively retained
+coverage, refusal on uncertain storage and a single committed subtraction.
+The first and last cases reopened twice at the observation boundary with
+200 measured bytes and 210 or 110 reserved bytes respectively. The pending
+case checked the journal reader directly. No lost handle can be recreated
+from an aggregate counter. Process exit is not a power-loss test.
+
+The long control delivered 64 portions of 32 MiB on each arm under
+the same limit. The unchanged exposed ReserveRefill path held 2,080 MiB
+plus ten termination bytes and refused a second 32 MiB borrower.
+The independent ReserveAdditionalJoint prototype peaked at 64 MiB plus
+ten bytes, returned to 32 MiB plus ten after each receipt and allowed
+the competitor to transfer another 32 MiB before the first owner closed.
+Both charged the full 2 GiB plus the original 100 bytes. Only the second
+arm incurred the extra competitor traffic. Both finished with zero held.
+The race run also refused a late proof, changed interface index, counter
+rollback, missing proof, repeated exposure and a fabricated copy of a
+receipt. The pointer check is process-local and assumes trusted code.
+
+### Host control and decision
+
+The first restricted host read failed with operation not permitted.
+With local counter access, two real connections transmitted 32 MiB in
+order A, B, A on macOS loopback. Combined Tx and Rx grew by 67,806,648,
+67,812,992 and 67,809,248 bytes on TCP/TLS and by 71,066,050, 71,014,970
+and 71,097,608 bytes on QUIC. The shared test budget kept 96, 192 and
+288 MiB of additional coverage respectively until the child joined.
+The 96 MiB fixture accounts for both directions and illustrative headroom.
+It is neither a tariff nor a bound on network overhead.
+
+Keep the existing exposed-work rule on real interfaces. Linux and macOS
+readers supply totals without operation receipts. Neither an observed
+delta nor closing an application write excludes delayed traffic. A real
+source must demonstrate exclusive accounting of all selected directions,
+coverage of unrelated traffic, a terminal boundary for retransmission
+and queued work, and continuity with the journal on reset or lost contact.
+The closed pipe only establishes these properties within the experiment.
+No new host authority, wire identity, timeout refund or production window
+is introduced. The provider-period limit, paid balance, expiry, rate and
+queue admission remain separate.

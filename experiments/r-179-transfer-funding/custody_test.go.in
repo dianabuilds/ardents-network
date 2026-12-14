@@ -1,0 +1,779 @@
+package hosting
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"github.com/dianabuilds/ardents-network/internal/domain/hosting/counters"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+)
+
+// One live operation per original owner. New turns have a new identity,
+// even when they cover the same byte count. No receipt crosses a process.
+type meteredTurn struct {
+	mu              sync.Mutex
+	pending         *Reservation
+	started, joined bool
+	proof           *meterProof
+	once            sync.Once
+	result          error
+}
+
+// The fixture represents the missing local accounting point.
+// Only that point can attribute and close a turn. Reading growth alone
+// never mints this object. The object retains the exact pending handle.
+type meterProof struct {
+	turn  *meteredTurn
+	owner *Budget
+}
+
+func (x *meteredTurn) join() { x.mu.Lock(); defer x.mu.Unlock(); x.joined = true }
+
+// Private act of the fixture owner after accounting the joined work.
+func (x *meteredTurn) confirm(b *Budget) *meterProof {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if !x.joined || x.pending.owner != b || x.proof != nil || !b.now().Before(x.pending.request.HoldUntil) {
+		return nil
+	}
+	x.proof = &meterProof{x, b}
+	return x.proof
+}
+
+func (x *meteredTurn) settle(p *meterProof) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if !x.joined || p == nil || p != x.proof || p.turn != x || p.owner != x.pending.owner {
+		return ErrInvalid
+	}
+	x.once.Do(func() { x.result = x.pending.ReleaseJoined() })
+	return x.result
+}
+
+func takeTurn(ctx context.Context, b *Budget, r *Reservation, size uint64) (*meteredTurn, error) {
+	h, err := b.ReserveAdditionalJoint(ctx, r, AdditionalReservationRequest{Work: JointTraffic{Tx: size, Rx: size, Total: size}, RequiredOriginalWork: JointTraffic{Tx: size, Rx: size, Total: size}})
+	if err != nil {
+		return nil, err
+	}
+	return &meteredTurn{pending: h}, nil
+}
+
+func TestMeterCustody(t *testing.T) {
+	for _, width := range []int{1, 16, 64} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			_, reading, now := hostingFixture(t)
+			root := filepath.Join(t.TempDir(), "budget")
+			const unit = uint64(32 << 20)
+			const turns = 64
+			const extra = 237
+			base := uint64(width) * (unit + 10)
+			n := uint64(width-1)*turns + 1
+			// Exactly enough for measured work plus one final pending portion
+			// per owner, their independent base and the operator watermark.
+			limit := 100 + base + n*unit + uint64(width)*unit + 100 + extra
+			policy := Policy{Provider: "local fixture", Start: now.Add(-time.Hour), End: now.Add(time.Hour), Unit: "B", Quantity: limit, Directions: "tx+rx", Interfaces: []string{"eth0"}, InitialUsedBytes: 100, LowWatermarkBytes: 100}
+			if err := initializeHosting(root, policy, *reading, *now); err != nil {
+				t.Fatal(err)
+			}
+			b := openHostingFixture(t, root, reading, now)
+			other := openHostingFixture(t, root, reading, now)
+			parents := make([]*Reservation, width)
+			slots := make([]*meteredTurn, width)
+			for i := range parents {
+				p, err := b.Reserve(t.Context(), confirmationRequest(*now, unit))
+				if err != nil {
+					t.Fatal(err)
+				}
+				parents[i] = p
+			}
+			check := func(used, held uint64) {
+				t.Helper()
+				v, err := other.Observe(t.Context())
+				if err != nil || v.UsedBytes != used || v.ReservedBytes != held || v.RemainingBytes != limit-used-held {
+					t.Fatal(v, err, used, held)
+				}
+			}
+			// No issuer, role, or peer can call this in a product. The fixture
+			// alone advances the simulated billed interface for this exact work.
+			seen := uint64(100)
+			account := func(x *meteredTurn) *meterProof {
+				reading.Interfaces[0].Tx += unit - 50
+				reading.Interfaces[0].Rx += 50
+				seen += unit
+				return x.confirm(b)
+			}
+			reading.Interfaces[0].Rx += extra
+			seen += extra
+			var delayed *meterProof
+			var last *meterProof
+			var peak int64
+			for round := range turns {
+				start := 1
+				if round == 0 {
+					start = 0
+				}
+				if width == 1 && round > 0 {
+					break
+				}
+				parallel := func(fn func(int) error) {
+					t.Helper()
+					var wg sync.WaitGroup
+					gate := make(chan struct{})
+					for i := start; i < width; i++ {
+						wg.Go(func() {
+							<-gate
+							if err := fn(i); err != nil {
+								t.Error(err)
+							}
+						})
+					}
+					close(gate)
+					wg.Wait()
+					if t.Failed() {
+						t.FailNow()
+					}
+				}
+				parallel(func(i int) error {
+					if slots[i] != nil {
+						return ErrReservationInUse
+					}
+					x, err := takeTurn(t.Context(), b, parents[i], unit)
+					slots[i] = x
+					return err
+				})
+				check(seen, base+uint64(width)*unit)
+				proofs := make([]*meterProof, width)
+				for i := start; i < width; i++ {
+					x := slots[i]
+					if err := x.settle(&meterProof{x, b}); !errors.Is(err, ErrInvalid) {
+						t.Fatal("unjoined")
+					}
+					x.join()
+					if err := x.settle(nil); !errors.Is(err, ErrInvalid) {
+						t.Fatal("missing")
+					}
+					if err := x.settle(last); !errors.Is(err, ErrInvalid) {
+						t.Fatal("stale")
+					}
+					if err := x.settle(&meterProof{x, other}); !errors.Is(err, ErrInvalid) {
+						t.Fatal("wrong owner")
+					}
+					proofs[i] = account(x)
+					if proofs[i] == nil || !errors.Is(x.settle(&meterProof{x, b}), ErrInvalid) {
+						t.Fatal("copied identity")
+					}
+				}
+				if round == 0 {
+					delayed = proofs[0]
+					if width > 1 && !errors.Is(slots[0].settle(proofs[1]), ErrInvalid) {
+						t.Fatal("foreign")
+					}
+				}
+				check(seen, base+uint64(width)*unit)
+				if round == turns-1 || width == 1 {
+					if _, e := other.Reserve(t.Context(), confirmationRequest(*now, 1)); !errors.Is(e, ErrCapacity) {
+						t.Fatal("oversubscription", e)
+					}
+				}
+				parallel(func(i int) error {
+					if i == 0 {
+						return nil
+					}
+					x := slots[i]
+					copy := proofs[i]
+					// Duplicate replies cannot return another debit.
+					err := errors.Join(x.settle(copy), x.settle(copy))
+					slots[i] = nil
+					return err
+				})
+				last = proofs[width-1]
+				check(seen, base+unit)
+				info, err := os.Stat(filepath.Join(root, periodStateFile))
+				if err != nil {
+					t.Fatal(err)
+				}
+				peak = max(peak, info.Size())
+			}
+			if seen != 100+extra+n*unit {
+				t.Fatal("missed work", seen)
+			}
+			if err := parents[0].ReleaseJoined(); !errors.Is(err, ErrReservationInUse) {
+				t.Fatal("early release", err)
+			}
+			if err := slots[0].settle(delayed); err != nil {
+				t.Fatal(err)
+			}
+			check(seen, base)
+			competitor, err := other.Reserve(t.Context(), confirmationRequest(*now, 1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := slots[0].settle(delayed); err != nil {
+				t.Fatal(err)
+			}
+			check(seen, base+11)
+			if err := competitor.ReleaseJoined(); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range parents {
+				if err := p.ReleaseJoined(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check(seen, 0)
+			if peak > maxPeriodStateBytes {
+				t.Fatal(peak)
+			}
+			t.Log("other completions", n-1, "held pending MiB", unit>>20, "max snapshot bytes sampled", peak)
+		})
+	}
+}
+
+func TestMeterCrash(t *testing.T) {
+	if mode := os.Getenv("R179_CUT"); mode != "" {
+		_, reading, now := hostingFixture(t)
+		b := openHostingFixture(t, os.Getenv("R179_PERIOD"), reading, now)
+		p, err := b.Reserve(t.Context(), confirmationRequest(*now, 100))
+		if err != nil {
+			t.Fatal(err)
+		}
+		x, err := takeTurn(t.Context(), b, p, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.join()
+		reading.Interfaces[0].Tx += 100
+		if mode == "before" {
+			os.Exit(71)
+		}
+		b.syncFile = func(f *os.File) error {
+			info, e := f.Stat()
+			if e != nil {
+				return e
+			}
+			if e = f.Sync(); e != nil {
+				return e
+			}
+			if mode == "pending" && !info.IsDir() || mode == "committed" && info.IsDir() {
+				os.Exit(71)
+			}
+			return nil
+		}
+		if err = x.settle(x.confirm(b)); err != nil {
+			t.Fatal(err)
+		}
+		t.Fatal("missed cut")
+	}
+	for _, mode := range []string{"before", "pending", "committed"} {
+		t.Run(mode, func(t *testing.T) {
+			root, reading, now := hostingFixture(t)
+			child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMeterCrash$")
+			child.Env = append(os.Environ(), "R179_CUT="+mode, "R179_PERIOD="+root, "TMPDIR="+t.TempDir())
+			out, e := child.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(e, &exit) || exit.ExitCode() != 71 {
+				t.Fatalf("unexpected exit %v %s", e, out)
+			}
+			reading.Interfaces[0].Tx += 100
+			if mode == "pending" {
+				r, e := os.OpenRoot(root)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer r.Close()
+				if _, e = (periodJournal{root: r}).readState(false); !errors.Is(e, ErrUncertain) {
+					t.Fatal(e)
+				}
+				return
+			}
+			b := openHostingFixture(t, root, reading, now)
+			want := uint64(210)
+			if mode == "committed" {
+				want = 110
+			}
+			for range 2 {
+				v, e := b.Observe(t.Context())
+				if e != nil || v.ReservedBytes != want || v.UsedBytes != 200 {
+					t.Fatal(v, e)
+				}
+			}
+		})
+	}
+}
+
+// Negative control. No attributed receipts are available from a real
+// whole-interface reader, even when the exact payload is known.
+func TestLiveUnattributed(t *testing.T) {
+	name := "lo"
+	if runtime.GOOS == "darwin" {
+		name = "lo0"
+	}
+	root := filepath.Join(t.TempDir(), "period")
+	now := time.Now().UTC().Truncate(time.Second)
+	policy := Policy{Provider: "loopback", Start: now.Add(-time.Minute), End: now.Add(time.Hour), Unit: "MiB", Quantity: 1024, Directions: "tx+rx", Interfaces: []string{name}, LowWatermarkBytes: 1 << 20}
+	if err := Initialize(root, policy); err != nil {
+		t.Fatal(err)
+	}
+	b, e := Open(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer b.Close()
+	const unit = uint64(32 << 20)
+	// Both directions on the same host, deliberately leave room for
+	// overhead. This fixture size is not a bound on real retransmission.
+	const hold = 3 * unit
+	p, e := b.Reserve(t.Context(), confirmationRequest(now, hold))
+	if e != nil {
+		t.Fatal(e)
+	}
+	child := exec.CommandContext(t.Context(), os.Getenv("R179_CARRIER"), "-test.run=^TestMeterTraffic$", "-test.timeout=70s")
+	input, e := child.StdinPipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	output, e := child.StdoutPipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	child.Stderr = os.Stderr
+	if e = child.Start(); e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		if child.ProcessState == nil {
+			_ = input.Close()
+			_ = child.Wait()
+		}
+	}()
+	lines := bufio.NewScanner(output)
+	step := func(label string) {
+		if !lines.Scan() || lines.Text() != "phase "+label {
+			t.Fatal("missing phase", label, lines.Text(), lines.Err())
+		}
+	}
+	advance := func() {
+		if _, e := input.Write([]byte{1}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	step("ready")
+	var held []*meteredTurn
+	before, e := b.Observe(t.Context())
+	if e != nil {
+		t.Fatal(e)
+	}
+	for i, label := range []string{"0", "1", "0"} {
+		x, e := takeTurn(t.Context(), b, p, hold)
+		if e != nil {
+			t.Fatal(e)
+		}
+		held = append(held, x)
+		advance()
+		step(label)
+		x.join()
+		for _, prior := range held {
+			if err := prior.settle(nil); !errors.Is(err, ErrInvalid) {
+				t.Fatal("unearned return", err)
+			}
+		}
+		after, e := b.Observe(t.Context())
+		if e != nil || after.ReservedBytes != hold*uint64(i+2)+10 || after.UsedBytes < before.UsedBytes+2*unit {
+			t.Fatal(after, e)
+		}
+		t.Log("sender", label, "interface delta", after.UsedBytes-before.UsedBytes, "pending", uint64(i+1)*hold)
+		before = after
+	}
+	advance()
+	for lines.Scan() {
+	}
+	if e = errors.Join(lines.Err(), child.Wait()); e != nil {
+		t.Fatal(e)
+	}
+	// Exercise the existing whole-lifetime return only after physical join.
+	for _, x := range held {
+		if e = x.pending.ReleaseJoined(); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e = p.ReleaseJoined(); e != nil {
+		t.Fatal(e)
+	}
+	after, e := b.Observe(t.Context())
+	if e != nil || after.ReservedBytes != 0 || after.UsedBytes < before.UsedBytes {
+		t.Fatal(after, e)
+	}
+}
+
+// A closed laboratory link. Every successful delivery, including unrelated
+// work, crosses this point. This is deliberately not the host NIC.
+type labPoint struct {
+	mu      sync.Mutex
+	reading counters.Reading
+	b       *Budget
+}
+
+func (m *labPoint) sample(_ []string) (counters.Reading, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	snap := m.reading
+	snap.Interfaces = append([]counters.Interface(nil), snap.Interfaces...)
+	return snap, nil
+}
+
+// The point owns the full duplex link and its join. No caller reports the
+// amount delivered. A missing final observation retains the entire envelope.
+func (m *labPoint) transfer(observation context.Context, x *meteredTurn, size int, rx bool) (*meterProof, error) {
+	if x != nil {
+		x.mu.Lock()
+		if x.started || x.joined || x.pending.owner != m.b || size < 1 || uint64(size) > x.pending.bytes || !m.b.now().Before(x.pending.request.WorkUntil) {
+			x.mu.Unlock()
+			return nil, ErrInvalid
+		}
+		x.started = true
+		x.mu.Unlock()
+	}
+	writer, reader := net.Pipe()
+	defer writer.Close()
+	defer reader.Close()
+	end := time.Now().Add(5 * time.Second)
+	if e := errors.Join(writer.SetDeadline(end), reader.SetDeadline(end)); e != nil {
+		return nil, e
+	}
+	done := make(chan error, 1)
+	block := bytes.Repeat([]byte{41}, 64<<10)
+	go func() {
+		var out error
+		for left := size; left > 0; {
+			part := min(left, len(block))
+			n, e := writer.Write(block[:part])
+			if e != nil || n != part {
+				out = errors.Join(e, io.ErrShortWrite)
+				break
+			}
+			left -= n
+		}
+		done <- errors.Join(out, writer.Close())
+	}()
+	got := make([]byte, len(block))
+	var received int
+	var failure error
+	for {
+		n, e := reader.Read(got)
+		if n > 0 {
+			m.mu.Lock()
+			if rx {
+				m.reading.Interfaces[0].Rx += uint64(n)
+			} else {
+				m.reading.Interfaces[0].Tx += uint64(n)
+			}
+			m.mu.Unlock()
+			received += n
+			if !bytes.Equal(block[:n], got[:n]) {
+				failure = errors.New("bad link data")
+				break
+			}
+		}
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			failure = e
+			break
+		}
+	}
+	if err := errors.Join(failure, reader.Close(), <-done); err != nil || received != size {
+		return nil, errors.Join(err, io.ErrUnexpectedEOF)
+	}
+	if x == nil {
+		return nil, nil
+	}
+	x.join()
+	if _, e := m.b.Observe(observation); e != nil {
+		return nil, e
+	}
+	proof := x.confirm(m.b)
+	if proof == nil {
+		return nil, ErrInvalid
+	}
+	return proof, nil
+}
+
+func TestMeterLocalPoint(t *testing.T) {
+	for _, directions := range []string{"tx", "rx", "tx+rx"} {
+		t.Run(directions, func(t *testing.T) {
+			_, reading, now := hostingFixture(t)
+			point := &labPoint{reading: *reading}
+			root := filepath.Join(t.TempDir(), "period")
+			const unit = 32 << 20
+			policy := Policy{Provider: "closed link", Start: now.Add(-time.Hour), End: now.Add(time.Hour), Unit: "B", Quantity: 8 * unit, Directions: directions, Interfaces: []string{"eth0"}, InitialUsedBytes: 100, LowWatermarkBytes: 100}
+			if e := initializeHosting(root, policy, *reading, *now); e != nil {
+				t.Fatal(e)
+			}
+			b, e := openHosting(root, point.sample, func() time.Time { return *now })
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer b.Close()
+			point.b = b
+			req := confirmationRequest(*now, unit)
+			if directions == "rx" {
+				req.Work = Traffic{Rx: unit}
+			}
+			if directions == "tx" {
+				req.Termination = Traffic{Tx: 10}
+			}
+			parent, e := b.Reserve(t.Context(), req)
+			if e != nil {
+				t.Fatal(e)
+			}
+			take := func() *meteredTurn {
+				x, e := takeTurn(t.Context(), b, parent, unit)
+				if e != nil {
+					t.Fatal(e)
+				}
+				return x
+			}
+			var used uint64 = 100
+			check := func(held uint64) {
+				v, e := b.Observe(t.Context())
+				if e != nil || v.ReservedBytes != held || v.UsedBytes != used {
+					t.Fatal(v, e, held, used)
+				}
+			}
+			if _, e = point.transfer(t.Context(), nil, 1234, true); e != nil {
+				t.Fatal(e)
+			}
+			if directions != "tx" {
+				used += 1234
+			}
+			a, c := take(), take()
+			first, e := point.transfer(t.Context(), a, unit, false)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if directions != "rx" {
+				used += unit
+			}
+			if _, e = point.transfer(t.Context(), a, 1, true); !errors.Is(e, ErrInvalid) {
+				t.Fatal("reused work")
+			}
+			check(3*unit + 10)
+			second, e := point.transfer(t.Context(), c, unit, true)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if directions != "tx" {
+				used += unit
+			}
+			if !errors.Is(a.settle(second), ErrInvalid) {
+				t.Fatal("misdirected")
+			}
+			if e = c.settle(second); e != nil {
+				t.Fatal(e)
+			}
+			check(2*unit + 10)
+			if e = errors.Join(a.settle(first), a.settle(first)); e != nil {
+				t.Fatal(e)
+			}
+			check(unit + 10)
+			if e = parent.ReleaseJoined(); e != nil {
+				t.Fatal(e)
+			}
+			check(0)
+			t.Log("two 32 MiB deliveries plus foreign input, used", used)
+			parent, e = b.Reserve(t.Context(), req)
+			if e != nil {
+				t.Fatal(e)
+			}
+			lost := take()
+			obs, cancel := context.WithCancel(t.Context())
+			cancel()
+			receipt, err := point.transfer(obs, lost, 123, true)
+			if !errors.Is(err, context.Canceled) || receipt != nil || !lost.joined || !errors.Is(lost.settle(receipt), ErrInvalid) {
+				t.Fatal("unconfirmed", err)
+			}
+			if directions != "tx" {
+				used += 123
+			}
+			check(2*unit + 10)
+			if !errors.Is(parent.ReleaseJoined(), ErrReservationInUse) {
+				t.Fatal("uncovered parent")
+			}
+			check(2*unit + 10)
+		})
+	}
+}
+
+// Compare an unchanged exposed refill with a joined laboratory portion.
+// Both carry the same bytes through the same closed link under equal limits.
+func TestMeterLong(t *testing.T) {
+	for _, mode := range []string{"retained", "confirmed"} {
+		t.Run(mode, func(t *testing.T) {
+			_, reading, now := hostingFixture(t)
+			point := &labPoint{reading: *reading}
+			const unit = 32 << 20
+			const count = 64
+			const limit = 100 + (2*count+1)*unit + 10 + 100
+			policy := Policy{Provider: "closed link", Start: now.Add(-time.Hour), End: now.Add(time.Hour), Unit: "B", Quantity: limit, Directions: "tx+rx", Interfaces: []string{"eth0"}, InitialUsedBytes: 100, LowWatermarkBytes: 100}
+			root := filepath.Join(t.TempDir(), "period")
+			if err := initializeHosting(root, policy, *reading, *now); err != nil {
+				t.Fatal(err)
+			}
+			open := func() *Budget {
+				b, e := openHosting(root, point.sample, func() time.Time { return *now })
+				if e != nil {
+					t.Fatal(e)
+				}
+				t.Cleanup(func() { _ = b.Close() })
+				return b
+			}
+			b, other := open(), open()
+			point.b = b
+			parent, e := b.Reserve(t.Context(), confirmationRequest(*now, unit))
+			if e != nil {
+				t.Fatal(e)
+			}
+			var release func() error
+			var peak uint64
+			for i := 1; i <= count; i++ {
+				var x *meteredTurn
+				if mode == "confirmed" {
+					x, e = takeTurn(t.Context(), b, parent, unit)
+					if e != nil {
+						t.Fatal(e)
+					}
+				} else {
+					finish, err := b.ReserveRefill(t.Context(), parent, JointTraffic{Tx: unit, Rx: unit, Total: unit})
+					if err != nil {
+						t.Fatal(err)
+					}
+					f, err := finish(true)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if f != nil {
+						if release != nil {
+							t.Fatal("extra return")
+						}
+						release = f
+					}
+				}
+				proof, err := point.transfer(t.Context(), x, unit, i%2 == 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				v, err := other.Observe(t.Context())
+				if err != nil || v.UsedBytes != 100+uint64(i)*unit {
+					t.Fatal(v, err)
+				}
+				peak = max(peak, v.ReservedBytes)
+				want := uint64(i+1)*unit + 10
+				if x != nil {
+					if v.ReservedBytes != 2*unit+10 {
+						t.Fatal(v)
+					}
+					if err := x.settle(proof); err != nil {
+						t.Fatal(err)
+					}
+					want = unit + 10
+				}
+				v, err = other.Observe(t.Context())
+				if err != nil || v.ReservedBytes != want || v.UsedBytes != 100+uint64(i)*unit {
+					t.Fatal(v, err)
+				}
+			}
+			competitor, err := other.Reserve(t.Context(), confirmationRequest(*now, unit))
+			if mode == "retained" {
+				if !errors.Is(err, ErrCapacity) || release == nil {
+					t.Fatal("expected pressure", err)
+				}
+				if err := release(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := point.transfer(t.Context(), nil, unit, true); err != nil {
+					t.Fatal(err)
+				}
+				if err := competitor.ReleaseJoined(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := parent.ReleaseJoined(); err != nil {
+				t.Fatal(err)
+			}
+			v, err := other.Observe(t.Context())
+			want := uint64(100 + count*unit)
+			if mode == "confirmed" {
+				want += unit
+			}
+			if err != nil || v.ReservedBytes != 0 || v.UsedBytes != want {
+				t.Fatal(v, err)
+			}
+			t.Log("peak held including termination", peak, "final used", v.UsedBytes)
+		})
+	}
+}
+
+func TestMeterContinuity(t *testing.T) {
+	for _, mode := range []string{"deadline", "reset", "identity"} {
+		t.Run(mode, func(t *testing.T) {
+			root, r, now := hostingFixture(t)
+			b := openHostingFixture(t, root, r, now)
+			p, e := b.Reserve(t.Context(), confirmationRequest(*now, 100))
+			if e != nil {
+				t.Fatal(e)
+			}
+			x, e := takeTurn(t.Context(), b, p, 100)
+			if e != nil {
+				t.Fatal(e)
+			}
+			x.join()
+			r.Interfaces[0].Tx += 100
+			if _, e = b.Observe(t.Context()); e != nil {
+				t.Fatal(e)
+			}
+			if mode == "deadline" {
+				*now = p.request.HoldUntil
+				if x.confirm(b) != nil {
+					t.Fatal("late proof")
+				}
+			} else {
+				proof := x.confirm(b)
+				if proof == nil {
+					t.Fatal("missing proof")
+				}
+				if mode == "reset" {
+					r.Interfaces[0].Tx = 0
+				} else {
+					r.Interfaces[0].Index++
+				}
+				if x.settle(proof) == nil {
+					t.Fatal("lost continuity")
+				}
+			}
+			dir, e := os.OpenRoot(root)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer dir.Close()
+			persisted, e := (periodJournal{root: dir}).readState(false)
+			if e != nil || persisted.Reserved != 210 {
+				t.Fatal("lost coverage", e)
+			}
+		})
+	}
+}
