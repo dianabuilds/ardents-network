@@ -73,6 +73,7 @@ type Record struct {
 	Data            *Data
 	Acknowledgement *Acknowledgement
 	Terminal        *Terminal
+	Offer, Receipt  *Continuation
 }
 
 // StreamRecord excludes every initial and recovery authentication record.
@@ -80,4 +81,15 @@ type StreamRecord struct {
 	Data            *Data
 	Acknowledgement *Acknowledgement
 	Terminal        *Terminal
+	Offer, Receipt  *Continuation
+}
+
+// Continuation is a decision on an established continuous stream. Its
+// Publication commitment includes the original Credential. The records
+// never replace the initial transcript or authorize an Attachment.
+type Continuation struct {
+	Sender                                     Role
+	Generation, Sequence, Revision             uint64
+	Until, Recovery                            int64
+	Logical, Attachment, Publication, Previous [32]byte
 }

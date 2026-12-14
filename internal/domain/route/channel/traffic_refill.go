@@ -20,6 +20,7 @@ type TrafficRefill struct {
 	mu       sync.Mutex
 	sealed   bool
 	selected *parentExchange
+	refusal  error
 }
 
 // NewTrafficRefill retains the original acquisition's cancellation and horizon.
@@ -44,12 +45,26 @@ func (r *TrafficRefill) selectExchange(exchange *parentExchange) error {
 func (r *TrafficRefill) finishExchange(exchange *parentExchange) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.refusal = nil
 	if r.selected == exchange {
+		r.refusal = exchange.refusal
 		r.selected = nil
 		if r.sealed {
 			r.cancel()
 		}
 	}
+}
+
+// ConfirmedForwardRefusal recognizes only this attempt's last selected
+// exchange. A preparation error, even a previous receipt, cannot qualify.
+func ConfirmedForwardRefusal(caller context.Context, err error) bool {
+	r, ok := caller.(*TrafficRefill)
+	if !ok || err == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return err == r.refusal
 }
 
 // Seal denies a subsequent ADMIT. An already selected exchange retains its

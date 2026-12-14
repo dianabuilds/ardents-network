@@ -746,6 +746,106 @@
     "windows-amd64": [
       {
         "symbols": [
+          "internal/domain/connection.InitiatorBinding.terminalEnd",
+          "internal/domain/connection.Stream.effectiveEndLocked",
+          "internal/domain/connection.Stream.terminalCloseCutoffLocked"
+        ],
+        "classification": "Linux Service continuation in Service Connection lifetime",
+        "rationale": "Reader attachment checks and the Stream watcher fence application effects and the final CLOSE wait. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Service Connection lifetime",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/connection.Stream.OfferRegistration",
+          "internal/domain/connection.Stream.receiveServiceLocked",
+          "internal/domain/connection.Stream.serviceBaseLocked",
+          "internal/domain/connection.Stream.writeServiceReceipt",
+          "internal/domain/connection.serviceTurn.confirm",
+          "internal/domain/connection.serviceTurn.consume",
+          "internal/domain/connection.serviceTurn.next",
+          "internal/domain/connection.serviceTurn.propose",
+          "internal/domain/connection.serviceTurn.written"
+        ],
+        "classification": "Linux Service continuation in Service Connection record actors",
+        "rationale": "Publisher refresh queues an offer after Store acceptance. The original Stream reader and writer consume the decision and sequence both authenticated receipts. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Service Connection record actors",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/connection.Stream.declineServiceLocked",
+          "internal/domain/connection.serviceTurn.decline"
+        ],
+        "classification": "Linux Endpoint forward renewal refusal",
+        "rationale": "In Linux ardents-next, Stream.writeRecords commits a pre-write refusal through declineServiceLocked. The service turn retains that decision and removes any queued duplicate. Windows production cannot open the original JOIN through endpoint/session.OpenJoinContext.",
+        "owner": "Service Connection record actors",
+        "retirement": "Remove declineServiceLocked when Windows reaches the Stream writer or that commit path retires. Remove serviceTurn.decline when Windows handles the turn or the retained refusal retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/join.paidTraffic.Err",
+          "internal/domain/route/join.trafficFunding.refusedThrough"
+        ],
+        "classification": "Linux Endpoint forward renewal refusal",
+        "rationale": "In Linux ardents-next, Joined.joinFunding uses paidTraffic.Err to preserve independent failures. Joined.CoverThrough checks refusedThrough to distinguish the exact time request from a concurrent byte refill. Windows production cannot open the original JOIN through endpoint/session.OpenJoinContext.",
+        "owner": "Route JOIN",
+        "retirement": "Remove paidTraffic.Err when Windows reaches this traffic or cleanup path or the Linux consumer retires. Remove refusedThrough when Windows reaches CoverThrough or the time request check retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/channel.ConfirmedForwardRefusal"
+        ],
+        "classification": "Linux Endpoint forward renewal refusal",
+        "rationale": "In Linux ardents-next, Joined.prepareFunding and Prefix.replenishEntry check the exact decision from the selected exchange before preserving paid traffic. Windows production cannot open the original JOIN through endpoint/session.OpenJoinContext.",
+        "owner": "Route Channel",
+        "retirement": "Remove ConfirmedForwardRefusal when Windows reaches the exchange decision or the Linux consumers retire."
+      },
+      {
+        "symbols": [
+          "internal/domain/connection/wire.Continuation.ReceiptCommitment",
+          "internal/domain/connection/wire.Continuation.decode",
+          "internal/domain/connection/wire.Continuation.encode",
+          "internal/domain/connection/wire.Continuation.valid"
+        ],
+        "classification": "Linux Service continuation in Service Connection wire",
+        "rationale": "The continuous record codec encodes and validates offers and receipts. Both roles bind the next decision to the prior receipt. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Service Connection wire",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/publication/instance.ServiceAttachment.RegistrationBound",
+          "internal/domain/publication/instance.ServiceAttachment.WriteServiceConfirmation"
+        ],
+        "classification": "Linux Service continuation in Publication Instance",
+        "rationale": "Publisher authentication rechecks a registered recipient. The original Service writer confirms the matched decision over its live TLS Attachment. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Publication Instance",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/join.Joined.CoverThrough",
+          "internal/domain/route/join.Joined.Covers",
+          "internal/domain/route/join.Joined.RetentionEnd",
+          "internal/domain/route/join.Joined.prepareFunding"
+        ],
+        "classification": "Linux Service continuation in Route JOIN",
+        "rationale": "Both authenticators use the physical opening limit. The record actors share one funding attempt with traffic and check the original paid end before confirmation. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Route JOIN",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/prefix.JoinChannel.PayThrough"
+        ],
+        "classification": "Linux Service continuation in Route Prefix",
+        "rationale": "The original Joined funding owner pays through the requested end in Entry, Interior and JOIN order. Linux ardents-next reaches this path. Windows refuses native Endpoint startup before acquiring the required owners.",
+        "owner": "Route Prefix",
+        "retirement": "Remove each symbol when Windows production reaches its consumer or when the corresponding Linux operation retires."
+      },
+      {
+        "symbols": [
           "internal/application/administration.drainMalformedTail",
           "internal/application/administration.receiveSnapshotBody",
           "internal/application/administration.server.publishSnapshot",
@@ -1112,6 +1212,7 @@
           "internal/domain/publication/instance.Root.CheckGeneration",
           "internal/domain/publication/instance.Root.reconcileGeneration",
           "internal/domain/publication/instance.openHPKE",
+          "internal/domain/publication/runtime.Config.registrationEnd",
           "internal/domain/publication/runtime.IntroductionOpening.Binding",
           "internal/domain/publication/runtime.IntroductionOpening.Candidate",
           "internal/domain/publication/runtime.IntroductionOpening.Close",
@@ -1634,6 +1735,7 @@
           "internal/domain/route/prefix.Prefix.originalCurrent",
           "internal/domain/route/prefix.Prefix.presentRoleLane",
           "internal/domain/route/prefix.Prefix.replenish",
+          "internal/domain/route/prefix.Prefix.replenishEntry",
           "internal/domain/route/prefix.Prefix.retainBorrowLocked",
           "internal/domain/route/prefix.Prefix.retainOpeningLocked",
           "internal/domain/route/prefix.Prefix.sealLocked",
@@ -2818,6 +2920,43 @@
         "rationale": "The Unix Introduction slot history consumes the original duty initialization on a fresh protected root. Windows excludes that filesystem owner.",
         "owner": "Admission spending and Route Introduction",
         "retirement": "Remove when Windows opens this duty root or the initializer is retired."
+      },
+      {
+        "symbols": [
+          "internal/domain/endpoint/funding.Flow.ClosePayment",
+          "internal/domain/endpoint/funding.Flow.PresentTransfer",
+          "internal/domain/endpoint/funding.Flow.preparePaymentOpening",
+          "internal/domain/endpoint/funding.paymentSource.close",
+          "internal/domain/endpoint/funding.paymentSource.current",
+          "internal/domain/route/selection.Leg.CheckRetainedDuties"
+        ],
+        "classification": "Retained payment Source on the original JOIN",
+        "rationale": "Linux Reader and Publisher use PresentTransfer for paid traffic and ClosePayment before releasing Stock. Scheduled selection expiry requires a new payment opening while the original assignments remain current. Windows refuses this physical Endpoint composition.",
+        "owner": "Endpoint funding and Route selection",
+        "retirement": "Remove each symbol when Windows production supports the corresponding Endpoint payment path or the operation is retired."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/ardp.Hello.InitialEnd",
+          "internal/domain/route/ardp.Hello.PaymentBytes",
+          "internal/domain/route/ardp.RefuseForward",
+          "internal/domain/route/join/pairing.joinSide.confirmedEnd"
+        ],
+        "classification": "Receiving Forward coverage and refusal",
+        "rationale": "The Unix Receiver and paired JOIN account for the initial HELLO, enforce the confirmed expiry and return a refusal on the original channel. Windows production has no receiving role.",
+        "owner": "Route Receiver and JOIN pairing",
+        "retirement": "Remove each symbol when Windows production runs the receiving role or that operation is retired."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/prefix.JoinChannel.paymentDue",
+          "internal/domain/route/prefix.JoinChannel.renewTime",
+          "internal/domain/route/prefix.Prefix.firstPayment"
+        ],
+        "classification": "Forward interval negotiation on the original Prefix",
+        "rationale": "Windows refuses native Prefix opening. Linux production checks initial coverage and payment timing on the traffic path. Only the native Permission fixture currently requests shorter coverage, so the Linux call graph does not demonstrate ordinary time renewal.",
+        "owner": "Route Prefix and Endpoint funding",
+        "retirement": "Remove each symbol when Windows production opens the funded Prefix or the operation is retired. Recheck activation when Service continuity supplies the negotiated interval."
       }
     ]
   },
@@ -2854,28 +2993,16 @@
           "internal/domain/endpoint/funding.OpenParents",
           "internal/domain/endpoint/funding.OpenSource",
           "internal/domain/endpoint/funding.OpenReaderSource",
-          "internal/domain/endpoint/funding.openSource",
-          "internal/domain/endpoint/funding.selectPrefixLeg",
           "internal/domain/endpoint/funding.Parents.Budget",
           "internal/domain/endpoint/funding.Parents.Close",
           "internal/domain/endpoint/funding.Parents.Entry",
           "internal/domain/endpoint/funding.Parents.Matches",
-          "internal/domain/endpoint/funding.PreparePrefix",
-          "internal/domain/endpoint/funding.PrepareSelectedPrefix"
+          "internal/domain/endpoint/funding.PreparePrefix"
         ],
         "classification": "Linux-native funding Source/Prefix/Parents composition covered by Linux-tagged tests, no Windows test path (internal/domain/endpoint/funding, P1-B batch 2 #787)",
         "rationale": "The portable funding tests (preparation_test.go) exercise Stock coordination and the Entry/Interior continuation presentation, including the shared issuance and deadline helpers. The remaining Source, Prefix, Parents and bootstrap operations reach native roots through the Unix-family session composition or Linux-only Reader/Publisher composition. Windows refuses those native operations, so the listed symbols remain unreachable in its native-tag test analysis. They also carry the batch-2 Windows production allowance. The Linux native-tag test analysis remains empty.",
         "owner": "Product Owner and Codex; endpoint funding composition",
         "retirement": "Remove each exact Windows entry when a selected genuine portable test or production path reaches it (a later dependency-chain batch de-tags the session Open compositions and endpoint publisher/reader consumers), or when the owning operation is retired. The Linux native-tag test analysis must remain empty."
-      },
-      {
-        "symbols": [
-          "internal/domain/route/prefix.OpenDuringSetup"
-        ],
-        "classification": "Prepared Endpoint Source composition",
-        "rationale": "The Endpoint funding owner uses a separate setup context to open the original Route Source. The Windows Endpoint cannot open this Source, and the installed preparation coverage runs on Linux.",
-        "owner": "Route Prefix and Endpoint Reader",
-        "retirement": "Remove when a genuine Windows test or production caller opens the prepared Source."
       },
       {
         "symbols": [

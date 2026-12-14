@@ -600,14 +600,15 @@ func runNativeEndpointCrossHostJourney(t *testing.T, streams *[2]endpointfixture
 }
 
 type installedFileProfile struct {
-	online        bool
-	idle          bool
-	restart       bool
-	restartReader bool
-	outputRate    int64
-	carrier       transport.CarrierProfile
-	rollover      *installedPermissionRollover
-	loss          *installedFileAttachmentLoss
+	online              bool
+	idle                bool
+	restart             bool
+	restartReader       bool
+	outputRate          int64
+	serviceContinuation bool
+	carrier             transport.CarrierProfile
+	rollover            *installedPermissionRollover
+	loss                *installedFileAttachmentLoss
 }
 
 func TestNativeInstalledAutomaticAdmissionFile(t *testing.T) {
@@ -668,6 +669,18 @@ func TestNativeInstalledAutomaticAdmissionFileExpiry(t *testing.T) {
 	}
 }
 
+// Keep one real file live beyond the first REGISTER without moving any
+// production clock, worker lifetime, or participant deadline.
+func TestNativeInstalledAutomaticAdmissionServiceContinuation(t *testing.T) {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
+		t.Run(string(carrier), func(t *testing.T) {
+			streams := continuationFile()
+			streams[0].Bytes = 64 << 20
+			runCrossHostJourney(t, &streams, true, installedFileProfile{carrier: carrier, online: true, idle: true, outputRate: endpointfixture.ContinuationRate, serviceContinuation: true})
+		})
+	}
+}
+
 func TestNativeInstalledAutomaticAdmissionFileLoss(t *testing.T) {
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
@@ -714,6 +727,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 	evidence := transferJourneyEvidence(streams, profile)
 	if profile.online {
 		evidence.enrollment = &installedEnrollment{idle: profile.idle}
+		evidence.recovery.observeService = profile.serviceContinuation
 		if profile.outputRate != 0 {
 			evidence.recovery.successorAfter = 120 * time.Second
 		}
@@ -1027,6 +1041,31 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		if service != nil {
 			service.CheckLink(t, published.Link, 1)
 		}
+		var checkContinuation func()
+		if profile.serviceContinuation {
+			first := endpointfixture.InstalledPairStoredProof(t, store, f.profile.NetworkID, f.profile.Digest, published.Link)
+			end := first.Introduction.NotAfter
+			probe := time.Now().Add(admission.RegistrationClass.Lifetime() + time.Second)
+			if !end.Before(probe) || !probe.Before(first.Publication.Delegation().NotAfter) {
+				t.Fatal("original registration and Credential do not cover the timing control")
+			}
+			if limit, ok := participants.Deadline(); !ok || time.Until(limit) < endpointfixture.ContinuationPrefix*time.Second/endpointfixture.ContinuationRate+45*time.Second {
+				t.Fatal("insufficient original participant lifetime for paced transfer and retirement")
+			}
+			proof := evidence.recovery
+			finish := proof.observeServiceCutover(participants, end, probe)
+			defer finish()
+			checkContinuation = func() {
+				if err := finish(); err != nil {
+					t.Error("Service continuation observation", err)
+					return
+				}
+				current := endpointfixture.InstalledPairStoredProof(t, store, f.profile.NetworkID, f.profile.Digest, published.Link)
+				if proof.invalidWindow.Load() || current.PublicationDigest != first.PublicationDigest || current.Introduction.Revision <= first.Introduction.Revision || current.Introduction.Slot == first.Introduction.Slot || current.Introduction.RecipientKey == first.Introduction.RecipientKey {
+					t.Error("Service did not retain the same Publication across a genuine registration switch")
+				}
+			}
+		}
 		started := time.Now()
 		performRead := func() endpointfixture.PairMessage {
 			return exchange(1, endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &streams[1], OutputBytesPerSecond: profile.outputRate})
@@ -1043,6 +1082,9 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		}
 		transferDuration := time.Since(started)
 		results := []endpointfixture.PairMessage{read}
+		if checkContinuation != nil && read.Failure == "" {
+			checkContinuation()
+		}
 		if filePublication && !profile.restartReader {
 			withdrawn := exchange(0, endpointfixture.PairMessage{Operation: "withdraw"})
 			if withdrawn.Original != identities[0] {
@@ -1073,7 +1115,7 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			if profile.outputRate == 0 {
 				logJourneyRatio(t, i, result.Timing, directBefore[i], directAfter[i], streams[i].BytesPerSecond)
 			} else {
-				t.Logf("installed consumer limit %d B/s; observed useful throughput %.2f MiB/s", profile.outputRate, result.Timing.MiBPerSecond())
+				t.Logf("installed consumer pacing %d B/s; observed useful throughput %.2f MiB/s", profile.outputRate, result.Timing.MiBPerSecond())
 			}
 		}
 		if !filePublication && streams[1].BytesPerSecond > 0 && transferDuration <= 60*time.Second {
@@ -1820,4 +1862,60 @@ func (installedPermissionRollover) run(t *testing.T, ctx context.Context, host, 
 		t.Fatalf("original controlled controller: %v: %s", err, out)
 	}
 	return out
+}
+
+// Stop and join on every exit, including a failed read. The buffered result
+// and closed join channel make the deferred second call safe.
+func (proof *installedRecoverySpends) observeServiceCutover(participants context.Context, end, probe time.Time) func() error {
+	observation, stop := context.WithCancel(participants)
+	var outcome error
+	joined := make(chan struct{})
+
+	go func() {
+		defer close(joined)
+		timer := time.NewTimer(time.Until(probe))
+		defer timer.Stop()
+		select {
+		case <-observation.Done():
+			outcome = observation.Err()
+			return
+		case <-timer.C:
+		}
+		if proof.joinAccepted.Load() != 2 || proof.invalidWindow.Load() {
+			outcome = errors.New("two original JOIN admissions required at cutover")
+			return
+		}
+		sides := 0
+		proof.continuedSides.Range(func(key, value any) bool {
+			deadline, ok := proof.joinDeadlines.Load(key)
+			if ok && deadline == end && value.(time.Time).After(probe) {
+				sides++
+			}
+			return true
+		})
+		if sides != 2 {
+			outcome = errors.New("both original JOIN sides must confirm later time coverage")
+			return
+		}
+		held, err := proof.joinBudget.Observe(observation)
+		if err == nil && held.ReservedBytes == 0 {
+			err = errors.New("JOIN already released at registration expiry plus one second")
+		}
+		if err == nil {
+			proof.serviceProbed.Store(true)
+		}
+		outcome = err
+	}()
+
+	return func() error {
+		stop()
+		<-joined
+		if outcome != nil {
+			return outcome
+		}
+		if !proof.postProbeRefill.Load() {
+			return errors.New("no fresh byte refill on a continued original JOIN after the live probe")
+		}
+		return nil
+	}
 }

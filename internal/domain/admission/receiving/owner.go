@@ -134,7 +134,7 @@ func (o *Owner) checkAttempt(ctx context.Context, prior Grant) error {
 }
 
 // Grant transfers the successful capacity reservation to the work owner.
-// Copies share one idempotent release and cannot renew the original deadline.
+// Copies share one idempotent release. A successor needs a separate redemption.
 type Grant struct{ state *grantState }
 type grantState struct {
 	owner        *Owner
@@ -176,21 +176,29 @@ func (o *Owner) SpendFailure() context.Context {
 
 // Accept verifies a token before capacity or spending effects.
 func (o *Owner) Accept(ctx context.Context, class admission.Class, raw []byte, deadline time.Time, reserve func() (func() error, error)) (Grant, error) {
-	return o.admit(ctx, class, raw, deadline, Grant{}, 0, reserve)
+	return o.admit(ctx, class, raw, deadline, Grant{}, 0, ForwardRenewal{}, reserve)
 }
 
 // Refill advances one live Grant once and retains its deadline. The physical
 // work owner still holds the predecessor reservation until its work joins.
 func (o *Owner) Refill(ctx context.Context, prior Grant, remaining uint64, raw []byte, reserve func() (func() error, error)) (Grant, error) {
-	if o != nil {
-		o.ledger.InvalidateFreshRoot()
-	}
+	return o.Renew(ctx, prior, remaining, raw, ForwardRenewal{Until: prior.Allowance().Deadline(), RefillBytes: true}, reserve)
+}
+
+// Renew spends a fresh Forward right on the live grant. Route serializes this
+// invocation with the original channel's accounting and owns its reply replay.
+// The caller reserves the requested successor before spend and joins its work
+// before returning either reservation.
+func (o *Owner) Renew(ctx context.Context, prior Grant, remaining uint64, raw []byte, request ForwardRenewal, reserve func() (func() error, error)) (Grant, error) {
 	if prior.state == nil || prior.state.owner != o {
+		if o != nil {
+			o.ledger.InvalidateFreshRoot()
+		}
 		return Grant{}, errors.New("foreign admission grant")
 	}
-	return o.admit(ctx, admission.ForwardClass, raw, prior.state.allowance.Deadline(), prior, remaining, reserve)
+	return o.admit(ctx, admission.ForwardClass, raw, request.Until, prior, remaining, request, reserve)
 }
-func (o *Owner) admit(ctx context.Context, class admission.Class, raw []byte, deadline time.Time, prior Grant, remaining uint64, reserve func() (func() error, error)) (Grant, error) {
+func (o *Owner) admit(ctx context.Context, class admission.Class, raw []byte, deadline time.Time, prior Grant, remaining uint64, request ForwardRenewal, reserve func() (func() error, error)) (Grant, error) {
 	if o != nil {
 		o.ledger.InvalidateFreshRoot()
 	}
@@ -230,13 +238,10 @@ func (o *Owner) admit(ctx context.Context, class admission.Class, raw []byte, de
 		if prior.state.ended.Load() {
 			return Grant{}, errors.New("grant released")
 		}
-		allowance, err = prior.state.allowance.Replenish(initial.Now, remaining)
-		if err != nil {
-			return Grant{}, err
+		if request.Until.After(prior.Allowance().Deadline()) && initial.Profile.PermissionSignerKey == [32]byte{} {
+			return Grant{}, errors.New("forward lease extension requires delegated admission")
 		}
-		if allowance.Deadline().After(initial.NotAfter) {
-			return Grant{}, errors.New("duty cannot cover refill")
-		}
+		allowance, err = prior.state.allowance.successor(initial.Now, initial.NotAfter, remaining, request)
 	}
 	if err != nil {
 		return Grant{}, err
@@ -251,7 +256,7 @@ func (o *Owner) admit(ctx context.Context, class admission.Class, raw []byte, de
 			return ctx.Err()
 		}
 		v, err := o.current()
-		if err != nil || ctx.Err() != nil || v.Profile != initial.Profile || !redeemableWindow(initial.Profile, window, v.Now) || !v.Now.Before(allowance.Deadline()) || allowance.Deadline().After(v.NotAfter) || (prior.state != nil && prior.state.ended.Load()) {
+		if err != nil || ctx.Err() != nil || v.Profile != initial.Profile || !redeemableWindow(initial.Profile, window, v.Now) || !v.Now.Before(allowance.Deadline()) || allowance.Deadline().After(v.NotAfter) || (prior.state != nil && (prior.state.ended.Load() || !v.Now.Before(prior.Allowance().Deadline()))) {
 			return errors.Join(errors.New("admission changed during commit"), err, ctx.Err())
 		}
 		currentTime = v.Now

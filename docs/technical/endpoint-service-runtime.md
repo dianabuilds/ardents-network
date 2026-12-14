@@ -229,8 +229,16 @@ batch. During an accepted incoming capsule, the retained Responder first checks
 whether its original parents need a refill. If so, one issuance batch funds the
 missing Rendezvous and parent Stock through the original Source, using current
 observations for all three roles. Each role still presents its own token at its
-original HELLO. Each refill retains its original deadline, byte accounting,
+original HELLO. Each ADMIT refill retains its original deadline, byte accounting,
 durable spend and any explicitly configured provider reservation.
+
+For a negotiated shorter Forward interval the Reader and Publisher each
+present fresh class-2 rights on their original Entry, Interior and paired
+JOIN channels. The [paid JOIN owner](successor-route-join.md) checks each
+receipt separately. Only a confirmed payment can advance a paid expiry.
+The original Work Safety, selection and Service bounds still apply. The
+full initial interval remains the default. A Route receipt supplies no
+authenticated continuation of a Service Connection.
 
 The Reader's Connection composition requests missing Stock for its already
 selected recipients through that same acquired Source before constructing the
@@ -609,6 +617,57 @@ batch. The fixed qualification stream uses the 16 KiB Data parser and limits
 each write to the available single-frame space after Service framing and TLS
 overhead. Receive limits, replay offsets and accounting apply to the actual
 bytes in each record.
+
+#### Confirmation of continued Service under the original Credential
+
+Both Endpoint programs must update together. The fixed Service v3 envelope,
+profile and kinds 1 through 6 are unchanged. Kind 7 remains invalid. Only
+the authenticated continuous stream may carry the following two records.
+Initial authentication, replacement Continuity and the qualification stream
+refuse both. An incompatible decoder rejects the record without fallback.
+
+Each payload is exactly 169 bytes, with no padding. The first byte is the
+sender role (Reader 1, Publisher 2). Five unsigned big-endian 64-bit fields
+follow in order: Attachment generation, decision sequence, acknowledged
+Introduction revision, terminal Unix second and no-new-recovery Unix second.
+All are positive. Times fit signed 64-bit seconds. The recovery cutoff cannot
+exceed the terminal bound or advance the original cutoff. Four nonzero
+32-byte values follow in order: original logical transcript digest, current
+Attachment context, unchanged Publication digest covering the original
+Credential, and previous decision commitment. For the first decision use
+the original logical transcript digest as predecessor. For each successor
+use SHA-256 of the preceding canonical Publisher receipt envelope.
+
+* Kind 8 is an offer from Publisher after the revised registration for the
+  same Publication has a verified Store acknowledgement. Sequence starts
+  at one and advances by one without wrap. Retain one pending decision
+  beside the latest confirmed one. Neither a new slot nor a Lookup grants
+  additional time. The Store acknowledgement and the snapshot of retained
+  streams share one Publication lock. A stream retained afterwards checks
+  the acknowledged current recipient against its original revision. A
+  predecessor accepted during overlap therefore sees the switch in exactly
+  one order. Neither path calls Connection under the Publication lock.
+* Kind 9 from Reader returns the earlier of the offered end and its own
+  independently covered end, preserving the other fields except sender.
+  Kind 9 from Publisher confirms that exact decision as Publisher. Neither
+  receipt can increase an offered bound. A missing local
+  prerequisite cannot be replaced with a peer assertion. Check both local
+  operation and live channel coverage before accepting any later expiry.
+  The initial logical identity, byte offsets, Terminal and recovery episode
+  remain independent of these records.
+* The original serialized actors own the exchange. Repeat an unresolved
+  offer once, halfway through the remaining confirmed interval after
+  its first write, with identical bytes on the same live Attachment. An exact duplicate returns the
+  same decision without another effect. Wrong direction, out-of-order or
+  modified records fail. Loss before confirmation leaves the previous
+  bound in force at the waiting peer. A replacement cannot inherit pending
+  authority. Recovery uses only proven common coverage and never moves
+  the original recovery cutoff. Cancellation and withdrawal take priority.
+
+The effective end cannot pass any original HELLO or OPEN, actual Job,
+caller, current duty, Credential, confirmed Service or paid parent or JOIN
+bound. A greater maximum alone grants no work. The offer is unavailable
+when the original opening has no independently established headroom.
 
 In the maintained product path, the Reader passes its retained Source and
 qualified contract to `InitiatorSource.OpenStream`. Publication runtime enters
@@ -1181,8 +1240,18 @@ and terminal-control operations using the logical lease. Those operation
 lifetimes remain Connection obligations; a completed capsule handoff cannot
 replace them.
 Both authenticated role owners keep a logical cancellation context separate
-from their physical TLS Attachment. Reader's original Work Safety deadline and
-Publisher's original Instance lease remain the logical bounds. Final owner
+from their physical TLS Attachment. The initial Work Safety deadline
+remains effective until both local payment and authenticated Service
+confirmation cover the continuation. If the original JOIN confirms refusal
+of that exact time request before receipt output, the writer rechecks the
+live generation, original authority and previous paid bound at commit.
+Only then may DATA, ACK and Terminal continue within that bound. The turn
+retains the refusal. An exact duplicate cannot restart payment, emit a
+receipt, change the deadline or trigger recovery. This rule excludes a byte
+refill decision, an uncertain outcome and any physical write failure.
+The physical ceiling on each side
+can be later. It does not authorize any additional byte effect. Replacement
+uses the original bounds and does not inherit the previous turn. Final owner
 retirement synchronously cancels logical authority before physical joins;
 retiring Reader's physical context alone cannot renew or cancel that original
 logical deadline. Local byte effects check logical authority, while actual TLS
@@ -1427,6 +1496,12 @@ writes have completed. The Publisher retains the exact decoded peer CLOSE
 while its own Application or writer finishes. Both peers publish the terminal
 result after the current JOIN and its record actors have joined. Clean completion
 requires the exact JOIN's decoded peer CLOSE and successful joined retirement.
+At settlement the Stream freezes the deadline for waiting for that CLOSE.
+Without an effective continuation it uses the original recovery cutoff.
+With one it subtracts the original margin between Work Safety and that
+cutoff from the earlier of the confirmed end, actual coverage and caller
+deadline. A later receipt cannot move that timer. Cancellation still stops
+the wait immediately. Recovery always uses the original cutoff.
 Retirement emits no additional Application EOF or bytes and retains every
 actual cleanup failure. This bounded
 retirement rule supplies neither an authenticated replacement nor a complete

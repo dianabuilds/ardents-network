@@ -189,3 +189,140 @@ func TestPrefixJoinRunningSetupCallbackJoinsBeforePhysicalReturn(t *testing.T) {
 		}
 	})
 }
+
+// Only the authenticated peer's framing turn is modelled here. The Linux
+// Permission test supplies real rights and the Hosting test measures bytes.
+type entryHoldProbe struct{ returns int }
+
+func (h *entryHoldProbe) ExtendJoint(context.Context, uint64) error {
+	return errors.New("unexpected crossed traffic")
+}
+func (h *entryHoldProbe) ReleaseJoined() error         { h.returns++; return nil }
+func (h *entryHoldProbe) ReturnThroughOriginal() error { h.returns++; return nil }
+
+func TestEntryRefillRetainsPreviousUntilPhysicalReply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		end := time.Now().Add(time.Minute)
+		local, peer := net.Pipe()
+		defer peer.Close()
+		p := &Prefix{entry: framing.Prepare(ctx, local, end, 400, nil, false, framing.NewBudget(4<<20), framing.Handlers{}), entryHello: ardp.Hello{Purpose: ardp.PurposeForwarding, Deadline: end}}
+		p.entry.Start()
+		defer p.entry.Close()
+		var current *entryHoldProbe
+		acquired := 0
+		p.config.HoldRefill = func(_ context.Context, n uint64) (RefillHold, error) {
+			if n == 0 {
+				return nil, errors.New("empty additional work")
+			}
+			current = &entryHoldProbe{}
+			acquired++
+			return current, nil
+		}
+		present := func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil }
+		var previous *entryHoldProbe
+		for i := range 64 {
+			done := make(chan error, 1)
+			go func() { done <- p.replenishEntry(ctx, ctx, present) }()
+			request, err := ardp.ReadFrame(peer)
+			if err != nil || request.Kind != ardp.KindAdmit {
+				t.Fatal("missing refill", i, err)
+			}
+			synctest.Wait()
+			if acquired != i+1 || previous != nil && previous.returns != 0 || current.returns != 0 {
+				t.Fatal("release preceded receipt", i)
+			}
+			ack, err := ardp.AcceptFrame(0, framing.Window)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ardp.WriteFrame(peer, ack); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if previous != nil && previous.returns != 1 || current.returns != 0 || p.pendingRefill != nil || p.activeRefill != current {
+				t.Fatal("unbounded Entry ownership", i)
+			}
+			previous = current
+		}
+	})
+}
+
+type refusedEntryHold struct {
+	entryHoldProbe
+	failure error
+}
+
+func (h *refusedEntryHold) ReleaseJoined() error { h.returns++; return h.failure }
+
+func TestEntryRefusalReturnsOnlyUnusedAddition(t *testing.T) {
+	for _, mode := range []string{"refused", "return-failed", "lost"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				end := time.Now().UTC().Add(time.Minute)
+				local, peer := net.Pipe()
+				defer peer.Close()
+				p := &Prefix{entry: framing.Prepare(ctx, local, end, 1<<20, nil, false, framing.NewBudget(4<<20), framing.Handlers{}), entryHello: ardp.Hello{Purpose: ardp.PurposeForwarding, Deadline: end}, entryBinding: [32]byte{1}}
+				p.entry.Start()
+				defer p.entry.Close()
+				previous := &entryHoldProbe{}
+				candidate := &refusedEntryHold{}
+				if mode == "return-failed" {
+					candidate.failure = errors.New("addition return failed")
+				}
+				p.activeRefill = previous
+				p.config.HoldRefill = func(context.Context, uint64) (RefillHold, error) { return candidate, nil }
+				caller, cancel := framing.NewTrafficRefill(ctx, end)
+				defer cancel()
+				done := make(chan error, 1)
+				go func() {
+					done <- p.replenishEntry(caller, caller, func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil })
+				}()
+				request, e := ardp.ReadFrame(peer)
+				if e != nil {
+					t.Fatal(e)
+				}
+				synctest.Wait()
+				if candidate.returns != 0 || previous.returns != 0 {
+					t.Fatal("return before receipt")
+				}
+				if mode == "lost" {
+					peer.Close()
+				} else {
+					refusal, e := ardp.RefuseForward(request, end)
+					if e != nil {
+						t.Fatal(e)
+					}
+					reply, e := refusal.Frame()
+					if e != nil {
+						t.Fatal(e)
+					}
+					if e := ardp.WriteFrame(peer, reply); e != nil {
+						t.Fatal(e)
+					}
+				}
+				err := <-done
+				if err == nil || p.activeRefill != previous || previous.returns != 0 {
+					t.Fatal("changed active reservation", err)
+				}
+				switch mode {
+				case "refused":
+					if !framing.ConfirmedForwardRefusal(caller, err) || p.pendingRefill != nil || candidate.returns != 1 {
+						t.Fatal("unused addition not returned", err)
+					}
+				case "return-failed":
+					if framing.ConfirmedForwardRefusal(caller, err) || !errors.Is(err, candidate.failure) || !errors.Is(err, framing.ErrForwardRefused) || p.pendingRefill != candidate || candidate.returns != 1 {
+						t.Fatal("lost return failure", err)
+					}
+				case "lost":
+					if framing.ConfirmedForwardRefusal(caller, err) || p.pendingRefill != candidate || candidate.returns != 0 {
+						t.Fatal("ambiguous exchange discarded", err)
+					}
+				}
+			})
+		})
+	}
+}

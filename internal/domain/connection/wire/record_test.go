@@ -566,3 +566,68 @@ func TestBorrowedStreamBodyBounds(t *testing.T) {
 		}
 	}
 }
+
+func independentServiceTurn(kind, sender byte) []byte {
+	body := []byte{sender}
+	for _, n := range []uint64{3, 2, 10, 1900000900, 1900000595} {
+		body = binary.BigEndian.AppendUint64(body, n)
+	}
+	for _, b := range []byte{1, 2, 3, 4} {
+		body = append(body, bytes.Repeat([]byte{b}, 32)...)
+	}
+	return independentEnvelope(kind, body)
+}
+
+func TestContinuationIndependentVectors(t *testing.T) {
+	for _, pair := range [][2]byte{{8, 2}, {9, 1}, {9, 2}} {
+		raw := independentServiceTurn(pair[0], pair[1])
+		v := Continuation{Sender: Role(pair[1]), Generation: 3, Sequence: 2, Revision: 10, Until: 1900000900, Recovery: 1900000595}
+		for i, p := range []*[32]byte{&v.Logical, &v.Attachment, &v.Publication, &v.Previous} {
+			copy(p[:], bytes.Repeat([]byte{byte(i + 1)}, 32))
+		}
+		r := Record{Offer: &v}
+		if pair[0] == 9 {
+			r = Record{Receipt: &v}
+		}
+		var out bytes.Buffer
+		if err := WriteContinuousRecord(&out, r); err != nil || !bytes.Equal(out.Bytes(), raw) {
+			t.Fatal(pair, err)
+		}
+		got, err := ReadContinuousStream(&out)
+		if err != nil || !reflect.DeepEqual(got, StreamRecord{Offer: r.Offer, Receipt: r.Receipt}) {
+			t.Fatal(pair, err)
+		}
+		if _, err := Read(bytes.NewReader(raw)); !errors.Is(err, ErrInvalidRecord) {
+			t.Fatal("initial", pair, err)
+		}
+		if _, err := ReadStream(bytes.NewReader(raw)); !errors.Is(err, ErrInvalidRecord) {
+			t.Fatal("qualification", pair, err)
+		}
+		if Write(&out, r) == nil || WriteContinuousRecord(&out, Record{Receipt: &v, Offer: &v}) == nil || out.Len() != 0 {
+			t.Fatal("invalid output")
+		}
+		if pair == [2]byte{9, 2} {
+			if d, err := v.ReceiptCommitment(); err != nil || d != sha256.Sum256(raw) {
+				t.Fatal("predecessor", err)
+			}
+		}
+		for _, at := range []int{0, 1, 9, 17, 25, 33, 41, 73, 105, 137} {
+			bad := bytes.Clone(raw)
+			n := 8
+			if at == 0 {
+				n = 1
+			} else if at >= 41 {
+				n = 32
+			}
+			clear(bad[len(bad)-169+at : len(bad)-169+at+n])
+			if _, err := ReadContinuousStream(bytes.NewReader(bad)); !errors.Is(err, ErrInvalidRecord) {
+				t.Fatal("missing field", at)
+			}
+		}
+	}
+	for _, pair := range [][2]byte{{7, 2}, {8, 1}, {9, 3}, {10, 2}} {
+		if _, err := ReadContinuousStream(bytes.NewReader(independentServiceTurn(pair[0], pair[1]))); !errors.Is(err, ErrInvalidRecord) {
+			t.Fatal("wrong kind or role", pair)
+		}
+	}
+}

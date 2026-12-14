@@ -112,7 +112,7 @@ func (lifetime *PublicationLifetime) BeginService(operation *executionruntime.Op
 		root.mu.Unlock()
 		return nil, nil, ErrUnavailable
 	}
-	logicalContext, cancelLogical := context.WithDeadline(ctx, time.Unix(identity.WorkSafetyNotAfter, 0))
+	logicalContext, cancelLogical := context.WithDeadline(ctx, physical.RetentionEnd())
 	lease := &ServiceLease{lifetime: lifetime, operation: operation, identity: identity, logical: logical, ctx: logicalContext, cancel: cancelLogical,
 		attachments: make(map[*ServiceAttachment]struct{}), lifetimeCallback: make(chan struct{})}
 	lease.self = lease

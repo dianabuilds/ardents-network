@@ -17,15 +17,17 @@ import (
 // after reservation or spend. Admission can request rollback synchronously;
 // the Route owner completes it only after its physical borrowers have joined.
 type admissionRetirement struct {
-	mu             sync.Mutex
-	joined         bool
-	returns        []*reservationReturn
-	registry       *introduction.Registry
-	registration   *introduction.Capacity
-	joinQueues     *framing.Budget
-	join           *pairing.Capacity
-	forwarding     *framing.ForwardingReceive
-	issuerTerminal func() error
+	mu                sync.Mutex
+	joined            bool
+	returns           []*reservationReturn
+	current, retiring paidCoverage
+	returnErr         error
+	registry          *introduction.Registry
+	registration      *introduction.Capacity
+	joinQueues        *framing.Budget
+	join              *pairing.Capacity
+	forwarding        *framing.ForwardingReceive
+	issuerTerminal    func() error
 }
 
 // HoldIssuerReservation keeps the separately owned, original termination
@@ -123,38 +125,101 @@ func (c Channel) HoldReservation(release func() error) (func() error, error) {
 	return r.request, nil
 }
 
-// HoldRefillReservation keeps additional paid traffic capacity until the
-// original channel joins. Its existing frame and termination memory is shared.
-func (c Channel) HoldRefillReservation(release func() error) (func() error, error) {
-	if release == nil {
-		return nil, errors.New("route refill capacity lifetime absent")
-	}
-	return c.holdRefill(release)
+// paidCoverage owns only the physical traffic of a paid interval. Lane
+// storage, JOIN position and lookup membership belong to the whole channel.
+type paidCoverage struct {
+	work, addition func() error
 }
 
-// CheckRefillCapacity checks the same live admission when a relay has no
-// provider quota to retain. Each refill still consumes a fresh token.
-func (c Channel) CheckRefillCapacity() error {
-	_, err := c.holdRefill(nil)
+func (p paidCoverage) release() (err error) {
+	if p.addition != nil {
+		err = p.addition()
+	}
+	if p.work != nil {
+		err = errors.Join(err, p.work())
+	}
 	return err
 }
 
-func (c Channel) holdRefill(release func() error) (func() error, error) {
-	if c.capacity == nil {
-		return release, errors.New("route refill capacity lifetime absent")
+// HoldForwardReservation separates lifetime registration from the first
+// paid generation. Admission rollback still waits for physical channel join.
+func (c Channel) HoldForwardReservation(detach, release func() error) (func() error, error) {
+	if c.capacity == nil || release == nil || detach == nil || (c.Hello.Purpose != ardp.PurposeForwarding && c.Hello.Purpose != ardp.PurposeDataJoin) {
+		return func() error { return (paidCoverage{work: release, addition: detach}).release() }, errors.New("invalid paid channel reservation")
+	}
+	undo, err := c.HoldReservation(detach)
+	if err != nil {
+		return func() error { return errors.Join(undo(), release()) }, err
 	}
 	c.capacity.mu.Lock()
 	defer c.capacity.mu.Unlock()
-	if c.capacity.joined || len(c.capacity.returns) == 0 ||
-		!(c.Hello.Purpose == ardp.PurposeForwarding || c.Hello.Purpose == ardp.PurposeDataJoin && c.capacity.join != nil) {
-		return release, errors.New("route refill requires original admission")
+	if c.capacity.current.work != nil || c.capacity.joined {
+		return func() error { return errors.Join(undo(), release()) }, errors.New("paid channel is already held or retired")
 	}
-	if release == nil {
-		return nil, nil
+	c.capacity.current.work = release
+	return undo, nil
+}
+
+// CheckRefillCapacity runs before reservation or spend. Only the serialized
+// receiver may stage one new generation after joining its predecessor.
+func (c Channel) CheckRefillCapacity() error {
+	if c.capacity == nil {
+		return errors.New("route refill capacity lifetime absent")
 	}
-	r := &reservationReturn{owner: c.capacity, release: release}
-	c.capacity.returns = append(c.capacity.returns, r)
-	return r.request, nil
+	c.capacity.mu.Lock()
+	defer c.capacity.mu.Unlock()
+	return c.checkPaymentLocked()
+}
+
+func (c Channel) checkPaymentLocked() error {
+	o := c.capacity
+	if o.joined || o.returnErr != nil || o.retiring.work != nil || o.retiring.addition != nil || len(o.returns) == 0 ||
+		!(c.Hello.Purpose == ardp.PurposeForwarding || c.Hello.Purpose == ardp.PurposeDataJoin && o.join != nil) {
+		return errors.New("route refill requires live coverage and a free successor position")
+	}
+	return nil
+}
+
+// HoldRefillReservation takes an accepted independent time generation or a
+// byte addition against the existing termination. No output has used it yet.
+func (c Channel) HoldRefillReservation(release func() error, replacesTime bool) error {
+	if c.capacity == nil || release == nil {
+		return errors.New("missing refill reservation")
+	}
+	o := c.capacity
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := c.checkPaymentLocked(); err != nil {
+		return err
+	}
+	if o.current.work == nil {
+		return errors.New("missing paid predecessor")
+	}
+	if replacesTime {
+		o.retiring, o.current = o.current, paidCoverage{work: release}
+	} else {
+		o.retiring.addition, o.current.addition = o.current.addition, release
+	}
+	return nil
+}
+
+// A new, distinct request has been read in full by the same sole reader.
+// The previous control worker completed its serialized physical reply before
+// this worker could start. Thus earlier writes and the last overlapping read
+// have joined. An in-flight repeat never reaches this point.
+func (o *admissionRetirement) joinPrevious() error {
+	o.mu.Lock()
+	prior, err := o.retiring, o.returnErr
+	o.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	err = prior.release()
+	o.mu.Lock()
+	o.retiring = paidCoverage{}
+	o.returnErr = err
+	o.mu.Unlock()
+	return err
 }
 
 func (r *reservationReturn) request() error {
@@ -182,8 +247,14 @@ func (o *admissionRetirement) finish() error {
 			pending = append(pending, r)
 		}
 	}
+	retiring, current := o.retiring, o.current
+	o.retiring, o.current = paidCoverage{}, paidCoverage{}
+	err := o.returnErr
 	o.mu.Unlock()
-	var err error
+	err = errors.Join(err, retiring.release(), current.release())
+	o.mu.Lock()
+	o.returnErr = err
+	o.mu.Unlock()
 	for _, r := range pending {
 		err = errors.Join(err, r.request())
 	}

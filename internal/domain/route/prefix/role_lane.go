@@ -2,6 +2,7 @@ package prefix
 
 import (
 	"context"
+	"errors"
 	"net"
 	"time"
 
@@ -35,7 +36,7 @@ func (p *Prefix) openRoleLane(ctx, caller context.Context, recipient network.Ret
 // handshake and the retained connection; end bounds the HELLO. A connection is
 // returned only once it has been retained, including after a later failure, so
 // its owner closes it on every path.
-func (p *Prefix) presentRoleLane(ctx, caller context.Context, lane *framing.Lane, authority role.Authority, member network.Member, purpose ardp.Purpose, end, setup time.Time, bootstrap bool, presenter ...role.Presentation) (net.Conn, ardp.Hello, error) {
+func (p *Prefix) presentRoleLane(ctx, caller context.Context, lane *framing.Lane, authority role.Authority, member network.Member, purpose ardp.Purpose, end, setup, first time.Time, bootstrap bool, presenter ...role.Presentation) (net.Conn, ardp.Hello, error) {
 	open := roletls.OpenRole
 	if purpose == ardp.PurposeDataJoin {
 		open = roletls.OpenJoinRole
@@ -51,6 +52,20 @@ func (p *Prefix) presentRoleLane(ctx, caller context.Context, lane *framing.Lane
 	hello, err := authority.FreshHello(end, purpose, false)
 	if err != nil {
 		return conn, ardp.Hello{}, err
+	}
+	if !first.IsZero() {
+		if purpose != ardp.PurposeDataJoin || !first.Before(end) || setup.After(first) || p.config.PresentTransfer == nil || p.config.ForwardInterval != 0 {
+			return conn, ardp.Hello{}, errors.New("invalid initial JOIN payment")
+		}
+		hello.FirstUntil = first
+	} else if purpose == ardp.PurposeDataJoin && p.config.ForwardInterval != 0 {
+		paid := framing.MinDeadline(p.entry.PaidUntil(), p.interior.PaidUntil())
+		if paid.Before(end) {
+			hello.FirstUntil = paid
+		}
+		if setup.After(hello.InitialEnd()) {
+			return conn, ardp.Hello{}, errors.New("JOIN setup exceeds paid parents")
+		}
 	}
 	present := p.config.Present
 	if len(presenter) == 1 && presenter[0] != nil {

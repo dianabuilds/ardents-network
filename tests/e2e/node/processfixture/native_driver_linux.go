@@ -101,7 +101,13 @@ func (process *NativeProcess) Stop(t *testing.T, refusedExchange ...bool) {
 		return
 	}
 	if !process.Signaled {
-		if err := exec.Command("systemctl", "kill", "--kill-whom=main", "--signal=SIGINT", process.Unit).Run(); err != nil {
+		var err error
+		if process.Unit == "" {
+			err = process.Command.Process.Signal(os.Interrupt)
+		} else {
+			err = exec.Command("systemctl", "kill", "--kill-whom=main", "--signal=SIGINT", process.Unit).Run()
+		}
+		if err != nil {
 			t.Fatal("original Node unavailable before explicit stop", err, process.Diagnostic.String())
 		}
 		process.Signaled = true

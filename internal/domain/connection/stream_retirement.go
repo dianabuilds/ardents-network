@@ -38,6 +38,7 @@ func (stream *Stream) settleLocked() {
 		return
 	}
 	if !stream.settled {
+		stream.closeCutoff = stream.terminalCloseCutoffLocked()
 		stream.settled = true
 		close(stream.settledDone)
 		stream.signalLocked()
@@ -51,18 +52,67 @@ func (stream *Stream) settleLocked() {
 
 func (stream *Stream) watchLifetime() {
 	defer close(stream.watcherDone)
-	select {
-	case <-stream.ctx.Done():
-	case <-stream.settledDone:
-		timer := time.NewTimer(time.Until(time.Unix(stream.owner.identity.NoNewRecoveryAfter, 0)))
+	// The original watcher owns both the immutable recovery-independent
+	// settlement snapshot and at most one exact retry on an active generation.
+	for {
+		stream.mu.Lock()
+		if stream.ctx.Err() != nil {
+			stream.mu.Unlock()
+			break
+		}
+		var wake time.Time
+		now := time.Now()
+		if stream.settled {
+			cutoff := stream.closeCutoff
+			if cutoff == 0 {
+				cutoff = stream.owner.identity.NoNewRecoveryAfter
+			}
+			wake = time.Unix(cutoff, 0)
+			if !now.Before(wake) {
+				stream.sealRetirementLocked(errors.Join(errTerminalCloseMissing, context.DeadlineExceeded))
+			}
+		} else if end := stream.effectiveEndLocked(); end != 0 {
+			wake = time.Unix(end, 0)
+			if !now.Before(wake) {
+				stream.sealRetirementLocked(context.DeadlineExceeded)
+			} else if records := stream.records; records != nil && !records.retiring {
+				t := &records.service
+				if !t.retryAt.IsZero() {
+					if now.Before(t.retryAt) {
+						wake = t.retryAt
+					} else {
+						t.retryAt = time.Time{}
+						if !t.repeated && t.offer.Sequence != 0 && t.decision.Sequence == 0 {
+							offer := t.offer
+							t.output = wire.Record{Offer: &offer}
+							t.repeated = true
+							stream.notifyLocked(recordWriteReady)
+						}
+					}
+				}
+			}
+		}
+		changed := stream.changeLocked(serviceClockChanged)
+		settled := stream.settledDone
+		if stream.settled {
+			settled = nil
+		}
+		stream.mu.Unlock()
+		var timer *time.Timer
+		var tick <-chan time.Time
+		if !wake.IsZero() {
+			timer = time.NewTimer(time.Until(wake))
+			tick = timer.C
+		}
 		select {
 		case <-stream.ctx.Done():
-		case <-timer.C:
-			stream.mu.Lock()
-			stream.sealRetirementLocked(errors.Join(errTerminalCloseMissing, context.DeadlineExceeded))
-			stream.mu.Unlock()
+		case <-settled:
+		case <-changed:
+		case <-tick:
 		}
-		timer.Stop()
+		if timer != nil {
+			timer.Stop()
+		}
 	}
 	stream.retire()
 }
@@ -315,4 +365,34 @@ func recoveryFailure(cause, outcome error) error {
 		return outcome
 	}
 	return errors.Join(outcome, originalAttachmentFailure{cause: cause})
+}
+
+func (stream *Stream) effectiveEndLocked() int64 {
+	if stream.owner == nil {
+		return 0
+	}
+	end := stream.owner.identity.WorkSafetyNotAfter
+	if stream.records != nil && stream.records.generation == 1 {
+		t := &stream.records.service
+		end = max(end, min(t.last.Until, t.covered))
+	}
+	return end
+}
+
+// Only a completed Service turn with independently paid coverage can move
+// the wait for CLOSE. Recovery always uses the original immutable cutoff.
+func (stream *Stream) terminalCloseCutoffLocked() int64 {
+	identity := stream.owner.identity
+	cutoff := identity.NoNewRecoveryAfter
+	if stream.records == nil || cutoff <= 0 || identity.WorkSafetyNotAfter < cutoff {
+		return cutoff
+	}
+	covered := min(stream.records.service.last.Until, stream.records.service.covered)
+	if covered <= identity.WorkSafetyNotAfter {
+		return cutoff
+	}
+	if end, ok := stream.ctx.Deadline(); ok {
+		covered = min(covered, end.Unix())
+	}
+	return covered - (identity.WorkSafetyNotAfter - cutoff)
 }

@@ -48,37 +48,51 @@ func (p *Publisher) NextStream(ctx context.Context, contract executionruntime.St
 			p.config.Operation.RetainCleanup(stream.JoinedCleanup())
 		}
 	}()
-	if err := p.retainStream(ctx, stream); err != nil {
+	logical, revision, err := stream.PublisherContext()
+	if err != nil {
 		return nil, err
+	}
+	if err := p.check(ctx); err != nil {
+		return nil, err
+	}
+	streamContext := stream.Context()
+	var current *registrationPair
+	if err := p.responderScope.Commit(func(checkOriginal func() error) error {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if err := errors.Join(ctx.Err(), p.ctx.Err(), streamContext.Err(), p.lifetime.Context().Err(), p.config.Operation.CheckPublisher(), checkOriginal()); err != nil {
+			return err
+		}
+		var err error
+		current, err = p.retainStream(logical, stream)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	go p.watchConnection(logical, stream)
+	if current != nil && p.config.Responder.PresentTransfer != nil && current.receipt.Facts().Revision > revision && current.check(p, ctx) == nil {
+		p.mu.Lock()
+		valid := p.current == current && p.acceptingPair(current, time.Now()) && p.connections[logical] == stream && ctx.Err() == nil && p.ctx.Err() == nil
+		p.mu.Unlock()
+		if valid {
+			stream.OfferRegistration(current.recipient)
+		}
 	}
 	return stream, nil
 }
 
-func (p *Publisher) retainStream(ctx context.Context, stream *connection.Stream) error {
-	logical, err := stream.PublisherContext()
-	if err != nil {
-		return err
+// Called inside the Responder handoff with p.mu held. The returned pair is
+// only a candidate. The recipient and stream recheck it outside the locks.
+func (p *Publisher) retainStream(logical [32]byte, stream *connection.Stream) (*registrationPair, error) {
+	if p.closed || p.connections[logical] != nil || len(p.connections) >= maximumPublicationTransfers {
+		return nil, errors.New("publisher logical stream is retired or already retained")
 	}
-	if err := p.check(ctx); err != nil {
-		return err
+	p.connections[logical] = stream
+	p.connectionUsers.Add(1)
+	if p.acceptingPair(p.current, time.Now()) {
+		return p.current, nil
 	}
-	if err := p.responderScope.Commit(func(checkOriginal func() error) error {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if p.closed || p.connections[logical] != nil || len(p.connections) >= maximumPublicationTransfers {
-			return errors.New("publisher logical stream is retired or already retained")
-		}
-		if err := errors.Join(ctx.Err(), p.ctx.Err(), stream.Context().Err(), p.lifetime.Context().Err(), p.config.Operation.CheckPublisher(), checkOriginal()); err != nil {
-			return err
-		}
-		p.connections[logical] = stream
-		p.connectionUsers.Add(1)
-		return nil
-	}); err != nil {
-		return err
-	}
-	go p.watchConnection(logical, stream)
-	return nil
+	return nil, nil
 }
 
 // stoppedAcquisition identifies only this owner's idle acquisition retirement.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
@@ -142,4 +143,41 @@ func AuthenticatePublisher(ctx context.Context, operation *executionruntime.Oper
 	}
 	owner.key, owner.exporter = key, exporter
 	return owner, nil
+}
+
+// OfferRegistration queues a proposal only. The Publisher calls it after
+// committing Store's acknowledgement of the same signed Publication.
+func (s *Stream) OfferRegistration(recipient *instance.Recipient) {
+	if s == nil || s.self != s || s.owner == nil || s.owner.role != wire.RolePublisher {
+		return
+	}
+	if !s.continuous || s.owner.publisherJoin.RetentionEnd().Unix() <= s.owner.identity.WorkSafetyNotAfter {
+		return
+	}
+	revision, expiry, err := s.owner.service.RegistrationBound(recipient)
+	if err != nil {
+		return
+	}
+	until := min(expiry, s.owner.publisherJoin.RetentionEnd().Unix())
+	err = s.commit(func() error {
+		if s.settled || s.records.generation != 1 || s.records.retiring || until <= s.effectiveEndLocked() {
+			return nil
+		}
+		t := &s.records.service
+		if revision <= s.recipientRevision || revision <= t.last.Revision || t.offer.Sequence != 0 || t.output.Receipt != nil {
+			return nil
+		}
+		if err := t.propose(s.serviceBaseLocked(), revision, until, time.Now().Unix()); err != nil {
+			return err
+		}
+		s.notifyLocked(recordWriteReady)
+		return nil
+	})
+	if err != nil {
+		s.mu.Lock()
+		if !s.closing {
+			s.sealRetirementLocked(err)
+		}
+		s.mu.Unlock()
+	}
 }

@@ -160,7 +160,7 @@ func (p *Prefix) exchangePermissionOrBatch(caller context.Context, end time.Time
 	if err != nil {
 		return err
 	}
-	conn, hello, err := p.presentRoleLane(ctx, caller, lane, authority, member, purpose, end, end, p.bootstrap, batch.Present)
+	conn, hello, err := p.presentRoleLane(ctx, caller, lane, authority, member, purpose, end, end, time.Time{}, p.bootstrap, batch.Present)
 	if conn != nil {
 		defer func() { result = errors.Join(result, conn.Close()) }()
 	}

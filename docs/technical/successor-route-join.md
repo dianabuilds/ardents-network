@@ -217,7 +217,7 @@ The original lane lends it to one writer at a time for one bounded TLS write.
 TLS clears the used bytes before returning the borrow. The Session interrupts
 and joins its writers, then clears and drops the whole buffer before returning
 the original reservation. [ADR-0139](../adr/0139-expand-the-funded-data-join-receive-window.md)
-pins the version 2 data JOIN ALPN before presenting JOIN admission. The version 2
+defines the funded receive window. The [current ALPN](protected-route-protocol.md) pins the lease edition before presentation. The version 2
 JOIN and RESULT bind the exact offers. Setup, control,
 headers, data and terminal traffic count toward paid allowance. CREDIT returns
 only after consumption. [ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md)
@@ -225,7 +225,37 @@ permits one in-flight class-2 ADMIT per active side on lane zero. The receiving
 owner holds additional Hosting capacity before durable spend and acknowledges
 only on the requesting side after restoring its allowance at the request's
 accounting position. The paired credit, original deadline and charged
-traffic survive the exchange. Forwarding parents keep their own paid accounts.
+traffic survive that ADMIT exchange. Forwarding parents keep their own paid accounts.
+
+For a delegated continuous transfer each Endpoint may retain its own
+independently checked physical ceiling at the initial opening. The first
+JOIN payment ends at the exact original Service bound. Both binding checks
+still require equality of that first end and the setup deadline. The
+opposite side need not have the same physical ceiling. A Service receipt
+uses the existing funding turn to cover the requested end before its write.
+A concurrent byte refill must finish first. Skip a paid leg only after
+checking its liveness and binding. A repeated covered end spends nothing.
+No payment changes either original physical ceiling or the recovery cutoff.
+
+A shorter initial Forward payment on a delegated opening leaves the original
+HELLO and OPEN bounds intact. For periodic payment the holder checks at
+a lead time equal to the smaller of half the requested interval and
+120 seconds before expiry. It confirms Entry, Interior and its own JOIN side in that order.
+Neither the opposite side nor a child can pay a parent. Each side requires
+its own FORWARD_RECEIPT. A time-only request leaves all existing byte
+charges intact. The [wire contract](protected-route-protocol.md) defines
+the single exact retransmission and the end of an unresolved exchange.
+Cancellation joins the selected exchange before returning its reservations.
+
+Receiver keeps the current Grant and at most one predecessor on each role
+channel even without provider accounting. Before redeeming a distinct next
+request, the sole reader has consumed that request and the previous worker
+has finished its serialized physical reply. Earlier writes and the overlapping
+read have therefore joined. Receiver can now return the predecessor's
+superseded coverage. A replay cannot advance this boundary. A failed return
+blocks the next spend. If there is no such boundary, final channel shutdown
+joins the physical users before return. Lane storage, JOIN position and
+channel registration survive every payment change.
 
 An Endpoint can drain JOIN bytes accepted and debited by its framing reader
 while its Forwarding allowance is being replenished. An empty read prepares
@@ -250,6 +280,15 @@ larger envelope can replace the same Session's smaller idle block, for example
 when bulk traffic follows TLS handshake records. The charge returns on reuse,
 replacement, competing capacity demand, or after the owning Session's writers
 join on close.
+
+A matching Forward refusal with a successful authority check settles the
+funding attempt without a grant. Keep the decision on this JOIN. A concurrent
+or later coverage request still observes the refusal. Reads, BYTES and
+CREDIT can use the previous paid bounds without starting another exchange.
+Exhaustion still stops output. A refusal alone does not fail retirement.
+Cancellation, loss of authority, missing receipts and independent failures
+remain errors.
+
 Close cancels and joins the original funding attempt before returning the
 parent and retains an independent funding failure in the joined work result.
 After the initiator completes its Service Terminal exchange, it seals new

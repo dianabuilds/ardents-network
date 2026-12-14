@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -35,9 +34,12 @@ type Config struct {
 	// PresentParentRefill optionally presents on this exact live Prefix.
 	// Initial opens and terminal roles continue to use Present.
 	PresentParentRefill func(context.Context, ardp.Hello, *Prefix) ([]byte, error)
-	Deadline            time.Time
-	Release             func() error
-	HoldRefill          func(context.Context, uint64) (func() error, error)
+	// PresentTransfer funds only a parent or JOIN side of an already joined stream.
+	PresentTransfer func(context.Context, ardp.Hello, *Prefix) ([]byte, error)
+	Deadline        time.Time
+	ForwardInterval time.Duration
+	Release         func() error
+	HoldRefill      func(context.Context, uint64) (RefillHold, error)
 }
 
 // NetworkObserver binds the same observation operation, including its
@@ -54,39 +56,40 @@ func NewNetworkObserver(current func() (network.RuntimeView, error)) *NetworkObs
 // fake terminal workload. Its accepted result means both exact roles admitted
 // fresh authenticated channels; Close retains one joined terminal result.
 type Prefix struct {
-	fundingTurn               chan struct{} // lifetimeMu initializes the shared original-parent funding turn.
-	self                      *Prefix
-	bootstrap                 bool
-	queues                    *framing.Budget
-	entry, interior           *framing.Session
-	entryHello, interiorHello ardp.Hello
-	refills                   map[*prefixRefill]struct{}
-	refillReturns             []func() error
-	child                     *framing.Lane
-	ctx                       context.Context
-	caller                    context.Context
-	cancel                    context.CancelFunc
-	done                      chan struct{}
-	closing                   chan struct{}
-	once                      sync.Once
-	sealOnce                  sync.Once
-	err                       error
-	cleanupErr                error
-	cleanupJoined             atomic.Bool
-	release                   func() error
-	config                    Config
-	lifetimeMu                sync.Mutex
-	borrows                   map[*Borrow]struct{}
-	setups                    map[*prefixOpening]struct{}
-	openings                  sync.WaitGroup
-	activity                  chan struct{}
-	source                    *Prefix
-	responders                map[*Prefix]struct{}
-	stopSource                func() bool
-	sourceStopped             chan struct{}
-	openingConn               net.Conn
-	openingErr                error
-	observation               *prefixObservation
+	fundingTurn                   chan struct{} // lifetimeMu initializes the shared original-parent funding turn.
+	self                          *Prefix
+	bootstrap                     bool
+	queues                        *framing.Budget
+	entry, interior               *framing.Session
+	entryHello, interiorHello     ardp.Hello
+	entryBinding, interiorBinding [32]byte
+	refills                       map[*prefixRefill]struct{}
+	activeRefill, pendingRefill   RefillHold
+	child                         *framing.Lane
+	ctx                           context.Context
+	caller                        context.Context
+	cancel                        context.CancelFunc
+	done                          chan struct{}
+	closing                       chan struct{}
+	once                          sync.Once
+	sealOnce                      sync.Once
+	err                           error
+	cleanupErr                    error
+	cleanupJoined                 atomic.Bool
+	release                       func() error
+	config                        Config
+	lifetimeMu                    sync.Mutex
+	borrows                       map[*Borrow]struct{}
+	setups                        map[*prefixOpening]struct{}
+	openings                      sync.WaitGroup
+	activity                      chan struct{}
+	source                        *Prefix
+	responders                    map[*Prefix]struct{}
+	stopSource                    func() bool
+	sourceStopped                 chan struct{}
+	openingConn                   net.Conn
+	openingErr                    error
+	observation                   *prefixObservation
 }
 
 // prefixObservation schedules background supervision after the last complete
@@ -243,6 +246,9 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 			}
 		}
 	}()
+	if d := config.ForwardInterval; d != 0 && (bootstrapMode || config.PresentTransfer == nil || config.HoldRefill == nil || d < 2*time.Second || d%time.Second != 0 || d > admission.ForwardClass.Lifetime()) {
+		return nil, errors.New("unsupported Forward payment interval")
+	}
 	queueBytes, allowance := uint64(4<<20), admission.ForwardClass.ByteLimit()-role.AdmissionWireBytes
 	if bootstrapMode {
 		queueBytes, allowance = 256<<10, bootstrap.LaneBytes-(3*ardp.HeaderSize+209+1+5)
@@ -309,6 +315,7 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 		return nil, err
 	}
 	h, err := a.FreshHello(config.Deadline, ardp.PurposeForwarding, false)
+	h.FirstUntil = p.firstPayment(h.Deadline)
 	if err == nil {
 		err = presentForwardingParent(childContext, ctx, conn, a, h, config.Present, entryReceive)
 	}
@@ -326,7 +333,13 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 	if err := errors.Join(stopSetup(), setup.Err(), ctx.Err(), childContext.Err()); err != nil {
 		return nil, err
 	}
-	p.entry = framing.Prepare(childContext, conn, config.Deadline, allowance, check, false, queues, framing.Handlers{})
+	if config.PresentTransfer != nil {
+		p.entryBinding, err = role.Binding(conn, h)
+		if err != nil {
+			return nil, err
+		}
+	}
+	p.entry = framing.Prepare(childContext, conn, config.Deadline, allowance-h.PaymentBytes(), check, false, queues, framing.Handlers{RenewableForward: !h.FirstUntil.IsZero(), FirstUntil: h.FirstUntil})
 	if entryReceive != nil {
 		if err := p.entry.UseForwardingReceive(entryReceive); err != nil {
 			return nil, err
@@ -350,6 +363,7 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 		return nil, err
 	}
 	h, err = a.FreshHello(config.Deadline, ardp.PurposeForwarding, false)
+	h.FirstUntil = p.entryHello.FirstUntil
 	if err == nil {
 		err = presentForwardingParent(childContext, ctx, secured, a, h, config.Present, interiorReceive)
 	}
@@ -365,7 +379,13 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 	if err := secured.SetDeadline(config.Deadline); err != nil {
 		return nil, err
 	}
-	p.interior = framing.Prepare(childContext, transport.Retain(secured), config.Deadline, allowance, check, false, queues, framing.Handlers{})
+	if config.PresentTransfer != nil {
+		p.interiorBinding, err = role.Binding(secured, h)
+		if err != nil {
+			return nil, err
+		}
+	}
+	p.interior = framing.Prepare(childContext, transport.Retain(secured), config.Deadline, allowance-h.PaymentBytes(), check, false, queues, framing.Handlers{RenewableForward: !h.FirstUntil.IsZero(), FirstUntil: h.FirstUntil})
 	if interiorReceive != nil {
 		if err := p.interior.UseForwardingReceive(interiorReceive); err != nil {
 			return nil, err
@@ -558,11 +578,14 @@ func (p *Prefix) closeOpening() error {
 		physical = errors.Join(physical, p.entry.PhysicalFailure())
 	}
 	if p.release != nil {
-		for _, release := range slices.Backward(p.refillReturns) {
-			cleanup := release()
-			joined = errors.Join(joined, cleanup)
-			physical = errors.Join(physical, cleanup)
+		for _, held := range []RefillHold{p.pendingRefill, p.activeRefill} {
+			if held != nil {
+				cleanup := held.ReturnThroughOriginal()
+				joined = errors.Join(joined, cleanup)
+				physical = errors.Join(physical, cleanup)
+			}
 		}
+		p.pendingRefill, p.activeRefill = nil, nil
 		cleanup := p.release()
 		joined = errors.Join(joined, cleanup)
 		physical = errors.Join(physical, cleanup)

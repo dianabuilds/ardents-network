@@ -11,6 +11,7 @@ import (
 // schema or a permission. Each real owner independently validates its inputs.
 type Plan struct {
 	Permission                                                                      PermissionProvider
+	ForwardInterval                                                                 time.Duration // zero uses the entire available opening
 	EntryRoot, InteriorRoot, SourceInteriorRoot, ResponderInteriorRoot, HostingRoot string
 	Domain                                                                          uint8
 	Deadline                                                                        time.Time

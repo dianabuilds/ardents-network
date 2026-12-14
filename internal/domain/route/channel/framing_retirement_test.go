@@ -38,6 +38,11 @@ func nestedRetirementTLSPhysical(t *testing.T, decorate func(net.Conn) net.Conn)
 	b := New(t.Context(), peer, end, 32<<20, nil, false, &Budget{maximum: 64 << 20}, nil)
 	t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
 	al, bl := lifecycleLane(t, a, 1), lifecycleLane(t, b, 1)
+	secured, server := secureRetirementPair(t, al, bl, end)
+	return al, bl, secured, server
+}
+func secureRetirementPair(t *testing.T, al, bl *Lane, end time.Time) (*tls.Conn, *tls.Conn) {
+	t.Helper()
 	public, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +81,7 @@ func nestedRetirementTLSPhysical(t *testing.T, decorate func(net.Conn) net.Conn)
 	if err := lifecycleResult(t, accepted); err != nil {
 		t.Fatal(err)
 	}
-	return al, bl, secured, server
+	return secured, server
 }
 
 func waitFramingState(t *testing.T, l *Lane, want func() bool) {

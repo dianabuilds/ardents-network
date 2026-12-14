@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"github.com/dianabuilds/ardents-network/internal/domain/connection"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/introduction"
@@ -114,6 +115,7 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 	if err := pair.check(p, ctx); err != nil {
 		return "", err
 	}
+	var live []*connection.Stream
 	stopOnError := false
 	err = source.Commit(func(checkSource func() error) error {
 		p.mu.Lock()
@@ -125,9 +127,25 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 			return err
 		}
 		return pair.registration.CommitReceipt(pair.receipt, func() error {
-			err := p.switchPairLocked(pair)
-			stopOnError = err != nil
-			return err
+			now := time.Now()
+			if p.current != nil {
+				prior := p.current
+				cutoff := prior.cutoff
+				if bound := now.Add(60 * time.Second); bound.Before(cutoff) {
+					cutoff = bound
+				}
+				// Seal the private accepting boundary synchronously with the first
+				// switch. Timer scheduling/physical join may be late; neither can
+				// extend this recipient's authority or change its signed expiry.
+				if err := prior.recipient.LimitAcceptance(cutoff); err != nil {
+					stopOnError = true
+					return err
+				}
+				prior.cutoff = cutoff
+				p.predecessor = prior
+			}
+			live = p.switchPairLocked(pair, now, pair.receipt.Facts().Expiry)
+			return nil
 		})
 	})
 	if err != nil {
@@ -140,45 +158,35 @@ func (p *Publisher) publish(ctx context.Context, replace bool) (string, error) {
 	case p.wake <- struct{}{}:
 	default:
 	}
+	if len(live) > 0 && p.config.Responder.PresentTransfer != nil {
+		if err := pair.check(p, ctx); err != nil {
+			return "", err
+		}
+		for _, stream := range live {
+			// A stopped transfer cannot revoke a successfully registered pair.
+			stream.OfferRegistration(pair.recipient)
+		}
+	}
 	return p.Link(ctx)
 }
 
-// The Publisher mutex and the candidate's exact receipt seal are held.
-func (p *Publisher) switchPairLocked(pair *registrationPair) error {
-	now := time.Now()
-	if p.current != nil {
-		prior := p.current
-		cutoff := prior.cutoff
-		if bound := now.Add(60 * time.Second); bound.Before(cutoff) {
-			cutoff = bound
-		}
-		// Seal the private accepting boundary synchronously with the first
-		// switch. Timer scheduling/physical join may be late; neither can
-		// extend this recipient's authority or change its signed expiry.
-		if err := prior.recipient.LimitAcceptance(cutoff); err != nil {
-			return err
-		}
-		prior.cutoff = cutoff
-		p.predecessor = prior
-	}
-	pair.firstACK, pair.cutoff = now, pair.receipt.Facts().Expiry
+// The Publisher mutex and the candidate receipt seal are held. Capture
+// the exact pre-switch users here. Later admissions see this same pair in
+// retainStream instead. No Connection calls run under either barrier.
+func (p *Publisher) switchPairLocked(pair *registrationPair, now, expiry time.Time) []*connection.Stream {
+	pair.firstACK, pair.cutoff = now, expiry
 	p.current, p.pending = pair, nil
-	return nil
+	live := make([]*connection.Stream, 0, len(p.connections))
+	for _, s := range p.connections {
+		live = append(live, s)
+	}
+	return live
 }
 
 // Only the first Receipt can establish that the candidate retired at this
 // boundary. An observation failure may race with a later registration stop.
 func (p *Publisher) preparePair(pair *registrationPair, revision uint64, initial bool) (retiredBeforeReceipt bool, err error) {
-	value := p.credential.Delegation()
-	end := time.Now().Add(600 * time.Second).UTC().Truncate(time.Second)
-	for _, bound := range []time.Time{p.config.Deadline, value.NotAfter, p.config.Duty.RecordValidUntil, p.config.Duty.Epoch.ValidUntil} {
-		if bound.Before(end) {
-			end = bound.UTC().Truncate(time.Second)
-		}
-	}
-	if bound, ok := pair.ctx.Deadline(); ok && bound.Before(end) {
-		end = bound.UTC().Truncate(time.Second)
-	}
+	end := p.config.registrationEnd(pair.ctx, p.credential.Delegation().NotAfter)
 	registration, err := introduction.Register(pair.ctx, p.config.Introduction, introduction.RegistrationConfig{Duty: p.config.Duty, Revision: revision, Deadline: end})
 	if err != nil {
 		return false, err
@@ -247,4 +255,19 @@ func (p *Publisher) refusePreparation(pair, current *registrationPair, retiredBe
 		return errors.Join(cause, err)
 	}
 	return cause
+}
+
+// registrationEnd bounds one REGISTER, including a replacement. A fresh
+// interval cannot move the enclosing operation or the original Route.
+func (config *Config) registrationEnd(ctx context.Context, credentialEnd time.Time) time.Time {
+	end := time.Now().Add(600 * time.Second).UTC().Truncate(time.Second)
+	for _, bound := range []time.Time{config.Deadline, credentialEnd, config.Duty.RecordValidUntil, config.Duty.Epoch.ValidUntil} {
+		if bound.Before(end) {
+			end = bound.UTC().Truncate(time.Second)
+		}
+	}
+	if bound, ok := ctx.Deadline(); ok && bound.Before(end) {
+		end = bound.UTC().Truncate(time.Second)
+	}
+	return end
 }

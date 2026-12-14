@@ -237,31 +237,40 @@ func RunRouteReceive(ctx context.Context, args []string, out, diagnostic io.Writ
 			if err != nil {
 				return receiving.Grant{}, err
 			}
-			return admissionOwner.Accept(ctx, class, raw, c.Hello.Deadline, func() (func() error, error) {
+			return admissionOwner.Accept(ctx, class, raw, c.Hello.InitialEnd(), func() (func() error, error) {
 				limit := class.ByteLimit()
-				reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: c.Hello.Deadline, HoldUntil: c.Hello.Deadline.Add(5 * time.Second), RequiredWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit}})
+				reservation, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: c.Hello.InitialEnd(), HoldUntil: c.Hello.InitialEnd().Add(5 * time.Second), RequiredWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit}})
 				if err != nil {
 					return nil, err
 				}
 				if c.Hello.Purpose.AdmissionService() {
 					return nodeadmission.HoldIssuerReservation(c, reservation)
 				}
+				if class != admission.ForwardClass {
+					return c.HoldReservation(reservation.ReleaseJoined)
+				}
 				reservationMu.Lock()
 				reservations[c] = reservation
 				reservationMu.Unlock()
-				return c.HoldReservation(func() error {
+				return c.HoldForwardReservation(func() error {
 					reservationMu.Lock()
 					delete(reservations, c)
 					reservationMu.Unlock()
-					return reservation.ReleaseJoined()
-				})
+					return nil
+				}, reservation.ReleaseJoined)
 			})
 		},
-		Refill: func(ctx context.Context, c routereceiver.Channel, original receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
+		Refill: func(ctx context.Context, c routereceiver.Channel, original receiving.Grant, remaining uint64, raw []byte, request receiving.ForwardRenewal) (receiving.Grant, error) {
 			reservationMu.Lock()
 			held := reservations[c]
 			reservationMu.Unlock()
-			return nodeadmission.RefillChannel(ctx, c, original, remaining, raw, admissionOwner, budget, held)
+			grant, next, err := nodeadmission.RenewChannel(ctx, c, original, remaining, raw, request, admissionOwner, budget, held)
+			if next != nil {
+				reservationMu.Lock()
+				reservations[c] = next
+				reservationMu.Unlock()
+			}
+			return grant, err
 		}})
 	if err != nil {
 		return 1

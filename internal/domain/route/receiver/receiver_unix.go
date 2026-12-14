@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/receiving"
@@ -675,7 +676,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	var grant receiving.Grant
 	var s *framing.Session
 	var untrackAccepted func()
-	var additions []receiving.Grant
+	var previous receiving.Grant
 	var releaseIssuer func()
 	var releaseDescriptor func()
 	var ordinaryIssuer, issuerComplete bool
@@ -713,11 +714,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		} else {
 			result = errors.Join(result, conn.Close())
 		}
-		var additionalErr error
-		for i := len(additions) - 1; i >= 0; i-- {
-			additionalErr = errors.Join(additionalErr, additions[i].Release())
-		}
-		releaseErr := errors.Join(additionalErr, capacity.finish(), grant.Release())
+		releaseErr := errors.Join(previous.Release(), grant.Release(), capacity.finish())
 		r.record(releaseErr)
 		result = errors.Join(result, releaseErr)
 		if releaseIssuer != nil {
@@ -730,11 +727,11 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	if err != nil {
 		return err
 	}
-	if h.Deadline.Before(end) {
+	if h.InitialEnd().Before(end) {
 		var cancel context.CancelFunc
-		wait, cancel = context.WithDeadline(wait, h.Deadline)
+		wait, cancel = context.WithDeadline(wait, h.InitialEnd())
 		defer cancel()
-		if err := conn.SetDeadline(h.Deadline); err != nil {
+		if err := conn.SetDeadline(h.InitialEnd()); err != nil {
 			return err
 		}
 	}
@@ -760,6 +757,10 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 			return err
 		}
 	}
+	if !h.FirstUntil.IsZero() && (first.Kind == ardp.KindBootstrap || r.config.Refill == nil) {
+		clear(first.Body)
+		return errors.New("short Forward payment requires a renewable role")
+	}
 	if first.Kind == ardp.KindBootstrap {
 		defer clear(first.Body)
 		if first.Body[0] != 2 {
@@ -784,14 +785,35 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		return err
 	}
 	if outer != nil {
-		if err := outer.Admit(h.Deadline); err != nil {
+		if err := outer.Admit(h.InitialEnd()); err != nil {
 			return err
 		}
 	}
 	if err := framing.Accept(conn); err != nil {
 		return err
 	}
-	check := func() error { _, err := r.config.Authority.Hello(h, false); return err }
+	var successorEnd atomic.Pointer[time.Time]
+	var delegated bool
+	if h.Purpose == ardp.PurposeForwarding || h.Purpose == ardp.PurposeDataJoin {
+		view, _, err := r.config.Authority.ObserveHello(h, false)
+		if err != nil {
+			return err
+		}
+		delegated = view.AuthorizationNodeID() != [32]byte{}
+	}
+	// Keep the immutable HELLO for binding and OPEN. Only paid effects
+	// follow the confirmed interval, including after the first cutover.
+	authorityHello := h
+	authorityHello.FirstUntil = time.Time{}
+	check := func() error {
+		active := authorityHello
+		active.Deadline = h.InitialEnd()
+		if end := successorEnd.Load(); end != nil {
+			active.Deadline = *end
+		}
+		_, err := r.config.Authority.Hello(active, false)
+		return err
+	}
 	if err := check(); err != nil {
 		return err
 	}
@@ -824,37 +846,117 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		})
 	}
 	// The original binding contains the verified HELLO and exporter of this
-	// exact role channel. New rights remain held until physical retirement.
+	// exact role channel. Each grant outlives its last physical user.
 	var refill pairing.Refill
+	var renew pairing.Renew
+	var last ardp.ForwardReceipt
 	if r.config.Refill != nil && (h.Purpose == ardp.PurposeForwarding || h.Purpose == ardp.PurposeDataJoin) {
-		currentGrant := grant
-		refill = func(ctx context.Context, remaining uint64, token []byte) (uint64, error) {
+		redeem := func(ctx context.Context, remaining uint64, token []byte, effects receiving.ForwardRenewal) (uint64, error) {
 			if err := errors.Join(ctx.Err(), check()); err != nil {
 				return 0, err
 			}
-			next, err := r.config.Refill(ctx, start, currentGrant, remaining, token)
-			additions = append(additions, next)
-			if err := errors.Join(err, ctx.Err(), check()); err != nil {
+			if err := errors.Join(previous.Release(), capacity.joinPrevious()); err != nil {
+				r.record(err)
 				return 0, err
 			}
-			if next.Allowance().Deadline() != h.Deadline {
+			previous = receiving.Grant{}
+			next, err := r.config.Refill(ctx, start, grant, remaining, token, effects)
+			if next.Allowance().Bytes() != 0 {
+				previous, grant = grant, next
+			}
+			if currentErr := errors.Join(ctx.Err(), check()); currentErr != nil {
+				return 0, currentErr
+			}
+			if err != nil {
+				return 0, err
+			}
+			if !next.Allowance().Deadline().Equal(effects.Until) {
 				return 0, errors.New("route refill horizon differs")
 			}
-			currentGrant = next
 			return next.Allowance().Bytes(), nil
+		}
+		refill = func(ctx context.Context, remaining uint64, raw []byte) (uint64, error) {
+			return redeem(ctx, remaining, raw, receiving.ForwardRenewal{Until: grant.Allowance().Deadline(), RefillBytes: true})
+		}
+		renew = func(ctx context.Context, remaining uint64, frame ardp.Frame) (ardp.ForwardReceipt, bool, error) {
+			if err := errors.Join(ctx.Err(), check()); err != nil {
+				return ardp.ForwardReceipt{}, false, err
+			}
+			request, replay, err := last.CheckNext(frame, start.Binding)
+			if err != nil || replay {
+				return last, replay, err
+			}
+			prior := grant.Allowance().Deadline()
+			if !request.Until.Equal(prior) {
+				// The direct parent has no enclosing OPEN. A nested role must
+				// also fit its independently confirmed enclosing Carrier lane.
+				candidate := authorityHello
+				candidate.Deadline = request.Until
+				_, authorityErr := r.config.Authority.Hello(candidate, false)
+				nestedCovered := outer == nil && opened == nil || outer != nil && opened != nil && !request.Until.After(opened.Deadline) && outer.CheckRoleSuccessor(prior, request.Until) == nil
+				maximum, limited := ctx.Deadline()
+				if request.Until.After(h.Deadline) || !delegated || !nestedCovered || authorityErr != nil || limited && request.Until.After(maximum) {
+					last, err = ardp.RefuseForward(frame, prior)
+					return last, false, err
+				}
+			} else if !request.RefillBytes {
+				last, err = ardp.RefuseForward(frame, prior)
+				return last, false, err
+			}
+			bytes, err := redeem(ctx, remaining, request.Token, receiving.ForwardRenewal{Until: request.Until, RefillBytes: request.RefillBytes})
+			if err != nil {
+				if errors.Is(err, ErrSuccessorCapacity) && ctx.Err() == nil && check() == nil && time.Now().Before(prior) {
+					last, err = ardp.RefuseForward(frame, prior)
+					return last, false, err
+				}
+				return ardp.ForwardReceipt{}, false, err
+			}
+			if !request.Until.Equal(prior) {
+				if outer != nil {
+					if err := outer.InstallRoleSuccessor(prior, request.Until); err != nil {
+						return ardp.ForwardReceipt{}, false, err
+					}
+				}
+				if h.Purpose == ardp.PurposeForwarding {
+					if err := s.InstallForwardTime(prior, request.Until); err != nil {
+						return ardp.ForwardReceipt{}, false, err
+					}
+				}
+				until := request.Until
+				successorEnd.Store(&until)
+			}
+			last, err = ardp.CommitForward(frame, request.Until, bytes)
+			return last, false, err
 		}
 	}
 	if h.Purpose == ardp.PurposeDataJoin {
 		if outer == nil {
 			return errors.New("route JOIN original lane unavailable")
 		}
-		return r.joins.Serve(ctx, conn, h, grant.Allowance().Bytes(), check, capacity.join, outer.InterruptIO, refill)
+		return r.joins.Serve(ctx, conn, h, grant.Allowance().Bytes(), check, capacity.join, outer.InterruptIO, refill, renew)
 	}
-	handlers := framing.Handlers{Open: func(ctx context.Context, l *framing.Lane, body []byte) error {
-		return r.forward(ctx, l, h, body, ardp.OrdinaryChild)
+	handlers := framing.Handlers{RenewableForward: delegated && refill != nil, FirstUntil: h.FirstUntil, Open: func(ctx context.Context, l *framing.Lane, body []byte) error {
+		return r.forward(ctx, l, authorityHello, body, ardp.OrdinaryChild)
 	}}
 	if refill != nil {
 		handlers.ParentControl = func(ctx context.Context, f ardp.Frame, witness, remaining uint64) error {
+			if f.Kind == ardp.KindForwardRenew {
+				receipt, replay, err := renew(ctx, remaining, f)
+				if err != nil {
+					return err
+				}
+				if replay {
+					reply, err := receipt.Frame()
+					if err != nil {
+						return err
+					}
+					return s.WriteParentReceipt(ctx, reply)
+				}
+				return s.AcceptForwardReceipt(ctx, witness, receipt)
+			}
+			if last.Sequence != 0 {
+				return errors.New("unsequenced refill after a forward receipt")
+			}
 			added, err := refill(ctx, remaining, f.Body[1:])
 			if err != nil {
 				return err
@@ -865,7 +967,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 			return errors.Join(ctx.Err(), check())
 		}
 	}
-	s = framing.Prepare(ctx, conn, h.Deadline, grant.Allowance().Bytes()-role.ForwardingAdmissionWireBytes, check, false, r.queues, handlers)
+	s = framing.Prepare(ctx, conn, h.Deadline, grant.Allowance().Bytes()-role.ForwardingAdmissionWireBytes-h.PaymentBytes(), check, false, r.queues, handlers)
 	if outer == nil {
 		untrackAccepted = r.trackAcceptedSession(s)
 	}

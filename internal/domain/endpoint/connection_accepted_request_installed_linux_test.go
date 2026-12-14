@@ -53,7 +53,11 @@ type installedRecoverySpends struct {
 	joinRefillSides         sync.Map     // Local authenticated channel bindings.
 	joinBudget              *hosting.Budget
 	rolloverBoundary        time.Time
-	joinDeadlines           sync.Map // Only used by the installed rollover profile.
+	joinDeadlines           sync.Map // Original local JOIN ends, only for timing controls.
+	observeService          bool
+	serviceProbed           atomic.Bool
+	postProbeRefill         atomic.Bool
+	continuedSides          sync.Map // Each original binding contributes at most one first extension.
 	rolloverBootstrap       sync.Map // [Permission ID, Request ID] to the committed fresh-window batch.
 	rolloverEntryBootstraps atomic.Int32
 	firstJoinRefill         chan struct{}
@@ -67,14 +71,28 @@ type rolloverBootstrapBatch struct {
 }
 
 func (proof *installedRecoverySpends) observeRefill(refill receiver.Refill, id [32]byte) receiver.Refill {
-	return func(ctx context.Context, channel receiver.Channel, original receiving.Grant, remaining uint64, token []byte) (receiving.Grant, error) {
-		grant, err := refill(ctx, channel, original, remaining, token)
+	return func(ctx context.Context, channel receiver.Channel, original receiving.Grant, remaining uint64, token []byte, request receiving.ForwardRenewal) (receiving.Grant, error) {
+		afterProbe := proof.serviceProbed.Load()
+		grant, err := refill(ctx, channel, original, remaining, token, request)
 		if err == nil && id == installedRecoveryRendezvous && channel.Hello.Purpose == ardp.PurposeDataJoin {
 			if !proof.rolloverBoundary.IsZero() {
 				deadline, admitted := proof.joinDeadlines.Load(channel.Binding)
 				if !admitted || grant.Allowance().Deadline() != deadline || original.Allowance().Deadline() != deadline ||
 					time.Now().Before(proof.rolloverBoundary) || !time.Now().Before(proof.rolloverBoundary.Add(time.Hour)) {
 					proof.invalidWindow.Store(true)
+				}
+			}
+			if proof.observeService && !request.RefillBytes && request.Until.After(original.Allowance().Deadline()) {
+				first, ok := proof.joinDeadlines.Load(channel.Binding)
+				if !ok || !grant.Allowance().Deadline().Equal(request.Until) || grant.Allowance().Bytes() != remaining {
+					proof.invalidWindow.Store(true)
+				} else if first == original.Allowance().Deadline() {
+					proof.continuedSides.LoadOrStore(channel.Binding, request.Until)
+				}
+			}
+			if afterProbe && request.RefillBytes {
+				if _, ok := proof.continuedSides.Load(channel.Binding); ok && grant.Allowance().Bytes() > remaining && grant.Allowance().Deadline().After(time.Now()) {
+					proof.postProbeRefill.Store(true)
 				}
 			}
 			proof.joinRefillSides.Store(channel.Binding, struct{}{})
@@ -205,7 +223,7 @@ func (proof *installedRecoverySpends) observeAdmission(admit receiver.Admit, id 
 		selected := id == installedRecoveryRendezvous && channel.Hello.Purpose == ardp.PurposeDataJoin
 		proof.presentations.Observe(selected, channel.Binding, digest, err)
 		if selected && err == nil {
-			if !proof.rolloverBoundary.IsZero() {
+			if proof.observeService || !proof.rolloverBoundary.IsZero() {
 				proof.joinDeadlines.Store(channel.Binding, grant.Allowance().Deadline())
 			}
 			if proof.joinAccepted.Add(1) == 2 {

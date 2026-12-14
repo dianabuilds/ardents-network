@@ -197,6 +197,26 @@ Release seals further additions and returns ErrReservationInUse without
 returning capacity. Copies share the same lifecycle. An uncertain addition or
 return keeps its original failure and prevents a second refund.
 
+For a live Entry refill, Prefix keeps the current addition and at most one
+pending replacement. If more wire charges cross the same request before
+emission, ExtendJoint reserves the extra work against the same original and
+combines its return with the pending addition. It cannot extend time. Once
+the serialized write has completed and the sole reader has consumed the
+reply, Prefix returns the superseded addition with ReleaseJoined. This keeps
+the original open for later work. When the current JOIN funding request
+confirms a refusal, only the unused pending addition returns. The active
+reservation stays in force. A failed return retains its error and owner
+until physical retirement. An incomplete exchange blocks a third addition. Final retirement joins the physical users before transferring any
+remaining returns through the original.
+
+On the receiving side each paid interval owns its work and termination.
+A byte refill replaces only the additional work against that interval.
+A time renewal reserves independent successor coverage, so the preceding
+addition returns before its own work and termination. Receiver retains the
+current and retiring positions until the [physical boundary](successor-route-join.md)
+for each. Returning a reservation changes neither measured usage nor the
+record of a spent Permission.
+
 `JointTraffic` declares maximum Tx, Rx and their shared Total: both component
 maxima fit Total and together cover it. Provider `tx` costs Tx, `rx` costs Rx,
 and `tx+rx` costs Total. This accounts a shared bidirectional workload without

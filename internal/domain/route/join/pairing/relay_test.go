@@ -107,7 +107,7 @@ func TestReadyRefillReplyKeepsTurnDuringRelayOutput(t *testing.T) {
 			},
 		}
 		reply := make(chan error, 1)
-		go func() { reply <- side.acceptRefill(ctx, 0, 1<<20, nil) }()
+		go func() { reply <- side.acceptRefill(ctx, 0, 1<<20, ardp.Frame{Kind: ardp.KindAdmit, Body: []byte{2}}) }()
 		close(<-checks)
 		close(<-checks)
 		first := <-checks

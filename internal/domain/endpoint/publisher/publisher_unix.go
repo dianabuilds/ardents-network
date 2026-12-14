@@ -153,7 +153,13 @@ func (owner *Publisher) publish(caller context.Context, port filetransfer.ByteSt
 		return err
 	}
 	plan := owner.routePlan
-	plan.Deadline = time.Now().Add(admission.RegistrationClass.Lifetime()).UTC().Truncate(time.Second)
+	lifetime := admission.RegistrationClass.Lifetime()
+	// The worker retains the original Forward selection. Each REGISTER
+	// remains independently capped by registrationEnd.
+	if plan.Permission != nil {
+		lifetime = admission.ForwardClass.Lifetime()
+	}
+	plan.Deadline = time.Now().Add(lifetime).UTC().Truncate(time.Second)
 	if end := view.ProfileBinding().NotAfter; end.Before(plan.Deadline) {
 		plan.Deadline = end
 	}

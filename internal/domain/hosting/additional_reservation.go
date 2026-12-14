@@ -48,6 +48,8 @@ func (traffic JointTraffic) checkCoverage(policy Policy, held uint64) error {
 // required from the original Work reservation, excluding Termination.
 type AdditionalReservationRequest struct {
 	Work, RequiredOriginalWork JointTraffic
+	// WorkUntil, when supplied, must be covered by the original reservation.
+	WorkUntil time.Time
 }
 
 // ReserveAdditionalJoint reserves an additional shared directional envelope,
@@ -66,6 +68,10 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 		return nil, ErrUnavailable
 	}
 	request := p.request
+	if additional.WorkUntil.After(request.WorkUntil) {
+		p.mu.Unlock()
+		return nil, ErrCapacity
+	}
 	var reserved uint64
 	mutating := false
 	state, _, err := owner.transact(ctx, 0, func(state *checkedPeriod, now time.Time) error {
@@ -141,6 +147,38 @@ func (p *reservationState) checkAdditionalHandoff(ctx context.Context, observed,
 		}
 		before = now
 	}
+}
+
+// ExtendJoint adds a crossed debit before the same request reaches the
+// wire. Both reservations borrow the same termination. Transfer only the
+// independent return, without sealing the still-live parent or refunding it.
+func (r *Reservation) ExtendJoint(ctx context.Context, n uint64) error {
+	if r == nil || r.reservationState == nil || r.parent == nil || n == 0 {
+		return ErrInvalid
+	}
+	p := r.parent
+	p.mu.Lock()
+	closed := r.released
+	p.mu.Unlock()
+	if closed {
+		return ErrUnavailable
+	}
+	extra, err := p.owner.ReserveAdditionalJoint(ctx, &Reservation{p}, AdditionalReservationRequest{Work: JointTraffic{Tx: n, Rx: n, Total: n}})
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	if r.released || p.sealed || p.additionErr != nil || ctx.Err() != nil || r.bytes > math.MaxUint64-extra.bytes {
+		p.mu.Unlock()
+		return errors.Join(ErrUnavailable, ctx.Err(), extra.ReleaseJoined())
+	}
+	r.mu.Lock()
+	r.bytes += extra.bytes
+	r.mu.Unlock()
+	p.borrowers--
+	extra.released = true
+	p.mu.Unlock()
+	return nil
 }
 
 // ReturnThroughOriginal transfers a joined addition's return to its original

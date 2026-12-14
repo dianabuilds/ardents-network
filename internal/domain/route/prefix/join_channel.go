@@ -23,6 +23,7 @@ type JoinChannel struct {
 	joined                      *framing.Session // Set before publishing the exact authenticated JOIN.
 	prefix                      *Prefix
 	hello                       ardp.Hello
+	binding                     [32]byte
 	ctx, lifetime               context.Context
 	owner                       *framing.Session
 	end                         time.Time
@@ -41,7 +42,7 @@ type JoinChannel struct {
 // Even a failed opening returns its exact partial setup for joined retirement.
 // Its caller retains that physical result before completing the acquisition's
 // opening, so concurrent Close cannot lose a late setup failure.
-func (p *Prefix) openJoinChannel(ctx, caller context.Context, duty network.RetainedDuty, end, setup time.Time) (*JoinChannel, error) {
+func (p *Prefix) openJoinChannel(ctx, caller context.Context, duty network.RetainedDuty, end, setup, first time.Time) (*JoinChannel, error) {
 	t := &JoinChannel{prefix: p, ctx: ctx, lifetime: p.ctx, owner: p.interior, end: end}
 	var err error
 	t.release, err = p.interior.HoldControl()
@@ -57,7 +58,7 @@ func (p *Prefix) openJoinChannel(ctx, caller context.Context, duty network.Retai
 	if err != nil {
 		return t, err
 	}
-	t.conn, t.hello, err = p.presentRoleLane(ctx, caller, t.parent, authority, member, ardp.PurposeDataJoin, end, setup, false)
+	t.conn, t.hello, err = p.presentRoleLane(ctx, caller, t.parent, authority, member, ardp.PurposeDataJoin, end, setup, first, false)
 	return t, err
 }
 
@@ -143,8 +144,20 @@ func (t *JoinChannel) PrepareJoined(check func() error, receive *framing.JoinRec
 	if t.JoinSetupInterruption() {
 		return nil, nil, t.ctx.Err()
 	}
+	if t.prefix != nil && t.prefix.config.PresentTransfer != nil {
+		binding, err := role.Binding(t.conn, t.hello)
+		if err != nil {
+			return nil, nil, err
+		}
+		t.binding = binding
+	}
 	joined, lane, err := t.owner.PrepareNegotiatedJoined(t.lifetime, t.conn, t.end,
-		admission.ForwardClass.ByteLimit()-role.AdmissionWireBytes-2*ardp.HeaderSize-4096-16384, check, receive, sendCredit)
+		admission.ForwardClass.ByteLimit()-role.AdmissionWireBytes-t.hello.PaymentBytes()-2*ardp.HeaderSize-4096-16384, check, receive, sendCredit)
+	if err == nil && !t.hello.FirstUntil.IsZero() {
+		if err = joined.StartPayment(t.hello.FirstUntil); err != nil {
+			return nil, nil, errors.Join(err, joined.Close())
+		}
+	}
 	if err == nil {
 		t.joined = joined
 	}
@@ -165,7 +178,7 @@ func (t *JoinChannel) TrafficReady() bool {
 		return false
 	}
 	p := t.prefix
-	return p.config.HoldRefill == nil || (p.entry.HasRemaining(joinRefillThreshold) &&
+	return p.config.HoldRefill == nil || (!t.paymentDue() && p.entry.HasRemaining(joinRefillThreshold) &&
 		p.interior.HasRemaining(joinRefillThreshold) && t.joined.HasRemaining(joinRefillThreshold))
 }
 
@@ -186,6 +199,11 @@ func (t *JoinChannel) FundTraffic(ctx context.Context) error {
 		return err
 	}
 	defer release()
+	if t.paymentDue() {
+		if err := t.renewTime(ctx, framing.MinDeadline(t.end, time.Now().UTC().Truncate(time.Second).Add(p.config.ForwardInterval))); err != nil {
+			return err
+		}
+	}
 	if !p.entry.HasRemaining(joinRefillThreshold) || !p.interior.HasRemaining(joinRefillThreshold) {
 		if err := p.replenish(ctx, joinRefillThreshold); err != nil {
 			return err
@@ -197,5 +215,82 @@ func (t *JoinChannel) FundTraffic(ctx context.Context) error {
 	if err := p.originalCurrent(nil); err != nil {
 		return err
 	}
-	return exchangeRefill(joined, ctx, ctx, t.hello, p.config.Present)
+	present := p.config.Present
+	if refill := p.config.PresentTransfer; refill != nil {
+		present = func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
+			return refill(ctx, hello, p)
+		}
+	}
+	return exchangeRefill(joined, ctx, ctx, t.hello, t.binding, present)
+}
+
+// The original caller, selection and Work Safety have already bounded end.
+// Without a shorter requested payment, retain the full first interval.
+func (p *Prefix) firstPayment(end time.Time) time.Time {
+	if d := p.config.ForwardInterval; d > 0 {
+		first := time.Now().UTC().Truncate(time.Second).Add(d)
+		if first.Before(end) {
+			return first
+		}
+	}
+	return time.Time{}
+}
+
+func (t *JoinChannel) paymentDue() bool {
+	d := t.prefix.config.ForwardInterval
+	if d == 0 {
+		return false
+	}
+	end := t.joined.PaidUntil()
+	return end.Before(t.end) && !time.Now().Add(min(d/2, 120*time.Second)).Before(end)
+}
+
+// The Prefix funding turn spans all three receipts. A sibling can already
+// have paid either parent. A failed child never rolls that effect back.
+func (t *JoinChannel) renewTime(ctx context.Context, until time.Time) error {
+	p := t.prefix
+	for _, leg := range []struct {
+		s       *framing.Session
+		h       ardp.Hello
+		binding [32]byte
+	}{
+		{p.entry, p.entryHello, p.entryBinding}, {p.interior, p.interiorHello, p.interiorBinding}, {t.joined, t.hello, t.binding},
+	} {
+		if err := p.originalCurrent(nil); err != nil {
+			return err
+		}
+		prior := leg.s.PaidUntil()
+		if !leg.s.Live() || !time.Now().Before(prior) || until.After(leg.h.Deadline) || leg.binding == [32]byte{} || p.config.PresentTransfer == nil {
+			return errors.New("cannot pay outside the original live Forward channel")
+		}
+		if !until.After(prior) {
+			continue
+		}
+		err := leg.s.ExchangeParent(ctx, ctx, leg.h.Deadline, admission.ForwardClass.ByteLimit(), func(c context.Context) (ardp.Frame, error) {
+			raw, err := p.config.PresentTransfer(c, leg.h, p)
+			defer clear(raw)
+			if err != nil {
+				return ardp.Frame{}, err
+			}
+			return leg.s.PaymentFrame(leg.binding, until, raw, false)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return p.originalCurrent(nil)
+}
+
+// PayThrough holds the same exclusive funding turn as byte replenishment.
+// The original HELLO and both paid parents remain independently binding.
+func (t *JoinChannel) PayThrough(ctx context.Context, until time.Time) error {
+	if t == nil || t.joined == nil || t.prefix == nil || ctx == nil || until.After(t.end) || !time.Now().Before(until) {
+		return errors.New("invalid JOIN time coverage")
+	}
+	release, err := t.prefix.beginFunding(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return t.renewTime(ctx, until)
 }

@@ -2,6 +2,7 @@ package channel
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/measurement"
@@ -29,7 +31,9 @@ type Session struct {
 	conn                    net.Conn
 	ctx                     context.Context
 	cancel                  context.CancelFunc
-	end                     time.Time
+	end                     time.Time // original OPEN ceiling for new children
+	paidEnd                 atomic.Pointer[time.Time]
+	expiry                  *time.Timer // guarded by mu; only for sequenced Forward parents
 	mu                      sync.Mutex
 	deadlineMu              sync.Mutex // Physical deadline effects, never state admission.
 	deadlines               sync.WaitGroup
@@ -80,6 +84,8 @@ type Session struct {
 	check                   func() error
 	parentControl           func(context.Context, ardp.Frame, uint64, uint64) error
 	chargeOutput            func(uint64) error
+	repeatReceipt           ardp.ForwardReceipt // at most one extra reply for an actual retransmission
+	lastForward             ardp.ForwardReceipt // last acknowledged successor on this physical channel
 	exchange                *parentExchange
 }
 
@@ -111,12 +117,22 @@ type Handlers struct {
 	// Output admits each complete physical frame before debit or emission.
 	// It runs under the framing lock and must perform no I/O or reenter it.
 	Output func(uint64) error
+	// RenewableForward keeps the original OPEN ceiling while allowing an
+	// authenticated, separately paid Forward parent to advance its own time.
+	RenewableForward bool
+	FirstUntil       time.Time
 }
 
 // Prepare leaves reading stopped so a dedicated accepted lane can be
 // installed atomically before any peer data arrives at the framing owner.
 func Prepare(ctx context.Context, conn net.Conn, end time.Time, limit uint64, check func() error, pending bool, queues *Budget, handlers Handlers) *Session {
-	child, cancel := context.WithDeadline(ctx, end)
+	var child context.Context
+	var cancel context.CancelFunc
+	if handlers.RenewableForward {
+		child, cancel = context.WithCancel(ctx)
+	} else {
+		child, cancel = context.WithDeadline(ctx, end)
+	}
 	s := &Session{conn: conn, ctx: child, cancel: cancel, end: end, lanes: make(map[uint32]*Lane), next: 1,
 		limit:         limit,
 		opening:       make(chan struct{}, 1),
@@ -128,6 +144,15 @@ func Prepare(ctx context.Context, conn net.Conn, end time.Time, limit uint64, ch
 		prepareOpen:   handlers.PrepareOpen,
 		parentControl: handlers.ParentControl,
 		chargeOutput:  handlers.Output,
+	}
+	if handlers.RenewableForward {
+		if !handlers.FirstUntil.IsZero() {
+			end = MinDeadline(end, handlers.FirstUntil)
+		}
+		s.paidEnd.Store(&end)
+		s.mu.Lock()
+		s.expiry = time.AfterFunc(time.Until(end), s.expireForward)
+		s.mu.Unlock()
 	}
 	return s
 }
@@ -237,21 +262,56 @@ func (s *Session) read() {
 			s.mu.Unlock()
 			return
 		}
+		if paid := s.paidEnd.Load(); paid != nil && !time.Now().Before(*paid) {
+			s.mu.Unlock()
+			s.Retire(context.DeadlineExceeded)
+			return
+		}
 		cost := uint64(ardp.HeaderSize + len(f.Body))
-		refillAccepted := f.Lane == 0 && f.Kind == ardp.KindAccept && s.exchange != nil && s.exchange.reply != nil && s.exchange.charged
+		repeat := false
+		if f.Kind == ardp.KindForwardReceipt && s.repeatReceipt.Sequence != 0 && s.repeatReceipt == s.lastForward {
+			got, err := ardp.DecodeForwardReceipt(f)
+			repeat = err == nil && got == s.repeatReceipt
+		}
+		refillAccepted := !repeat && f.Lane == 0 && (f.Kind == ardp.KindAccept || f.Kind == ardp.KindForwardReceipt) && s.exchange != nil && s.exchange.reply != nil && s.exchange.charged
 		if refillAccepted {
-			status, credit, acceptErr := ardp.DecodeAcceptFrame(f)
+			if s.exchange.timeOnly {
+				// All earlier output reached this peer before the request.
+				// Its receipt may include additional crossed input but
+				// cannot grant more than remained at our request.
+				s.exchange.remaining = s.limit - s.exchange.witness
+			}
+			acceptErr := s.exchange.checkReceipt(f)
 			refillBytes := s.exchange.remaining
-			if acceptErr != nil || status != 0 || credit != Window || s.exchange.caller == nil || s.exchange.caller.Err() != nil ||
-				s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes ||
-				cost > refillBytes || s.used-s.exchange.witness+s.outputHeldLocked() > refillBytes-cost {
+			refused := errors.Is(acceptErr, ErrForwardRefused)
+			if acceptErr != nil && !refused || s.exchange.caller == nil || s.exchange.caller.Err() != nil ||
+				!refused && !s.exchange.timeOnly && (s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes || cost > refillBytes || s.used-s.exchange.witness+s.outputHeldLocked() > refillBytes-cost) {
 				s.mu.Unlock()
 				s.Retire(errors.Join(errors.New("route refill acknowledgement refused"), acceptErr))
 				return
 			}
 			// Replacement precedes the ACK debit; concurrent debits remain used.
-			s.limit = s.exchange.witness + refillBytes
-			s.signalPaidOutputLocked()
+			if !refused && s.exchange.expected.Until.After(s.exchange.originalEnd) {
+				if s.paidEnd.Load() == nil || !s.confirmedForwardEnd().Equal(s.exchange.originalEnd) || !time.Now().Before(s.exchange.originalEnd) {
+					s.mu.Unlock()
+					s.Retire(context.DeadlineExceeded)
+					return
+				}
+				next := s.exchange.expected.Until
+				s.paidEnd.Store(&next)
+				s.expiry.Reset(time.Until(next))
+			}
+			if !refused && !s.exchange.timeOnly {
+				s.limit = s.exchange.witness + refillBytes
+				s.signalPaidOutputLocked()
+			}
+			if s.exchange.expected.Sequence != 0 {
+				// checkReceipt verified these effects against this request.
+				s.lastForward, _ = ardp.DecodeForwardReceipt(f)
+				if s.repeatReceipt.Sequence == s.lastForward.Sequence {
+					s.repeatReceipt = s.lastForward
+				}
+			}
 		}
 		l := s.lanes[f.Lane]
 		charge := s.sessionChargeLocked(l, f.Kind, cost)
@@ -261,6 +321,11 @@ func (s *Session) read() {
 			return
 		}
 		s.debitLocked(l, charge)
+		if repeat {
+			s.repeatReceipt = ardp.ForwardReceipt{}
+			s.mu.Unlock()
+			continue
+		}
 		if s.dedicated && f.Lane != 1 && !refillAccepted {
 			s.mu.Unlock()
 			s.Retire(errors.New("unexpected dedicated JOIN lane"))
@@ -275,21 +340,44 @@ func (s *Session) read() {
 				continue
 			}
 			remaining := s.limit - s.used - s.selectedOutputCharge
-			if s.parentControl != nil && s.exchange == nil && f.Kind == ardp.KindAdmit && len(f.Body) == 355 && f.Body[0] == 2 && remaining != 0 {
+			if f.Kind == ardp.KindForwardRenew && s.parentControl != nil && s.exchange != nil && s.exchange.request == sha256.Sum256(f.Body) {
+				// Coalesce an exact in-flight duplicate. Both wire frames have
+				// been charged; only the first may install a successor.
+				s.exchange.repeat = true
+				clear(f.Body)
+				s.mu.Unlock()
+				continue
+			}
+			if s.parentControl != nil && s.exchange == nil && ((f.Kind == ardp.KindAdmit && len(f.Body) == 355 && f.Body[0] == 2) || f.Kind == ardp.KindForwardRenew) && remaining != 0 {
 				s.exchange = &parentExchange{charged: true, witness: s.used}
+				if f.Kind == ardp.KindForwardRenew {
+					s.exchange.request = sha256.Sum256(f.Body)
+					// A selected BYTES still belongs to the existing limit.
+					// Its deadline gate will debit or return it independently.
+					if request, err := ardp.DecodeForwardRequest(f); err == nil && !request.RefillBytes {
+						remaining = s.limit - s.used
+					}
+				}
 				witness := s.used
 				s.children.Add(1)
 				s.mu.Unlock()
 				go func() {
 					defer s.children.Done()
 					defer clear(f.Body)
-					err := s.parentControl(s.ctx, f, witness, remaining)
-					if err != nil {
-						s.Retire(err)
+					for {
+						err := s.parentControl(s.ctx, f, witness, remaining)
+						if err != nil {
+							s.Retire(err)
+						}
+						s.mu.Lock()
+						if err != nil || s.stopped || !s.exchange.repeat {
+							s.exchange = nil
+							s.mu.Unlock()
+							return
+						}
+						s.exchange.repeat = false
+						s.mu.Unlock()
 					}
-					s.mu.Lock()
-					s.exchange = nil
-					s.mu.Unlock()
 				}()
 				continue
 			}

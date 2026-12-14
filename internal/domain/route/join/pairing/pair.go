@@ -73,9 +73,14 @@ type joinSide struct {
 	ctx          context.Context
 	conn         net.Conn
 	hello        ardp.Hello
+	successorEnd atomic.Pointer[time.Time]
 	request      ardp.JoinRequest
 	check        func() error
 	refill       Refill
+	renew        Renew
+	renewing     [32]byte // guarded by pair.owner.mu
+	repeat       bool
+	sequenced    bool // owned by the serialized refill worker
 	outputMu     sync.Mutex
 	outputReady  *sync.Cond
 	nextOutput   uint64
@@ -97,6 +102,10 @@ type joinSide struct {
 // The receiver owns the spend and keeps its reservation through physical join.
 type Refill func(ctx context.Context, remaining uint64, token []byte) (uint64, error)
 
+// Renew checks one request on this side's original exporter. A replay
+// acknowledges the committed position without installing its allowance again.
+type Renew func(context.Context, uint64, ardp.Frame) (ardp.ForwardReceipt, bool, error)
+
 // NewPairing binds retained physical failures to the receiving owner.
 // record may be nil; otherwise it must tolerate concurrent calls and must not
 // call back into this Pairing. Construction acquires no resources or authority.
@@ -111,11 +120,11 @@ func NewPairing(record func(error)) *Pairing {
 // without physical-failure recording; it must not be copied after use.
 // interruptIO, when supplied, belongs to the exact admitted lower lane; it
 // interrupts that owner without resetting an already stopped frame deadline.
-func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *Capacity, interruptIO func() error, refill Refill) (result error) {
-	if o == nil || ctx == nil || conn == nil || capacity == nil || capacity.returnMemory == nil || hello.Purpose != ardp.PurposeDataJoin || limit < role.AdmissionWireBytes+3*ardp.HeaderSize+4096+16384+1 {
+func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *Capacity, interruptIO func() error, refill Refill, renew Renew) (result error) {
+	if o == nil || ctx == nil || conn == nil || capacity == nil || capacity.returnMemory == nil || hello.Purpose != ardp.PurposeDataJoin || limit < role.AdmissionWireBytes+hello.PaymentBytes()+3*ardp.HeaderSize+4096+16384+1 {
 		return errors.New("route JOIN preparation absent")
 	}
-	s := &joinSide{ctx: ctx, conn: conn, hello: hello, check: check, refill: refill, interruptIO: interruptIO, limit: limit, used: role.AdmissionWireBytes}
+	s := &joinSide{ctx: ctx, conn: conn, hello: hello, check: check, refill: refill, renew: renew, interruptIO: interruptIO, limit: limit, used: role.AdmissionWireBytes + hello.PaymentBytes()}
 	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(interrupted)
@@ -151,7 +160,7 @@ func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, li
 		clear(s.request.Secret[:])
 		clear(s.request.Context[:])
 	}()
-	setup := framing.MinDeadline(hello.Deadline, capacity.reserved.Add(30*time.Second))
+	setup := framing.MinDeadline(hello.InitialEnd(), capacity.reserved.Add(30*time.Second))
 	if err := s.deadline(setup, false); err != nil {
 		return err
 	}
@@ -172,7 +181,7 @@ func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, li
 	if err := s.current(); err != nil {
 		return err
 	}
-	if !time.Now().Before(s.request.Deadline) || s.request.Deadline.After(hello.Deadline) {
+	if !time.Now().Before(s.request.Deadline) || s.request.Deadline.After(hello.InitialEnd()) {
 		return errors.Join(errors.New("route JOIN setup deadline invalid"), s.refuse())
 	}
 	setup = framing.MinDeadline(setup, s.request.Deadline)
@@ -225,11 +234,18 @@ func (s *joinSide) current() error {
 	return s.currentCaller()
 }
 
+func (s *joinSide) confirmedEnd() time.Time {
+	if until := s.successorEnd.Load(); until != nil {
+		return *until
+	}
+	return s.hello.InitialEnd()
+}
+
 func (s *joinSide) currentCaller() error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	if !time.Now().Before(s.hello.Deadline) {
+	if !time.Now().Before(s.confirmedEnd()) {
 		return context.DeadlineExceeded
 	}
 	return nil
@@ -382,7 +398,7 @@ func (p *joinPair) run() {
 		return
 	}
 	for _, s := range sides {
-		if err := s.deadline(s.hello.Deadline, false); err != nil {
+		if err := s.deadline(s.hello.InitialEnd(), false); err != nil {
 			p.stop(err)
 			return
 		}

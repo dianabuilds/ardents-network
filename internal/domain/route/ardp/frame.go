@@ -27,6 +27,8 @@ const (
 	KindResult           = uint8(11)
 	KindKeepalive        = uint8(12)
 	KindForwardingCredit = uint8(13)
+	KindForwardRenew     = uint8(14)
+	KindForwardReceipt   = uint8(15)
 
 	// ForwardingWindow is the funded receive window of a bulk forwarding child.
 	ForwardingWindow = uint32(1536 << 10)
@@ -50,7 +52,7 @@ func validShape(kind uint8, lane uint32, size int, joined bool) bool {
 	}
 	switch kind {
 	case KindHello:
-		return lane == 0 && size == 209
+		return lane == 0 && (size == 209 || size == 217)
 	case KindAdmit:
 		return lane == 0 && size == 355
 	case KindBootstrap:
@@ -75,6 +77,10 @@ func validShape(kind uint8, lane uint32, size int, joined bool) bool {
 		return lane == 0 && size == 0
 	case KindForwardingCredit:
 		return size == 4
+	case KindForwardRenew:
+		return lane == 0 && size == forwardRequestSize
+	case KindForwardReceipt:
+		return lane == 0 && size == forwardReceiptSize
 	}
 	return false
 }
@@ -110,6 +116,7 @@ type Hello struct {
 	Purpose                                                                 Purpose
 	ChannelNonce                                                            [32]byte
 	Deadline                                                                time.Time
+	FirstUntil                                                              time.Time // optional shorter initial Forward payment, never authority
 }
 
 // EncodeFrame writes the one canonical ARDP frame representation.
@@ -225,12 +232,16 @@ func EncodeHello(hello Hello) ([]byte, error) {
 	body = binary.BigEndian.AppendUint64(body, hello.RecipientDutyGeneration)
 	body = append(body, byte(hello.Purpose))
 	body = append(body, hello.ChannelNonce[:]...)
-	return binary.BigEndian.AppendUint64(body, uint64(hello.Deadline.Unix())), nil
+	body = binary.BigEndian.AppendUint64(body, uint64(hello.Deadline.Unix()))
+	if !hello.FirstUntil.IsZero() {
+		body = binary.BigEndian.AppendUint64(body, uint64(hello.FirstUntil.Unix()))
+	}
+	return body, nil
 }
 
-// DecodeHello parses only the exact generation-3 fixed HELLO body.
+// DecodeHello parses the original or explicitly bounded Forward HELLO.
 func DecodeHello(body []byte) (Hello, error) {
-	if len(body) != 209 {
+	if len(body) != 209 && len(body) != 217 {
 		return Hello{}, errors.New("closed HELLO length is invalid")
 	}
 	hello := Hello{}
@@ -250,6 +261,13 @@ func DecodeHello(body []byte) (Hello, error) {
 		return Hello{}, errors.New("closed HELLO deadline is invalid")
 	}
 	hello.Deadline = time.Unix(int64(seconds), 0).UTC()
+	if len(body) == 217 {
+		paid := binary.BigEndian.Uint64(body[209:])
+		if paid == 0 || paid >= seconds {
+			return Hello{}, errors.New("invalid first Forward interval")
+		}
+		hello.FirstUntil = time.Unix(int64(paid), 0).UTC()
+	}
 	if !ValidHello(hello) {
 		return Hello{}, errors.New("closed HELLO facts are invalid")
 	}
@@ -313,6 +331,9 @@ func ForwardingCredit(lane uint32) Frame {
 
 // ValidHello checks the fixed nonzero and canonical HELLO facts.
 func ValidHello(hello Hello) bool {
+	if first := hello.FirstUntil; !first.IsZero() && ((hello.Purpose != PurposeForwarding && hello.Purpose != PurposeDataJoin) || first.Unix() <= 0 || first != first.UTC().Truncate(time.Second) || !first.Before(hello.Deadline)) {
+		return false
+	}
 	return hello.NetworkID != [32]byte{} && hello.StateGeneration != [32]byte{} && hello.StateDigest != [32]byte{} &&
 		hello.ProfileDigest != [32]byte{} && hello.RecipientNodeID != [32]byte{} && hello.RecipientDutyGeneration != 0 &&
 		ValidPurpose(hello.Purpose) && hello.ChannelNonce != [32]byte{} && !hello.Deadline.IsZero() &&
@@ -326,4 +347,21 @@ func (p Purpose) AdmissionService() bool { return p == PurposeIssuer || p == Pur
 // ValidPurpose checks the selected generation-3 purpose vocabulary.
 func ValidPurpose(purpose Purpose) bool {
 	return purpose >= PurposeIssuer && purpose <= PurposeAuthorization
+}
+
+// InitialEnd is the upper bound on the first spend. Deadline independently
+// bounds the original authenticated operation and its child openings.
+func (h Hello) InitialEnd() time.Time {
+	if !h.FirstUntil.IsZero() {
+		return h.FirstUntil
+	}
+	return h.Deadline
+}
+
+// PaymentBytes accounts for the optional extension inside the bound HELLO.
+func (h Hello) PaymentBytes() uint64 {
+	if !h.FirstUntil.IsZero() {
+		return 8
+	}
+	return 0
 }

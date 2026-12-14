@@ -551,6 +551,11 @@ func receivingLifetimeTokens(t *testing.T) (Observation, [][]byte) {
 
 func receivingLifetimeTokensAt(t *testing.T, window time.Time) (Observation, [][]byte) {
 	t.Helper()
+	return receivingTokensForProfile(t, window, false)
+}
+
+func receivingTokensForProfile(t *testing.T, window time.Time, delegated bool) (Observation, [][]byte) {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -561,7 +566,11 @@ func receivingLifetimeTokensAt(t *testing.T, window time.Time) (Observation, [][
 	}
 	receiver := Receiver{NetworkID: [32]byte{1}, StateGeneration: [32]byte{2}, StateDigest: [32]byte{3}, ProfileDigest: [32]byte{4}, NodeID: [32]byte{5}, DutyGeneration: 6}
 	profile := admission.AuthorityFacts{NetworkID: receiver.NetworkID, StateGeneration: receiver.StateGeneration, StateDigest: receiver.StateDigest, Digest: receiver.ProfileDigest, IssuerNodeID: [32]byte{7}, IssuanceAuthorityKey: [32]byte{8}, IssuerDutyGeneration: 9, NotBefore: window, NotAfter: window.Add(time.Hour), TokenKeyCount: 3}
-	for i := range 3 {
+	if delegated {
+		profile.PermissionSignerKey = [32]byte{10}
+		profile.TokenKeyCount = 6
+	}
+	for i := range int(profile.TokenKeyCount) {
 		public := spki
 		if i != 1 {
 			other, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -573,10 +582,10 @@ func receivingLifetimeTokensAt(t *testing.T, window time.Time) (Observation, [][
 				t.Fatal(err)
 			}
 		}
-		profile.TokenKeys[i] = admission.TokenKey{WindowStart: window, Class: uint8(i + 1)}
+		profile.TokenKeys[i] = admission.TokenKey{WindowStart: window.Add(time.Duration(i/3) * 30 * time.Minute), Class: uint8(i%3 + 1)}
 		copy(profile.TokenKeys[i].SPKI[:], public)
 	}
-	binding := token.ClosedTokenContext{NetworkID: receiver.NetworkID, ProfileDigest: receiver.ProfileDigest, IssuerNodeID: profile.IssuerNodeID, ReceiverNodeID: receiver.NodeID, ReceiverDutyGeneration: receiver.DutyGeneration, Class: 2, WindowStart: window}
+	binding := token.ClosedTokenContext{NetworkID: receiver.NetworkID, ProfileDigest: receiver.ProfileDigest, IssuerNodeID: profile.IssuerNodeID, ReceiverNodeID: receiver.NodeID, ReceiverDutyGeneration: receiver.DutyGeneration, Class: 2, WindowStart: window, ShortCohort: delegated}
 	var tokens [][]byte
 	for n := byte(1); n <= 3; n++ {
 		_, input, _, err := token.ClosedTokenChallenge(binding, spki, [32]byte{n})

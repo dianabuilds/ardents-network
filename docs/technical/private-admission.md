@@ -409,24 +409,25 @@ acceptance is confined to the exact token window and receiver duty.
 | 2 Forward | One authenticated forwarding channel or data-join terminal lane, at most 32 MiB of receiver-accounted ingress plus egress and 1,800 seconds | A forwarding channel permits 256 concurrent work lanes plus two reserved control lanes; all child work remains charged to the same parent reserve |
 | 3 Publication | One Introduction registration for at most 600 seconds and 1 MiB of capsule/control traffic | One slot, at most 16 pending capsules, delivery rate at most 4/s |
 
-The [new Admission class owner](../../internal/successor/admission/class.go)
-enforces the selected 1 MiB Registration allowance and unchanged 600-second
-maximum. Receiving returns this allowance after genuine verification and
-durable spend; Route consumes it without implementing another quota.
-The preserved [predecessor class owner](../../internal/domain/admission/class.go) still
-returns 8 MiB, as recorded by the
-[predecessor Introduction receiver description](network-route-node.md#closed-introduction-registration-receiver).
-That increase is not an accepted policy, and the predecessor is not switched or
-rewritten by the isolated migration. The
-[Route boundary analysis](../development/domain-map.md)
-records the workload limitation and proposed policy investigation; it does not
-authorize increasing the new allowance or promise 256 deliveries per slot.
+The [Admission class owner](../../internal/domain/admission/class.go)
+limits one Registration to 1 MiB and 600 seconds. Receiving grants that
+allowance after verification and durable spend. Route accounts for the
+exchange, delivery and withdrawal against it. Refresh requires a separate
+registration and does not extend a Service Connection.
+
+For negotiated Forward time renewal under [ADR-0140](../adr/0140-renew-admission-on-live-connections.md),
+the holder requests a successor on the original channel with FORWARD_RENEW.
+Only a matching FORWARD_RECEIPT confirms the paid expiry to the holder.
+A time-only renewal preserves outstanding byte charges. Each payment stays
+within the original HELLO and enclosing OPEN, and each parent and JOIN side
+requires its own coverage. The [Route protocol](protected-route-protocol.md)
+defines the exact replay and refusal rules.
 
 These are work maxima, not bytes the implementation should generate.
 Under [ADR-0085](../adr/0085-bound-forwarding-replenishment.md) and
 [ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md), a
-fresh class-2 token replenishes its forwarding parent or its side of an active
-dedicated JOIN on lane zero before exhaustion. The original expiry and all
+fresh class-2 token in a byte-only ADMIT replenishes its forwarding parent
+or its side of an active dedicated JOIN on lane zero before exhaustion. The original expiry and all
 aggregate parent limits and any [configured provider quota](../adr/0138-make-relay-provider-quotas-optional.md) apply. It restores that channel’s remaining
 reserve to 32 MiB at the charged request position; it does not accumulate a second allowance, refund earlier debits,
 resurrect a closed lane, extend time or change its peer. Only actual work can

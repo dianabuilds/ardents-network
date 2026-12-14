@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -19,6 +20,182 @@ func TestHolderRefillAccountsAdmitAndAccept(t *testing.T) {
 	for _, remaining := range []uint64{372, 400} {
 		t.Run(strconv.FormatUint(remaining, 10), func(t *testing.T) { testHolderRefillAccounting(t, remaining, false) })
 	}
+}
+
+// A byte ACCEPT carries no time decision. Exercise the actual holder reader,
+// framing debit and cancellation at the original boundary using virtual time.
+func TestForwardByteReceiptKeepsOriginalPhysicalExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		end := start.Add(30 * time.Minute)
+		local, peer := net.Pipe()
+		defer peer.Close()
+		s := New(t.Context(), local, end, 400, nil, false, NewBudget(64<<20), nil)
+		defer s.Close()
+		time.Sleep(28 * time.Minute)
+		observed := make(chan error, 1)
+		go func() {
+			frame, err := ardp.ReadFrame(peer)
+			if err == nil && (frame.Kind != ardp.KindAdmit || frame.Body[0] != 2) {
+				err = errors.New("expected a paid byte refill")
+			}
+			if err == nil {
+				ack, encodeErr := ardp.AcceptFrame(0, Window)
+				if encodeErr != nil {
+					err = encodeErr
+				} else {
+					err = ardp.WriteFrame(peer, ack)
+				}
+			}
+			observed <- err
+		}()
+		err := probeParentExchange(s, t.Context(), t.Context(), ardp.Hello{Purpose: ardp.PurposeForwarding, Deadline: end}, func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-observed; err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Until(end.Add(-time.Second)))
+		if !s.Live() || !s.HasRemaining(32<<20-21) {
+			t.Fatal("byte reply lost its funded balance before expiry")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if s.Live() || !errors.Is(s.ctx.Err(), context.DeadlineExceeded) {
+			t.Fatal("byte-only reply extended physical lease", s.ctx.Err())
+		}
+	})
+}
+
+func TestDelayedForwardReceiptRetriesOriginalPosition(t *testing.T) {
+	t.Run("accepted", func(t *testing.T) { testDelayedForwardReceipt(t, false) })
+	t.Run("refused", func(t *testing.T) { testDelayedForwardReceipt(t, true) })
+}
+
+func testDelayedForwardReceipt(t *testing.T, refuse bool) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer peer.Close()
+		end := time.Now().Add(30 * time.Minute)
+		const initial, limit = 4096, 32 << 20
+		s := New(t.Context(), local, end, initial, nil, false, NewBudget(64<<20), nil)
+		defer s.Close()
+		served := make(chan error, 1)
+		go func() {
+			first, err := ardp.ReadFrame(peer)
+			if err != nil {
+				served <- err
+				return
+			}
+			second, err := ardp.ReadFrame(peer)
+			if err != nil || first.Kind != ardp.KindForwardRenew || second.Kind != first.Kind || !bytes.Equal(first.Body, second.Body) {
+				served <- errors.New("retry changed original frame")
+				return
+			}
+			var decision ardp.ForwardReceipt
+			if refuse {
+				decision, err = ardp.RefuseForward(first, end)
+			} else {
+				decision, err = ardp.CommitForward(first, end, limit)
+			}
+			if err != nil {
+				served <- err
+				return
+			}
+			receipt, err := decision.Frame()
+			if err == nil {
+				err = ardp.WriteFrame(peer, receipt)
+			}
+			if err == nil {
+				err = ardp.WriteFrame(peer, receipt)
+			}
+			served <- err
+		}()
+		presentations, holds := 0, 0
+		start := time.Now()
+		err := s.ExchangeParent(t.Context(), t.Context(), end, limit, func(context.Context) (ardp.Frame, error) {
+			presentations++
+			return s.ForwardFrame([32]byte{9}, end, make([]byte, 354))
+		}, func(_ context.Context, extra uint64) error {
+			holds++
+			if extra != limit-(initial-451) {
+				t.Fatalf("unexpected initial reservation %d", extra)
+			}
+			return nil
+		})
+		if refuse {
+			if !errors.Is(err, ErrForwardRefused) {
+				t.Fatal("missing authenticated refusal", err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-served; err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if time.Since(start) != 5*time.Second || presentations != 1 || holds != 1 {
+			t.Fatal("retry time or effects", time.Since(start), presentations, holds)
+		}
+		// The first request is the only installation witness; both copies
+		// of the request and both receipts remain real wire charges.
+		remaining := uint64(limit - 451 - 2*72)
+		if refuse {
+			remaining = initial - 2*451 - 2*72
+		}
+		if !s.PaidUntil().Equal(end) || !s.HasRemaining(remaining) || s.HasRemaining(remaining+1) {
+			t.Fatal("duplicate changed byte position or restored credit")
+		}
+	})
+}
+
+func TestAuthenticatedRefusalPreservesParentAllowance(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer peer.Close()
+		end := time.Now().Add(30 * time.Minute)
+		const initial = 4096
+		s := New(t.Context(), local, end, initial, nil, false, NewBudget(64<<20), nil)
+		defer s.Close()
+		result := make(chan error, 1)
+		go func() {
+			f, err := ardp.ReadFrame(peer)
+			if err == nil {
+				var refusal ardp.ForwardReceipt
+				refusal, err = ardp.RefuseForward(f, end)
+				if err == nil {
+					var reply ardp.Frame
+					reply, err = refusal.Frame()
+					if err == nil {
+						err = ardp.WriteFrame(peer, reply)
+					}
+				}
+			}
+			result <- err
+		}()
+		err := s.ExchangeParent(t.Context(), t.Context(), end, 32<<20, func(context.Context) (ardp.Frame, error) {
+			return s.ForwardFrame([32]byte{9}, end, make([]byte, 354))
+		})
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(err, ErrForwardRefused) {
+			t.Fatal("missing no-effect decision", err)
+		}
+		const remaining = initial - 451 - 72
+		if !s.HasRemaining(remaining) || s.HasRemaining(remaining+1) {
+			t.Fatal("refusal changed the original allowance")
+		}
+		next, err := s.ForwardFrame([32]byte{9}, end, make([]byte, 354))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := ardp.DecodeForwardRequest(next)
+		if err != nil || r.Sequence != 2 || r.Previous == [32]byte{} {
+			t.Fatal("refusal lost the request position", err)
+		}
+	})
 }
 
 func TestHolderRefillRefusesAuthorityLossAtHandoff(t *testing.T) {
@@ -442,4 +619,223 @@ func TestTrafficRefillSealRetainsOnlySelectedAdmit(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The callback models the paid receiving decision at its original wire
+// position. Admission and Hosting supply that decision in the Node tests.
+func TestForwardTimeReceiptRetainsOriginalParentAndOpenCeiling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer peer.Close()
+		start := time.Now().UTC()
+		prior, next := start.Add(30*time.Minute), start.Add(58*time.Minute)
+		if err := local.SetDeadline(prior); err != nil {
+			t.Fatal(err)
+		}
+		const limit = 32 << 20
+		var s *Session
+		var last ardp.ForwardReceipt
+		var installs int
+		s = Prepare(t.Context(), local, prior, limit, nil, false, NewBudget(64<<20), Handlers{RenewableForward: true, ParentControl: func(ctx context.Context, frame ardp.Frame, witness, remaining uint64) error {
+			request, replay, err := last.CheckNext(frame, [32]byte{8})
+			if err != nil {
+				return err
+			}
+			if replay {
+				reply, err := last.Frame()
+				if err != nil {
+					return err
+				}
+				return s.WriteParentReceipt(ctx, reply)
+			}
+			if request.RefillBytes || !request.Until.Equal(next) {
+				return errors.New("unexpected time request")
+			}
+			if err := s.InstallForwardTime(prior, next); err != nil {
+				return err
+			}
+			installs++
+			last, err = ardp.CommitForward(frame, next, remaining)
+			if err != nil {
+				return err
+			}
+			return s.AcceptForwardReceipt(ctx, witness, last)
+		}})
+		defer s.Close()
+		s.Start()
+		time.Sleep(28 * time.Minute)
+		request, err := (ardp.ForwardRequest{Binding: [32]byte{8}, Sequence: 1, Until: next, Token: make([]byte, 354)}).Frame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for attempt := range 2 {
+			if attempt == 1 {
+				time.Sleep(time.Until(prior.Add(time.Second)))
+			}
+			if err := ardp.WriteFrame(peer, request); err != nil {
+				t.Fatal(err)
+			}
+			frame, err := ardp.ReadFrame(peer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := ardp.DecodeForwardReceipt(frame)
+			if err != nil || receipt.Bytes != limit-451 || !receipt.Until.Equal(next) {
+				t.Fatal("time-only receipt", receipt.Bytes, err)
+			}
+			synctest.Wait()
+		}
+		if !s.Live() || installs != 1 || !s.end.Equal(prior) || s.availableLocked() != limit-2*(451+72) {
+			t.Fatal("parent accounting or child opening horizon changed")
+		}
+		time.Sleep(time.Until(next))
+		synctest.Wait()
+		live := s.Live()
+		err = s.Close()
+		var timedOut net.Error
+		if live || !errors.As(err, &timedOut) || !timedOut.Timeout() {
+			t.Fatal("funded interval did not retire on its own physical or context deadline", live, err)
+		}
+	})
+}
+
+// Stop the selected BYTES before its debit. A time-only receipt must not
+// turn this transient reservation into a second permanent charge.
+type heldForwardOutput struct {
+	net.Conn
+	entered, resume chan struct{}
+	once            atomic.Bool
+}
+
+func (c *heldForwardOutput) SetWriteDeadline(end time.Time) error {
+	if c.once.CompareAndSwap(false, true) {
+		close(c.entered)
+		<-c.resume
+	}
+	return c.Conn.SetWriteDeadline(end)
+}
+
+func TestTimeOnlyReceiptPreservesSelectedOutput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer peer.Close()
+		c := &heldForwardOutput{Conn: local, entered: make(chan struct{}), resume: make(chan struct{})}
+		const limit = 32 << 20
+		prior := time.Now().UTC().Add(time.Minute)
+		next := prior.Add(time.Minute)
+		seen := make(chan uint64, 1)
+		var s *Session
+		s = Prepare(t.Context(), c, prior, limit, nil, false, NewBudget(64<<20), Handlers{RenewableForward: true, ParentControl: func(ctx context.Context, f ardp.Frame, witness, remaining uint64) error {
+			seen <- remaining
+			r, err := ardp.CommitForward(f, next, remaining)
+			if err != nil {
+				return err
+			}
+			if err = s.InstallForwardTime(prior, next); err != nil {
+				return err
+			}
+			return s.AcceptForwardReceipt(ctx, witness, r)
+		}})
+		defer s.Close()
+		l := lifecycleLane(t, s, 1)
+		defer l.Close()
+		s.Start()
+		done := make(chan error, 1)
+		go func() { _, err := l.Write([]byte("payload")); done <- err }()
+		<-c.entered
+		request, err := (ardp.ForwardRequest{Binding: [32]byte{8}, Sequence: 1, Until: next, Token: make([]byte, 354)}).Frame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = ardp.WriteFrame(peer, request); err != nil {
+			t.Fatal(err)
+		}
+		remaining := <-seen
+		close(c.resume)
+		data, err := ardp.ReadFrame(peer)
+		if err != nil || data.Kind != ardp.KindBytes {
+			t.Fatal("data", err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		ack, err := ardp.ReadFrame(peer)
+		if err != nil || ack.Kind != ardp.KindForwardReceipt {
+			t.Fatal("receipt", err)
+		}
+		synctest.Wait()
+		if remaining != limit-451 || s.limit != limit || s.used != 451+72+ardp.HeaderSize+7 {
+			t.Fatalf("remaining %d, limit %d, used %d", remaining, s.limit, s.used)
+		}
+		peer.Close()
+	})
+}
+
+// Both original framing owners run their real timers. The receiver omits
+// the first reply, so the holder must reuse its pending request exactly.
+func TestTwoPaymentsWithinOriginalOpening(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		start := time.Now().UTC()
+		hard, first := start.Add(time.Minute), start.Add(20*time.Second)
+		const limit = 32 << 20
+		binding := [32]byte{9}
+		var server *Session
+		var last ardp.ForwardReceipt
+		installs, replies := 0, 0
+		server = Prepare(t.Context(), peer, hard, limit, nil, false, NewBudget(4<<20), Handlers{RenewableForward: true, FirstUntil: first, ParentControl: func(ctx context.Context, f ardp.Frame, witness, remaining uint64) error {
+			request, replay, err := last.CheckNext(f, binding)
+			if err != nil {
+				return err
+			}
+			if !replay {
+				if err := server.InstallForwardTime(server.PaidUntil(), request.Until); err != nil {
+					return err
+				}
+				last, err = ardp.CommitForward(f, request.Until, remaining)
+				if err != nil {
+					return err
+				}
+				installs++
+				if installs == 1 {
+					return nil
+				}
+			}
+			replies++
+			frame, err := last.Frame()
+			if err != nil {
+				return err
+			}
+			return server.WriteParentReceipt(ctx, frame)
+		}})
+		defer server.Close()
+		client := Prepare(t.Context(), local, hard, limit, nil, false, NewBudget(4<<20), Handlers{})
+		defer client.Close()
+		if err := client.StartPayment(first); err != nil {
+			t.Fatal(err)
+		}
+		server.Start()
+		client.Start()
+		presentations := 0
+		for _, n := range []int{1, 2} {
+			time.Sleep(time.Until(client.PaidUntil().Add(-10 * time.Second)))
+			until := first.Add(time.Duration(n) * 10 * time.Second)
+			err := client.ExchangeParent(t.Context(), t.Context(), hard, limit, func(context.Context) (ardp.Frame, error) {
+				presentations++
+				return client.PaymentFrame(binding, until, make([]byte, 354), false)
+			})
+			if err != nil || !client.PaidUntil().Equal(until) || !server.PaidUntil().Equal(until) {
+				t.Fatal("time payment", n, err)
+			}
+		}
+		synctest.Wait()
+		if installs != 2 || presentations != 2 || replies != 2 || client.used != 3*451+2*72 || server.used != client.used || client.limit != limit || server.limit != limit {
+			t.Fatal("retry changed paid effects", installs, presentations, replies, client.used, server.used)
+		}
+		time.Sleep(time.Until(client.PaidUntil()))
+		synctest.Wait()
+		if client.Live() || server.Live() || !time.Now().Before(hard) {
+			t.Fatal("unpaid remainder was used")
+		}
+	})
 }

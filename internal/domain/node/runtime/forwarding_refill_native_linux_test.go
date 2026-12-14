@@ -52,7 +52,7 @@ func TestDirectForwardingJoinedReturn(t *testing.T) {
 			t.Fatalf("direct profile requires absent %s: %v", socket, err)
 		}
 	}
-	testParentRefillAndReopen(t, true, []string{"contended-original", "contended-refill"})
+	testParentRefillAndReopen(t, true, []string{"contended-original", "contended-refill", "receipt-replay", "capacity-replay"})
 }
 
 func TestDirectForwardingJournalRetirement(t *testing.T) {
@@ -120,7 +120,11 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 					receiver := receiving.Receiver{NetworkID: facts.NetworkID, StateGeneration: facts.StateGeneration,
 						StateDigest: facts.StateDigest, ProfileDigest: facts.Digest, NodeID: id, DutyGeneration: member.DutyGeneration}
 					guardPresentation := funding.PresentationGuard(authority.CurrentRuntime)
-					holder := refillStock(t, spec.Authority, issuerPlan, receiver, facts, now, observe)
+					count := uint32(2)
+					if mode == "receipt-replay" || mode == "capacity-replay" {
+						count++
+					}
+					holder := refillStock(t, spec.Authority, issuerPlan, receiver, facts, now, count, observe)
 					key := bundle.Nodes[1].PrivateKey
 					certPath, keyPath := processfixture.WriteNativeCredential(t, processfixture.RoleCertificate(t, key))
 					root, spend := filepath.Join(t.TempDir(), "participation"), t.TempDir()
@@ -288,7 +292,7 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 						return
 					}
 					var blocker *hosting.Reservation
-					if mode == "capacity-before-spend" {
+					if mode == "capacity-before-spend" || mode == "capacity-replay" {
 						// Leave space for real in-flight Carrier packets, then charge
 						// actual loopback traffic through the provider's live counters.
 						// A 501-byte snapshot margin can disappear before Reserve's
@@ -304,32 +308,38 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 							t.Fatal("actual provider traffic did not establish capacity loss", depleted, err)
 						}
 					}
-					if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, second...)}); err != nil {
-						t.Fatal(err)
-					}
-					ack, err = ardp.ReadFrame(conn)
-					if mode != "capacity-before-spend" {
-						if err != nil {
-							t.Fatal("original Node refill failed", err)
+					if mode == "receipt-replay" || mode == "capacity-replay" {
+						unused := take()
+						defer clear(unused)
+						checkOriginalForwardReplay(t, conn, hello, unused, second, filepath.Join(spend, "closed-token-spends"), budget, before.ReservedBytes, blocker)
+					} else {
+						if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, second...)}); err != nil {
+							t.Fatal(err)
 						}
-						status, credit, err = ardp.DecodeAcceptFrame(ack)
-						if err != nil || status != 0 || credit != 65536 {
-							t.Fatal("original Node refill refused", status, credit, err)
-						}
-						if budget != nil {
-							held, err := budget.Observe(t.Context())
-							// The independently fixed wire debit is HELLO/ADMIT/ACCEPT
-							// 657 bytes including both offers plus the later ADMIT's 371 bytes. No second
-							// termination allowance or replacement deadline exists.
-							if err != nil || held.ReservedBytes != before.ReservedBytes+1028 {
-								t.Fatal("original Node refill changed physical coverage", held, err)
+						ack, err = ardp.ReadFrame(conn)
+						if mode != "capacity-before-spend" {
+							if err != nil {
+								t.Fatal("original Node refill failed", err)
 							}
-						}
+							status, credit, err = ardp.DecodeAcceptFrame(ack)
+							if err != nil || status != 0 || credit != 65536 {
+								t.Fatal("original Node refill refused", status, credit, err)
+							}
+							if budget != nil {
+								held, err := budget.Observe(t.Context())
+								// The independently fixed wire debit is HELLO/ADMIT/ACCEPT
+								// 657 bytes including both offers plus the later ADMIT's 371 bytes. No second
+								// termination allowance or replacement deadline exists.
+								if err != nil || held.ReservedBytes != before.ReservedBytes+1028 {
+									t.Fatal("original Node refill changed physical coverage", held, err)
+								}
+							}
 
-					} else if err == nil {
-						status, _, decodeErr := ardp.DecodeAcceptFrame(ack)
-						if decodeErr != nil || status == 0 {
-							t.Fatal("real capacity refusal emitted acceptance", status, decodeErr)
+						} else if err == nil {
+							status, _, decodeErr := ardp.DecodeAcceptFrame(ack)
+							if decodeErr != nil || status == 0 {
+								t.Fatal("real capacity refusal emitted acceptance", status, decodeErr)
+							}
 						}
 					}
 					secondSpend, err := os.ReadFile(filepath.Join(spend, "closed-token-spends"))
@@ -567,7 +577,112 @@ func chargeNativeLoopbackBudget(t *testing.T) {
 	}
 }
 
-func refillStock(t *testing.T, authority ed25519.PrivateKey, plan issuer.Plan, receiver receiving.Receiver, facts admission.AuthorityFacts, now time.Time, observe func() (admission.AuthorityFacts, time.Time, error)) *stock.Owner {
+// Originate the proposal on the TLS connection that actually spent the first
+// token. The second transmission must ACK the old effect and charge only wire.
+func checkOriginalForwardReplay(t *testing.T, conn net.Conn, hello ardp.Hello, refusedToken, token []byte, journal string, budget *hosting.Budget, initial uint64, blocker *hosting.Reservation) {
+	t.Helper()
+	export, err := transport.ClosedRoleTLSExporter(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := ardp.EncodeHello(hello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(body)
+	key, err := export("EXPORTER-ardents-channel-v3", digest[:], 32)
+	if err != nil || len(key) != 32 {
+		t.Fatal("exporter", err)
+	}
+	defer clear(key)
+	proposal := ardp.ForwardRequest{Binding: [32]byte(key), Sequence: 1, Until: hello.Deadline.Add(time.Minute), Token: refusedToken}
+	if blocker != nil {
+		proposal.Until = hello.Deadline
+		proposal.RefillBytes = true
+	}
+	refused, err := proposal.Frame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(refused.Body)
+	originalJournal, err := os.ReadFile(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusalHash := sha256.Sum256(refused.Body)
+	for attempt := range 2 {
+		if err := ardp.WriteFrame(conn, refused); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := ardp.ReadFrame(conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ardp.DecodeForwardReceipt(reply)
+		if err != nil || got != (ardp.ForwardReceipt{Sequence: 1, Request: refusalHash, Until: hello.Deadline}) {
+			t.Fatal("refusal changed original grant", got.Sequence, got.Bytes, err)
+		}
+		committed, err := os.ReadFile(journal)
+		if err != nil || !bytes.Equal(committed, originalJournal) {
+			t.Fatal("refusal changed journal", err)
+		}
+		if attempt == 0 && blocker != nil {
+			// Restore capacity before replay. Only a retained refusal can
+			// precede a successful distinct refill on this same channel.
+			if err := blocker.ReleaseJoined(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		held, err := budget.Observe(t.Context())
+		if err != nil || held.ReservedBytes != initial || held.Protect {
+			t.Fatal("refusal changed capacity", held.ReservedBytes, err)
+		}
+	}
+	request, err := (ardp.ForwardRequest{Binding: [32]byte(key), Sequence: 2, Previous: refusalHash, RefillBytes: true, Until: hello.Deadline, Token: token}).Frame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(request.Body)
+	var saved []byte
+	want := ardp.ForwardReceipt{Sequence: 2, Request: sha256.Sum256(request.Body), Until: hello.Deadline, Bytes: 32 << 20}
+	for range 2 {
+		if err := ardp.WriteFrame(conn, request); err != nil {
+			t.Fatal("write original and pipelined repeat", err)
+		}
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt == 2 {
+			if err := ardp.WriteFrame(conn, request); err != nil {
+				t.Fatal("write committed repeat", err)
+			}
+		}
+		reply, err := ardp.ReadFrame(conn)
+		if err != nil {
+			t.Fatal("read renewal receipt", attempt, err)
+		}
+		got, err := ardp.DecodeForwardReceipt(reply)
+		if err != nil || got != want {
+			t.Fatal("forward receipt effects differ", attempt, err)
+		}
+		committed, err := os.ReadFile(journal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if attempt == 0 {
+			saved = committed
+		} else if !bytes.Equal(committed, saved) {
+			t.Fatal("replayed request spent another right")
+		}
+		held, err := budget.Observe(t.Context())
+		// Admission 657 B, two refused exchanges of 523 B, one 451 B proposal. Replaying must
+		// neither restore credit to the window nor reserve a second time.
+		if err != nil || held.ReservedBytes != initial+657+2*523+451 {
+			t.Fatal("provider coverage differs after request", attempt, held.ReservedBytes, err)
+		}
+	}
+}
+
+func refillStock(t *testing.T, authority ed25519.PrivateKey, plan issuer.Plan, receiver receiving.Receiver, facts admission.AuthorityFacts, now time.Time, count uint32, observe func() (admission.AuthorityFacts, time.Time, error)) *stock.Owner {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
@@ -582,7 +697,7 @@ func refillStock(t *testing.T, authority ed25519.PrivateKey, plan issuer.Plan, r
 			t.Error(err)
 		}
 	})
-	raw, digest, err := holder.Request([3]uint32{0, 2, 0})
+	raw, digest, err := holder.Request([3]uint32{0, count, 0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,7 +707,11 @@ func refillStock(t *testing.T, authority ed25519.PrivateKey, plan issuer.Plan, r
 	}
 	challenge := token.ClosedTokenContext{NetworkID: facts.NetworkID, ProfileDigest: facts.Digest, IssuerNodeID: facts.IssuerNodeID,
 		ReceiverNodeID: receiver.NodeID, ReceiverDutyGeneration: receiver.DutyGeneration, Class: uint8(admission.ForwardClass), WindowStart: now.UTC().Truncate(time.Hour)}
-	attempt, err := holder.Begin(stock.IssuanceIntent{Challenges: []token.ClosedTokenContext{challenge, challenge},
+	challenges := make([]token.ClosedTokenContext, count)
+	for i := range challenges {
+		challenges[i] = challenge
+	}
+	attempt, err := holder.Begin(stock.IssuanceIntent{Challenges: challenges,
 		Selection: stock.ExchangeBinding{ID: [32]byte{31}, ProfileDigest: facts.Digest}, Bootstrap: true, Deadline: facts.NotAfter})
 	if err != nil {
 		t.Fatal(err)

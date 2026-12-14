@@ -227,7 +227,7 @@ func (p *Prefix) exchangeDescriptor(ctx, caller context.Context, end time.Time, 
 	if err != nil {
 		return nil, false, err
 	}
-	conn, _, err := p.presentRoleLane(ctx, caller, lane, authority, member, ardp.PurposeReachability, end, end, false)
+	conn, _, err := p.presentRoleLane(ctx, caller, lane, authority, member, ardp.PurposeReachability, end, end, time.Time{}, false)
 	if conn != nil {
 		defer func() { result = errors.Join(result, conn.Close()) }()
 	}

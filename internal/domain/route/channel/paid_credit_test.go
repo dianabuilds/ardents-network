@@ -239,3 +239,120 @@ func TestFundedCreditRefusesStaleAndJoinsOnCancellation(t *testing.T) {
 		})
 	}
 }
+
+// Exercise the complete paid output path after funding has settled. Both
+// TLS layers carry real frames. No admission decision is simulated here.
+func TestPaidTrafficAtEveryForwardLimit(t *testing.T) {
+	for depth, name := range []string{"JOIN", "Interior", "Entry"} {
+		for _, mode := range []string{"both", "payload-short", "credit-short"} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					entry, _, a, b := nestedRetirementTLSPhysical(t, nil)
+					end := entry.end
+					interior := New(t.Context(), transport.Retain(a), end, 32<<20, nil, false, entry.s.queues, nil)
+					remote := New(t.Context(), transport.Retain(b), end, 32<<20, nil, false, NewBudget(4<<20), nil)
+					defer interior.Close()
+					defer remote.Close()
+					c, d := secureRetirementPair(t, lifecycleLane(t, interior, 1), lifecycleLane(t, remote, 1), end)
+					top, lane, err := PrepareJoined(t.Context(), transport.Retain(c), end, 1<<20, nil, entry.s.queues)
+					if err != nil {
+						t.Fatal(err)
+					}
+					top.Start()
+					defer top.Close()
+					synctest.Wait()
+					accounts := []*Session{top, interior, entry.s}
+					var before [3]uint64
+					for i, s := range accounts {
+						s.mu.Lock()
+						before[i] = s.used
+						s.mu.Unlock()
+					}
+					cost := func(i, body int) uint64 {
+						return uint64(ardp.HeaderSize + body + i*(ardp.HeaderSize+transport.TLS13RecordOverhead))
+					}
+					limited := accounts[depth]
+					room := paidControlReserve + cost(depth, 1) + 2*cost(depth, 4)
+					switch mode {
+					case "payload-short":
+						room = paidControlReserve + cost(depth, 1) - 1
+					case "credit-short":
+						room = cost(depth, 4) - 1
+					}
+					limited.mu.Lock()
+					limited.limit = before[depth] + room
+					limited.mu.Unlock()
+					settled := &heldPaidRefill{done: make(chan struct{})}
+					close(settled.done)
+					fund := func() (ReadFunding, error) { return settled, nil }
+					// Start a payload write with no peer credit so an earned CREDIT must
+					// be able to pass it. Only the peer's subsequent grant wakes payload.
+					if mode == "both" {
+						top.mu.Lock()
+						lane.credit = 0
+						top.mu.Unlock()
+					}
+					write := make(chan error, 1)
+					if mode != "credit-short" {
+						go func() { _, e := lane.WriteFunded([]byte{1}, fund); write <- e }()
+						synctest.Wait()
+					}
+					if mode != "payload-short" {
+						frame := ardp.Frame{Kind: ardp.KindCredit, Lane: 1, Body: binary.BigEndian.AppendUint32(nil, 1)}
+						top.mu.Lock()
+						lane.queuedCredit = 1
+						top.mu.Unlock()
+						err = lane.writeFundedCredit(frame, fund)
+						if mode == "credit-short" {
+							if err == nil {
+								t.Fatal("credit exceeded paid account")
+							}
+						} else {
+							if err != nil {
+								t.Fatal(err)
+							}
+							got, e := ardp.ReadFrame(d)
+							if e != nil || got.Kind != ardp.KindCredit {
+								t.Fatal("missing CREDIT", e)
+							}
+							if e = ardp.WriteFrame(d, frame); e != nil {
+								t.Fatal(e)
+							}
+							// The grant is input on each account and is independently charged.
+						}
+					}
+					if mode != "credit-short" {
+						synctest.Wait()
+						select {
+						case e := <-write:
+							if (e == nil) != (mode == "both") {
+								t.Fatal("payload bound", e)
+							}
+						default:
+							t.Fatal("payload stalled")
+						}
+					}
+					if mode == "both" {
+						got, e := ardp.ReadFrame(d)
+						if e != nil || got.Kind != ardp.KindBytes || len(got.Body) != 1 {
+							t.Fatal("missing BYTES", e)
+						}
+					}
+					synctest.Wait()
+					for i, s := range accounts {
+						want := before[i]
+						if mode == "both" {
+							want += cost(i, 1) + 2*cost(i, 4)
+						}
+						s.mu.Lock()
+						used, held := s.used, s.outputHeldLocked()
+						s.mu.Unlock()
+						if held != 0 || used != want {
+							t.Fatal("nested debit", i, used, want, held)
+						}
+					}
+				})
+			})
+		}
+	}
+}

@@ -332,3 +332,107 @@ func TestAdditionalReservationRejectsForeignAndExpiredOriginal(t *testing.T) {
 		t.Fatalf("refusal changed retained capacity: %+v / %v", view, err)
 	}
 }
+
+func TestSuccessorKeepsItsOwnWorkAndTerminationAfterOriginalJoin(t *testing.T) {
+	root, reading, now := hostingFixture(t)
+	owner := openHostingFixture(t, root, reading, now)
+	firstEnd := now.Add(30 * time.Minute)
+	nextEnd := firstEnd.Add(10 * time.Minute)
+	first, err := owner.Reserve(t.Context(), ReservationRequest{Work: Traffic{Tx: 125}, Termination: Traffic{Tx: 25}, WorkUntil: firstEnd, HoldUntil: firstEnd.Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireHeld := func(want uint64) {
+		t.Helper()
+		view, err := owner.Observe(t.Context())
+		if err != nil || view.ReservedBytes != want {
+			t.Fatalf("held %d, want %d: %v", view.ReservedBytes, want, err)
+		}
+	}
+	*now = firstEnd.Add(-time.Second)
+	if _, err := owner.ReserveAdditionalJoint(t.Context(), first, AdditionalReservationRequest{Work: JointTraffic{Tx: 1, Total: 1}, WorkUntil: nextEnd}); !errors.Is(err, ErrCapacity) {
+		t.Fatal("byte addition crossed predecessor bound", err)
+	}
+	if _, err := owner.ReserveSuccessor(t.Context(), first, firstEnd, firstEnd.Add(30*time.Minute)); !errors.Is(err, ErrCapacity) {
+		t.Fatal("termination outside provider period", err)
+	}
+	requireHeld(150)
+	stage := func() *Reservation {
+		t.Helper()
+		next, err := owner.ReserveSuccessor(t.Context(), first, firstEnd, nextEnd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	staged := stage()
+	requireHeld(300)
+	if _, err := owner.ReserveSuccessor(t.Context(), first, firstEnd, nextEnd); !errors.Is(err, ErrReservationInUse) {
+		t.Fatal("stacked successor", err)
+	}
+	if err := staged.ReleaseJoined(); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(150)
+	next := stage()
+	*now = firstEnd.Add(time.Second)
+	if err := first.ReleaseJoined(); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(150)
+	extra, err := owner.ReserveAdditionalJoint(t.Context(), next, AdditionalReservationRequest{Work: JointTraffic{Tx: 1, Total: 1}, WorkUntil: nextEnd})
+	if err != nil {
+		t.Fatal("successor unavailable beyond original 1800 s", err)
+	}
+	if err := errors.Join(extra.ReleaseJoined(), next.ReleaseJoined(), first.ReleaseJoined()); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(0)
+}
+
+func TestJointTopUpsStayBoundedAndKeepMeasuredUse(t *testing.T) {
+	root, reading, now := hostingFixture(t)
+	b := openHostingFixture(t, root, reading, now)
+	ctx := t.Context()
+	original, err := b.Reserve(ctx, ReservationRequest{Work: Traffic{Tx: 300}, Termination: Traffic{Tx: 30}, WorkUntil: now.Add(time.Minute), HoldUntil: now.Add(2 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var current *Reservation
+	for i := range 32 {
+		next, err := b.ReserveAdditionalJoint(ctx, original, AdditionalReservationRequest{Work: JointTraffic{Tx: 10, Rx: 10, Total: 10}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 4 {
+			if err := next.ExtendJoint(ctx, 5); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := next.ExtendJoint(ctx, 1000); !errors.Is(err, ErrCapacity) {
+			t.Fatal("missing refusal", err)
+		}
+		reading.Interfaces[0].Tx++
+		*now = now.Add(time.Second)
+		view, err := b.Observe(ctx)
+		if err != nil || view.ReservedBytes != uint64(330+30*min(2, i+1)) || original.borrowers != uint64(min(2, i+1)) {
+			t.Fatal("unbounded topups", i, view, err)
+		}
+		if current != nil {
+			if err := errors.Join(current.ReleaseJoined(), current.ReleaseJoined()); err != nil {
+				t.Fatal(err)
+			}
+			if err := current.ExtendJoint(ctx, 1); !errors.Is(err, ErrUnavailable) {
+				t.Fatal("retired addition accepted work", err)
+			}
+		}
+		current = next
+	}
+	if err := errors.Join(current.ReturnThroughOriginal(), original.ReleaseJoined()); err != nil {
+		t.Fatal(err)
+	}
+	view, err := b.Observe(ctx)
+	if err != nil || view.ReservedBytes != 0 || view.UsedBytes != 132 {
+		t.Fatal("observed use refunded or hold leaked", view, err)
+	}
+}

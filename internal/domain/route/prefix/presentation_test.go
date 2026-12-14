@@ -59,7 +59,7 @@ func TestParentPresentationRefusesWrongPurposeAndTokenBeforeOutput(t *testing.T)
 			s.Start()
 			defer s.Close()
 			called := false
-			err := replenishParent(s, t.Context(), t.Context(), ardp.Hello{Purpose: test.purpose, Deadline: end}, func(context.Context, ardp.Hello) ([]byte, error) {
+			err := replenishParent(s, t.Context(), t.Context(), ardp.Hello{Purpose: test.purpose, Deadline: end}, [32]byte{}, func(context.Context, ardp.Hello) ([]byte, error) {
 				called = true
 				return make([]byte, test.length), nil
 			})

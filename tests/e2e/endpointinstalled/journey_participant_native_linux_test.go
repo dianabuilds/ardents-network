@@ -238,7 +238,13 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 					stream := endpointfixture.NewMeasuredJourneyOutput()
 					process.Stdin, process.Stdout = command.Stream.PacedReader(t.Context()), stream
 					if command.OutputBytesPerSecond != 0 {
-						if command.OutputBytesPerSecond != 256<<10 {
+						switch command.OutputBytesPerSecond {
+						case 256 << 10:
+						case endpointfixture.ContinuationRate:
+							if !input.LargeTransfer || !input.Network.OnlineAdmission || command.PermissionRollover || *command.Stream != (endpointfixture.JourneyStream{}) {
+								t.Fatal("invalid Service continuation consumer")
+							}
+						default:
 							t.Fatal("unknown installed consumer rate")
 						}
 						process.Stdout = endpointfixture.PacedJourneyOutput(t.Context(), stream, command.OutputBytesPerSecond)

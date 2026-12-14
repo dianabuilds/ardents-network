@@ -9,6 +9,14 @@ import (
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
 
+// RefillHold belongs to one Entry request. Crossed traffic can increase
+// this same hold before emission. Only final retirement seals the original.
+type RefillHold interface {
+	ExtendJoint(context.Context, uint64) error
+	ReleaseJoined() error
+	ReturnThroughOriginal() error
+}
+
 type prefixRefill struct{ cancel context.CancelFunc }
 
 // Replenish requests fresh admission on the retained Entry and Interior parents.
@@ -85,23 +93,18 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 	if err := check(); err != nil {
 		return err
 	}
-	hold := func(ctx context.Context, additional uint64) error {
-		release, err := p.config.HoldRefill(ctx, additional)
-		if release != nil {
-			p.lifetimeMu.Lock()
-			p.refillReturns = append(p.refillReturns, release)
-			p.lifetimeMu.Unlock()
-		}
-		return err
-	}
 	present := p.config.Present
-	if refill := p.config.PresentParentRefill; refill != nil {
+	presentRefill := p.config.PresentParentRefill
+	if threshold != 0 && p.config.PresentTransfer != nil {
+		presentRefill = p.config.PresentTransfer
+	}
+	if presentRefill != nil {
 		present = func(ctx context.Context, hello ardp.Hello) ([]byte, error) {
-			return refill(ctx, hello, p)
+			return presentRefill(ctx, hello, p)
 		}
 	}
 	if threshold == 0 || !p.entry.HasRemaining(threshold) {
-		if err := replenishParent(p.entry, op, ctx, p.entryHello, present, hold); err != nil {
+		if err := p.replenishEntry(op, ctx, present); err != nil {
 			return err
 		}
 	}
@@ -109,9 +112,47 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 		return err
 	}
 	if threshold == 0 || !p.interior.HasRemaining(threshold) {
-		if err := replenishParent(p.interior, op, ctx, p.interiorHello, present); err != nil {
+		if err := replenishParent(p.interior, op, ctx, p.interiorHello, p.interiorBinding, present); err != nil {
 			return err
 		}
 	}
 	return check()
+}
+
+func (p *Prefix) replenishEntry(op, ctx context.Context, present func(context.Context, ardp.Hello) ([]byte, error)) error {
+	// The funding turn is exclusive. Close joins this opening before
+	// touching either position. Never acquire a third live addition.
+	if p.pendingRefill != nil {
+		return errors.New("previous Entry refill did not complete")
+	}
+	hold := func(ctx context.Context, additional uint64) error {
+		if p.pendingRefill != nil {
+			return p.pendingRefill.ExtendJoint(ctx, additional)
+		}
+		var err error
+		p.pendingRefill, err = p.config.HoldRefill(ctx, additional)
+		return err
+	}
+	if err := replenishParent(p.entry, op, ctx, p.entryHello, p.entryBinding, present, hold); err != nil {
+		// A definite refusal joined the request without replacing the
+		// active grant. Return only its unused addition. On ambiguity or
+		// failed return, keep ownership through final physical retirement.
+		if framing.ConfirmedForwardRefusal(ctx, err) && p.pendingRefill != nil {
+			if releaseErr := p.pendingRefill.ReleaseJoined(); releaseErr != nil {
+				return errors.Join(err, releaseErr)
+			}
+			p.pendingRefill = nil
+		}
+		return err
+	}
+	// The serialized request finished writing and the sole reader
+	// consumed its reply. No earlier physical turn can still use the
+	// previous addition. The original keeps its termination share.
+	if p.activeRefill != nil {
+		if err := p.activeRefill.ReleaseJoined(); err != nil {
+			return err
+		}
+	}
+	p.activeRefill, p.pendingRefill = p.pendingRefill, nil
+	return nil
 }

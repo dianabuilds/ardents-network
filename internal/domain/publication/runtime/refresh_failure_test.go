@@ -232,3 +232,38 @@ func TestScheduledRefreshStopWithoutRefreshFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestRefreshRegistrationCannotExtendItsOwner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now().UTC()
+		after := func(seconds int) time.Time { return start.Add(time.Duration(seconds) * time.Second) }
+		var config Config
+		config.Deadline = after(600)
+		config.Duty.RecordValidUntil = after(1200)
+		config.Duty.Epoch.ValidUntil = after(1200)
+		credentialEnd := after(3600)
+		check := func(ctx context.Context, credential, want time.Time) {
+			t.Helper()
+			if got := config.registrationEnd(ctx, credential); !got.Equal(want) {
+				t.Fatalf("REGISTER ends at %v, want %v", got, want)
+			}
+		}
+		check(t.Context(), credentialEnd, after(600))
+		time.Sleep(300 * time.Second)
+		check(t.Context(), credentialEnd, after(600))
+		// Compare an independently longer configuration at the same instant.
+		longer := config
+		longer.Deadline = after(1200)
+		if got := longer.registrationEnd(t.Context(), credentialEnd); !got.Equal(after(900)) {
+			t.Fatal("registration class limit", got)
+		}
+		ctx, cancel := context.WithDeadline(t.Context(), after(510))
+		defer cancel()
+		check(ctx, credentialEnd, after(510))
+		check(t.Context(), after(520), after(520))
+		config.Duty.RecordValidUntil = after(530)
+		check(t.Context(), credentialEnd, after(530))
+		config.Duty.Epoch.ValidUntil = after(525)
+		check(t.Context(), credentialEnd, after(525))
+	})
+}

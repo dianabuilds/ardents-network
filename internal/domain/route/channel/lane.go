@@ -799,6 +799,13 @@ func (l *Lane) releaseQueuedLocked(size uint64) {
 }
 
 func (l *Lane) frameDeadline(f ardp.Frame, terminal bool) time.Time {
+	end := l.frameBound(f, terminal)
+	if paid := l.s.paidEnd.Load(); paid != nil {
+		return MinDeadline(end, *paid)
+	}
+	return end
+}
+func (l *Lane) frameBound(f ardp.Frame, terminal bool) time.Time {
 	if terminal {
 		return MinDeadline(l.cleanupEnd, l.s.end)
 	}
@@ -880,6 +887,42 @@ func (l *Lane) BeginRole() error {
 // forwarding sender accounts at its admitted parent, the receiver at its
 // independently admitted inner role. Neither peer can signal this transition.
 func (l *Lane) Admit(end time.Time) error { return l.activate(end, true) }
+
+// CheckRoleSuccessor verifies that this already-admitted child still has
+// independent OPEN and Carrier coverage through the proposed role expiry.
+func (l *Lane) CheckRoleSuccessor(prior, next time.Time) error {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	return l.checkRoleSuccessorLocked(prior, next)
+}
+
+func (l *Lane) checkRoleSuccessorLocked(prior, next time.Time) error {
+	if !l.s.nodeCarrier || !l.roleAccounted || l.handshake || l.closed || l.localClosed || l.peerClosed || l.s.stopped || l.s.ctx.Err() != nil || l.ctx.Err() != nil || l.trafficLimit != 0 ||
+		!l.end.Equal(prior) || !time.Now().Before(prior) || !next.After(prior) || next.After(l.hardEnd) || next.After(l.s.end) {
+		return errors.New("original Carrier lane cannot cover the role successor")
+	}
+	return nil
+}
+
+// InstallRoleSuccessor follows the local receiver's irreversible spend.
+// Preserve any shorter caller deadline and the bound of a write already
+// selected. No new OPEN or additional role byte credit is created here.
+func (l *Lane) InstallRoleSuccessor(prior, next time.Time) error {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	if err := l.checkRoleSuccessorLocked(prior, next); err != nil {
+		return err
+	}
+	if l.readEnd.Equal(prior) {
+		l.readEnd = next
+	}
+	if l.writeEnd.Equal(prior) {
+		l.writeEnd = next
+	}
+	l.end = next
+	l.signalLocked()
+	return nil
+}
 
 // ActivateBootstrap keeps the complete restricted exchange on its original
 // physical reserve as well as its own smaller bootstrap budget.

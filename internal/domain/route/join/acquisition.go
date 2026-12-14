@@ -19,7 +19,7 @@ type joinClaim interface {
 	CheckOriginal() error
 	WaitRetirement(context.Context)
 	CheckRecipient(network.RetainedDuty, time.Time) error
-	OpenChannel(context.Context, context.Context, network.RetainedDuty, time.Time, time.Time) (*prefix.JoinChannel, uint8, error)
+	OpenChannel(context.Context, context.Context, network.RetainedDuty, time.Time, time.Time, time.Time) (*prefix.JoinChannel, uint8, error)
 	Publish(context.Context, context.Context, context.Context, func(func() error) error) error
 	ReturnJoined()
 }

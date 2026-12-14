@@ -74,14 +74,8 @@ func OpenJoinContext(ctx context.Context, plan funding.Plan, authority funding.A
 		deadline = end.UTC().Truncate(time.Second)
 	}
 	owner, err = routejoin.NewJoinContext(ctx, routejoin.ContextConfig{
-		Source: source, Responder: responder, Current: authority.Current, Deadline: deadline, Exclusions: plan.Exclusions,
-		Reserve: func(caller context.Context) (func() error, func(context.Context, uint64) (func() error, error), error) {
-			reservation, err := plan.ReserveTraffic(caller, budget, deadline)
-			if err != nil {
-				return nil, nil, err
-			}
-			return reservation.ReleaseJoined, reservation.HoldRefill, nil
-		},
+		Source: source, Responder: responder, Current: authority.Current, Deadline: deadline, ForwardInterval: plan.ForwardInterval, Exclusions: plan.Exclusions,
+		Reserve: plan.ReserveOpening(budget, deadline),
 		Present: func(caller context.Context, hello ardp.Hello) ([]byte, error) {
 			presentation := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration, StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID, RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
 			if err := authority.Presentation(presentation); err != nil {

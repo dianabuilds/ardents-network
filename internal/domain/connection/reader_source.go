@@ -39,6 +39,7 @@ type InitiatorSourceConfig struct {
 	TargetLink                                                string
 	Network, Profile                                          [32]byte
 	WorkSafetyNotAfter, WorkSafetyMaximum, NoNewRecoveryAfter time.Time
+	ForwardUntil                                              time.Time // Original delegated Forward opening, never a logical grant.
 	Exclusions                                                []route.Member
 }
 
@@ -470,7 +471,14 @@ func (source *InitiatorSource) AuthenticateInitial() (_ *AuthenticatedAttachment
 		return nil
 	}, func() error {
 		var err error
-		physical, err = acquisition.Join(source.physical, join.Config{Duty: rendezvous, Secret: request.JoinSecret, Context: request.HandshakeContext, Deadline: time.Unix(workEnd, 0).UTC(), SetupDeadline: setupEnd})
+		var retention time.Time
+		if bound := source.config.ForwardUntil; !bound.IsZero() {
+			covered := min(bound.Unix(), source.config.WorkSafetyNotAfter.Unix(), until.Unix(), descriptor.Publication.Delegation().NotAfter.Unix())
+			if covered > workEnd {
+				retention = time.Unix(covered, 0).UTC()
+			}
+		}
+		physical, err = acquisition.Join(source.physical, join.Config{Duty: rendezvous, RetainUntil: retention, Secret: request.JoinSecret, Context: request.HandshakeContext, Deadline: time.Unix(workEnd, 0).UTC(), SetupDeadline: setupEnd})
 		if err != nil {
 			return fmt.Errorf("connection initial JOIN: %w", err)
 		}

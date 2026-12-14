@@ -113,11 +113,11 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 								return channel.HoldReservation(original.ReleaseJoined)
 							})
 						},
-						Refill: func(ctx context.Context, channel routereceiver.Channel, prior receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
+						Refill: func(ctx context.Context, channel routereceiver.Channel, prior receiving.Grant, remaining uint64, raw []byte, request receiving.ForwardRenewal) (receiving.Grant, error) {
 							if roleEnd, ok := ctx.Deadline(); !ok || roleEnd != end || prior.Allowance().Deadline() != end || channel != admitted {
 								t.Errorf("refill lost the original admitted binding or lease: context %v, grant %v, want %v", roleEnd, prior.Allowance().Deadline(), end)
 							}
-							next, err := owner.Refill(ctx, prior, remaining, raw, func() (func() error, error) {
+							next, err := owner.Renew(ctx, prior, remaining, raw, request, func() (func() error, error) {
 								limit := admission.ForwardClass.ByteLimit()
 								delta := limit - remaining
 								addition, err := budget.ReserveAdditionalJoint(ctx, original, hosting.AdditionalReservationRequest{

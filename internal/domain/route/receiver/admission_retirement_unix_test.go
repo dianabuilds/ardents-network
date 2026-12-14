@@ -3,6 +3,7 @@
 package receiver
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -132,5 +133,118 @@ func TestUnmeteredRefillRequiresLiveChannelWithoutAccumulatingReleases(t *testin
 	}
 	if err := c.CheckRefillCapacity(); err == nil {
 		t.Fatal("refill after physical join")
+	}
+}
+
+func TestPaymentWaitsForLastPhysicalWriter(t *testing.T) {
+	physical := newLifecycleConn(true)
+	physical.writeIgnoresClose = true
+	request, err := ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, make([]byte, 354)...)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	physical.input = bytes.NewReader(request)
+	o := &admissionRetirement{}
+	c := Channel{Hello: ardp.Hello{Purpose: ardp.PurposeForwarding}, capacity: o}
+	var returns atomic.Int32
+	failed := errors.New("reservation return failed")
+	undo, err := c.HoldForwardReservation(func() error { return nil }, func() error { returns.Add(1); return failed })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s *framing.Session
+	s = framing.Prepare(t.Context(), physical, time.Now().Add(10*time.Second), 32<<20, nil, false, framing.NewBudget(64<<20), framing.Handlers{
+		ParentControl: func(ctx context.Context, _ ardp.Frame, witness, _ uint64) error {
+			if err := c.HoldRefillReservation(func() error { returns.Add(1); return nil }, true); err != nil {
+				return err
+			}
+			return s.AcceptParent(ctx, witness, 32<<20)
+		},
+	})
+	s.Start()
+	select {
+	case <-physical.writes:
+	case <-time.After(5 * time.Second):
+		close(physical.writeGate)
+		_ = s.Close()
+		t.Fatal("receipt writer missing")
+	}
+	done := make(chan error, 1)
+	go func() { done <- errors.Join(s.Close(), undo(), o.finish()) }()
+	<-physical.closed
+	if err := c.CheckRefillCapacity(); err == nil || returns.Load() != 0 {
+		t.Error("third generation admitted or release before physical join")
+	}
+	close(physical.writeGate)
+	if err := lifecycleResult(t, done); !errors.Is(err, failed) || returns.Load() != 2 {
+		t.Fatal("missing joined returns", err, returns.Load())
+	}
+	if err := o.finish(); !errors.Is(err, failed) || returns.Load() != 2 {
+		t.Fatal("repeat close changed release", err)
+	}
+}
+
+func TestPaidCoverageAlternatesWithoutGrowing(t *testing.T) {
+	for _, purpose := range []ardp.Purpose{ardp.PurposeForwarding, ardp.PurposeDataJoin} {
+		o := &admissionRetirement{joinQueues: framing.NewBudget(64 << 20)}
+		c := Channel{Hello: ardp.Hello{Purpose: purpose}, capacity: o}
+		work, bytes := 0, 0
+		acquire := func(count *int) func() error { *count++; return func() error { *count--; return nil } }
+		undo, err := c.HoldForwardReservation(func() error { return nil }, acquire(&work))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 300 {
+			if err := o.joinPrevious(); err != nil {
+				t.Fatal(err)
+			}
+			if work != 1 || bytes > 1 || len(o.returns) != 1 {
+				t.Fatal("retained predecessor", i, work, bytes, len(o.returns))
+			}
+			if err := c.CheckRefillCapacity(); err != nil {
+				t.Fatal(err)
+			}
+			if i%3 == 2 {
+				if err := c.HoldRefillReservation(acquire(&work), true); err != nil {
+					t.Fatal(err)
+				}
+				if work != 2 || bytes != 1 {
+					t.Fatal("termination or byte dependency lost")
+				}
+			} else if err := c.HoldRefillReservation(acquire(&bytes), false); err != nil {
+				t.Fatal(err)
+			}
+			if work > 2 || bytes > 2 {
+				t.Fatal("extra generation")
+			}
+			if i%3 != 0 && c.CheckRefillCapacity() == nil {
+				t.Fatal("another generation before join")
+			}
+		}
+		if err := errors.Join(undo(), o.finish(), o.finish()); err != nil || work != 0 || bytes != 0 {
+			t.Fatal("unjoined coverage", work, bytes, err)
+		}
+	}
+}
+
+func TestFailedPreviousReturnBlocksNextPayment(t *testing.T) {
+	o := &admissionRetirement{}
+	c := Channel{Hello: ardp.Hello{Purpose: ardp.PurposeForwarding}, capacity: o}
+	failed := errors.New("previous work return failed")
+	var old, current, detached int
+	undo, err := c.HoldForwardReservation(func() error { detached++; return nil }, func() error { old++; return failed })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.HoldRefillReservation(func() error { current++; return nil }, true); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := o.joinPrevious(); !errors.Is(err, failed) || old != 1 || current != 0 || detached != 0 || c.CheckRefillCapacity() == nil {
+			t.Fatal("failed return lost or retried", err, old, current, detached)
+		}
+	}
+	if err := errors.Join(undo(), o.finish()); !errors.Is(err, failed) || old != 1 || current != 1 || detached != 1 {
+		t.Fatal("incorrect final return", err)
 	}
 }

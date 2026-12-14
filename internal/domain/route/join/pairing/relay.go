@@ -2,6 +2,7 @@ package pairing
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -138,7 +139,7 @@ func (s *joinSide) readFrame(buffer []byte) (relayFrame, error) {
 		return relayFrame{}, &joinReadFailure{cause: err}
 	}
 	lane := binary.BigEndian.Uint32(header[8:12])
-	refill := s.refill != nil && lane == 0 && header[6] == ardp.KindAdmit
+	refill := lane == 0 && (s.refill != nil && header[6] == ardp.KindAdmit || s.renew != nil && header[6] == ardp.KindForwardRenew)
 	if !ardp.ValidJoinHeader(header) || (lane != 1 && !refill) {
 		return relayFrame{}, errors.New("route JOIN frame header invalid")
 	}
@@ -234,8 +235,9 @@ func (s *joinSide) write(f ardp.Frame, wire []byte) error {
 
 // The pump lends one bounded copy of the paid ADMIT to its own side's worker.
 // Until the worker returns the ACK, another exchange on this side is invalid.
-func (s *joinSide) startRefill(witness uint64, body []byte) error {
-	if len(body) != 355 || body[0] != 2 || s.refill == nil {
+func (s *joinSide) startRefill(witness uint64, frame ardp.Frame) error {
+	body := frame.Body
+	if frame.Kind == ardp.KindAdmit && (len(body) != 355 || body[0] != 2 || s.refill == nil) || frame.Kind == ardp.KindForwardRenew && s.renew == nil {
 		return errors.New("invalid JOIN replenishment")
 	}
 	p := s.pair
@@ -244,41 +246,91 @@ func (s *joinSide) startRefill(witness uint64, body []byte) error {
 		p.owner.mu.Unlock()
 		return errors.New("JOIN has no remaining refill allowance")
 	}
+	var commitment [32]byte
+	if frame.Kind == ardp.KindForwardRenew {
+		commitment = sha256.Sum256(body)
+	}
 	if s.cancelRefill != nil {
+		if frame.Kind == ardp.KindForwardRenew && commitment == s.renewing {
+			s.repeat = true
+			p.owner.mu.Unlock()
+			return nil
+		}
 		p.owner.mu.Unlock()
 		return errors.New("JOIN replenishment already in progress")
 	}
 	remaining := s.limit - witness
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.cancelRefill = cancel
-	token := append([]byte(nil), body[1:]...)
+	s.renewing = commitment
+	frame.Body = append([]byte(nil), body...)
 	p.refills.Add(1)
 	p.owner.mu.Unlock()
 	go func() {
 		defer p.refills.Done()
-		defer clear(token)
-		err := s.acceptRefill(ctx, witness, remaining, token)
-		stop := ctx.Err()
-		cancel()
-		p.owner.mu.Lock()
-		s.cancelRefill = nil
-		_, sealed := err.(*joinPairSealed)
-		if err != nil && !sealed && !framing.OnlyCancellation(err, stop) {
-			p.refillErr = errors.Join(p.refillErr, err)
-			p.sealLocked(nil)
+		defer clear(frame.Body)
+		defer cancel()
+		for {
+			err := s.acceptRefill(ctx, witness, remaining, frame)
+			p.owner.mu.Lock()
+			if err == nil && !p.sealed && s.repeat {
+				s.repeat = false
+				p.owner.mu.Unlock()
+				continue
+			}
+			s.cancelRefill = nil
+			s.repeat = false
+			s.renewing = [32]byte{}
+			_, sealed := err.(*joinPairSealed)
+			if err != nil && !sealed && !framing.OnlyCancellation(err, ctx.Err()) {
+				p.refillErr = errors.Join(p.refillErr, err)
+				p.sealLocked(nil)
+			}
+			p.owner.mu.Unlock()
+			return
 		}
-		p.owner.mu.Unlock()
 	}()
 	return nil
 }
 
 // Charge intervening traffic against the replacement at the ADMIT's original
 // accounting position. ACK still shares the exact side's serialized writer.
-func (s *joinSide) acceptRefill(ctx context.Context, witness, remaining uint64, token []byte) error {
+func (s *joinSide) acceptRefill(ctx context.Context, witness, remaining uint64, frame ardp.Frame) error {
 	if err := errors.Join(ctx.Err(), s.current(), ctx.Err()); err != nil {
 		return err
 	}
-	allowance, err := s.refill(ctx, remaining, token)
+	var allowance uint64
+	var ack ardp.Frame
+	var err error
+	var replay bool
+	if frame.Kind == ardp.KindForwardRenew {
+		var receipt ardp.ForwardReceipt
+		receipt, replay, err = s.renew(ctx, remaining, frame)
+		if err == nil {
+			ack, err = receipt.Frame()
+		}
+		if err == nil && !receipt.Until.Equal(s.confirmedEnd()) {
+			if replay || receipt.Bytes == 0 || !receipt.Until.After(s.confirmedEnd()) {
+				return errors.New("JOIN receipt differs from confirmed time")
+			}
+			// The receiving owner verified the token, retained provider
+			// capacity and installed this side's exact lower Carrier lane.
+			// The opposite side remains independently bounded.
+			if err = s.current(); err == nil {
+				until := receipt.Until
+				s.successorEnd.Store(&until)
+			}
+		}
+		allowance = receipt.Bytes
+	} else {
+		if s.sequenced {
+			return errors.New("unsequenced refill after JOIN receipt")
+		}
+		allowance, err = s.refill(ctx, remaining, frame.Body[1:])
+		if err == nil {
+			ack, err = ardp.AcceptFrame(0, framing.Window)
+		}
+	}
 	if err := errors.Join(err, ctx.Err(), s.current()); err != nil {
 		return err
 	}
@@ -288,17 +340,19 @@ func (s *joinSide) acceptRefill(ctx context.Context, witness, remaining uint64, 
 		p.owner.mu.Unlock()
 		return &joinPairSealed{}
 	}
+	if replay || frame.Kind == ardp.KindForwardRenew && allowance == 0 {
+		s.sequenced = true
+		p.owner.mu.Unlock()
+		return s.writeFrame(ack)
+	}
 	if allowance == 0 || witness > math.MaxUint64-allowance || s.used > witness+allowance {
 		p.owner.mu.Unlock()
 		return errors.New("JOIN replenishment no longer current")
 	}
 	s.limit = witness + allowance
+	s.sequenced = frame.Kind == ardp.KindForwardRenew
 	p.owner.mu.Unlock()
-	accepted, err := ardp.AcceptFrame(0, framing.Window)
-	if err != nil {
-		return err
-	}
-	return s.writeFrame(accepted)
+	return s.writeFrame(ack)
 }
 
 type joinPumpResult struct {
@@ -322,7 +376,7 @@ func (s *joinSide) pump(peer *joinSide) joinPumpResult {
 			return joinPumpResult{err: err}
 		}
 		if f.Lane == 0 {
-			err := s.startRefill(f.witness, f.Body)
+			err := s.startRefill(f.witness, f.Frame)
 			clear(f.Body)
 			if err != nil {
 				return joinPumpResult{err: err}
@@ -423,7 +477,7 @@ func (s *joinSide) interruptRelay() error {
 		s.pair.interruptErr = errors.Join(s.pair.interruptErr, readErr)
 		s.pair.owner.mu.Unlock()
 	}
-	return errors.Join(readErr, s.deadline(framing.MinDeadline(s.hello.Deadline, now.Add(time.Second)), true))
+	return errors.Join(readErr, s.deadline(framing.MinDeadline(s.confirmedEnd(), now.Add(time.Second)), true))
 }
 
 func (p *joinPair) relay(sides [2]*joinSide) {
@@ -487,7 +541,7 @@ func (p *joinPair) relay(sides [2]*joinSide) {
 	// Only joined writers may emit terminal frames. Their old absolute bounds
 	// still apply; no failed started write becomes a clean terminal result.
 	for _, s := range sides {
-		end := framing.MinDeadline(s.hello.Deadline, time.Now().Add(time.Second))
+		end := framing.MinDeadline(s.confirmedEnd(), time.Now().Add(time.Second))
 		err := s.deadline(end, true)
 		if err == nil {
 			p.owner.mu.Lock()

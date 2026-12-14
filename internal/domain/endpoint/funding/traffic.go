@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
 	"github.com/dianabuilds/ardents-network/internal/host/pathsyntax"
 )
@@ -59,22 +58,4 @@ func (r TrafficReservation) ReleaseJoined() error {
 		return nil
 	}
 	return r.held.ReleaseJoined()
-}
-
-func (r TrafficReservation) HoldRefill(ctx context.Context, additional uint64) (func() error, error) {
-	if ctx == nil {
-		return nil, errors.New("endpoint refill context is absent")
-	}
-	if r.budget == nil {
-		return nil, ctx.Err()
-	}
-	limit := admission.ForwardClass.ByteLimit()
-	held, err := r.budget.ReserveAdditionalJoint(ctx, r.held, hosting.AdditionalReservationRequest{
-		Work:                 hosting.JointTraffic{Tx: additional, Rx: additional, Total: additional},
-		RequiredOriginalWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
-	})
-	if err != nil {
-		return nil, err
-	}
-	return held.ReturnThroughOriginal, nil
 }

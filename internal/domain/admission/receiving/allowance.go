@@ -7,8 +7,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 )
 
-// Allowance is the finite result of redemption. Replenishment replaces the
-// remaining byte allowance and never changes the original terminal time.
+// Allowance is the finite result of one redemption.
 type Allowance struct {
 	class    admission.Class
 	deadline time.Time
@@ -39,4 +38,28 @@ func (a Allowance) Replenish(now time.Time, remaining uint64) (Allowance, error)
 		return Allowance{}, errors.New("admission replenishment unavailable")
 	}
 	return Allowance{class: a.class, deadline: a.deadline, bytes: a.class.ByteLimit()}, nil
+}
+
+// ForwardRenewal describes the effects requested on one live Forward grant.
+// Until is absolute. A time-only successor retains the bytes at the request.
+type ForwardRenewal struct {
+	Until       time.Time
+	RefillBytes bool
+}
+
+func (a Allowance) successor(now, dutyEnd time.Time, remaining uint64, request ForwardRenewal) (Allowance, error) {
+	replacement, err := a.Replenish(now, remaining)
+	if err != nil {
+		return Allowance{}, err
+	}
+	until := request.Until
+	if until.Before(a.deadline) || until.After(now.Add(a.class.Lifetime())) || until.After(dutyEnd) ||
+		(!request.RefillBytes && !until.After(a.deadline)) {
+		return Allowance{}, errors.New("forward successor outside live bounds")
+	}
+	replacement.deadline = until
+	if !request.RefillBytes {
+		replacement.bytes = remaining
+	}
+	return replacement, nil
 }

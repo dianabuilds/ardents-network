@@ -65,7 +65,7 @@ func (f *joinBoundsFixture) startWithBounds(t *testing.T, request ardp.JoinReque
 		local = wrap(local)
 	}
 	hello := ardp.Hello{ProfileDigest: profile, Purpose: ardp.PurposeDataJoin, Deadline: time.Now().Add(time.Minute).UTC().Truncate(time.Second)}
-	go func() { peer.done <- f.pairs.Serve(f.ctx, local, hello, limit, nil, capacity, nil, nil) }()
+	go func() { peer.done <- f.pairs.Serve(f.ctx, local, hello, limit, nil, capacity, nil, nil, nil) }()
 	body, err := ardp.EncodeJoinRequest(request)
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +202,7 @@ func TestJoinCloseRetainsAcceptedSessionEvidence(t *testing.T) {
 			}
 			pairs := r.newJoinPairing()
 			hello := ardp.Hello{Purpose: ardp.PurposeDataJoin, Deadline: end}
-			err = pairs.Serve(t.Context(), endedJoinRequest{lane}, hello, 32<<20, nil, capacity, lane.InterruptIO, nil)
+			err = pairs.Serve(t.Context(), endedJoinRequest{lane}, hello, 32<<20, nil, capacity, lane.InterruptIO, nil, nil)
 			if !errors.Is(err, syscall.EPIPE) || !errors.Is(r.err, syscall.EPIPE) {
 				t.Fatal("Pairing lost the failed CLOSE", err, r.err)
 			}
@@ -259,7 +259,9 @@ func TestJoinInitialDeadlineFailureReachesReceiverTerminal(t *testing.T) {
 		fault := &joinDeadlineFault{Conn: local, cause: errors.New("initial JOIN deadline failed")}
 		fault.armed.Store(true)
 		hello := ardp.Hello{ProfileDigest: [32]byte{3}, Purpose: ardp.PurposeDataJoin, Deadline: time.Now().Add(time.Minute).UTC().Truncate(time.Second)}
-		go func() { peer.done <- fixture.pairs.Serve(fixture.ctx, fault, hello, 32<<20, nil, capacity, nil, nil) }()
+		go func() {
+			peer.done <- fixture.pairs.Serve(fixture.ctx, fault, hello, 32<<20, nil, capacity, nil, nil, nil)
+		}()
 		assertJoinDeadlineRetained(t, receiver, fault, peer)
 	})
 }

@@ -154,12 +154,12 @@ func (b *JoinBorrow) CheckRecipient(duty network.RetainedDuty, end time.Time) er
 	return nil
 }
 
-func (b *JoinBorrow) OpenChannel(ctx, caller context.Context, duty network.RetainedDuty, end, setup time.Time) (*JoinChannel, uint8, error) {
+func (b *JoinBorrow) OpenChannel(ctx, caller context.Context, duty network.RetainedDuty, end, setup, first time.Time) (*JoinChannel, uint8, error) {
 	parent, side := b.source, uint8(1)
 	if b.responder != nil {
 		parent, side = b.responder, 2
 	}
-	terminal, err := parent.openJoinChannel(ctx, caller, duty, end, setup)
+	terminal, err := parent.openJoinChannel(ctx, caller, duty, end, setup, first)
 	return terminal, side, err
 }
 
