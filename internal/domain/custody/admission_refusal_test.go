@@ -41,7 +41,11 @@ func TestAdmissionRefusalCannotPublishOrChangeFloor(t *testing.T) {
 			case "unsupported":
 				op.Kind = "sign"
 			}
-			r, err := f.vault.Execute(t.Context(), op, &sequenceSecrets{values: [][]byte{password}})
+			input := &sequenceSecrets{values: [][]byte{password}}
+			r, err := f.vault.Execute(t.Context(), op, input)
+			if name != "password" && len(input.values) != 1 {
+				t.Fatal("invalid request reached password prompt")
+			}
 			if err == nil || len(r.AdmissionPermission) != 0 || r.RecordID != "" {
 				t.Fatal("refusal exposed result")
 			}

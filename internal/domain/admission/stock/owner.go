@@ -117,36 +117,53 @@ func (o *Owner) current(p admission.AuthorityFacts, now time.Time, err error) (a
 }
 
 func (o *Owner) Request(maxima [3]uint32) ([]byte, [32]byte, error) {
+	request, err := o.RequestWithWindow(maxima)
+	return request.Raw, request.Digest, err
+}
+
+// HourlyRequest contains a detached copy of the signed public request
+// and the exact interval checked when Stock encoded it.
+type HourlyRequest struct {
+	Raw                 []byte
+	Digest              [32]byte
+	NotBefore, NotAfter time.Time
+}
+
+// RequestWithWindow returns the same verified bytes and interval on retry.
+func (o *Owner) RequestWithWindow(maxima [3]uint32) (HourlyRequest, error) {
 	if err := o.beginUse(); err != nil {
-		return nil, [32]byte{}, err
+		return HourlyRequest{}, err
 	}
 	defer o.users.Done()
 	profile, at, observedErr := o.observeAndLock()
 	defer o.mu.Unlock()
 	if o.preparing != nil || o.active != nil {
-		return nil, [32]byte{}, errors.New("original stock opening is in progress")
+		return HourlyRequest{}, errors.New("original stock opening is in progress")
 	}
 	p, now, err := o.current(profile, at, observedErr)
 	if err != nil {
-		return nil, [32]byte{}, err
+		return HourlyRequest{}, err
 	}
 	scope, err := newRequestScope(p, now, o.role, maxima)
 	if err != nil {
-		return nil, [32]byte{}, err
+		return HourlyRequest{}, err
 	}
 	if previous := o.permission; previous != nil {
-		public, digest, active, err := previous.retainedRequest(scope)
-		if active {
-			return public, digest, err
+		if !scope.window.Before(previous.request.Permission.NotAfter) {
+			o.clear()
+		} else if previous.profile != scope.profile || previous.request.Permission.NotBefore != scope.window || previous.request.Permission.Maxima != scope.maxima {
+			return HourlyRequest{}, errors.New("admission permission request cannot be replaced in its hour")
 		}
-		o.clear()
 	}
-	prepared, public, digest, err := preparePermission(scope)
-	if err != nil {
-		return nil, [32]byte{}, err
+	if o.permission == nil {
+		prepared, err := preparePermission(scope)
+		if err != nil {
+			return HourlyRequest{}, err
+		}
+		o.permission = prepared
 	}
-	o.permission = prepared
-	return public, digest, nil
+	perm := o.permission
+	return HourlyRequest{Raw: slices.Clone(perm.public), Digest: perm.digest, NotBefore: perm.request.Permission.NotBefore, NotAfter: perm.request.Permission.NotAfter}, nil
 }
 
 func (o *Owner) Import(digest [32]byte, raw []byte) error {
