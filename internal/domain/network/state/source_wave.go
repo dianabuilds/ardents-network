@@ -111,9 +111,8 @@ func (s *State) prepareSourceWave(started time.Time, base *epoch.Decision, resul
 			return Snapshot{}, err
 		}
 		failures := []error{errRefreshUnavailable, errors.New("finite source wave produced no valid state")}
-		temporary := len(results) == 2 && base != nil && s.config.acceptedProfile == closedRouteProfile && !now.Before(base.Header.ValidUntil)
+		temporary := len(results) == 2 && s.expiredClosedEpoch(now) && !summary.permanentFailure
 		for _, result := range results {
-			temporary = temporary && temporarySourceContact(result.err)
 			if result.err != nil {
 				failures = append(failures, fmt.Errorf("source %d: %w", result.index+1, result.err))
 			}
@@ -160,6 +159,7 @@ type sourceWaveSummary struct {
 	collisionErr     error
 	profiles         map[[32]byte][][]byte
 	profileRequested bool
+	permanentFailure bool
 }
 
 func summarizeSourceWave(state journal.Record, results []sourceResult) sourceWaveSummary {
@@ -181,6 +181,9 @@ func summarizeSourceWave(state journal.Record, results []sourceResult) sourceWav
 		}
 		if errors.Is(result.err, errSourceRoleCollision) && summary.collisionErr == nil {
 			summary.collisionErr = result.err
+		}
+		if result.err != nil && !temporarySourceContact(result.err) {
+			summary.permanentFailure = true
 		}
 		if result.err == nil {
 			if len(result.profile) > 0 {
@@ -240,7 +243,7 @@ func (s *State) prepareSourceTip(now time.Time, selected *epoch.Decision, summar
 				return Snapshot{}, errors.Join(err, endErr)
 			}
 			commitErr := s.commitDistribution(rejected)
-			if commitErr == nil && !summary.profileRequested && err == errMissingSourceProfile {
+			if commitErr == nil && !summary.profileRequested && !summary.permanentFailure && err == errMissingSourceProfile {
 				return Snapshot{}, sourceRetryAfter(time.Unix(rejected.NextAutomatic, 0).Sub(now))
 			}
 			return Snapshot{}, errors.Join(err, commitErr)

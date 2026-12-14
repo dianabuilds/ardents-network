@@ -46,7 +46,7 @@ func (s *State) selectEpochHistory(candidates []*epoch.Decision) (*epoch.Decisio
 // Only an actual gap can become recoverable by requesting ancestry on the
 // next wave. A wrong successor or signed conflict remains a refusal.
 func (s *State) missedHistory(summary sourceWaveSummary, now time.Time, err error) bool {
-	if summary.profileRequested || !s.expiredClosedEpoch(now) || !errors.Is(err, networkdomain.ErrEpochSequence) {
+	if summary.permanentFailure || summary.profileRequested || !s.expiredClosedEpoch(now) || !errors.Is(err, networkdomain.ErrEpochSequence) {
 		return false
 	}
 	for _, d := range summary.valid {
@@ -101,9 +101,11 @@ func (s *State) selectSourceHistory(summary sourceWaveSummary, results []sourceR
 	if recovered != nil || historyErr != nil {
 		return nil, selection, recovered, historyErr
 	}
+	if summary.permanentFailure {
+		return selected, selection, nil, err
+	}
 	for _, result := range results {
-		if result.err != nil && !temporarySourceContact(result.err) ||
-			result.err == nil && !errors.Is(result.historyErr, errHistoryUnavailable) {
+		if result.err == nil && !errors.Is(result.historyErr, errHistoryUnavailable) {
 			return selected, selection, nil, err
 		}
 	}
