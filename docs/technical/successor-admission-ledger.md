@@ -38,10 +38,14 @@ temporary floor replacement `admission.pending`. Initialization refuses
 existing directories. Open requires exact inventory, pin and file identities.
 The nonblocking exclusive lease stays held until Close.
 
-The hash-chained journal has a versioned binding digest header, 193-byte debit
-records and 93-byte seals. A seal links to its debit's exact end position and
+The hash-chained journal has a 32-byte binding digest header, 193-byte hourly
+or 210-byte delegated debit records and 93-byte seals. A seal links to its debit's exact end position and
 hash. Its observation is made after the debit's marker has been flushed.
-The count is bounded to 393,216 logical debits and 112,459,808 bytes.
+The record ceiling is 393,216 logical debits. A full hourly journal occupies
+112,459,808 bytes. The file reader bounds both formats by the larger frame
+width (119,144,480 bytes). Duty duration and rolling limits still apply.
+Reopening streams the original file through a bounded buffer and rebuilds
+the in-memory indexes before publishing the owner.
 
 The duty limit applies to 65,536 tokens in the rolling 60 minutes, measured
 using the accepted observation and persistent floor. Each batch also obeys

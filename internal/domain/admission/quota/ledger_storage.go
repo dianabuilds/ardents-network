@@ -104,28 +104,45 @@ func initializeLedger(path string, binding LedgerBinding) (err error) {
 }
 
 func readLedgerFile(root *os.Root, name string, limit int64) ([]byte, os.FileInfo, error) {
+	var raw []byte
+	info, err := inspectLedgerFile(root, name, limit, func(r io.Reader, size int64) error {
+		var err error
+		raw, err = io.ReadAll(r)
+		if err != nil || int64(len(raw)) != size {
+			return ErrUnavailable
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return raw, info, nil
+}
+
+// Keep the same opened file and metadata checks around both small reads
+// and streamed journal replay. Nothing is published until the final sync.
+func inspectLedgerFile(root *os.Root, name string, limit int64, consume func(io.Reader, int64) error) (os.FileInfo, error) {
 	before, err := root.Lstat(name)
 	if err != nil || !before.Mode().IsRegular() || !privateAdmissionFile(before, false) || before.Size() > limit {
-		return nil, nil, ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	f, err := root.Open(name)
 	if err != nil {
-		return nil, nil, ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(before, opened) {
-		return nil, nil, ErrUnavailable
+		return nil, ErrUnavailable
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || int64(len(raw)) > limit {
-		return nil, nil, ErrUnavailable
+	if opened.Size() > limit || consume(io.LimitReader(f, opened.Size()), opened.Size()) != nil {
+		return nil, ErrUnavailable
 	}
 	after, err := root.Lstat(name)
 	if err != nil || !os.SameFile(opened, after) || opened.Size() != after.Size() || !opened.ModTime().Equal(after.ModTime()) {
-		return nil, nil, ErrUnavailable
+		return nil, ErrUnavailable
 	}
-	return raw, after, nil
+	return after, nil
 }
 
 func openLedger(path string, binding LedgerBinding, fault func(string) error) (_ *Ledger, err error) {
@@ -190,14 +207,11 @@ func openLedger(path string, binding LedgerBinding, fault func(string) error) (_
 	if s.floor < uint64(binding.Start.Unix()) || s.floor >= uint64(binding.End.Unix()) {
 		return nil, ErrUnavailable
 	}
-	journal, info, err := readLedgerFile(root, "admission.journal", int64(maxObservedJournal))
-	if err != nil || len(journal) < sha256.Size || !bytes.Equal(journal[:sha256.Size], s.header[:]) {
-		return nil, ErrUnavailable
-	}
-	s.files["admission.journal"] = info
-	if err := s.replayObserved(journal); err != nil {
+	info, err = inspectLedgerFile(root, "admission.journal", int64(maxObservedJournal), s.replayObserved)
+	if err != nil {
 		return nil, err
 	}
+	s.files["admission.journal"] = info
 	if err := s.checkFiles(); err != nil {
 		return nil, ErrUnavailable
 	}
@@ -284,8 +298,11 @@ func decodeDebit(raw []byte, tail [32]byte) (debitRecord, bool) {
 			return r, false
 		}
 	}
-	canonical := recordBytes(r, tail)
-	return r, bytes.Equal(canonical[:len(canonical)-1], raw[:len(raw)-1])
+	// All fields above have fixed widths and a unique big-endian encoding.
+	// Authenticate exactly the decoded bytes without rebuilding the frame.
+	end := len(raw) - sha256.Size - 1
+	digest := debitDigest(tail, raw[:end])
+	return r, bytes.Equal(digest[:], raw[end:len(raw)-1])
 }
 
 func floorBytes(now uint64, header [32]byte) []byte {
