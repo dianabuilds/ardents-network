@@ -1,0 +1,113 @@
+package transfer
+
+import (
+	"bytes"
+	"errors"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
+)
+
+// Only the Connection transfer ledger and record codec over local TCP.
+// No Endpoint identity, Route or authority is manufactured.
+func TestFundingStream(t *testing.T) {
+	for _, width := range []int{1, 16, 64} {
+		var start sync.WaitGroup
+		var pairs [][2]net.Conn
+		start.Add(width)
+		done := make(chan error, width)
+		for range width {
+			l, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, err := net.DialTimeout("tcp4", l.Addr().String(), time.Second)
+			if err != nil {
+				l.Close()
+				t.Fatal(err)
+			}
+			b, err := l.Accept()
+			l.Close()
+			if err != nil {
+				a.Close()
+				t.Fatal(err)
+			}
+			pairs = append(pairs, [2]net.Conn{a, b})
+			t.Cleanup(func() { a.Close(); b.Close() })
+		}
+		for i, pair := range pairs {
+			a, b := pair[0], pair[1]
+			go func() {
+				start.Done()
+				start.Wait()
+				err := sendLocal(a, b, i, (36<<20)/width)
+				done <- errors.Join(err, a.Close(), b.Close())
+			}()
+		}
+		var failed error
+		for range width {
+			failed = errors.Join(failed, <-done)
+		}
+		if failed != nil {
+			t.Fatal(failed)
+		}
+		t.Log("streams", width, "verified bytes", 36<<20)
+	}
+}
+
+func sendLocal(a, b net.Conn, index, size int) error {
+	end := time.Now().Add(30 * time.Second)
+	if err := errors.Join(a.SetDeadline(end), b.SetDeadline(end)); err != nil {
+		return err
+	}
+	src, err := NewContinuous(1, 64<<20, 64<<20)
+	if err != nil {
+		return err
+	}
+	dst, err := NewContinuous(1, 64<<20, 64<<20)
+	if err != nil {
+		return err
+	}
+	move := func(from, to *State, out, in net.Conn) error {
+		rec, ticket, err := from.BeginRecordWrite(wire.MaximumDataBytes)
+		if err != nil || ticket == nil {
+			return errors.Join(err, errors.New("missing record"))
+		}
+		if err := from.FinishRecordWrite(ticket, wire.Write(out, rec)); err != nil {
+			return err
+		}
+		received, err := wire.Read(in)
+		if err != nil {
+			return err
+		}
+		return to.AcceptRecord(received)
+	}
+	block := make([]byte, wire.MaximumDataBytes)
+	got := make([]byte, len(block))
+	for offset := 0; offset < size; offset += len(block) {
+		for i := range block {
+			block[i] = byte(i + index + offset/len(block))
+		}
+		if err := src.Write(block); err != nil {
+			return err
+		}
+		if err := move(src, dst, a, b); err != nil {
+			return err
+		}
+		if n, err := dst.Read(got); err != nil || n != len(got) || !bytes.Equal(got, block) {
+			return errors.Join(err, errors.New("data mismatch"))
+		}
+		if dst.RecordWritePending() {
+			if err := move(dst, src, b, a); err != nil {
+				return err
+			}
+		}
+	}
+	if src.ReplayOffsets().SendBase != uint64(size) || dst.ReplayOffsets().ReceiveNext != uint64(size) {
+		return errors.New("unfinished transfer")
+	}
+	return nil
+}

@@ -1,0 +1,59 @@
+package authorization
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"testing"
+	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
+)
+
+// Exercise synthetic grant timings in memory, without disk or transport.
+func TestFundingSchedule(t *testing.T) {
+	pair := func() ([32]byte, ed25519.PrivateKey) {
+		pub, key, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [32]byte(pub), key
+	}
+	pub, signer := pair()
+	scope := admission.PermissionSignerScope{Network: [32]byte{1}, Issuer: [32]byte{2}, Duty: 3, Signer: pub}
+	offline, sk := pair()
+	cert, err := admission.DelegatePermissionSigner(scope, sk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Unix(1800000000, 0).UTC()
+	for role := range 2 {
+		session, _ := pair()
+		j := journal{}
+		j.Roles[role] = enrollment{Session: session, Credit: freshCredits(role)}
+		plan := [][3]uint32{ /* requests */ }
+		if len(plan) != 51 {
+			t.Fatal("schedule missing")
+		}
+		for _, row := range plan {
+			now := start.Add(time.Duration(row[0]) * time.Second)
+			holder, _ := pair()
+			i, err := NewGrant(scope, session, holder, j.Roles[role].Sequence+1, [3]uint32{row[1], row[2]}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			j.Scope = i.request.scope
+			raw, changed, err := j.decide(i.request, i.Commitment(), scope, signer, now, start.Add(time.Hour))
+			if err != nil || !changed {
+				t.Fatal(row, err)
+			}
+			if _, err := i.CheckGrant(raw, scope, offline[:], cert, now); err != nil {
+				t.Fatal(row, err)
+			}
+			old := j.Roles[role].Credit
+			again, changed, err := j.decide(i.request, i.Commitment(), scope, signer, now.Add(time.Second), start.Add(time.Hour))
+			if err != nil || changed || !bytes.Equal(raw, again) || old != j.Roles[role].Credit {
+				t.Fatal("replay", row, err)
+			}
+		}
+	}
+}

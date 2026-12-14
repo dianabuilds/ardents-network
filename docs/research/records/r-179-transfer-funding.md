@@ -295,6 +295,106 @@ Forbid that reuse. Here the proxies are grant counts, amount granularity
 and renewal cadence only. No anonymity or resistance to correlation was
 measured.
 
+### Follow-up on the combined candidate, 2026-12-14
+
+[Reproduction](../../../experiments/r-179-transfer-funding/README.md#candidate-and-window-comparison).
+The separate source was c0f0a42d4, based on 2f8b65709. Neither source
+contains this experiment. On macOS arm64, Go 1.27.5, 25 selected tests
+ran under race with temporary overlays. Initial setup failed with Go
+1.27.1, restricted cache and loopback access, and a probe passing a path
+instead of an open root. Corrected those conditions before counting tests.
+
+- Receiving replaced 16,711,680 bytes with 33,554,432. The net gain was
+  16,842,752. The 16 MiB trigger and the remaining amount one 64 KiB
+  block below it are separate controls. Actual frames and concurrent
+  traffic affect the exact charged position. ADR-0085 mandates replacement.
+- Node admission reserves the delta for a metered channel. With fixed
+  counters, one original 32 MiB Work reserve and ten test termination bytes,
+  Hosting retained 50,397,194 / 303,038,474 / 1,111,490,570 bytes after
+  1 / 16 / 64 additions. It refused the next addition and early release.
+  Transfer through the original kept the full debit until joined release
+  returned it to zero. This measures provider capacity, not heap usage.
+  Separately, after 1,024 refill requests Route retained 1,025 callbacks
+  with metering versus one without. Every requested return ran once at join.
+  Endpoint Prefix also keeps returns for its outer Entry traffic. Interior
+  does not duplicate that local physical hold.
+- Connection transfer states and the record codec exchanged and acknowledged
+  36 MiB total over concurrent local TCP sockets at each width 1, 16, 64.
+  Both directions of record processing ran, with payload in one direction.
+  The sockets carried synthetic bytes without Service authentication or
+  Route. Separate role TLS and JOIN failure tests cannot turn this into
+  an installed or integrated transfer. The real 4 MiB Route queue fixture
+  admitted only 47 child holds after 66 control holds. The 64-stream
+  schedule assumes capacity elsewhere and confers no queue entitlement.
+
+The executable alternative retains a separate balance on each original
+receiver channel. One further face value fits only when at most one
+remains. Time alone cannot add bytes. A local draw requires a valid term,
+paid bytes above the termination floor and a physical window. The oracle
+tests duplicate and changed sequences, spent-right rejection, simulated
+journal reopen, saturation, cancellation and expiry. Its spent set assumes
+already verified receiver-bound rights and fails closed at capacity.
+It models neither durable transactions nor recovery of a live channel.
+Production still requires mark before send, capacity before irreversible
+spend, install before ACK, exact replay and physical join before return.
+
+For each 600 s trace, two parents see the full volume and JOINs share it
+evenly. All start together. The scheduler sees demand 90 s ahead, within
+one cohort, with independent full signer buckets for this side and no
+other load. Each purchase completes during a 120 s Permission. Already
+issued rights have their own redemption interval. Time-only renewal and
+permission issuance are different operations. No physical delays except
+the indicated sensitivity. End-to-end throughput cannot be inferred.
+
+| Prepared 64 at 40 Mbit/s | New rights at 0% extra | Wait for eight, 0% | Wait for eight, 5% | Wait for four, 5% |
+| --- | ---: | --- | --- | --- |
+| Replacement | 484 | Forward 168 s | Forward 144 s | Forward 144 s |
+| Carry 32/32 | 242 | Forward 428 s | Forward 408 s | completes |
+| Carry 8/8 | 1,034 | completes | Control 510 s | Control 510 s |
+| Carry 32/8 | 498 | completes | Forward 408 s | Control 510 s |
+
+Waiting for four is an exploratory scheduling choice after seeing the
+miss at eight. It still allows larger batches. At 5% extra, 32/32 uses
+250 new rights in 51 grants. The real signer accepted the schedule for
+each role separately with four Control per grant, including exact replay
+without another debit. This verifies grant decisions in memory only.
+The first batch contains 28 requests. Real opening deficits, holder
+eligibility, issuance and peer deadlines still constrain preparation.
+Three Control is a sensitivity, not a fixed fee. Candidate cold renewal
+for two or three missing issuer Controls costs four or six respectively.
+
+The prepared 32/32 case starts with 66 prepaid rights (2,112 MiB) and
+a recovered bucket. Rebuilding 66 units at 0.4/s takes 165 s. Cold
+simultaneous demand exceeds the 32-unit burst immediately. With setup
+cost the prepared 5% case misses at 409 s. With 10% it misses at 389 s
+even without setup. At 5%, widths 1 and 16 miss at 466 and 511 s with
+the four-request target. Larger initial inventory masks the deficit.
+No schedule raises the ideal sustained ceiling of 35.79 Mbit/s.
+
+A blind batch can mix recipients under one class and cohort key.
+It carries a count, with 259 bytes per blinded request, and no separate
+denomination. A signer cannot enforce a quarter price from a hidden
+recipient. Separate denominations above use distinct batches and a
+hypothetical volume tariff. Counting each as one instead makes 32/8
+miss at 106 s even prepared at 0% extra. Different key classes would
+reveal denomination to issuance and could distinguish JOIN activity.
+Even fixed units expose counts and timing to the issuer. A fixed response
+does not hide request cadence. No anonymity result follows.
+
+In the separate FIFO pool oracle, a stalled cancelled writer holds its
+slot until tick eight. With 64 channels, 8 MiB work capacity and five-tick
+windows, 64 KiB / 1 MiB / 4 MiB windows complete by ticks 32 / 254 / 1012.
+Completion and queued data allowances are separate. The model grants one
+block per active lane each tick, so these times measure scheduling under
+that rule only. Returning work early in production would require a joined
+sub-operation and provider accounting that cannot forget measured or
+in-flight traffic. A timeout alone cannot release capacity.
+
+Prefer evaluating a single 32 MiB denomination with carry before adding
+smaller rights. It avoids new size classes but can retain almost two units
+per live channel and strands substantial stock on slow lanes. Keep physical
+windows as a separate decision. This experiment authorizes neither change.
+
 ## Options
 
 - **A** keeps the deployed grammar and trust roots. It is cheapest to

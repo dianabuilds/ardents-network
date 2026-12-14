@@ -82,3 +82,45 @@ The failure oracle asserts invariants on one local operation. It does not
 implement transport, disk, hostile scheduling, identity or cryptography.
 Model time is synthetic. The scripts are disposable research evidence.
 No alternative is selected for production.
+
+## Candidate and window comparison
+
+Run these from the research checkout. The third command needs the path
+to a separate clean checkout of c0f0a42d4 and permission to use local
+TCP and read loopback counters. The original no-argument probe remains
+the research-base control.
+
+```sh
+python3 -B experiments/r-179-transfer-funding/windows.py
+python3 -B experiments/r-179-transfer-funding/pool.py
+python3 -B experiments/r-179-transfer-funding/probe.py /path/to/candidate
+```
+
+The candidate run adds Hosting and Route retention, the Control renewal
+regression, frame accounting, Connection transfer over loopback, queue
+pressure, recovery, Carrier checks and a synthetic grant schedule against
+the actual signer. It uses temporary test overlays only. No installed
+worker, external peer or user data is involved.
+
+The window comparison runs 96 traces. Shape is steady or the same total
+with a 120 s pause, with or without 5% extra work. The first nine columns
+describe full demand, including failed schedules. Each following cell gives
+outcome, purchased rights, batches and Control charged up to the first
+miss. F and C mean Forward or Control, time means the serial service
+delay already makes a deadline impossible. Seconds are zero-based.
+Standard waits for at least eight known requests unless due and packs
+as many as fit, at most 32 of a single denomination. Replay charges
+four Control instead of three. Delay adds one second per batch. Count
+charges full price for every item. Singles issues only one at a time
+on demand. Greedy buys immediately within 90 s. Setup debits four Forward
+and seven Control before scheduling. The final three repeat standard,
+replay and setup with a waiting target of four. The target is not a cap.
+SHA-256 of LF output on the recorded run is
+`fd8ac8d22ea242fbeee1103a462f0dc27133e0fe555b0a6993a463890b5585bc`.
+
+The separate pool test prints stream count, window bytes, lifetime in
+ticks, peak reserved work bytes, completion and queue envelopes in bytes,
+sum of waiting ticks and final tick. It grants at most one block per
+active channel per tick. The three lifetimes and sizes are sensitivities.
+The oracle has no link clock or provider samples. See the research record
+for accounting and disclosure limits.
