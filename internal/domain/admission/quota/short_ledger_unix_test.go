@@ -94,7 +94,11 @@ func TestShortGrantQuotaAcrossCohortsAndReopen(t *testing.T) {
 	debit(raw, Admitted, Debited)
 	facts.Now = grant.NotAfter
 	debit(raw, Admitted, admission.Validity)
-	if id, count, outcome := ValidateBatch(t.Context(), second, binding, grant.NotBefore.Add(31*time.Second)); outcome != admission.Accepted || id != [32]byte{2} || count != 1 {
+	v, err := NewBatchVerifier(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, count, outcome := v.ValidateBatch(t.Context(), second, grant.NotBefore.Add(31*time.Second)); outcome != admission.Accepted || id != [32]byte{2} || count != 1 {
 		t.Fatal("retained short batch")
 	}
 }
