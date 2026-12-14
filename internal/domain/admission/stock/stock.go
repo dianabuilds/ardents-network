@@ -11,24 +11,28 @@ import (
 	admissiontoken "github.com/dianabuilds/ardents-network/internal/domain/admission/token"
 )
 
-type stockEntry struct {
-	Challenge admissiontoken.ClosedTokenContext
-	Tokens    [][]byte
-}
-
-func (perm *permission) StockCountForDuty(profileDigest, receiver [32]byte, duty uint64, class uint8, now time.Time) int {
-	if perm == nil {
-		return 0
+// available counts redeemable tokens and selects the oldest nonempty
+// cohort first. Delegated cohorts overlap for two minutes. Derive the
+// preceding window from the same schedule that governs issuance.
+func (perm *permission) available(receiver [32]byte, duty uint64, class uint8, now time.Time) (admissiontoken.ClosedTokenContext, int) {
+	profile := &perm.profile
+	short := perm.accepted.Delegated
+	current := admissiontoken.ClosedTokenContext{
+		NetworkID: profile.NetworkID, ProfileDigest: profile.Digest, IssuerNodeID: profile.IssuerNodeID,
+		ReceiverNodeID: receiver, ReceiverDutyGeneration: duty, Class: class, ShortCohort: short,
+		WindowStart: admission.IssuingCohort(profile.NotBefore, now, short),
 	}
-	ready := 0
-	for _, stock := range perm.stock {
-		if stock.Challenge.ReceiverNodeID == receiver && stock.Challenge.ProfileDigest == profileDigest &&
-			stock.Challenge.Class == class && stock.Challenge.ShortCohort == perm.accepted.Delegated && admission.RedeemableCohort(stock.Challenge.WindowStart, now, stock.Challenge.ShortCohort) &&
-			stock.Challenge.ReceiverDutyGeneration == duty {
-			ready += len(stock.Tokens)
+	count := len(perm.stock[current])
+	if short && current.WindowStart.After(profile.NotBefore) {
+		previous := current
+		previous.WindowStart = admission.IssuingCohort(profile.NotBefore, current.WindowStart.Add(-time.Nanosecond), true)
+		if admission.RedeemableCohort(previous.WindowStart, now, true) {
+			if n := len(perm.stock[previous]); n > 0 {
+				return previous, count + n
+			}
 		}
 	}
-	return ready
+	return current, count
 }
 
 // Remaining owns the allocation arithmetic so malformed retained state cannot
@@ -115,16 +119,12 @@ func (perm *permission) acceptIssuedBatch(batch *batch, body []byte, check func(
 		}
 	}
 	if perm.stock == nil {
-		perm.stock = make(map[admissiontoken.ClosedTokenContext]*stockEntry)
+		perm.stock = make(map[admissiontoken.ClosedTokenContext][][]byte)
 	}
 	perm.stockMetric.Increase(uint64(len(tokens)))
 	for index, token := range tokens {
 		challenge := batch.Challenges[index]
-		if entry := perm.stock[challenge]; entry != nil {
-			entry.Tokens = append(entry.Tokens, token)
-		} else {
-			perm.stock[challenge] = &stockEntry{Challenge: challenge, Tokens: [][]byte{token}}
-		}
+		perm.stock[challenge] = append(perm.stock[challenge], token)
 	}
 	return nil
 }
@@ -138,21 +138,11 @@ func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.
 	if perm == nil || perm.profile != profile || !perm.HasAccepted() || !perm.accepted.Delegated && !perm.CurrentFor(profile, now) {
 		return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("permission", errors.New("admission permission is no longer current"))
 	}
-	var challenge admissiontoken.ClosedTokenContext
+	challenge, total := perm.available(hello.RecipientNodeID, hello.RecipientDutyGeneration, class, now)
 	if int(profile.TokenKeyCount) > len(profile.TokenKeys) {
 		return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("key-inventory", errors.New("admission token key inventory unavailable"))
 	}
 	var spki []byte
-	total := 0
-	for ch, entry := range perm.stock {
-		if ch.NetworkID != profile.NetworkID || ch.ProfileDigest != profile.Digest || ch.IssuerNodeID != profile.IssuerNodeID || ch.ReceiverNodeID != hello.RecipientNodeID || ch.ReceiverDutyGeneration != hello.RecipientDutyGeneration || ch.Class != class || ch.ShortCohort != perm.accepted.Delegated || len(entry.Tokens) == 0 || !admission.RedeemableCohort(ch.WindowStart, now, ch.ShortCohort) {
-			continue
-		}
-		total += len(entry.Tokens)
-		if challenge.WindowStart.IsZero() || ch.WindowStart.Before(challenge.WindowStart) {
-			challenge = ch
-		}
-	}
 	for _, key := range profile.TokenKeys[:profile.TokenKeyCount] {
 		if key.Class == class && key.WindowStart == challenge.WindowStart {
 			if spki != nil {
@@ -175,10 +165,14 @@ func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.
 		keep = 1
 	}
 	stock := perm.stock[challenge]
-	if stock != nil && total > keep {
-		token := stock.Tokens[0]
-		stock.Tokens[0] = nil
-		stock.Tokens = stock.Tokens[1:]
+	if len(stock) != 0 && total > keep {
+		token := stock[0]
+		stock[0] = nil
+		if len(stock) == 1 {
+			delete(perm.stock, challenge)
+		} else {
+			perm.stock[challenge] = stock[1:]
+		}
 		perm.stockMetric.Add(-1)
 		if err := admissiontoken.VerifyClosedToken(challenge, spki, token); err != nil {
 			clear(token)
@@ -186,7 +180,7 @@ func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.
 		}
 		return token, challenge, nil
 	}
-	if hello.KeepIssuerControl && stock != nil && total == keep {
+	if hello.KeepIssuerControl && len(stock) != 0 && total == keep {
 		return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("stock", ErrRetainedIssuerControl)
 	}
 	return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("stock", errors.New("admission token stock unavailable"))

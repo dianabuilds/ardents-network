@@ -2797,7 +2797,6 @@
       },
       {
         "symbols": [
-          "internal/domain/admission.IssuingCohort",
           "internal/domain/admission/stock.Preparation.CanIssue",
           "internal/domain/admission/stock.Preparation.ObtainPermission",
           "internal/domain/admission/stock.permission.pruneExpired",

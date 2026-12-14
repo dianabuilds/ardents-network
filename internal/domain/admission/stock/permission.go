@@ -21,7 +21,7 @@ type permission struct {
 	batches     uint8
 	reserved    [3]uint32
 	pending     *batch
-	stock       map[admissiontoken.ClosedTokenContext]*stockEntry
+	stock       map[admissiontoken.ClosedTokenContext][][]byte
 	profile     admission.AuthorityFacts
 	request     admission.PermissionRequest
 	public      []byte
@@ -149,8 +149,8 @@ func clearPermission(target *permission) {
 		target.pending.Pending.Discard()
 	}
 	for _, stock := range target.stock {
-		target.stockMetric.Decrease(uint64(len(stock.Tokens)))
-		for _, token := range stock.Tokens {
+		target.stockMetric.Decrease(uint64(len(stock)))
+		for _, token := range stock {
 			clear(token)
 		}
 	}

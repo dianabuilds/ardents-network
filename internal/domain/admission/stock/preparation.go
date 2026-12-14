@@ -101,7 +101,8 @@ func (p *Preparation) Missing(challenges []token.ClosedTokenContext) ([]token.Cl
 			return nil, errors.New("stock challenge binding unavailable")
 		}
 		requested[challenge]++
-		if requested[challenge] > o.permission.StockCountForDuty(challenge.ProfileDigest, challenge.ReceiverNodeID, challenge.ReceiverDutyGeneration, challenge.Class, now) {
+		_, ready := o.permission.available(challenge.ReceiverNodeID, challenge.ReceiverDutyGeneration, challenge.Class, now)
+		if requested[challenge] > ready {
 			missing = append(missing, challenge)
 		}
 	}
