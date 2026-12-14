@@ -378,7 +378,7 @@ func prepareSequenceGapWave(t *testing.T, owner *State, third networkfixture.Epo
 		if started, _, err := owner.beginLatestAttempt(index); err != nil || !started {
 			t.Fatalf("start Source attempt %d: started=%t err=%v", index, started, err)
 		}
-		results = append(results, owner.fetchAndVerify(t.Context(), index, owner.current))
+		results = append(results, owner.fetchAndVerify(t.Context(), index, owner.current, owner.expiredClosedEpoch(started)))
 	}
 	return started, results
 }

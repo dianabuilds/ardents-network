@@ -68,6 +68,7 @@ func (s *State) prepareSourceWave(started time.Time, base *epoch.Decision, resul
 		return Snapshot{}, errors.New("network state changed during the finite source wave")
 	}
 	summary := summarizeSourceWave(s.distribution, results)
+	summary.profileRequested = s.expiredClosedEpoch(started)
 	if summary.collisionErr != nil {
 		if err := s.recordSourceConflictWithControl(started, summary.outcomes, summary.observedEpochs, summary.observedDigests, commit); err != nil {
 			return Snapshot{}, err
@@ -96,7 +97,7 @@ func (s *State) prepareSourceWave(started time.Time, base *epoch.Decision, resul
 			return Snapshot{}, errors.Join(errRejectedSourceWave, selectionErr, clockErr, err)
 		}
 		commitErr := s.commitDistributionWithControl(state, commit)
-		if clockErr == nil && commitErr == nil && selectionErr == errHistoryUnavailable {
+		if clockErr == nil && commitErr == nil && (selectionErr == errHistoryUnavailable || s.missedHistory(summary, now, selectionErr)) {
 			return Snapshot{}, sourceRetryAfter(time.Unix(state.NextAutomatic, 0).Sub(now))
 		}
 		return Snapshot{}, errors.Join(errRejectedSourceWave, selectionErr, clockErr, commitErr)
@@ -182,7 +183,6 @@ func summarizeSourceWave(state journal.Record, results []sourceResult) sourceWav
 			summary.collisionErr = result.err
 		}
 		if result.err == nil {
-			summary.profileRequested = summary.profileRequested || result.profileRequested
 			if len(result.profile) > 0 {
 				if summary.profiles == nil {
 					summary.profiles = make(map[[32]byte][][]byte)
@@ -231,7 +231,7 @@ func (s *State) commitPendingSourceWave(now time.Time, selected *epoch.Decision,
 }
 
 func (s *State) prepareSourceTip(now time.Time, selected *epoch.Decision, summary sourceWaveSummary, publication *sourcePublication) (Snapshot, error) {
-	if summary.profileRequested {
+	if summary.profileRequested || s.expiredClosedEpoch(now) {
 		profile, err := s.stageSourceProfile(selected, summary.profiles[selected.Header.Digest], now)
 		if err != nil {
 			rejected := s.distribution
@@ -239,7 +239,11 @@ func (s *State) prepareSourceTip(now time.Time, selected *epoch.Decision, summar
 			if endErr := finishWaveStateWithRejection(&rejected, now, summary.outcomes, true, false); endErr != nil {
 				return Snapshot{}, errors.Join(err, endErr)
 			}
-			return Snapshot{}, errors.Join(err, s.commitDistribution(rejected))
+			commitErr := s.commitDistribution(rejected)
+			if commitErr == nil && !summary.profileRequested && err == errMissingSourceProfile {
+				return Snapshot{}, sourceRetryAfter(time.Unix(rejected.NextAutomatic, 0).Sub(now))
+			}
+			return Snapshot{}, errors.Join(err, commitErr)
 		}
 
 		if profile != nil {
