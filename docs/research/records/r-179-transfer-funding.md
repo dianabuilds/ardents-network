@@ -855,3 +855,121 @@ The closed pipe only establishes these properties within the experiment.
 No new host authority, wire identity, timeout refund or production window
 is introduced. The provider-period limit, paid balance, expiry, rate and
 queue admission remain separate.
+
+## Physical accounting before queueing
+
+On 2026-12-14 the PO selected an experiment with local custody before
+enqueue, conditional on complete coverage. The [negative control with
+actual role transports](https://github.com/dianabuilds/ardents-network/issues/1388#issuecomment-7702557044)
+had exposed charges after process exit. In isolated Linux loopback with
+10 ms delay a subsequent reservation initially left 1,048,576 bytes.
+Later TLS and QUIC charges reduced this by 1,872 and 2,290 respectively.
+This crossed the admission watermark without demonstrating exhaustion of
+the total period. A socket join remains necessary for resource cleanup.
+
+### What transfers
+
+The [question and falsifiers](https://github.com/dianabuilds/ardents-network/issues/1388#issuecomment-7702892891)
+concern physical liability alone. No private payment, peer identity,
+authority, lane credit, speed credit or deadline transfers. The payment
+stays on the original channel. The local meter must own the exact
+period, interface set and directions, and see all chargeable effects
+including other users. Never authorize a real adapter on the strength
+of a matching test total.
+
+For one period let U be measured usage including the starting floor,
+F outstanding future work, T termination, and Q counted traffic submitted
+but not yet visible, including uncertain submissions. The ledger includes
+Q in Reserved. Before output the owner transfers an exact bounded portion
+from F into Q under one journal lease, preserving U + F + T + Q.
+A direct request for new physical capacity instead adds to Q only if
+it fits alongside existing cover and the watermark. No output before
+commit. A matching directional observation moves d from Q into U. The
+sum stays constant. A missing response cannot recreate a send permit.
+A cancelled portion without proof of non-exposure retains its cover.
+An ambiguous transaction stops admission. No time-based refund applies.
+The arithmetic applies independently to each counted direction.
+
+The argument requires each actual charge to be covered before it can
+happen, no opening backlog without cover, no duplication of an observation
+and no accounting gaps on period or interface change. Induction over
+serialized admissions and observations then accounts for every outstanding
+byte, independent of delivery order. A failure to include even one sender
+invalidates the premise. Detecting an excess later cannot undo a grant
+made earlier. A measured total below Q cannot prove exclusivity.
+
+### Implementation references
+
+Reviewed on 2026-12-14. [Nym](https://github.com/nymtech/nym/blob/develop/common/credential-verification/src/bandwidth_storage_manager.rs)
+checks expiry and available balance before consumption.
+[Lanemu](https://gitlab.com/Monsterovich/lanemu/-/blob/main/src/org/p2pvpn/network/bandwidth/TokenBucket.java)
+bounds rate credit by a burst size and can charge into a deficit. In
+Ardents only pacing may depend on elapsed time. Neither deficit spending
+nor a peer balance can authorize physical capacity.
+[Linux dynamic queue limits](https://github.com/torvalds/linux/blob/master/include/linux/dynamic_queue_limits.h)
+separate enqueue and completion totals. This is a useful accounting
+pattern. It supplies no evidence of complete provider coverage.
+
+### Measurements
+
+The [experiment](../../../experiments/r-179-transfer-funding/closed-link/README.md)
+uses product 67f622c2a with disposable overlays. The shadow and ledger
+snapshots were b3b012216 and 89163d5fa. Rebuilding reproduced the two
+binary hashes and launch files. Simulated transaction cuts cover 75
+before commit, 150 ambiguous and 75 lost replies. Across 8,192 request
+combinations, bypass admitted too much in 1,496 cases, release before
+debit in 2,176 and counting the measurement twice refused valid work
+in 1,732. These counts are finite examples, not probabilities.
+
+In the Linux shadow check, 954 unreported foreign bytes appeared before
+962 bytes still in flight. Taking the greater of measured and submitted
+instead of covering both overstated room by 954 bytes. In the positive
+case the fixture controlled every sender, included a separate traffic
+source and used unfragmented UDP4 with known costs on lo. The ledger
+check used 1,200 payload bytes and 28 header bytes per counted direction.
+No retransmission, segmentation, reply or unknown outside traffic is
+covered by that cost assumption.
+
+At widths 1, 16 and 64, one participant paused after one submission.
+The others delivered 0, 960 and 4,032 datagrams over 64 rounds, with
+another 64 independent deliveries. Tx and Rx each reached 5,031,116
+bytes at width 64. Combined usage was 10,062,232 bytes. Ledger snapshots
+at the end of the three directional tests were at most 558 bytes.
+This measures serialized file size only. With a 250 ms delay, 2,456
+bytes remained covered across close and reopen. The oversized successor
+was refused. The exact fitting successor left 1,048,576 bytes free both
+before and after delivery. Three child exit tests verified retained
+coverage before handoff, refusal during pending write, and durable
+directional cover after commit before reply.
+
+At width 64 with 10 ms delay all four variants charged 10,062,232
+bytes. These are individual elapsed observations including journal work
+and receipt checks, not a network rate benchmark. Handoffs exclude
+reservation and observation transactions. The last row directly admits
+already prepared packets in one local transaction per round.
+
+| Local scheduling rule | Handoffs or direct admissions | Largest sampled Q, bytes | Seconds |
+| --- | ---: | ---: | ---: |
+| One datagram | 4,097 | 49,120 | 3.139 |
+| Four in advance per participant | 1,025 | 518,216 | 1.338 |
+| Sixteen in advance per participant | 257 | 2,406,880 | 0.918 |
+| Ready packets only | 64 | 159,640 | 0.794 |
+
+After one delivery from a lost group of sixteen the remaining 36,840
+bytes stayed covered on reopen. Ready-only grouping admitted one of two
+requests when only one fit. The second progressed after the competing
+reservation returned. Each original retained termination cover. The fixture
+used no Admission rights. The fixture uses one serial owner and fixed input order. This
+does not establish starvation freedom or concurrent multi-process
+scheduling. Crash injection tested the handoff path, not every possible
+direct-admission failure.
+
+### Disposition
+
+Prefer a bounded drain of already available work at an exclusive local
+owner. No wait for a full batch and no speculative group. Real TCP/TLS
+and QUIC need a source covering kernel-generated traffic, delayed effects,
+retransmissions, incoming traffic and external writers before liability
+can move. No such product adapter has been demonstrated. Keep existing
+role limits and the normal interface accounting contract. Neither the
+experimental schema nor the laboratory packet cost is a product choice.

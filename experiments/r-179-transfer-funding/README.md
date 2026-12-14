@@ -227,3 +227,6 @@ held. The second command checks the opposite case with the actual host
 counters and two live Carrier connections. Expect no early return.
 Keep both controls. Only the closed link supplies attributed receipts.
 Neither test installs a meter or qualifies a production interface.
+
+[Closed Linux link](closed-link/README.md) compares custody before enqueue,
+late charging, interruption and batching of already prepared work.
