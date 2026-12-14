@@ -899,6 +899,10 @@ bounds and terminal result; no late completion can act on a replacement.
 
 `internal/domain/endpoint/funding` coordinates original Source Stock
 preparation/issuance/presentation and retains shared Entry/Hosting parents.
+Funding owns the ordered opening recipients, the Control cost of paid issuance
+and the choice between paid Permission renewal and restricted Bootstrap.
+It rechecks issuer stock after an exchange. Only Stock can reserve a batch or
+mark a presentation, and only the original attempt can replay its request.
 `endpoint/reader` owns the qualified request's Source, lookup history, selected
 roles, stream handoff and joined local result. Its one qualified Operation
 is consumed by both installed IPC and the console Reader; root construction

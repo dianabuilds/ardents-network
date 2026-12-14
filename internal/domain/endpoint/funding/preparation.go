@@ -82,22 +82,6 @@ type stockDemand struct {
 	forwardAfterControl uint32
 }
 
-// A lost grant reply can consume a second paid Control. Replenish both
-// possible presentations when only a pair remains, or one when a previous
-// first-attempt success left a third token. Fold the replacements into the
-// pending Control batch, paying for its issuer presentation exactly once.
-func paidControlRefill(need *[3]uint32, auth, issuer [32]byte, held int) [][32]byte {
-	replacements := [][32]byte{auth}
-	if held == 2 {
-		replacements = append(replacements, auth)
-	}
-	if need[0] == 0 {
-		replacements = append(replacements, issuer)
-	}
-	need[0] += uint32(len(replacements))
-	return replacements
-}
-
 func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparation, source routeStockIssuer, demand stockDemand, end time.Time) error {
 	caller := ctx
 	if request, ok := ctx.(interface{ OriginalRequest() context.Context }); ok {
@@ -147,27 +131,26 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 		return errors.New("original Source stock unavailable before admission")
 	}
 	class := admission.Class(demand.tokens[0].Class)
-	var replacements [][32]byte
+	var replacements, primaryControls [][32]byte
+	if class == admission.ControlClass {
+		primaryControls = controlBatch(missing, flow.issuer)
+	}
 	if flow.plan.Permission != nil {
 		view, err := flow.authority.CurrentContext(ctx)
 		if err != nil {
 			return err
 		}
-		// Fund the exact class deficit and replace the issuer Control
-		// spent on a Control exchange.
+		controls := primaryControls
 		var need [3]uint32
-		need[class-1] = uint32(len(missing))
-		if class == admission.ControlClass {
-			need[0]++ // Replace the issuer Control consumed issuing this batch.
-		} else {
-			controls, err := flow.missingIssuerControls(ctx, preparation, class)
+		if class != admission.ControlClass {
+			need[class-1] = uint32(len(missing))
+			deficit, err := flow.missingIssuerControls(ctx, preparation, class)
 			if err != nil {
 				return err
 			}
-			if len(controls) > 0 {
-				need[0] = uint32(len(controls) + 1)
-			}
+			controls = controlBatch(deficit, flow.issuer)
 		}
+		need[0] = uint32(len(controls))
 		current, err := preparation.CanIssue(need)
 		if err != nil {
 			return err
@@ -186,22 +169,20 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			if err != nil {
 				return err
 			}
-			// A paid attempt requires a replay pair and an issuer Control.
-			cold := len(absent) > 1 || len(absent) == 1 && absent[0].ReceiverNodeID == flow.issuer
 			if class == admission.ControlClass {
 				need[admission.ForwardClass-1] = demand.forwardAfterControl
 			}
+			grant := planRenewal(need, auth, flow.issuer, absent)
+			cold := len(grant.bootstrap) != 0
 			if cold {
 				paid = nil
-				need[0] += 4 // Two authorization Controls and two issuer Controls.
-			} else {
-				replacements = paidControlRefill(&need, auth, flow.issuer, 3-len(absent))
 			}
-			if err := flow.obtain(ctx, preparation, need, cold, paid); err != nil {
+			if err := flow.obtain(ctx, preparation, grant.maxima, cold, paid); err != nil {
 				return err
 			}
+			replacements = grant.replacements
 			if cold {
-				if err := flow.bootstrap(ctx, preparation, end, [][32]byte{auth, auth, flow.issuer, flow.issuer}, true); err != nil {
+				if err := flow.bootstrap(ctx, preparation, end, grant.bootstrap, true); err != nil {
 					return err
 				}
 			} else if _, err := preparation.Missing(controls); err != nil {
@@ -236,29 +217,25 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			}
 		}
 	}
-	receivers := make([][32]byte, 0, len(missing)+1)
-	for _, challenge := range missing {
-		receivers = append(receivers, challenge.ReceiverNodeID)
-	}
 	if class == admission.ControlClass {
-		// Replace the issuer Control consumed by this same admitted exchange.
-		receivers = append(receivers, flow.issuer)
-		receivers = append(receivers, replacements...)
-	} else {
-		issuerMissing, err := flow.missingIssuerControls(ctx, preparation, class)
-		if err != nil {
+		receivers := append(primaryControls, replacements...)
+		return issue(end, uint8(class), receivers, demand.keepIssuerControl)
+	}
+	// A grant or Bootstrap exchange may have changed Stock. Recompute
+	// from the current deficit before issuing the paid Control batch.
+	issuerMissing, err := flow.missingIssuerControls(ctx, preparation, class)
+	if err != nil {
+		return err
+	}
+	controls := append(replacements, controlBatch(issuerMissing, flow.issuer)...)
+	if len(controls) != 0 {
+		if err := issue(end, uint8(admission.ControlClass), controls, demand.keepIssuerControl); err != nil {
 			return err
 		}
-		if len(issuerMissing) != 0 {
-			for range len(issuerMissing) + 1 {
-				replacements = append(replacements, flow.issuer)
-			}
-		}
-		if len(replacements) > 0 {
-			if err := issue(end, uint8(admission.ControlClass), replacements, demand.keepIssuerControl); err != nil {
-				return err
-			}
-		}
+	}
+	receivers := make([][32]byte, len(missing))
+	for i, challenge := range missing {
+		receivers[i] = challenge.ReceiverNodeID
 	}
 	return issue(end, uint8(class), receivers, demand.keepIssuerControl)
 }

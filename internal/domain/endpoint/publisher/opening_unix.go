@@ -150,13 +150,7 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 	}
 	var flow *funding.Flow
 	var sourceLeg selection.Leg
-	// Initial Publication funds Forward for Introduction and Responder, then
-	// Registration. The existing second bootstrap batch supplies their issuer
-	// Controls and the already selected Descriptor Store Control. Two issuer
-	// Controls remain after preparation, so the first Rendezvous Forward batch
-	// needs no separate Control refill on the incoming capsule path.
-	// The same finite allocation is debited now; failed setup never refunds it.
-	source, sourceLeg, flow, err = funding.OpenSource(ctx, routePlan, sourceSelection, budget, authority, holder, 4, true, operation.RetainCleanup)
+	source, sourceLeg, flow, err = funding.OpenSource(ctx, routePlan, sourceSelection, budget, authority, holder, funding.PublisherIssuerControls, true, operation.RetainCleanup)
 	if err != nil {
 		return Publication{}, err
 	}
