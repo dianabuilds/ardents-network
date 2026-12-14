@@ -143,6 +143,39 @@ func (p *reservationState) checkAdditionalHandoff(ctx context.Context, observed,
 	}
 }
 
+// ReserveRefill charges one additional work envelope to a single channel.
+// Its first successful call transfers a return handle. Later calls increase
+// that same outstanding debit and return nil. The channel serializes calls,
+// joins all physical work and returns the handle before its original.
+// Independent reservations must continue to use ReserveAdditionalJoint.
+func (owner *Budget) ReserveRefill(ctx context.Context, original *Reservation, work JointTraffic) (*Reservation, error) {
+	next, err := owner.ReserveAdditionalJoint(ctx, original, AdditionalReservationRequest{
+		Work: work, RequiredOriginalWork: work,
+	})
+	if err != nil {
+		return nil, err
+	}
+	p := original.reservationState
+	p.mu.Lock()
+	// ReserveAdditionalJoint drops the lock for the handoff observation.
+	// A competing release may have sealed the original in the meantime.
+	if p.sealed || ctx.Err() != nil || p.refills != nil && (p.refills.released || next.bytes > math.MaxUint64-p.refills.bytes) {
+		p.mu.Unlock()
+		return nil, errors.Join(ErrUnavailable, ctx.Err(), next.ReleaseJoined())
+	}
+	defer p.mu.Unlock()
+	if p.refills == nil {
+		p.refills = next.reservationState
+		return next, nil
+	}
+	// Both ways to return the first handle take p.mu before touching
+	// its bytes. The private transient handle has never escaped.
+	p.refills.bytes += next.bytes
+	p.borrowers--
+	next.released = true
+	return nil, nil
+}
+
 // ReturnThroughOriginal transfers a joined addition's return to its original
 // reservation. It seals the original to further additions and keeps the debit
 // held until the original is released. Call only after this addition's

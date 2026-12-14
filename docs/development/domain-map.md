@@ -774,7 +774,9 @@ policy. Issuer owns the canonical result after current-authority issuance;
 composition supplies the exact signer observation and Bootstrap or ordinary
 issuance selection. This command is an existing component consumer. Its
 Forwarding refill uses the same reserve-before-spend operation as the original
-Node Forwarding role. Each consumer retains its own reservation map and lifetime.
+Node Forwarding role. Under [ADR-0141](../adr/0141-carry-forward-paid-bytes.md), Admission adds one 32 MiB right to the
+retained balance, Route preserves concurrent debits and each metered owner
+reserves the full new volume before spend. Each consumer retains its own reservation map and lifetime.
 
 `internal/domain/node/runtime` composes original Forwarding, Issuer, Authorization, Descriptor,
 Introduction and JOIN lifetimes through the typed CLI adapters in

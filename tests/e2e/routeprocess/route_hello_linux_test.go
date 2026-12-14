@@ -133,7 +133,7 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 		return networkinputs.SeedNetworkState(t, spec.NetworkID, authorityKey, bundle, clock)
 	}
 	holder, closeHolder := processfixture.OpenConfiguredAdmissionConsole(t, nodeBinary, "holder", map[string]any{"root": processfixture.TempDir(t), "network": seed(), "role": admission.AllocationUser})
-	request := holder(processfixture.HolderCommand{Operation: "request", Maxima: [3]uint32{0, 5, 0}})
+	request := holder(processfixture.HolderCommand{Operation: "request", Maxima: [3]uint32{0, 6, 0}})
 	if request.Outcome != "completed" {
 		t.Fatal("holder request", request.Outcome)
 	}
@@ -143,7 +143,7 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	}
 	challenge := token.ClosedTokenContext{NetworkID: facts.NetworkID, ProfileDigest: facts.Digest, IssuerNodeID: facts.IssuerNodeID,
 		ReceiverNodeID: member.NodeID, ReceiverDutyGeneration: member.DutyGeneration, Class: 2, WindowStart: time.Now().UTC().Truncate(time.Hour)}
-	intent := stock.IssuanceIntent{Challenges: []token.ClosedTokenContext{challenge, challenge, challenge, challenge, challenge}, Selection: stock.ExchangeBinding{ID: [32]byte{31}, ProfileDigest: facts.Digest}, Bootstrap: true, Deadline: facts.NotAfter}
+	intent := stock.IssuanceIntent{Challenges: []token.ClosedTokenContext{challenge, challenge, challenge, challenge, challenge, challenge}, Selection: stock.ExchangeBinding{ID: [32]byte{31}, ProfileDigest: facts.Digest}, Bootstrap: true, Deadline: facts.NotAfter}
 	batch := holder(processfixture.HolderCommand{Operation: "begin", Intent: intent})
 	if batch.Outcome != "completed" {
 		t.Fatal("holder begin", batch.Outcome)
@@ -177,6 +177,12 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	if secondParentToken.Outcome != "completed" || len(secondParentToken.Token) != 354 || lostRefillToken.Outcome != "completed" || len(lostRefillToken.Token) != 354 {
 		t.Fatal("lost-refill tokens", secondParentToken.Outcome, lostRefillToken.Outcome)
 	}
+	presentation.ChannelNonce = [32]byte{4}
+	capacityToken := holder(processfixture.HolderCommand{Operation: "take", Presentation: presentation, Class: 2})
+	if capacityToken.Outcome != "completed" || len(capacityToken.Token) != 354 {
+		t.Fatal("capacity parent token", capacityToken.Outcome)
+	}
+	defer clear(capacityToken.Token)
 	closeHolder()
 	defer clear(secondParentToken.Token)
 	defer clear(lostRefillToken.Token)
@@ -388,6 +394,32 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	if err != nil || bytes.Equal(afterInitial, afterFirst) {
 		t.Fatal("refill did not durably spend a fresh right", err)
 	}
+	// The first parent now holds more than 32 MiB. Use a fresh parent so
+	// only physical capacity can prevent the next otherwise eligible refill.
+	if err := positive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	capacityHello := bytes.Clone(base)
+	capacityHello[16+169] = 4
+	capacityAdmit := bytes.Clone(admit)
+	copy(capacityAdmit[17:], capacityToken.Token)
+	positive = open(t)
+	if err := exchangeForwardingOffer(positive, capacityHello); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := positive.Write(capacityAdmit); err != nil {
+		t.Fatal(err)
+	}
+	if err := positive.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(positive, acceptance[:]); err != nil || string(acceptance[:4]) != "ARDP" || acceptance[6] != 5 || acceptance[16] != 0 {
+		t.Fatal("capacity parent admission", err)
+	}
+	beforeBlocked, err := os.ReadFile(journalPath)
+	if err != nil || bytes.Equal(afterFirst, beforeBlocked) {
+		t.Fatal("capacity parent spend", err)
+	}
 	// Reserve the remaining host capacity through the real Hosting owner. A
 	// subsequent refill must refuse before spending its still-valid right.
 	budgetOwner, err := hosting.Open(budgetRoot)
@@ -417,7 +449,7 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 		t.Fatal("capacity-limited refill accepted or stalled", err)
 	}
 	afterBlocked, err := os.ReadFile(journalPath)
-	if err != nil || !bytes.Equal(afterFirst, afterBlocked) {
+	if err != nil || !bytes.Equal(beforeBlocked, afterBlocked) {
 		t.Fatal("capacity refusal spent a fresh right", err)
 	}
 	if err := errors.Join(positive.Close(), blocker.ReleaseJoined(), budgetOwner.Close()); err != nil {
@@ -437,7 +469,7 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	if _, err := lost.Write(lostAdmit); err != nil {
 		t.Fatal("lost-response presentation", err)
 	}
-	afterLost := waitForCommittedSpend(t, journalPath, afterFirst, lostToken.Token, challenge.WindowStart)
+	afterLost := waitForCommittedSpend(t, journalPath, afterBlocked, lostToken.Token, challenge.WindowStart)
 	if err := lost.Close(); err != nil {
 		t.Fatal("close after lost response", err)
 	}

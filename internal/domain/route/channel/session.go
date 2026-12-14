@@ -241,16 +241,15 @@ func (s *Session) read() {
 		refillAccepted := f.Lane == 0 && f.Kind == ardp.KindAccept && s.exchange != nil && s.exchange.reply != nil && s.exchange.charged
 		if refillAccepted {
 			status, credit, acceptErr := ardp.DecodeAcceptFrame(f)
-			refillBytes := s.exchange.remaining
+			refillBytes := s.exchange.increment
 			if acceptErr != nil || status != 0 || credit != Window || s.exchange.caller == nil || s.exchange.caller.Err() != nil ||
-				s.exchange.witness > s.used || s.exchange.witness > math.MaxUint64-refillBytes ||
-				cost > refillBytes || s.used-s.exchange.witness+s.outputHeldLocked() > refillBytes-cost {
+				s.limit > math.MaxUint64-refillBytes || cost > refillBytes {
 				s.mu.Unlock()
 				s.Retire(errors.Join(errors.New("route refill acknowledgement refused"), acceptErr))
 				return
 			}
-			// Replacement precedes the ACK debit; concurrent debits remain used.
-			s.limit = s.exchange.witness + refillBytes
+			// Add exactly once before charging ACCEPT. Leave all concurrent debits intact.
+			s.limit += refillBytes
 			s.signalPaidOutputLocked()
 		}
 		l := s.lanes[f.Lane]
@@ -274,9 +273,11 @@ func (s *Session) read() {
 				s.mu.Unlock()
 				continue
 			}
-			remaining := s.limit - s.used - s.selectedOutputCharge
-			if s.parentControl != nil && s.exchange == nil && f.Kind == ardp.KindAdmit && len(f.Body) == 355 && f.Body[0] == 2 && remaining != 0 {
-				s.exchange = &parentExchange{charged: true, witness: s.used}
+			// A selected output is unavailable but not yet debited. Keep
+			// the balance and cumulative witness at the same position.
+			remaining := s.limit - s.used
+			if s.parentControl != nil && s.exchange == nil && f.Kind == ardp.KindAdmit && len(f.Body) == 355 && f.Body[0] == 2 && remaining > s.selectedOutputCharge {
+				s.exchange = &parentExchange{charged: true}
 				witness := s.used
 				s.children.Add(1)
 				s.mu.Unlock()

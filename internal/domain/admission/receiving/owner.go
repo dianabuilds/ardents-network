@@ -152,6 +152,14 @@ func (g Grant) Allowance() Allowance {
 	}
 	return g.state.allowance
 }
+
+// HoldsReservation reports whether the physical owner must retain this
+// grant for joined return. A successor without a separate reservation
+// still carries the current allowance and one-successor authority.
+func (g Grant) HoldsReservation() bool {
+	return g.state != nil && g.state.release != nil
+}
+
 func (g Grant) Release() error {
 	if g.state == nil {
 		return nil

@@ -318,10 +318,9 @@ func testParentRefillAndReopen(t *testing.T, direct bool, modes []string) {
 						}
 						if budget != nil {
 							held, err := budget.Observe(t.Context())
-							// The independently fixed wire debit is HELLO/ADMIT/ACCEPT
-							// 657 bytes including both offers plus the later ADMIT's 371 bytes. No second
-							// termination allowance or replacement deadline exists.
-							if err != nil || held.ReservedBytes != before.ReservedBytes+1028 {
+							// The original reserve still covers unused work and termination.
+							// A fresh right needs its full joint volume, even after only 1028 bytes.
+							if err != nil || held.ReservedBytes != before.ReservedBytes+(32<<20) {
 								t.Fatal("original Node refill changed physical coverage", held, err)
 							}
 						}

@@ -75,7 +75,7 @@ func testHolderRefillAccounting(t *testing.T, remainingBeforeAdmit uint64, loseA
 	s.mu.Lock()
 	stopped, used, remaining := s.stopped, s.used, s.limit-s.used
 	s.mu.Unlock()
-	if used != admittedUsage || remaining != 33554432-21 || stopped != loseAuthority {
+	if used != admittedUsage || remaining != remainingBeforeAdmit+33554432-admittedUsage || stopped != loseAuthority {
 		t.Fatalf("ADMIT/ACCEPT debit, replacement or retirement wrong: used=%d remaining=%d stopped=%v", used, remaining, stopped)
 	}
 	if count := handoffChecks.Load(); count != 1 {
@@ -125,7 +125,7 @@ func TestHolderCapacityRefusalStartsNoAdmitAndKeepsParent(t *testing.T) {
 	called := false
 	err := probeParentExchange(s, t.Context(), t.Context(), ardp.Hello{Purpose: ardp.PurposeForwarding, Deadline: end}, func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil }, func(_ context.Context, delta uint64) error {
 		called = true
-		if delta != 33554432-29 {
+		if delta != 33554432 {
 			t.Error("wrong additional exposure", delta)
 		}
 		s.mu.Lock()
@@ -182,7 +182,7 @@ func TestHolderRefillRechecksAuthorityAfterCapacityHold(t *testing.T) {
 	}
 }
 
-func TestHolderRefillReservationAllowsChildControlAndTopsUpDelta(t *testing.T) {
+func TestHolderRefillReservationAllowsChildControlWithOneFullHold(t *testing.T) {
 	local, peer := net.Pipe()
 	defer peer.Close()
 	end := time.Now().Add(2 * time.Second)
@@ -219,9 +219,7 @@ func TestHolderRefillReservationAllowsChildControlAndTopsUpDelta(t *testing.T) {
 			child := &Lane{s: s, id: 1, end: end, writeEnd: end, ctx: t.Context()}
 			return writeConsumedCredit(s, child, ardp.Frame{Kind: ardp.KindCredit, Lane: 1, Body: []byte{0, 0, 0, 1}}, false)
 		}
-		if calls != 2 || delta != 20 {
-			t.Error("wrong missing capacity", calls, delta)
-		}
+		t.Error("duplicate reservation", calls, delta)
 		return nil
 	})
 	if err != nil {
@@ -230,13 +228,13 @@ func TestHolderRefillReservationAllowsChildControlAndTopsUpDelta(t *testing.T) {
 	if err = <-peerResult; err != nil {
 		t.Fatal(err)
 	}
-	if calls != 2 || held != 33554432-59 {
+	if calls != 1 || held != 33554432 {
 		t.Fatalf("double/omitted reserve: calls=%d held=%d", calls, held)
 	}
 	s.mu.Lock()
 	used, remaining := s.used, s.limit-s.used
 	s.mu.Unlock()
-	if used != 412 || remaining != 33554432-21 {
+	if used != 412 || remaining != 450+33554432-412 {
 		t.Fatalf("child/refill accounting: used=%d remaining=%d", used, remaining)
 	}
 }

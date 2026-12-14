@@ -32,6 +32,7 @@ type reservationState struct {
 	request     ReservationRequest
 	parent      *reservationState
 	borrowers   uint64
+	refills     *reservationState // one additional borrower for this channel, guarded by the original lock
 	sealed      bool
 	additionErr error
 }

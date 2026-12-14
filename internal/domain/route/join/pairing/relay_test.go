@@ -190,7 +190,7 @@ func testPairedRelayRefill(t *testing.T, accept bool) {
 			close(canceled)
 		}
 		<-gate
-		return 32 << 20, ctx.Err()
+		return remaining + (32 << 20), ctx.Err()
 	}
 	request := joinBoundsRequest(1, 1)
 	body, err := ardp.EncodeJoinRequest(request)

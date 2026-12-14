@@ -392,8 +392,11 @@ func TestReceivingRefillRetainsDeadlineAndExactlyOnceTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer refill.Release()
-	if refill.Allowance().Deadline() != first.Allowance().Deadline() || refill.Allowance().Bytes() != admission.ForwardClass.ByteLimit() {
+	if refill.Allowance().Deadline() != first.Allowance().Deadline() || refill.Allowance().Bytes() != admission.ForwardClass.ByteLimit()+1 {
 		t.Fatal("refill changed original allowance contract")
+	}
+	if _, err := owner.Refill(t.Context(), refill, refill.Allowance().Bytes(), tokens[2], reserve); err == nil || releases != 0 {
+		t.Fatal("oversized carry reached reservation or spend", err, releases)
 	}
 	// An already spent token on the current grant must still roll back the
 	// pre-spend reservation. The refused attempt leaves that grant eligible.

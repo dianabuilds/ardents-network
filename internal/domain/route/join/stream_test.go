@@ -160,7 +160,7 @@ func testJoinedWriteWithHeldAck(t *testing.T, mode string) {
 	if got := <-blocked; got.n != len(second) || got.err != nil {
 		t.Fatal("resumed write returned wrong result", got)
 	}
-	remaining := uint64(32<<20 - 21 - ardp.HeaderSize - len(first) - ardp.HeaderSize - len(second))
+	remaining := reserve + uint64(32<<20-21-ardp.HeaderSize-len(second))
 	if !s.HasRemaining(remaining) || s.HasRemaining(remaining+1) {
 		t.Fatal("refill erased intervening physical debits")
 	}

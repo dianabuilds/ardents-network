@@ -189,6 +189,10 @@ work through the same Budget and exact original Reservation. It retains its
 WorkUntil/HoldUntil and termination dependency; it adds no new period, deadline
 or cleanup allowance. Foreign, released, sealed or chained handles refuse.
 Consumers join physical work and return additions before releasing the original.
+For Forward and JOIN, `ReserveRefill` checks the entire new joint volume
+at each debit. One original channel holds one cumulative refill borrower.
+Only the first addition supplies the return handle. Later charges increase
+that handle under the original lock. Separate channels never share a handle.
 For a fully joined channel, each joined addition can transfer its return to
 the original reservation. This seals further additions and retains the debit.
 The original releases the combined capacity in one journal transaction once
@@ -210,10 +214,10 @@ For a deterministic tx+rx example, suppose total capacity is 100 MiB, measured
 use is 10 MiB, watermark is 1 MiB and original Work/Termination reserve is
 32/1 MiB. With unchanged counters, remaining provider capacity is 57 MiB.
 If a caller's old shared work allowance leaves 1 MiB after its control debit,
-replacing it with 32 MiB requires a 31 MiB addition. Reserved capacity becomes
-64 MiB, provider remaining becomes 26 MiB and measured use stays 10 MiB.
+a refill adds 32 MiB to that balance for 33 MiB of paid work. Reserved capacity becomes
+65 MiB, provider remaining becomes 25 MiB and measured use stays 10 MiB.
 Termination remains reserved once. The same request refuses if its measured
-remaining capacity cannot cover 31 MiB while retaining the 1 MiB watermark.
+remaining capacity cannot cover 32 MiB while retaining the 1 MiB watermark.
 Returning the addition restores the original reservation only; measured use
 is never refunded. Wire debit and token spend remain outside Hosting.
 

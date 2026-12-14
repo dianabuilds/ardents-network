@@ -1,0 +1,37 @@
+---
+status: accepted
+date: 2026-12-14
+---
+
+# Carry paid bytes on the original channel
+
+The Product Owner accepted the single-denomination alternative on 2026-12-14
+after [R-179](https://github.com/dianabuilds/ardents-network/pull/1389).
+A full-price reset abandoned nearly half a right at the live refill threshold.
+This decision supersedes [ADR-0085](0085-bound-forwarding-replenishment.md)
+and the JOIN replacement arithmetic of [ADR-0135](0135-continue-byte-transfers-across-admitted-connections.md).
+
+A fresh class-2 right buys 32 MiB on the original authenticated Forwarding
+parent or one side of a paired JOIN. Retain the receiver, peer, purpose,
+HELLO, exporter, channel, directional EOF and absolute deadline. Only actual
+work may request one lane-zero refill at a time. No child, opposite JOIN
+side, replacement channel or other role can use the balance.
+
+Mark presentation durably before emission. Charge the complete ADMIT against
+the old balance. At its accounting position require a positive remainder
+of at most 32 MiB. Verify authority and reserve the full additional 32 MiB
+of joint work wherever a provider quota applies, with original termination
+coverage intact, before irreversible spend. Add exactly 32 MiB to that
+remainder. The resulting balance is at most 64 MiB. Preserve cumulative
+debits, concurrent traffic and outstanding holds. Charge ACCEPT once to
+the same account. The holder commits the increment only on the matching
+successful ACCEPT. An uncertain ADMIT retires the channel without refund.
+Exact replay of a separately sequenced renewal cannot add another increment.
+
+[ADR-0140](0140-renew-admission-on-live-connections.md) governs time renewal.
+Paid volume grants no extra time, rate, queue, child credit or physical
+capacity. Stop, cancel and join physical borrowers before returning capacity.
+There is no change to the class, tariff, token, frame layout or issuer quota.
+Closed participants must use matching accounting rules. The wire alone
+cannot detect a peer still resetting its balance. Such a peer can exhaust
+its smaller allowance early. No mixed-version qualification or fallback.

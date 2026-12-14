@@ -5,6 +5,8 @@ package receive_test
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	nodeadmission "github.com/dianabuilds/ardents-network/internal/domain/node/admission"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	routereceiver "github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"net"
@@ -52,10 +54,14 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 				ProfileDigest: profile.Digest, NodeID: member.NodeID, DutyGeneration: member.DutyGeneration}
 
 			reservations[member.NodeID]()
-			for _, mode := range []string{"authority-before-spend", "authority-after-spend"} {
+			for _, mode := range []string{"authority-before-spend", "authority-after-spend", "full-volume-refusal"} {
 				t.Run(mode, func(t *testing.T) {
 					holder := receivingFixtureStock(t, fixture, authority, 2, false)
-					budgetRoot, spendRoot := processfixture.ProcessBudget(t), t.TempDir()
+					capacity := uint64(100)
+					if mode == "full-volume-refusal" {
+						capacity = 56
+					}
+					budgetRoot, spendRoot := processfixture.ProcessBudgetWithCapacity(t, capacity), t.TempDir()
 					budget, err := hosting.Open(budgetRoot)
 					if err != nil {
 						t.Fatal(err)
@@ -117,11 +123,16 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 							if roleEnd, ok := ctx.Deadline(); !ok || roleEnd != end || prior.Allowance().Deadline() != end || channel != admitted {
 								t.Errorf("refill lost the original admitted binding or lease: context %v, grant %v, want %v", roleEnd, prior.Allowance().Deadline(), end)
 							}
+							if mode == "full-volume-refusal" {
+								next, err := nodeadmission.RefillChannel(ctx, channel, prior, remaining, raw, owner, budget, original)
+								refilled <- result{remaining, err}
+								return next, err
+							}
 							next, err := owner.Refill(ctx, prior, remaining, raw, func() (func() error, error) {
 								limit := admission.ForwardClass.ByteLimit()
-								delta := limit - remaining
+
 								addition, err := budget.ReserveAdditionalJoint(ctx, original, hosting.AdditionalReservationRequest{
-									Work:                 hosting.JointTraffic{Tx: delta, Rx: delta, Total: delta},
+									Work:                 hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
 									RequiredOriginalWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
 								})
 								if err != nil {
@@ -222,10 +233,14 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 					if observed.remaining != (32<<20)-657-371 {
 						t.Fatal("old wire accounting", observed.remaining)
 					}
-					if !clockUnavailable.Load() {
+					if mode == "full-volume-refusal" {
+						if before.RemainingBytes < 1<<20 || before.RemainingBytes >= 32<<20 || !errors.Is(observed.err, hosting.ErrCapacity) {
+							t.Fatal("must reject a full right even when the old delta fits", before.RemainingBytes, observed.err)
+						}
+					} else if !clockUnavailable.Load() {
 						t.Fatal("authority-loss probe did not reach its actual reservation/spend boundary")
 					}
-					if mode == "authority-before-spend" {
+					if mode == "authority-before-spend" || mode == "full-volume-refusal" {
 						if observed.err == nil {
 							t.Fatal("authority loss reached successful spend")
 						}
@@ -266,7 +281,7 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 						}
 						return reservation.ReleaseJoined, nil
 					})
-					if mode == "authority-before-spend" {
+					if mode == "authority-before-spend" || mode == "full-volume-refusal" {
 						if err != nil {
 							t.Fatal("pre-spend refusal consumed token", err)
 						}

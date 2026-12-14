@@ -129,8 +129,8 @@ initialization cannot replace its restart or recovery.
 | internal/domain/endpoint/permission.go; internal/domain/endpoint/issuance.go | Holder request, accepted permission, pending batch and stock | Context authorization, choosing an exchange, joining network work |
 | internal/domain/node/authority/token.go; internal/domain/node/admission.go | Receiver token verification and spend scenario represented by receiving | Current authority observation, host reservation and actual channel ownership |
 | internal/domain/route/closed_admission_channel.go | Class allowance and deadline bound represented by receiving.Allowance | Channel handshake and delivery of the accepted allowance |
-| internal/domain/route/closed_forwarding_channel.go | Refill replaces remaining allowance without extending its original deadline | Route decides forwarding-parent eligibility, counts bytes and owns the ADMIT/ACCEPT exchange; Admission component tests do not prove that transport |
-| internal/domain/route/closed_join_replenishment.go | No accepted JOIN refill right: this predecessor path contradicts ADR-0085 and is source evidence only | New Route rejects later JOIN ADMIT before another Hosting reservation or irreversible spend; class-2 allowance alone cannot authorize refill |
+| internal/domain/route/closed_forwarding_channel.go | Historical replacement rule superseded by ADR-0141 | Route decides forwarding-parent eligibility, counts bytes and owns the ADMIT/ACCEPT exchange; Admission component tests do not prove that transport |
+| internal/domain/route/closed_join_replenishment.go | Historical source only | A paired JOIN accepts a fresh right on its own side under [ADR-0141](../adr/0141-carry-forward-paid-bytes.md); class-2 allowance alone cannot authorize refill |
 | internal/domain/route/closed_duty_limits.go | Verification admission bound represented by receiving.VerificationGate | Other transport/role counters and scheduling |
 | internal/successor/network/closedprofile/token_spki.go and profile key fields | Canonical token key grammar represented by issuerprofile | Signed profile acceptance, membership and currentness |
 | internal/domain/admission/spending/introduction_slots.go | None: slot replay belongs to Route's receiving Introduction owner | Whole slot history and registration lifetime |
@@ -191,7 +191,7 @@ cleanup. A refused response never refunds a committed debit.
 receiving.Owner composes authority observation, verification bounds, token
 verification, reservation acquisition, durable spending and finite allowance.
 Both profile and duty bound the allowance. A byte refill retains the original
-deadline. Forwarding and JOIN use the last accepted Grant for their next
+deadline and adds 32 MiB to a positive remaining balance of at most 32 MiB. Forwarding and JOIN use the last accepted Grant for their next
 refill. Once Receiving hands off its successor, another request using that
 predecessor is refused before reservation and spend. The work owner keeps
 each transferred reservation through physical join.

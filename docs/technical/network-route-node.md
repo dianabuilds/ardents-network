@@ -971,9 +971,9 @@ history preservation, absent pre-admission spend, actual empty late-startup spen
 headers and producer removal only after failed startup joins. A restored-input
 control starts and joins the same signed member under the selected native profile.
 The native parent-refill scenario in
-`cmd/ardents-next/node_refill_native_linux_test.go` drives initial ADMIT and
+`internal/domain/node/runtime/forwarding_refill_native_linux_test.go` drives initial ADMIT and
 parent refill through the actual command on both Carriers. Real Stock supplies
-both tokens. Successful refill adds the independently fixed 988-byte debit
+both tokens. Successful refill adds 32 MiB of joint Work
 under the original termination reservation; actual competing Hosting work
 and bounded real interface traffic refuse the addition before the second spend.
 After original manager/process
@@ -1013,7 +1013,7 @@ issue owns full bounded acceptance and source-matched verification receipts.
 | Key/role/profile/root/conflict refusal and partial cleanup | Actual command in `TestNativeNodePartialStartupRefusalsBothCarriers`; preserved foreign Source/file bytes, absent early spend, empty late journal, root/producer cleanup and restored-input control |
 | Original authority, caller and final acquisition handoff | Genuine original State/Node native composition with signed successor/conflict, member expiry, held observation return, Stop/caller cancellation and late startup cancellation |
 | Physical join before root/producer return | Held original watcher in native composition; occupied-lease actual-command unavailable completion; live producer expiry/durable foreign-replacement controls in new Network/duty |
-| Initial/refill reservation and irreversible spend | Actual command in `TestNativeNodeParentRefillAndReopenBothCarriers`; exact 988-byte additional coverage, real pre-spend capacity loss, retained journals, replay refusal and measured-use floor |
+| Initial/refill reservation and irreversible spend | Actual command in `TestNativeNodeParentRefillAndReopenBothCarriers`; exact 32 MiB additional coverage, real pre-spend capacity loss, retained journals, replay refusal and measured-use floor |
 | Original result and foreign cleanup provenance | Native cancellation/startup cases plus Node retirement/copy regressions; only the exact private notice is removed, and physical wrappers/foreign causes remain errors |
 | Unsupported platform and bounded public output | `TestCompiledNodeUnsupportedPlatformRefusesBeforePrivateInput`; Node dispatch and inspection tests preserve finite output and distinguish unmeasured queues/timers |
 
@@ -1676,7 +1676,7 @@ recorded source; source inspection alone is not execution.
 | Issuer: `internal/domain/node/command/role_command.go` → `runtime.StartIssuingRole` with `plan.IssuerPlan` | Common inputs plus `issuance` plan with separate Admission quota, private key and result roots/bindings; Control work, bootstrap work and termination. Admission issuer application opens exact prepared material; signed current State binds its issuer reference | Admission owns quotas/key/results and durable debit before response; Route owns Credential listener and physical users; Hosting owns separate Control/Bootstrap coverage. Node retains all until join. No Forward refill, generic signer or key export |
 | Descriptor: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.DescriptorPlan` | Common inputs plus independent Descriptor root, Control/termination coverage. Genuine `reachability/store.Open` verifies proof/history, Receiver owns transport/admission | Store owns proof/conflict/floors and ACK; Node joins Receiver before Store/Receiving/Hosting/producer/key; State last. Store ACK is not Publication readiness |
 | Introduction: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.IntroductionPlan` | Common inputs plus independent Introduction root. `introduction.OpenReceivingRegistry` consumes the genuine Receiving fresh-root fact before listening; Registry checks native/history binding | Route owns slots/non-reclaim floors/capsule delivery, not Admission. Join Receiver/children before Registry/Receiving/Hosting and producer/key; State last. REGISTER ACK is not installed or Service readiness |
-| JOIN: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.JoinPlan` | Common inputs with JOIN profile and full class-2/termination coverage. Exact Rendezvous DataJoin duty; original credential file pins (`node/runtime/join_credential_unix.go`); genuine Receiver/Pairing | Route owns opposite-side match, both RESULT barrier, credit/EOF/CLOSE and physical join. Node retains Receiving/Hosting/producer/credential pins/TLS until actual join; command keeps State. No refill, retry or renewed setup deadline |
+| JOIN: `internal/domain/node/command/role_command.go` → `runtime.StartReceivingRole` with `plan.JoinPlan` | Common inputs with JOIN profile and full class-2/termination coverage. Exact Rendezvous DataJoin duty; original credential file pins (`node/runtime/join_credential_unix.go`); genuine Receiver/Pairing | Route owns opposite-side match, both RESULT barrier, credit/EOF/CLOSE and physical join. Node retains Receiving/Hosting/producer/credential pins/TLS until actual join; command keeps State. Side-local refill preserves the existing setup deadline and grants no retry |
 
 Common Node declarations are exact Network config, NodeID, distinct participation,
 spend and Hosting roots, certificate/private-key paths, exact role process profile,

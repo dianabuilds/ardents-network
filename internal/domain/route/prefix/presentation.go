@@ -13,7 +13,7 @@ import (
 
 // replenishParent composes holder presentation with one channel exchange.
 // Stock owns the durable presentation; the channel retains its original
-// witness and commits the replacement once, before the acknowledgement debit.
+// usage and commits the increment once, before the acknowledgement debit.
 func replenishParent(s *framing.Session, ctx, caller context.Context, hello ardp.Hello, present role.Presentation, holds ...func(context.Context, uint64) error) error {
 	if hello.Purpose != ardp.PurposeForwarding {
 		return errors.New("route replenishment requires its forwarding parent")

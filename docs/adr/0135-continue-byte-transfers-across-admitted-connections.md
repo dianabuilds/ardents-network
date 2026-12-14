@@ -40,7 +40,7 @@ lane zero of the original role TLS connection. Apply the same original
 receiver, TLS exporter, HELLO, purpose, durable spend and [configured provider reservation](0138-make-relay-provider-quotas-optional.md)
 requirements as initial admission. Charge the complete request to the old
 allowance. Once the receiving owner has reserved the additional work and
-spent the new right, restore that side's remaining allowance to 32 MiB at
+spent the new right, [add 32 MiB to that side’s remaining allowance](0141-carry-forward-paid-bytes.md) at
 the request's accounting position. Concurrent traffic stays charged. Return
 one charged lane-zero ACCEPT to that holder. Serialize the response with
 the original writer. The opposite side receives no refill message, grant or

@@ -833,7 +833,9 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 				return 0, err
 			}
 			next, err := r.config.Refill(ctx, start, currentGrant, remaining, token)
-			additions = append(additions, next)
+			if next.HoldsReservation() {
+				additions = append(additions, next)
+			}
 			if err := errors.Join(err, ctx.Err(), check()); err != nil {
 				return 0, err
 			}
@@ -855,11 +857,11 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	}}
 	if refill != nil {
 		handlers.ParentControl = func(ctx context.Context, f ardp.Frame, witness, remaining uint64) error {
-			added, err := refill(ctx, remaining, f.Body[1:])
+			balance, err := refill(ctx, remaining, f.Body[1:])
 			if err != nil {
 				return err
 			}
-			if err := s.AcceptParent(ctx, witness, added); err != nil {
+			if err := s.AcceptParent(ctx, witness, balance); err != nil {
 				return err
 			}
 			return errors.Join(ctx.Err(), check())

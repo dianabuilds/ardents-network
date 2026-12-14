@@ -454,17 +454,16 @@ framing parents, keeping bounded terminal authority alive during that join.
 
 `Prefix.Replenish` carries a fresh class-2 presentation on lane zero of the
 retained Entry and Interior forwarding parents. It keeps their original HELLO,
-exporter, peer, purpose, child credit and absolute deadline. Dedicated JOIN and
-terminal channels refuse replenishment. There is one active parent control
+exporter, peer, purpose, child credit and absolute deadline. Dedicated JOIN uses its own side-local exchange.
+Other terminal channels refuse replenishment. There is one active parent control
 exchange and one reader; child control continues during durable reservation.
 No timer, automatic replay, new channel or selection accompanies this request.
 
 The complete ADMIT costs 371 old bytes and must leave positive old remaining
-capacity. Successful receiving verification/reservation/spend replaces remaining
-capacity with the Admission class's 32 MiB; the matching ACCEPT costs another
-21 bytes from that replacement. A cumulative usage witness preserves intervening
-child debits instead of resetting history or adding another allowance. A refused,
-invalid or missing acknowledgement cannot authorize replacement or token replay.
+capacity of at most 32 MiB. Following verification, full capacity reservation
+and durable spend, add 32 MiB at the witnessed position. The matching ACCEPT
+costs another 21 bytes. All intervening child debits stay charged. A refused,
+invalid or missing acknowledgement cannot authorize an increment or token replay.
 The sole reader observes current authority before committing and debiting ACCEPT.
 The caller makes one fresh observation before returning the result. Authority
 loss at that handoff retires the parent and preserves the already charged bytes.
@@ -479,10 +478,8 @@ in the same original funding attempt.
 
 Command composition reserves the positive additional shared ingress/egress
 envelope through the same Hosting owner and exact original reservation before
-spend. Holder reservation occurs before emission; if child traffic changes the
-required delta while storage runs, the writer returns without output and asks
-only for the missing capacity. This does not hold the physical writer during
-storage. Original operation cancellation is checked again after currentness
+spend. The holder reserves one full 32 MiB increment before emission outside
+the writer. Concurrent traffic cannot change the required amount. Original operation cancellation is checked again after currentness
 observation, before reservation/debit/output, even if derived cancellation is
 delayed. Started physical failures keep their existing framing provenance.
 The refill request's original caller is distinct from the caller that created
@@ -492,8 +489,9 @@ ACK and final handoff, while prefix lifetime and Network checks remain in force.
 The derived request context supplies seal interruption without concealing the
 original request's already terminal state from durable owner callbacks.
 
-Every returned Grant and capacity addition remains owned until the parent and
-physical children join. Additions return in reverse order before the original
+Keep the latest Grant for the next admission. Retain the original Grant and
+the one cumulative provider return until the parent and physical children
+join. Later rights have no separate release. Return additions before the original
 reservation, preserving its termination dependency. Lost acknowledgement after
 emission retires uncertainty without refund. These operator envelopes do not
 certify Carrier overhead or installed billing.

@@ -342,13 +342,6 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 		s.mu.Unlock()
 		return errors.New("route refill requires positive original reserve")
 	}
-	if f.Kind == ardp.KindAdmit && f.Lane == 0 && l.refill != nil && l.refill.requiresHold {
-		needed := l.refill.remaining - (s.limit - s.used - cost)
-		if needed > l.refill.held {
-			s.mu.Unlock()
-			return &refillCapacityDelta{additional: needed - l.refill.held}
-		}
-	}
 	payload := uint32(len(f.Body))
 	handshake := data && l.handshake
 	if data {
@@ -419,11 +412,8 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 	} else {
 		s.debitLocked(l, charge)
 	}
-	if f.Kind == ardp.KindAdmit && f.Lane == 0 {
-		if l.refill != nil {
-			l.refill.witness = s.used
-			l.refill.charged = true
-		}
+	if f.Kind == ardp.KindAdmit && f.Lane == 0 && l.refill != nil {
+		l.refill.charged = true
 	}
 	s.active = l
 	s.activeKind = f.Kind

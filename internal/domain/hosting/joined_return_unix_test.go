@@ -158,3 +158,51 @@ func TestJoinedAdditionalReturnRetainsSyncFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestRefillsKeepOneBorrowerUntilJoined(t *testing.T) {
+	root, reading, now := hostingFixture(t)
+	owner := openHostingFixture(t, root, reading, now)
+	original, err := owner.Reserve(t.Context(), confirmationRequest(*now, 100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := JointTraffic{Tx: 10, Rx: 10, Total: 10}
+	var group *Reservation
+	for i := 1; i <= 69; i++ {
+		next, err := owner.ReserveRefill(t.Context(), original, work)
+		if err != nil {
+			t.Fatal(i, err)
+		}
+		if i == 1 {
+			group = next
+		} else if next != nil {
+			t.Fatal("duplicate return handle")
+		}
+		if group == nil || original.borrowers != 1 || group.bytes != uint64(10*i) {
+			t.Fatal("missing coverage", i)
+		}
+	}
+	if _, err := owner.ReserveRefill(t.Context(), original, work); !errors.Is(err, ErrCapacity) {
+		t.Fatal("oversubscribed period", err)
+	}
+	if err := original.ReleaseJoined(); !errors.Is(err, ErrReservationInUse) {
+		t.Fatal("premature return", err)
+	}
+	if err := group.ReturnThroughOriginal(); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.ReturnThroughOriginal(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := readCommittedHostingState(owner.root)
+	if err != nil || state.Reserved != 800 {
+		t.Fatal("changed debit before join", state.Reserved, err)
+	}
+	if err := original.ReleaseJoined(); err != nil {
+		t.Fatal(err)
+	}
+	state, err = readCommittedHostingState(owner.root)
+	if err != nil || state.Reserved != 0 {
+		t.Fatal("held after join", state.Reserved, err)
+	}
+}

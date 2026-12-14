@@ -284,10 +284,15 @@ frame and debits the paired credit before forwarding the same encoded bytes.
 The buffer stays with its pump through physical output and is cleared when the
 pump joins. Locally generated acknowledgements and terminal frames use the
 ordinary encoder.
+The encrypted process scenario `TestRoutePairedJoinCarriesPaidBytes` uses two
+rights per eligible receiver and side. It requires 34 MiB beyond an initial
+96 KiB exchange, one complete outer refill per holder and joined cleanup on
+each Carrier. Its TLS payload tests Route independently of Service identity.
+
 The pump lends one bounded token copy to its original side's refill worker.
 The pump continues forwarding frames covered by the old allowance during
 reservation and spend. The worker charges intervening traffic against the
-replacement at the ADMIT's position and uses the same serialized output for
+combined balance after adding 32 MiB at the ADMIT's position and uses the same serialized output for
 ACCEPT. Each side observes its original authority before queuing prepared
 output. Prepared relay frames and acknowledgements take turns in arrival
 order. A selected writer reobserves after intervening output, then checks

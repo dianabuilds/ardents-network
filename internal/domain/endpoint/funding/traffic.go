@@ -69,11 +69,11 @@ func (r TrafficReservation) HoldRefill(ctx context.Context, additional uint64) (
 		return nil, ctx.Err()
 	}
 	limit := admission.ForwardClass.ByteLimit()
-	held, err := r.budget.ReserveAdditionalJoint(ctx, r.held, hosting.AdditionalReservationRequest{
-		Work:                 hosting.JointTraffic{Tx: additional, Rx: additional, Total: additional},
-		RequiredOriginalWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
-	})
-	if err != nil {
+	if additional != limit {
+		return nil, errors.New("endpoint refill requires a full Forward right")
+	}
+	held, err := r.budget.ReserveRefill(ctx, r.held, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit})
+	if err != nil || held == nil {
 		return nil, err
 	}
 	return held.ReturnThroughOriginal, nil

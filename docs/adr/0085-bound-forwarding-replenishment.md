@@ -1,9 +1,11 @@
 ---
-status: accepted
+status: superseded
 date: 2026-09-14
 ---
 
 # Bound forwarding replenishment to the admitted parent channel
+
+Superseded in full by [ADR-0141](0141-carry-forward-paid-bytes.md). The text below records the retired rule.
 
 ## Context
 

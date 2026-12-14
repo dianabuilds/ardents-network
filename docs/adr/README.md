@@ -44,7 +44,6 @@ and [protocol](../technical/protected-route-protocol.md) state the current rules
 - [Select the closed protected text-Service contract](0081-select-closed-protected-service-contract.md)
 - [Bind issuer-bootstrap restriction to each authenticated Node child](0082-bind-bootstrap-restriction-to-node-child.md)
 - [Activate one data lane after an authenticated Rendezvous pair](0083-activate-joined-rendezvous-data-lane.md)
-- [Bound forwarding replenishment to the admitted parent channel](0085-bound-forwarding-replenishment.md)
 - [ADR-0103 — Join the closed-profile Role Domain to the authenticated Epoch assignment](0103-join-closed-profile-role-domain-to-epoch-assignment.md)
 - [ADR-0105 — Retire the Namespace subsystem; absence of any reader is the incompatibility](0105-retire-namespace-subsystem.md)
 - [ADR-0106 — Retire the Entry Invite subsystem; the Invite-root writer stops at a before-effect refusal](0106-retire-entry-invite-subsystem.md)
@@ -103,3 +102,4 @@ Create a new ADR only for a consequential, hard-to-reverse accepted trade-off.
 - [ADR-0139 — Expand the funded data JOIN receive window](0139-expand-the-funded-data-join-receive-window.md) selects a 768 KiB funded offer and a purpose-bound TLS edition for data JOIN.
 
 - [ADR-0140 — Renew Admission and continue a live file transfer](0140-renew-admission-on-live-connections.md) selects continuing participation, authenticated lease renewal and bounded recovery.
+- [ADR-0141 — Carry paid bytes on the original channel](0141-carry-forward-paid-bytes.md) supersedes ADR-0085 and the JOIN reset rule of ADR-0135.
