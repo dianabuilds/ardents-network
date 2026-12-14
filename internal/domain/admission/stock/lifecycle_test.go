@@ -161,6 +161,36 @@ func TestHolderBoundCompletionRechecksAuthorityAfterVerification(t *testing.T) {
 	}
 }
 
+func TestHourlyRequestRetriesKeepOriginalBytesAndWindow(t *testing.T) {
+	start := time.Unix(3600, 0).UTC()
+	o, h := preparedStockFixtureAt(t, start, 2)
+	maxima := [3]uint32{0, 4, 0}
+	first, err := o.RequestWithWindow(maxima)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(r HourlyRequest, want time.Time) {
+		t.Helper()
+		decoded, err := admission.DecodePermissionRequest(r.Raw)
+		if err != nil || sha256.Sum256(r.Raw) != r.Digest || r.NotBefore != want || r.NotAfter != want.Add(time.Hour) || r.NotBefore != decoded.Permission.NotBefore || r.NotAfter != decoded.Permission.NotAfter {
+			t.Fatal("window mismatch", err)
+		}
+	}
+	check(first, start)
+	clear(first.Raw)
+	again, err := o.RequestWithWindow(maxima)
+	if err != nil || again.Digest != first.Digest {
+		t.Fatal("changed retry", err)
+	}
+	check(again, start)
+	h.now = start.Add(time.Hour)
+	next, err := o.RequestWithWindow(maxima)
+	if err != nil || next.Digest == first.Digest {
+		t.Fatal("fresh request absent", err)
+	}
+	check(next, h.now)
+}
+
 func TestHolderRetryRevocationAndSingleCompletion(t *testing.T) {
 	o, h, _ := issuedStockFixture(t)
 	intent := nextIntent(h)
@@ -505,34 +535,4 @@ func TestRetainedIssuerCommittedResultAuthorityLossCannotRevive(t *testing.T) {
 	if fresh.Outcome != "already-issued" {
 		t.Fatal("committed result lost on independent reopen", fresh)
 	}
-}
-
-func TestHourlyRequestRetriesKeepOriginalBytesAndWindow(t *testing.T) {
-	start := time.Unix(3600, 0).UTC()
-	o, h := preparedStockFixtureAt(t, start, 2)
-	maxima := [3]uint32{0, 4, 0}
-	first, err := o.RequestWithWindow(maxima)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check := func(r HourlyRequest, want time.Time) {
-		t.Helper()
-		decoded, err := admission.DecodePermissionRequest(r.Raw)
-		if err != nil || sha256.Sum256(r.Raw) != r.Digest || r.NotBefore != want || r.NotAfter != want.Add(time.Hour) || r.NotBefore != decoded.Permission.NotBefore || r.NotAfter != decoded.Permission.NotAfter {
-			t.Fatal("window mismatch", err)
-		}
-	}
-	check(first, start)
-	clear(first.Raw)
-	again, err := o.RequestWithWindow(maxima)
-	if err != nil || again.Digest != first.Digest {
-		t.Fatal("changed retry", err)
-	}
-	check(again, start)
-	h.now = start.Add(time.Hour)
-	next, err := o.RequestWithWindow(maxima)
-	if err != nil || next.Digest == first.Digest {
-		t.Fatal("fresh request absent", err)
-	}
-	check(next, h.now)
 }
