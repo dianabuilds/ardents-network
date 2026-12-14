@@ -55,6 +55,26 @@ Issuer, retained membership keys, roles, family, Carrier and duty generations.
 Missing evidence leaves the retained floor in place. Concurrent valid profiles
 for the same new Epoch must agree before the new profile becomes usable.
 
+For a retained Epoch B and a current tip T, recovery needs every intermediate
+bundle from T−1 through B+1 in one response from at least one Source. The
+encoded cost is 8 bytes plus 4 bytes and the exact encoded bundle length per
+link, including rejected inputs and the requested materialization. Check that
+sum against 1,048,576 bytes for the actual signed chain before claiming a
+recovery window. With 32 KiB bundles only 31 links fit. A holder at E1 can
+reach E33 but cannot reach E34 from two identical truncated prefixes.
+Repeating an unchanged prefix cannot fill the gap. The separate absolute
+Epoch ceiling is 64 even for a holder one step behind. Elapsed hours alone
+do not bound either quantity.
+
+Both contacts use the mode selected at the confirmed start of the wave.
+If the retained Epoch expires during an ordinary request, missing ancestry
+or a required profile leaves the floor unchanged until the ordinary durable
+retry. A conflicting signed observation still takes precedence. During
+publication the Refresh owner keeps the wave and root through each external
+work decision. Each step checks the original decisions and journal revision
+under the State lock. A staged profile also requires the unchanged,
+unconflicted predecessor profile and fresh validity before activation.
+
 ## Model and invariants
 
 The `infrastructure provision forwarding prepare-profile` and `sign-profile`
