@@ -11,6 +11,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
 )
 
@@ -170,5 +171,18 @@ func TestPaidControlRefill(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestIssuerPreparationCaller(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	authority := ObserveContext(func(caller context.Context) (network.RuntimeView, error) {
+		cancel()
+		return network.RuntimeView{}, caller.Err()
+	}, nil, nil)
+	prepare := IssuerPreparation(ctx, authority, nil, selection.Leg{}, 1, nil, nil, nil)
+	if _, err := prepare(prefix.IssuerBinding{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost caller during issuer observation: %v", err)
 	}
 }

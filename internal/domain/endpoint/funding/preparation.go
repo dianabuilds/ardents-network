@@ -44,7 +44,7 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 		return err
 	}
 	defer func() { result = errors.Join(result, preparation.Close()) }()
-	view, err := flow.authority.Current()
+	view, err := flow.authority.CurrentContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -55,7 +55,7 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 		}
 		nodes = append(nodes, leg.Entry.NodeID, leg.Interior.NodeID)
 	}
-	challenges, err := flow.challenges(&view, uint8(admission.ForwardClass), nodes)
+	challenges, err := flow.challenges(ctx, &view, uint8(admission.ForwardClass), nodes)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 	if err := flow.fundMissing(ctx, preparation, source, stockDemand{tokens: challenges}, end); err != nil {
 		return err
 	}
-	view, err = flow.authority.Current()
+	view, err = flow.authority.CurrentContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -149,7 +149,7 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 	class := admission.Class(demand.tokens[0].Class)
 	var replacements [][32]byte
 	if flow.plan.Permission != nil {
-		view, err := flow.authority.Current()
+		view, err := flow.authority.CurrentContext(ctx)
 		if err != nil {
 			return err
 		}
@@ -160,7 +160,7 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 		if class == admission.ControlClass {
 			need[0]++ // Replace the issuer Control consumed issuing this batch.
 		} else {
-			controls, err := flow.missingIssuerControls(preparation, class)
+			controls, err := flow.missingIssuerControls(ctx, preparation, class)
 			if err != nil {
 				return err
 			}
@@ -178,7 +178,7 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 				return errors.New("original Source has no authorization channel")
 			}
 			auth := view.AuthorizationNodeID()
-			controls, err := flow.challenges(&view, uint8(admission.ControlClass), [][32]byte{auth, auth, auth, flow.issuer})
+			controls, err := flow.challenges(ctx, &view, uint8(admission.ControlClass), [][32]byte{auth, auth, auth, flow.issuer})
 			if err != nil {
 				return err
 			}
@@ -219,7 +219,7 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 		if demand.keepIssuerControl {
 			issuer = append(issuer, flow.issuer)
 		}
-		challenges, err := flow.challenges(nil, uint8(admission.ControlClass), issuer)
+		challenges, err := flow.challenges(ctx, nil, uint8(admission.ControlClass), issuer)
 		if err != nil {
 			return err
 		}
@@ -245,7 +245,7 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 		receivers = append(receivers, flow.issuer)
 		receivers = append(receivers, replacements...)
 	} else {
-		issuerMissing, err := flow.missingIssuerControls(preparation, class)
+		issuerMissing, err := flow.missingIssuerControls(ctx, preparation, class)
 		if err != nil {
 			return err
 		}
@@ -263,7 +263,7 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 	return issue(end, uint8(class), receivers, demand.keepIssuerControl)
 }
 
-func (flow *Flow) missingIssuerControls(preparation *stock.Preparation, class admission.Class) ([]token.ClosedTokenContext, error) {
+func (flow *Flow) missingIssuerControls(ctx context.Context, preparation *stock.Preparation, class admission.Class) ([]token.ClosedTokenContext, error) {
 	controlsNeeded := [][32]byte{flow.issuer, flow.issuer}
 	// A Publisher registration retains enough Control for an incoming
 	// JOIN. A Reader retains an issuer Control for its next Source even
@@ -271,7 +271,7 @@ func (flow *Flow) missingIssuerControls(preparation *stock.Preparation, class ad
 	if class == admission.RegistrationClass || flow.reader {
 		controlsNeeded = append(controlsNeeded, flow.issuer)
 	}
-	issuerChallenges, err := flow.challenges(nil, uint8(admission.ControlClass), controlsNeeded)
+	issuerChallenges, err := flow.challenges(ctx, nil, uint8(admission.ControlClass), controlsNeeded)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +297,7 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 		return err
 	}
 	defer func() { result = errors.Join(result, preparation.Close()) }()
-	view, err := flow.authority.Current()
+	view, err := flow.authority.CurrentContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -311,7 +311,7 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 		}
 		receivers = append(receivers, refillLeg.Entry.NodeID, refillLeg.Interior.NodeID)
 	}
-	challenges, err := flow.challenges(&view, uint8(admission.ForwardClass), receivers)
+	challenges, err := flow.challenges(ctx, &view, uint8(admission.ForwardClass), receivers)
 	if err != nil {
 		return err
 	}
@@ -319,7 +319,7 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 	if err := flow.fundMissing(ctx, preparation, source, stockDemand{tokens: challenges}, end); err != nil {
 		return err
 	}
-	view, err = flow.authority.Current()
+	view, err = flow.authority.CurrentContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -351,7 +351,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 		return err
 	}
 	defer func() { result = errors.Join(result, preparation.Close()) }()
-	view, err := flow.authority.Current()
+	view, err := flow.authority.CurrentContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -370,7 +370,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	// issuing path. A later caller still needs fresh local authority and its own
 	// admitted channels; it cannot repeat the consumed cold bootstrap allowance.
 	forwardReceivers := [][32]byte{rendezvous.NodeID, flow.leg.Entry.NodeID, flow.leg.Interior.NodeID}
-	forward, err := flow.challenges(&view, uint8(admission.ForwardClass), forwardReceivers)
+	forward, err := flow.challenges(ctx, &view, uint8(admission.ForwardClass), forwardReceivers)
 	if err != nil {
 		return err
 	}
@@ -398,7 +398,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	// retaining issuer Control afterward. A live Reader top-up can present one
 	// while preserving the other for the next Source. Each right is drawn from
 	// the original signed allocation in the existing class-specific exchanges.
-	control, err := flow.challenges(nil, uint8(admission.ControlClass), controls)
+	control, err := flow.challenges(ctx, nil, uint8(admission.ControlClass), controls)
 	if err != nil {
 		return err
 	}
@@ -408,14 +408,14 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	}
 	// Reobserve after Control issuance. The new Permission may cover
 	// both classes, but each batch spends its own paid issuer Control.
-	forward, err = flow.challenges(nil, uint8(admission.ForwardClass), forwardReceivers)
+	forward, err = flow.challenges(ctx, nil, uint8(admission.ForwardClass), forwardReceivers)
 	if err != nil {
 		return err
 	}
 	if err := flow.fundMissing(ctx, preparation, source, stockDemand{tokens: forward}, end); err != nil {
 		return err
 	}
-	view, err = flow.authority.Current()
+	view, err = flow.authority.CurrentContext(ctx)
 	if err != nil {
 		return err
 	}
