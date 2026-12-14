@@ -505,3 +505,45 @@ func TestRetainedIssuerCommittedResultAuthorityLossCannotRevive(t *testing.T) {
 		t.Fatal("committed result lost on independent reopen", fresh)
 	}
 }
+
+func TestIssuerRechecksOriginalFactsAndTimeAfterStorage(t *testing.T) {
+	_, h, _, _ := retainedIssuerRequest(t)
+	for _, tc := range []struct {
+		name   string
+		change func(*admission.AuthorityFacts, *time.Time)
+	}{
+		{"expiry", func(f *admission.AuthorityFacts, at *time.Time) { *at = f.NotAfter }},
+		{"rollback", func(_ *admission.AuthorityFacts, at *time.Time) { *at = at.Add(-time.Nanosecond) }},
+		{"key", func(f *admission.AuthorityFacts, _ *time.Time) { f.TokenKeys[0].SPKI[0] ^= 1 }},
+		{"epoch", func(f *admission.AuthorityFacts, _ *time.Time) { f.Epoch++ }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checking := false
+			calls := 0
+			observe := func() (admission.AuthorityFacts, time.Time, error) {
+				f, at, err := h.ProfileLocked()
+				if checking {
+					calls++
+					at = at.Add(time.Second)
+					if calls == 2 {
+						tc.change(&f, &at)
+					}
+				}
+				return f, at, err
+			}
+			o, opened := issuer.OpenCurrent(t.Context(), h.plan, observe)
+			if opened.Outcome != "opened" {
+				t.Fatal(opened)
+			}
+			defer o.Close(context.Background())
+			checking = true
+			if err := o.Check(); err == nil || calls != 2 {
+				t.Fatalf("recheck calls=%d err=%v", calls, err)
+			}
+			checking = false
+			if o.Check() == nil {
+				t.Fatal("restoration revived original issuer")
+			}
+		})
+	}
+}
