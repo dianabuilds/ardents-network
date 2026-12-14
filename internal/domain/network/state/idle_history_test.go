@@ -18,7 +18,7 @@ func TestRetainedEndpointRefreshAfter48Hours(t *testing.T) {
 	for _, scenario := range []string{
 		"complete", "temporary-history", "retained-conflict", "missing-guarded-history",
 		"current-profile", "missing-current-profile", "conflicting-profiles",
-		"deny-history", "deny-tip", "deny-publication", "close", "generation", "pending", "conflict", "clock",
+		"deny-history", "deny-tip", "deny-publication", "profile-conflict", "close", "generation", "pending", "conflict", "clock",
 	} {
 		t.Run(scenario, func(t *testing.T) { exerciseIdleEpochRefresh(t, scenario) })
 	}
@@ -69,7 +69,7 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 		alternative := makeEpoch(2, first.Digest, start.Add(24*time.Hour-time.Minute), now.Add(time.Minute))
 		accept(idle, start, alternative)
 	}
-	hasProfile := scenario == "deny-publication" || scenario == "current-profile" || scenario == "missing-current-profile" || scenario == "conflicting-profiles"
+	hasProfile := scenario == "profile-conflict" || scenario == "deny-publication" || scenario == "current-profile" || scenario == "missing-current-profile" || scenario == "conflicting-profiles"
 	installProfile := func(root string, at time.Time, raw []byte) {
 		s, err := state.Open(configAt(root, at))
 		if err != nil {
@@ -144,7 +144,7 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 		t.Fatal("expired intermediate became live")
 	}
 	switch scenario {
-	case "deny-history", "deny-tip", "deny-publication", "close", "generation", "pending", "conflict", "clock":
+	case "deny-history", "deny-tip", "deny-publication", "profile-conflict", "close", "generation", "pending", "conflict", "clock":
 		state.CheckHistoryPermitForTest(t, s, scenario, middle.Digest, last.Digest)
 		if err := s.Close(); err != nil {
 			t.Fatal(err)

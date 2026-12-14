@@ -15,7 +15,7 @@ func CheckHistoryPermitForTest(t *testing.T, s *State, scenario string, middle, 
 	if scenario == "deny-history" {
 		stop = 2
 	}
-	if scenario == "deny-publication" {
+	if scenario == "profile-conflict" || scenario == "deny-publication" {
 		stop = 4
 	}
 	entered, resume := make(chan struct{}), make(chan struct{})
@@ -62,6 +62,15 @@ func CheckHistoryPermitForTest(t *testing.T, s *State, scenario string, middle, 
 	// Inject changes under the writer lock to isolate each revalidation rule.
 	s.mu.Lock()
 	switch scenario {
+	case "profile-conflict":
+		record, raw, err := s.storage.LoadClosedProfile(base.Header.Digest)
+		if err != nil {
+			t.Error(err)
+		}
+		record.Conflict = [32]byte{1}
+		if err := s.storage.CommitClosedProfile(record, raw); err != nil {
+			t.Error(err)
+		}
 	case "generation":
 		s.current = nil
 	case "pending":

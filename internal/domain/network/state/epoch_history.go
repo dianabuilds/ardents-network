@@ -60,7 +60,7 @@ func offlineEpochPending(selection networkdomain.EpochSelection, opening, confir
 	return disposition == networkdomain.EpochPending, err
 }
 
-func (s *State) publishSelectedEpoch(selection networkdomain.EpochSelection, now time.Time, selected *epoch.Decision, summary sourceWaveSummary) (Snapshot, error) {
+func (s *State) publishSelectedEpoch(selection networkdomain.EpochSelection, now time.Time, selected *epoch.Decision, summary sourceWaveSummary, publication *sourcePublication) (Snapshot, error) {
 	disposition, err := selection.DispositionAt(now)
 	if err != nil {
 		if commitErr := s.commitSourceFailure(now, summary.outcomes, summary.observedEpochs, summary.observedDigests); commitErr != nil {
@@ -74,7 +74,7 @@ func (s *State) publishSelectedEpoch(selection networkdomain.EpochSelection, now
 	case networkdomain.EpochPending:
 		return s.commitPendingSourceWave(now, selected, summary)
 	default:
-		return s.commitActiveSourceWave(now, selected, summary)
+		return s.prepareSourceTip(now, selected, summary, publication)
 	}
 }
 

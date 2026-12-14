@@ -41,18 +41,26 @@ func (s *State) completeSourceWave(started time.Time, base *epoch.Decision, resu
 }
 
 func (s *State) completeSourceWaveWithConflictCommit(started time.Time, base *epoch.Decision, results []sourceResult, commit func(string, []byte) error) (snapshot Snapshot, resultErr error) {
+	defer func() {
+		if err := s.finishRefresh(); err != nil {
+			resultErr = errors.Join(resultErr, err)
+		}
+	}()
+	var publication sourcePublication
+	snapshot, resultErr = s.prepareSourceWave(started, base, results, commit, &publication)
+	for resultErr == nil && publication.tip != nil {
+		var refusal error
+		if permit := s.config.permitWork; permit != nil {
+			refusal = permit()
+		}
+		snapshot, resultErr = s.advancePublication(&publication, refusal)
+	}
+	return snapshot, resultErr
+}
+
+func (s *State) prepareSourceWave(started time.Time, base *epoch.Decision, results []sourceResult, commit func(string, []byte) error, publication *sourcePublication) (Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer func() {
-		// Keep refresh ownership until the live contact guard has been demoted.
-		// Failed or uncertain terminal writes leave the guard live.
-		if !s.closed && !s.distribution.CycleActive {
-			if releaseErr := s.releaseSourceWaveLocked(); releaseErr != nil {
-				resultErr = errors.Join(resultErr, releaseErr)
-			}
-		}
-		s.refreshing = false
-	}()
 	if s.closed {
 		return Snapshot{}, errStateClosed
 	}
@@ -68,7 +76,8 @@ func (s *State) completeSourceWaveWithConflictCommit(started time.Time, base *ep
 	}
 	selected, selection, recovered, selectionErr := s.selectSourceHistory(summary, results)
 	if recovered != nil {
-		return s.commitRecoveredTip(recovered, summary)
+		*publication = sourcePublication{basis: s.publicationBasis(), tip: &recovered.decision, history: recovered.history, summary: summary}
+		return Snapshot{}, nil
 	}
 	if len(summary.valid) > 0 && selectionErr != nil {
 		if isEpochHistoryConflict(selectionErr) {
@@ -113,7 +122,7 @@ func (s *State) completeSourceWaveWithConflictCommit(started time.Time, base *ep
 		}
 		return Snapshot{}, errors.Join(failures...)
 	}
-	return s.publishSelectedEpoch(selection, now, selected, summary)
+	return s.publishSelectedEpoch(selection, now, selected, summary, publication)
 }
 
 func (s *State) recordSourceConflictWithControl(now time.Time, outcomes [4]byte, epochs [4]uint64, digests [4][32]byte, commit func(string, []byte) error) error {
@@ -221,15 +230,7 @@ func (s *State) commitPendingSourceWave(now time.Time, selected *epoch.Decision,
 	return s.snapshotWithDistribution(now), nil
 }
 
-func (s *State) commitActiveSourceWave(now time.Time, selected *epoch.Decision, summary sourceWaveSummary) (Snapshot, error) {
-	return s.commitSourceTip(now, selected, summary, selected != nil && s.distribution.PendingDigest == selected.Header.Digest)
-}
-
-func (s *State) commitSourceTip(now time.Time, selected *epoch.Decision, summary sourceWaveSummary, consumesPending bool) (Snapshot, error) {
-	if selected == nil {
-		// Preserve the historical zero-value floor and digest comparison.
-		selected = &epoch.Decision{}
-	}
+func (s *State) prepareSourceTip(now time.Time, selected *epoch.Decision, summary sourceWaveSummary, publication *sourcePublication) (Snapshot, error) {
 	if summary.profileRequested {
 		profile, err := s.stageSourceProfile(selected, summary.profiles[selected.Header.Digest], now)
 		if err != nil {
@@ -242,12 +243,19 @@ func (s *State) commitSourceTip(now time.Time, selected *epoch.Decision, summary
 		}
 
 		if profile != nil {
-			now, err = s.permitSourcePublicationLocked(selected, profile)
-			if err != nil {
-				return Snapshot{}, err
-			}
+			*publication = sourcePublication{basis: s.publicationBasis(), tip: selected, summary: summary, profile: profile}
+			return Snapshot{}, nil
 		}
 	}
+	return s.commitActiveSourceWave(now, selected, summary)
+}
+
+func (s *State) commitActiveSourceWave(now time.Time, selected *epoch.Decision, summary sourceWaveSummary) (Snapshot, error) {
+	if selected == nil {
+		selected = &epoch.Decision{}
+	}
+	// Reconciliation proved any retained pending decision is on the selected chain.
+	consumesPending := s.pendingDecision != nil && selected.Header.Number >= s.pendingDecision.Header.Number
 	state := s.distribution
 	state.ObservedEpochs, state.ObservedDigests = summary.observedEpochs, summary.observedDigests
 	if err := finishWaveState(&state, now, summary.outcomes); err != nil {

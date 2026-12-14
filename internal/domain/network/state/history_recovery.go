@@ -2,69 +2,71 @@ package state
 
 import (
 	"errors"
-	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network/epoch"
 )
 
-// Refresh keeps exclusive wave ownership and its work reservation while the
-// external owner decides. Return with mu held, even on refusal.
-func (s *State) permitSourcePublicationLocked(tip *epoch.Decision, profile *stagedSourceProfile) (time.Time, error) {
-	if permit := s.config.permitWork; permit != nil {
-		base, pending, before := s.current, s.pendingDecision, s.distribution
-		err := func() error {
-			s.mu.Unlock()
-			defer s.mu.Lock()
-			return permit()
-		}()
-		if s.closed {
-			return time.Time{}, errStateClosed
-		}
+// A Refresh owns this work until finishRefresh. Only immutable decisions and
+// the journal revision cross a permit wait. Profile conflicts have a separate
+// durable owner and do not advance the journal.
+type sourcePublication struct {
+	basis   publicationBasis
+	tip     *epoch.Decision
+	history []*epoch.Decision
+	summary sourceWaveSummary
+	profile *stagedSourceProfile
+}
+
+type publicationBasis struct {
+	current, pending *epoch.Decision
+	sequence         uint64
+}
+
+func (s *State) publicationBasis() publicationBasis {
+	return publicationBasis{s.current, s.pendingDecision, s.distribution.Sequence}
+}
+
+// Apply one permitted effect. History is supplied newest first.
+func (s *State) advancePublication(p *sourcePublication, refusal error) (Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return Snapshot{}, errStateClosed
+	}
+	if refusal != nil {
+		return Snapshot{}, refusal
+	}
+	if !s.refreshing || !s.distribution.CycleActive || s.distribution.Conflicting || s.publicationBasis() != p.basis {
+		return Snapshot{}, errors.New("network state changed during Source publication")
+	}
+	if p.profile != nil {
+		retained, _, err := s.storage.LoadClosedProfile(s.current.Header.Digest)
 		if err != nil {
-			return time.Time{}, err
+			return Snapshot{}, err
 		}
-		if !s.refreshing || !s.distribution.CycleActive || s.distribution.CycleID != before.CycleID ||
-			s.distribution.Sequence != before.Sequence || s.distribution.Conflicting ||
-			!sameGeneration(s.current, base) || !sameGeneration(s.pendingDecision, pending) ||
-			s.distribution.PendingDigest != before.PendingDigest || s.distribution.PendingValidFrom != before.PendingValidFrom {
-			return time.Time{}, errors.New("network state changed during Source publication")
-		}
-		if profile != nil {
-			// AcceptClosedProfile can record a conflict without changing the Epoch journal.
-			retained, _, err := s.storage.LoadClosedProfile(base.Header.Digest)
-			if err != nil {
-				return time.Time{}, err
-			}
-			if retained.Conflict != [32]byte{} || retained.Accepted != profile.predecessor {
-				return time.Time{}, errors.New("retained closed profile changed before publication")
-			}
+		if retained.Conflict != [32]byte{} || retained.Accepted != p.profile.predecessor {
+			return Snapshot{}, errors.New("retained closed profile changed before publication")
 		}
 	}
 	now, err := trustedNow(s.config, s.distribution)
 	if err != nil {
-		return time.Time{}, err
-	}
-	if now.Before(tip.Header.ValidFrom) || !now.Before(tip.Header.ValidUntil) {
-		return time.Time{}, errors.New("recovered Epoch outside validity")
-	}
-	if profile != nil && (now.Before(profile.notBefore) || !now.Before(profile.notAfter)) {
-		return time.Time{}, errors.New("recovered profile expired before publication")
-	}
-	return now, nil
-}
-
-func (s *State) commitRecoveredTip(tip *sourceResult, summary sourceWaveSummary) (Snapshot, error) {
-	for i := len(tip.history) - 1; i >= 0; i-- {
-		if _, err := s.permitSourcePublicationLocked(&tip.decision, nil); err != nil {
-			return Snapshot{}, err
-		}
-		if err := stageGeneration(s.storage, tip.history[i]); err != nil {
-			return Snapshot{}, err
-		}
-	}
-	now, err := s.permitSourcePublicationLocked(&tip.decision, nil)
-	if err != nil {
 		return Snapshot{}, err
 	}
-	return s.commitSourceTip(now, &tip.decision, summary, s.pendingDecision != nil)
+	if now.Before(p.tip.Header.ValidFrom) || !now.Before(p.tip.Header.ValidUntil) {
+		return Snapshot{}, errors.New("recovered Epoch outside validity")
+	}
+	if i := len(p.history) - 1; i >= 0 {
+		err := stageGeneration(s.storage, p.history[i])
+		p.history = p.history[:i]
+		return Snapshot{}, err
+	}
+	tip := p.tip
+	p.tip = nil
+	if p.profile == nil {
+		return s.prepareSourceTip(now, tip, p.summary, p)
+	}
+	if now.Before(p.profile.notBefore) || !now.Before(p.profile.notAfter) {
+		return Snapshot{}, errors.New("recovered profile expired before publication")
+	}
+	return s.commitActiveSourceWave(now, tip, p.summary)
 }
