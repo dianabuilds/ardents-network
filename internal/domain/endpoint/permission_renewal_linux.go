@@ -47,21 +47,21 @@ func (grant *participantPermission) exchange(ctx context.Context, observe func()
 	if err := current(); err != nil {
 		return false, errors.Join(ErrUnavailable, err)
 	}
-	request, digest, err := grant.holder.Request(grant.plan.Maxima)
+	request, err := grant.holder.RequestWithWindow(grant.plan.Maxima)
 	if err != nil {
 		return false, errors.Join(ErrUnavailable, err)
 	}
-	decoded, err := admission.DecodePermissionRequest(request)
-	if err != nil || decoded.Permission.NotBefore != window {
-		return false, errors.Join(ErrUnavailable, errors.New("permission request window changed"), err)
+	if request.NotBefore != window {
+		return false, errors.Join(ErrUnavailable, errors.New("permission request window changed"))
 	}
-	grant.end = decoded.Permission.NotAfter
+	grant.end = request.NotAfter
+	digest := request.Digest
 	bounded, cancel := context.WithDeadline(ctx, grant.end)
 	defer cancel()
 	if err := retirePermissionHandoverAnchored(grant.plan.RequestPath, grant.plan.ResponsePath, current, parent); err != nil {
 		return true, errors.Join(ErrUnavailable, err)
 	}
-	if err := publishPermissionRequestAnchored(grant.plan.RequestPath, request, current, parent); err != nil {
+	if err := publishPermissionRequestAnchored(grant.plan.RequestPath, request.Raw, current, parent); err != nil {
 		return true, errors.Join(ErrUnavailable, err)
 	}
 	if err := report(bounded, Progress{Phase: "permission-pending", Role: grant.name, Digest: digest}); err != nil {

@@ -29,6 +29,12 @@ func Prepare(raw []byte, network [32]byte, now time.Time) (Request, error) {
 	return Request{request: request, digest: sha256.Sum256(raw), valid: true}, nil
 }
 
+// MatchesAuthority compares the verified key with Custody's independent
+// commitment before unlocking. Decide still checks the actual unlocked key.
+func (request Request) MatchesAuthority(commitment [32]byte) bool {
+	return request.valid && sha256.Sum256(request.request.AuthorityKey[:]) == commitment
+}
+
 // Propose validates the retained public journal and prepares an unsigned
 // allocation for its caller to commit and sign through the Custody boundary.
 // The hour is checked again at the decision after request verification.
