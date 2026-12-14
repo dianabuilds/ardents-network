@@ -69,3 +69,42 @@ func TestPresentationCancellationAfterDurableMark(t *testing.T) {
 		})
 	}
 }
+
+func TestPresentationShortageOnlyBeforeConsumption(t *testing.T) {
+	o, _, p := issuedStockFixture(t)
+	take := func(ctx context.Context) (bool, error) {
+		raw, missing, err := o.TakeAvailable(ctx, p, 2)
+		if len(raw) != 0 || err == nil {
+			t.Fatal("unexpected presentation", err)
+		}
+		return missing, err
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if missing, err := take(ctx); missing || !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled before consumption", err)
+	}
+	p.KeepForward = true
+	if missing, err := take(t.Context()); !missing {
+		t.Fatal("last Forward not protected", err)
+	}
+	p.KeepForward = false
+	original := o.observe
+	calls := 0
+	cause := TransferFailureAt("stock", errors.New("independent observation"))
+	o.observe = func() (admission.AuthorityFacts, time.Time, error) {
+		profile, at, err := original()
+		calls++
+		if calls == 2 {
+			return profile, at, cause
+		}
+		return profile, at, err
+	}
+	if missing, err := take(t.Context()); missing || !errors.Is(err, cause) {
+		t.Fatal("post-mark failure classified as missing", err)
+	}
+	o.observe = original
+	if missing, err := take(t.Context()); !missing || TransferFailureStage(err) != "stock" {
+		t.Fatal("empty stock after irreversible mark", err)
+	}
+}

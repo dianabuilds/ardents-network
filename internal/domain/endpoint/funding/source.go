@@ -201,8 +201,8 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 	// Every Take independently observes authority and durably marks the token.
 	// Only absence before consumption may enter preparation; other failures
 	// cannot trigger another attempt or reconstruct a consumed token.
-	raw, takeErr := flow.holder.Take(ctx, presentation, uint8(class))
-	if takeErr == nil || stock.TransferFailureStage(takeErr) != "stock" {
+	raw, missing, takeErr := flow.holder.TakeAvailable(ctx, presentation, uint8(class))
+	if !missing {
 		return raw, takeErr
 	}
 	release, err := flow.beginPresentation(ctx)

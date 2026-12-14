@@ -2,6 +2,8 @@ package stock
 
 import "errors"
 
+var shortage = TransferFailureAt("stock", errors.New("admission token stock unavailable"))
+
 // TransferFailure records the authority stage that rejected a token transfer
 // so the transport layer can classify a consumption failure without
 // interpreting permission internals.

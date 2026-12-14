@@ -183,5 +183,5 @@ func (perm *permission) consumeToken(profile admission.AuthorityFacts, now time.
 	if hello.KeepIssuerControl && len(stock) != 0 && total == keep {
 		return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("stock", ErrRetainedIssuerControl)
 	}
-	return nil, admissiontoken.ClosedTokenContext{}, TransferFailureAt("stock", errors.New("admission token stock unavailable"))
+	return nil, admissiontoken.ClosedTokenContext{}, shortage
 }

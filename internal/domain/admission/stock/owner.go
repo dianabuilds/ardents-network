@@ -280,33 +280,41 @@ func (o *Owner) Close() error {
 // Take irreversibly marks presentation before returning a token. Binding and
 // currentness are checked again after journal I/O; refusal never restores stock.
 func (o *Owner) Take(ctx context.Context, presentation Presentation, class uint8) ([]byte, error) {
+	raw, _, err := o.TakeAvailable(ctx, presentation, class)
+	return raw, err
+}
+
+// TakeAvailable also reports a fundable shortage. Only the local stock
+// selection can report one, before consumption. A retained issuer Control,
+// an independent refusal or a failed durable mark never permits funding.
+func (o *Owner) TakeAvailable(ctx context.Context, presentation Presentation, class uint8) (rawToken []byte, missing bool, failure error) {
 	if ctx == nil {
-		return nil, errors.New("holder unavailable")
+		return nil, false, errors.New("holder unavailable")
 	}
 	if err := o.beginUse(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer o.users.Done()
 	profile, observedAt, observedErr := o.observeAndLock()
 	p, now, err := o.current(profile, observedAt, observedErr)
 	if err != nil {
 		o.mu.Unlock()
-		return nil, err
+		return nil, false, err
 	}
 	if presentation.NetworkID != p.NetworkID || presentation.StateGeneration != p.StateGeneration || presentation.StateDigest != p.StateDigest ||
 		presentation.ProfileDigest != p.Digest || presentation.RecipientNodeID == [32]byte{} || presentation.RecipientDutyGeneration == 0 || presentation.ChannelNonce == [32]byte{} ||
 		!now.Before(presentation.Deadline) || presentation.Deadline.After(p.NotAfter) {
 		o.mu.Unlock()
-		return nil, errors.Join(errors.New("presentation binding unavailable"), ctx.Err())
+		return nil, false, errors.Join(errors.New("presentation binding unavailable"), ctx.Err())
 	}
 	if err := ctx.Err(); err != nil {
 		o.mu.Unlock()
-		return nil, err
+		return nil, false, err
 	}
 	raw, challenge, err := o.permission.consumeToken(p, now, presentation, class)
 	if err != nil {
 		o.mu.Unlock()
-		return nil, err
+		return nil, err == shortage, err
 	}
 	original := o.permission
 	record := attempts.Attempt{Profile: p.Digest, Receiver: presentation.RecipientNodeID, Duty: presentation.RecipientDutyGeneration, Window: challenge.WindowStart, ShortCohort: challenge.ShortCohort, Class: class, Nonce: presentation.ChannelNonce}
@@ -319,20 +327,20 @@ func (o *Owner) Take(ctx context.Context, presentation Presentation, class uint8
 		o.failure = errors.Join(o.failure, err)
 		o.clear()
 		o.mu.Unlock()
-		return nil, err
+		return nil, false, err
 	}
 	profile, observedAt, observedErr = o.observeAndLock()
 	defer o.mu.Unlock()
 	after, at, err := o.current(profile, observedAt, observedErr)
 	if err != nil || o.permission != original || after != p || !at.Before(presentation.Deadline) || (!challenge.ShortCohort && !at.Before(permissionEnd)) || !admission.RedeemableCohort(challenge.WindowStart, at, challenge.ShortCohort) {
 		clear(raw)
-		return nil, errors.Join(errors.New("presentation authority changed"), err, ctx.Err())
+		return nil, false, errors.Join(errors.New("presentation authority changed"), err, ctx.Err())
 	}
 	if err := ctx.Err(); err != nil {
 		clear(raw)
-		return nil, err
+		return nil, false, err
 	}
-	return raw, nil
+	return raw, false, nil
 }
 
 // Status is a defensive observation, never a grant or a mutable owner handle.
