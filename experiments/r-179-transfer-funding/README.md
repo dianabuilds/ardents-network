@@ -177,3 +177,27 @@ overlay. Expect one borrower, 2,080 MiB plus ten bytes held after 64
 exposures and a competing admission only after final return at that
 boundary. Retain both regressions. No machine installation or network
 performance conclusion follows.
+
+## Physical attribution and independent progress
+
+Hypothesis: a single ordered confirmation can block unrelated work.
+Can a local meter preserve one provider limit without ordering all borrowers
+by their start times? A refund with a possible late charge, duplicate
+subtraction or admission over the limit falsifies safety.
+
+```sh
+python3 -B experiments/r-179-transfer-funding/groups.py
+python3 -B experiments/r-179-transfer-funding/meter.py /path/to/clean-product
+```
+
+Use Python 3.9+, Go from the project and clean product 76a39aefa on
+macOS or Linux. The second command builds temporary tests for the existing
+Hosting counters and both role transports. It uses local sockets only.
+Each transport delivers three 32 MiB portions across two live connections.
+The first pauses for the second portion. Expect positive interface growth
+while the first is paused. No fixed overhead or delay is assumed.
+The model explores 104,544 paths. With one withheld confirmation, 63 other
+participants finish 4,032 turns under either independent settlement or an
+exact cumulative completion count, versus 63 with a single ordered prefix.
+Keep as a research regression. The certified count is a conditional input.
+No actual meter supplies that count in this experiment.

@@ -678,3 +678,86 @@ fits at the first two observations and fails at the last until physical
 return. All 64 unexposed attempts return separately. The aggregate interface
 has no per-channel attribution. This is a measured owner limit under
 controlled readings, without evidence of a 2 GiB physical transfer.
+
+## Where a release can be proved
+
+Criteria before the probe are recorded in
+[#1388](https://github.com/dianabuilds/ardents-network/issues/1388#issuecomment-7700314898).
+The provider limit applies to the full configured interface set and selected
+directions. An installed file client has no such journal under
+[ADR-0138](../../adr/0138-make-relay-provider-quotas-optional.md).
+Counting only application payload would change the operator guarantee.
+
+**Sources checked on 2026-12-14.** The Linux kernel's
+[interface statistics](https://docs.kernel.org/networking/statistics.html)
+allow asynchronously refreshed device statistics. The existing Linux reader
+checks the interface identity around separate Tx and Rx reads. Darwin reads
+the 64-bit interface totals. Neither supplies a per-operation inclusion
+receipt. The [Nym peer handle](https://github.com/nymtech/nym/blob/develop/common/wireguard/src/peer_handle.rs)
+charges deltas of a particular peer. Its
+[balance manager](https://github.com/nymtech/nym/blob/develop/common/credential-verification/src/bandwidth_storage_manager.rs)
+can defer persistence of consumption. The
+[Lanemu limiter](https://gitlab.com/Monsterovich/lanemu/-/blob/main/src/org/p2pvpn/network/bandwidth/TokenBucket.java)
+replenishes rate credit with elapsed time. Neither observation authorizes
+returning a provider reservation by time, peer ACK or socket counter.
+
+**Measured.** On macOS at 76a39aefa, two real authenticated role transports
+shared loopback. A, B and A each delivered 33,554,432 verified bytes in that
+order while both connections stayed open. Hosting sampled the whole interface
+between portions. The following are Tx deltas in bytes. Rx matched Tx on
+this loopback. The observations include unrelated local traffic.
+
+| Transport | First A | B while A paused | A resumes |
+| --- | ---: | ---: | ---: |
+| TCP/TLS | 33,885,157 | 33,902,492 | 33,862,608 |
+| QUIC | 35,524,167 | 35,490,533 | 35,527,026 |
+
+A second run measured 33,906,340 and 35,498,690 during the pause.
+This shows interference and the difference between payload and interface
+totals. It cannot measure the maximum lag of a provider counter, assign
+overhead to a borrower or prove any specific delayed charge. These are
+carrier probes without Admission, Service identity or an installed run.
+
+**Conditional design.** Keep work in flight, termination and closed but
+unconfirmed liabilities separate. Once all borrowers of a portion have
+physically joined, atomically move its original envelope to pending exactly
+once. An ordinary close must never subtract that transferred portion again.
+Keep independent pending limits on live producers. A local meter observing
+both the billed traffic and the exact closed operations could count disjoint
+settled portions in completion order. It must include all selected
+directions, outstanding input, retransmissions and overhead, or bound the
+unsettled tail conservatively. Each confirmation must bind the same period,
+meter generation and durable observation. A later wire write cannot consume
+a closed portion. No peer may issue this evidence.
+
+Let S be cumulative closed envelopes, K the certified settled amount and R
+the prior returned amount. Require R ≤ K ≤ S and late exposure ≤ S − K.
+Move K − R out of pending and advance R to K in the same transaction as
+the current interface observation. A crash leaves either original state
+or the committed floor. Reopening before replay prevents a second return.
+The remaining S − K covers late charges, independent of future work and
+termination. Never sum multiple receipts for the same operation. One
+absolute completion count requires a single original meter or independent
+generation fences. It cannot be synthesized from simultaneous interface
+growth. A stale proof, unknown outcome or unbounded tail cannot increase
+free capacity.
+
+**Falsification and progress.** The groups.py finite model starts after
+the assumed custody transfer. It checks 104,544 paths under two settlement
+orders and three persistence outcomes. Raw aggregate attribution failed
+14,976 observations. In a separate sensitivity trace each of 64 borrowers
+can attempt 64 portions, with one first confirmation withheld and room
+for 64 pending portions. Waiting for a contiguous prefix of started work
+blocks all returns behind that first gap. The other 63 participants finish
+63 turns in total. Independent floors and a certified completion count
+both allow 4,032 turns. This assumes sufficient period capacity, one
+outstanding portion per participant and immediate proof for other work.
+The 32 MiB test portion is not a physical window decision.
+
+**Disposition.** Prefer independent local confirmation at the physical
+owner. A completion count can bound durable state without a public channel
+identifier, provided the meter proves disjointness and crash recovery.
+The model assumes atomic persistence and trusted receipts. It does not
+implement the meter, custody transfer or recovery in Hosting. Retain existing
+coverage while neither platform exposes the necessary witness. No new
+provider format, rate, trust root or weaker quota is selected.

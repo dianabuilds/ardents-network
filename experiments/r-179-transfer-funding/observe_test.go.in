@@ -1,0 +1,19 @@
+package counters
+
+import (
+	"fmt"
+	"runtime"
+	"testing"
+)
+
+func TestMeterObservation(t *testing.T) {
+	name := "lo"
+	if runtime.GOOS == "darwin" {
+		name = "lo0"
+	}
+	r, err := Read([]string{name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("sample", r.Interfaces[0].Tx, r.Interfaces[0].Rx)
+}
