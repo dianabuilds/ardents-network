@@ -753,8 +753,10 @@ its injected ACK loss supplies no successful neighboring authority.
 cancellation propagation. Genuine signed Network, Stock and physical admission
 exercise observation, presentation, additional capacity and receiving spend
 boundaries. Before emission, cancellation starts no receiving refill; after
-durable presentation/spend, rights remain consumed and reservations return only
-after joined retirement. These controls supplement the successful compiled
+durable presentation or spend, rights remain consumed. After the writer and
+cancellation path join and the exchange detaches, only an uncharged ADMIT
+returns its unused increment. A selected ADMIT keeps that coverage until
+physical retirement, including when its reply is lost. These controls supplement the successful compiled
 consumer and the transport-local scheduling/failure controls.
 
 The prefix boundary itself establishes no Service publication, Descriptor ACK,

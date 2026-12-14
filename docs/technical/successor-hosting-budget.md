@@ -190,7 +190,14 @@ WorkUntil/HoldUntil and termination dependency; it adds no new period, deadline
 or cleanup allowance. Foreign, released, sealed or chained handles refuse.
 Consumers join physical work and return additions before releasing the original.
 For Forward and JOIN, `ReserveRefill` checks the entire new joint volume
-at each debit. One original channel holds one cumulative refill borrower.
+at each debit. The temporary borrower covers one pending attempt. Resolve it
+once after the attempt joins. An uncharged holder exchange or receiving
+refusal without a Grant returns just that independent amount against a fresh
+measurement. A conflicting decision cannot reverse the first. An ambiguous
+return keeps the original dependency sealed. No measured traffic, presented
+token or durable spend is returned. A charged ADMIT or granted increment,
+even with a missing acknowledgement, stays covered until physical retirement.
+One original channel holds one cumulative exposed refill borrower.
 Only the first addition supplies the return handle. Later charges increase
 that handle under the original lock. Separate channels never share a handle.
 For a fully joined channel, each joined addition can transfer its return to

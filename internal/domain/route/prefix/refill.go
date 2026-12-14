@@ -108,14 +108,20 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 	if err := check(); err != nil {
 		return err
 	}
-	hold := func(ctx context.Context, additional uint64) error {
-		release, err := p.config.HoldRefill(ctx, additional)
-		if release != nil {
-			p.lifetimeMu.Lock()
-			p.refillReturns = append(p.refillReturns, release)
-			p.lifetimeMu.Unlock()
+	hold := func(ctx context.Context, additional uint64) (func(bool) error, error) {
+		resolve, err := p.config.HoldRefill(ctx, additional)
+		if resolve == nil {
+			return nil, err
 		}
-		return err
+		return func(charged bool) error {
+			release, err := resolve(charged)
+			if release != nil {
+				p.lifetimeMu.Lock()
+				p.refillReturns = append(p.refillReturns, release)
+				p.lifetimeMu.Unlock()
+			}
+			return err
+		}, err
 	}
 	present := p.config.Present
 	if refill := p.config.PresentParentRefill; refill != nil {

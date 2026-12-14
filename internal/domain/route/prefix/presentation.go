@@ -14,14 +14,14 @@ import (
 // replenishParent composes holder presentation with one channel exchange.
 // Stock owns the durable presentation; the channel retains its original
 // usage and commits the increment once, before the acknowledgement debit.
-func replenishParent(s *framing.Session, ctx, caller context.Context, hello ardp.Hello, present role.Presentation, holds ...func(context.Context, uint64) error) error {
+func replenishParent(s *framing.Session, ctx, caller context.Context, hello ardp.Hello, present role.Presentation, holds ...func(context.Context, uint64) (func(bool) error, error)) error {
 	if hello.Purpose != ardp.PurposeForwarding {
 		return errors.New("route replenishment requires its forwarding parent")
 	}
 	return exchangeRefill(s, ctx, caller, hello, present, holds...)
 }
 
-func exchangeRefill(s *framing.Session, ctx, caller context.Context, hello ardp.Hello, present role.Presentation, holds ...func(context.Context, uint64) error) error {
+func exchangeRefill(s *framing.Session, ctx, caller context.Context, hello ardp.Hello, present role.Presentation, holds ...func(context.Context, uint64) (func(bool) error, error)) error {
 	if s == nil || ctx == nil || caller == nil || present == nil || (hello.Purpose != ardp.PurposeForwarding && hello.Purpose != ardp.PurposeDataJoin) {
 		return errors.New("route replenishment composition unavailable")
 	}

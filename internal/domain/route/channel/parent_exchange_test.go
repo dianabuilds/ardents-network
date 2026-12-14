@@ -340,10 +340,14 @@ func TestHolderInvalidRefillAcceptCannotReplaceAllowance(t *testing.T) {
 // probeParentExchange supplies a fixed wire probe and an independent replacement
 // allowance. It exercises the channel, not holder presentation or token policy.
 func probeParentExchange(s *Session, ctx, caller context.Context, hello ardp.Hello, present func(context.Context, ardp.Hello) ([]byte, error), holds ...func(context.Context, uint64) error) error {
+	var capacity []func(context.Context, uint64) (func(bool) error, error)
+	for _, hold := range holds {
+		capacity = append(capacity, func(ctx context.Context, amount uint64) (func(bool) error, error) { return nil, hold(ctx, amount) })
+	}
 	return s.ExchangeParent(ctx, caller, hello.Deadline, 33554432, func(ctx context.Context) (ardp.Frame, error) {
 		raw, err := present(ctx, hello)
 		return ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, raw...)}, err
-	}, holds...)
+	}, capacity...)
 }
 
 type refillDeferredCaller struct {
@@ -439,5 +443,46 @@ func TestTrafficRefillSealRetainsOnlySelectedAdmit(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestRefillExposureAfterExchangeJoins(t *testing.T) {
+	for _, emit := range []bool{false, true} {
+		local, peer := net.Pipe()
+		end := time.Now().Add(3 * time.Second)
+		s := New(t.Context(), local, end, 1000, nil, false, NewBudget(64<<20), nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		if emit {
+			go func() { _, err := ardp.ReadFrame(peer); cancel(); done <- err }()
+		}
+		var calls int
+		err := s.ExchangeParent(ctx, ctx, end, 32<<20, func(context.Context) (ardp.Frame, error) {
+			return ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, make([]byte, 354)...)}, nil
+		}, func(context.Context, uint64) (func(bool) error, error) {
+			if !emit {
+				cancel()
+			}
+			return func(charged bool) error {
+				calls++
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if charged != emit || s.exchange != nil || s.active != nil {
+					t.Error("exposure decision before join", charged, emit)
+				}
+				return nil
+			}, nil
+		})
+		cancel()
+		_ = peer.Close()
+		_ = s.Close()
+		if emit {
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !errors.Is(err, context.Canceled) || calls != 1 {
+			t.Fatal(emit, calls, err)
+		}
 	}
 }

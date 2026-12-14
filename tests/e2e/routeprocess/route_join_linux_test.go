@@ -470,7 +470,7 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 							if readErr != nil {
 								return view, readErr
 							}
-							reached = reserved > originalReserve
+							reached = reserved == originalReserve+(32<<20)
 						}
 						if cancelRefillSpend || cancelRefillInterior {
 							reached = false
@@ -618,8 +618,8 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 					}
 					if cancelRefillHold {
 						reserved, err := routeBudgetReserved(refillBudget)
-						if err != nil || reserved != originalReserve+(32<<20) {
-							t.Fatal("additional reserve did not remain held", reserved, originalReserve, err)
+						if err != nil || reserved != originalReserve {
+							t.Fatal("unused refill was not returned after cancellation joined", reserved, originalReserve, err)
 						}
 					}
 					presentationMu.Lock()

@@ -30,7 +30,7 @@ func (s *Session) CarriesAbove(amount uint64) bool {
 
 // ExchangeParent keeps one requested control exchange on the original parent. Its
 // sole reader delivers ACCEPT; presentation cannot start a second reader.
-func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, increment uint64, prepare func(context.Context) (ardp.Frame, error), holds ...func(context.Context, uint64) error) error {
+func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, increment uint64, prepare func(context.Context) (ardp.Frame, error), holds ...func(context.Context, uint64) (func(bool) error, error)) (result error) {
 	if ctx == nil || caller == nil || prepare == nil || increment == 0 {
 		return errors.New("route replenishment composition unavailable")
 	}
@@ -45,7 +45,21 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, inc
 	exchange := &parentExchange{increment: increment, traffic: traffic}
 	s.exchange = exchange
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.exchange = nil; s.mu.Unlock() }()
+	var finish func(bool) error
+	defer func() {
+		// The writer has returned and cancellation has joined. Detach the
+		// sole reader before deciding whether the addition was ever exposed.
+		s.mu.Lock()
+		charged := exchange.charged
+		s.exchange = nil
+		s.mu.Unlock()
+		if finish != nil {
+			if err := finish(charged); err != nil {
+				s.Retire(err)
+				result = errors.Join(result, err)
+			}
+		}
+	}()
 	if traffic != nil {
 		defer traffic.finishExchange(exchange)
 	}
@@ -107,7 +121,8 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, inc
 		if err := check(); err != nil {
 			return err
 		}
-		if err := holds[0](ctx, increment); err != nil {
+		finish, err = holds[0](ctx, increment)
+		if err != nil {
 			return err
 		}
 	}

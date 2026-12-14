@@ -31,6 +31,11 @@ Exact replay of a separately sequenced renewal cannot add another increment.
 [ADR-0140](0140-renew-admission-on-live-connections.md) governs time renewal.
 Paid volume grants no extra time, rate, queue, child credit or physical
 capacity. Stop, cancel and join physical borrowers before returning capacity.
+The PO approved returning proven unused capacity after the attempt joins.
+[Non-exposure proof](https://github.com/dianabuilds/ardents-network/blob/3ec71f439/docs/research/records/r-179-transfer-funding.md#a-provable-special-case-before-physical-exposure)
+requires a detached, uncharged ADMIT on the holder or no Grant on the receiver.
+The initial and termination reserves remain. After exposure the aggregate
+interface reading supplies no proof of settlement. Never release on a timer.
 There is no change to the class, tariff, token, frame layout or issuer quota.
 Closed participants must use matching accounting rules. The wire alone
 cannot detect a peer still resetting its balance. Such a peer can exhaust

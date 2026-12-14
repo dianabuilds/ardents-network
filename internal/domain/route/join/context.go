@@ -25,7 +25,7 @@ type ContextConfig struct {
 	Current           func() (network.RuntimeView, error)
 	Present           role.Presentation
 	Deadline          time.Time
-	Reserve           func(context.Context) (release func() error, refill func(context.Context, uint64) (func() error, error), err error)
+	Reserve           func(context.Context) (release func() error, refill func(context.Context, uint64) (func(bool) (func() error, error), error), err error)
 	Exclusions        []route.Member
 }
 

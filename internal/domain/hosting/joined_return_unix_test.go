@@ -167,18 +167,22 @@ func TestRefillsKeepOneBorrowerUntilJoined(t *testing.T) {
 		t.Fatal(err)
 	}
 	work := JointTraffic{Tx: 10, Rx: 10, Total: 10}
-	var group *Reservation
+	var group func() error
 	for i := 1; i <= 69; i++ {
-		next, err := owner.ReserveRefill(t.Context(), original, work)
+		resolve, err := owner.ReserveRefill(t.Context(), original, work)
 		if err != nil {
 			t.Fatal(i, err)
+		}
+		next, err := resolve(true)
+		if err != nil {
+			t.Fatal(err)
 		}
 		if i == 1 {
 			group = next
 		} else if next != nil {
 			t.Fatal("duplicate return handle")
 		}
-		if group == nil || original.borrowers != 1 || group.bytes != uint64(10*i) {
+		if group == nil || original.borrowers != 1 || original.refills.bytes != uint64(10*i) {
 			t.Fatal("missing coverage", i)
 		}
 	}
@@ -188,10 +192,10 @@ func TestRefillsKeepOneBorrowerUntilJoined(t *testing.T) {
 	if err := original.ReleaseJoined(); !errors.Is(err, ErrReservationInUse) {
 		t.Fatal("premature return", err)
 	}
-	if err := group.ReturnThroughOriginal(); err != nil {
+	if err := group(); err != nil {
 		t.Fatal(err)
 	}
-	if err := group.ReturnThroughOriginal(); err != nil {
+	if err := group(); err != nil {
 		t.Fatal(err)
 	}
 	state, err := readCommittedHostingState(owner.root)
@@ -204,5 +208,108 @@ func TestRefillsKeepOneBorrowerUntilJoined(t *testing.T) {
 	state, err = readCommittedHostingState(owner.root)
 	if err != nil || state.Reserved != 0 {
 		t.Fatal("held after join", state.Reserved, err)
+	}
+}
+
+func TestUnusedRefillReturnsOnlyItsOwnDebit(t *testing.T) {
+	root, reading, now := hostingFixture(t)
+	owner := openHostingFixture(t, root, reading, now)
+	other := openHostingFixture(t, root, reading, now)
+	first, err := owner.Reserve(t.Context(), confirmationRequest(*now, 100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := JointTraffic{Tx: 100, Rx: 100, Total: 100}
+	active, err := owner.ReserveRefill(t.Context(), first, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined, err := active(true)
+	if err != nil || joined == nil {
+		t.Fatal(err)
+	}
+	if _, err := active(false); !errors.Is(err, ErrInvalid) {
+		t.Fatal("reversed exposure", err)
+	}
+	pending, err := owner.ReserveRefill(t.Context(), first, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reading.Interfaces[0].Tx += 7
+	competitor := confirmationRequest(*now, 573)
+	if _, err := other.Reserve(t.Context(), competitor); !errors.Is(err, ErrCapacity) {
+		t.Fatal("pending work lent", err)
+	}
+	results := make(chan error, 8)
+	for range 8 {
+		go func() {
+			release, err := pending(false)
+			if release != nil {
+				t.Error("unused work transferred")
+			}
+			results <- err
+		}()
+	}
+	for range 8 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pending(true); !errors.Is(err, ErrInvalid) {
+		t.Fatal("resurrected", err)
+	}
+	next, err := other.Reserve(t.Context(), competitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := owner.Observe(t.Context())
+	if err != nil || view.UsedBytes != 107 || view.ReservedBytes != 793 || view.RemainingBytes != 100 || first.borrowers != 1 {
+		t.Fatal(view, err)
+	}
+	if err := errors.Join(next.ReleaseJoined(), joined(), first.ReleaseJoined()); err != nil {
+		t.Fatal(err)
+	}
+	view, err = other.Observe(t.Context())
+	if err != nil || view.UsedBytes != 107 || view.ReservedBytes != 0 {
+		t.Fatal(view, err)
+	}
+}
+
+func TestUnusedRefillNeverRetriesUncertainReturn(t *testing.T) {
+	for _, after := range []bool{false, true} {
+		root, reading, now := hostingFixture(t)
+		owner := openHostingFixture(t, root, reading, now)
+		first, err := owner.Reserve(t.Context(), confirmationRequest(*now, 100))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolve, err := owner.ReserveRefill(t.Context(), first, JointTraffic{Tx: 100, Total: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fault := errors.New("return sync failed")
+		owner.syncFile = failPeriodSync(after, fault)
+		_, err = resolve(false)
+		if !errors.Is(err, ErrUncertain) || !errors.Is(err, fault) {
+			t.Fatal(err)
+		}
+		owner.syncFile = (*os.File).Sync
+		if _, again := resolve(false); again != err {
+			t.Fatal("release retried", again)
+		}
+		if err := first.ReleaseJoined(); !errors.Is(err, ErrUncertain) {
+			t.Fatal("uncertain dependency released", err)
+		}
+		if err := owner.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if after {
+			view, err := openHostingFixture(t, root, reading, now).Observe(t.Context())
+			if err != nil || view.ReservedBytes != 110 {
+				t.Fatal(view, err)
+			}
+		} else if reopened, err := Open(root); reopened != nil || !errors.Is(err, ErrUncertain) {
+			t.Fatal("pending journal reopened", err)
+		}
 	}
 }

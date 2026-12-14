@@ -61,7 +61,7 @@ func (r TrafficReservation) ReleaseJoined() error {
 	return r.held.ReleaseJoined()
 }
 
-func (r TrafficReservation) HoldRefill(ctx context.Context, additional uint64) (func() error, error) {
+func (r TrafficReservation) HoldRefill(ctx context.Context, additional uint64) (func(bool) (func() error, error), error) {
 	if ctx == nil {
 		return nil, errors.New("endpoint refill context is absent")
 	}
@@ -72,9 +72,5 @@ func (r TrafficReservation) HoldRefill(ctx context.Context, additional uint64) (
 	if additional != limit {
 		return nil, errors.New("endpoint refill requires a full Forward right")
 	}
-	held, err := r.budget.ReserveRefill(ctx, r.held, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit})
-	if err != nil || held == nil {
-		return nil, err
-	}
-	return held.ReturnThroughOriginal, nil
+	return r.budget.ReserveRefill(ctx, r.held, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit})
 }

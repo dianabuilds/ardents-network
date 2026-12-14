@@ -49,7 +49,11 @@ func TestEndpointRefillRetainsOriginalUntilJoined(t *testing.T) {
 	before := 2*limit + plan.Termination.Tx
 	check(before)
 	const delta = 32 << 20
-	release, err := original.HoldRefill(ctx, delta)
+	first, err := original.HoldRefill(ctx, delta)
+	if err != nil || first == nil {
+		t.Fatal("no staged refill", err)
+	}
+	release, err := first(true)
 	if err != nil || release == nil {
 		t.Fatal("missing joint refill", err)
 	}
@@ -63,7 +67,11 @@ func TestEndpointRefillRetainsOriginalUntilJoined(t *testing.T) {
 		t.Fatal("short refill admitted", err)
 	}
 	for i := 2; i <= 8; i++ {
-		if undo, err := original.HoldRefill(ctx, delta); err != nil || undo != nil {
+		resolve, err := original.HoldRefill(ctx, delta)
+		if err != nil {
+			t.Fatal(i, err)
+		}
+		if undo, err := resolve(true); err != nil || undo != nil {
 			t.Fatal("refill retained another return", i, err)
 		}
 		check(before + uint64(i)*delta)

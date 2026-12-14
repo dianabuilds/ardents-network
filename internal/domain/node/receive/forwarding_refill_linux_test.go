@@ -125,7 +125,8 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 							next, err := owner.Refill(ctx, prior, remaining, raw, func() (func() error, error) {
 								limit := admission.ForwardClass.ByteLimit()
 
-								addition, err := budget.ReserveRefill(ctx, original, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit})
+								work := hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit}
+								addition, err := budget.ReserveAdditionalJoint(ctx, original, hosting.AdditionalReservationRequest{Work: work, RequiredOriginalWork: work})
 								if err != nil {
 									return nil, err
 								}

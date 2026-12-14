@@ -833,6 +833,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 				return 0, err
 			}
 			next, err := r.config.Refill(ctx, start, currentGrant, remaining, token)
+			r.recordReservationReturn(err)
 			if next.HoldsReservation() {
 				additions = append(additions, next)
 			}

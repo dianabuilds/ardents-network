@@ -883,7 +883,10 @@ before Receiving's irreversible spend. Route alone matches secret/context/profil
 and opposite sides, completes both RESULT writes before activation and owns
 credit, directional EOF, CLOSE, timers and physical joins. Unpaired setup is
 bounded by the earlier original request or thirty seconds from reservation
-under ADR-0121. No JOIN refill, refund, renewal or retry is added.
+under ADR-0121. An active paired side can refill under ADR-0141.
+A pending reservation belongs to one synchronous admission attempt.
+Only refusal without grant allows its return before physical retirement.
+Every granted increment stays covered even if ACCEPT is lost.
 
 Stop seals original admission and interrupts dependents before waiting.
 Receiver joins both sides, selected writers, listener and Carrier before
