@@ -287,7 +287,10 @@ ordinary encoder.
 The encrypted process scenario `TestRoutePairedJoinCarriesPaidBytes` uses two
 rights per eligible receiver and side. It requires 52 MiB beyond an initial
 96 KiB exchange, one complete outer refill per holder and joined cleanup on
-each Carrier. Its TLS payload tests Route independently of Service identity.
+each Carrier. The TLS pair carries actual Connection Data, acknowledgements
+and terminal records. Verify the receiver position and the fully acknowledged
+sender position after a pause at 16 MiB. Fixture certificates establish no
+Service identity or installed qualification.
 
 The pump lends one bounded token copy to its original side's refill worker.
 The pump continues forwarding frames covered by the old allowance during

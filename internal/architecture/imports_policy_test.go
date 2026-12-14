@@ -288,6 +288,8 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 	}
 	if local == "internal/domain/connection/transfer" {
 		switch source {
+		case "tests/e2e/routeprocess/route_join_linux_test.go":
+			return true
 		case "internal/domain/connection/stream.go", "internal/domain/connection/stream_retirement.go",
 			"internal/domain/connection/stream_io.go", "internal/domain/connection/stream_records.go",
 			"internal/domain/connection/stream_read_ahead.go", "internal/domain/connection/stream_read_ahead_test.go",

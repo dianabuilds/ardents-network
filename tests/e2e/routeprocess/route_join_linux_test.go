@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/quota"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/token"
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/transfer"
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/session"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
@@ -1439,25 +1442,7 @@ func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn, carry bool) {
 		t.Fatal("credit-controlled encrypted payload", err)
 	}
 	if carry {
-		// Reuse bounded buffers. Every block has a distinct position.
-		block := make([]byte, 256<<10)
-		check := make([]byte, len(block))
-		for i := range 208 {
-			for j := range block {
-				block[j] = byte(i + j)
-			}
-			go func() {
-				n, err := client.Write(block)
-				if n != len(block) {
-					err = errors.Join(err, io.ErrShortWrite)
-				}
-				done <- err
-			}()
-			_, readErr := io.ReadFull(server, check)
-			if err := errors.Join(readErr, <-done); err != nil || !bytes.Equal(check, block) {
-				t.Fatal("paid JOIN block", i, err)
-			}
-		}
+		testPaidConnectionRecords(t, client, server)
 	}
 	go func() { done <- server.CloseWrite() }()
 	if err := errors.Join(client.CloseWrite(), <-done); err != nil {
@@ -1496,4 +1481,79 @@ func routeBudgetReserved(root string) (uint64, error) {
 		return 0, err
 	}
 	return state.Reserved, nil
+}
+
+// The tested TLS pair carries real Connection records. Fixture pins do
+// not establish Service identity, replacement authority or installation.
+func testPaidConnectionRecords(t *testing.T, client, server net.Conn) {
+	t.Helper()
+	const total = 52 << 20
+	const width = 32 << 10
+	var peers [2]*transfer.State
+	links := [2]net.Conn{client, server}
+	for i := range peers {
+		state, err := transfer.NewContinuous(1, total, total)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peers[i] = state
+		defer state.Retire()
+	}
+	done := make(chan error, 1)
+	move := func(side int) {
+		t.Helper()
+		src, dst := peers[side], peers[1-side]
+		record, ticket, err := src.BeginRecordWrite(width)
+		if err != nil || ticket == nil {
+			t.Fatal("missing Connection record", side, err)
+		}
+		go func() { done <- wire.WriteContinuousRecord(links[side], record) }()
+		in, readErr := wire.ReadContinuousStream(links[1-side])
+		if err := errors.Join(readErr, src.FinishRecordWrite(ticket, <-done)); err != nil {
+			t.Fatal("Connection exchange", side, err)
+		}
+		if err := dst.AcceptRecord(wire.Record{Data: in.Data, Acknowledgement: in.Acknowledgement, Terminal: in.Terminal}); err != nil {
+			t.Fatal("Connection acceptance", side, err)
+		}
+	}
+	block, got := make([]byte, width), make([]byte, width)
+	for offset := 0; offset < total; offset += width {
+		for j := range block {
+			block[j] = byte(j + offset/width)
+		}
+		binary.BigEndian.PutUint64(block, uint64(offset))
+		if err := peers[0].Write(block); err != nil {
+			t.Fatal(offset, err)
+		}
+		move(0)
+		if n, err := peers[1].Read(got); err != nil || n != width || !bytes.Equal(got, block) {
+			t.Fatal("paid JOIN record", offset, n, err)
+		}
+		if peers[1].RecordWritePending() {
+			move(1)
+		}
+		if offset+width == 16<<20 {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	if peers[0].ReplayOffsets().SendBase != total || peers[1].ReplayOffsets().ReceiveNext != total {
+		t.Fatal("unconfirmed paid Connection offsets")
+	}
+	for _, p := range peers {
+		if err := p.CloseInput(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 6 {
+		for side, p := range peers {
+			if p.RecordWritePending() {
+				move(side)
+			}
+		}
+	}
+	for side, p := range peers {
+		if !p.DeliveryComplete() || p.RecordWritePending() {
+			t.Fatal("incomplete Connection terminal", side)
+		}
+	}
 }
