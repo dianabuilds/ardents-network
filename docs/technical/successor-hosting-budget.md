@@ -197,6 +197,16 @@ measurement. A conflicting decision cannot reverse the first. An ambiguous
 return keeps the original dependency sealed. No measured traffic, presented
 token or durable spend is returned. A charged ADMIT or granted increment,
 even with a missing acknowledgement, stays covered until physical retirement.
+
+The [evidence rule](../adr/0141-carry-forward-paid-bytes.md#evidence-for-returning-exposed-work)
+requires attribution at the local accounting point. The Linux and macOS
+readers provide interface totals only. Another connection can increase
+those totals while this one is idle. Even a fresh sample after a payload
+ACK cannot release a portion. Lost contact, uncertain origin or a break
+in counter continuity never authorizes a return. Each measured byte
+remains spent. The operator's selected interfaces, counted directions
+and watermark stay unchanged.
+
 One original channel holds one cumulative exposed refill borrower.
 Only the first addition supplies the return handle. Later charges increase
 that handle under the original lock. Separate channels never share a handle.

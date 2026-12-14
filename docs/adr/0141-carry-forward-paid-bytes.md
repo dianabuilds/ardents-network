@@ -51,3 +51,18 @@ for payload admission. Surface the refusal when the frame needs an additional ri
 A local shortage alone is no physical cleanup failure. Authority, deadlines,
 cancellation, uncertain presentation, network and mixed failures retain
 their existing stop and cleanup rules.
+
+## Evidence for returning exposed work
+
+The [PO decision](https://github.com/dianabuilds/ardents-network/issues/1390#issuecomment-7701326739)
+requires the local owner of all traffic on the configured interfaces to
+prove that a specific portion has physically finished and all its billed
+effects are included in the same provider period and directions. This
+includes unrelated traffic in the period total and any delayed charges
+in the portion's lifetime. Hosting must verify continuity and apply the
+return at most once while retaining original work and termination coverage.
+No peer, role, elapsed time or aggregate delta can supply this proof.
+
+The [closed-link experiment](https://github.com/dianabuilds/ardents-network/blob/751240e3f/docs/research/records/r-179-transfer-funding.md#local-accounting-with-one-independently-joined-portion)
+demonstrates the condition only for that link. No current host adapter
+qualifies. Keep exposed work reserved until normal physical retirement.
