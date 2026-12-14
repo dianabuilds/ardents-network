@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/source"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 )
@@ -81,7 +80,7 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 		accept(idle, start, alternative)
 	}
 	hasProfile := crossing && scenario != "expiry-bare" || scenario == "profile-conflict" || scenario == "deny-publication" || scenario == "current-profile" || scenario == "missing-current-profile" || scenario == "conflicting-profiles"
-	var original networkdomain.RetainedDuty
+	var checkReplacement func(*state.State, []byte)
 	installProfile := func(root string, at time.Time, raw []byte) {
 		s, err := state.Open(configAt(root, at))
 		if err != nil {
@@ -96,9 +95,18 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			original, err = view.RetainDuty(view.IssuerNodeID(), view.ObservedAt())
+			original, err := view.RetainDuty(view.IssuerNodeID(), view.ObservedAt())
 			if err != nil {
 				t.Fatal(err)
+			}
+			checkReplacement = func(successor *state.State, profile []byte) {
+				view, err := successor.CurrentRuntimeContext(t.Context())
+				if err != nil || view.Profile().Digest != sha256.Sum256(profile) {
+					t.Fatal("current signed profile unavailable", err)
+				}
+				if view.IssuerNodeID() != original.NodeID || view.MatchDuty(original, view.ObservedAt()) == nil {
+					t.Fatal("replacement Epoch must retire the same member's original duty")
+				}
 			}
 		}
 	}
@@ -260,13 +268,7 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 		t.Fatalf("48-hour refresh: epoch %d error %v", current.Epoch, err)
 	}
 	if scenario == "current-profile" {
-		view, err := s.CurrentRuntime()
-		if err != nil || view.Profile().Digest != sha256.Sum256(latestProfile) {
-			t.Fatal("current signed profile unavailable", err)
-		}
-		if view.IssuerNodeID() != original.NodeID || view.MatchDuty(original, view.ObservedAt()) == nil {
-			t.Fatal("replacement Epoch must retire the same member’s original duty")
-		}
+		checkReplacement(s, latestProfile)
 	} else if _, err := s.CurrentRuntime(); err == nil {
 		t.Fatal("history granted runtime without the current signed profile")
 	}
