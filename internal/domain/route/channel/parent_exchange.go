@@ -20,6 +20,14 @@ type parentExchange struct {
 	increment uint64
 }
 
+// CarriesAbove reports whether a live parent already holds more than
+// the requested balance. Pending output is still covered until charged.
+func (s *Session) CarriesAbove(amount uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.stopped && !s.finishingRole && s.used < s.limit && s.limit-s.used > amount
+}
+
 // ExchangeParent keeps one requested control exchange on the original parent. Its
 // sole reader delivers ACCEPT; presentation cannot start a second reader.
 func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, increment uint64, prepare func(context.Context) (ardp.Frame, error), holds ...func(context.Context, uint64) error) error {

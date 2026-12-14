@@ -453,7 +453,10 @@ framing parents, keeping bounded terminal authority alive during that join.
 ### Requested forwarding-parent replenishment
 
 `Prefix.Replenish` carries a fresh class-2 presentation on lane zero of the
-retained Entry and Interior forwarding parents. It keeps their original HELLO,
+eligible retained Entry and Interior forwarding parents. A request after
+partial success skips a parent still carrying more than one denomination.
+If both exceed that limit, refuse before presentation. Pending output holds
+cannot authorize an early purchase. The exchange keeps the original HELLO,
 exporter, peer, purpose, child credit and absolute deadline. Dedicated JOIN uses its own side-local exchange.
 Other terminal channels refuse replenishment. There is one active parent control
 exchange and one reader; child control continues during durable reservation.

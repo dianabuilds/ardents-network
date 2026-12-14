@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
@@ -27,6 +28,11 @@ type ParentRefill struct {
 }
 
 func (p *Prefix) parentsBelow(threshold uint64) ParentRefill {
+	if threshold == 0 {
+		// A prior request can commit Entry and then fail on Interior.
+		limit := admission.ForwardClass.ByteLimit()
+		return ParentRefill{Entry: !p.entry.CarriesAbove(limit), Interior: !p.interior.CarriesAbove(limit)}
+	}
 	return ParentRefill{
 		Entry:    !p.entry.HasRemaining(threshold),
 		Interior: !p.interior.HasRemaining(threshold),
@@ -60,7 +66,7 @@ func (p *Prefix) beginFunding(ctx context.Context) (func(), error) {
 }
 
 // A nonzero threshold limits live-transfer funding to parents that have
-// reached that allowance threshold. An explicit refill renews both parents.
+// reached that allowance threshold. An explicit refill skips already funded parents.
 func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 	derived, cancel := context.WithCancel(ctx)
 	op := framing.WithRequest(ctx, derived)
@@ -117,7 +123,11 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 			return refill(ctx, hello, p)
 		}
 	}
-	if threshold == 0 || !p.entry.HasRemaining(threshold) {
+	demand := p.parentsBelow(threshold)
+	if threshold == 0 && !demand.Entry && !demand.Interior {
+		return errors.New("route parents already carry a successor")
+	}
+	if demand.Entry {
 		if err := replenishParent(p.entry, op, ctx, p.entryHello, present, hold); err != nil {
 			return err
 		}
@@ -125,7 +135,7 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 	if err := check(); err != nil {
 		return err
 	}
-	if threshold == 0 || !p.interior.HasRemaining(threshold) {
+	if (threshold == 0 && demand.Interior) || (threshold != 0 && !p.interior.HasRemaining(threshold)) {
 		if err := replenishParent(p.interior, op, ctx, p.interiorHello, present); err != nil {
 			return err
 		}

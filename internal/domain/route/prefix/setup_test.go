@@ -474,6 +474,9 @@ func TestResponderRefillSelectsOnlyDepletedParents(t *testing.T) {
 			return s
 		}
 		p := Prefix{entry: parent(tc.entry), interior: parent(tc.interior)}
+		if got := p.parentsBelow(0); got.Entry != (tc.entry <= 32) || got.Interior != (tc.interior <= 32) {
+			t.Fatalf("explicit request retried a funded parent: %d %d %+v", tc.entry, tc.interior, got)
+		}
 		if got := p.parentsBelow(17 << 20); got != tc.want {
 			t.Fatalf("entry %d interior %d demand %+v want %+v", tc.entry, tc.interior, got, tc.want)
 		}

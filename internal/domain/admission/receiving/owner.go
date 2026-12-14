@@ -167,7 +167,7 @@ func (g Grant) Release() error {
 	s := g.state
 	s.once.Do(func() {
 		s.ended.Store(true)
-		if s.release != nil {
+		if g.HoldsReservation() {
 			s.err = s.release()
 		}
 	})
