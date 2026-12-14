@@ -15,7 +15,11 @@ import (
 )
 
 func TestRetainedEndpointRefreshAfter48Hours(t *testing.T) {
-	for _, scenario := range []string{"complete", "temporary-history", "retained-conflict", "missing-guarded-history", "current-profile", "missing-current-profile", "conflicting-profiles"} {
+	for _, scenario := range []string{
+		"complete", "temporary-history", "retained-conflict", "missing-guarded-history",
+		"current-profile", "missing-current-profile", "conflicting-profiles",
+		"deny-history", "deny-tip", "deny-publication", "close", "generation", "pending", "conflict", "clock",
+	} {
 		t.Run(scenario, func(t *testing.T) { exerciseIdleEpochRefresh(t, scenario) })
 	}
 }
@@ -65,7 +69,7 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 		alternative := makeEpoch(2, first.Digest, start.Add(24*time.Hour-time.Minute), now.Add(time.Minute))
 		accept(idle, start, alternative)
 	}
-	hasProfile := scenario == "current-profile" || scenario == "missing-current-profile" || scenario == "conflicting-profiles"
+	hasProfile := scenario == "deny-publication" || scenario == "current-profile" || scenario == "missing-current-profile" || scenario == "conflicting-profiles"
 	installProfile := func(root string, at time.Time, raw []byte) {
 		s, err := state.Open(configAt(root, at))
 		if err != nil {
@@ -85,6 +89,9 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 		latestProfile = signProfile(last, 3, now)
 	}
 	config := configAt(idle, now)
+	if scenario == "current-profile" {
+		config.PermitWork = func() error { return nil }
+	}
 	clientRoot := makeTestAuthority(t, 0x51, "shared-client-root")
 	client := makeTestLeaf(t, clientRoot, 0x52, "endpoint.test", false)
 	addresses := availableAddresses(t, 2)
@@ -135,6 +142,23 @@ func exerciseIdleEpochRefresh(t *testing.T, scenario string) {
 	defer s.Close()
 	if _, err := s.AcceptEpoch(t.Context(), middle.Raw, middle.inputs, middle.Materials); err == nil {
 		t.Fatal("expired intermediate became live")
+	}
+	switch scenario {
+	case "deny-history", "deny-tip", "deny-publication", "close", "generation", "pending", "conflict", "clock":
+		state.CheckHistoryPermitForTest(t, s, scenario, middle.Digest, last.Digest)
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := state.Open(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopened.Close()
+		snapshot, err := reopened.Current()
+		if err != nil || snapshot.Epoch != 1 || snapshot.Digest != first.Digest {
+			t.Fatalf("lost retained Epoch on reopen: %d, %v", snapshot.Epoch, err)
+		}
+		return
 	}
 	var current state.Snapshot
 	if scenario == "temporary-history" {

@@ -230,13 +230,9 @@ func (s *State) commitSourceTip(now time.Time, selected *epoch.Decision, summary
 		// Preserve the historical zero-value floor and digest comparison.
 		selected = &epoch.Decision{}
 	}
-	state := s.distribution
-	state.ObservedEpochs, state.ObservedDigests = summary.observedEpochs, summary.observedDigests
-	if err := finishWaveState(&state, now, summary.outcomes); err != nil {
-		return Snapshot{}, err
-	}
 	if summary.profileRequested {
-		if err := s.stageSourceProfile(selected, summary.profiles[selected.Header.Digest], now); err != nil {
+		profile, err := s.stageSourceProfile(selected, summary.profiles[selected.Header.Digest], now)
+		if err != nil {
 			rejected := s.distribution
 			rejected.ObservedEpochs, rejected.ObservedDigests = summary.observedEpochs, summary.observedDigests
 			if endErr := finishWaveStateWithRejection(&rejected, now, summary.outcomes, true, false); endErr != nil {
@@ -244,6 +240,18 @@ func (s *State) commitSourceTip(now time.Time, selected *epoch.Decision, summary
 			}
 			return Snapshot{}, errors.Join(err, s.commitDistribution(rejected))
 		}
+
+		if profile != nil {
+			now, err = s.permitSourcePublicationLocked(selected, profile)
+			if err != nil {
+				return Snapshot{}, err
+			}
+		}
+	}
+	state := s.distribution
+	state.ObservedEpochs, state.ObservedDigests = summary.observedEpochs, summary.observedDigests
+	if err := finishWaveState(&state, now, summary.outcomes); err != nil {
+		return Snapshot{}, err
 	}
 	state.EpochFloor, state.EpochDigest = selected.Header.Number, selected.Header.Digest
 	state.TrustedTimeFloor = max(state.TrustedTimeFloor, now.Unix())

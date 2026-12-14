@@ -134,48 +134,53 @@ func closedProfileGeneration(encoded string) ([32]byte, error) {
 	return generation, nil
 }
 
+type stagedSourceProfile struct {
+	predecessor         [32]byte
+	notBefore, notAfter time.Time
+}
+
 // stageSourceProfile runs under the State lock after Epoch selection. Only
 // the current-generation pointer makes this profile visible. Stage the
 // generation before its profile so a crash never leaves an orphan profile.
-func (s *State) stageSourceProfile(tip *epoch.Decision, offers [][]byte, now time.Time) error {
+func (s *State) stageSourceProfile(tip *epoch.Decision, offers [][]byte, now time.Time) (*stagedSourceProfile, error) {
 	base := s.current
 	if base == nil {
-		return errors.New("closed profile has no retained predecessor")
+		return nil, errors.New("closed profile has no retained predecessor")
 	}
 	oldRecord, oldRaw, err := s.storage.LoadClosedProfile(base.Header.Digest)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(oldRaw) == 0 && len(offers) == 0 {
-		return nil
+		return nil, nil
 	}
 	if oldRecord.Conflict != [32]byte{} || len(oldRaw) == 0 {
-		return errors.New("retained closed profile unavailable")
+		return nil, errors.New("retained closed profile unavailable")
 	}
 	context := func(d *epoch.Decision) closedprofile.Context {
 		return closedprofile.Context{StateGeneration: d.Header.Digest, NetworkID: d.Header.NetworkID, EpochDigest: d.Header.Digest, Epoch: d.Header.Number, Authority: s.config.closedProfileAuthority, Now: now}
 	}
 	oldProfile, err := closedprofile.VerifyForHistory(oldRaw, context(base))
 	if err != nil || oldProfile.Digest != oldRecord.Accepted {
-		return errors.New("retained closed profile cannot authenticate history")
+		return nil, errors.New("retained closed profile cannot authenticate history")
 	}
 	oldMembership, err := bindAcceptedMembership(base, oldProfile)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	record, chosen, err := s.storage.LoadClosedProfile(tip.Header.Digest)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if record.Conflict != [32]byte{} {
-		return errors.New("successor closed profile conflicted")
+		return nil, errors.New("successor closed profile conflicted")
 	}
 	history, err := networkdomain.RestoreProfileHistory(tip.Header.Digest, tip.Header.Number, record.Accepted, record.Conflict)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var compatible bool
-	var selectedProfile closedprofile.Profile
+	var staged stagedSourceProfile
 	// Include a previously staged profile in the same decision on exact retry.
 	if len(chosen) > 0 {
 		offers = append([][]byte{chosen}, offers...)
@@ -191,7 +196,7 @@ func (s *State) stageSourceProfile(tip *epoch.Decision, offers [][]byte, now tim
 		}
 		decision, err := history.Consider(profileBinding(profile))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if record.Accepted == [32]byte{} {
 			chosen = raw
@@ -201,36 +206,27 @@ func (s *State) stageSourceProfile(tip *epoch.Decision, offers [][]byte, now tim
 			break
 		}
 		compatible = oldMembership.accepted.SameRecoveryDuties(&members.accepted)
-		selectedProfile = profile
+		staged = stagedSourceProfile{predecessor: oldRecord.Accepted, notBefore: profile.NotBefore, notAfter: profile.NotAfter}
 		history, err = networkdomain.RestoreProfileHistory(record.Generation, record.Epoch, record.Accepted, record.Conflict)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if record.Conflict == [32]byte{} && !compatible {
-		return errors.New("current compatible signed profile missing")
+		return nil, errors.New("current compatible signed profile missing")
 	}
 	if err := stageGeneration(s.storage, tip); err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.storage.CommitClosedProfile(record, chosen); err != nil {
 		if errors.Is(err, durable.ErrClosedProfileStateSyncUncertain) || record.Conflict != [32]byte{} {
 			s.terminalErr = err
 			s.retireStateLocked()
 		}
-		return err
+		return nil, err
 	}
 	if record.Conflict != [32]byte{} {
-		return errors.New("successor closed profile conflicted")
+		return nil, errors.New("successor closed profile conflicted")
 	}
-	if s.config.permitWork != nil {
-		if err := s.config.permitWork(); err != nil {
-			return err
-		}
-	}
-	confirmed, err := trustedNow(s.config, s.distribution)
-	if err != nil || confirmed.Before(selectedProfile.NotBefore) || !confirmed.Before(selectedProfile.NotAfter) {
-		return errors.Join(err, errors.New("recovered profile expired before publication"))
-	}
-	return nil
+	return &staged, nil
 }
