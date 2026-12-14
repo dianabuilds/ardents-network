@@ -199,3 +199,32 @@ func FuzzBatchMutationRequiresValidSignatures(f *testing.F) {
 		}
 	})
 }
+
+func TestBatchVerifierOwnsBindingAndRechecksEachRequest(t *testing.T) {
+	raw, f, b := batchFixture(t, 1, 1, 1, 1)
+	var zero BatchVerifier
+	if _, _, out := zero.ValidateBatch(t.Context(), raw, f.Now); out != admission.InvalidInput {
+		t.Fatal(out)
+	}
+	v, err := NewBatchVerifier(b)
+	if err != nil || !v.Matches(b) {
+		t.Fatal("valid binding refused", err)
+	}
+	b.Keys[0].SPKI[0] ^= 1
+	if v.Matches(b) {
+		t.Fatal("changed debit binding accepted")
+	}
+	if _, err := NewBatchVerifier(b); err == nil {
+		t.Fatal("invalid initial key accepted")
+	}
+	if _, _, out := v.ValidateBatch(t.Context(), raw, f.Now); out != admission.Accepted {
+		t.Fatal("caller changed pinned key", out)
+	}
+	if _, _, out := v.ValidateBatch(t.Context(), raw, f.DutyNotAfter); out == admission.Accepted {
+		t.Fatal("expired request accepted")
+	}
+	raw[len(raw)-1] ^= 1
+	if _, _, out := v.ValidateBatch(t.Context(), raw, f.Now); out == admission.Accepted {
+		t.Fatal("changed request accepted")
+	}
+}
