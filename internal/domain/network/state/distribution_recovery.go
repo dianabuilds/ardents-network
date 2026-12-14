@@ -83,8 +83,12 @@ func (s *State) recoverPendingState() error {
 		state.Sequence++
 		return s.commitDistribution(state)
 	}
-	name := fmt.Sprintf("%x", state.PendingDigest)
-	decision, err := loadNamedGeneration(s.config, s.storage, name, epochPredecessor(s.current))
+	// loadCurrent already checked the complete catalog under this lease.
+	pending, err := s.storage.ReadGeneration(state.PendingDigest)
+	if err != nil {
+		return fmt.Errorf("read pending Epoch: %w", err)
+	}
+	decision, err := loadGeneration(s.config, pending, epochPredecessor(s.current))
 	if err != nil {
 		return fmt.Errorf("load pending Epoch: %w", err)
 	}
