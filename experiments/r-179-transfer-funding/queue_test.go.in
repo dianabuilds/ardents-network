@@ -1,0 +1,55 @@
+package channel
+
+import "testing"
+
+func TestFundingQueue(t *testing.T) {
+	for _, n := range []int{1, 16, 64} {
+		q := NewBudget(4 << 20)
+		var release []func()
+		for range n + 2 {
+			undo, err := q.HoldChild(64 << 10)
+			if err == nil {
+				release = append(release, undo)
+			}
+		}
+		if len(release) != min(n+2, 64) || q.used != uint64(len(release))<<16 {
+			t.Fatal(n, q.used)
+		}
+		t.Log("streams", n, "reserved", q.used, "refused", n+2-len(release))
+		for _, undo := range release {
+			undo()
+			undo()
+		}
+		if q.used != 0 || q.children != 0 {
+			t.Fatal("retained after join")
+		}
+	}
+}
+
+func TestFundingControlHeadroom(t *testing.T) {
+	q := NewBudget(4 << 20)
+	var release []func()
+	for range 66 {
+		undo, err := q.HoldControl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		release = append(release, undo)
+	}
+	for range 66 {
+		undo, err := q.HoldChild(64 << 10)
+		if err == nil {
+			release = append(release, undo)
+		}
+	}
+	if q.children != 47 {
+		t.Fatal(q.children)
+	}
+	t.Log("controls", q.channels, "children", q.children, "reserved", q.used)
+	for _, undo := range release {
+		undo()
+	}
+	if q.used != 0 {
+		t.Fatal("retained")
+	}
+}

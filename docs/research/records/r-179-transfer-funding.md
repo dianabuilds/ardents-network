@@ -1,7 +1,7 @@
 ---
 id: R-179
 title: How should a live transfer pay for work and bound physical resources?
-status: active
+status: review
 owner: Codex
 started: 2026-12-14
 reviewed: 2026-12-14
@@ -93,3 +93,268 @@ Lose responses on both sides of commit, retry exactly and with a changed
 request, expire the grant or cohort, pause, cancel, reopen and exhaust Control.
 Check stalled peers, simultaneous requests, earlier revocation and local
 retention after a failed acknowledgement.
+
+## Findings
+
+### Evidence and limits
+
+**Sourced fact.** The approved initial envelope is one Reader, one
+Publisher and one active transfer. The larger workloads are comparisons.
+The signer charges full maxima before delivery. A short Permission lasts
+at most 120 s. Forward costs one unit per 32 MiB of **receiver-accounted
+ingress plus egress**, with a separate 1,800 s lifetime. The
+[receiver](../../../internal/domain/admission/receiving/owner.go)
+replenishes remaining work by replacement. [Route](../../../internal/domain/route/join/traffic_funding.go)
+can begin funding before exhaustion. A half-hour key cohort has a 120 s
+redemption tail. Permission, token, physical lease and work deadlines are
+independent. Sources above and below were checked on 2026-12-14 at
+[the research base](https://github.com/dianabuilds/ardents-network/tree/2f8b65709023193251868b5cfc7934fadd7002d8).
+
+**Measurement.** On Darwin arm64, Go 1.27.5 and Python 3.9.6 the
+[probes](../../../experiments/r-179-transfer-funding/probe.py) passed 14
+top-level tests under the race detector. On each role, running the real
+signer decision, verifying signatures and copying the journal through JSON
+gave these results. Exact replay returned identical bytes and unchanged
+credit. It failed at expiry. No physical network was used.
+
+| Grant policy | Forward at 600 s inclusive | Control charged | Grants |
+| --- | ---: | ---: | ---: |
+| Up to 32, Forward alone | 272 | 0 | 10 |
+| 1 at 3 Control | 110 | 330 | 110 |
+| 2 at 3 Control | 220 | 330 | 110 |
+| 3 at 3 Control | 270 | 270 | 90 |
+
+**Measurement.** Only 271 whole Forward were available through second
+599. The first row split the last 16 into 15 and 1 to check that endpoint.
+At 16 MiB less 64 KiB remaining the actual allowance added 16,842,752 bytes,
+abandoned 16,711,680 and retained its deadline. Route's threshold was 16 MiB.
+
+**Assumption.** One useful byte costs exactly one byte at each of Entry,
+Interior and one JOIN on one side. This optimistic normalization excludes
+return traffic, framing, control traffic and processing delay. A 600 s run
+starts with a full burst. The prepared case also has all opening allowances
+already paid and live. It assumes prior preparation and enough idle recovery.
+For example, replenishing 66 full Forward of credit from issuance over time
+takes 165 s at 0.4/s, including recovery back to full. There is no grant
+for 66 at once. A short Permission must be used while valid. Previously
+minted rights still require valid cohorts, receivers and current authority.
+
+**Inference.** At 40 Mbit/s the payload is 3,000,000,000 bytes. Even
+perfect amortization needs 9,000,000,000 receiver bytes per side,
+268.22 Forward equivalents. Ongoing earnings support at most
+0.4 × 32 MiB × 8 / 3 = 35.79 Mbit/s. Losing half on replacement gives
+about 17.90 Mbit/s. Idle credit can hide this difference temporarily.
+No scheduler can guarantee continuous 40 under those assumptions.
+Four other Forward alone raise the ideal cold cost above 272.
+The earlier 308 estimate is 2 × ceil(2861.023 / 32) + 64 × ceil(2861.023 /
+(64 × 32)). It assumes full use through exhaustion. It omits the live
+threshold, setup, time expiry and the timing of the debit.
+
+### Four comparable schedules
+
+**Assumption.** A retains full replacement and plans earlier. B charges
+only the delta restored at the same threshold. C buys independent 8 MiB
+receiver budgets and draws short 1 MiB local reservations. D is a single
+finite receiver-local 32 MiB permission per active channel, valid for
+120 s, spent locally and renewed before exhaustion or expiry. The 120 s
+term in D is a test setting independent of the signer's lifetime.
+B and C use proportional prices unavailable in the current grammar.
+D replaces the whole grant when buying a new term and volume together.
+A separate time-only control preserves bytes. No common credential or
+transfer identifier is assigned across roles.
+
+**Inference from the model.** New Forward equivalents to finish, empty /
+prepared. Extra work outside these channels is excluded. Conservation is
+checked per channel. The [model and column definitions](../../../experiments/r-179-transfer-funding/README.md)
+include every input. Figures are rounded. No row is a measured throughput.
+
+| Rule | 1 | 16 | 64 |
+| --- | ---: | ---: | ---: |
+| A | 537 / 534 | 550 / 532 | 550 / 484 |
+| B | 271.04 / 268.04 | 285.04 / 267.04 | 308.95 / 242.95 |
+| C | 268.50 / 267.75 | 271 / 266.50 | 275 / 258.50 |
+| D | 270 / 267 | 276 / 258 | 564 / 498 |
+
+**Inference.** In A with one stream, crossing the threshold before the
+last partial interval also triggers a purchase. This accounts for 537
+rather than 534 from a model that spends the last allowance to exhaustion.
+8,510.625 MiB are abandoned over the full hypothetical run. B avoids that
+loss yet still requires 537 spend operations. C needs 1,074 smaller spends
+and 8,586 local draws. D needs 270 spends. Fewer billed units need not
+mean fewer signatures, journal writes or reservations.
+
+**Assumption.** Compare an optimistic scheduler with 90 s of exact demand
+knowledge, waiting for eight available items unless a deadline intervenes,
+up to 32 per grant. Each batch costs three Control, one for Authorization,
+one for the Control batch and one for the ordinary issue in steady state.
+Real stock, the successor reserve, Bootstrap and class order alter this cost.
+Grant and blind issuance are instantaneous here. Any signed maximum abandoned
+before issuance is lost. The ordinary trace assumes every issued item
+can be redeemed when due. A prediction for B is an upper bound unless a
+privacy-preserving way exists to fund an unknown exact future delta.
+
+**Inference.** First missed second, empty / prepared, with F for Forward,
+C for Control. A check means every deadline in that pricing model was met.
+
+| Rule | 1 | 16 | 64 |
+| --- | --- | --- | --- |
+| A | F60 / F67 | F53 / F84 | F0 / F168 |
+| B | ✓ / ✓ | F323 / ✓ | F0 / ✓ |
+| C | ✓ / ✓ | C563 / ✓ | C322 / ✓ |
+| D | ✓ / ✓ | F321 / ✓ | F0 / F119 |
+
+**Inference.** One empty B stream costs 66 grants and 198 Control with
+waiting. Greedy prefetch fails at second 582 on Control and individual
+issuance fails at 13. In C with 16 empty streams even zero Control misses
+at 590. Aggregate counts conceal synchronized deadlines. With a 120 s pause
+and 50 Mbit/s between pauses only prepared B64, C64 and D16 clear this
+scheduler. Prepaid work explains the different ordering. None clears ten
+300 MB simultaneous demands spaced a minute apart. Even zero Control fails
+those bursts. With four extra Forward and seven Control none of the empty
+steady cases clears the waiting schedule. These are sensitivity costs,
+not a complete cold installation trace.
+
+**Inference.** At 64 streams D buys 884, 564 or 308 full allowances for
+60, 120 or 600 s terms. Carrying volume across live time-only extension
+gives 308 in each case but adds 576, 256 or zero extension operations.
+An expired channel cannot be silently revived. In C at 64 streams, cutting
+the budget unit to 1 MiB costs 268.875 equivalents but 8,604 issues.
+Even 32 per grant needs at least 269 grants and 807 Control at three each.
+The contractual 65,536 rolling-hour duty ceiling is a separate check on actual
+token count. Six such intervals for two sides would require 103,248
+Forward issues alone. Smaller units can defeat both budgets. Even 8 MiB
+units require repricing and reviewing the current role and duty partitions.
+
+### Resource capture, interruption and disclosure
+
+**Measurement.** With a test cap of 4 MiB, the real
+[queue owner](../../../internal/domain/route/channel/queue_budget.go)
+accepted 3, 18 and 64 simultaneous 64 KiB child holds, reserving 192 KiB,
+1,152 KiB and 4,096 KiB. Two of 66 claims failed. Idempotent release
+returned usage to zero. Reserving 66 actual 16 KiB queue Control holds
+first left room for 47 payload claims, using 4,161,536 bytes in total.
+These are instrumented reservations. No RSS,
+heap or provider-bandwidth measurement was taken.
+
+**Inference.** Under that test cap 64 streams cannot all hold a buffer
+along with both parents simultaneously. Limit concurrency or use smaller
+buffers with backpressure and separate termination headroom. Any rate pass
+above remains conditional. With 66 channels, 32 MiB each means up to
+2,112 MiB authorized work. C's local 1 MiB draws bound simultaneous work
+windows to 66 MiB plus margins. These quantities do not allocate queues.
+At 64 streams a 64 KiB, 1 MiB or 4 MiB draw needs 137,378, 8,604 or
+2,200 local turns. With the 1 MiB draw, expiring unused physical holds
+after five seconds increased turns from 8,604 to 13,596. One second
+required 44,992. With the pause those counts were 8,604, 12,126 and
+37,252. The payment trace stayed identical. This assumes join completed
+before recycling and the underlying authority remained current. A hold per turn retained to final join could still grow
+with file size. Require one recyclable claim per channel plus a bounded
+successor, physical join before reuse, and a bounded queue per principal.
+Keep the independent Hosting aggregate and provider accounting.
+
+**Inference.** A successful prepared B64 schedule has up to 106 outstanding
+items just before a tick's redemptions. C64 has 171. At the existing
+354-byte token size those counts would be 37,524 and 60,534 bytes of raw
+token data alone. Alternative formats are unknown. Additional stock keys,
+in-flight blind state, spend records, retry responses and allocator overhead
+need separate caps. Keep one pending issue and a local sequence floor plus
+the last terminal result per active receiver. Preserve durable replay floors
+through reopen. The model retains traces for analysis, which cannot serve
+as a runtime storage design.
+
+**Measurement.** The real Stock and ledger probes covered cancellation
+before and after marking, a failed exchange, refusal of a new attempt
+without its retained right, rejection at the original deadline, no refund
+on discard, authority loss after spend, duplicate spend after reopen,
+short grants crossing cohorts and stale spend history. At the cohort
+boundary the previous token remained eligible at +119 s and failed at +120 s.
+
+**Inference.** The common failure oracle retains signed maxima after loss,
+rejects changed or late replay, never presents marked bytes again, leaves
+an ambiguous spend burned and returns an installed result without resetting
+subsequent use. Cancellation stops new effects and physical holds survive
+until join. These are requirements exercised on a local state model.
+A real lost acknowledgement needs exact retained proof and a fresh check
+at every effect. If absent, stop. After process loss abandon volatile items.
+If Control is exhausted, no paid issue can start. Eleven simultaneous
+single issues fit ten grants at price three or eight at four. Preserve the
+last protected issuer Control even when retrying. No recursive refill.
+Signer outage eventually stalls new work. Withdrawal overrides unused stock
+where required. A compromised signer cannot waive independent Issuer,
+receiver, Work Safety or Hosting limits.
+
+**Inference.** To keep enrollment, Target, file and path hidden from an
+ordinary receiver, preserve independent blind issuance and channel-local
+binding. The signer still sees role activity. The receiver sees its own
+volume, timing and stops. Colluding roles can align synchronized bursts
+and renewals even without a common ID. B's exact amount can disclose a
+distinct progress fingerprint to the signer or Issuer. C local draws keep
+that cadence local if no per-draw report leaves the receiver. D exposes
+periodic activity and risks a stable handle if extended across channels.
+Forbid that reuse. Here the proxies are grant counts, amount granularity
+and renewal cadence only. No anonymity or resistance to correlation was
+measured.
+
+## Options
+
+- **A** keeps the deployed grammar and trust roots. It is cheapest to
+  maintain. Batching helps Control and limits excess prefetch. It cannot
+  recover abandoned volume or solve the steady rate deficit.
+- **B** improves work utilization with familiar refill ordering. A receiver
+  knows consumption. An online signer does not. Reporting exact usage or
+  trusting a holder claim would respectively add disclosure or weaken
+  enforcement. Reconciliation, rounding and replay across failure are costly.
+- **C** separates long-lived authority from short physical scheduling.
+  Prepay disjoint bounded rights at each receiver and use local draws
+  without a central per-write meter. This avoids per-draw metadata leaving
+  the receiver. It requires safe local floors, loss handling, denomination
+  choice, bounded state and independent enforcement. Fragmentation persists.
+- **D** has a simple local counter and few operations on fast channels.
+  Sparse lanes waste full renewals. Carry fixes part of this at the cost
+  of retained renewal state. A single grant pooled across different
+  receivers would require coordination or enable double use. Reject pooling.
+
+All four assume existing operators and purpose-separated roots. No additional
+operator, library, licensing change, user prompt or manual recovery is assumed.
+Only A has the current implementation evidence. The alternatives lack
+implementation, independent review and platform qualification. Users should
+see bounded waiting and an honest stop when authority expires. Neither
+manual token management nor changing peer is a recovery mechanism.
+
+## Recommendation
+
+**Choose none for immediate protocol adoption. Prefer C for a design
+decision, with D's simple local counter and byte-preserving time renewal.**
+Retire full-price replacement as the long-term accounting rule if the goal
+is efficient continuing work. Keep the present implementation until a
+successor has an approved contract. Confidence is high in the conservation
+bound and moderate in this design direction. The strongest counterargument
+is that a coarse D lease with carry may suffice for the accepted one-transfer
+envelope at materially lower implementation and review cost. There is no
+evidence here requiring a new protocol just to support that envelope.
+
+Within the current contract, batch only known deficits, anticipate eligible
+work while credit remains, keep the successor and termination reserves,
+avoid issuing after cancellation, and apply backpressure using the earliest
+bound. Keep original deadlines and independent durable charges. The scheduler
+with perfect foresight is a comparison ceiling.
+
+The decision for the PO is whether to authorize design of a disjoint
+receiver budget with an explicit price per volume, a separate cap on
+verification and state, and short renewable physical holds. Any fractional
+price, altered threshold, changed right or lifecycle, wire proof, accounting
+floor or disclosure needs separate approval. If continuous 40 Mbit/s is
+required, even perfect use needs at least 0.4471 Forward equivalents/s per
+side before overhead, versus 0.4 today. Choose a lower supported envelope
+or separately review the aggregate allocation and exposure. No change is
+implied by the stress target.
+
+## Disposition
+
+Review requested. One question, one record and isolated experiment source
+retained for reproduction until disposition. The rejection criteria precede the runs in commit
+23e07e093. The batch waiting rule, intermediate denominations, carry,
+reserved queue headroom and local expiry sweeps are exploratory sensitivity
+checks added after the first comparison. No ADR, protocol change,
+product change or installed qualification. No implementation follow-up
+is selected.
