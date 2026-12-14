@@ -146,3 +146,14 @@ aggregate cases, and six owner observations with 790 held and either
 200 or 300 used. See the research record for the limits of the proof.
 Keep as a negative control. These scripts implement no early return in
 the product.
+
+## Unused refill before exposure
+
+Run `python3 -B experiments/r-179-transfer-funding/unexposed.py` with Python 3.
+Can the original owner prove that a reserved addition was never usable?
+The hypothesis requires zero reachable uncovered obligations and one path
+to a competing admission. The model deducts earlier coverage and explores
+the last unit of margin. It finds 28 states and three counterexamples when
+selection, uncertainty or exact return is mishandled. Retain as a finite
+regression. Actual writer ordering, durable admission and release faults
+are separate product checks.

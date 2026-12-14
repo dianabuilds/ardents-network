@@ -578,3 +578,53 @@ adapters, across cancellation, retransmission and restart, before spending
 the space again. No choice of physical duration follows. This follow-up
 retains the probes for reproduction and changes no ADR, tariff, quota or
 runtime. The criteria were committed in 38ee84aee before execution.
+
+### A provable special case before physical exposure
+
+The PO authorized a return of proven unused work without relaxing provider
+limits. The [criteria](https://github.com/dianabuilds/ardents-network/issues/1388#issuecomment-7698964621)
+precede the experiment. Only the new increment is at issue.
+
+**Sourced facts, 2026-12-14.** In [452bd3af0](https://github.com/dianabuilds/ardents-network/tree/452bd3af0afd28f4e21dc7cbfb51272e1cd285a3/internal/domain),
+Route channel physical output marks the control exchange charged under
+the session lock before write. Its only reader requires that same mark to
+accept the increment. The receiving Admission owner returns an empty grant
+on every refusal. Neither the receiving parent nor the paired relay can
+install the increment before the successful handoff. ADMIT itself uses the
+old allowance. Presentation and spend are independently irreversible.
+
+**Proof.** Reserve one full increment P independently under the original
+termination dependency. All previous liabilities, including unobserved
+traffic, stay in H. Let U be the monotonic interface usage. Before the
+attempt, a competitor can use only the margin above U + H and the watermark.
+During it, deduct P too. On the holder, wait for the original writer and
+interrupt path, detach the exchange under its lock and prove it was never
+charged. On the receiver, wait for the original synchronous Admission call
+and prove no grant was handed off. In either case the set of operations
+able to spend P is empty and permanently closed. Thus both its future and
+its delayed exposure are zero. Removing P once after a fresh observation
+restores at most the original margin. All three billing directions have
+the same argument because P is the original policy-priced debit. Pending
+work cannot borrow P after detachment. If the observation is inconclusive,
+retain coverage. Once charged or granted, transfer P to the joined channel
+even on subsequent refusal. Never infer non-exposure from cancellation,
+elapsed time, missing ACK or the aggregate delta.
+
+Each attempt needs one irreversible choice. A commit with unknown outcome
+cannot trigger a second subtraction. A crash loses the local handle and
+leaves the durable amount or existing storage refusal in place. Recovery
+cannot manufacture a return. Summation applies to disjoint attempts with
+serialized journal transactions. This proof preserves the original coverage
+of older work. It does not bound external usage or permit early return of
+exposed bytes.
+
+**Measurement.** The finite model explored 28 reachable states including
+a competing reservation, late selection, external traffic, duplicate attempts
+and loss of a commit response. The competitor can progress after a confirmed
+unused return. Mutants fail on premature return followed by selection,
+selection followed by refund, and a repeated subtraction after successful
+return. The checked owner premises still require tests in the changed code.
+
+**Disposition.** Implement only this zero-exposure case. Retain one active
+return per channel plus one pending decision. No new durable identity or
+confirmation from the peer. The general bound above still applies.
