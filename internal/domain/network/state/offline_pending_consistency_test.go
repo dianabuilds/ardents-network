@@ -320,3 +320,67 @@ const (
 	genesisEpoch = 1
 	pendingEpoch = 2
 )
+
+// With the catalog at capacity the journal still names exactly one pending
+// successor. This case also permits counting generation reads via Go coverage.
+func TestReopenFullPendingChain(t *testing.T) {
+	value := newFixture(t)
+	root := t.TempDir()
+	now := time.Unix(value.now, 0).UTC()
+	var current [32]byte
+	for n := uint64(1); n <= 64; n++ {
+		if n > 1 {
+			from := now.Add(-time.Second)
+			if n == 64 {
+				current = value.epochDigest
+				from = now.Add(30 * time.Second)
+			}
+			value = buildFixtureEpoch(t, value, n, value.epochDigest, [32]byte{byte(n)}, from, now.Add(time.Hour))
+		}
+		if err := state.CommitRetainedGenerationForTest(root, fmt.Sprintf("%x", value.epochDigest), value.epoch, value.inputs, n == 63); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := state.CommitRetainedControlForTest(root, 63, current, value.epochDigest, now.Add(30*time.Second).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := fixtureConfig(value, root, now.Add(30*time.Second))
+	opened, err := state.Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	snapshot, err := opened.Current()
+	if err != nil || snapshot.Epoch != 63 || snapshot.Digest != current || snapshot.PendingEpoch != 64 || snapshot.PendingDigest != value.epochDigest {
+		t.Fatalf("current=%d pending=%d err=%v", snapshot.Epoch, snapshot.PendingEpoch, err)
+	}
+}
+
+func TestReopenRequiresExactPendingGenerationAndTime(t *testing.T) {
+	for _, missing := range []bool{true, false} {
+		genesis := newFixture(t)
+		pending := futureFixture(t, genesis, genesis.now+20)
+		root := t.TempDir()
+		for _, v := range []fixture{genesis, pending} {
+			if missing && v.epochDigest == pending.epochDigest {
+				continue
+			}
+			if err := state.CommitRetainedGenerationForTest(root, fmt.Sprintf("%x", v.epochDigest), v.epoch, v.inputs, v.epochDigest == genesis.epochDigest); err != nil {
+				t.Fatal(err)
+			}
+		}
+		from := pending.now
+		if !missing {
+			from++
+		}
+		if err := state.CommitRetainedControlForTest(root, 1, genesis.epochDigest, pending.epochDigest, from); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := state.Open(fixtureConfig(genesis, root, time.Unix(from, 0))); err == nil {
+			s.Close()
+			t.Fatalf("accepted invalid pending (missing=%t)", missing)
+		} else if !strings.Contains(err.Error(), "pending Epoch") {
+			t.Fatal(err)
+		}
+	}
+}

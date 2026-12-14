@@ -60,19 +60,6 @@ func loadGeneration(config config, generation durable2.Generation, previous *epo
 	return decision, nil
 }
 
-func loadNamedGeneration(config config, storage *durable2.Root, name string, previous *epoch2.Snapshot) (epoch2.Decision, error) {
-	_, values, err := storage.LoadState()
-	if err != nil {
-		return epoch2.Decision{}, err
-	}
-	for _, value := range values {
-		if value.Name == name {
-			return loadGeneration(config, value, previous)
-		}
-	}
-	return epoch2.Decision{}, errors.New("persisted generation is missing")
-}
-
 func loadStoredChain(config config, storage *durable2.Root, name string) (epoch2.Decision, error) {
 	_, values, err := storage.LoadState()
 	if err != nil {

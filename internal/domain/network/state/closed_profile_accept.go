@@ -134,6 +134,8 @@ func closedProfileGeneration(encoded string) ([32]byte, error) {
 	return generation, nil
 }
 
+var errMissingSourceProfile = errors.New("current compatible signed profile missing")
+
 type stagedSourceProfile struct {
 	predecessor         [32]byte
 	notBefore, notAfter time.Time
@@ -213,7 +215,7 @@ func (s *State) stageSourceProfile(tip *epoch.Decision, offers [][]byte, now tim
 		}
 	}
 	if record.Conflict == [32]byte{} && !compatible {
-		return nil, errors.New("current compatible signed profile missing")
+		return nil, errMissingSourceProfile
 	}
 	if err := stageGeneration(s.storage, tip); err != nil {
 		return nil, err

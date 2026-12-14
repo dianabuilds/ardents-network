@@ -14,15 +14,14 @@ import (
 )
 
 type sourceResult struct {
-	index            int
-	slot             int
-	decision         epoch.Decision
-	history          []*epoch.Decision
-	historyErr       error
-	profile          []byte
-	profileRequested bool
-	observations     [4]byte
-	err              error
+	index        int
+	slot         int
+	decision     epoch.Decision
+	history      []*epoch.Decision
+	historyErr   error
+	profile      []byte
+	observations [4]byte
+	err          error
 }
 
 var errStateClosed = errors.New("network state is closed")
@@ -118,6 +117,7 @@ func (s *State) Refresh(ctx context.Context) (Snapshot, error) {
 	s.work.Add(1)
 	defer s.work.Done()
 	current := s.current
+	withProfile := s.expiredClosedEpoch(now)
 	order, deadline, err := s.startSourceWave(now)
 	s.mu.Unlock()
 	if err != nil {
@@ -145,7 +145,7 @@ func (s *State) Refresh(ctx context.Context) (Snapshot, error) {
 		}
 		launched++
 		go func(sourceIndex int) {
-			results <- s.fetchAndVerify(waveContext, sourceIndex, current)
+			results <- s.fetchAndVerify(waveContext, sourceIndex, current, withProfile)
 		}(index)
 	}
 	for range launched {
@@ -168,13 +168,17 @@ func (s *State) Refresh(ctx context.Context) (Snapshot, error) {
 	return snapshot, err
 }
 
-func (s *State) fetchAndVerify(ctx context.Context, index int, current *epoch.Decision) sourceResult {
+func (s *State) expiredClosedEpoch(now time.Time) bool {
+	return s.current != nil && s.config.acceptedProfile == closedRouteProfile && !now.Before(s.current.Header.ValidUntil)
+}
+
+func (s *State) fetchAndVerify(ctx context.Context, index int, current *epoch.Decision, withProfile bool) sourceResult {
 	defer measurement.Begin(runtimeevent.NetworkFetch).End()
 
 	observations := [4]byte{}
 	resultIndex, outcomeIndex := index, index
 	operation := "latest"
-	if current != nil && s.config.acceptedProfile == closedRouteProfile && !s.config.clock().Before(current.Header.ValidUntil) {
+	if withProfile {
 		operation = "latest-profile"
 	}
 	response, err := s.fetchSource(ctx, index, source2.Message{
@@ -227,8 +231,8 @@ func (s *State) fetchAndVerify(ctx context.Context, index int, current *epoch.De
 			fmt.Errorf("%w: source header digest disagrees with its authenticated Epoch", errSourceObjectMismatch))
 	}
 	observations[outcomeIndex] = journal.OutcomeValid
-	result := sourceResult{profileRequested: operation == "latest-profile", profile: profile, index: resultIndex, slot: outcomeIndex, decision: decision, observations: observations}
-	if s.config.acceptedProfile == closedRouteProfile && current != nil && !s.config.clock().Before(current.Header.ValidUntil) && outcomeIndex == index {
+	result := sourceResult{profile: profile, index: resultIndex, slot: outcomeIndex, decision: decision, observations: observations}
+	if withProfile && outcomeIndex == index {
 		s.collectEpochHistory(ctx, index, current, &result)
 	}
 	return result

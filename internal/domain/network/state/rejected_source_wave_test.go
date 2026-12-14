@@ -378,7 +378,21 @@ func prepareSequenceGapWave(t *testing.T, owner *State, third networkfixture.Epo
 		if started, _, err := owner.beginLatestAttempt(index); err != nil || !started {
 			t.Fatalf("start Source attempt %d: started=%t err=%v", index, started, err)
 		}
-		results = append(results, owner.fetchAndVerify(t.Context(), index, owner.current))
+		results = append(results, owner.fetchAndVerify(t.Context(), index, owner.current, owner.expiredClosedEpoch(started)))
 	}
 	return started, results
+}
+
+func TestExpiryDoesNotRetryPermanentSourceFailure(t *testing.T) {
+	owner, _, third := newSequenceGapState(t)
+	started, results := prepareSequenceGapWave(t, owner, third)
+	expiry := owner.current.Header.ValidUntil
+	owner.config.clock = func() time.Time { return expiry }
+	owner.config.observe = owner.config.clock
+	index := results[1].index
+	results[1] = failedSourceResult(index, index, [4]byte{}, source.ErrAuthentication)
+	_, err := owner.completeSourceWave(started, owner.current, results)
+	if !errors.Is(err, errRejectedSourceWave) || owner.distribution.Outcomes[index] != journal.OutcomeAuthentication || owner.current.Header.Number != 1 {
+		t.Fatalf("permanent refusal at expiry: %v, outcomes %v", err, owner.distribution.Outcomes)
+	}
 }

@@ -138,7 +138,7 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 	present := funding.PresentationGuard(func() (networkdomain.RuntimeView, error) { return current(ctx) })
 	authority := funding.ObserveContext(current, network.CurrentRuntimeWitness, present)
 	observe := func() (admission.AuthorityFacts, time.Time, error) {
-		view, err := authority.Current()
+		view, err := authority.CurrentContext(ctx)
 		if err != nil {
 			return admission.AuthorityFacts{}, time.Time{}, err
 		}

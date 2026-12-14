@@ -50,9 +50,9 @@ type sourceIssuance struct {
 }
 
 // A supplied observation is local to the current preparation effect.
-func (flow *Flow) challenges(view *network.RuntimeView, class uint8, receivers [][32]byte) ([]token.ClosedTokenContext, error) {
+func (flow *Flow) challenges(ctx context.Context, view *network.RuntimeView, class uint8, receivers [][32]byte) ([]token.ClosedTokenContext, error) {
 	if view == nil {
-		current, err := flow.authority.Current()
+		current, err := flow.authority.CurrentContext(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +84,7 @@ func (flow *Flow) bootstrap(ctx context.Context, preparation *stock.Preparation,
 	}
 	var forwardReceivers [][32]byte
 	if !renewed {
-		requested, err := flow.challenges(nil, uint8(admission.ForwardClass), [][32]byte{flow.leg.Entry.NodeID, flow.leg.Interior.NodeID})
+		requested, err := flow.challenges(ctx, nil, uint8(admission.ForwardClass), [][32]byte{flow.leg.Entry.NodeID, flow.leg.Interior.NodeID})
 		if err != nil {
 			return err
 		}
@@ -220,7 +220,7 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 		}
 		defer func() { result = errors.Join(result, preparation.Close()) }()
 	}
-	requested, err := flow.challenges(nil, uint8(class), requestedReceivers)
+	requested, err := flow.challenges(ctx, nil, uint8(class), requestedReceivers)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +385,7 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		return nil, selection.Leg{}, nil, err
 	}
 	flow := &Flow{authority: authority, holder: holder, plan: plan, leg: config.Leg, budget: budget, initial: preparation, retain: retain, reader: opening.reader}
-	view, err := authority.Current()
+	view, err := authority.CurrentContext(ctx)
 	if err != nil {
 		return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 	}

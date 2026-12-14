@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuer"
+	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/state"
 	nodeplan "github.com/dianabuilds/ardents-network/internal/domain/node/plan"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
@@ -14,7 +15,7 @@ import (
 // State. The caller retains that State through joined completion.
 func StartReceivingRole[P nodeplan.Receiving](ctx context.Context, owner *state.State, plan P, retained bool) (RuntimeInvocation, error) {
 	_, _, nodeID, _ := plan.InvocationTarget()
-	authority, err := originalRoleAuthority(owner, nodeID)
+	authority, err := originalRoleAuthority(ctx, owner, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -36,15 +37,16 @@ func StartReceivingRole[P nodeplan.Receiving](ctx context.Context, owner *state.
 // StartIssuingRole binds the Issuer to its original State duty and exact
 // prepared issuance declaration.
 func StartIssuingRole(ctx context.Context, owner *state.State, plan nodeplan.IssuerPlan, retained bool, issuance issuer.Plan) (RuntimeInvocation, error) {
-	authority, err := originalRoleAuthority(owner, plan.NodeID)
+	authority, err := originalRoleAuthority(ctx, owner, plan.NodeID)
 	if err != nil {
 		return nil, err
 	}
 	return startIssuer(ctx, authority, plan, retained, issuance)
 }
 
-func originalRoleAuthority(owner *state.State, nodeID [32]byte) (role.Authority, error) {
-	view, err := owner.CurrentRuntime()
+func originalRoleAuthority(ctx context.Context, owner *state.State, nodeID [32]byte) (role.Authority, error) {
+	current := func() (network.RuntimeView, error) { return owner.CurrentRuntimeContext(ctx) }
+	view, err := current()
 	if err != nil {
 		return role.Authority{}, err
 	}
@@ -52,5 +54,5 @@ func originalRoleAuthority(owner *state.State, nodeID [32]byte) (role.Authority,
 	if err != nil {
 		return role.Authority{}, err
 	}
-	return role.Authority{Current: owner.CurrentRuntime, Duty: duty, Profile: view.ProfileBinding()}, nil
+	return role.Authority{Current: current, Duty: duty, Profile: view.ProfileBinding()}, nil
 }
