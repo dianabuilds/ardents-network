@@ -34,11 +34,11 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 	if err := source.Current(); err != nil {
 		return err
 	}
-	release, err := flow.beginPresentation(ctx)
+	turn, err := flow.beginPresentation(ctx)
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer turn.release()
 	preparation, err := flow.holder.Prepare(ctx)
 	if err != nil {
 		return err
@@ -60,7 +60,7 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 		return err
 	}
 	end := minRouteDeadline(flow.plan.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
-	if err := flow.fundMissing(ctx, preparation, source, stockDemand{tokens: challenges}, end); err != nil {
+	if err := turn.fundMissing(preparation, source, stockDemand{tokens: challenges}, end); err != nil {
 		return err
 	}
 	view, err = flow.authority.CurrentContext(ctx)
@@ -82,22 +82,13 @@ type stockDemand struct {
 	forwardAfterControl uint32
 }
 
-func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparation, source routeStockIssuer, demand stockDemand, end time.Time) error {
-	caller := ctx
-	if request, ok := ctx.(interface{ OriginalRequest() context.Context }); ok {
-		caller = request.OriginalRequest()
-	}
-	flow.mu.Lock()
-	last := flow.lastIssuance
-	flow.mu.Unlock()
+func (turn *presentationTurn) fundMissing(preparation *stock.Preparation, source routeStockIssuer, demand stockDemand, end time.Time) error {
+	flow, ctx := turn.flow, turn.ctx
 	issue := func(end time.Time, class uint8, receivers [][32]byte, keepControl bool, retry ...stock.IssuanceIntent) error {
-		retainAttempt := func(attempt stock.Attempt) {
-			flow.mu.Lock()
-			flow.lastIssuance = sourceIssuance{attempt: attempt, caller: caller, keepIssuerControl: keepControl}
-			flow.mu.Unlock()
-		}
+		var started stock.Attempt
+		retainAttempt := func(attempt stock.Attempt) { started = attempt }
 		prepare := IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg, class, receivers, preparation, retainAttempt, retry...)
-		return source.Issue(ctx, end, func(binding prefix.IssuerBinding) (prefix.IssuerBatch, error) {
+		err := source.Issue(ctx, end, func(binding prefix.IssuerBinding) (prefix.IssuerBatch, error) {
 			batch, err := prepare(binding)
 			if keepControl {
 				batch.Present = func(caller context.Context, hello ardp.Hello) ([]byte, error) {
@@ -106,8 +97,20 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			}
 			return batch, err
 		})
+		// Route has joined. If opening failed before Begin, the previous
+		// attempt still owns its retry. A successful deposit retains no caller.
+		if started != (stock.Attempt{}) {
+			var pending sourceIssuance
+			if err != nil && flow.holder.Status().Pending {
+				pending = sourceIssuance{attempt: started, caller: turn.caller, keepIssuerControl: keepControl}
+			}
+			flow.mu.Lock()
+			flow.pendingIssuance = pending
+			flow.mu.Unlock()
+		}
+		return err
 	}
-	if original := flow.holder.Status(last.attempt).Retry; original != nil {
+	if original := turn.retry; original != nil {
 		// The turn belongs to this originating request. Retry its exact
 		// exchange first, without provisioning fresh issuer Control.
 		if source == nil {
@@ -116,9 +119,10 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 		if original.Deadline.After(end) {
 			return errors.New("original issuance retry exceeds current bounds")
 		}
-		if err := issue(original.Deadline, 0, nil, last.keepIssuerControl || demand.keepIssuerControl, *original); err != nil {
+		if err := issue(original.Deadline, 0, nil, turn.keepIssuerControl || demand.keepIssuerControl, *original); err != nil {
 			return err
 		}
+		turn.retry = nil
 	}
 	if len(demand.tokens) == 0 {
 		return nil
@@ -264,11 +268,11 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 	if err := errors.Join(ctx.Err(), source.Check()); err != nil {
 		return err
 	}
-	release, err := flow.beginPresentation(ctx)
+	turn, err := flow.beginPresentation(ctx)
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer turn.release()
 	preparation, err := flow.holder.Prepare(ctx)
 	if err != nil {
 		return err
@@ -293,7 +297,7 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 		return err
 	}
 	end := minRouteDeadline(flow.plan.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
-	if err := flow.fundMissing(ctx, preparation, source, stockDemand{tokens: challenges}, end); err != nil {
+	if err := turn.fundMissing(preparation, source, stockDemand{tokens: challenges}, end); err != nil {
 		return err
 	}
 	view, err = flow.authority.CurrentContext(ctx)
@@ -318,11 +322,11 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	if err := source.Check(); err != nil {
 		return err
 	}
-	release, err := flow.beginPresentation(ctx)
+	turn, err := flow.beginPresentation(ctx)
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer turn.release()
 	preparation, err := flow.holder.Prepare(ctx)
 	if err != nil {
 		return err
@@ -351,7 +355,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	if err != nil {
 		return err
 	}
-	if err := flow.fundMissing(ctx, preparation, source, stockDemand{}, end); err != nil {
+	if err := turn.fundMissing(preparation, source, stockDemand{}, end); err != nil {
 		return err
 	}
 	missingForward, err := preparation.Missing(forward)
@@ -380,7 +384,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 		return err
 	}
 	demand := stockDemand{tokens: control, forwardAfterControl: uint32(len(missingForward))}
-	if err := flow.fundMissing(ctx, preparation, source, demand, end); err != nil {
+	if err := turn.fundMissing(preparation, source, demand, end); err != nil {
 		return err
 	}
 	// Reobserve after Control issuance. The new Permission may cover
@@ -389,7 +393,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	if err != nil {
 		return err
 	}
-	if err := flow.fundMissing(ctx, preparation, source, stockDemand{tokens: forward}, end); err != nil {
+	if err := turn.fundMissing(preparation, source, stockDemand{tokens: forward}, end); err != nil {
 		return err
 	}
 	view, err = flow.authority.CurrentContext(ctx)

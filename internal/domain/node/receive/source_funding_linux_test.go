@@ -371,6 +371,13 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 	}
 }
 
+type competingRequest struct {
+	context.Context
+	first context.Context
+}
+
+func (c competingRequest) OriginalRequest() context.Context { return c.first }
+
 func TestPublisherJoinedFailedIssuanceDoesNotBlockNextPreparation(t *testing.T) {
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
@@ -461,6 +468,9 @@ func TestPublisherJoinedFailedIssuanceDoesNotBlockNextPreparation(t *testing.T) 
 			defer cancelCompeting()
 			if err := flow.PrepareJoin(competing, handle, other, nil); err == nil || holder.Status() != refused {
 				t.Fatal("identical intent displaced the live caller's exact retry", err)
+			}
+			if err := flow.PrepareJoin(competingRequest{competing, first}, handle, other, nil); err == nil || holder.Status() != refused {
+				t.Fatal("unrelated method displaced live retry", err)
 			}
 			cancelCompeting()
 			if err := flow.PrepareJoin(first, handle, other, nil); err != nil {

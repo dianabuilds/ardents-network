@@ -21,7 +21,7 @@ import (
 func TestRouteTokenConcurrentPreparationWaitsAndRetainsCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		flow := &Flow{holder: &stock.Owner{}}
-		release, err := flow.beginPresentation(t.Context())
+		turn, err := flow.beginPresentation(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,9 +32,9 @@ func TestRouteTokenConcurrentPreparationWaitsAndRetainsCancellation(t *testing.T
 		canceled, cancel := context.WithCancel(t.Context())
 		outcome := make(chan error, 1)
 		go func() {
-			unlock, err := flow.beginPresentation(canceled)
+			nextTurn, err := flow.beginPresentation(canceled)
 			if err == nil {
-				unlock()
+				nextTurn.release()
 			}
 			outcome <- err
 		}()
@@ -49,9 +49,9 @@ func TestRouteTokenConcurrentPreparationWaitsAndRetainsCancellation(t *testing.T
 			t.Fatal("queued presentation lost original cancellation", err)
 		}
 		go func() {
-			unlock, err := flow.beginPresentation(t.Context())
+			nextTurn, err := flow.beginPresentation(t.Context())
 			if err == nil {
-				defer unlock()
+				defer nextTurn.release()
 				var next *stock.Preparation
 				next, err = flow.holder.Prepare(t.Context())
 				if err == nil {
@@ -69,7 +69,7 @@ func TestRouteTokenConcurrentPreparationWaitsAndRetainsCancellation(t *testing.T
 		if err := first.Close(); err != nil {
 			t.Fatal(err)
 		}
-		release()
+		turn.release()
 		if err := <-outcome; err != nil {
 			t.Fatal("next presentation failed after original preparation joined", err)
 		}

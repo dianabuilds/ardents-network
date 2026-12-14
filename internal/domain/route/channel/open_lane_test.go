@@ -176,7 +176,7 @@ func TestNestedInterruptionPreservesOriginalRequest(t *testing.T) {
 	refilling, stopRefilling := context.WithCancel(preparation)
 	stopRefilling()
 	refill := WithRequest(preparation, refilling)
-	original := refill.(requestContext).OriginalRequest()
+	original := OriginalRequest(refill)
 	if original != caller || original.Err() != nil || refill.Err() != context.Canceled {
 		t.Fatalf("refill interruption changed original ownership: original=%v work=%v", original.Err(), refill.Err())
 	}
@@ -331,5 +331,22 @@ func TestOPENWaiterCancellationPreservesActiveWriter(t *testing.T) {
 	case <-physical.writes:
 		t.Fatal("canceled OPEN reached physical output")
 	default:
+	}
+}
+
+type unrelatedRequest struct {
+	context.Context
+	other context.Context
+}
+
+func (r unrelatedRequest) OriginalRequest() context.Context { return r.other }
+
+func TestInterruptionPreservesActualCaller(t *testing.T) {
+	other, cancel := context.WithCancel(t.Context())
+	cancel()
+	caller := unrelatedRequest{t.Context(), other}
+	interrupted := WithRequest(caller, other)
+	if OriginalRequest(interrupted) != caller {
+		t.Fatal("independent method changed request ownership")
 	}
 }
