@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -193,6 +194,7 @@ func (ledger *Ledger) Close() error {
 		return ledger.closeErr
 	}
 	ledger.closed = true
+	ledger.spent = nil
 	err := errors.Join(ledger.custody.close(), ledger.lease.release())
 	ledger.lease = closedSpendLease{}
 	ledger.closeErr = errors.Join(context.Cause(ledger.Failure()), err)
@@ -251,18 +253,27 @@ func (ledger *Ledger) prune(now time.Time) error {
 	if len(ledger.spent) == 0 || now.Before(ledger.earliestWindow.Add(ledger.redemptionLifetime()+time.Minute)) {
 		return nil
 	}
-	retained := make(map[[32]byte]time.Time, len(ledger.spent))
+	// Count survivors before sizing the replacement. After idle time even a
+	// full journal can shrink to zero, and the old index must survive failed I/O.
+	cutoff := now.Add(-(ledger.redemptionLifetime() + time.Minute))
+	count := 0
+	for _, window := range ledger.spent {
+		if window.After(cutoff) {
+			count++
+		}
+	}
+	if count == len(ledger.spent) {
+		return nil
+	}
+	retained := make(map[[32]byte]time.Time, count)
 	var earliest time.Time
 	for digest, window := range ledger.spent {
-		if now.Before(window.Add(ledger.redemptionLifetime() + time.Minute)) {
+		if window.After(cutoff) {
 			retained[digest] = window
 			if earliest.IsZero() || window.Before(earliest) {
 				earliest = window
 			}
 		}
-	}
-	if len(retained) == len(ledger.spent) {
-		return nil
 	}
 	if err := ledger.pruneJournal(retained, now.UTC().Truncate(time.Second)); err != nil {
 		return err
@@ -420,7 +431,7 @@ func (ledger *Ledger) pruneJournal(spends map[[32]byte]time.Time, floor time.Tim
 	if floor.Unix() <= 0 {
 		return errors.New("closed spend pruning floor invalid")
 	}
-	raw := encodeClosedSpendHeader(ledger.binding)
+	raw := slices.Grow(encodeClosedSpendHeader(ledger.binding), (len(spends)+1)*closedSpendRecordSize)
 	// The leading marker-2 record is committed only by atomic replacement.
 	// Older readers refuse it; marker-1 spend records keep their exact grammar.
 	record := make([]byte, closedSpendRecordSize)

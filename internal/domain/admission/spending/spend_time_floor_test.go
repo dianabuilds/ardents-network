@@ -38,6 +38,9 @@ func TestSpendPruningNeverRevivesEarlierWindow(t *testing.T) {
 				if err := ledger.Close(); err != nil {
 					t.Fatal(err)
 				}
+				if ledger.spent != nil {
+					t.Fatal("closed owner retained journal index")
+				}
 				ledger, err = Open(root, binding)
 				if err != nil {
 					t.Fatal(err)

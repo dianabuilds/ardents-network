@@ -240,6 +240,10 @@ func (l *Ledger) Close() error {
 	}
 	s.closed = true
 	s.closeErr = errors.Join(s.inject("close"), releaseAdmissionLock(s.lock), s.root.Close())
+	s.records = nil
+	s.used = nil
+	s.permissions = nil
+	s.duty = dutyWindow{}
 	return s.closeErr
 }
 
