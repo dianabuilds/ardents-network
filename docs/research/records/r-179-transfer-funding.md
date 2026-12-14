@@ -458,3 +458,31 @@ reserved queue headroom and local expiry sweeps are exploratory sensitivity
 checks added after the first comparison. No ADR, protocol change,
 product change or installed qualification. No implementation follow-up
 is selected.
+
+## Follow-up question about returning spent work
+
+The Product Owner selected this follow-up on 2026-12-14 after the fixed
+32 MiB carry decision in [the separate candidate](https://github.com/dianabuilds/ardents-network/pull/1391).
+Can a provider safely reuse completed work capacity on an active channel
+without reusing paid bytes, returning termination capacity or identifying
+traffic across roles? The candidate retains 2,080 MiB of work after an initial
+right and 64 refills. Its local balance never exceeds 64 MiB. Even with one
+return handle, the work amount can exclude an unrelated borrower.
+
+### Criteria before execution
+
+Compare full retention, a return based on a joined write and the next
+interface delta, and a return based on a certified upper bound on late work.
+Reject any path that permits a new reservation to exceed the period after
+including still possible delayed work, lowers measured usage, lends completion
+capacity, uses one observation twice or returns before join. One pair of
+indistinguishable histories with different safe results refutes the inference
+from an interface delta. Include unrelated traffic, delayed visibility,
+pauses, cancellation, duplicate completion, failed journal commits and reopen.
+For a conditional positive result, require a conservation argument, a finite
+state per active holder, and progress for a competing borrower when covered.
+Check 1, 16 and 64 channels, all three direction policies, the watermark and
+64 refills. Use the actual Hosting owner with controlled interface readings
+on the exact product candidate and a separate finite model. Record any
+missing production premise explicitly. No product change follows from a
+model alone.
