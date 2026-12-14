@@ -370,3 +370,27 @@ func TestWriterV2UsesPostSyncRollingCapacityInLiveDebitAndReplay(t *testing.T) {
 		t.Fatalf("same-hour later debit did not age at its own boundary: remaining %d", after)
 	}
 }
+
+func TestReplayAcceptsOnlyCompleteFrameBoundaries(t *testing.T) {
+	l, root, binding, raw, f := writerFixture(t)
+	if out, _ := l.DebitObserved(t.Context(), raw, f, Admitted, func() (time.Time, error) { return f.Now, nil }); out != Debited {
+		t.Fatal(out)
+	}
+	header := l.state.header
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	journal := writerBytes(t, root, "admission.journal")
+	debitEnd := sha256.Size + recordSize
+	if len(journal) != debitEnd+sealSize {
+		t.Fatal("unexpected journal size")
+	}
+	for end := 0; end <= len(journal); end++ {
+		s := ledgerState{binding: binding, header: header, tail: header, floor: uint64(f.Now.Unix()), records: map[[32]byte]debitRecord{}, used: map[quotaKey]uint64{}, permissions: map[[32]byte]permissionQuota{}}
+		err := s.replayObserved(bytes.NewReader(journal[:end]), int64(end))
+		complete := end == sha256.Size || end == debitEnd || end == len(journal)
+		if (err == nil) != complete || (s.pending != nil) != (end == debitEnd) {
+			t.Fatalf("end %d err %v pending %t", end, err, s.pending != nil)
+		}
+	}
+}
