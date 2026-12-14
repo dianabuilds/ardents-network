@@ -1,8 +1,12 @@
 package stock
 
-import "errors"
+import (
+	"errors"
 
-var shortage = TransferFailureAt("stock", errors.New("admission token stock unavailable"))
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
+)
+
+var shortage = TransferFailureAt("stock", admission.ErrStockUnavailable)
 
 // TransferFailure records the authority stage that rejected a token transfer
 // so the transport layer can classify a consumption failure without

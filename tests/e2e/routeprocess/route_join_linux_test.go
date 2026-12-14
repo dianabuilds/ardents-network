@@ -44,8 +44,9 @@ func TestRoutePairedJoinEncryptedTraffic(t *testing.T) {
 	testRouteJoin(t, false, "encrypted")
 }
 
-// Two rights per possible recipient suffice for 34 MiB only if the
-// first refill preserves the old balance at every accounting position.
+// Two rights per possible recipient suffice for 52 MiB only if the
+// first refill preserves the old balance and a missing third right
+// leaves covered traffic usable below the second low-water threshold.
 func TestRoutePairedJoinCarriesPaidBytes(t *testing.T) {
 	testRouteJoin(t, false, "carry")
 }
@@ -1441,7 +1442,7 @@ func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn, carry bool) {
 		// Reuse bounded buffers. Every block has a distinct position.
 		block := make([]byte, 256<<10)
 		check := make([]byte, len(block))
-		for i := range 136 {
+		for i := range 208 {
 			for j := range block {
 				block[j] = byte(i + j)
 			}

@@ -124,14 +124,25 @@ func (p *paidFrameBudget) release() {
 	}
 }
 
-func fundingState(f ReadFunding) (<-chan struct{}, error) {
+// RefillShortage records a local allocation refusal before presentation.
+// It remains the result for the first frame that cannot be paid.
+type RefillShortage struct{ Cause error }
+
+func (e *RefillShortage) Error() string { return e.Cause.Error() }
+func (e *RefillShortage) Unwrap() error { return e.Cause }
+
+func fundingState(f ReadFunding, required bool) (<-chan struct{}, error) {
 	if f == nil {
 		return nil, nil
 	}
 	done := f.Done()
 	select {
 	case <-done:
-		return nil, f.Err()
+		err := f.Err()
+		if _, ok := err.(*RefillShortage); ok && !required {
+			return nil, nil
+		}
+		return nil, err
 	default:
 		return done, nil
 	}

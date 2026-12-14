@@ -27,7 +27,7 @@ func TestJoinedReadDrainsAcceptedBytesWhileFundingIsHeld(t *testing.T) {
 }
 
 func TestJoinedWriteUsesPaidFramesBeforeRefillAcknowledgement(t *testing.T) {
-	for _, mode := range []string{"accept", "refuse", "close-after-terminal"} {
+	for _, mode := range []string{"accept", "refuse", "close-after-terminal", "local", "mixed"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { testJoinedWriteWithHeldAck(t, mode) })
 		})
@@ -61,9 +61,16 @@ func testJoinedWriteWithHeldAck(t *testing.T, mode string) {
 	}
 	s.Start()
 	defer s.Close()
+	shortage := errors.New("allocation")
 	var attempts atomic.Int32
 	fund := func(ctx context.Context) error {
 		attempts.Add(1)
+		if mode == "local" {
+			return &framing.RefillShortage{Cause: shortage}
+		}
+		if mode == "mixed" {
+			return errors.Join(&framing.RefillShortage{Cause: shortage}, io.ErrUnexpectedEOF)
+		}
 		return s.ExchangeParent(ctx, ctx, end, 32<<20, func(context.Context) (ardp.Frame, error) {
 			body := make([]byte, 355)
 			body[0] = 2
@@ -77,6 +84,43 @@ func testJoinedWriteWithHeldAck(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	go j.watch(ctx)
+	if mode == "local" || mode == "mixed" {
+		attempt, err := j.prepareTraffic()
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-attempt.Done()
+		if mode == "mixed" {
+			if n, err := j.Write(first); n != 0 || !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatal(n, err)
+			}
+			return
+		}
+		// No ADMIT debit. Spend exactly the paid bytes above the floor.
+		body := append(first, make([]byte, admitCost)...)
+		done := make(chan error, 1)
+		go func() {
+			n, err := j.Write(body)
+			if n != len(body) {
+				err = errors.Join(err, io.ErrShortWrite)
+			}
+			done <- err
+		}()
+		frame, err := ardp.ReadFrame(peer)
+		if err != nil || frame.Kind != ardp.KindBytes || !bytes.Equal(frame.Body, body) {
+			t.Fatal(frame.Kind, err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if n, err := j.Write(first); n != 0 || !errors.Is(err, shortage) || attempts.Load() != 1 || !s.HasRemaining(reserve) || s.HasRemaining(reserve+1) {
+			t.Fatal(n, err, attempts.Load())
+		}
+		if err := j.joinFunding(); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	go func() { _, _ = j.Read(make([]byte, 1)) }()
 	frame, err := ardp.ReadFrame(peer)
 	if err != nil || frame.Kind != ardp.KindAdmit || frame.Lane != 0 {

@@ -285,7 +285,7 @@ The buffer stays with its pump through physical output and is cleared when the
 pump joins. Locally generated acknowledgements and terminal frames use the
 ordinary encoder.
 The encrypted process scenario `TestRoutePairedJoinCarriesPaidBytes` uses two
-rights per eligible receiver and side. It requires 34 MiB beyond an initial
+rights per eligible receiver and side. It requires 52 MiB beyond an initial
 96 KiB exchange, one complete outer refill per holder and joined cleanup on
 each Carrier. Its TLS payload tests Route independently of Service identity.
 
@@ -457,3 +457,14 @@ These mechanical fixtures supply no successful neighboring authority. Source
 identities, commands, preserved failures and results belong in the selected
 GitHub issue. None of this establishes complete Route, opaque recipient ACK,
 Publication, installed qualification or privacy qualification.
+
+## Local allocation exhaustion during JOIN preparation
+
+The 16 MiB threshold starts preparation. Missing local stock or a Forward
+or Control allocation refusal before token presentation leaves paid traffic usable on the same
+live acquisition. Retain that one outcome without retry. Charge each covered
+frame through all original layers and preserve the 16 KiB control reserve
+for payload admission. Surface the refusal when the frame needs an additional right.
+A local shortage alone is no physical cleanup failure. Authority, deadlines,
+cancellation, uncertain presentation, network and mixed failures retain
+their existing stop and cleanup rules.

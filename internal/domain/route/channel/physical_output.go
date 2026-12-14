@@ -320,7 +320,7 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 		lowerPaid = paid.next
 	}
 	if funded {
-		if _, err := fundingState(funding); err != nil {
+		if _, err := fundingState(funding, false); err != nil {
 			s.mu.Unlock()
 			return err
 		}

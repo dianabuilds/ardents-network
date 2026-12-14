@@ -40,3 +40,14 @@ There is no change to the class, tariff, token, frame layout or issuer quota.
 Closed participants must use matching accounting rules. The wire alone
 cannot detect a peer still resetting its balance. Such a peer can exhaust
 its smaller allowance early. No mixed-version qualification or fallback.
+
+## Local allocation exhaustion during JOIN preparation
+
+The 16 MiB threshold starts preparation. Missing local stock or a Forward
+or Control allocation refusal before token presentation leaves paid traffic usable on the same
+live acquisition. Retain that one outcome without retry. Charge each covered
+frame through all original layers and preserve the 16 KiB control reserve
+for payload admission. Surface the refusal when the frame needs an additional right.
+A local shortage alone is no physical cleanup failure. Authority, deadlines,
+cancellation, uncertain presentation, network and mixed failures retain
+their existing stop and cleanup rules.
