@@ -1,6 +1,7 @@
 package spending
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -133,16 +134,23 @@ func openSpendHistory(root string, binding Binding, syncRoot func(string) error,
 		if err := ledger.checkOriginal(); err != nil {
 			return fail(err)
 		}
-		raw, err := readSpendJournal(custody.journal, closedSpendLedgerHeaderSize+(maximumClosedSpends+1)*closedSpendRecordSize)
+		original, err := custody.journal.Stat()
 		if err != nil {
 			return fail(err)
 		}
-		decoded, err := decodeLedgerWithRepair(path, binding, raw, func(_ string, limit int64) error {
+		decoded, err := decodeLedgerWithRepair(path, binding, custody.journal, original.Size(), func(_ string, limit int64) error {
 			if opening == retainedSpendHistory {
 				return errors.New("retained closed spend history is incomplete")
 			}
 			if err := ledger.checkOriginal(); err != nil {
 				return err
+			}
+			current, err := custody.journal.Stat()
+			if err != nil {
+				return err
+			}
+			if current.Size() != original.Size() || !current.ModTime().Equal(original.ModTime()) {
+				return errOriginalSpendFile
 			}
 			return custody.journal.Truncate(limit)
 		})
@@ -326,16 +334,28 @@ func encodeClosedSpendHeader(binding Binding) []byte {
 // decodeLedgerWithRepair accepts only one final crash tail. A
 // complete record after an incomplete one is ambiguous and must remain intact
 // for operator investigation rather than silently discarding a spent token.
-func decodeLedgerWithRepair(path string, binding Binding, raw []byte, repair func(string, int64) error) (*Ledger, error) {
-	if len(raw) < closedSpendLedgerHeaderSize || !bytes.Equal(raw[:closedSpendLedgerHeaderSize], encodeClosedSpendHeader(binding)) {
+func decodeLedgerWithRepair(path string, binding Binding, input io.Reader, size int64, repair func(string, int64) error) (*Ledger, error) {
+	if size > closedSpendLedgerHeaderSize+(maximumClosedSpends+1)*closedSpendRecordSize {
+		return nil, errors.New("closed spend ledger exceeds bound")
+	}
+	reader := bufio.NewReader(input)
+	var header [closedSpendLedgerHeaderSize]byte
+	if _, err := io.ReadFull(reader, header[:]); err != nil {
+		return nil, err
+	}
+	if size < closedSpendLedgerHeaderSize || !bytes.Equal(header[:], encodeClosedSpendHeader(binding)) {
 		return nil, errors.New("closed spend ledger cannot be rebound")
 	}
 	ledger := newSpendLedger(path, binding)
 	offset := closedSpendLedgerHeaderSize
-	complete := len(raw) - (len(raw)-offset)%closedSpendRecordSize
+	complete := int(size) - (int(size)-offset)%closedSpendRecordSize
+	ledger.spent = make(map[[32]byte]time.Time, (complete-offset)/closedSpendRecordSize)
+	record := make([]byte, closedSpendRecordSize)
 	repairAt := -1
 	for offset < complete {
-		record := raw[offset : offset+closedSpendRecordSize]
+		if _, err := io.ReadFull(reader, record); err != nil {
+			return nil, err
+		}
 		if record[40] == 2 {
 			seconds := binary.BigEndian.Uint64(record[32:40])
 			if offset != closedSpendLedgerHeaderSize || !bytes.Equal(record[:32], make([]byte, 32)) || seconds == 0 || seconds > 1<<63-1 {
@@ -345,11 +365,11 @@ func decodeLedgerWithRepair(path string, binding Binding, raw []byte, repair fun
 			offset += closedSpendRecordSize
 			continue
 		}
-		digest, window, committed := decodeClosedSpendRecord(raw[offset : offset+closedSpendRecordSize])
+		digest, window, committed := decodeClosedSpendRecord(record)
 		if !committed {
 			// A zero marker is written before the commit byte. It is recoverable
 			// only when this is the exact final record, with no later bytes.
-			if raw[offset+closedSpendRecordSize-1] != 0 || offset+closedSpendRecordSize != len(raw) {
+			if record[closedSpendRecordSize-1] != 0 || offset+closedSpendRecordSize != int(size) {
 				return nil, errors.New("closed spend ledger recovery is ambiguous")
 			}
 			repairAt = offset
@@ -364,8 +384,15 @@ func decodeLedgerWithRepair(path string, binding Binding, raw []byte, repair fun
 		}
 		offset += closedSpendRecordSize
 	}
-	if repairAt < 0 && complete != len(raw) {
+	// A short read or extra byte must never authorize truncation.
+	if complete != int(size) {
+		if _, err := io.ReadFull(reader, record[:int(size)-complete]); err != nil {
+			return nil, err
+		}
 		repairAt = complete
+	}
+	if _, err := reader.Peek(1); err != io.EOF {
+		return nil, errors.Join(errOriginalSpendFile, err)
 	}
 	if repairAt >= 0 {
 		if err := repair(path, int64(repairAt)); err != nil {
