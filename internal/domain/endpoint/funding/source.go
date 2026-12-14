@@ -401,14 +401,7 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 	if opening.controls < 1 || opening.controls > admission.MaximumBatchTokens {
 		return nil, selection.Leg{}, nil, errors.Join(errors.New("initial issuer Control stock count invalid"), config.Release())
 	}
-	controlReceivers := make([][32]byte, opening.controls)
-	for index := range controlReceivers {
-		controlReceivers[index] = flow.issuer
-	}
-	if plan.Permission != nil {
-		// A paid grant replay uses a new role channel and consumes its own Control.
-		controlReceivers = append(controlReceivers, view.AuthorizationNodeID(), view.AuthorizationNodeID())
-	}
+	var store [32]byte
 	if opening.resolution {
 		// The signed inventory determines this recipient before bootstrap.
 		// Its actual role operation still reselects and verifies it afresh.
@@ -416,8 +409,9 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		if err != nil {
 			return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 		}
-		controlReceivers = append(controlReceivers, duty.NodeID)
+		store = duty.NodeID
 	}
+	controlReceivers := opening.controlReceivers(flow.issuer, view.AuthorizationNodeID(), store, plan.Permission != nil)
 	if plan.Permission != nil {
 		// The cold exchange opens the two forwarding parents and funds the
 		// known Control recipients. Subsequent demand uses the paid Source.

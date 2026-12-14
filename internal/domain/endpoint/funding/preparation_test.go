@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
+	"github.com/dianabuilds/ardents-network/internal/domain/admission/token"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
@@ -154,8 +155,15 @@ func TestPaidControlRefill(t *testing.T) {
 		{"registration", [3]uint32{0, 0, 1}, 3, [3]uint32{2, 0, 1}, [][32]byte{auth, issuer}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			need := tc.need
-			replacements := paidControlRefill(&need, auth, issuer, tc.held)
+			var absent []token.ClosedTokenContext
+			if tc.held == 2 {
+				absent = []token.ClosedTokenContext{{ReceiverNodeID: auth}}
+			}
+			plan := planRenewal(tc.need, auth, issuer, absent)
+			if len(plan.bootstrap) != 0 {
+				t.Fatal("unexpected Bootstrap")
+			}
+			need, replacements := plan.maxima, plan.replacements
 			if need != tc.want || !slices.Equal(replacements, tc.requests) {
 				t.Fatalf("grant %v, replacements %v", need, replacements)
 			}
@@ -184,5 +192,42 @@ func TestIssuerPreparationCaller(t *testing.T) {
 	prepare := IssuerPreparation(ctx, authority, nil, selection.Leg{}, 1, nil, nil, nil)
 	if _, err := prepare(prefix.IssuerBinding{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("lost caller during issuer observation: %v", err)
+	}
+}
+
+func TestControlDeficitAndColdRenewal(t *testing.T) {
+	auth, issuer, store := [32]byte{1}, [32]byte{2}, [32]byte{3}
+	if len(controlBatch(nil, issuer)) != 0 {
+		t.Fatal("empty demand spent Control")
+	}
+	missing := []token.ClosedTokenContext{{ReceiverNodeID: store}, {ReceiverNodeID: issuer}, {ReceiverNodeID: store}}
+	batch := controlBatch(missing, issuer)
+	if !slices.Equal(batch, [][32]byte{store, issuer, store, issuer}) {
+		t.Fatal("changed deficit or issuer cost", batch)
+	}
+	for _, absent := range [][]token.ClosedTokenContext{
+		{{ReceiverNodeID: issuer}},
+		{{ReceiverNodeID: auth}, {ReceiverNodeID: auth}},
+		{{ReceiverNodeID: auth}, {ReceiverNodeID: issuer}},
+	} {
+		grant := planRenewal([3]uint32{uint32(len(batch)), 3}, auth, issuer, absent)
+		if grant.maxima != [3]uint32{8, 3} || len(grant.replacements) != 0 || !slices.Equal(grant.bootstrap, [][32]byte{auth, auth, issuer, issuer}) {
+			t.Fatal("wrong cold allocation", grant)
+		}
+	}
+}
+
+func TestOpeningControlRecipients(t *testing.T) {
+	issuer, auth, store := [32]byte{1}, [32]byte{2}, [32]byte{3}
+	publisher := sourceOpening{controls: PublisherIssuerControls, resolution: true}
+	if got := publisher.controlReceivers(issuer, auth, store, true); !slices.Equal(got, [][32]byte{issuer, issuer, issuer, issuer, auth, auth, store}) {
+		t.Fatal(got)
+	}
+	reader := sourceOpening{controls: 1, resolution: true, reader: true}
+	if got := reader.controlReceivers(issuer, auth, store, true); !slices.Equal(got, [][32]byte{issuer, auth, auth, store}) {
+		t.Fatal(got)
+	}
+	if got := reader.controlReceivers(issuer, auth, store, false); !slices.Equal(got, [][32]byte{issuer, store}) {
+		t.Fatal(got)
 	}
 }
