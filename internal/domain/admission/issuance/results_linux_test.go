@@ -186,6 +186,9 @@ func TestConfirmedIssuanceRoundTrip(t *testing.T) {
 	if e = r.Close(); e != nil {
 		t.Fatal(e)
 	}
+	if copyOwner.state.records != nil {
+		t.Fatal("closed owner retained journal index")
+	}
 	if e = copyOwner.Close(); e != nil {
 		t.Fatal(e)
 	}

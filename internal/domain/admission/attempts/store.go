@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -158,14 +159,14 @@ func (journal *Journal) load() error {
 }
 
 func (journal *Journal) replace(records map[[32]byte]Attempt, floor time.Time) error {
-	raw := journal.header(floor)
+	raw := slices.Grow(journal.header(floor), len(records)*attemptSize)
 	keys := make([][32]byte, 0, len(records))
 	for hash := range records {
 		keys = append(keys, hash)
 	}
 	sort.Slice(keys, func(i, j int) bool { return bytes.Compare(keys[i][:], keys[j][:]) < 0 })
 	for _, hash := range keys {
-		raw = append(raw, encodeAttempt(records[hash])...)
+		raw = appendAttempt(raw, records[hash])
 	}
 	file, err := os.CreateTemp(journal.root, ".attempts-")
 	if err != nil {

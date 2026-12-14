@@ -93,6 +93,9 @@ func TestApplicationTokenJournalPersistsBurnWithoutSecretsOrReplay(t *testing.T)
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if journal.records != nil {
+		t.Fatal("closed owner retained journal index")
+	}
 	reopened, err := Open(journal.root, journal.network, journal.clock)
 	if err != nil {
 		t.Fatal(err)

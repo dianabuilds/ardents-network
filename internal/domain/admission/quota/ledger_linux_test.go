@@ -87,6 +87,9 @@ func TestDurableDebitsRetryQuotaAndCopies(t *testing.T) {
 	if err := copyHandle.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if l.state.records != nil || l.state.used != nil || l.state.permissions != nil || l.state.duty.debits != nil {
+		t.Fatal("closed owner retained journal index")
+	}
 	if got := debitOutcome(l, t.Context(), third, f, Admitted); got != Unavailable {
 		t.Fatal(got)
 	}

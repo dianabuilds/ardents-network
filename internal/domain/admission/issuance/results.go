@@ -228,6 +228,7 @@ func (r ResultStore) Close() error {
 	if !s.closed {
 		s.closed = true
 		s.closeErr = errors.Join(s.failure, s.check(), releaseLock(s.lock), s.root.Close())
+		s.records = nil
 	}
 	return s.closeErr
 }
