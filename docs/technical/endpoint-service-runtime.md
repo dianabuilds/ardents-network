@@ -1496,7 +1496,11 @@ after private capsule binding and nonce commitment; original caller cancellation
 interrupts opening and is joined before transfer to the Publisher lifetime.
 At that same accepted nonce boundary, command composition prepares only the
 incoming Rendezvous Forward Stock through an exact existing Source handle,
-concurrently with the already funded Responder opening. `PrepareJoin` cannot
+concurrently with the already funded Responder opening. For a retained
+Responder, each parent below 17 MiB also requests its own missing Stock
+before refill. Recheck balances under the funding turn so a concurrent
+transfer cannot trigger a second purchase on an already funded parent.
+`PrepareJoin` cannot
 resolve another Source, open a JOIN or extend the caller. A sibling failure
 cancels the common preparation, and both original operations join before the
 delivery can return or retain success. Actual JOIN still obtains fresh recipient

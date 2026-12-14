@@ -17,12 +17,29 @@ func (p *Prefix) Replenish(ctx context.Context) error {
 	if p == nil || ctx == nil {
 		return errors.New("route refill prefix absent")
 	}
+	return p.refillParents(ctx, 0)
+}
+
+// ParentRefill identifies the retained recipients that need fresh rights.
+// It grants no authority to select a different leg or to present a token.
+type ParentRefill struct {
+	Entry, Interior bool
+}
+
+func (p *Prefix) parentsBelow(threshold uint64) ParentRefill {
+	return ParentRefill{
+		Entry:    !p.entry.HasRemaining(threshold),
+		Interior: !p.interior.HasRemaining(threshold),
+	}
+}
+
+func (p *Prefix) refillParents(ctx context.Context, threshold uint64) error {
 	release, err := p.beginFunding(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return p.replenish(ctx, 0)
+	return p.replenish(ctx, threshold)
 }
 
 func (p *Prefix) beginFunding(ctx context.Context) (func(), error) {

@@ -58,9 +58,9 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, inc
 		return err
 	}
 	defer clear(frame.Body)
-	// The steps before the output loop only set up local exchange state.
-	// Preserve cancellation here; the loop reobserves authority before writing.
-	if err := errors.Join(ctx.Err(), caller.Err(), s.ctx.Err()); err != nil {
+	// Presentation can block on durable stock. Reobserve authority before
+	// publishing the exchange to the reader and arming its cancellation.
+	if err := check(); err != nil {
 		return err
 	}
 	op, cancel := context.WithCancelCause(s.ctx)

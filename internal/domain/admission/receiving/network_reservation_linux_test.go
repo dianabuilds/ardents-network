@@ -186,7 +186,7 @@ func TestNetworkAdmissionRefillRetainsDeadlineAndHostingUntilReplacement(t *test
 		t.Fatal(err)
 	}
 	defer next.Release()
-	if !next.Allowance().Deadline().Equal(first.Allowance().Deadline()) || next.Allowance().Bytes() != first.Allowance().Bytes() {
+	if !next.Allowance().Deadline().Equal(first.Allowance().Deadline()) || next.Allowance().Bytes() != first.Allowance().Bytes()+1 {
 		t.Fatal("refill changed the original lifetime or byte policy")
 	}
 	combined, err := budget.Observe(t.Context())

@@ -193,12 +193,8 @@ func openPublication(ctx context.Context, plan Plan, routePlan funding.Plan, aut
 		return config, err
 	}
 	owner, err = publicationruntime.New(ctx, publicationruntime.Config{Operation: operation, Binding: binding, Source: source, Introduction: intro, Responder: responderConfig, PrepareResponder: prepareResponder,
-		PrepareJoin: func(caller context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty, refillingParents bool) error {
-			var refillLeg *selection.Leg
-			if refillingParents {
-				refillLeg = &responderConfig.Leg
-			}
-			return flow.PrepareJoin(caller, source, rendezvous, refillLeg)
+		PrepareJoin: func(caller context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty, demand prefix.ParentRefill) error {
+			return flow.PrepareJoin(caller, source, rendezvous, responderConfig.Leg, demand)
 		},
 		PrepareSource: func(caller context.Context) (prefix.Config, error) {
 			return funding.PrepareSelectedPrefix(caller, routePlan, sourceLeg, budget, authority, holder)

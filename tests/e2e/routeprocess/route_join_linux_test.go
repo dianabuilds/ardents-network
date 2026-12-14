@@ -366,11 +366,23 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 						}
 					}
 				}
+				// Source is retained on both sides. The publisher also holds a
+				// separate Responder. Only the data-bearing prefix needs a refill.
+				const prefixCost = (32 << 20) + (128 << 10)
+				initial := [2]uint64{prefixCost, 2 * prefixCost}
+				if carry {
+					for side, root := range budgets[len(budgets)-2:] {
+						held, err := routeBudgetReserved(root)
+						if err != nil || held != initial[side] {
+							t.Fatal("initial prefix capacity", side, held, err)
+						}
+					}
+				}
 				testRouteJoinedTLS(t, streams, carry)
 				if carry {
 					for side, root := range budgets[len(budgets)-2:] {
 						held, err := routeBudgetReserved(root)
-						if err != nil || held != (64<<20)+(128<<10) {
+						if err != nil || held != initial[side]+(32<<20) {
 							t.Fatal("outer traffic should retain one full refill", side, held, err)
 						}
 					}

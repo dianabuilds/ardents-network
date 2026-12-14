@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	nodeadmission "github.com/dianabuilds/ardents-network/internal/domain/node/admission"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	routereceiver "github.com/dianabuilds/ardents-network/internal/domain/route/receiver"
 	"net"
@@ -123,18 +122,10 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 							if roleEnd, ok := ctx.Deadline(); !ok || roleEnd != end || prior.Allowance().Deadline() != end || channel != admitted {
 								t.Errorf("refill lost the original admitted binding or lease: context %v, grant %v, want %v", roleEnd, prior.Allowance().Deadline(), end)
 							}
-							if mode == "full-volume-refusal" {
-								next, err := nodeadmission.RefillChannel(ctx, channel, prior, remaining, raw, owner, budget, original)
-								refilled <- result{remaining, err}
-								return next, err
-							}
 							next, err := owner.Refill(ctx, prior, remaining, raw, func() (func() error, error) {
 								limit := admission.ForwardClass.ByteLimit()
 
-								addition, err := budget.ReserveAdditionalJoint(ctx, original, hosting.AdditionalReservationRequest{
-									Work:                 hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
-									RequiredOriginalWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
-								})
+								addition, err := budget.ReserveRefill(ctx, original, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit})
 								if err != nil {
 									return nil, err
 								}

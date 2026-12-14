@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 )
 
 // Private nonce acceptance precedes any actual physical opening. Replacement
@@ -50,13 +52,13 @@ func (opening *IntroductionOpening) prepareResponder(ctx context.Context) error 
 		preparing, cancel := context.WithCancel(ctx)
 		defer cancel()
 		var funded chan error
-		opening.responder, err = p.responderScope.Acquire(preparing, ctx, func(request context.Context, refillingParents bool) error {
-			if refillingParents {
-				return p.config.PrepareJoin(request, source, opening.rendezvous, true)
+		opening.responder, err = p.responderScope.Acquire(preparing, ctx, func(request context.Context, demand prefix.ParentRefill) error {
+			if demand.Entry || demand.Interior {
+				return p.config.PrepareJoin(request, source, opening.rendezvous, demand)
 			}
 			funded = make(chan error, 1)
 			go func() {
-				err := p.config.PrepareJoin(request, source, opening.rendezvous, false)
+				err := p.config.PrepareJoin(request, source, opening.rendezvous, demand)
 				if err != nil {
 					cancel()
 				}

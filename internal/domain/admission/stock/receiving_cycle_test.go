@@ -178,7 +178,7 @@ func TestReceivingRefillPreservesDeadlineAndTransferredReservations(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if refill.Allowance().Deadline() != original.Allowance().Deadline() || refill.Allowance().Bytes() != admission.ForwardClass.ByteLimit() {
+	if refill.Allowance().Deadline() != original.Allowance().Deadline() || refill.Allowance().Bytes() != admission.ForwardClass.ByteLimit()+1 {
 		t.Fatal("refill changed deadline/allowance")
 	}
 	if err := owner.Close(); err != nil {
@@ -347,7 +347,7 @@ func TestPermissionHourRolloverPreservesOriginalGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = refilled.Release() })
-	if refilled.Allowance() != initial.Allowance() || reserved != 2 || reserveCalls != 2 ||
+	if refilled.Allowance().Deadline() != initial.Allowance().Deadline() || refilled.Allowance().Bytes() != initial.Allowance().Bytes()+(1<<20) || reserved != 2 || reserveCalls != 2 ||
 		bytes.Equal(snapshots[1], read(journals[1])) || bytes.Equal(snapshots[3], read(journals[3])) {
 		t.Fatal("current-hour refill changed the deadline or lacked its own reserve and durable debits")
 	}

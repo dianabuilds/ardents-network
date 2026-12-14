@@ -276,7 +276,7 @@ func (flow *Flow) issuerControls(ctx context.Context, class admission.Class) ([]
 
 // PrepareJoin funds the accepted Rendezvous and the exact parents that need
 // a refill through the original Source. Each later HELLO presents separately.
-func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty, refillLeg *selection.Leg) (result error) {
+func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty, leg selection.Leg, demand prefix.ParentRefill) (result error) {
 	if source == nil {
 		return errors.New("JOIN preparation original Source absent")
 	}
@@ -301,11 +301,16 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 		return err
 	}
 	receivers := [][32]byte{rendezvous.NodeID}
-	if refillLeg != nil {
-		if err := refillLeg.Check(view, view.ObservedAt()); err != nil {
+	if demand.Entry || demand.Interior {
+		if err := leg.Check(view, view.ObservedAt()); err != nil {
 			return err
 		}
-		receivers = append(receivers, refillLeg.Entry.NodeID, refillLeg.Interior.NodeID)
+		if demand.Entry {
+			receivers = append(receivers, leg.Entry.NodeID)
+		}
+		if demand.Interior {
+			receivers = append(receivers, leg.Interior.NodeID)
+		}
 	}
 	challenges, err := flow.challenges(ctx, &view, uint8(admission.ForwardClass), receivers)
 	if err != nil {
@@ -319,8 +324,8 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 	if err != nil {
 		return err
 	}
-	if refillLeg != nil {
-		if err := refillLeg.Check(view, time.Now()); err != nil {
+	if demand.Entry || demand.Interior {
+		if err := leg.Check(view, time.Now()); err != nil {
 			return err
 		}
 	}
