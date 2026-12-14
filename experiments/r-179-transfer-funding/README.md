@@ -124,3 +124,25 @@ sum of waiting ticks and final tick. It grants at most one block per
 active channel per tick. The three lifetimes and sizes are sensitivities.
 The oracle has no link clock or provider samples. See the research record
 for accounting and disclosure limits.
+
+## Staged physical return
+
+Can a joined sub-operation and a fresh aggregate sample alone fund a
+competitor safely? The hypothesis fails if indistinguishable readings
+support different delayed liabilities. Run from the research checkout.
+
+```sh
+python3 -B experiments/r-179-transfer-funding/settlement.py /path/to/clean-product-candidate
+```
+
+Use 452bd3af0 for the product checkout. Omitting it runs arithmetic only.
+Python enumerates work sizes 1 through 8, every visible and unrelated
+amount from zero through that size, every valid late bound through that
+size, both join states and three commit outcomes. It also repeats 64
+refills on 1, 16 and 64 synchronized holders. The Go overlay uses real
+Hosting with injected readings on macOS or Linux. It requires no live
+Route or installation. Expect 6,924 conditional states, 204 unsafe
+aggregate cases, and six owner observations with 790 held and either
+200 or 300 used. See the research record for the limits of the proof.
+Keep as a negative control. These scripts implement no early return in
+the product.

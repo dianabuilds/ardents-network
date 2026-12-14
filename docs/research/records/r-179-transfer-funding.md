@@ -486,3 +486,95 @@ Check 1, 16 and 64 channels, all three direction policies, the watermark and
 on the exact product candidate and a separate finite model. Record any
 missing production premise explicitly. No product change follows from a
 model alone.
+
+### Findings on physical return
+
+**Sourced fact, inspected 2026-12-14.** In the [product candidate](https://github.com/dianabuilds/ardents-network/tree/452bd3af0afd28f4e21dc7cbfb51272e1cd285a3/internal/domain/hosting)
+`counters/reading.go` retains boot and interface identities and directional
+totals. There is no per-operation completion position. In `budget.go`,
+`transact` observes before changing the period and commits measured usage
+even on refusal. In `allowance.go`, free capacity subtracts both used and
+reserved bytes. The new `ReserveRefill` groups returns on one borrower. It
+does not put physical traffic into a channel-specific measurement stream.
+
+**Measurement.** The [follow-up probe](../../../experiments/r-179-transfer-funding/README.md#staged-physical-return)
+ran on macOS arm64 with Go 1.27.5 and the race detector on that clean
+candidate. It uses actual Hosting transactions on a temporary durable
+period with injected readings. The joined addition is an independent
+sub-operation. Production does not split a live channel this way.
+
+For each of tx, rx and tx+rx, take a 1,000-byte limit and a 10-byte
+watermark. Both histories have 200 used and 210 held after sampling.
+This covers 100 original work, 10 termination and 100 additional work.
+A competitor needs 670 work plus 10 termination. It is refused, then
+admitted after the fixture returns the additional 100 once, even with a
+duplicate release. Reopen with a second owner preserves the following results.
+
+| Origin of the first observed 100 beyond the initial 100 | Final used | Held | Remaining | Drain |
+| --- | ---: | ---: | ---: | --- |
+| Joined work already counted | 200 | 790 | 10 | No |
+| Other traffic, joined work counted later | 300 | 790 | 0 | Yes |
+
+The second history promises 1,090 against 1,000. Final joined returns
+leave zero held and retain 200 or 300 used respectively. Both initial
+observations are identical. The second outcome is a counterexample to
+reusing the next aggregate delta as proof of settlement. The test controls
+visibility explicitly. It measures no OS delay and establishes no actual
+invoice overrun. Repeating an unchanged sample cannot distinguish the
+histories without a proven maximum delay.
+
+**Assumptions and conditional proof.** Work in one provider period and its
+billed directions. Suppose each local holder has a conservative physical
+envelope including lower-layer overhead, retransmissions and outstanding
+input. Partition it into still possible work W and irrevocably closed work C.
+Termination T stays independent. C may advance only after all borrowers of
+that portion join and no admission can reuse it. C is cumulative across
+non-overlapping portions of the same original holder. Assume an authenticated
+local observation proves that at most B of C can still affect the period
+after its durable reading. For a shared directional total, use a joint
+bound. A payload ACK, elapsed time, interface delta and the opposite party's
+observation supply no such guarantee.
+
+Return only the positive increase of the cumulative floor
+`max(previous return, C − B)`. Prior certified portions remain closed.
+Thus the cumulative return never exceeds the amount of closed exposure
+that can no longer arrive. Reserved capacity is at least
+`W + T + outstanding closed exposure`. A fresh period transaction charges
+measured use once, keeps this reserve and the watermark, then admits only
+what fits. Summing these inequalities over disjoint local borrowers covers
+all their remaining obligations. This bounds promised traffic under the
+stated envelopes. Future unrelated traffic can still force drain.
+
+A proposed implementation would seal the portion before join, serialize
+its absolute sequence and return floor with the counter observation and
+reservation decrease, and retain the original work and termination bounds.
+A lost reply requires reading the durable result. Refuse gaps, stale periods,
+counter ambiguity and inconclusive recovery. Never repeat a subtraction.
+Keep one sequence and floor locally per live borrower and a durable fence
+against retired owners. No new path identifier, peer message, paid balance
+change or role linkage is needed. Durable crash fencing and lower-layer
+bounds remain unimplemented prerequisites.
+
+**Measurement in the model.** In 6,924 finite cases the conditional rule
+kept coverage through cancellation, precommit loss, committed reply loss,
+duplicate and skipped sequence. Direct use of the interface delta overcredited
+204 of the 284 combinations of size, visibility and competing traffic.
+This enumeration checks the arithmetic, not storage atomicity. With 64
+refills, one right of available work after each step and simultaneous peaks,
+the following are work MiB before and after settlement. Completion and
+carrier overhead are excluded from this sensitivity calculation.
+
+| Channels | Unknown tail | 32 MiB late bound | Zero late bound |
+| ---: | ---: | ---: | ---: |
+| 1 | 2080 / 2080 | 96 / 64 | 64 / 32 |
+| 16 | 33280 / 33280 | 1536 / 1024 | 1024 / 512 |
+| 64 | 133120 / 133120 | 6144 / 4096 | 4096 / 2048 |
+
+**Recommendation.** Retain full coverage for now. Without a certified
+bound, B can equal C and the safe incremental return is zero. Full retention
+can block useful work. The next decision depends on demonstrating an
+upper bound on still billable traffic in the actual host and Carrier
+adapters, across cancellation, retransmission and restart, before spending
+the space again. No choice of physical duration follows. This follow-up
+retains the probes for reproduction and changes no ADR, tariff, quota or
+runtime. The criteria were committed in 38ee84aee before execution.
