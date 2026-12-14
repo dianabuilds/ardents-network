@@ -182,7 +182,7 @@ func TestRefillsKeepOneBorrowerUntilJoined(t *testing.T) {
 		} else if next != nil {
 			t.Fatal("duplicate return handle")
 		}
-		if group == nil || original.borrowers != 1 || original.refills.bytes != uint64(10*i) {
+		if group == nil || original.borrowers != 1 || original.refills.workBytes != uint64(10*i) {
 			t.Fatal("missing coverage", i)
 		}
 	}

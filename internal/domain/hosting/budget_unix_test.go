@@ -250,7 +250,7 @@ func TestHostingReleaseAfterCallbackRefusalStaysUnresolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first.bytes = 1000
+	first.workBytes = 1000
 	if err := first.Release(t.Context()); err == nil {
 		t.Fatal("callback refusal released a reservation")
 	}

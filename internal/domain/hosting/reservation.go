@@ -23,18 +23,22 @@ type ReservationRequest struct {
 type Reservation struct{ *reservationState }
 
 type reservationState struct {
-	mu          sync.Mutex
-	owner       *Budget
-	bytes       uint64
-	workBytes   uint64
-	released    bool
-	err         error
-	request     ReservationRequest
-	parent      *reservationState
-	borrowers   uint64
-	refills     *reservationState // one additional borrower for this channel, guarded by the original lock
-	sealed      bool
-	additionErr error
+	mu    sync.Mutex
+	owner *Budget
+	// These are independent physical obligations. Only an interface
+	// measurement changes usage. A joined addition never becomes original
+	// work or termination capacity.
+	workBytes        uint64
+	terminationBytes uint64
+	joinedWorkBytes  uint64
+	released         bool
+	err              error
+	request          ReservationRequest
+	parent           *reservationState
+	borrowers        uint64
+	refills          *reservationState // one additional borrower for this channel, guarded by the original lock
+	sealed           bool
+	additionErr      error
 }
 
 // Reserve commits both work and termination before the caller may admit effects.
@@ -44,7 +48,7 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 	if request.WorkUntil.IsZero() || request.HoldUntil.Before(request.WorkUntil) {
 		return nil, ErrInvalid
 	}
-	var reserved, workBytes uint64
+	var terminationBytes, workBytes uint64
 	state, _, err := owner.transact(ctx, 0, func(state *checkedPeriod, now time.Time) error {
 		if cause := context.Cause(owner.uncertainty); cause != nil {
 			return cause
@@ -64,8 +68,8 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 		if err != nil || workCost == 0 || terminalCost == 0 || terminalCost > math.MaxUint64-workCost {
 			return ErrInvalid
 		}
-		reserved = workCost + terminalCost
-		workBytes = workCost
+		workBytes, terminationBytes = workCost, terminalCost
+		reserved := workCost + terminalCost
 		if reserved > view.RemainingBytes || view.RemainingBytes-reserved < state.Policy.LowWatermarkBytes {
 			return ErrCapacity
 		}
@@ -75,7 +79,7 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	held := &Reservation{reservationState: &reservationState{owner: owner, bytes: reserved, workBytes: workBytes, request: request}}
+	held := &Reservation{reservationState: &reservationState{owner: owner, workBytes: workBytes, terminationBytes: terminationBytes, request: request}}
 	transferredAt := owner.now()
 	if ctx.Err() != nil || transferredAt.Before(state.Observed) || !transferredAt.Before(request.WorkUntil) {
 		return nil, errors.Join(ErrCapacity, ctx.Err(), held.ReleaseJoined())
@@ -135,10 +139,13 @@ func (reservation *Reservation) Release(ctx context.Context) error {
 	mutating := false
 	_, _, reservation.err = reservation.owner.transact(ctx, 0, func(state *checkedPeriod, _ time.Time) error {
 		mutating = true
-		if reservation.bytes > state.Reserved {
+		// A refused callback can still persist the fresh interface
+		// reading. Validate the entire return before mutating Reserved.
+		remaining, ok := reservation.remainingAfterReturn(state.Reserved)
+		if !ok {
 			return errors.New("hosting reservation continuity is unavailable")
 		}
-		state.Reserved -= reservation.bytes
+		state.Reserved = remaining
 		return nil
 	})
 	// A rejected context before this callback has not started a mutation and
@@ -165,11 +172,22 @@ func (reservation *Reservation) DetachTermination() (func(context.Context) error
 	p := reservation.reservationState
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.parent != nil || p.released || p.sealed || p.borrowers != 0 || p.workBytes == 0 || p.workBytes >= p.bytes {
+	if p.parent != nil || p.released || p.sealed || p.borrowers != 0 || p.workBytes == 0 || p.terminationBytes == 0 {
 		return nil, ErrUnavailable
 	}
-	terminal := &Reservation{reservationState: &reservationState{owner: p.owner, bytes: p.bytes - p.workBytes}}
-	p.bytes = p.workBytes
+	terminal := &Reservation{reservationState: &reservationState{owner: p.owner, terminationBytes: p.terminationBytes}}
+	p.terminationBytes = 0
 	p.request.Termination = Traffic{}
 	return terminal.releaseJoined, nil
+}
+
+// The caller holds r.mu. Subtract each share without forming an unchecked sum.
+func (r *reservationState) remainingAfterReturn(remaining uint64) (uint64, bool) {
+	for _, part := range [...]uint64{r.workBytes, r.terminationBytes, r.joinedWorkBytes} {
+		if part > remaining {
+			return 0, false
+		}
+		remaining -= part
+	}
+	return remaining, true
 }

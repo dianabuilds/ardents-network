@@ -374,20 +374,30 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 				// separate Responder. Only the data-bearing prefix needs a refill.
 				const prefixCost = (32 << 20) + (128 << 10)
 				initial := [2]uint64{prefixCost, 2 * prefixCost}
+				var before, active []hosting.Observation
 				if carry {
+					before = observePaidJoin(t, budgets)
 					for side, root := range budgets[len(budgets)-2:] {
 						held, err := routeBudgetReserved(root)
-						if err != nil || held != initial[side] {
+						if err != nil || held != initial[side] || before[len(before)-2+side].ReservedBytes != held {
 							t.Fatal("initial prefix capacity", side, held, err)
 						}
 					}
 				}
 				testRouteJoinedTLS(t, streams, carry)
 				if carry {
+					active = observePaidJoin(t, budgets)
 					for side, root := range budgets[len(budgets)-2:] {
 						held, err := routeBudgetReserved(root)
-						if err != nil || held != initial[side]+(32<<20) {
+						if err != nil || held != initial[side]+(32<<20) || active[len(active)-2+side].ReservedBytes != held {
 							t.Fatal("outer traffic should retain one full refill", side, held, err)
+						}
+					}
+					// Every period in this isolated fixture observes the same
+					// loopback. Do not sum the views or attribute them to a role.
+					for i, v := range active {
+						if v.UsedBytes < before[i].UsedBytes || v.UsedBytes-before[i].UsedBytes < paidConnectionBytes {
+							t.Fatal("missing measured JOIN traffic", i, before[i], v)
 						}
 					}
 				}
@@ -407,6 +417,13 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 					}
 				}
 				finishRouteJoinPeers(t, peers, budgets)
+				if carry {
+					for i, v := range observePaidJoin(t, budgets) {
+						if v.ReservedBytes != 0 || v.UsedBytes < active[i].UsedBytes {
+							t.Fatal("joined release changed measured traffic", i, active[i], v)
+						}
+					}
+				}
 				return
 			}
 			if retiredHandle {
@@ -1383,6 +1400,28 @@ func finishRouteJoinPeers(t *testing.T, peers []*routeBootstrapPeer, budgets []s
 	}
 }
 
+// Read all twelve independent periods through their actual budget owners.
+// The observation must survive close and does not authorize any new work.
+func observePaidJoin(t *testing.T, roots []string) []hosting.Observation {
+	t.Helper()
+	if len(roots) != 12 {
+		t.Fatal("missing JOIN participants", len(roots))
+	}
+	views := make([]hosting.Observation, len(roots))
+	for i, root := range roots {
+		b, err := hosting.Open(root)
+		if err != nil {
+			t.Fatal("JOIN budget reopen", i, err)
+		}
+		v, readErr := b.Observe(t.Context())
+		if err := errors.Join(readErr, b.Close()); err != nil {
+			t.Fatal("JOIN observation", i, err)
+		}
+		views[i] = v
+	}
+	return views
+}
+
 func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn, carry bool) {
 	t.Helper()
 	var certs [2]tls.Certificate
@@ -1483,11 +1522,13 @@ func routeBudgetReserved(root string) (uint64, error) {
 	return state.Reserved, nil
 }
 
+const paidConnectionBytes = 52 << 20
+
 // The tested TLS pair carries real Connection records. Fixture pins do
 // not establish Service identity, replacement authority or installation.
 func testPaidConnectionRecords(t *testing.T, client, server net.Conn) {
 	t.Helper()
-	const total = 52 << 20
+	const total = paidConnectionBytes
 	const width = 32 << 10
 	var peers [2]*transfer.State
 	links := [2]net.Conn{client, server}

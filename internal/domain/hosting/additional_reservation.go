@@ -104,7 +104,7 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 		return nil, err
 	}
 	p.borrowers++
-	addition := &Reservation{reservationState: &reservationState{owner: owner, bytes: reserved, parent: p,
+	addition := &Reservation{reservationState: &reservationState{owner: owner, workBytes: reserved, parent: p,
 		request: ReservationRequest{Work: Traffic{Tx: additional.Work.Tx, Rx: additional.Work.Rx}, WorkUntil: request.WorkUntil, HoldUntil: request.HoldUntil}}}
 	p.mu.Unlock()
 	handoffErr := p.checkAdditionalHandoff(ctx, state.Observed, request.WorkUntil)
@@ -174,13 +174,13 @@ func (owner *Budget) ReserveRefill(ctx context.Context, original *Reservation, w
 				release = next.ReturnThroughOriginal
 				return
 			}
-			if p.refills.released || next.bytes > math.MaxUint64-p.refills.bytes {
+			if p.refills.released || next.workBytes > math.MaxUint64-p.refills.workBytes {
 				// Preserve the independent debit until physical retirement.
 				release = next.ReleaseJoined
 				result = ErrUnavailable
 				return
 			}
-			p.refills.bytes += next.bytes
+			p.refills.workBytes += next.workBytes
 			p.borrowers--
 			next.released = true
 		})
@@ -213,12 +213,12 @@ func (reservation *Reservation) ReturnThroughOriginal() error {
 	if reservation.released {
 		return reservation.err
 	}
-	if reservation.bytes > math.MaxUint64-p.bytes {
+	if _, ok := p.remainingAfterReturn(math.MaxUint64 - reservation.workBytes); !ok {
 		return ErrInvalid
 	}
 
 	p.sealed = true
-	p.bytes += reservation.bytes
+	p.joinedWorkBytes += reservation.workBytes
 	p.borrowers--
 	reservation.released = true
 	return nil

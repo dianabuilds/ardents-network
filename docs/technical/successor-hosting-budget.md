@@ -212,8 +212,14 @@ Only the first addition supplies the return handle. Later charges increase
 that handle under the original lock. Separate channels never share a handle.
 For a fully joined channel, each joined addition can transfer its return to
 the original reservation. This seals further additions and retains the debit.
-The original releases the combined capacity in one journal transaction once
-every addition has returned or transferred its return. An early original
+The original tracks initial work, termination and joined additions separately
+until the final return. Only initial work can satisfy original coverage
+checks. Detaching termination takes exactly its own share. Under the period
+lease, Hosting first measures the interface and validates all three shares
+against the outstanding total before changing it once. Even a refused return
+can commit a newer measured floor. No return decreases that floor.
+The v1 journal still stores measured use and the total outstanding cover.
+Reopening does not recreate individual handles or grant partial refunds. An early original
 Release seals further additions and returns ErrReservationInUse without
 returning capacity. Copies share the same lifecycle. An uncertain addition or
 return keeps its original failure and prevents a second refund.
