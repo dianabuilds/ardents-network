@@ -135,26 +135,31 @@ func (turn *presentationTurn) fundMissing(preparation *stock.Preparation, source
 		return errors.New("original Source stock unavailable before admission")
 	}
 	class := admission.Class(demand.tokens[0].Class)
-	var replacements, primaryControls [][32]byte
-	if class == admission.ControlClass {
-		primaryControls = controlBatch(missing, flow.issuer)
-	}
-	if flow.plan.Permission != nil {
-		view, err := flow.authority.CurrentContext(ctx)
+	window := missing[0].WindowStart
+	// Pin the requested cohort for the whole preparation. A later
+	// exchange can change availability, never the original recipients.
+	targets, deficit := demand.tokens, missing
+	if class != admission.ControlClass {
+		targets, err = flow.issuerControls(ctx, class)
 		if err != nil {
 			return err
 		}
-		controls := primaryControls
+		if targets[0].WindowStart != window {
+			return errors.New("original refill window changed")
+		}
+		deficit, err = preparation.Missing(targets)
+		if err != nil {
+			return err
+		}
+	}
+	var replacements [][32]byte
+	exchanged := false
+	if flow.plan.Permission != nil {
 		var need [3]uint32
 		if class != admission.ControlClass {
 			need[class-1] = uint32(len(missing))
-			deficit, err := flow.missingIssuerControls(ctx, preparation, class)
-			if err != nil {
-				return err
-			}
-			controls = controlBatch(deficit, flow.issuer)
 		}
-		need[0] = uint32(len(controls))
+		need[0] = controlCost(len(deficit))
 		current, err := preparation.CanIssue(need)
 		if err != nil {
 			return err
@@ -164,10 +169,17 @@ func (turn *presentationTurn) fundMissing(preparation *stock.Preparation, source
 			if !ok {
 				return errors.New("original Source has no authorization channel")
 			}
+			view, err := flow.authority.CurrentContext(ctx)
+			if err != nil {
+				return err
+			}
 			auth := view.AuthorizationNodeID()
 			controls, err := flow.challenges(ctx, &view, uint8(admission.ControlClass), [][32]byte{auth, auth, auth, flow.issuer})
 			if err != nil {
 				return err
+			}
+			if controls[0].WindowStart != window {
+				return errors.New("original refill window changed")
 			}
 			absent, err := preparation.Missing(controls)
 			if err != nil {
@@ -176,7 +188,7 @@ func (turn *presentationTurn) fundMissing(preparation *stock.Preparation, source
 			if class == admission.ControlClass {
 				need[admission.ForwardClass-1] = demand.forwardAfterControl
 			}
-			grant := planRenewal(need, auth, flow.issuer, absent)
+			grant := planRenewal(need, auth, flow.issuer, absent, deficit)
 			cold := len(grant.bootstrap) != 0
 			if cold {
 				paid = nil
@@ -184,6 +196,7 @@ func (turn *presentationTurn) fundMissing(preparation *stock.Preparation, source
 			if err := flow.obtain(ctx, preparation, grant.maxima, cold, paid); err != nil {
 				return err
 			}
+			exchanged = true
 			replacements = grant.replacements
 			if cold {
 				if err := flow.bootstrap(ctx, preparation, end, grant.bootstrap, true); err != nil {
@@ -198,7 +211,6 @@ func (turn *presentationTurn) fundMissing(preparation *stock.Preparation, source
 	// A retained Source crossing a window needs fresh issuer Control before
 	// ordinary issuance. A protected Reader refill needs one to present and
 	// one to retain. The new Permission funds one restricted Bootstrap batch.
-	window := missing[0].WindowStart
 	if !flow.openingHour.IsZero() && window.After(flow.openingHour) && flow.holder.Status().BootstrapRemaining == 2 {
 		issuer := [][32]byte{flow.issuer}
 		if demand.keepIssuerControl {
@@ -216,26 +228,33 @@ func (turn *presentationTurn) fundMissing(preparation *stock.Preparation, source
 			return err
 		}
 		if len(firstControl) != 0 {
+			exchanged = true
 			if err := flow.bootstrap(ctx, preparation, end, issuer[:len(firstControl)], true); err != nil {
 				return err
 			}
 		}
 	}
+	// The grant and Bootstrap may have changed Stock. Price and issue
+	// only the outstanding Control batch, preserving recipient order.
+	if exchanged {
+		deficit, err = preparation.Missing(targets)
+		if err != nil {
+			return err
+		}
+	}
+	controls := controlBatch(deficit, flow.issuer)
 	if class == admission.ControlClass {
-		receivers := append(primaryControls, replacements...)
-		return issue(end, uint8(class), receivers, demand.keepIssuerControl)
+		controls = append(controls, replacements...)
+	} else {
+		controls = append(replacements, controls...)
 	}
-	// A grant or Bootstrap exchange may have changed Stock. Recompute
-	// from the current deficit before issuing the paid Control batch.
-	issuerMissing, err := flow.missingIssuerControls(ctx, preparation, class)
-	if err != nil {
-		return err
-	}
-	controls := append(replacements, controlBatch(issuerMissing, flow.issuer)...)
 	if len(controls) != 0 {
 		if err := issue(end, uint8(admission.ControlClass), controls, demand.keepIssuerControl); err != nil {
 			return err
 		}
+	}
+	if class == admission.ControlClass {
+		return nil
 	}
 	receivers := make([][32]byte, len(missing))
 	for i, challenge := range missing {
@@ -244,7 +263,7 @@ func (turn *presentationTurn) fundMissing(preparation *stock.Preparation, source
 	return issue(end, uint8(class), receivers, demand.keepIssuerControl)
 }
 
-func (flow *Flow) missingIssuerControls(ctx context.Context, preparation *stock.Preparation, class admission.Class) ([]token.ClosedTokenContext, error) {
+func (flow *Flow) issuerControls(ctx context.Context, class admission.Class) ([]token.ClosedTokenContext, error) {
 	controlsNeeded := [][32]byte{flow.issuer, flow.issuer}
 	// A Publisher registration retains enough Control for an incoming
 	// JOIN. A Reader retains an issuer Control for its next Source even
@@ -252,11 +271,7 @@ func (flow *Flow) missingIssuerControls(ctx context.Context, preparation *stock.
 	if class == admission.RegistrationClass || flow.reader {
 		controlsNeeded = append(controlsNeeded, flow.issuer)
 	}
-	issuerChallenges, err := flow.challenges(ctx, nil, uint8(admission.ControlClass), controlsNeeded)
-	if err != nil {
-		return nil, err
-	}
-	return preparation.Missing(issuerChallenges)
+	return flow.challenges(ctx, nil, uint8(admission.ControlClass), controlsNeeded)
 }
 
 // PrepareJoin funds the accepted Rendezvous and the exact parents that need

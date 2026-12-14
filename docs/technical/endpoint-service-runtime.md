@@ -266,6 +266,10 @@ holds a pair and one when a previous exchange left a third. It funds these
 rights in the pending Control batch, replacing the issuer presentation once.
 A successful refill leaves two or three Authorization Controls. The signer
 charges the full Permission before delivery, even if work is interrupted.
+When renewal needs Bootstrap, its two issuer Controls count toward the
+requested stock. Only a remaining Control deficit requires a paid Control
+batch and its own issuer presentation. After the exchange the holder checks
+the original recipients and cohort again before issuing the balance.
 
 Endpoint context composition serializes issuance admission with its retained
 Source-operation reservation, but one private issuance operation owns each

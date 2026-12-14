@@ -2801,14 +2801,15 @@
           "internal/domain/admission/stock.Preparation.CanIssue",
           "internal/domain/admission/stock.Preparation.ObtainPermission",
           "internal/domain/admission/stock.permission.pruneExpired",
-          "internal/domain/endpoint/funding.Flow.missingIssuerControls",
+          "internal/domain/endpoint/funding.Flow.issuerControls",
           "internal/domain/endpoint/funding.Flow.obtain",
           "internal/domain/endpoint/funding.controlBatch",
+          "internal/domain/endpoint/funding.controlCost",
           "internal/domain/endpoint/funding.planRenewal",
           "internal/domain/endpoint/funding.sourceOpening.controlReceivers"
         ],
         "classification": "Enrolled Endpoint stock and paid refill",
-        "rationale": "The installed Linux Reader and Publisher request scoped grants and obtain missing stock on their original Source. Flow.fundMissing uses controlBatch and planRenewal to price Control exchanges and renewal. Windows omits the installed Endpoint and its funding composition. The portable TestPaidControlRefill exercises the replacement counts on Windows.",
+        "rationale": "The installed Linux Reader and Publisher request scoped grants and obtain missing stock on their original Source. presentationTurn.fundMissing uses controlCost, controlBatch and planRenewal to price Control exchanges and renewal. Windows omits the installed Endpoint and its funding composition. The portable TestPaidControlRefill exercises the replacement counts on Windows.",
         "owner": "Endpoint funding and Admission stock",
         "retirement": "Remove when the matching Windows installed consumer reaches the symbol or the funding operation retires."
       },

@@ -159,7 +159,7 @@ func TestPaidControlRefill(t *testing.T) {
 			if tc.held == 2 {
 				absent = []token.ClosedTokenContext{{ReceiverNodeID: auth}}
 			}
-			plan := planRenewal(tc.need, auth, issuer, absent)
+			plan := planRenewal(tc.need, auth, issuer, absent, nil)
 			if len(plan.bootstrap) != 0 {
 				t.Fatal("unexpected Bootstrap")
 			}
@@ -210,8 +210,8 @@ func TestControlDeficitAndColdRenewal(t *testing.T) {
 		{{ReceiverNodeID: auth}, {ReceiverNodeID: auth}},
 		{{ReceiverNodeID: auth}, {ReceiverNodeID: issuer}},
 	} {
-		grant := planRenewal([3]uint32{uint32(len(batch)), 3}, auth, issuer, absent)
-		if grant.maxima != [3]uint32{8, 3} || len(grant.replacements) != 0 || !slices.Equal(grant.bootstrap, [][32]byte{auth, auth, issuer, issuer}) {
+		grant := planRenewal([3]uint32{uint32(len(batch)), 3}, auth, issuer, absent, missing)
+		if grant.maxima != [3]uint32{7, 3} || len(grant.replacements) != 0 || !slices.Equal(grant.bootstrap, [][32]byte{auth, auth, issuer, issuer}) {
 			t.Fatal("wrong cold allocation", grant)
 		}
 	}
@@ -229,5 +229,28 @@ func TestOpeningControlRecipients(t *testing.T) {
 	}
 	if got := reader.controlReceivers(issuer, auth, store, false); !slices.Equal(got, [][32]byte{issuer, store}) {
 		t.Fatal(got)
+	}
+}
+
+func TestRenewalChargesOnlyOutstandingControl(t *testing.T) {
+	auth, issuer, store := [32]byte{1}, [32]byte{2}, [32]byte{3}
+	absent := []token.ClosedTokenContext{{ReceiverNodeID: issuer}}
+	for _, tc := range []struct {
+		recipients [][32]byte
+		cost       uint32
+	}{
+		{[][32]byte{issuer, issuer}, 4},
+		{[][32]byte{issuer, issuer, issuer}, 6},
+		{[][32]byte{store, issuer, store, issuer}, 7},
+		{[][32]byte{store}, 6},
+	} {
+		var deficit []token.ClosedTokenContext
+		for _, id := range tc.recipients {
+			deficit = append(deficit, token.ClosedTokenContext{ReceiverNodeID: id})
+		}
+		grant := planRenewal([3]uint32{uint32(len(controlBatch(deficit, issuer))), 1}, auth, issuer, absent, deficit)
+		if grant.maxima != [3]uint32{tc.cost, 1} || len(grant.bootstrap) != 4 {
+			t.Errorf("%d missing, charged %v, want %d Control", len(deficit), grant.maxima, tc.cost)
+		}
 	}
 }
