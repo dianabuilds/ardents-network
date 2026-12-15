@@ -103,3 +103,4 @@ Create a new ADR only for a consequential, hard-to-reverse accepted trade-off.
 
 - [ADR-0140 — Renew Admission and continue a live file transfer](0140-renew-admission-on-live-connections.md) selects continuing participation, authenticated lease renewal and bounded recovery.
 - [ADR-0141 — Carry paid bytes on the original channel](0141-carry-forward-paid-bytes.md) supersedes ADR-0085 and the JOIN reset rule of ADR-0135.
+- [ADR-0142 — Bind managed Hosting periods to one continuous transport owner](0142-bind-managed-hosting-periods.md) separates new managed periods from ordinary provider journals.

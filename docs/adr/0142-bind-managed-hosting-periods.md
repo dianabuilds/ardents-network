@@ -1,0 +1,39 @@
+---
+status: accepted
+date: 2026-12-15
+---
+
+# Bind managed Hosting periods to one continuous transport owner
+
+The Product Owner accepted a separate versioned format for newly provisioned
+managed periods. This extends [ADR-0141](0141-carry-forward-paid-bytes.md).
+Reusing a local permission can let a surviving socket charge a new grant.
+A new journal alone also starts numbering again. Even revocation cannot
+recall bytes already queued.
+
+Keep ordinary journals and their accounting unchanged. Neither format may
+interpret the other or automatically migrate it. A managed period requires
+an isolated socket owner controlling every billed direction before charging,
+including unrelated traffic. Keep one physical ceiling and individual
+permissions. Neither the line binding nor a permission travels on the wire.
+
+Hosting commits a non-repeating local generation high-water mark together
+with coverage before activation. Bind it to the original line and period.
+A single surviving supervisor must independently verify and consume the exact
+predecessor. Cancellation burns the number. Refuse exhaustion, uncertain
+handoff, discontinuity and replay. Never replace a missing owner by resetting
+the journal. Complete loss of supervision has no automatic recovery.
+
+Within a covered generation, split the original ceiling into measured
+spend since activation, admitted traffic awaiting measurement and unused
+permission. Their sum stays fixed. The measured period total never decreases.
+Preserve termination coverage. No part returns early. Stop submissions,
+revoke, join physical users and reconcile every admitted charge before
+returning unused coverage once. Time and process exit cannot prove completion.
+
+Only an explicitly provisioned contiguous successor on the same line may
+inherit the number after verified quiescence and expiry. Preserve the new
+period's own charged floor. Require continuous counters and exclusive custody
+through the switch. With no proof, keep coverage and refuse new activity.
+This trades availability for an intact physical limit. It grants no new
+Admission rights, rate, retry, deadline or shared role balance.

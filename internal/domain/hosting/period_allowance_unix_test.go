@@ -128,3 +128,50 @@ func TestFreshJournalRevalidatesPolicyBeforeMeasurement(t *testing.T) {
 		t.Fatal("returned capacity against invalid policy")
 	}
 }
+
+func TestOrdinaryBudgetRejectsManagedSchemaBeforeEffects(t *testing.T) {
+	root, reading, now := hostingFixture(t)
+	owner := openHostingFixture(t, root, reading, now)
+	ctx := t.Context()
+	req := ReservationRequest{Work: Traffic{Tx: 20}, Termination: Traffic{Rx: 10},
+		WorkUntil: now.Add(time.Minute), HoldUntil: now.Add(time.Minute)}
+	held, err := owner.Reserve(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	period, err := owner.readState(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Isolate the discriminator. Keep the original policy pin, canonical
+	// fields, checksum and fresh reading so no other check can hide a fallback.
+	period.Schema = "ardents-hosting-managed-v1"
+	if err := owner.writeState(period.hostingState); err != nil {
+		t.Fatal(err)
+	}
+	before, original := periodFile(t, root)
+	owner.measure = func([]string) (counters.Reading, error) {
+		t.Fatal("ordinary reader measured a managed period")
+		return counters.Reading{}, nil
+	}
+	if b, err := openHosting(root, owner.measure, owner.now); err == nil {
+		_ = b.Close()
+		t.Fatal("ordinary reopen accepted a managed period")
+	}
+	if result, err := SampleRoot(ctx, root, time.Second); err == nil || result.Sampled {
+		t.Fatal("ordinary root yielded a managed observation", err)
+	}
+	if snapshot, err := owner.Sample(ctx, time.Second); err == nil || snapshot != (Snapshot{}) {
+		t.Fatal("retained owner reused a fresh observation", err)
+	}
+	if grant, err := owner.Reserve(ctx, req); err == nil || grant != nil {
+		t.Fatal("ordinary work charged against a managed period", err)
+	}
+	if err := held.ReleaseJoined(); err == nil {
+		t.Fatal("ordinary handle returned managed coverage")
+	}
+	after, current := periodFile(t, root)
+	if !os.SameFile(before, after) || string(original) != string(current) {
+		t.Fatal("refusal rewrote the managed journal")
+	}
+}

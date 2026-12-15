@@ -231,6 +231,18 @@ native providers therefore keep all exposed work through physical retirement.
 The original termination reservation remains until its own physical join,
 including when the final exchange fails.
 
+[ADR-0142](../adr/0142-bind-managed-hosting-periods.md) reserves a separate
+versioned journal for new managed periods. The ordinary reader, initializer
+and commands cannot activate it. A qualifying owner must bind the original
+line and consume its live predecessor independently of the stored number.
+For a single fixed ceiling C with measured baseline U, current total M and
+confirmed cumulative admissions A, require 0 ≤ M − U ≤ A ≤ C. The outstanding
+queue is A − (M − U) and unused permission is C − A. The liability is U + C
+through physical retirement. Check available capacity by subtraction before
+addition. This calculation depends on complete control before charging and
+cannot be inferred from an ordinary interface reading. No current product
+adapter provides that proof.
+
 One original channel holds one cumulative exposed refill borrower.
 Only the first addition supplies the return handle. Later charges increase
 that handle under the original lock. Separate channels never share a handle.
