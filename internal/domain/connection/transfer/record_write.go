@@ -48,6 +48,13 @@ func (snapshot *DataSnapshot) copyData(generation, offset uint64, dataLimit int,
 	return record
 }
 
+// DataDrained reports local Data completion on the current Attachment.
+// The caller serializes the writer and handles I/O failure and replacement.
+// This does not prove a peer receipt, settlement or physical retirement.
+func (s *State) DataDrained() bool {
+	return s.InputClosed() && s.send.active == nil && s.send.next == s.send.end
+}
+
 // RecordWritePending reports work for the original writer without acquiring a
 // ticket or exposing bytes. Terminal readiness may conservatively wake it.
 func (s *State) RecordWritePending() bool {
@@ -104,6 +111,11 @@ func (s *State) beginRecordWrite(dataLimit int, snapshot *DataSnapshot) (wire.Re
 		}
 		ticket.data = data
 		return wire.Record{Data: record}, ticket, nil
+	}
+	// A cumulative ACK can advance next to end while the physical
+	// writer still owns its Data ticket. It cannot join that writer.
+	if s.InputClosed() && !s.DataDrained() {
+		return wire.Record{}, nil, ErrIntegrity
 	}
 	control, err := s.terminal.beginWrite(s.send.next)
 	if err != nil {
