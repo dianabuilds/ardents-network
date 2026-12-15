@@ -766,10 +766,19 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 					}
 					return holdRouteIssuerReservation(channel, held)
 				}
-				release, err := networkTestReservation(t, budget, channel.Hello.Deadline)
-				if evidence != nil && evidence.cohort != nil && errors.Is(err, hosting.ErrCapacity) {
-					evidence.cohort.refused.Add(1)
+				if evidence != nil && evidence.cohort != nil {
+					// As in Node, keep the reservation handle through the joined
+					// return. Only a pre-transaction lease wait can be retried.
+					held, err := networkTestHold(t, budget, channel.Hello.Deadline)
+					if err != nil {
+						if errors.Is(err, hosting.ErrCapacity) {
+							evidence.cohort.refused.Add(1)
+						}
+						return nil, err
+					}
+					return channel.HoldReservation(held.ReleaseJoined)
 				}
+				release, err := networkTestReservation(t, budget, channel.Hello.Deadline)
 				if err != nil {
 					return nil, err
 				}
