@@ -535,7 +535,7 @@ func (source *InitiatorSource) OpenStream(contract executionruntime.StreamContra
 			return nil, err
 		}
 	}
-	stream, err := owner.openStream(contract, nil, source, source.config.ReplayBudget)
+	stream, err := owner.openStream(contract, nil, source, source.config.ReplayBudget, nil)
 	if err != nil {
 		return nil, err
 	}

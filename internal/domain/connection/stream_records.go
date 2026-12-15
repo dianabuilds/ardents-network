@@ -213,8 +213,8 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 			continue
 		}
 		var writeErr error
-		if writer.continuous && record.Terminal != nil {
-			writeErr = ticket.WriteContinuous(records.physical, record, nil)
+		if writer.continuous && (record.Terminal != nil || record.Acknowledgement != nil && record.Acknowledgement.Terminal) {
+			writeErr = ticket.WriteContinuous(stream.ctx, records.physical, record)
 		} else {
 			writeErr = writer.write(records.physical, record)
 		}

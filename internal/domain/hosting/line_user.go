@@ -62,7 +62,27 @@ func acquireLine(ctx context.Context, c net.Conn, work uint64) (LineUse, error) 
 
 // Context ends on loss of the private port, even between two requests.
 // The physical owner uses it to interrupt outstanding transport operations.
-func (u LineUse) Context() context.Context { return u.ctx }
+func (u LineUse) Context() context.Context {
+	if u.lineUse == nil {
+		return nil
+	}
+	return u.ctx
+}
+
+// PrepareTerminalContext interrupts the permission exchange if its original
+// writer retires while another consumer is still draining.
+func (u LineUse) PrepareTerminalContext(ctx context.Context) error {
+	if u.lineUse == nil || ctx == nil || ctx.Err() != nil {
+		return ErrInvalid
+	}
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { defer close(done); u.cancel() })
+	err := u.PrepareTerminal()
+	if !stop() {
+		<-done
+	}
+	return errors.Join(err, ctx.Err())
+}
 
 func (u LineUse) readReplies() {
 	defer close(u.readerDone)

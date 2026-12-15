@@ -3012,6 +3012,10 @@ per invocation and a fresh isolated Linux pair as specified by
 [Hosting](../technical/successor-hosting-budget.md#fresh-managed-period).
 Give the test the consumed-readiness stop pipe on 4 and its private
 419364864-byte work port on 5. All ten receivers inherit the stop signal.
+The recipient sends its 32 KiB reply only after reading request EOF.
+Both the ordinary and managed cases require complete acknowledgement.
+`TestCrossedEOFUsesReceiptToArmLine` checks the simultaneous case.
+`TestCancelBlockedTerminalWait` interrupts a stalled group drain.
 The launcher waits for physical exit and checks the reopened journal.
 Exercise both transports separately and inject loss of the guard during
 Data. Require a failed transfer and full retained coverage on loss.

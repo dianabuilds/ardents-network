@@ -1611,7 +1611,13 @@ func testPaidConnectionRecords(t *testing.T, client, server net.Conn, barrier tr
 	var peers [2]*transfer.State
 	links := [2]net.Conn{client, server}
 	for i := range peers {
-		state, err := transfer.NewContinuous(1, total, total)
+		var state *transfer.State
+		var err error
+		if barrier == nil {
+			state, err = transfer.NewContinuous(1, total, total)
+		} else {
+			state, err = transfer.NewManagedContinuous(1, total, total, barrier)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1626,7 +1632,13 @@ func testPaidConnectionRecords(t *testing.T, client, server net.Conn, barrier tr
 		if err != nil || ticket == nil {
 			t.Fatal("missing Connection record", side, err)
 		}
-		go func() { done <- ticket.WriteContinuous(links[side], record, barrier) }()
+		go func() {
+			e := ticket.WriteContinuous(t.Context(), links[side], record)
+			if e != nil {
+				_ = links[side].Close()
+			}
+			done <- e
+		}()
 		in, readErr := wire.ReadContinuousStream(links[1-side])
 		if err := errors.Join(readErr, src.FinishRecordWrite(ticket, <-done)); err != nil {
 			t.Fatal("Connection exchange", side, err)
@@ -1658,12 +1670,29 @@ func testPaidConnectionRecords(t *testing.T, client, server net.Conn, barrier tr
 	if peers[0].ReplayOffsets().SendBase != paidConnectionBytes || peers[1].ReplayOffsets().ReceiveNext != total {
 		t.Fatal("unconfirmed paid Connection offsets")
 	}
-	for _, p := range peers {
-		if err := p.CloseInput(); err != nil {
-			t.Fatal(err)
-		}
+	if peers[0].CloseInput() != nil || peers[1].ReadReady() || peers[1].DataDrained() {
+		t.Fatal("bad request state")
 	}
-	for range 6 {
+	move(0)
+	if n, e := peers[1].Read(got); n != 0 || e != io.EOF {
+		t.Fatal("missing request EOF", n, e)
+	}
+	for j := range block {
+		block[j] = byte(j + 7)
+	}
+	if err := peers[1].Write(block); err != nil {
+		t.Fatal(err)
+	}
+	for j := 0; j < 5 && !peers[0].ReadReady(); j++ {
+		move(1)
+	}
+	if n, err := peers[0].Read(got); err != nil || n != len(got) || !bytes.Equal(got, block) {
+		t.Fatal("response", n, err)
+	}
+	if peers[1].CloseInput() != nil || !peers[0].DataDrained() || !peers[1].DataDrained() {
+		t.Fatal("bad response state")
+	}
+	for range 10 {
 		for side, p := range peers {
 			if p.RecordWritePending() {
 				move(side)

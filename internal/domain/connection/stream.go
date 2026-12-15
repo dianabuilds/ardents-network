@@ -74,10 +74,20 @@ type Stream struct {
 // retains its original logical Instance/Execution borrow. Trusted composition
 // must finish its Route-backed replacement source before Application handoff.
 func (owner *AuthenticatedAttachment) OpenStream(contract executionruntime.StreamContract) (*Stream, error) {
-	return owner.openStream(contract, nil, nil, nil)
+	return owner.openStream(contract, nil, nil, nil, nil)
 }
 
-func (owner *AuthenticatedAttachment) openStream(contract executionruntime.StreamContract, publisherRoute *publisherRecoveryRoute, initiatorRoute *InitiatorSource, replay *ReplayBudget) (*Stream, error) {
+// OpenManagedStream retains the original authenticated attachment on a
+// single-use line. Its physical owner joins the Stream before returning
+// the permission. No replacement can adopt an already sealed line.
+func (owner *AuthenticatedAttachment) OpenManagedStream(contract executionruntime.StreamContract, line transfer.TerminalBarrier) (*Stream, error) {
+	if line == nil {
+		return nil, errIntegrity
+	}
+	return owner.openStream(contract, nil, nil, nil, line)
+}
+
+func (owner *AuthenticatedAttachment) openStream(contract executionruntime.StreamContract, publisherRoute *publisherRecoveryRoute, initiatorRoute *InitiatorSource, replay *ReplayBudget, line transfer.TerminalBarrier) (*Stream, error) {
 	if owner == nil || owner.self != owner {
 		return nil, errIntegrity
 	}
@@ -94,8 +104,15 @@ func (owner *AuthenticatedAttachment) openStream(contract executionruntime.Strea
 		return nil, err
 	}
 	continuous := contract.Continuous()
+	var lineCtx context.Context
 	newFlow := transfer.New
-	if continuous {
+	if line != nil {
+		lineCtx = line.Context()
+		if lineCtx == nil || lineCtx.Err() != nil || !continuous || publisherRoute != nil || initiatorRoute != nil {
+			return nil, errIntegrity
+		}
+		newFlow = func(g, a, b uint64) (*transfer.State, error) { return transfer.NewManagedContinuous(g, a, b, line) }
+	} else if continuous {
 		newFlow = transfer.NewContinuous
 	} else {
 		replay = nil
@@ -125,7 +142,15 @@ func (owner *AuthenticatedAttachment) openStream(contract executionruntime.Strea
 		if err != nil || currentSend != sendLimit || currentReceive != receiveLimit {
 			return errors.Join(errIntegrity, err)
 		}
+		if lineCtx != nil && lineCtx.Err() != nil {
+			return errIntegrity
+		}
 		ctx, cancel := context.WithCancel(owner.context())
+		if lineCtx != nil {
+			stop := context.AfterFunc(lineCtx, cancel)
+			original := cancel
+			cancel = func() { stop(); original() }
+		}
 		stream = &Stream{owner: owner, continuous: continuous, ctx: ctx, cancel: cancel, transfer: flow, replayBudget: replay, publisherRoute: publisherRoute,
 			initiatorRoute: initiatorRoute, key: owner.key, recipientRevision: owner.recipientRevision, lastProgress: time.Now(), outcome: make(chan endpointstream.Outcome, 1), joined: make(chan struct{}), settledDone: make(chan struct{}), watcherDone: make(chan struct{})}
 		stream.self = stream

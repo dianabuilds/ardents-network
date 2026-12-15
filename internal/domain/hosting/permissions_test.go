@@ -159,3 +159,38 @@ func TestPhysicalUserLosesOwnerBetweenRequests(t *testing.T) {
 		t.Fatal("lost owner did not stop work", err)
 	}
 }
+
+func TestCancelBlockedTerminalWait(t *testing.T) {
+	ctx, timeout := context.WithTimeout(t.Context(), 4*time.Second)
+	defer timeout()
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+	writer, cancel := context.WithCancel(ctx)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		result <- WithLine(ctx, client, 10, func(u LineUse) error {
+			return u.PrepareTerminalContext(writer)
+		})
+	}()
+	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
+	defer stop()
+	for _, op := range []byte{lineWork, lineDone, lineDrain} {
+		var req [17]byte
+		if receivePacket(server, req[:]) != nil || req[0] != op {
+			t.Fatal("unexpected permission request", op)
+		}
+		if op != lineDrain && sendPacket(server, req[:]) != nil {
+			t.Fatal("lost echo")
+		}
+	}
+	cancel()
+	if err := <-result; err == nil || ctx.Err() != nil {
+		t.Fatal("writer cancellation did not interrupt drain", err)
+	}
+	var b [17]byte
+	if n, err := server.Read(b[:]); n != 0 || err == nil {
+		t.Fatal("joined after cancellation")
+	}
+}

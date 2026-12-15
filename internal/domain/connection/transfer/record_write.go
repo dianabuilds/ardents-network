@@ -4,16 +4,15 @@ import "github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 
 // RecordWrite is the state retained while the original actor writes one record.
 type RecordWrite struct {
-	self           *RecordWrite
-	owner          *State
-	data           *dataWrite
-	control        *terminalWrite
-	ackSerial      uint64
-	ackOffset      uint64
-	generation     uint64
-	consumed       bool
-	terminalOffset uint64
-	started        bool
+	self       *RecordWrite
+	owner      *State
+	data       *dataWrite
+	control    *terminalWrite
+	ackSerial  uint64
+	ackOffset  uint64
+	generation uint64
+	consumed   bool
+	started    bool
 }
 
 // DataSnapshot belongs to one physical writer. Its borrowed Data is valid
@@ -125,7 +124,10 @@ func (s *State) beginRecordWrite(dataLimit int, snapshot *DataSnapshot) (wire.Re
 	}
 	if control != nil {
 		ticket.control = control
-		ticket.terminalOffset = s.send.next
+		// Snapshot both directions under the same lock as the write ticket.
+		if !s.lineArmed && s.terminal.remoteTerminalCurrent && s.DataDrained() {
+			control.barrier = s.line
+		}
 		return wire.Record{Terminal: control.record.Terminal, Acknowledgement: control.record.Acknowledgement}, ticket, nil
 	}
 	if ackPending {
@@ -156,7 +158,13 @@ func (s *State) FinishRecordWrite(ticket *RecordWrite, physicalErr error) error 
 		return err
 	}
 	if ticket.control != nil {
+		if s.line != nil && !ticket.control.written && physicalErr == nil {
+			physicalErr = ErrIntegrity
+		}
 		_, err := s.terminal.finishWrite(ticket.control, physicalErr)
+		if err == nil && ticket.control.barrier != nil {
+			s.lineArmed = true
+		}
 		if err == nil {
 			s.lastWasDataACK = false
 		}

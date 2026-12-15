@@ -291,10 +291,13 @@ each Carrier. The TLS pair carries actual Connection Data, acknowledgements
 and terminal records. Verify the receiver position and the fully acknowledged
 sender position after a pause at 16 MiB. Before Terminal the last 32 KiB
 are still awaiting the cumulative ACK. Require complete acknowledgement
-after Terminal. On a freshly managed pair the original physical owner
-waits for the group drain and protected termination phase before writing
-its first Terminal. Loss of that owner interrupts both original streams. Fixture certificates establish no
-Service identity or installed qualification.
+after Terminal. The recipient waits for request EOF before writing a
+32 KiB response. Check the complete reply and both final positions.
+On a fresh managed pair one physical owner covers the entire exchange.
+Request EOF uses work credit. The first control after both directions
+drain waits for the protected phase. Losing the owner interrupts both
+original streams. Fixture certificates establish no Service identity or
+installed qualification.
 
 The pump lends one bounded token copy to its original side's refill worker.
 The pump continues forwarding frames covered by the old allowance during

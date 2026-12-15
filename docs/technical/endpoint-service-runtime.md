@@ -1475,6 +1475,19 @@ replacement's control obligations.
 These physical lifetimes still require the coordinated recovery controller,
 authenticated generation commit and immediate replay before ordinary handoff.
 
+On a fresh [managed pair](successor-hosting-budget.md#fresh-managed-period),
+`OpenManagedStream` requires the original authenticated Attachment and
+continuous Execution contract. The trusted physical owner supplies one
+live line for the complete exchange. A line cannot create authentication.
+Capture local Data drain and peer Terminal for this generation under the
+Stream lock. The original writer waits outside that lock for protection
+only once both are true. Before that, a directional EOF and its receipt
+use work capacity. Validate the original control fields before signaling.
+Lost line custody cancels the Stream. A failed or canceled transition
+cannot write the protected control or establish completion. This fresh
+profile has no line successor. Ordinary recovery keeps its own sources
+and bounds.
+
 The first acknowledged replacement also synchronously shortens the original
 recipient's local accepting window. New openings and retained candidate reads
 check that exact bound independently of the physical retirement scheduler.

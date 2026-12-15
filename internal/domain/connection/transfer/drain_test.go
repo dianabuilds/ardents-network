@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"bytes"
+	"context"
 	"testing"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
@@ -83,15 +84,20 @@ func TestDataDrainDoesNotRequireFinalBatchedAcknowledgement(t *testing.T) {
 
 type terminalProbe struct{ calls int }
 
-func (p *terminalProbe) PrepareTerminal() error { p.calls++; return ErrIntegrity }
+func (p *terminalProbe) Context() context.Context                     { return context.Background() }
+func (p *terminalProbe) PrepareTerminalContext(context.Context) error { p.calls++; return ErrIntegrity }
 
 func TestTerminalRefusalDoesNotWriteOrRetry(t *testing.T) {
 	for _, change := range []bool{false, true} {
-		s, err := NewContinuous(1, 100, 100)
+		probe := new(terminalProbe)
+		s, err := NewManagedContinuous(1, 100, 100, probe)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer s.Retire()
+		if err = s.AcceptRecord(wire.Record{Terminal: &wire.Terminal{AttachmentGeneration: 1}}); err != nil {
+			t.Fatal(err)
+		}
 		if err = s.CloseInput(); err != nil {
 			t.Fatal(err)
 		}
@@ -100,11 +106,11 @@ func TestTerminalRefusalDoesNotWriteOrRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
-		probe := new(terminalProbe)
+
 		if change {
 			rec.Terminal.Offset++
 		}
-		if ticket.WriteContinuous(&out, rec, probe) == nil || ticket.WriteContinuous(&out, rec, nil) == nil || out.Len() != 0 || (change && probe.calls != 0) || (!change && probe.calls != 1) {
+		if ticket.WriteContinuous(t.Context(), &out, rec) == nil || ticket.WriteContinuous(t.Context(), &out, rec) == nil || out.Len() != 0 || (change && probe.calls != 0) || (!change && probe.calls != 1) {
 			t.Fatal("unbound terminal", change, probe.calls)
 		}
 	}

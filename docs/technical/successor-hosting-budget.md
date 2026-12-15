@@ -218,6 +218,14 @@ Neither event substitutes for drain. Handle failure or replacement before
 acting on this observation. Peer receipts and the final physical join
 remain mandatory for settlement.
 
+A physical user covers a whole duplex exchange. A user awaiting a
+response must be able to send its directional EOF from work credit.
+The peer may need that EOF to begin the response. Only the first control
+prepared with both local Data drained and the current peer Terminal
+accepted can request protection. A crossed EOF can make this a receipt.
+Failure before the transition retains coverage. Cancel a blocked drain
+when its original writer retires. Never pass the permit to a replacement.
+
 The command cannot determine whether a transport has drained. The operator
 and the exclusive transport owner must enforce these preconditions. The
 guard does not install rules, change Hosting balances or authorize release.

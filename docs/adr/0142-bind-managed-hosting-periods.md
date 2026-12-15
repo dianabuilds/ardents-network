@@ -38,7 +38,13 @@ consumes a single fresh pair once and refuses successor activation.
 
 Only the transport owner may request termination coverage once per
 generation. Seal ordinary submissions across its consumers and drain
-their pending work before signaling the first prepared terminal write.
+their pending work before signaling protected termination. A directional
+EOF needed to elicit a reply stays within the work limit. Waiting for
+the reply before that EOF could block both sides. When local Data has
+drained and this Attachment has received the peer Terminal, the next
+terminal control waits for the protected phase. It can be a receipt
+when both EOFs cross. Work exhaustion before that point fails closed.
+Never borrow the protected allowance to finish an open direction.
 The supervisor checks the original generation and waits for confirmation
 of the operator's one-use transition before acknowledging the owner.
 A signal conveys no content or paid rights. Missing confirmation stops
