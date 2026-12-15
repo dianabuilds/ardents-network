@@ -545,6 +545,13 @@ selection, Hosting and Network roots must be distinct and unnested. Local
 Hosting capacity transfers exactly once, including failed setup; uncertain
 release is retained rather than automatically retried.
 
+On the isolated Linux pair the operator appends `--line-stop` to the
+receive command and passes the [supervisor's read pipe](successor-hosting-budget.md#managed-linux-line-custody).
+An absent, already closed or nonempty pipe refuses startup. Subsequent
+loss cancels the receiver through its existing stop and join path. This
+local lifetime input changes neither the configuration nor the wire.
+It cannot select a managed budget, activate a generation or attest a join.
+
 `ardents-next route receive --config PATH` takes `network`, `node_id`,
 `spend_root`, `hosting_root`, `certificate`, `private_key`, `work` and
 `termination`. It opens genuine new owners and the exact signed forwarding

@@ -181,6 +181,14 @@ reports custody only. Cancellation closes the socket and exits with status
 restart this handoff on a lost acknowledgement. No output or process exit
 authorizes release. Already admitted traffic may arrive after the fence.
 
+For supervised development receivers the operator consumes exactly the
+readiness line, then passes only copies of the read end as descriptor 3
+to each receiver with the final argument `--line-stop`. The guard is the
+sole writer. EOF cancels every subscriber. A reader also cancels on any
+unexpected byte or read failure. Never use data on this shared pipe to
+broadcast a command. Each receiver joins its own watcher on exit.
+Readiness, silence and cancellation confer no accounting authority.
+
 The operator is trusted for the rule contents, topology and exclusive
 custody. Interface indices and message headers cannot prove those facts.
 A guard receipt cannot authorize a managed journal or turn an ordinary

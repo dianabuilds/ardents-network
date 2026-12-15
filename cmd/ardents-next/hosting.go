@@ -132,3 +132,9 @@ func hostingOutcome(err error) string {
 		return "completed"
 	}
 }
+
+// The original receiver owns joined cleanup. This local signal can only
+// shorten its lifetime, never authenticate the operator or fund a request.
+func watchLineStop(ctx context.Context) (context.Context, func(), error) {
+	return lineguard.WatchStop(ctx)
+}

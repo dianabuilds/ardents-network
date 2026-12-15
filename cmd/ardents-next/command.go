@@ -82,6 +82,15 @@ func run(ctx context.Context, arguments []string, out, diagnostic io.Writer) (co
 	case "enrollment":
 		return runEnrollmentCommand(ctx, args, out, diagnostic)
 	case "route":
+		if len(args) == 4 && args[0] == "receive" && args[3] == "--line-stop" {
+			child, join, err := watchLineStop(ctx)
+			if err != nil {
+				return 1
+			}
+			defer join()
+			ctx = child
+			args = args[:3]
+		}
 		return nodereceive.RunRouteReceive(ctx, args, out, diagnostic)
 	case "network":
 		return runNetwork(ctx, args, out)
