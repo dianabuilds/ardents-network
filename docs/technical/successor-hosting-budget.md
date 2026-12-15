@@ -251,7 +251,12 @@ Keep the original launcher outside the control exchange after startup.
   charges during termination and invalidates reconciliation. Provide one
   cumulative quota, byte counter and accept verdict per work and terminal
   chain. The operator consumes fresh → active → finishing → retired,
-  atomically clearing closed, blocked and out respectively. The independent
+  atomically clearing closed, blocked and out respectively. During work
+  and termination the operator rechecks the meters every 250 ms of
+  control-channel silence. A depleted kernel quota with fewer accepted
+  bytes than its limit stops the exchange. Exact consumption can still
+  finish through the normal fence. No observation or timeout returns
+  capacity or authorizes a transition. The independent
   guard owns the live stamp and its exclusive claim.
 - `ardents-next hosting manage --config PATH` takes operator on 3, guard
   on 5 and one consumer per descriptor starting at 6. Supply an absent

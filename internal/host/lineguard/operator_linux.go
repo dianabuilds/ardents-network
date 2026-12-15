@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"syscall"
+	"time"
 )
 
 // The launcher creates a subordinate user namespace owning the private
@@ -122,7 +123,7 @@ func Operate(ctx context.Context) error {
 		return unavailable
 	}
 	var signal [5]byte
-	if receive(guard, signal[:]) != nil || signal != [5]byte{2, 0, 0, 0, 1} || ctx.Err() != nil || switchPhase(activateTerminal) != nil {
+	if awaitPhase(guard, &signal, meters) != nil || signal != [5]byte{2, 0, 0, 0, 1} || ctx.Err() != nil || switchPhase(activateTerminal) != nil {
 		return unavailable
 	}
 	frozen, e := lineMeters()
@@ -135,7 +136,7 @@ func Operate(ctx context.Context) error {
 	if packet(budget, snapshot[:]) != nil || packet(guard, ack[:]) != nil {
 		return unavailable
 	}
-	if receive(budget, signal[:]) != nil || signal != [5]byte{4, 0, 0, 0, 1} || ctx.Err() != nil || switchPhase(revokeLine) != nil {
+	if awaitPhase(budget, &signal, meters) != nil || signal != [5]byte{4, 0, 0, 0, 1} || ctx.Err() != nil || switchPhase(revokeLine) != nil {
 		return unavailable
 	}
 	after, e := lineMeters()
@@ -157,4 +158,28 @@ func Operate(ctx context.Context) error {
 		return errors.Join(unavailable, ctx.Err())
 	}
 	return packet(guard, signal[:])
+}
+
+// awaitPhase periodically checks the existing kernel meters while a peer
+// is busy. A read timeout only triggers observation. It never confirms a
+// phase, proves a join or changes the period deadline.
+func awaitPhase(c net.Conn, signal *[5]byte, original [2]meter) error {
+	for {
+		if c.SetReadDeadline(time.Now().Add(250*time.Millisecond)) != nil {
+			return unavailable
+		}
+		var buf [6]byte
+		n, err := c.Read(buf[:])
+		if err == nil && n == len(signal) {
+			copy(signal[:], buf[:n])
+			return c.SetReadDeadline(time.Time{})
+		}
+		if n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+			return unavailable
+		}
+		current, e := lineMeters()
+		if e != nil || current[0].limit != original[0].limit || current[1].limit != original[1].limit {
+			return unavailable
+		}
+	}
 }

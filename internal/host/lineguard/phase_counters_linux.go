@@ -92,7 +92,7 @@ func parseMeter(b []byte, out *[2]meter) error {
 		return unavailable
 	}
 	var m meter
-	counted, accepted := false, false
+	counted, accepted, depleted := false, false, false
 	err := walkFields(rule[4], func(k uint16, data []byte) error {
 		expr, err := fields(data)
 		if err != nil || k != 1 {
@@ -104,9 +104,12 @@ func parseMeter(b []byte, out *[2]meter) error {
 		}
 		switch string(expr[1]) {
 		case "quota\x00":
-			if m.limit != 0 || len(args[1]) != 8 || len(args[2]) != 4 || binary.BigEndian.Uint32(args[2])&1 != 0 {
+			if m.limit != 0 || len(args[1]) != 8 || len(args[2]) != 4 || binary.BigEndian.Uint32(args[2])&^2 != 0 {
 				return unavailable
 			}
+			// NFT_QUOTA_F_DEPLETED is independent of the accepted-byte
+			// counter. The rejected packet does not increment that counter.
+			depleted = binary.BigEndian.Uint32(args[2]) == 2
 			m.limit = binary.BigEndian.Uint64(args[1])
 			if m.limit == 0 {
 				return unavailable
@@ -134,7 +137,7 @@ func parseMeter(b []byte, out *[2]meter) error {
 		}
 		return nil
 	})
-	if err != nil || !accepted || m.used > m.limit {
+	if err != nil || !accepted || m.used > m.limit || depleted && m.used < m.limit {
 		return unavailable
 	}
 	out[index] = m

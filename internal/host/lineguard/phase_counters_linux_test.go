@@ -29,6 +29,19 @@ func TestLineMeterRequiresCompleteAccept(t *testing.T) {
 		}
 		return append(append(name(1, "line"), name(2, "work")...), field(4, list)...)
 	}
+	// Exact use of the last byte can still have a clean phase boundary.
+	// A depleted quota with fewer accepted bytes must stop the line.
+	flagged := func(mask uint32) []byte {
+		return expr("quota", append(field(1, binary.BigEndian.AppendUint64(nil, 300)), field(2, binary.BigEndian.AppendUint32(nil, mask))...))
+	}
+	if parseMeter(rule(flagged(2), counter(300), verdict(1)), new([2]meter)) != nil {
+		t.Fatal("exact charge refused")
+	}
+	for _, flags := range []uint32{1, 2, 3, 4} {
+		if parseMeter(rule(flagged(flags), counter(280), verdict(1)), new([2]meter)) == nil {
+			t.Fatal("invalid or depleted quota", flags)
+		}
+	}
 	valid := rule(quota, counter(280), verdict(1))
 	var meters [2]meter
 	if parseMeter(valid, &meters) != nil || meters[0] != (meter{300, 280}) || parseMeter(valid, &meters) == nil {
