@@ -1,0 +1,47 @@
+#!/bin/bash
+set -euo pipefail
+case "$1" in tcp-tls|quic) ;; *) exit 2;; esac
+test -r /dev/kvm && test -w /dev/kvm || exit 2
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+payload=$scratch/payload
+mkdir "$payload"
+export CGO_ENABLED=0 GOARCH=amd64 GOOS=linux
+go test -c -tags document_worker_installed -buildvcs=false -trimpath -o "$payload/endpoint.test" ./internal/domain/endpoint
+go build -buildvcs=false -trimpath -o "$payload/worker" ./internal/application/filetransfer/worker
+go build -buildvcs=false -trimpath -o "$payload/lifetime" ./cmd/ardents-worker-lifetime
+cp packaging/document-worker/* "$payload/"
+cp tests/qualification/service-readers/run.sh "$payload/"
+echo "$1" >"$payload/carrier"
+(
+    cd "$payload"
+    python3 - <<'PY'
+from pathlib import Path
+import hashlib
+import json
+
+files = {
+    "/usr/lib/ardents/text-worker-root/ardents-text": Path("worker"),
+    "/usr/lib/ardents/worker-lifetime": Path("lifetime"),
+    "/usr/share/polkit-1/rules.d/50-ardents-text.rules": Path("50-ardents-text.rules"),
+}
+for pattern in ("*.socket", "*@.service"):
+    for unit in Path.cwd().glob(pattern):
+        files["/etc/systemd/system/" + unit.name] = unit
+if len(files) != 9:
+    raise ValueError("unexpected worker artifact set")
+pins = {key: hashlib.sha256(files[key].read_bytes()).hexdigest() for key in sorted(files)}
+Path("manifest").write_text(json.dumps({"schema": "ardents-text-worker-artifact-v2",
+                                        "files": pins}, separators=(",", ":")) + "\n")
+PY
+    sha256sum * > hashes
+)
+curl --fail --silent --show-error --location --output "$scratch/base.img" \
+    https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
+status=0
+python3 scripts/test-ubuntu-vm.py --image "$scratch/base.img" --accelerator kvm \
+    --sha256 ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2 \
+    --utc 2026-12-15T08:03:00Z --timeout-seconds 2100 --payload "$payload" \
+    --log "$scratch/serial" || status=$?
+tr -d '\r' <"$scratch/serial" | grep -aEx 'SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+|FAILURES (setup|request|terminal|capacity|timeout|worker|memory)=[0-9]+' || exit 1
+exit "$status"

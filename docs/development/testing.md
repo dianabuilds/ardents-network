@@ -4539,3 +4539,28 @@ harnesses call the moved implementation. `route_composition_linux_test.go` adapt
 only test-local names to those genuine handles, retaining original registration
 objects for cross-domain tests. Installed worker/Service qualification still uses
 its separately selected environment; a portable refusal cannot replace it.
+
+### Synchronized installed Service readers
+
+The optional [KVM profile](../../tests/qualification/service-readers/check.sh)
+runs from the repository root with Bash and one argument, `tcp-tls` or
+`quic`. It requires an Ubuntu amd64 runner with KVM access and the VM tools
+from `make tools-install TEST_VM_TOOLS_ONLY=1`. The Service readers workflow
+also accepts an explicit `[service-kvm]` commit marker on the candidate branch
+before manual dispatch becomes available. It has no release or gate authority.
+
+A disposable four-vCPU guest runs one Endpoint test process under the packaged
+confinement with private temporary roots and separate installed worker jobs.
+The guest validates loopback before confinement. Each of 64 pairs prepares
+its own Network, stock, receiver set and Hosting journals on that shared
+interface. Publication concurrency is four. All Readers start together after
+publication. Both sides must authenticate within a 25-second cohort window
+from the first authenticated pair before any Application request proceeds.
+Reader setup retains its 60-second bound. Each pair verifies 512000 response
+bytes, independent terminal completion and joined cleanup. A missing pair,
+guest result or test failure fails the profile. Only aggregate counts leave
+the runner. Error counts measure matching journal lines and may overlap.
+
+This measures prepared Reader concurrency in one guest. Cold simultaneous
+issuance, separate installed Endpoint managers, managed line isolation and
+sustained refill throughput require separate evidence.

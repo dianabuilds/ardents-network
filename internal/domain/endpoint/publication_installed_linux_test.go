@@ -581,6 +581,7 @@ type installedReceiverEvidence struct {
 	verifyReopen      bool
 	recovery          *installedRecoverySpends
 	afterJoin         []func() int
+	guestLoopback     bool
 	sharedLoopbackMiB uint64
 }
 
@@ -627,7 +628,9 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 			}
 		})
 		var budgetRoot string
-		if evidence != nil && evidence.sharedLoopbackMiB > 0 {
+		if evidence != nil && evidence.guestLoopback {
+			budgetRoot = guestBudget(t)
+		} else if evidence != nil && evidence.sharedLoopbackMiB > 0 {
 			budgetRoot = processfixture.ProcessBudgetWithCapacity(t, evidence.sharedLoopbackMiB)
 		} else {
 			budgetRoot = processfixture.ProcessBudget(t)

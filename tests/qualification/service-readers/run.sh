@@ -1,0 +1,56 @@
+#!/bin/bash
+set -euo pipefail
+test "$ARDENTS_DISPOSABLE_TEST_GUEST" = 1
+test "$(cat /sys/class/dmi/id/product_name)" = 'Ardents UTC test guest'
+test "$(uname -m)" = x86_64
+test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
+test ! -e /usr/lib/ardents
+test ! -e /etc/ardents
+sha256sum --quiet -c hashes
+ip -o link show up dev lo | grep -q LOOPBACK
+ip -o -4 address show dev lo | grep -q ' inet 127[.]0[.]0[.]1/'
+profile=$(cat carrier)
+case "$profile" in tcp-tls|quic) ;; *) exit 2;; esac
+
+useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ardents-endpoint
+install -Dm555 endpoint.test /usr/lib/ardents/qualification/execution-command.test
+install -m555 lifetime /usr/lib/ardents/worker-lifetime
+root=/usr/lib/ardents/text-worker-root
+mkdir "$root"
+mkdir -m555 "$root"/{dev,proc,sys,run,tmp,etc,root,usr,var,var/tmp}
+install -m555 worker "$root/ardents-text"
+chmod 0555 "$root"
+install -m644 *.socket *@.service /etc/systemd/system/
+install -m644 50-ardents-text.rules /usr/share/polkit-1/rules.d/
+install -m644 ardents-worker-lifetime.conf /usr/lib/sysusers.d/
+install -m644 ardents-text.conf /usr/lib/tmpfiles.d/
+systemd-sysusers /usr/lib/sysusers.d/ardents-worker-lifetime.conf
+systemd-tmpfiles --create /usr/lib/tmpfiles.d/ardents-text.conf
+install -Dm644 manifest /etc/ardents/text-worker-artifact.json
+
+unit=ardents-endpoint.service
+program=/usr/lib/ardents/qualification/execution-command.test
+pattern="^TestInstalledServiceReaders$/^ardents-carrier-$profile-v2$"
+sed -e '/^ReadWritePaths=/d' \
+    -e "s|^ExecStart=.*|ExecStart=$program -test.run=$pattern -test.parallel=64 -test.timeout=30m|" \
+    "$unit" >"/run/systemd/system/$unit"
+systemctl daemon-reload
+systemctl restart polkit
+systemctl start "$unit"
+while systemctl is-active --quiet "$unit"; do sleep 2; done
+journalctl --sync
+journalctl --no-pager -q -o cat -u "$unit" >/run/results
+grep -Ex 'SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+' /run/results || true
+count() {
+    echo "FAILURES $1=$(grep -icE "$2" /run/results || true)"
+}
+count setup 'genuine composed stream'
+count request 'one original Text request'
+count terminal 'Terminal controls'
+count capacity 'capacity|budget'
+count timeout 'timeout|deadline|expired'
+count worker 'document worker'
+count memory 'out of memory|oom-kill'
+test "$(systemctl show --value -p Result "$unit")" = success
+grep -qx PASS /run/results
+grep -qx 'SERVICE prepared=64 published=64 authenticated=64 delivered=64 joined=64' /run/results
