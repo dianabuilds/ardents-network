@@ -243,6 +243,15 @@ addition. This calculation depends on complete control before charging and
 cannot be inferred from an ordinary interface reading. No current product
 adapter provides that proof.
 
+A separate local supervisor must be able to stop both directions even
+after the transport exits. Its inputs are limited to local binding, current
+generation, physical bounds and phase. It has no access to Route keys or
+record contents and cannot issue paid volume. A switch consumes the old
+idle state into a closed pending state. Confirm that transition before
+making the successor eligible to activate. Missing confirmation at either
+step stops the supervisor. Never infer receipt from a later counter sample.
+A final activation still requires original coverage and current authority.
+
 One original channel holds one cumulative exposed refill borrower.
 Only the first addition supplies the return handle. Later charges increase
 that handle under the original lock. Separate channels never share a handle.

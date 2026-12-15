@@ -17,6 +17,14 @@ an isolated socket owner controlling every billed direction before charging,
 including unrelated traffic. Keep one physical ceiling and individual
 permissions. Neither the line binding nor a permission travels on the wire.
 
+A separate local supervisor controls both sides of the managed line.
+It can fence the transport independently even if a socket copy survives.
+It receives no Route keys, record contents, bearer rights or authority to
+issue paid volume. Route owns the authenticated transport and its physical
+join. Admission owns rights and Hosting alone decides coverage and return.
+Loss of supervision stops work with coverage retained. A process identity
+or successful socket close cannot substitute for independent enforcement.
+
 Hosting commits a non-repeating local generation high-water mark together
 with coverage before activation. Bind it to the original line and period.
 A single surviving supervisor must independently verify and consume the exact
