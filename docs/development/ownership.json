@@ -147,6 +147,11 @@
   ],
     "qualification_lanes": [
       {
+        "id": "service-readers",
+        "owner": "network",
+        "path": "tests/qualification/service-readers"
+      },
+      {
         "id": "publication-timing",
         "owner": "network",
         "path": "tests/qualification/publication-timing"

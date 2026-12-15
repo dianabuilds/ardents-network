@@ -43,5 +43,5 @@ python3 scripts/test-ubuntu-vm.py --image "$scratch/base.img" --accelerator kvm 
     --sha256 ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2 \
     --utc 2026-12-15T08:03:00Z --timeout-seconds 2100 --payload "$payload" \
     --log "$scratch/serial" || status=$?
-tr -d '\r' <"$scratch/serial" | grep -aEx 'SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+|FAILURES (setup|request|terminal|capacity|timeout|worker|memory)=[0-9]+' || exit 1
+tr -d '\r' <"$scratch/serial" | grep -aEx 'SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+|SERVICE loopback=[0-9]+|SITE line=[0-9]+ count=[0-9]+|FAILURES (refused|introduction|join|source|limit|authority|setup|request|terminal|capacity|timeout|worker|memory)=[0-9]+' || exit 1
 exit "$status"

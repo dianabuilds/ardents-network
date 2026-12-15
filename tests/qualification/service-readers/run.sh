@@ -36,14 +36,30 @@ sed -e '/^ReadWritePaths=/d' \
     "$unit" >"/run/systemd/system/$unit"
 systemctl daemon-reload
 systemctl restart polkit
+loopback() {
+    awk '$1=="lo:" {print $2+$10}' /proc/net/dev
+}
+baseline=$(loopback)
 systemctl start "$unit"
 while systemctl is-active --quiet "$unit"; do sleep 2; done
+echo "SERVICE loopback=$(( $(loopback) - baseline ))"
 journalctl --sync
 journalctl --no-pager -q -o cat -u "$unit" >/run/results
 grep -Ex 'SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+' /run/results || true
 count() {
     echo "FAILURES $1=$(grep -icE "$2" /run/results || true)"
 }
+# Count indications, never export arbitrary test or journal text.
+awk 'match($0, /connection_installed_linux_test[.]go:[0-9]+:/) {
+    split(substr($0,RSTART,RLENGTH),part,":"); hits[part[2]]++
+}
+END { for (n in hits) printf "SITE line=%d count=%d\n",n,hits[n] }' /run/results
+count refused 'peer refused'
+count introduction 'initial Introduction'
+count join 'initial JOIN'
+count source 'source|prefix'
+count limit 'too many open files|resource temporarily unavailable'
+count authority 'authority|invalid-input|not-current'
 count setup 'genuine composed stream'
 count request 'one original Text request'
 count terminal 'Terminal controls'
