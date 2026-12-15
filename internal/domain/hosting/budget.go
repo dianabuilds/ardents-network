@@ -182,7 +182,7 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 		}
 		return empty, unavailable, errors.New("hosting owner is unavailable")
 	}
-	lease, err := acquireHostingLease(ctx, owner.root)
+	lease, err := acquireTransactionLease(ctx, owner.root)
 	if err != nil {
 		return empty, unavailable, err
 	}

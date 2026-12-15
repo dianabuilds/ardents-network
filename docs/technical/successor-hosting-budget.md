@@ -21,6 +21,14 @@ and reads back the journal before reusing a measurement. A visible
 There is no global in-memory cache or process/cgroup placement. Reservations
 always measure fresh counters.
 
+Within one process, ordinary Budget transactions on independent handles
+to the same directory queue before attempting the filesystem lease. Waiting
+locally and waiting for the kernel lock share the original one-second bound
+and caller cancellation. The queue stores no policy, balance or authorization.
+It disappears when the last participant leaves. Every transaction still opens
+and checks its own lock file, acquires the kernel lease and confirms the
+journal. Another process can still cause a bounded refusal.
+
 Fresh roots use ardents-hosting-budget-v1 and budget.pin, budget.lock,
 budget.json and budget.pending. Old period roots refuse without effects;
 legacy readers cannot consume these roots. Initialization never replaces a
