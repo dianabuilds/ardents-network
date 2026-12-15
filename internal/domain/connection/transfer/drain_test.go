@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
@@ -77,5 +78,34 @@ func TestDataDrainDoesNotRequireFinalBatchedAcknowledgement(t *testing.T) {
 	}
 	if s.DeliveryComplete() {
 		t.Fatal("settled without peer")
+	}
+}
+
+type terminalProbe struct{ calls int }
+
+func (p *terminalProbe) PrepareTerminal() error { p.calls++; return ErrIntegrity }
+
+func TestTerminalRefusalDoesNotWriteOrRetry(t *testing.T) {
+	for _, change := range []bool{false, true} {
+		s, err := NewContinuous(1, 100, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Retire()
+		if err = s.CloseInput(); err != nil {
+			t.Fatal(err)
+		}
+		rec, ticket, err := s.BeginRecordWrite(1)
+		if err != nil || rec.Terminal == nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		probe := new(terminalProbe)
+		if change {
+			rec.Terminal.Offset++
+		}
+		if ticket.WriteContinuous(&out, rec, probe) == nil || ticket.WriteContinuous(&out, rec, nil) == nil || out.Len() != 0 || (change && probe.calls != 0) || (!change && probe.calls != 1) {
+			t.Fatal("unbound terminal", change, probe.calls)
+		}
 	}
 }

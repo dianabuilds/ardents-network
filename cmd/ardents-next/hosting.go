@@ -23,6 +23,15 @@ type hostingResult struct {
 }
 
 func runHosting(ctx context.Context, args []string, out, diagnostic io.Writer) int {
+	if len(args) == 1 && args[0] == "operate" {
+		if lineguard.Operate(ctx) != nil {
+			return 1
+		}
+		return 0
+	}
+	if len(args) > 0 && (args[0] == "manage" || args[0] == "inspect-line") {
+		return runManagedLine(ctx, args, out)
+	}
 	if len(args) > 0 && args[0] == "guard" {
 		hold := lineguard.Hold
 		if len(args) == 2 && args[1] == "--terminal" {
@@ -143,4 +152,42 @@ func hostingOutcome(err error) string {
 // shorten its lifetime, never authenticate the operator or fund a request.
 func watchLineStop(ctx context.Context) (context.Context, func(), error) {
 	return lineguard.WatchStop(ctx)
+}
+
+// runManagedLine keeps the sole physical budget outside transport processes.
+func runManagedLine(ctx context.Context, args []string, out io.Writer) int {
+	if len(args) != 3 || args[1] != "--config" {
+		return 2
+	}
+	raw, err := readBounded(args[2], 16<<10)
+	if err != nil {
+		return 2
+	}
+	defer clear(raw)
+	var result hosting.LineReceipt
+	if args[0] == "inspect-line" {
+		plan, e := decodeHostingConfig(raw, "observe")
+		if e != nil {
+			return 2
+		}
+		result, err = hosting.InspectLine(ctx, plan.Root)
+	} else {
+		p, e := decodeLinePlan(raw)
+		if e != nil {
+			return 2
+		}
+		ports, e := lineguard.TakePorts(len(p.Work))
+		if e != nil {
+			return 1
+		}
+		defer ports.Close()
+		result, err = hosting.RunLine(ctx, p, ports.Namespace, ports.Operator, ports.Supervisor, ports.Consumers)
+	}
+	if err != nil {
+		return 1
+	}
+	if json.NewEncoder(out).Encode(result) != nil {
+		return 1
+	}
+	return 0
 }

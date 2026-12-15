@@ -26,6 +26,16 @@ join. Admission owns rights and Hosting alone decides coverage and return.
 Loss of supervision stops work with coverage retained. A process identity
 or successful socket close cannot substitute for independent enforcement.
 
+For autonomous operation, the Product Owner authorized one separate
+operator process with NET_ADMIN confined to the prepared subordinate
+Linux user and network namespaces. It can consume fixed phase transitions
+and read their counters. Trust the provisioner to establish the pair,
+fail-closed rules and descriptor custody. Give the operator no host network
+authority, traffic sockets, journal, Route keys, records or issuing power.
+The supervisor and transport remain unprivileged. A malformed phase or
+unverifiable handoff keeps the generation covered. The first implementation
+consumes a single fresh pair once and refuses successor activation.
+
 Only the transport owner may request termination coverage once per
 generation. Seal ordinary submissions across its consumers and drain
 their pending work before signaling the first prepared terminal write.

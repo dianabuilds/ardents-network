@@ -3006,6 +3006,19 @@ Neither category substitutes for the other.
 | Actual public refill and paired JOIN: signed/current Network, durable Stock/spend, real Hosting and TCP/TLS | `internal/domain/node/receive/forwarding_refill_linux_test.go`, `tests/e2e/routeprocess/route_join_linux_test.go` and their real command fixtures; Linux durable composition prerequisites remain explicit |
 | Prefix original-generation retention: idle retirement of a stopped terminal borrower waits for its physical join before parent readers and resource return, preserves its late failure and repeated result | `internal/domain/route/prefix/borrowing_test.go`; controlled borrower completion with actual parent pipe readers. No successful authority or Registration is supplied. The actual Prefix mechanics and these tests are portable on Windows and Linux; Prefix is the actual generation owner |
 
+The additional managed variant of `TestRoutePairedJoinCarriesPaidBytes`
+requires `ARDENTS_TEST_MANAGED_PAIR=fresh`, a single selected Carrier
+per invocation and a fresh isolated Linux pair as specified by
+[Hosting](../technical/successor-hosting-budget.md#fresh-managed-period).
+Give the test the consumed-readiness stop pipe on 4 and its private
+419364864-byte work port on 5. All ten receivers inherit the stop signal.
+The launcher waits for physical exit and checks the reopened journal.
+Exercise both transports separately and inject loss of the guard during
+Data. Require a failed transfer and full retained coverage on loss.
+Ordinary loopback coverage remains required. Neither profile authenticates
+a Service. `TestPhysicalUsersDrainAndJoin` covers the 1/16/64 consumer
+barrier independently of the number of network transfers.
+
 These are behavior-owner links, not a second task ledger or an installed
 qualification claim. Test filenames follow their rule owner when extraction
 changes its package. A mechanically injected failure establishes the named

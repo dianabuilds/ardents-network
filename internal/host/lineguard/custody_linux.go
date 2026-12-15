@@ -44,10 +44,6 @@ func isolated() bool {
 	if err != nil || len(groups) != 0 {
 		return false
 	}
-	target, err := os.Readlink("/proc/self/fd/4")
-	if err != nil || !strings.HasPrefix(target, "net:[") {
-		return false
-	}
 	status, err := os.ReadFile("/proc/self/status")
 	if err != nil {
 		return false
@@ -56,6 +52,14 @@ func isolated() bool {
 		if !bytes.Contains(status, []byte("\n"+key+":\t0000000000000000\n")) {
 			return false
 		}
+	}
+	return separatePair()
+}
+
+func separatePair() bool {
+	target, err := os.Readlink("/proc/self/fd/4")
+	if err != nil || !strings.HasPrefix(target, "net:[") {
+		return false
 	}
 	self, e := os.Stat("/proc/self/ns/net")
 	initNS, f := os.Stat("/proc/self/fd/4")

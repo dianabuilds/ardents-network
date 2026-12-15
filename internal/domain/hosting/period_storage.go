@@ -239,6 +239,12 @@ func decodeHostingCanonical(raw []byte, output any) error {
 }
 
 func (j periodJournal) writeState(state hostingState) error {
+	return j.writeRecord(state)
+}
+
+// Both formats use the same bounded write, sync and confirmation path.
+// Their decoders and policy bindings remain disjoint.
+func (j periodJournal) writeRecord(state any) error {
 	body, err := json.Marshal(state)
 	if err != nil {
 		return err

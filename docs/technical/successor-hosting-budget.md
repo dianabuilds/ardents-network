@@ -207,7 +207,9 @@ and forwards that confirmation once. Missing or mismatched confirmation
 never permits sending the terminal write or reclaiming coverage. No
 amount, role identity, payload or Connection generation crosses these pairs.
 
-The operator keeps its channel open until the guard is stopped. Loss of
+The operator keeps its channel open through final settlement. After
+revocation it sends 4 with the generation, requires 5 from the live
+guard and sends 6 only after Hosting confirms its durable commit. Loss of
 that channel ends supervision, including after transition. On Connection,
 local Data drain requires closed input, no active Data writer and no
 unsent or replay work for this Attachment. The last cumulative ACK can
@@ -220,7 +222,61 @@ The command cannot determine whether a transport has drained. The operator
 and the exclusive transport owner must enforce these preconditions. The
 guard does not install rules, change Hosting balances or authorize release.
 
-The operator is trusted for the rule contents, topology and exclusive
+### Fresh managed period
+
+The trusted launcher creates the subordinate Linux user namespace and
+its network namespace with only loopback and the reciprocal edge0 and
+edge1 pair. Both arms must see all billed traffic before either is charged.
+Provide the original network namespace at descriptor 4. Use distinct
+unnamed connected Unix sequenced packet pairs for every control channel.
+Keep the original launcher outside the control exchange after startup.
+
+- `ardents-next hosting operate` receives the manager on 3, the guard on
+  5 and the original user namespace on 6. Require a separate non-root
+  identity with no groups, no new privileges and only NET_ADMIN inside
+  the subordinate namespace owning the pair. The operator checks these
+  conditions before sending any kernel command. It takes no rule input.
+- Provision the netdev table `line` with default-drop egress on both arms.
+  The `out` chain calls `closed` (drop), then `blocked` (stamped work
+  followed by unconditional drop), then stamped, owner-only termination.
+  Put the work jump inside `blocked`. Leaving it in `out` permits work
+  charges during termination and invalidates reconciliation. Provide one
+  cumulative quota, byte counter and accept verdict per work and terminal
+  chain. The operator consumes fresh → active → finishing → retired,
+  atomically clearing closed, blocked and out respectively. The independent
+  guard owns the live stamp and its exclusive claim.
+- `ardents-next hosting manage --config PATH` takes operator on 3, guard
+  on 5 and one consumer per descriptor starting at 6. Supply an absent
+  absolute root, the ordinary policy fields with tx+rx on both arms,
+  an array work of 1–64 positive byte limits and a positive terminal
+  allowance. Both allowances count egress once. Hosting covers twice
+  their sum including ingress. It persists generation 1, the namespace,
+  opening boot and interface counters, policy and bounds before activation.
+  The separate schema is `ardents-hosting-managed-pair-v1`.
+- `hosting.WithLine` admits an original physical owner before socket use.
+  Its private records are operation, big-endian sequence and byte count
+  (1 + 8 + 8 bytes). Work, done, drain and joined are 1 through 4.
+  Only work has a positive count. A matching echo confirms the request.
+  The last identical request is idempotent while the lane remains open.
+  One failed owner stops the group. A lost port cancels outstanding work.
+  The exclusive transport owner must enforce the assigned shares inside
+  the process. The kernel enforces the aggregate limit on both arms.
+- After all users drain, the manager samples the interfaces, requests
+  termination and requires both the guard acknowledgement and the frozen
+  work meter. Persist the sample before acknowledging users. Pending and
+  unused describe that checkpoint only. Reserved still includes every
+  covered byte. On interruption before the checkpoint, persist a final measured floor
+  when continuity allows it. Interrupted supplies no admission total or
+  release proof. A missing final sample leaves the last confirmed floor.
+  An opening value alone cannot establish zero subsequent traffic. After all users join, require
+  a sealed pair, unchanged work meter, live fence acknowledgement, matching
+  directional counters and exact reconciliation before retiring.
+- `ardents-next hosting inspect-line --config PATH` takes only root and
+  returns the last committed observation under the lease. It never
+  resumes, converts, issues, or releases. Lost replies, uncertain writes
+  and a consumed marker cannot authorize another activation.
+
+The provisioner is trusted for the rule contents, topology and exclusive
 custody. Interface indices and message headers cannot prove those facts.
 A guard receipt cannot authorize a managed journal or turn an ordinary
 budget into one. The current Node and Endpoint bindings still consume
@@ -317,8 +373,8 @@ confirmed cumulative admissions A, require 0 ≤ M − U ≤ A ≤ C. The outsta
 queue is A − (M − U) and unused permission is C − A. The liability is U + C
 through physical retirement. Check available capacity by subtraction before
 addition. This calculation depends on complete control before charging and
-cannot be inferred from an ordinary interface reading. No current product
-adapter provides that proof.
+cannot be inferred from an ordinary interface reading. Only a freshly provisioned pair with the independent guard and operator
+can provide that proof in this development profile.
 
 A separate local supervisor must be able to stop both directions even
 after the transport exits. Its inputs are limited to local binding, current

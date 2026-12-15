@@ -51,7 +51,31 @@ func TestRoutePairedJoinEncryptedTraffic(t *testing.T) {
 // first refill preserves the old balance and a missing third right
 // leaves covered traffic usable below the second low-water threshold.
 func TestRoutePairedJoinCarriesPaidBytes(t *testing.T) {
-	testRouteJoin(t, false, "carry")
+	profile, ok := os.LookupEnv("ARDENTS_TEST_MANAGED_PAIR")
+	if !ok {
+		testRouteJoin(t, false, "carry")
+		return
+	}
+	if profile != "fresh" {
+		t.Fatal("invalid managed pair profile")
+	}
+	file := os.NewFile(5, "physical permission")
+	conn, err := net.FileConn(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = hosting.WithLine(t.Context(), conn, 419364864, func(line hosting.LineUse) error {
+		testOnLine(t, &line, false, "carry")
+		if t.Failed() {
+			return errors.New("join failed")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal("line owner", err)
+	}
 }
 
 func TestRouteRetainsFailedPrefixClose(t *testing.T) {
@@ -119,9 +143,20 @@ func TestRouteRetiredJoinHandleCannotAdoptReplacement(t *testing.T) {
 }
 
 func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
+	testOnLine(t, nil, retireEntries, mismatch...)
+}
+func testOnLine(t *testing.T, line *hosting.LineUse, retireEntries bool, mismatch ...string) {
 	t.Helper()
 	for _, carrier := range routeScenarioCarriers {
 		t.Run(carrier, func(t *testing.T) {
+			ctx := t.Context()
+			budgetFor := processfixture.ProcessBudgetWithCapacity
+			var barrier transfer.TerminalBarrier
+			if line != nil {
+				ctx = line.Context()
+				barrier = *line
+				budgetFor = processfixture.ProcessBudgetOnPair
+			}
 			carry := len(mismatch) != 0 && mismatch[0] == "carry"
 			sharedPeers := len(mismatch) != 0 && mismatch[0] == "shared-peers"
 			reopen := len(mismatch) != 0 && mismatch[0] == "reopen"
@@ -201,14 +236,14 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 					// including the other hops and both directions.
 					capacity = 1024
 				}
-				budget := processfixture.ProcessBudgetWithCapacity(t, capacity)
+				budget := budgetFor(t, capacity)
 				budgets = append(budgets, budget)
 				spendRoot := processfixture.TempDir(t)
 				plan := map[string]any{"network": seed(), "node_id": id, "spend_root": spendRoot, "hosting_root": budget,
 					"certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 				listeners[id]()
 				config := processfixture.WriteConfig(t, plan)
-				peers = append(peers, startRouteBootstrapPeer(t, binary, config))
+				peers = append(peers, startReceiver(t, binary, config, line != nil))
 				if (trackPair || cancelOpen) && i < 16 {
 					forwardingSpends = append(forwardingSpends, filepath.Join(spendRoot, "closed-token-spends"))
 					forwardingConfigs = append(forwardingConfigs, config)
@@ -280,7 +315,7 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 					if carry {
 						capacity = 1024
 					}
-					budget := processfixture.ProcessBudgetWithCapacity(t, capacity)
+					budget := budgetFor(t, capacity)
 					budgets = append(budgets, budget)
 					domain := uint8(1)
 					if side == 1 {
@@ -291,12 +326,12 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 					if carry {
 						plan.Work = hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}
 					}
-					contexts[side], err = session.OpenJoinContext(t.Context(), plan, funding.Observe(authority.Current, authority.Witness, authority.Presentation), holder)
+					contexts[side], err = session.OpenJoinContext(ctx, plan, funding.Observe(authority.Current, authority.Witness, authority.Presentation), holder)
 					if err != nil {
 						t.Fatal("JOIN context", side, err)
 					}
 					defer contexts[side].Close()
-					prefixes[side], err = contexts[side].Open(t.Context())
+					prefixes[side], err = contexts[side].Open(ctx)
 					if err != nil {
 						t.Fatal("JOIN Prefix", side, err)
 					}
@@ -325,7 +360,7 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 				}
 				opened := make(chan result, 2)
 				for side, prefix := range prefixes {
-					go func() { stream, err := prefix.Join(t.Context(), intent); opened <- result{side, stream, err} }()
+					go func() { stream, err := prefix.Join(ctx, intent); opened <- result{side, stream, err} }()
 				}
 				var streams [2]net.Conn
 				for range 2 {
@@ -384,7 +419,21 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 						}
 					}
 				}
-				testRouteJoinedTLS(t, streams, carry)
+				if line != nil {
+					done := make(chan struct{})
+					stop := context.AfterFunc(ctx, func() {
+						defer close(done)
+						for _, c := range streams {
+							_ = c.Close()
+						}
+					})
+					defer func() {
+						if !stop() {
+							<-done
+						}
+					}()
+				}
+				testRouteJoinedTLS(t, streams, carry, barrier)
 				if carry {
 					active = observePaidJoin(t, budgets)
 					for side, root := range budgets[len(budgets)-2:] {
@@ -1451,7 +1500,7 @@ func observePaidJoin(t *testing.T, roots []string) []hosting.Observation {
 	return views
 }
 
-func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn, carry bool) {
+func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn, carry bool, barrier transfer.TerminalBarrier) {
 	t.Helper()
 	var certs [2]tls.Certificate
 	var keys [2]ed25519.PublicKey
@@ -1510,7 +1559,7 @@ func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn, carry bool) {
 		t.Fatal("credit-controlled encrypted payload", err)
 	}
 	if carry {
-		testPaidConnectionRecords(t, client, server)
+		testPaidConnectionRecords(t, client, server, barrier)
 	}
 	go func() { done <- server.CloseWrite() }()
 	if err := errors.Join(client.CloseWrite(), <-done); err != nil {
@@ -1555,9 +1604,9 @@ const paidConnectionBytes = 52 << 20
 
 // The tested TLS pair carries real Connection records. Fixture pins do
 // not establish Service identity, replacement authority or installation.
-func testPaidConnectionRecords(t *testing.T, client, server net.Conn) {
+func testPaidConnectionRecords(t *testing.T, client, server net.Conn, barrier transfer.TerminalBarrier) {
 	t.Helper()
-	const total = paidConnectionBytes
+	const total = paidConnectionBytes + (32 << 10)
 	const width = 32 << 10
 	var peers [2]*transfer.State
 	links := [2]net.Conn{client, server}
@@ -1577,7 +1626,7 @@ func testPaidConnectionRecords(t *testing.T, client, server net.Conn) {
 		if err != nil || ticket == nil {
 			t.Fatal("missing Connection record", side, err)
 		}
-		go func() { done <- wire.WriteContinuousRecord(links[side], record) }()
+		go func() { done <- ticket.WriteContinuous(links[side], record, barrier) }()
 		in, readErr := wire.ReadContinuousStream(links[1-side])
 		if err := errors.Join(readErr, src.FinishRecordWrite(ticket, <-done)); err != nil {
 			t.Fatal("Connection exchange", side, err)
@@ -1606,7 +1655,7 @@ func testPaidConnectionRecords(t *testing.T, client, server net.Conn) {
 			time.Sleep(300 * time.Millisecond)
 		}
 	}
-	if peers[0].ReplayOffsets().SendBase != total || peers[1].ReplayOffsets().ReceiveNext != total {
+	if peers[0].ReplayOffsets().SendBase != paidConnectionBytes || peers[1].ReplayOffsets().ReceiveNext != total {
 		t.Fatal("unconfirmed paid Connection offsets")
 	}
 	for _, p := range peers {
@@ -1622,7 +1671,7 @@ func testPaidConnectionRecords(t *testing.T, client, server net.Conn) {
 		}
 	}
 	for side, p := range peers {
-		if !p.DeliveryComplete() || p.RecordWritePending() {
+		if !p.DeliveryComplete() || p.RecordWritePending() || p.ReplayOffsets().SendBase != p.ReplayOffsets().SendEnd {
 			t.Fatal("incomplete Connection terminal", side)
 		}
 	}

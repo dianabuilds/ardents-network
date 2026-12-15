@@ -285,11 +285,15 @@ The buffer stays with its pump through physical output and is cleared when the
 pump joins. Locally generated acknowledgements and terminal frames use the
 ordinary encoder.
 The encrypted process scenario `TestRoutePairedJoinCarriesPaidBytes` uses two
-rights per eligible receiver and side. It requires 52 MiB beyond an initial
+rights per eligible receiver and side. It requires 52 MiB plus 32 KiB beyond an initial
 96 KiB exchange, one complete outer refill per holder and joined cleanup on
 each Carrier. The TLS pair carries actual Connection Data, acknowledgements
 and terminal records. Verify the receiver position and the fully acknowledged
-sender position after a pause at 16 MiB. Fixture certificates establish no
+sender position after a pause at 16 MiB. Before Terminal the last 32 KiB
+are still awaiting the cumulative ACK. Require complete acknowledgement
+after Terminal. On a freshly managed pair the original physical owner
+waits for the group drain and protected termination phase before writing
+its first Terminal. Loss of that owner interrupts both original streams. Fixture certificates establish no
 Service identity or installed qualification.
 
 The pump lends one bounded token copy to its original side's refill worker.

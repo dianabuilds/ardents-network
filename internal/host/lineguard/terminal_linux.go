@@ -35,7 +35,7 @@ func HoldTerminal(ctx context.Context, ready io.Writer) (err error) {
 		return err
 	}
 	// The operator must remain present even after opening the reserve.
-	// No further messages are valid on this generation.
+	// Only an independently fenced operator can complete this exchange.
 	stopped := make(chan struct{})
 	interrupt := context.AfterFunc(ctx, func() { defer close(stopped); _ = operator.Close() })
 	defer func() {
@@ -43,9 +43,15 @@ func HoldTerminal(ctx context.Context, ready io.Writer) (err error) {
 			<-stopped
 		}
 	}()
-	var extra [1]byte
-	_, _ = operator.Read(extra[:])
-	return errors.Join(ctx.Err(), unavailable)
+	var fence [5]byte
+	if receive(operator, fence[:]) != nil || fence != [5]byte{4, 0, 0, 0, 1} || ctx.Err() != nil {
+		return errors.Join(ctx.Err(), unavailable)
+	}
+	fence[0] = 5
+	if packet(operator, fence[:]) != nil || receive(operator, fence[:]) != nil || fence != [5]byte{6, 0, 0, 0, 1} || ctx.Err() != nil {
+		return errors.Join(ctx.Err(), unavailable)
+	}
+	return nil
 }
 
 func packetChannel(fd int) (*net.UnixConn, error) {
