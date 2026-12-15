@@ -263,7 +263,13 @@ Keep the original launcher outside the control exchange after startup.
   absolute root, the ordinary policy fields with tx+rx on both arms,
   an array work of 1–64 positive byte limits and a positive terminal
   allowance. Both allowances count egress once. Hosting covers twice
-  their sum including ingress. It persists generation 1, the namespace,
+  their sum including ingress. Size the single terminal allowance for all
+  participants together, including acknowledgements, retransmissions and
+  outstanding transport traffic after the phase switch. At a fixed ceiling
+  subtract that allowance from aggregate work before dividing work among
+  users. The plan checks coverage. It cannot guarantee delivery within the
+  selected allowance. Unused work cannot extend termination on exhaustion.
+  Hosting persists generation 1, the namespace,
   opening boot and interface counters, policy and bounds before activation.
   The separate schema is `ardents-hosting-managed-pair-v1`.
 - `hosting.WithLine` admits an original physical owner before socket use.

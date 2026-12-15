@@ -3022,6 +3022,13 @@ Data. Require a failed transfer and full retained coverage on loss.
 Ordinary loopback coverage remains required. Neither profile authenticates
 a Service. `TestPhysicalUsersDrainAndJoin` covers the 1/16/64 consumer
 barrier independently of the number of network transfers.
+`TestLinePlanProtectsGroupCompletionInsideFixedLimit` checks that changing
+the group size preserves the same physical ceiling and rejects even one
+extra egress byte at the boundary. For concurrent Carrier checks, record
+the aggregate work and terminal limits, accepted bytes and quota state
+separately. Include an undersized terminal control. On exhaustion require
+failure with full coverage retained in the reopened journal. A successful
+single-user close gives no bound on concurrent transport traffic.
 
 These are behavior-owner links, not a second task ledger or an installed
 qualification claim. Test filenames follow their rule owner when extraction
