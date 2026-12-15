@@ -73,6 +73,9 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 		if cause := context.Cause(owner.uncertainty); cause != nil {
 			return cause
 		}
+		if !owner.currentDirectory() {
+			return ErrUnavailable
+		}
 		view := state.observation(now)
 		if view.Protect || view.Drain || !now.Before(request.WorkUntil) || request.HoldUntil.After(state.Policy.End) {
 			return ErrCapacity
@@ -117,6 +120,9 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 // The clock can reenter Release. Keep it outside mu, and never use a
 // pre-wait observation to authorize work after another journal transaction.
 func (p *reservationState) checkAdditionalHandoff(ctx context.Context, observed, until time.Time) error {
+	if !p.owner.currentDirectory() {
+		return ErrUnavailable
+	}
 	before := p.owner.now()
 	for {
 		p.mu.Lock()

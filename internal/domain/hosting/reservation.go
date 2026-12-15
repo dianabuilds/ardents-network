@@ -44,6 +44,15 @@ type reservationState struct {
 	additionErr      error
 }
 
+// ReserveAt requires the exact configured path as well as the open budget.
+// A plan cannot charge another budget merely because both declare a quota.
+func (owner *Budget) ReserveAt(ctx context.Context, root string, request ReservationRequest) (*Reservation, error) {
+	if owner == nil || owner.budgetState == nil || owner.root == nil || root != owner.root.Name() {
+		return nil, ErrUnavailable
+	}
+	return owner.Reserve(ctx, request)
+}
+
 // Reserve commits both work and termination before the caller may admit effects.
 // A deadline cannot cross this period; the caller still enforces its independent
 // original authority and byte/time limits. Low-watermark space is not lendable.
@@ -55,6 +64,9 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 	state, _, err := owner.transact(ctx, 0, func(state *checkedPeriod, now time.Time) error {
 		if cause := context.Cause(owner.uncertainty); cause != nil {
 			return cause
+		}
+		if !owner.currentDirectory() {
+			return ErrUnavailable
 		}
 		view := state.observation(now)
 		if view.Protect || view.Drain || !now.Before(request.WorkUntil) || request.HoldUntil.After(state.Policy.End) {
@@ -83,6 +95,9 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 		return nil, err
 	}
 	held := &Reservation{reservationState: &reservationState{issuer: owner, owner: *owner, workBytes: workBytes, terminationBytes: terminationBytes, request: request}}
+	if !owner.currentDirectory() {
+		return nil, errors.Join(ErrUnavailable, held.ReleaseJoined())
+	}
 	transferredAt := owner.now()
 	if ctx.Err() != nil || transferredAt.Before(state.Observed) || !transferredAt.Before(request.WorkUntil) {
 		return nil, errors.Join(ErrCapacity, ctx.Err(), held.ReleaseJoined())

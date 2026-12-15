@@ -252,6 +252,15 @@ making the successor eligible to activate. Missing confirmation at either
 step stops the supervisor. Never infer receipt from a later counter sample.
 A final activation still requires original coverage and current authority.
 
+Endpoint Funding supplies its configured root with the initial reservation.
+Hosting checks that path against the opened budget. For initial work and
+each additional reservation, Hosting compares the named directory with
+the pinned directory under the period lease and again before handoff.
+A missing or replaced directory refuses new work. Cleanup still uses
+the original descriptor, including withdrawal of a committed reservation
+that never reached its consumer. These checks cannot establish continuous
+exclusive custody between observations.
+
 One original channel holds one cumulative exposed refill borrower.
 Only the first addition supplies the return handle. Later charges increase
 that handle under the original lock. Separate channels never share a handle.

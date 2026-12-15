@@ -175,3 +175,59 @@ func TestFailedWriteReadbackDeniesIndependentSampleAndReopen(t *testing.T) {
 		t.Fatalf("Open with invalid journal = %v, %v", b, err)
 	}
 }
+
+func TestDirectoryChangeDuringReservationCommit(t *testing.T) {
+	for _, kind := range []string{"initial", "additional"} {
+		t.Run(kind, func(t *testing.T) {
+			root, reading, now := hostingFixture(t)
+			b := openHostingFixture(t, root, reading, now)
+			ctx := t.Context()
+			req := confirmationRequest(*now, 100)
+			var parent *Reservation
+			var err error
+			if kind == "additional" {
+				parent, err = b.Reserve(ctx, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			changed := false
+			b.syncFile = func(f *os.File) error {
+				stat, e := f.Stat()
+				if e != nil {
+					return e
+				}
+				if stat.IsDir() && !changed {
+					if e = os.Rename(root, root+".original"); e != nil {
+						return e
+					}
+					if e = os.Mkdir(root, 0700); e != nil {
+						return e
+					}
+					changed = true
+				}
+				return f.Sync()
+			}
+			var grant *Reservation
+			if parent == nil {
+				grant, err = b.Reserve(ctx, req)
+			} else {
+				grant, err = b.ReserveAdditionalJoint(ctx, parent, AdditionalReservationRequest{Work: JointTraffic{Tx: 10, Total: 10}})
+			}
+			if !changed || grant != nil || !errors.Is(err, ErrUnavailable) {
+				t.Fatal(changed, grant, err)
+			}
+			if parent != nil {
+				checkBoundCover(t, b, 110)
+				if err = parent.ReleaseJoined(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checkBoundCover(t, b, 0)
+			entries, err := os.ReadDir(root)
+			if err != nil || len(entries) != 0 {
+				t.Fatal("replacement modified", err)
+			}
+		})
+	}
+}

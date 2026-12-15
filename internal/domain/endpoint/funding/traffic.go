@@ -50,7 +50,7 @@ func (plan Plan) ReserveTraffic(ctx context.Context, budget *hosting.Budget, end
 		}
 		return TrafficReservation{}, nil
 	}
-	held, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: end, HoldUntil: end.Add(5 * time.Second)})
+	held, err := budget.ReserveAt(ctx, plan.HostingRoot, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: end, HoldUntil: end.Add(5 * time.Second)})
 	return TrafficReservation{budget: budget, held: held}, err
 }
 
