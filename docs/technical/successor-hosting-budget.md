@@ -213,6 +213,24 @@ in counter continuity never authorizes a return. Each measured byte
 remains spent. The operator's selected interfaces, counted directions
 and watermark stay unchanged.
 
+The same evidence rule requires control on both sides of every selected
+interface before a charge can occur. This includes incoming traffic before
+the provider counts it, independent senders and delayed transport traffic.
+An isolated socket owner must enforce a single physical transport limit.
+Each consumer has its own finite permission checked before work enters
+the queue. Neither a shared process identity nor a peer acknowledgement
+can confer that permission. Stop ordinary submissions against a retiring
+permission before protecting its final exchange. Pending writes, transport
+retries and acknowledgements must stay covered without borrowing another
+consumer's termination share. Replaying a request cannot reopen a limit.
+
+Only a physically joined portion with all charges accounted for can reduce
+outstanding work once. The period total never decreases. A missing control
+point, an uncertain debit or loss of continuity retains coverage. Current
+native providers therefore keep all exposed work through physical retirement.
+The original termination reservation remains until its own physical join,
+including when the final exchange fails.
+
 One original channel holds one cumulative exposed refill borrower.
 Only the first addition supplies the return handle. Later charges increase
 that handle under the original lock. Separate channels never share a handle.

@@ -418,11 +418,13 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 				}
 				finishRouteJoinPeers(t, peers, budgets)
 				if carry {
-					for i, v := range observePaidJoin(t, budgets) {
+					joined := observePaidJoin(t, budgets)
+					for i, v := range joined {
 						if v.ReservedBytes != 0 || v.UsedBytes < active[i].UsedBytes {
 							t.Fatal("joined release changed measured traffic", i, active[i], v)
 						}
 					}
+					checkTrafficAfterJoin(t, budgets, joined)
 				}
 				return
 			}
@@ -1396,6 +1398,33 @@ func finishRouteJoinPeers(t *testing.T, peers []*routeBootstrapPeer, budgets []s
 		closeErr := owner.Close()
 		if observeErr != nil || closeErr != nil || observation.ReservedBytes != 0 {
 			t.Fatal("JOIN retained Hosting", observeErr, closeErr, observation.ReservedBytes)
+		}
+	}
+}
+
+// All twelve provider periods count both directions on loopback after JOIN
+// retires. Concurrent traffic can raise the delta above the payload floor.
+func checkTrafficAfterJoin(t *testing.T, roots []string, joined []hosting.Observation) {
+	t.Helper()
+	socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	if err := socket.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	const size = 1024
+	var packet [size]byte
+	if n, err := socket.WriteTo(packet[:], socket.LocalAddr()); err != nil || n != size {
+		t.Fatal("unrelated datagram send", n, err)
+	}
+	if n, _, err := socket.ReadFrom(packet[:]); err != nil || n != size {
+		t.Fatal("unrelated datagram receive", n, err)
+	}
+	for i, v := range observePaidJoin(t, roots) {
+		if v.ReservedBytes != 0 || v.UsedBytes < joined[i].UsedBytes || v.UsedBytes-joined[i].UsedBytes < 2*size {
+			t.Fatal("post-JOIN provider traffic", i, joined[i], v)
 		}
 	}
 }

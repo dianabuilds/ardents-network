@@ -64,5 +64,15 @@ return at most once while retaining original work and termination coverage.
 No peer, role, elapsed time or aggregate delta can supply this proof.
 
 The [closed-link experiment](https://github.com/dianabuilds/ardents-network/blob/751240e3f/docs/research/records/r-179-transfer-funding.md#local-accounting-with-one-independently-joined-portion)
-demonstrates the condition only for that link. No current host adapter
+demonstrates the condition only for that link. On 2026-12-15 the Product Owner restricted
+staged return to managed links. An isolated owner must control the transport
+sockets and enforce one physical limit before charging in both directions
+on every selected interface, including unrelated traffic. A downstream
+receive filter acts too late. Neither an OS account nor an aggregate counter
+identifies the work of an individual consumer.
+
+Each consumer needs its own bounded local permission before queueing work.
+Sharing a transport never pools paid balances. Ordinary requests must not
+consume protected termination capacity. A controlled link is necessary but
+insufficient without the settlement proof above. No current host adapter
 qualifies. Keep exposed work reserved until normal physical retirement.
