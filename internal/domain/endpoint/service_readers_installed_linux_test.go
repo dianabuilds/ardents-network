@@ -13,6 +13,7 @@ import (
 const readerCount = 64
 
 type readerGroup struct {
+	bounded                                               atomic.Int32
 	abort                                                 chan struct{}
 	once                                                  sync.Once
 	setup                                                 sync.Mutex
@@ -38,6 +39,7 @@ func (g *readerGroup) await(t *testing.T, ctx context.Context, count *atomic.Int
 func runReaderGroup(t *testing.T, exchange func(*testing.T, *readerGroup)) {
 	g := &readerGroup{abort: make(chan struct{}), slots: make(chan struct{}, 4), ready: make(chan struct{}), start: make(chan struct{}), connected: make(chan struct{})}
 	t.Cleanup(func() {
+		fmt.Printf("SERVICE bounded=%d\n", g.bounded.Load())
 		fmt.Printf("SERVICE prepared=%d published=%d authenticated=%d delivered=%d joined=%d\n", g.prepared.Load(), g.published.Load(), g.authenticated.Load(), g.delivered.Load(), g.joined.Load())
 		if g.joined.Load() != readerCount {
 			t.Error("incomplete Service group")

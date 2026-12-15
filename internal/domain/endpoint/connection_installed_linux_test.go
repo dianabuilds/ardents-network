@@ -830,6 +830,14 @@ func runInstalledExchange(t *testing.T, carrier transport.CarrierProfile, timing
 		defer expiry.Stop()
 	}
 	readerEnd := end.Add(-5 * time.Second)
+	// Each worker starts before the cohort barrier. Its original authority
+	// can therefore end before the later Publication window.
+	if group != nil {
+		if bound, ok := readerOperation.Context().Deadline(); ok && readerEnd.After(bound) {
+			group.bounded.Add(1)
+			readerEnd = bound.UTC().Truncate(time.Second)
+		}
+	}
 	if authorityFault == "deadline" {
 		readerEnd = time.Now().Add(15 * time.Second).UTC().Truncate(time.Second)
 	}

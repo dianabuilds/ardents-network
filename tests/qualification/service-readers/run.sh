@@ -45,7 +45,7 @@ while systemctl is-active --quiet "$unit"; do sleep 2; done
 echo "SERVICE loopback=$(( $(loopback) - baseline ))"
 journalctl --sync
 journalctl --no-pager -q -o cat -u "$unit" >/run/results
-grep -Ex 'SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+' /run/results || true
+grep -Ex 'SERVICE bounded=[0-9]+|SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+' /run/results || true
 count() {
     echo "FAILURES $1=$(grep -icE "$2" /run/results || true)"
 }
