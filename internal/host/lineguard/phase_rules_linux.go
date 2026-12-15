@@ -25,7 +25,7 @@ func switchPhase(step phaseStep) error {
 	case revokeLine:
 		prior, next, chain = "finishing", "retired", "out"
 	default:
-		return unavailable
+		return errUnavailable
 	}
 	// Delete the exact predecessor and create its successor exclusively
 	// in the same transaction that consumes the preinstalled blocking chain.
@@ -51,7 +51,7 @@ func switchPhase(step phaseStep) error {
 			seq := r.Header.Seq
 			if seq < 2 || seq > 4 || r.Header.Type != syscall.NLMSG_ERROR || len(r.Data) < 20 || binary.NativeEndian.Uint32(r.Data) != 0 || binary.NativeEndian.Uint32(r.Data[12:]) != seq ||
 				binary.NativeEndian.Uint16(r.Data[8:]) != [3]uint16{0xa05, 0xa03, 0xa08}[seq-2] || seen&(1<<(seq-2)) != 0 {
-				return unavailable
+				return errUnavailable
 			}
 			seen |= 1 << (seq - 2)
 		}
@@ -92,7 +92,7 @@ func submit(msg []byte) (int, error) {
 		syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_SNDTIMEO, &tv) != nil ||
 		syscall.Sendto(fd, msg, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}) != nil {
 		_ = syscall.Close(fd)
-		return -1, unavailable
+		return -1, errUnavailable
 	}
 	return fd, nil
 }
@@ -101,7 +101,7 @@ func messages(fd int) ([]syscall.NetlinkMessage, error) {
 	n, _, flags, addr, e := syscall.Recvmsg(fd, b[:], nil, 0)
 	src, ok := addr.(*syscall.SockaddrNetlink)
 	if e != nil || flags&syscall.MSG_TRUNC != 0 || !ok || src.Pid != 0 || src.Groups != 0 || n < 16 {
-		return nil, unavailable
+		return nil, errUnavailable
 	}
 	return syscall.ParseNetlinkMessage(b[:n])
 }

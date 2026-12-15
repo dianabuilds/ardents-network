@@ -36,6 +36,14 @@ The supervisor and transport remain unprivileged. A malformed phase or
 unverifiable handoff keeps the generation covered. The first implementation
 consumes a single fresh pair once and refuses successor activation.
 
+The approved first Endpoint consumer is a single-use installed Reader.
+Acquire its private work permission before startup. Keep the same installed
+identity, worker confinement, signed destination, authentication and Source
+handoff. Claim one request before route setup. A second request, an
+incomplete activation or a replacement on this line must fail. Report local
+completion only after the request result, local framing, Route, worker and
+participant cleanup have all joined. Ordinary startup retains recovery.
+
 Only the transport owner may request termination coverage once per
 generation. Seal ordinary submissions across its consumers and drain
 their pending work before signaling protected termination. A directional

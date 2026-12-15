@@ -14,7 +14,7 @@ import (
 // The operator alone can apply the pre-provisioned kernel transition.
 func HoldTerminal(ctx context.Context, ready io.Writer) (err error) {
 	if ctx == nil || ready == nil || ctx.Done() == nil || ctx.Err() != nil {
-		return unavailable
+		return errUnavailable
 	}
 	lease, err := take()
 	if err != nil {
@@ -45,11 +45,11 @@ func HoldTerminal(ctx context.Context, ready io.Writer) (err error) {
 	}()
 	var fence [5]byte
 	if receive(operator, fence[:]) != nil || fence != [5]byte{4, 0, 0, 0, 1} || ctx.Err() != nil {
-		return errors.Join(ctx.Err(), unavailable)
+		return errors.Join(ctx.Err(), errUnavailable)
 	}
 	fence[0] = 5
 	if packet(operator, fence[:]) != nil || receive(operator, fence[:]) != nil || fence != [5]byte{6, 0, 0, 0, 1} || ctx.Err() != nil {
-		return errors.Join(ctx.Err(), unavailable)
+		return errors.Join(ctx.Err(), errUnavailable)
 	}
 	return nil
 }
@@ -57,14 +57,14 @@ func HoldTerminal(ctx context.Context, ready io.Writer) (err error) {
 func packetChannel(fd int) (*net.UnixConn, error) {
 	typ, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_TYPE)
 	if err != nil || typ != syscall.SOCK_SEQPACKET {
-		return nil, unavailable
+		return nil, errUnavailable
 	}
 	// Linux syscall renders the zero path of a socketpair as "@".
 	// Only the trusted launcher establishes exclusive descriptor custody.
 	addr, err := syscall.Getpeername(fd)
 	peer, ok := addr.(*syscall.SockaddrUnix)
 	if err != nil || !ok || peer.Name != "@" {
-		return nil, unavailable
+		return nil, errUnavailable
 	}
 	syscall.CloseOnExec(fd)
 	file := os.Stdin
@@ -72,19 +72,19 @@ func packetChannel(fd int) (*net.UnixConn, error) {
 		file = os.NewFile(uintptr(fd), "line phase")
 	}
 	if file == nil {
-		return nil, unavailable
+		return nil, errUnavailable
 	}
 	conn, err := net.FileConn(file)
 	if fd != 0 {
 		_ = file.Close()
 	}
 	if err != nil {
-		return nil, unavailable
+		return nil, errUnavailable
 	}
 	ch, ok := conn.(*net.UnixConn)
 	if !ok {
 		_ = conn.Close()
-		return nil, unavailable
+		return nil, errUnavailable
 	}
 	return ch, nil
 }
@@ -117,7 +117,7 @@ func terminalExchange(ctx context.Context, ready io.Writer, operator, owner *net
 	}
 	msg := read(operator)
 	if msg[0] != bindPhase || [4]byte(msg[1:]) == [4]byte{} {
-		return errors.Join(ctx.Err(), unavailable)
+		return errors.Join(ctx.Err(), errUnavailable)
 	}
 	send := func(c *net.UnixConn) bool {
 		if ctx.Err() != nil {
@@ -127,10 +127,10 @@ func terminalExchange(ctx context.Context, ready io.Writer, operator, owner *net
 		return err == nil && n == len(msg)
 	}
 	if !send(owner) {
-		return errors.Join(ctx.Err(), unavailable)
+		return errors.Join(ctx.Err(), errUnavailable)
 	}
 	if n, e := io.WriteString(ready, "LIVE\n"); e != nil || n != 5 {
-		return errors.Join(e, unavailable)
+		return errors.Join(e, errUnavailable)
 	}
 	// A lost operator must also interrupt a transport that never requests.
 	var readers sync.WaitGroup
@@ -152,21 +152,21 @@ func terminalExchange(ctx context.Context, ready io.Writer, operator, owner *net
 	msg[0] = requestTerminal
 	select {
 	case <-ack:
-		return errors.Join(ctx.Err(), unavailable)
+		return errors.Join(ctx.Err(), errUnavailable)
 	case got := <-request:
 		if got != msg {
-			return errors.Join(ctx.Err(), unavailable)
+			return errors.Join(ctx.Err(), errUnavailable)
 		}
 	}
 	if !send(operator) {
-		return errors.Join(ctx.Err(), unavailable)
+		return errors.Join(ctx.Err(), errUnavailable)
 	}
 	msg[0] = confirmTerminal
 	confirmation := <-ack
 	readers.Wait()
 	completed = true
 	if confirmation != msg || !send(owner) {
-		return errors.Join(ctx.Err(), unavailable)
+		return errors.Join(ctx.Err(), errUnavailable)
 	}
 	return nil
 }

@@ -6,14 +6,14 @@ import (
 	"io"
 )
 
-var unavailable = errors.New("managed line unavailable")
+var errUnavailable = errors.New("managed line unavailable")
 
 // Hold takes the original launcher descriptor and reports custody once.
 // Custody is not evidence of a particular tariff, packet or physical join.
 // The caller must terminate the process on every return.
 func Hold(ctx context.Context, ready io.Writer) error {
 	if ctx == nil || ready == nil || ctx.Done() == nil || ctx.Err() != nil {
-		return unavailable
+		return errUnavailable
 	}
 	lease, err := take()
 	if err != nil {
@@ -28,7 +28,7 @@ func hold(ctx context.Context, ready io.Writer, lease io.Closer) (err error) {
 		return ctx.Err()
 	}
 	if n, e := io.WriteString(ready, "LIVE\n"); e != nil || n != 5 {
-		return errors.Join(unavailable, e)
+		return errors.Join(errUnavailable, e)
 	}
 	<-ctx.Done()
 	return ctx.Err()

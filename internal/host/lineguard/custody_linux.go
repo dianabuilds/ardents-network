@@ -19,29 +19,31 @@ func take() (io.Closer, error) {
 	addr, err := syscall.Getsockname(fd)
 	nl, ok := addr.(*syscall.SockaddrNetlink)
 	if err != nil || !ok || nl.Pid != uint32(os.Getpid()) || nl.Groups != 0 {
-		return nil, unavailable
+		return nil, errUnavailable
 	}
 	syscall.CloseOnExec(fd)
 	file := os.NewFile(fd, "line control")
 	if file == nil {
-		return nil, unavailable
+		return nil, errUnavailable
 	}
 	proto, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_PROTOCOL)
 	if err != nil || proto != syscall.NETLINK_NETFILTER || !isolated() || !confirmed(fd) {
 		_ = file.Close()
-		return nil, unavailable
+		return nil, errUnavailable
 	}
 	return file, nil
 }
 
 // Require the prepared pair, its reciprocal indices, independent namespace,
 // no administrative identity and no remaining network capabilities.
-func isolated() bool {
+func isolated() bool { return unprivileged(false) && separatePair() }
+
+func unprivileged(endpoint bool) bool {
 	if os.Getuid() == 0 || os.Getuid() != os.Geteuid() || os.Getgid() == 0 || os.Getgid() != os.Getegid() {
 		return false
 	}
 	groups, err := os.Getgroups()
-	if err != nil || len(groups) != 0 {
+	if err != nil || len(groups) != 0 && !(endpoint && len(groups) == 1 && groups[0] == os.Getgid()) {
 		return false
 	}
 	status, err := os.ReadFile("/proc/self/status")
@@ -53,10 +55,10 @@ func isolated() bool {
 			return false
 		}
 	}
-	return separatePair()
+	return true
 }
 
-func separatePair() bool {
+func separateNamespace() bool {
 	target, err := os.Readlink("/proc/self/fd/4")
 	if err != nil || !strings.HasPrefix(target, "net:[") {
 		return false
@@ -67,6 +69,12 @@ func separatePair() bool {
 		return false
 	}
 	if syscall.Close(4) != nil {
+		return false
+	}
+	return true
+}
+func separatePair() bool {
+	if !separateNamespace() {
 		return false
 	}
 	list, e := net.Interfaces()

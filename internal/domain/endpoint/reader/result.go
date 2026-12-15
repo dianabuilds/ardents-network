@@ -3,6 +3,7 @@ package reader
 import (
 	"context"
 	"io"
+	"sync"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
 )
@@ -10,13 +11,15 @@ import (
 // resultStream owns the local duplex pipes and joined terminal result.
 // Execution owns the worker; Source owns authenticated network cleanup.
 type resultStream struct {
-	input   *io.PipeWriter
-	output  *io.PipeReader
-	cancel  context.CancelFunc
-	joined  chan struct{}
-	done    chan endpointstream.Outcome
-	err     error
-	cleanup error
+	input    *io.PipeWriter
+	output   *io.PipeReader
+	cancel   context.CancelFunc
+	joined   chan struct{}
+	done     chan endpointstream.Outcome
+	err      error
+	cleanup  error
+	finish   func(error)
+	finished sync.Once
 }
 
 func (stream *resultStream) Read(body []byte) (int, error)       { return stream.output.Read(body) }
@@ -41,5 +44,10 @@ func (stream *resultStream) Close() error {
 // with Close and the client's terminal Done outcome.
 func (stream *resultStream) JoinedCleanup() error {
 	<-stream.joined
+	// The local server requests this receipt after joining the local
+	// framing and outcome writer. Never stop it on the first directional EOF.
+	if stream.finish != nil {
+		stream.finished.Do(func() { stream.finish(stream.err) })
+	}
 	return stream.cleanup
 }

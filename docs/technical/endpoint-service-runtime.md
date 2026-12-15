@@ -1475,6 +1475,15 @@ replacement's control obligations.
 These physical lifetimes still require the coordinated recovery controller,
 authenticated generation commit and immediate replay before ordinary handoff.
 
+For a managed Reader the original manager keeps the exact installed
+command and provides the [private launch descriptors](successor-hosting-budget.md#fresh-managed-period).
+Only a reader-only declaration is eligible. Claim the first valid Target
+request before opening its route or launching its worker. Failed setup
+consumes this claim. The local server joins its framing and result writer
+before requesting the Reader cleanup receipt. That receipt also ends the
+one-shot participant. Keep the logical result separate from the physical
+cleanup error. Both must succeed before signaling a physical join.
+
 On a fresh [managed pair](successor-hosting-budget.md#fresh-managed-period),
 `OpenManagedStream` requires the original authenticated Attachment and
 continuous Execution contract. The trusted physical owner supplies one

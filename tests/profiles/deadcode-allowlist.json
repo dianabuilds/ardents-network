@@ -651,6 +651,7 @@
           "tests/e2e/node/processfixture.PinnedCommand",
           "tests/e2e/node/processfixture.PinnedOwnerTest",
           "tests/e2e/node/processfixture.ProcessBudget",
+          "tests/e2e/node/processfixture.ProcessBudgetOnPair",
           "tests/e2e/node/processfixture.ProcessBudgetWithCapacity",
           "tests/e2e/node/processfixture.RequireFailedStartupCleanup",
           "tests/e2e/node/processfixture.RequireIssuerRootsHeld",
@@ -669,6 +670,7 @@
           "tests/e2e/node/processfixture.launchRole",
           "tests/e2e/node/processfixture.nativeUnitCommand",
           "tests/e2e/node/processfixture.nodeEnvelope",
+          "tests/e2e/node/processfixture.processBudgetOn",
           "tests/e2e/node/processfixture.verifyPinnedCommand",
           "tests/e2e/node/processfixture.waitForRole",
           "tests/e2e/node/processfixture.writeOperationMarker",
@@ -744,6 +746,19 @@
       }
     ],
     "windows-amd64": [
+      {
+        "symbols": [
+          "internal/domain/connection.InitiatorSource.OpenManagedStream",
+          "internal/domain/connection.InitiatorSource.openStream",
+          "internal/domain/connection/transfer.NewManagedContinuous",
+          "internal/domain/connection/transfer.RecordWrite.WriteContinuous",
+          "internal/domain/connection/transfer.State.DataDrained"
+        ],
+        "classification": "Windows excludes installed Reader activation",
+        "rationale": "The original Linux Reader opens a continuous authenticated Source on an isolated pair. Windows refuses the installed launch before the Reader can run. Portable tests exercise the directional close and cancellation rules.",
+        "owner": "Service Connection and Endpoint Reader",
+        "retirement": "Remove each Windows entry when that platform reaches the corresponding Reader path or the owner retires it."
+      },
       {
         "symbols": [
           "internal/application/administration.drainMalformedTail",

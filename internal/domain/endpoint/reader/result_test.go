@@ -121,3 +121,28 @@ func TestResultStreamJoinedCleanupSeparatesPhysicalReceipt(t *testing.T) {
 		t.Fatal("repeated JoinedCleanup changed the retained receipt", err)
 	}
 }
+
+func TestLineStopsOnlyOnJoinedLocalReceipt(t *testing.T) {
+	logical := errors.New("unconfirmed terminal")
+	for _, failure := range []error{nil, logical} {
+		calls := 0
+		stream := &resultStream{joined: make(chan struct{}), err: failure, finish: func(err error) {
+			calls++
+			if err != failure {
+				t.Fatal("lost the actual outcome", err)
+			}
+		}}
+		close(stream.joined)
+		if stream.Close() != failure || calls != 0 {
+			t.Fatal("premature participant stop")
+		}
+		for range 2 {
+			if stream.JoinedCleanup() != nil {
+				t.Fatal("unexpected cleanup error")
+			}
+		}
+		if calls != 1 {
+			t.Fatal("completion signals", calls)
+		}
+	}
+}

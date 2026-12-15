@@ -191,3 +191,20 @@ func runManagedLine(ctx context.Context, args []string, out io.Writer) int {
 	}
 	return 0
 }
+
+type endpointLine interface {
+	Context() context.Context
+	PrepareTerminalContext(context.Context) error
+}
+
+func withEndpointLine(ctx context.Context, run func(endpointLine) error) (bool, error) {
+	port, work, err := lineguard.EndpointPort()
+	if err != nil {
+		return true, err
+	}
+	if port == nil {
+		return false, nil
+	}
+	defer port.Close()
+	return true, hosting.WithLine(ctx, port, work, func(line hosting.LineUse) error { return run(line) })
+}

@@ -43,6 +43,17 @@ type Progress struct {
 // root borrower joins. report renders public progress only; it supplies no
 // authority. The returned phase contains no paths, keys or remote identities.
 func Run(ctx context.Context, root string, report func(context.Context, Progress) error) (phase string, result error) {
+	return run(ctx, root, report, nil)
+}
+
+// RunLine is restricted to a single original Reader on a separate pair.
+func RunLine(ctx context.Context, root string, report func(context.Context, Progress) error, line endpointreader.Line) (string, error) {
+	if line == nil || line.Context() == nil || line.Context().Err() != nil {
+		return "installed-startup", ErrUnavailable
+	}
+	return run(ctx, root, report, line)
+}
+func run(ctx context.Context, root string, report func(context.Context, Progress) error, line endpointreader.Line) (phase string, result error) {
 	startupMeasurement := measurement.Begin(runtimeevent.EndpointStartup)
 	defer startupMeasurement.End()
 
@@ -64,6 +75,9 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 	plan, sourcePlan, err := Declarations(headlessRaw, sourceRaw)
 	if err != nil {
 		return phase, errors.Join(ErrUnavailable, err)
+	}
+	if line != nil && plan.Role != "reader" {
+		return phase, ErrUnavailable
 	}
 	local, err := installedLocalConfig(plan)
 	if err != nil {
@@ -246,7 +260,13 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 			cancel()
 			result = errors.Join(result, routes.Close())
 		}()
-		readerOwner := endpointreader.New(endpointreader.Config{Local: owner, Principal: local.Grants[0].Principal,
+		var finish func(error)
+		var completed chan error
+		if line != nil {
+			completed = make(chan error, 1)
+			finish = func(err error) { completed <- err; cancel() }
+		}
+		readerOwner := endpointreader.New(endpointreader.Config{Line: line, Finish: finish, Local: owner, Principal: local.Grants[0].Principal,
 			NetworkID: config.NetworkID, Authority: authority, Holder: holders["reader"], Check: ctx.Err, Plan: readerPlan, Parents: routes})
 		if plan.Role == "" {
 			phase = "administration-listener"
@@ -328,7 +348,16 @@ func Run(ctx context.Context, root string, report func(context.Context, Progress
 			renewal.Wait()
 		}()
 		startupMeasurement.End()
-		return "running", runParticipant(ctx, cancel, network.Wait, owner.Failed(), server, administrationFailure)
+		err = runParticipant(ctx, cancel, network.Wait, owner.Failed(), server, administrationFailure)
+		if line != nil {
+			select {
+			case outcome := <-completed:
+				err = errors.Join(err, outcome, line.Context().Err())
+			default:
+				err = errors.Join(err, ErrUnavailable)
+			}
+		}
+		return "running", err
 	}
 }
 

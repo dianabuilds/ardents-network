@@ -77,16 +77,6 @@ func (owner *AuthenticatedAttachment) OpenStream(contract executionruntime.Strea
 	return owner.openStream(contract, nil, nil, nil, nil)
 }
 
-// OpenManagedStream retains the original authenticated attachment on a
-// single-use line. Its physical owner joins the Stream before returning
-// the permission. No replacement can adopt an already sealed line.
-func (owner *AuthenticatedAttachment) OpenManagedStream(contract executionruntime.StreamContract, line transfer.TerminalBarrier) (*Stream, error) {
-	if line == nil {
-		return nil, errIntegrity
-	}
-	return owner.openStream(contract, nil, nil, nil, line)
-}
-
 func (owner *AuthenticatedAttachment) openStream(contract executionruntime.StreamContract, publisherRoute *publisherRecoveryRoute, initiatorRoute *InitiatorSource, replay *ReplayBudget, line transfer.TerminalBarrier) (*Stream, error) {
 	if owner == nil || owner.self != owner {
 		return nil, errIntegrity
@@ -108,7 +98,7 @@ func (owner *AuthenticatedAttachment) openStream(contract executionruntime.Strea
 	newFlow := transfer.New
 	if line != nil {
 		lineCtx = line.Context()
-		if lineCtx == nil || lineCtx.Err() != nil || !continuous || publisherRoute != nil || initiatorRoute != nil {
+		if lineCtx == nil || lineCtx.Err() != nil || !continuous || publisherRoute != nil || initiatorRoute == nil || replay != nil {
 			return nil, errIntegrity
 		}
 		newFlow = func(g, a, b uint64) (*transfer.State, error) { return transfer.NewManagedContinuous(g, a, b, line) }
@@ -160,6 +150,11 @@ func (owner *AuthenticatedAttachment) openStream(contract executionruntime.Strea
 				initiatorRoute.mu.Unlock()
 				cancel()
 				return errors.Join(errIntegrity, err)
+			}
+			// Keep Source ownership and the handoff checks, but never
+			// schedule a replacement on a one-use line.
+			if lineCtx != nil {
+				stream.initiatorRoute = nil
 			}
 			initiatorRoute.stream = stream
 			initiatorRoute.mu.Unlock()

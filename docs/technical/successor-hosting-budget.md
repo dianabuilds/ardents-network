@@ -272,6 +272,16 @@ Keep the original launcher outside the control exchange after startup.
   Hosting persists generation 1, the namespace,
   opening boot and interface counters, policy and bounds before activation.
   The separate schema is `ardents-hosting-managed-pair-v1`.
+- For one installed Reader, the trusted manager passes the private
+  connected sequenced packet socket on 3 and original network namespace
+  on 4. Use the exact process ID in `LISTEN_PID`, `LISTEN_FDS=2` and
+  `LISTEN_FDNAMES=ardents-line-<work>:ardents-origin`. The positive decimal
+  work amount must match the assigned share. No activation variables
+  selects ordinary startup. Partial activation fails closed. Keep the
+  Endpoint unprivileged and its address family restrictions intact. It
+  checks the current interface inventory and reciprocal pair through procfs
+  and sysfs. The provisioner must ensure exclusive descriptor custody and
+  a matching sysfs mount. The launcher supplies no Service authority.
 - `hosting.WithLine` admits an original physical owner before socket use.
   Its private records are operation, big-endian sequence and byte count
   (1 + 8 + 8 bytes). Work, done, drain and joined are 1 through 4.

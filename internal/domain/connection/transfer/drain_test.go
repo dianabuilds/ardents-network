@@ -110,7 +110,11 @@ func TestTerminalRefusalDoesNotWriteOrRetry(t *testing.T) {
 		if change {
 			rec.Terminal.Offset++
 		}
-		if ticket.WriteContinuous(t.Context(), &out, rec) == nil || ticket.WriteContinuous(t.Context(), &out, rec) == nil || out.Len() != 0 || (change && probe.calls != 0) || (!change && probe.calls != 1) {
+		if ticket.WriteContinuous(t.Context(), &out, rec) == nil || out.Len() != 0 {
+			t.Fatal("first write did not refuse cleanly", change)
+		}
+		calls := probe.calls
+		if ticket.WriteContinuous(t.Context(), &out, rec) == nil || probe.calls != calls || out.Len() != 0 || (change && probe.calls != 0) || (!change && probe.calls != 1) {
 			t.Fatal("unbound terminal", change, probe.calls)
 		}
 	}

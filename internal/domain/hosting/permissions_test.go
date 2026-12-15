@@ -20,7 +20,10 @@ func lanePacket(op byte, seq, amount uint64) (b [17]byte) {
 func TestLinePermissionIsBounded(t *testing.T) {
 	a, b := lane{remaining: 8}, lane{remaining: 12}
 	take := lanePacket(lineWork, 1, 8)
-	if a.accept(take) != nil || a.accept(take) != nil || a.remaining != 0 || b.remaining != 12 {
+	if err := a.accept(take); err != nil || a.remaining != 0 || b.remaining != 12 {
+		t.Fatal("initial debit", err, a.remaining, b.remaining)
+	}
+	if a.accept(take) != nil || a.remaining != 0 || b.remaining != 12 {
 		t.Fatal("duplicate debit")
 	}
 	if a.accept(lanePacket(lineWork, 1, 7)) == nil || a.accept(lanePacket(lineDrain, 2, 0)) == nil || a.accept(lanePacket(lineJoin, 2, 0)) == nil {
