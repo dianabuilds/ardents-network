@@ -62,7 +62,7 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 	}
 	p := original.reservationState
 	p.mu.Lock()
-	if p.owner != owner || p.parent != nil || p.released || p.sealed || p.request.Termination == (Traffic{}) || p.additionErr != nil || p.borrowers == math.MaxUint64 {
+	if p.issuer != owner || p.owner.budgetState != owner.budgetState || p.parent != nil || p.released || p.sealed || p.request.Termination == (Traffic{}) || p.additionErr != nil || p.borrowers == math.MaxUint64 {
 		p.mu.Unlock()
 		return nil, ErrUnavailable
 	}
@@ -104,7 +104,7 @@ func (owner *Budget) ReserveAdditionalJoint(ctx context.Context, original *Reser
 		return nil, err
 	}
 	p.borrowers++
-	addition := &Reservation{reservationState: &reservationState{owner: owner, workBytes: reserved, parent: p,
+	addition := &Reservation{reservationState: &reservationState{owner: p.owner, workBytes: reserved, parent: p,
 		request: ReservationRequest{Work: Traffic{Tx: additional.Work.Tx, Rx: additional.Work.Rx}, WorkUntil: request.WorkUntil, HoldUntil: request.HoldUntil}}}
 	p.mu.Unlock()
 	handoffErr := p.checkAdditionalHandoff(ctx, state.Observed, request.WorkUntil)
@@ -164,7 +164,8 @@ func (owner *Budget) ReserveRefill(ctx context.Context, original *Reservation, w
 				result = next.ReleaseJoined()
 				return
 			}
-			p := original.reservationState
+			// The borrower already pins its parent. The caller may reuse original.
+			p := next.parent
 			p.mu.Lock()
 			defer p.mu.Unlock()
 			// Even a sealed original must keep this already transferred debit.

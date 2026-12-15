@@ -156,6 +156,12 @@ Policy is immutable period input; Traffic and Snapshot are value facts.
 Reservation is an opaque lifecycle handle into that aggregate, not another
 aggregate or an independently renewable allowance. Copies share closure and
 release state. Independently opened owners share the filesystem transaction.
+Each reservation pins the open budget state for all returns, including
+detached termination. Additional work requires the issuing handle and that
+same open state. A pending refill resolves against its captured parent.
+Reusing a variable for a different reservation or open budget cannot
+redirect a return or transfer an outstanding debit to another consumer.
+Callers must still synchronize access to their own variables.
 
 Reserve takes Work, Termination, WorkUntil and HoldUntil. WorkUntil must still
 be in the future when the committed reservation is handed out. HoldUntil must

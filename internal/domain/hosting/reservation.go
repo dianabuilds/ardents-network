@@ -23,8 +23,11 @@ type ReservationRequest struct {
 type Reservation struct{ *reservationState }
 
 type reservationState struct {
-	mu    sync.Mutex
-	owner *Budget
+	mu sync.Mutex
+	// Keep the issuing handle for identity only. All operations use the
+	// captured open state, even if the caller later reuses its Budget slot.
+	issuer *Budget
+	owner  Budget
 	// These are independent physical obligations. Only an interface
 	// measurement changes usage. A joined addition never becomes original
 	// work or termination capacity.
@@ -79,7 +82,7 @@ func (owner *Budget) Reserve(ctx context.Context, request ReservationRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	held := &Reservation{reservationState: &reservationState{owner: owner, workBytes: workBytes, terminationBytes: terminationBytes, request: request}}
+	held := &Reservation{reservationState: &reservationState{issuer: owner, owner: *owner, workBytes: workBytes, terminationBytes: terminationBytes, request: request}}
 	transferredAt := owner.now()
 	if ctx.Err() != nil || transferredAt.Before(state.Observed) || !transferredAt.Before(request.WorkUntil) {
 		return nil, errors.Join(ErrCapacity, ctx.Err(), held.ReleaseJoined())
