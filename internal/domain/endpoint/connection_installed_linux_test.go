@@ -556,7 +556,7 @@ func runInstalledExchange(t *testing.T, carrier transport.CarrierProfile, timing
 	var expectedPublisherClose error
 	var expectedSourceClose, expectedPublicationClose error
 	f, reservations, certificates := installedPublisherNetwork(t, carrier, sourceLoss || publisherSourceLoss)
-	receiverEvidence := &installedReceiverEvidence{verifyReopen: reopen, guestLoopback: group != nil}
+	receiverEvidence := &installedReceiverEvidence{verifyReopen: reopen, cohort: group}
 	var smoke *installedRecoverySpends
 	if timing == acceptedRequestRecovery {
 		smoke = &installedRecoverySpends{}
@@ -710,7 +710,7 @@ func runInstalledExchange(t *testing.T, carrier transport.CarrierProfile, timing
 	budget := processfixture.ProcessBudget
 	lifetime := 65 * time.Second
 	if group != nil {
-		budget = guestBudget
+		budget = group.guestBudget
 		lifetime = admission.RegistrationClass.Lifetime()
 		publisherStock = installedConnectionPublisherStock(t, publisherNetwork)
 		prepared = installedReaderStock(t, readerNetwork, 6, false, false)
@@ -847,7 +847,7 @@ func runInstalledExchange(t *testing.T, carrier transport.CarrierProfile, timing
 	}
 	source := installedConnectionInitiatorObserved(t, readerNetwork, readerOperation, link, readerEnd, readerObservation, installedReaderRecoveryStock{
 		expectCancellation: expectedCancellation, loseSource: sourceLoss, separateSource: sourceLoss || publisherSourceLoss,
-		reserveSource: recoveryStock, exhausted: stockLoss, expectedClose: sourceExpectedClose, prepared: prepared})
+		reserveSource: recoveryStock, exhausted: stockLoss, expectedClose: sourceExpectedClose, prepared: prepared, cohort: group})
 	// This Text-worker qualification uses the same bounded record profile on
 	// both sides. The ordinary CLI byte stream has its own installed profile.
 	const textDirectionalLimit = 4 << 20
@@ -871,6 +871,9 @@ func runInstalledExchange(t *testing.T, carrier transport.CarrierProfile, timing
 	defer cancelSetupCaller()
 	go func() {
 		stream, err := publisher.NextStream(setupCaller, publisherContract)
+		if group != nil && err != nil && setupCaller.Err() == nil {
+			t.Log("Publisher acquisition failed", err)
+		}
 		incoming <- accepted{stream, err}
 	}()
 	waited := false
@@ -1493,6 +1496,7 @@ func installedConnectionPublisherStock(t *testing.T, f *networkAdmissionFixture,
 }
 
 type installedReaderRecoveryStock struct {
+	cohort             *readerGroup
 	prepared           *stock.Owner
 	expectCancellation bool
 	loseSource         bool
@@ -1539,7 +1543,7 @@ func installedConnectionInitiatorObserved(t *testing.T, f *networkAdmissionFixtu
 	})
 	budgetFor := processfixture.ProcessBudget
 	if recovery.prepared != nil {
-		budgetFor = guestBudget
+		budgetFor = recovery.cohort.guestBudget
 	}
 	hostingRoot := budgetFor(t)
 	budget, err := hosting.Open(hostingRoot)
@@ -1681,10 +1685,10 @@ func installedReaderStock(t *testing.T, f *networkAdmissionFixture, forwardLimit
 }
 
 // The guest driver validates lo before systemd restricts address families.
-func guestBudget(t testing.TB) string {
+func (g *readerGroup) guestBudget(t testing.TB) string {
 	root := filepath.Join(t.TempDir(), "budget")
 	start := time.Now().UTC().Truncate(time.Hour)
-	if err := hosting.Initialize(root, hosting.Policy{Provider: "Route process test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: 100, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
+	if err := hosting.Initialize(root, hosting.Policy{Provider: "Route process test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: g.capacity, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
 		t.Fatal(err)
 	}
 	return root
@@ -1693,7 +1697,17 @@ func guestBudget(t testing.TB) string {
 func TestInstalledServiceReaders(t *testing.T) {
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
-			runReaderGroup(t, func(t *testing.T, g *readerGroup) { runInstalledExchange(t, carrier, "", g) })
+			for _, profile := range []struct {
+				name     string
+				capacity uint64
+			}{
+				{"base", 100},
+				{"shared", 100 + (20*readerCount*512000+(1<<20)-1)/(1<<20)},
+			} {
+				t.Run(profile.name, func(t *testing.T) {
+					runReaderGroup(t, profile.capacity, func(t *testing.T, g *readerGroup) { runInstalledExchange(t, carrier, "", g) })
+				})
+			}
 		})
 	}
 }

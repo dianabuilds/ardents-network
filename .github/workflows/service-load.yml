@@ -16,6 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         carrier: [tcp-tls, quic]
+        budget: [base, shared]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -31,4 +32,4 @@ jobs:
           sudo apt-get update -qq
           sudo make tools-install TEST_VM_TOOLS_ONLY=1 ARDENTS_TEST_VM_AGENT_UPDATE=1
       - name: Run one Carrier in a fresh guest
-        run: bash tests/qualification/service-readers/check.sh ${{ matrix.carrier }}
+        run: bash tests/qualification/service-readers/check.sh ${{ matrix.carrier }} ${{ matrix.budget }}

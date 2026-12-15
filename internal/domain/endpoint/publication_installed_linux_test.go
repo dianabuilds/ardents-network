@@ -581,7 +581,7 @@ type installedReceiverEvidence struct {
 	verifyReopen      bool
 	recovery          *installedRecoverySpends
 	afterJoin         []func() int
-	guestLoopback     bool
+	cohort            *readerGroup
 	sharedLoopbackMiB uint64
 }
 
@@ -628,8 +628,8 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 			}
 		})
 		var budgetRoot string
-		if evidence != nil && evidence.guestLoopback {
-			budgetRoot = guestBudget(t)
+		if evidence != nil && evidence.cohort != nil {
+			budgetRoot = evidence.cohort.guestBudget(t)
 		} else if evidence != nil && evidence.sharedLoopbackMiB > 0 {
 			budgetRoot = processfixture.ProcessBudgetWithCapacity(t, evidence.sharedLoopbackMiB)
 		} else {
@@ -767,11 +767,28 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 					return holdRouteIssuerReservation(channel, held)
 				}
 				release, err := networkTestReservation(t, budget, channel.Hello.Deadline)
+				if evidence != nil && evidence.cohort != nil && errors.Is(err, hosting.ErrCapacity) {
+					evidence.cohort.refused.Add(1)
+				}
 				if err != nil {
 					return nil, err
 				}
 				return channel.HoldReservation(release)
 			})
+		}
+		if evidence != nil && evidence.cohort != nil {
+			admit := config.Admit
+			config.Admit = func(ctx context.Context, channel receiver.Channel, raw []byte) (receiving.Grant, error) {
+				grant, err := admit(ctx, channel, raw)
+				if channel.Hello.Purpose == ardp.PurposeDataJoin {
+					if err == nil {
+						evidence.cohort.admitted.Add(1)
+					} else {
+						evidence.cohort.denied.Add(1)
+					}
+				}
+				return grant, err
+			}
 		}
 		if evidence != nil && evidence.verifyReopen {
 			record, verify := processfixture.ObserveInstalledReceivingReopen(t, spendRoot, binding, receiverObservation, owner, budgetRoot, budget,

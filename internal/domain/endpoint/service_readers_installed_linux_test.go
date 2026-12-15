@@ -13,6 +13,8 @@ import (
 const readerCount = 64
 
 type readerGroup struct {
+	capacity                                              uint64
+	refused, admitted, denied                             atomic.Int32
 	bounded                                               atomic.Int32
 	abort                                                 chan struct{}
 	once                                                  sync.Once
@@ -36,9 +38,10 @@ func (g *readerGroup) await(t *testing.T, ctx context.Context, count *atomic.Int
 	}
 }
 
-func runReaderGroup(t *testing.T, exchange func(*testing.T, *readerGroup)) {
-	g := &readerGroup{abort: make(chan struct{}), slots: make(chan struct{}, 4), ready: make(chan struct{}), start: make(chan struct{}), connected: make(chan struct{})}
+func runReaderGroup(t *testing.T, capacity uint64, exchange func(*testing.T, *readerGroup)) {
+	g := &readerGroup{capacity: capacity, abort: make(chan struct{}), slots: make(chan struct{}, 4), ready: make(chan struct{}), start: make(chan struct{}), connected: make(chan struct{})}
 	t.Cleanup(func() {
+		fmt.Printf("SERVICE capacity=%d refused=%d admitted=%d denied=%d\n", g.capacity, g.refused.Load(), g.admitted.Load(), g.denied.Load())
 		fmt.Printf("SERVICE bounded=%d\n", g.bounded.Load())
 		fmt.Printf("SERVICE prepared=%d published=%d authenticated=%d delivered=%d joined=%d\n", g.prepared.Load(), g.published.Load(), g.authenticated.Load(), g.delivered.Load(), g.joined.Load())
 		if g.joined.Load() != readerCount {

@@ -9,6 +9,8 @@ test ! -e /etc/ardents
 sha256sum --quiet -c hashes
 ip -o link show up dev lo | grep -q LOOPBACK
 ip -o -4 address show dev lo | grep -q ' inet 127[.]0[.]0[.]1/'
+budget=$(cat budget)
+case "$budget" in base|shared) ;; *) exit 2;; esac
 profile=$(cat carrier)
 case "$profile" in tcp-tls|quic) ;; *) exit 2;; esac
 
@@ -30,7 +32,7 @@ install -Dm644 manifest /etc/ardents/text-worker-artifact.json
 
 unit=ardents-endpoint.service
 program=/usr/lib/ardents/qualification/execution-command.test
-pattern="^TestInstalledServiceReaders$/^ardents-carrier-$profile-v2$"
+pattern="^TestInstalledServiceReaders$/^ardents-carrier-$profile-v2$/^$budget$"
 sed -e '/^ReadWritePaths=/d' \
     -e "s|^ExecStart=.*|ExecStart=$program -test.run=$pattern -test.parallel=64 -test.timeout=30m|" \
     "$unit" >"/run/systemd/system/$unit"
@@ -45,7 +47,7 @@ while systemctl is-active --quiet "$unit"; do sleep 2; done
 echo "SERVICE loopback=$(( $(loopback) - baseline ))"
 journalctl --sync
 journalctl --no-pager -q -o cat -u "$unit" >/run/results
-grep -Ex 'SERVICE bounded=[0-9]+|SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+' /run/results || true
+grep -Ex 'SERVICE capacity=[0-9]+ refused=[0-9]+ admitted=[0-9]+ denied=[0-9]+|SERVICE bounded=[0-9]+|SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+' /run/results || true
 count() {
     echo "FAILURES $1=$(grep -icE "$2" /run/results || true)"
 }

@@ -4543,8 +4543,12 @@ its separately selected environment; a portable refusal cannot replace it.
 ### Synchronized installed Service readers
 
 The optional [KVM profile](../../tests/qualification/service-readers/check.sh)
-runs from the repository root with Bash and one argument, `tcp-tls` or
-`quic`. It requires an Ubuntu amd64 runner with KVM access and the VM tools
+runs from the repository root with Bash, a Carrier (`tcp-tls` or
+`quic`) and a budget profile. The `base` control retains 100 MiB. The
+`shared` control uses the installed journey formula of 100 MiB plus 20 times
+the combined offered payload, rounded up to MiB (725 MiB total). Each runs
+in a separate guest and must pass independently. Both count receiver
+reservation refusals and accepted and denied JOIN presentations. It requires an Ubuntu amd64 runner with KVM access and the VM tools
 from `make tools-install TEST_VM_TOOLS_ONLY=1`. The Service readers workflow
 also accepts an explicit `[service-kvm]` commit marker on the candidate branch
 before manual dispatch becomes available. It has no release or gate authority.
