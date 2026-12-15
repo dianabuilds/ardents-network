@@ -23,8 +23,14 @@ type hostingResult struct {
 }
 
 func runHosting(ctx context.Context, args []string, out, diagnostic io.Writer) int {
-	if len(args) == 1 && args[0] == "guard" {
-		if err := lineguard.Hold(ctx, out); err != nil {
+	if len(args) > 0 && args[0] == "guard" {
+		hold := lineguard.Hold
+		if len(args) == 2 && args[1] == "--terminal" {
+			hold = lineguard.HoldTerminal
+		} else if len(args) != 1 {
+			return 2
+		}
+		if err := hold(ctx, out); err != nil {
 			if errors.Is(err, context.Canceled) {
 				return 130
 			}

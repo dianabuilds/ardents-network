@@ -26,6 +26,14 @@ join. Admission owns rights and Hosting alone decides coverage and return.
 Loss of supervision stops work with coverage retained. A process identity
 or successful socket close cannot substitute for independent enforcement.
 
+Only the transport owner may request termination coverage once per
+generation. Seal ordinary submissions across its consumers and drain
+their pending work before signaling the first prepared terminal write.
+The supervisor checks the original generation and waits for confirmation
+of the operator's one-use transition before acknowledging the owner.
+A signal conveys no content or paid rights. Missing confirmation stops
+the exchange and retains coverage. It cannot prove a physical join.
+
 Hosting commits a non-repeating local generation high-water mark together
 with coverage before activation. Bind it to the original line and period.
 A single surviving supervisor must independently verify and consume the exact

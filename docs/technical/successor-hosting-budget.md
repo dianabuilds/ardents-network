@@ -189,6 +189,37 @@ unexpected byte or read failure. Never use data on this shared pipe to
 broadcast a command. Each receiver joins its own watcher on exit.
 Readiness, silence and cancellation confer no accounting authority.
 
+For one generation, `hosting guard --terminal` also takes two private
+connected Linux Unix-domain sequenced packet pairs. The operator supplies
+its end on standard input and the sole transport owner's end on descriptor
+5. The other ends stay with those principals. Provision fresh exclusive
+pairs for this generation only. A shared user ID cannot establish custody.
+
+Each packet carries a one-byte operation and the same nonzero four-byte
+big-endian local generation. The operator binds it (1) from existing
+coverage. The guard forwards it to the transport owner before reporting
+readiness. Only after all ordinary submissions stop, outstanding sends
+drain and a terminal write is prepared may the owner request (2). The
+guard verifies the generation and forwards that request once. The operator
+must independently consume the original work phase and apply only the
+pre-reserved termination limit before confirming (3). The guard checks
+and forwards that confirmation once. Missing or mismatched confirmation
+never permits sending the terminal write or reclaiming coverage. No
+amount, role identity, payload or Connection generation crosses these pairs.
+
+The operator keeps its channel open until the guard is stopped. Loss of
+that channel ends supervision, including after transition. On Connection,
+local Data drain requires closed input, no active Data writer and no
+unsent or replay work for this Attachment. The last cumulative ACK can
+arrive before a writer returns or wait for Terminal on a partial batch.
+Neither event substitutes for drain. Handle failure or replacement before
+acting on this observation. Peer receipts and the final physical join
+remain mandatory for settlement.
+
+The command cannot determine whether a transport has drained. The operator
+and the exclusive transport owner must enforce these preconditions. The
+guard does not install rules, change Hosting balances or authorize release.
+
 The operator is trusted for the rule contents, topology and exclusive
 custody. Interface indices and message headers cannot prove those facts.
 A guard receipt cannot authorize a managed journal or turn an ordinary
