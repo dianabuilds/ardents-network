@@ -13,7 +13,7 @@ go build -buildvcs=false -trimpath -o "$payload/lifetime" ./cmd/ardents-worker-l
 cp packaging/document-worker/* "$payload/"
 cp tests/qualification/service-readers/run.sh "$payload/"
 echo "$1" >"$payload/carrier"
-case "$2" in base|shared) echo "$2" >"$payload/budget";; *) exit 2;; esac
+case "$2" in base|shared|provider) echo "$2" >"$payload/budget";; *) exit 2;; esac
 (
     cd "$payload"
     python3 - <<'PY'
@@ -44,5 +44,5 @@ python3 scripts/test-ubuntu-vm.py --image "$scratch/base.img" --accelerator kvm 
     --sha256 ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2 \
     --utc 2026-12-15T08:03:00Z --timeout-seconds 2100 --payload "$payload" \
     --log "$scratch/serial" || status=$?
-tr -d '\r' <"$scratch/serial" | grep -aEx 'SERVICE capacity=[0-9]+ refused=[0-9]+ admitted=[0-9]+ denied=[0-9]+|SERVICE bounded=[0-9]+|SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+|SERVICE loopback=[0-9]+|SITE line=[0-9]+ count=[0-9]+|FAILURES (refused|introduction|join|source|limit|authority|setup|request|terminal|capacity|timeout|worker|memory)=[0-9]+' || exit 1
+tr -d '\r' <"$scratch/serial" | grep -aEx 'SERVICE used=[0-9]+ held=[0-9]+|SERVICE capacity=[0-9]+ refused=[0-9]+ admitted=[0-9]+ denied=[0-9]+|SERVICE bounded=[0-9]+|SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+|SERVICE loopback=[0-9]+|SITE line=[0-9]+ count=[0-9]+|FAILURES (refused|introduction|join|source|limit|authority|setup|request|terminal|capacity|timeout|worker|memory)=[0-9]+' || exit 1
 exit "$status"

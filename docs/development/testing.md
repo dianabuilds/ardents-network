@@ -4548,7 +4548,11 @@ runs from the repository root with Bash, a Carrier (`tcp-tls` or
 `shared` control uses the installed journey formula of 100 MiB plus 20 times
 the combined offered payload, rounded up to MiB (725 MiB total). Each runs
 in a separate guest and must pass independently. Both count receiver
-reservation refusals and accepted and denied JOIN presentations. It requires an Ubuntu amd64 runner with KVM access and the VM tools
+reservation refusals and accepted and denied JOIN presentations.
+The `provider` profile uses a single 6400 MiB journal (100 MiB per offered
+pair pooled before startup), reopened after all cleanup to check measured
+use, available bytes and zero held bytes. The `[provider-kvm]` marker selects
+this profile alone. It cannot qualify either separate-root control. It requires an Ubuntu amd64 runner with KVM access and the VM tools
 from `make tools-install TEST_VM_TOOLS_ONLY=1`. The Service readers workflow
 also accepts an explicit `[service-kvm]` commit marker on the candidate branch
 before manual dispatch becomes available. It has no release or gate authority.
@@ -4556,8 +4560,8 @@ before manual dispatch becomes available. It has no release or gate authority.
 A disposable four-vCPU guest runs one Endpoint test process under the packaged
 confinement with private temporary roots and separate installed worker jobs.
 The guest validates loopback before confinement. Each of 64 pairs prepares
-its own Network, stock, receiver set and Hosting journals on that shared
-interface. Publication concurrency is four. All Readers start together after
+its own Network, stock and receiver set on that shared interface. Only the
+base and shared controls use independent Hosting journals. Publication concurrency is four. All Readers start together after
 publication. Both sides must authenticate within a 25-second cohort window
 from the first authenticated pair before any Application request proceeds.
 Reader setup retains its 60-second bound. Each pair verifies 512000 response

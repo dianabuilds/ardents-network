@@ -9,14 +9,14 @@ permissions:
 
 jobs:
   readers:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[service-kvm]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[service-kvm]') || contains(github.event.head_commit.message, '[provider-kvm]')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         carrier: [tcp-tls, quic]
-        budget: [base, shared]
+        budget: ${{ fromJSON(contains(github.event.head_commit.message, '[provider-kvm]') && '["provider"]' || '["base","shared","provider"]') }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:

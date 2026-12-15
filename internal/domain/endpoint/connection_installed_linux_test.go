@@ -1686,6 +1686,9 @@ func installedReaderStock(t *testing.T, f *networkAdmissionFixture, forwardLimit
 
 // The guest driver validates lo before systemd restricts address families.
 func (g *readerGroup) guestBudget(t testing.TB) string {
+	if g.root != "" {
+		return g.root
+	}
 	root := filepath.Join(t.TempDir(), "budget")
 	start := time.Now().UTC().Truncate(time.Hour)
 	if err := hosting.Initialize(root, hosting.Policy{Provider: "Route process test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: g.capacity, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
@@ -1701,13 +1704,33 @@ func TestInstalledServiceReaders(t *testing.T) {
 				name     string
 				capacity uint64
 			}{
+				{"provider", 100 * readerCount},
 				{"base", 100},
 				{"shared", 100 + (20*readerCount*512000+(1<<20)-1)/(1<<20)},
 			} {
 				t.Run(profile.name, func(t *testing.T) {
-					runReaderGroup(t, profile.capacity, func(t *testing.T, g *readerGroup) { runInstalledExchange(t, carrier, "", g) })
+					runReaderGroup(t, profile.capacity, profile.name == "provider", func(t *testing.T, g *readerGroup) { runInstalledExchange(t, carrier, "", g) })
 				})
 			}
 		})
+	}
+}
+
+// Run after every subtest and its cleanup, with a fresh handle on the
+// original journal. Each process handle closes before this inspection.
+func (g *readerGroup) inspectProvider(t *testing.T) {
+	budget, err := hosting.Open(g.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	observed, err := budget.Observe(ctx)
+	if err := errors.Join(err, budget.Close()); err != nil {
+		t.Fatal(err)
+	}
+	g.used, g.held = observed.UsedBytes, observed.ReservedBytes
+	if g.used == 0 || g.held != 0 || observed.Protect || observed.Drain || g.used+observed.RemainingBytes != g.capacity<<20 {
+		t.Error("incomplete provider settlement")
 	}
 }
