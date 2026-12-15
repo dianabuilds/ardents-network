@@ -10,6 +10,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/telemetry"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
+	"github.com/dianabuilds/ardents-network/internal/host/lineguard"
 )
 
 type hostingResult struct {
@@ -22,6 +23,15 @@ type hostingResult struct {
 }
 
 func runHosting(ctx context.Context, args []string, out, diagnostic io.Writer) int {
+	if len(args) == 1 && args[0] == "guard" {
+		if err := lineguard.Hold(ctx, out); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return 130
+			}
+			return 1
+		}
+		return 0
+	}
 	r := hostingResult{Operation: "hosting", Phase: "input", Outcome: "invalid-input"}
 	write := func() int {
 		code := 1

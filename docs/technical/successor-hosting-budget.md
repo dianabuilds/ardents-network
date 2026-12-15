@@ -149,6 +149,44 @@ contain only the command's operation, phase and outcome. Successful Hosting
 results survive collector failure. With no collector, diagnostics stay on
 stderr and no exporter is created.
 
+### Managed Linux line custody
+
+[ADR-0142](../adr/0142-bind-managed-hosting-periods.md) permits only a
+pre-isolated Linux pair for the first managed profile. The separate
+`ardents-next hosting guard` process holds the lifetime of an existing
+kernel gate. It has no configuration, collector, listener, traffic socket,
+Route keys, journal or right to issue work. Only a trusted local operator
+can prepare the pair. Ordinary Hosting commands never select it.
+
+The operator exclusively provisions both arms and the private namespace,
+the permanent fail-closed rules, the pre-queue ceiling and termination
+protection. It excludes other privileged writers, descriptor copies and
+other sources of the local packet stamp. In the launcher process, create
+the independent lifetime gate in one batch. Transfer by exec under a
+dedicated unprivileged identity with empty supplementary groups, no active,
+permitted, ambient or inheritable capabilities, no inherited secrets or
+unrelated descriptors, a clean environment and a fresh private output pipe.
+Descriptor 3 is the original unshared NETLINK_NETFILTER socket. Descriptor
+4 names the operator's original network namespace for comparison. Require
+an independent network namespace with loopback and exactly two up interfaces
+whose link indices point to one another. The guard closes the reference
+descriptor before reporting readiness.
+
+The supervisor consumes four successful kernel replies in order to the
+original transaction (claim chain, owned table, hook chain, rule, sequences
+2 through 5). It sends no netlink requests. An invalid handoff exits with
+status 1 and no readiness. Other platforms refuse. The single `LIVE` line
+reports custody only. Cancellation closes the socket and exits with status
+130. Process death also closes its descriptors. The operator must never
+restart this handoff on a lost acknowledgement. No output or process exit
+authorizes release. Already admitted traffic may arrive after the fence.
+
+The operator is trusted for the rule contents, topology and exclusive
+custody. Interface indices and message headers cannot prove those facts.
+A guard receipt cannot authorize a managed journal or turn an ordinary
+budget into one. The current Node and Endpoint bindings still consume
+ordinary Hosting journals. No installed profile selects this operation.
+
 ## Domain model and ownership
 
 Hosting is a supporting domain with one aggregate: the provider-period budget.

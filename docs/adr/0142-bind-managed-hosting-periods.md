@@ -17,6 +17,7 @@ an isolated socket owner controlling every billed direction before charging,
 including unrelated traffic. Keep one physical ceiling and individual
 permissions. Neither the line binding nor a permission travels on the wire.
 
+The first eligible line is an operator-prepared isolated Linux pair.
 A separate local supervisor controls both sides of the managed line.
 It can fence the transport independently even if a socket copy survives.
 It receives no Route keys, record contents, bearer rights or authority to

@@ -43,6 +43,13 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		return source == "cmd/ardents-diagnostics/main.go" ||
 			path.Dir(source) == diagnosticRunner && strings.HasSuffix(source, "_test.go")
 	}
+	const lineGuard = "internal/host/lineguard"
+	if path.Dir(source) == lineGuard {
+		return allowedStandardImport(dependency)
+	}
+	if dependency == modulePath+"/"+lineGuard {
+		return source == "cmd/ardents-next/hosting.go"
+	}
 	const commandOutput = "internal/host/commandoutput"
 	if path.Dir(source) == commandOutput {
 		return allowedStandardImport(dependency) || dependency == "golang.org/x/sys/unix" &&
