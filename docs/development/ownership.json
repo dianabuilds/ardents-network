@@ -108,6 +108,13 @@
   ],
   "pr_check_mappings": [
     {
+      "path_prefix": "scripts/dev.py",
+      "race": false,
+      "owners": [
+        {"package": "internal/architecture", "test_pattern": "^Test(DevelopmentCommands|RepositoryArchitecture)$"}
+      ]
+    },
+    {
       "path_prefix": "scripts/installation/build-forwarding-candidate.py",
       "race": false,
       "owners": [

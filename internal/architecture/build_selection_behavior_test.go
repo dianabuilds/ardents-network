@@ -678,4 +678,36 @@ func TestPRSelectionUsesTheActualMergeBaseParent(t *testing.T) {
 	if strings.Contains(output, "selected package=example.com/selection/internal/upstream") {
 		t.Fatalf("base-only owner was selected:\n%s", output)
 	}
+	t.Run("current worktree", func(t *testing.T) {
+		write("tests/profiles/deterministic-packages.txt", "example.com/selection/internal/local\nexample.com/selection/internal/upstream\n")
+		write("tests/profiles/deterministic-linux-packages.txt", "")
+		write("tests/profiles/clocked-unit-packages.txt", "example.com/selection/internal/upstream\n")
+		commit("profiles")
+		run("git", "update-ref", "refs/remotes/origin/dev", "HEAD")
+		args := []string{"run", filepath.Join(root, "scripts/select-pr-checks.go"),
+			filepath.Join(root, "scripts/select-pr-check-registry.go"), "--worktree"}
+		if got := run("go", args...); strings.Contains(got, "selected package=") {
+			t.Fatalf("clean tree selected tests: %s", got)
+		}
+		write("internal/local/staged_test.go", "package local\nimport \"testing\"\nfunc TestStaged(t *testing.T){}\n")
+		run("git", "add", "internal/local/staged_test.go")
+		write("internal/local/value.go", "package local\nfunc Value() int { return 3 }\n")
+		write("internal/local/new_test.go", "package local\nimport \"testing\"\nfunc TestNew(t *testing.T){}\n")
+		write(".gitignore", "ignored.txt\n")
+		write("ignored.txt", "ignored")
+		before := run("git", "status", "--porcelain")
+		got := run("go", append(args, "--execute")...)
+		if !strings.Contains(got, "TestNew|TestStaged|TestValue") || !strings.Contains(got, "run go test") || !strings.Contains(got, "-short") ||
+			strings.Contains(got, "ignored.txt") || run("git", "status", "--porcelain") != before {
+			t.Fatalf("wrong local selection or mutated checkout: %s", got)
+		}
+		write("internal/upstream/value.go", "package upstream\nfunc Value() int { return 4 }\n")
+		cmd := exec.Command("go", append(args, "--execute")...)
+		cmd.Dir, cmd.Env = fixture, isolatedFixtureEnvironment()
+		body, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(body), "requires separate profile package=example.com/selection/internal/upstream") ||
+			strings.Contains(string(body), "run go test") {
+			t.Fatalf("mixed selection started on host: %v\n%s", err, body)
+		}
+	})
 }

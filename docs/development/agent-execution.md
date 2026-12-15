@@ -1,201 +1,101 @@
 # Agent execution and handoff
 
-For the nearest closed release, [ADR-0136](../adr/0136-return-quic-from-patched-official-source.md)
-returned QUIC to the Carrier set on 2026-11-28, superseding
-[ADR-0122](../adr/0122-select-tcp-only-closed-release.md) for the Carrier set.
-The Carrier selection admits QUIC (#1081). Route and Node scenarios exercise
-both selected Carriers independently, with no fallback. Installed roles
-keep using TCP/TLS until the both-Carrier qualification
-is accepted (#1082). All other ownership, review and delivery obligations
-remain. Historical receipts apply to their original artifacts.
+## Resume from evidence
 
-This engineering workflow applies to the authorized closed Alpha Service work.
-It changes neither the product contract nor the repository authority order.
-GitHub Issues in the C0 milestone own delivery state; this file is not a ledger.
+Follow [start or resume](../../AGENTS.md#start-or-resume). After compaction or
+handoff recover the mandate, domain, visible executor, design, source, evidence
+and next action. Follow the [Route restart and map rules](../../AGENTS.md#route-migration).
+Verify parent and child issues, including relevant earlier comments. The most
+recent comment and GitHub assignees alone cannot establish the current selection.
+Record the exact source and evidence at each checkpoint.
 
 ## Current selection takes precedence
 
-The latest direct Product Owner instruction and selected GitHub ledger control
-work admission. The delegated transition cycle below operates within that
-selection; it cannot restore an older automatic next-domain assignment. GitHub
-[#497](https://github.com/dianabuilds/ardents-network/issues/497) records the current
-selection and visible owner. A historical assignment does not keep a completed
-domain active; a new implementation requires explicit selection. Documentation
-cleanup, archival and a completed predecessor do not
-select another implementation, research question, branch, worktree or thread.
+The latest direct Product Owner instruction and selected GitHub ledger
+govern admission. Verify [#497](https://github.com/dianabuilds/ardents-network/issues/497)
+and the active child against the [C0 WIP policy](../../AGENTS.md#c0-work-in-progress-limit).
+Only explicit selection starts or resumes another domain. A completed predecessor,
+idle thread, document cleanup or historical assignment cannot select new work,
+research, branches, worktrees or threads.
 
 ## Delegated project-wide domain transition
 
-The Product Owner delegated the entire DDD transition on 2026-10-04, including
-domain design, visible implementation threads, verification and delivery into
-`dev`. The orchestrator carries this program to completion. A bounded issue,
-implementation slice, thread turn or context compaction does not end the
-assignment. Continue routine slices within the existing selected scope
-without repeating permission. Starting or resuming another domain requires the
-current selection to permit it; the hold above takes precedence over the earlier
-automatic transition mandate. GitHub records selection and execution status;
-this section records the execution contract.
+The Product Owner delegated the entire DDD transition on 2026-10-04. The
+orchestrator remains responsible through delivery of every maintained scenario.
+Continue routine slices within the selected scope across turns, compactions
+and issue boundaries without repeating permission. Apply this cycle to each
+authorized domain.
 
-Repeat the following cycle until every maintained project scenario is carried
-by the completed domain model:
-
-1. **Design and verify the domain before assignment.** Inspect current product
-   and technical contracts, code and real consumers. Define its question,
-   language, rules, aggregates and distinct consistency owners, state, resources,
-   termination, exclusions, dependencies and narrow inter-domain contracts.
-   Inventory responsibilities in both directions: recover its rules from other
-   owners and return unrelated rules to their proper owners. Identify existing
-   defects, independent behavioral oracles, durable/byte compatibility and the
-   complete regression and release acceptance boundary. Keep technical mechanisms
-   distinct from domain authority; do not manufacture aggregates for simple
-   adapters. Resolve design from current authoritative evidence rather than
-   repeatedly interviewing or requesting routine decisions from the Product Owner.
-   Use the domain map's [interaction contract](domain-map.md#inter-domain-interaction-contract)
-   and [interface checklist](domain-map.md#interface-checklist-for-development-plans)
-   to record each cross-domain operation in the selected brief. Both neighbors
-   retain their authority, effects and physical completion obligations.
-2. **Assign a goal to a visible executor within current selection.** Only
-   when the latest Product Owner selection authorizes the next domain and its
-   execution arrangement, assign its ordinary visible Codex thread and give
-   its implementer the verified design,
-   source identity, actual consumers, all acceptance parameters, required profiles
-   and a concrete goal: implemented domain behavior, full regression with the new
-   domains, scoped commits and integration into `dev`. Continue the existing
-   authorized executor for an active domain. Slices are manageable steps toward
-   its release, not permission checkpoints or substitute domain completion.
-   Record each active issue in the C0 ledger within the existing WIP count.
-3. **Implement, diagnose and repair.** The executor owns implementation and
-   tests; the orchestrator owns design, domain-map reconciliation and review of
-   completed results. Maintain one implementation owner for the sequential
-   dependency chain in its existing checkout. Internal agents may own bounded
-   subtasks with disjoint responsibilities; the overall goal, decisions, progress
-   and acceptance stay visible. Preserve unrelated work and the existing index.
-4. **Run complete regression in the new-domain environment.** Exercise real
-   product consumers with genuine new authority and durable owners, successful
-   and causal refusal paths, concurrency, persistence and joined resource
-   termination. Cover every affected new domain, both selected Carriers where
-   applicable, and the required full gate on the final integration candidate. A moved
-   source file, old-runtime bridge, fake successful neighbor or prior-revision
-   pass cannot satisfy integration. Repair discovered defects at their owners;
-   retain failures and source-matched evidence without weakening gates.
-5. **Deliver and verify `dev` integration.** The executor commits the coherent
-   verified domain changes, preserves unrelated work, merges into `dev` when a
-   separate branch was used, and pushes the resulting `dev` revision. The Product
-   Owner has already authorized commits, pushes, merges into `dev`, and creation
-   and publication of tasks/results in GitHub. Neither agent requests another
-   approval for those actions. Keep normal hooks and required checks enabled;
-   confirm the integrated source and remote revision. The orchestrator checks
-   boundaries and evidence, reconciles the complete domain map and owning
-   documents, and returns precise defects to the same executor when necessary.
-6. **Prepare the next domain within the current selection.** After complete
-   release and `dev` integration, design and verify dependency-ready work and
-   record its acceptance boundary in GitHub. Assign its implementation only
-   within the latest direct Product Owner selection. The current hold permits
-   preparation of the plan, without an automatic next-domain implementation.
-   A completed slice does not complete the program while a maintained scenario,
-   domain responsibility, real consumer or required release proof is missing.
-
-Do not summon the Product Owner or stop the implementation thread because a
-slice finished, a test failed, an environment needs repair, a tool is inconvenient,
-or a summary lost the assignment. Diagnose, fix and continue, repeating the
-engineering cycle as many times as needed. A defect or an authority refusal may
-require safely cancelling and joining that physical operation; it does not end
-the visible development assignment. Repeated engineering attempts do not grant
-new protocol retries, refunds, redraws, deadlines or relaxed safety bounds.
-Record genuine unresolved evidence honestly and continue useful work within
-the accepted product and security contracts; do not invent a successful result.
-
-After every compaction or handoff, recover this program mandate, current domain,
-visible executor, design, source, evidence and next result. Read the Route
-migration contract in full whenever Route is involved and preserve its isolation
-and acceptance rules. The Product Owner instructed the orchestrator not to edit
-`AGENTS.md`; maintain this execution owner and the domain owners instead.
+1. **Verify the design.** Inspect current contracts, code and real consumers.
+   Define the question, language, rules, aggregates where appropriate, distinct
+   consistency owners, state, resources, termination, exclusions and dependencies.
+   Recover misplaced rules in both directions. Separate technical mechanisms
+   from authority. Capture defects, independent behavioral oracles, durable and
+   byte compatibility, regression scope and release criteria. Record each
+   cross-domain operation using the [interaction contract](domain-map.md#inter-domain-interaction-contract)
+   and [interface checklist](domain-map.md#interface-checklist-for-development-plans).
+   Both neighbors retain authority, effects and physical completion obligations.
+2. **Assign within selection.** Continue the authorized visible Codex thread.
+   Record the active issue in C0. Give the executor the design, source identity,
+   consumers, profiles and criteria through full regression and delivery to
+   `dev`. Keep the existing checkout and one implementation owner along a
+   sequential dependency chain.
+3. **Implement and repair.** The executor owns code, tests, diagnosis and
+   authorized Git work. The orchestrator owns design, review of completed
+   results and map reconciliation. When the Product Owner delegates framing,
+   self-review and reconciliation to the executor, label the self-review and
+   proceed without waiting for an inactive orchestrator.
+4. **Verify the complete change.** Exercise genuine new authority, durable
+   owners and real product consumers across affected domains. Cover success,
+   causal refusals, concurrency, persistence, joined termination and both
+   selected Carriers where applicable. Run the [full gate](testing.md#ordinary-checks)
+   on the exact integration candidate. A source move, old-runtime bridge,
+   substitute neighbor or result on a previous revision cannot prove integration.
+5. **Deliver and verify.** Update current owners and commit each coherent
+   verified change separately. Within this delegation the Product Owner already
+   authorized commits, pushes, merges into `dev` and publication of tasks and
+   results in GitHub. Keep hooks and gates enabled. Merge separate branches
+   into `dev`, push and confirm the integrated tree and remote revision.
+   Reconcile the full domain map and return defects to their executor.
+6. **Prepare the next boundary.** After release and integration record the
+   dependency-ready plan and acceptance criteria in GitHub. Preparation grants
+   no automatic implementation assignment.
 
 ## Ownership and evidence rules
 
-Keep the assigned implementation owner and execution arrangement. Verify them
-in the current ledger; a historical assignment or idle thread is not a current
-selection. The assigned executor also owns task framing, self-review and map
-reconciliation when the Product Owner has explicitly delegated that arrangement;
-an inactive orchestrator's approval is not a prerequisite. Identify self-review
-as such. Do not take over or concurrently edit another owner's implementation
-or index. Correct a confirmed deviation through that owner with its exact
-source location, violated contract and bounded required correction.
-
-Keep the main domain goal, active slice, progress, decisions, source and evidence
-observable in its ordinary visible thread. Bounded internal subtasks need an
-explicit result and disjoint file/lifecycle ownership; they cannot turn the
-visible owner into a status relay. Do not create or reactivate unattended
-automation, scheduling or monitoring without authorization.
-
-Verify committed prerequisite components and source-matched evidence before
-dependent work. A component's readiness, full issue acceptance, repository
-integration and installed qualification are distinct. Use #497's transition
-conditions rather than requiring every prerequisite issue's full closure.
-For Route, the [migration contract](route-migration-contract.md) additionally
-owns checkout, isolation, physical lifetime and restart requirements.
-
-Reported evidence, inspected receipts and independently reproduced results are
-different levels. Name the actual level and source identity; never imply wider
-integration, installed qualification or independent security validation from a
-narrow pass. Keep an invariant-to-evidence map for a selected boundary: rule,
-owner, genuine consumer, effect/commit point, positive and causal refusal case,
-source identity and observed result.
-
-## Resume from evidence
-
-1. Read the active task's compact handoff, then verify its repository path,
-   branch, HEAD, staged changes and untracked files before modifying anything.
-2. Read the parent and active issue, their current owners, and the repository
-   instructions. Follow the current-document route instead of rereading all
-   historical research or conversation.
-3. Identify one observable acceptance boundary and the evidence missing for it.
-   Do not infer completion from an earlier agent's confidence, a checkpoint,
-   code volume, or a passing test that covers a smaller scope.
-4. Preserve the existing worktree and index. Record source and evidence identity
-   at a checkpoint; never restore, clean or reset mixed work to simplify a task.
+- Keep the domain goal, decisions, progress, source and evidence visible in
+  the assigned thread. Authorized internal subtasks require an explicit result
+  and disjoint file and lifecycle ownership. Never take over another owner's
+  implementation or index. Send deviations to that owner with location, contract
+  and bounded correction. Unattended automation and monitoring require authorization.
+- Use #497's transition conditions. Verify committed prerequisite components
+  and source-matched evidence. Record early components in the owning issue and
+  dependency map within the selected WIP. Preserve predecessor acceptance
+  obligations. Distinguish component readiness, issue acceptance, integration
+  and installed qualification.
+- For each invariant record rule, owner, real consumer, effect or commit point,
+  positive and causal refusal cases, source identity and result. Distinguish
+  reported results, inspected receipts and independently reproduced evidence.
+  Keep claims within the exercised boundary.
 
 ## Active implementation slices
 
-The assigned implementer owns implementation, diagnosis, verification and
-authorized Git/PR work, and resolves routine questions from current owners and
-code. Review covers completed bounded changes and consequential unresolved
-design gaps; it is not an approval checkpoint for routine steps or individual
-test failures. Before escalating, the implementer checks authoritative sources
-and supplies the specific contradiction, evidence and a reviewable proposal.
-Assignments belong to the active task, not to model names in repository policy.
-
-A component needed by another issue can be implemented earlier within the
-accepted contract. Record that dependency in the owning issue and dependency
-map. This does not waive the predecessor's acceptance obligations or authorize
-implementation beyond the selected issues and count under the
-[repository C0 work-in-progress policy](../../AGENTS.md#c0-work-in-progress-limit).
-Each implementer retains one active slice with separate ownership and a worktree
-or branch.
-
-Keep one concrete next result. If a defect blocks it, diagnose and repair that
-owner before adding another feature. An exhausted observation timeout does not
-prove a test stopped: poll its known handle or inspect authoritative state.
-
-A consequential gap in authority, protocol, privacy or a selected budget goes
-back to design with the exact contradiction and a reviewable proposal. Keep
-independent admitted work explicit rather than silently expanding the scope.
+Follow [execution, design and review](../../AGENTS.md#execution-design-and-review).
+Keep one observable next result. Resolve routine choices from current owners.
+Repair defects, tool and environment failures before adding features. Continue
+authorized work after a slice, failed attempt or lost summary. Poll live handles
+or authoritative state after an observation timeout. Cancel and join physical
+operations when required. Engineering retries grant no protocol retries, refunds,
+redraws, deadline extensions or weaker bounds.
 
 ## Validate and retain a coherent result
 
-- Reproduce meaningful failures at the real owner boundary. Fixtures may isolate
-  scheduling or unavailable qualification boundaries only when those limits are
-  stated; they cannot supply missing product mechanisms.
-- Run the required quick checks while coding and the complete gate before
-  integration. Re-run affected checks after a fix; do not repeatedly broaden
-  unchanged passing tests without a concrete reason.
-- Keep failed attempts and their source identity. A later pass is a correction,
-  not permission to erase the earlier result.
-- Update current factual owners with the implementation. Commit each coherent
-  verified result separately while preserving unrelated staged or untracked
-  work. A ready branch commit is not integration into main.
-- Close an issue only when every acceptance and integration obligation is met.
-  Missing prerequisites, incomplete consumers and deadcode failures stay visible.
+Reproduce failures at the actual owner. State any fixture limits on scheduling
+or qualification. Fixtures cannot supply missing product mechanisms. Run quick
+checks while coding and repeat affected checks after a fix. Retain failed
+attempts and source identities. Expand passing checks only for a concrete reason.
+Close issues only after all acceptance and integration obligations are met.
+Keep missing prerequisites, incomplete consumers and deadcode failures visible.
 
 ## Progress communication
 
@@ -220,11 +120,14 @@ through another tool or endpoint.
 
 ## Transfer to a fresh agent session
 
-Finish or explicitly transfer each live tool/process handle. Save a compact
-handoff outside the repository with paths to the actual worktree, checkpoint,
-evidence and exact next defect/test; link to authoritative issue/owner contents
-instead of duplicating them. Include the selected model, suggested skills and
-unresolved approval boundaries.
+Run `python3 scripts/dev.py context --handoff` to print a starting template.
+Fill in the facts Git cannot supply, especially the decision behind the last
+change and the next failing command. Keep the output private and review it
+before sharing. Finish or explicitly transfer each live tool/process handle.
+Save the completed handoff outside the repository. Include the worktree,
+checkpoint and evidence paths, exact next defect or test, selected model,
+suggested skills and unresolved approval boundaries. Link to the owning
+issues and documents.
 
 Only the receiving session implements after handoff. The outgoing session may
 coordinate and verify status, but must not edit concurrently. Transfer does not

@@ -1,5 +1,31 @@
 # Testing
 
+## Local change selection
+
+Start with [local setup](../../CONTRIBUTING.md#local-setup) and the
+[host prerequisites](#host-quick-check-prerequisites). Use these commands
+from the checkout root with the target branch available locally.
+
+| Goal | Command |
+|---|---|
+| Explain affected packages, tests and race flags | `make affected` |
+| Execute a selection entirely within the local unit inventory | `make affected-test` |
+| Compare a stacked change against its parent | `make affected BASE=parent-ref` |
+| Check the whole local inventory and builds | `make quick-check` |
+| Verify an integration candidate | [Ordinary checks](#ordinary-checks) and [environment rules](#validity-and-reruns) |
+
+The local selector uses the merge base of `origin/dev` (or `BASE`) and HEAD.
+It compares the current files, including staged and unstaged changes and
+non-ignored untracked paths. A staged change undone in the working copy is
+absent from the tested content. Review `git diff --cached` separately.
+Selection uses the host build graph and PR ownership mappings. Local tests
+run with the unit profile’s `-short` flag and any selected race flag. A narrow
+selection or an empty result leaves all required gates in force.
+
+A guest-clock package, a Linux-only group on another host or a package outside
+the local unit inventory blocks `affected-test` before execution. Use the
+[current profiles](#current-profiles) and [guest setup](#validity-and-reruns)
+for those checks. CI keeps its explicit merge parents and separate full gate.
 
 ## Direct network commands on Linux
 

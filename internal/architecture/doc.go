@@ -25,6 +25,7 @@
 //
 // build_workflow_test.go checks the full gate and its wiring;
 // build_selection_*_test.go exercises affected-check selection.
+// development_commands_test.go verifies checkout and domain discovery.
 // execution_profiles_test.go and execution_profile_targets_test.go check profile
 // membership and executable selectors. Specialized profile checks stay with
 // their named responsibilities. Test entrypoint names remain stable for Make,

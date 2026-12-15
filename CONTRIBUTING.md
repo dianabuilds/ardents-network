@@ -50,10 +50,54 @@ qualification. C0 work selection and work-in-progress limits remain in
 
 ## Local setup
 
-Use the repository's pinned Go toolchain and explicitly run `make tools-install`
-when the pinned quality tools are missing. Checks never install tools
-implicitly. Run `bash ./scripts/install-git-hooks.sh` once per clone to enable
-the local pre-commit check for staged whitespace errors. Pull requests run
+From the checkout root, run `python3 scripts/dev.py doctor` (Windows uses
+`python`). This checks Go, GNU Make, Python and PowerShell for the local
+quick check and reports the resolved paths. Check the
+[prerequisites](docs/development/testing.md#host-quick-check-prerequisites)
+for the full environment. Run `bash scripts/install-git-hooks.sh` once per
+clone to enable the staged whitespace check.
+
+`python3 scripts/dev.py make TARGET` runs Make from that checkout with the
+same tool lookup. It uses PATH first. On macOS it also looks for the matching
+Go toolchain under `~/go/pkg/mod`, Homebrew Make and Python, and the external
+PowerShell installation below. Set `ARDENTS_POWERSHELL_ROOT` for another
+project installation. The helper changes only its child environment.
+With the correct tools on PATH, plain `make TARGET` works directly.
+
+Install missing quality tools explicitly with `make tools-install`.
+To keep other projects' analyzers intact, create an external directory such
+as `~/.local/share/ardents-go1.27.5/bin`. The helper uses that directory
+when it exists for the Go version in `go.mod`. An explicit `GOBIN` takes
+precedence. Run `python3 scripts/dev.py make tools-install` to populate it.
+For just the registered macOS PowerShell in a fresh directory, use
+
+```sh
+python3 scripts/dev.py make tools-install DIAGNOSTIC_TOOLS=1 POWERSHELL_ONLY=1 \
+  ARDENTS_POWERSHELL_ROOT="$HOME/.local/share/ardents-powershell-7.6.6"
+```
+
+The parent directory must exist. See the [tool register](docs/development/dependencies.md#development-tools)
+for reviewed versions. Use `make tools-check` for the additional analyzers.
+
+## Checkout and task
+
+`python3 scripts/dev.py context` shows the local Git state. Its default base
+is the local `origin/dev` ref. Use `--base REF` for another integration
+target or a stacked PR. Verify ref freshness separately. Add `--issue NUMBER`
+for the issue body, assignees, milestone and most recent comment through
+authenticated GitHub CLI. Without that option the command works offline.
+Use [the handoff workflow](docs/development/agent-execution.md#transfer-to-a-fresh-agent-session)
+when a new session will take over.
+
+`python3 scripts/dev.py domain NAME` searches the current owner tables,
+package map, test inventories and Go import text. Matches include files behind
+build tags. Confirm actual runtime callers in source. See
+[local change selection](docs/development/testing.md#local-change-selection)
+before running focused tests.
+
+## Integration
+
+Pull requests run
 the affected package, consumer and fixture checks, the complete core and race
 gates, and the Windows and macOS portable checks in CI. A successful CI run
 for the current integration candidate supplies the pre-integration gate.

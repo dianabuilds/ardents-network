@@ -6,17 +6,9 @@ Accepted ADRs outrank product/security contracts; source and historical experime
 cannot silently change either. [Documentation policy](development/documentation.md)
 defines promotion and retirement.
 
-The closed Ubuntu C0 profile covers document Services and bidirectional
-Application streams by Target Link under one common protection baseline.
-ADR-0136 returns QUIC to the nearest closed release in stages; until the
-return is qualified, TCP/TLS is its sole Carrier and a QUIC selection refuses
-before effects. Qualification applies to the
-exact candidates and scenarios exercised. The scope defines the limits on
-platform support, independent security validation, anonymity and public
-operation.
-Service Names remain a future product function; the accepting Namespace and Alpha
-Link routes are retired. Public transport, storage, consensus and blockchain are
-unselected. The [scope](product/scope.md) owns these boundaries.
+The [current Carrier scope](product/scope.md#selected-release-carrier-scope)
+distinguishes Carrier selection from installed qualification. For supported
+journeys and excluded claims, see the [C0 profile](product/scope.md#c0-closed-alpha-readiness-profile).
 
 ## Owners
 

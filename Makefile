@@ -303,6 +303,12 @@ node-join-check:
 quick-check:
 	$(MAKE) --output-sync=target -j 4 $(QUICK_CHECK_TARGETS)
 
+# Local feedback uses the current files. CI supplies its own exact merge parents.
+BASE ?= origin/dev
+.PHONY: affected affected-test
+affected affected-test:
+	go run ./scripts/select-pr-checks.go ./scripts/select-pr-check-registry.go --worktree --base "$(BASE)" $(if $(filter affected-test,$@),--execute)
+
 .PHONY: release-operation-compile-check
 .PHONY: endpoint-release-signing-check
 endpoint-release-signing-check:
@@ -339,7 +345,11 @@ check-core-static:
 DIAGNOSTIC_PARSER_ROOT ?= $(if $(GOBIN),$(GOBIN),$(shell go env GOPATH)/bin)
 
 tools-install:
-ifeq ($(TEST_VM_TOOLS_ONLY),1)
+ifeq ($(POWERSHELL_ONLY),1)
+	@test "$(DIAGNOSTIC_TOOLS)" = 1 || (echo "Use tools-install DIAGNOSTIC_TOOLS=1 POWERSHELL_ONLY=1"; exit 2)
+	@test "$$(uname -s)" = Darwin || (echo "POWERSHELL_ONLY requires macOS"; exit 2)
+	sh ./scripts/diagnostics/install-powershell.sh
+else ifeq ($(TEST_VM_TOOLS_ONLY),1)
 	sh ./scripts/install-test-vm-tools.sh
 else
 ifeq ($(NODE_NATIVE_HOST_TOOLS_ONLY),1)

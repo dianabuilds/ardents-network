@@ -54,19 +54,35 @@ type check struct {
 }
 
 func main() {
-	base := flag.String("base", "origin/main", "base ref")
+	base := flag.String("base", "", "base ref (origin/dev for the worktree, origin/main otherwise)")
 	head := flag.String("head", "HEAD", "head ref")
+	worktree := flag.Bool("worktree", false, "compare current files including untracked paths with the merge base; local unit checks only")
 	matrixPath := flag.String("matrix", "", "write bounded GitHub job matrix")
 	powershellPath := flag.String("powershell", "", "write whether qualification PowerShell changed")
 	execute := flag.Bool("execute", false, "run affected checks")
 	fullGateMatrix := flag.Bool("full-gate-matrix", false, "omit groups covered by the concurrently required full CI gate")
 	flag.Parse()
+	if *base == "" {
+		*base = "origin/main"
+		if *worktree {
+			*base = "origin/dev"
+		}
+	}
 	if *fullGateMatrix && (*matrixPath == "" || *execute || runtime.GOOS != "linux") {
 		fail(errors.New("full-gate-matrix requires a Linux CI matrix without direct execution"))
 	}
-	checks, powershell, err := selectChecks(*base, *head)
+	if *worktree && (*head != "HEAD" || *matrixPath != "" || *powershellPath != "") {
+		fail(errors.New("worktree selection requires HEAD and cannot publish CI outputs"))
+	}
+	checks, powershell, err := selectChecks(*base, *head, *worktree)
 	if err != nil {
 		fail(err)
+	}
+	if *worktree {
+		checks, err = localChecks(checks, *execute)
+		if err != nil {
+			fail(err)
+		}
 	}
 	for _, check := range checks {
 		fmt.Printf("selected package=%s race=%t run=%q reason=%s\n", check.pkg, check.race, check.run, check.reason)
@@ -98,6 +114,9 @@ func main() {
 		// for command tests that use an hourly Permission.
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 		args := []string{"test", "-count=1", "-timeout=5m", "-run", check.run}
+		if *worktree {
+			args = append(args, "-short")
+		}
 		if check.race {
 			args = append(args, "-race")
 		}
@@ -116,18 +135,69 @@ func main() {
 }
 func fail(err error)                          { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 func git(arguments ...string) ([]byte, error) { return exec.Command("git", arguments...).Output() }
-func selectChecks(base, head string) ([]check, bool, error) {
+func localChecks(checks []check, execute bool) ([]check, error) {
+	unit, err := readProfileAt(".", "deterministic-packages.txt")
+	if err != nil {
+		return nil, err
+	}
+	linux, err := readProfileAt(".", "deterministic-linux-packages.txt")
+	if err != nil {
+		return nil, err
+	}
+	clocked, err := readProfileAt(".", "clocked-unit-packages.txt")
+	if err != nil {
+		return nil, err
+	}
+	var local []check
+	for _, c := range checks {
+		var profile string
+		switch {
+		case clocked[c.pkg]:
+			profile = "clocked-unit (disposable guest)"
+		case linux[c.pkg] && runtime.GOOS != "linux":
+			profile = "Linux unit"
+		case !unit[c.pkg] && !linux[c.pkg]:
+			profile = "outside local unit inventory"
+		default:
+			local = append(local, c)
+		}
+		if profile != "" {
+			fmt.Printf("requires separate profile package=%s profile=%q reason=%s\n", c.pkg, profile, c.reason)
+		}
+	}
+	if execute && len(local) != len(checks) {
+		return nil, errors.New("selection requires a guest or separate profile; no tests started (see docs/development/testing.md)")
+	}
+	return local, nil
+}
+
+func selectChecks(base, head string, worktree bool) ([]check, bool, error) {
 	merged, err := git("merge-base", base, head)
 	if err != nil {
 		return nil, false, fmt.Errorf("merge base: %w", err)
 	}
 	base = strings.TrimSpace(string(merged))
-	diff, err := git("diff", "--name-only", base, head)
+	args := []string{"diff", "--name-only", "-z", base, head, "--"}
+	if worktree {
+		args = []string{"diff", "--name-only", "--no-renames", "-z", base, "--"}
+		head = "worktree"
+	}
+	diff, err := git(args...)
 	if err != nil {
 		return nil, false, err
 	}
+	if worktree {
+		others, err := git("ls-files", "--others", "--exclude-standard", "-z")
+		if err != nil {
+			return nil, false, err
+		}
+		diff = append(diff, others...)
+	}
 	fmt.Printf("pr-check-selection base=%s head=%s\n", base, head)
-	changedPaths := strings.Split(strings.TrimSpace(string(diff)), "\n")
+	var changedPaths []string
+	if len(diff) > 0 {
+		changedPaths = strings.Split(strings.TrimSuffix(string(diff), "\x00"), "\x00")
+	}
 	root, err := os.Getwd()
 	if err != nil {
 		return nil, false, err
@@ -442,26 +512,27 @@ func parseDeclarations(name string, body []byte) ([]declaration, bool, error) {
 	return declarations, race, nil
 }
 
+func readProfileAt(root string, names ...string) (map[string]bool, error) {
+	packages := make(map[string]bool)
+	for _, name := range names {
+		body, err := os.ReadFile(filepath.Join(root, "tests", "profiles", name))
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range strings.Fields(string(body)) {
+			packages[entry] = true
+		}
+	}
+	if len(packages) == 0 && !(len(names) == 1 && names[0] == "deterministic-linux-packages.txt") {
+		return nil, errors.New("full test profile is empty")
+	}
+	return packages, nil
+}
+
 // checksOutsideFullGate preserves checks that the mandatory full CI run does
 // not cover, including race-instrumented process tests and isolated scenarios.
 func checksOutsideFullGate(root string, checks []check) ([]check, error) {
-	readProfile := func(names ...string) (map[string]bool, error) {
-		packages := make(map[string]bool)
-		for _, name := range names {
-			body, err := os.ReadFile(filepath.Join(root, "tests", "profiles", name))
-			if err != nil {
-				return nil, err
-			}
-			for _, entry := range strings.Fields(string(body)) {
-				packages[entry] = true
-			}
-		}
-		if len(packages) == 0 {
-			return nil, errors.New("full test profile is empty")
-		}
-		return packages, nil
-	}
-	unit, err := readProfile("deterministic-packages.txt", "deterministic-linux-packages.txt")
+	unit, err := readProfileAt(root, "deterministic-packages.txt", "deterministic-linux-packages.txt")
 	if err != nil {
 		return nil, fmt.Errorf("read full unit profiles: %w", err)
 	}
