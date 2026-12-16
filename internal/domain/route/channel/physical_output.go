@@ -320,14 +320,17 @@ retry:
 		available = paid.left
 		lowerPaid = paid.next
 	}
+	var reserve uint64
 	if funded {
 		if _, err := fundingState(funding, false); err != nil {
 			s.mu.Unlock()
 			return err
 		}
-		reserve := uint64(paidControlReserve)
+		reserve = paidControlReserve
 		if f.Kind == ardp.KindCredit {
-			reserve = 0
+			// A CREDIT can reopen the entire negotiated receive window.
+			// Check room for returning traffic without spending it early.
+			reserve += uint64(l.receiveWindow)
 		}
 		if charge+reserve > available {
 			err := s.paidFrameBlockedLocked()
@@ -363,9 +366,10 @@ retry:
 		return &frameCapacityRefusal{cause: cause}
 	}
 	if funded && lowerPaid != nil {
-		reserve := uint64(paidControlReserve)
 		if f.Kind == ardp.KindCredit {
-			reserve = 0
+			// The shared forwarding path may also have a full window
+			// in flight. Its control traffic must still make progress.
+			reserve += uint64(ardp.ForwardingWindow)
 		}
 		if err := lowerPaid.hold(reserve); err != nil {
 			s.mu.Unlock()

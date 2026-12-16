@@ -17,6 +17,12 @@ import (
 // The TLS and lower ARDP lane are real; the held funding result isolates the
 // scheduling decision and does not stand in for Admission or Hosting.
 func TestFundedCreditUsesPaidNestedPathDuringRefill(t *testing.T) {
+	t.Run("concurrent", func(t *testing.T) { checkPaidNestedPath(t, false) })
+	t.Run("exact-window", func(t *testing.T) { checkPaidNestedPath(t, true) })
+}
+
+func checkPaidNestedPath(t *testing.T, exact bool) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		lower, _, secured, peer := nestedRetirementTLSPhysical(t, nil)
 		top, lane, err := PrepareJoined(t.Context(), transport.Retain(secured), lower.end, 1<<20, nil, lower.s.queues)
@@ -27,6 +33,10 @@ func TestFundedCreditUsesPaidNestedPathDuringRefill(t *testing.T) {
 		defer top.Close()
 		held := &heldPaidRefill{done: make(chan struct{})}
 		defer close(held.done)
+		// Exact equality at both levels must allow progress before ACK.
+		const grant = ardp.HeaderSize + 4
+		const room = uint64(Window) + paidControlReserve
+		const nested = grant + transport.TLS13RecordOverhead + ardp.HeaderSize
 		body := bytes.Repeat([]byte{3}, int(Window/2))
 		sent := make(chan error, 1)
 		go func() {
@@ -39,6 +49,18 @@ func TestFundedCreditUsesPaidNestedPathDuringRefill(t *testing.T) {
 			}
 			sent <- nil
 		}()
+		if exact {
+			if err := <-sent; err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			top.mu.Lock()
+			top.limit = top.used + room + grant
+			top.mu.Unlock()
+			lower.s.mu.Lock()
+			lower.s.limit = lower.s.used + room + uint64(ardp.ForwardingWindow) + nested
+			lower.s.mu.Unlock()
+		}
 		got := make([]byte, len(body))
 		for offset := 0; offset < len(got); {
 			n, err := lane.ReadFunded(got[offset:], func() bool { return false }, func() (ReadFunding, error) { return held, nil })
@@ -50,8 +72,10 @@ func TestFundedCreditUsesPaidNestedPathDuringRefill(t *testing.T) {
 		if !bytes.Equal(body, got) {
 			t.Fatal("consumed bytes changed")
 		}
-		if err := <-sent; err != nil {
-			t.Fatal(err)
+		if !exact {
+			if err := <-sent; err != nil {
+				t.Fatal(err)
+			}
 		}
 		output := make(chan ardp.Frame, 1)
 		go func() { f, _ := ardp.ReadFrame(peer); output <- f }()
@@ -68,6 +92,21 @@ func TestFundedCreditUsesPaidNestedPathDuringRefill(t *testing.T) {
 }
 
 func TestFundedCreditWaitsForExactLowerAllowance(t *testing.T) {
+	checkLowerCredit(t, 0)
+}
+
+func TestFundedCreditWaitsForIncomingWindow(t *testing.T) {
+	// Enough for the CREDIT itself, but neither observed balance can
+	// carry even one returning full payload frame on the forwarding lane.
+	t.Run("short-entry", func(t *testing.T) { checkLowerCredit(t, 4099) })
+	t.Run("short-parent", func(t *testing.T) { checkLowerCredit(t, 6817) })
+	const creditWire = 2*ardp.HeaderSize + 4 + transport.TLS13RecordOverhead
+	const cost = uint64(Window) + uint64(ardp.ForwardingWindow) + paidControlReserve + creditWire
+	t.Run("one-byte-short", func(t *testing.T) { checkLowerCredit(t, cost-1) })
+}
+
+func checkLowerCredit(t *testing.T, left uint64) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		lower, receiverLane, secured, peer := nestedRetirementTLSPhysical(t, nil)
 		receiver := receiverLane.s
@@ -97,6 +136,9 @@ func TestFundedCreditWaitsForExactLowerAllowance(t *testing.T) {
 		const creditWire = 2*ardp.HeaderSize + 4 + transport.TLS13RecordOverhead
 		lower.s.mu.Lock()
 		lower.s.limit = lower.s.used + admit + creditWire - 1
+		if left != 0 {
+			lower.s.limit = lower.s.used + admit + left
+		}
 		lower.s.mu.Unlock()
 		entered, allow := make(chan struct{}), make(chan struct{})
 		receiver.mu.Lock()
@@ -129,7 +171,7 @@ func TestFundedCreditWaitsForExactLowerAllowance(t *testing.T) {
 		synctest.Wait()
 		select {
 		case f := <-output:
-			t.Fatal("unpaid nested CREDIT emitted", f)
+			t.Fatal("nested CREDIT emitted before sufficient allowance", f)
 		default:
 		}
 		if !top.HasRemaining(uint64(ardp.HeaderSize + 4)) {
