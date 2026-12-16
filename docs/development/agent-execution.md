@@ -27,10 +27,11 @@ takes effect at any step. Pause work outside it, preserve the checkpoint and
 record what permits resumption. These role assignments take precedence over
 the general transition below. Self-review cannot replace independent review.
 
-At each handoff or state change the coordinator records in #497 the mandate,
-selected issue, observable result, assigned threads and roles, branch and
-worktree, base and candidate SHAs when known, stage and **one next action
-with its owner**. Link evidence in the owning issue.
+At each handoff or state change the coordinator updates one status comment
+in #497 with the mandate, selected issue, observable result, roles and visible
+thread titles, branch, base and candidate SHAs when known, stage and **one next
+action with its owner**. Link evidence in the owning issue. Keep local paths
+and internal IDs only in the [private handoff](#transfer-to-a-fresh-agent-session).
 
 On restart reconcile both issues with live threads, operations, worktrees,
 diffs and remote refs. Resume the recorded step with the same owners without
@@ -50,9 +51,13 @@ before proceeding.
    [research workflow](../research/README.md#workflow) and
    [design handoff](documentation.md#research-to-implementation-handoff)
    before dependent implementation.
-2. **Prepare.** One implementer returns the verified, published candidate,
-   base, SHA, tree, diff, checks, failures, limits and resources to the
-   coordinator for assignment to a separate reviewer.
+2. **Prepare.** For each new assignment the coordinator opens a new visible
+   implementer thread. The implementer returns the verified, published
+   candidate, base, SHA, tree, diff, checks, failures, limits and resources.
+   When the first candidate is ready the coordinator opens a separate new
+   visible thread for an independent reviewer. Keep the same threads and
+   roles through restarts, corrections and changes of base or candidate
+   within this assignment.
 3. **Review and integrate.** The reviewer inspects the change read-only.
    The same implementer fixes concrete review findings and returns the
    reverified candidate to the same reviewer. Only that reviewer may
@@ -88,11 +93,12 @@ authorized domain.
    cross-domain operation using the [interaction contract](domain-map.md#inter-domain-interaction-contract)
    and [interface checklist](domain-map.md#interface-checklist-for-development-plans).
    Both neighbors retain authority, effects and physical completion obligations.
-2. **Assign within selection.** Continue the authorized visible Codex thread.
-   Record the active issue in C0. Give the executor the design, source identity,
-   consumers, profiles and criteria through full regression and delivery to
-   `dev`. Keep the existing checkout and one implementation owner along a
-   sequential dependency chain.
+2. **Assign within selection.** Follow the [C0 cycle](#delegated-c0-cycle)
+   for new assignments under that mandate. Within one assignment continue
+   the authorized visible thread, checkout and implementation owner across
+   sequential dependencies. Record the active issue in C0. Give the executor
+   the design, source identity, consumers, profiles and criteria through
+   full regression and delivery to `dev`.
 3. **Implement and repair.** The executor owns code, tests, diagnosis and
    authorized Git work. The orchestrator owns design, review of completed
    results and map reconciliation. When the Product Owner delegates framing,
