@@ -292,8 +292,13 @@ func (stream *Stream) notifyLocked(event streamEvent) {
 }
 
 func (stream *Stream) waitChange(changed <-chan struct{}) {
+	stream.waitChangeOrReplay(changed, nil)
+}
+
+func (stream *Stream) waitChangeOrReplay(changed, replay <-chan struct{}) {
 	select {
 	case <-changed:
+	case <-replay:
 	case <-stream.ctx.Done():
 	}
 }

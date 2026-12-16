@@ -86,11 +86,7 @@ func (stream *Stream) Write(body []byte) (int, error) {
 	for {
 		size := min(len(body)-accepted, limit)
 		if changed, replay := stream.blockedWriteChange(size); changed != nil {
-			select {
-			case <-changed:
-			case <-replay:
-			case <-stream.ctx.Done():
-			}
+			stream.waitChangeOrReplay(changed, replay)
 			continue
 		}
 		var writeErr error

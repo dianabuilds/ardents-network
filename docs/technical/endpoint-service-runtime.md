@@ -1269,20 +1269,22 @@ it enters the buffer.
 Without a waiting reverse write the reader holds at most the one record
 the full buffer deferred and decodes nothing further, as it always held
 that waiting record. While an Application write waits for
-acknowledgements, the reader decodes on and applies each record: an
-acknowledgement is never delayed behind deferred Data, Data joins the
-range in wire order, and its Terminal keeps the rule above. A decode the
-reader already began when the write returns still takes its one record;
-the reader holds again after applying it. The range is
+acknowledgements, the reader decodes within its read-ahead bound. It
+applies each decoded acknowledgement immediately, appends Data in wire
+order and handles Terminal as above. If the write returns during a decode,
+the reader finishes applying that record and then waits again. The range is
 bounded by one peer replay window plus the record being decoded, because
 the peer cannot have more unacknowledged bytes in flight than its own
 window. A base peer window needs no reservation. Decoding behind a range
 that already fills the base bound takes one 4 MiB window of the original
 Reader or Publication's budget, as an expanded sender does; a plain
-non-continuous stream never expands. When no window is available, the
-range stays within the base bound: acknowledgements behind a peer's larger
-in-flight window then wait for Application consumption, as before. Recovery
-drops the range for the peer's replay before a replacement is prepared.
+non-continuous stream never expands. A reader that needs a window while the
+budget is full stays within the base bound and waits for local capacity, a window
+return or cancellation. A return wakes contenders without granting a window.
+Each reader rechecks the original owners, Attachment generation, write demand
+and remaining space before reserving. If demand persists and a window is
+still free, decoding resumes without an Application read. Recovery drops the
+range for the peer's replay before a replacement is prepared.
 An established TLS read can fill one whole plaintext record, so decoding the
 Stream envelope and its body can share that verified read. There are no
 background reads. Buffered records remain unaccepted until each one's

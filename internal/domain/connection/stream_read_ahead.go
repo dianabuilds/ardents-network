@@ -12,6 +12,7 @@ type readStep struct {
 	finished bool            // The actor exits.
 	retire   bool            // The authenticated Terminal authorized retirement.
 	changed  <-chan struct{} // nil: decode the next record.
+	replay   <-chan struct{} // Optional additional wakeup when the owner budget is full.
 	err      error
 }
 
@@ -33,28 +34,29 @@ func (stream *Stream) readRecordLocked(record wire.Record) readStep {
 // exactly as it left the waiting record itself.
 func (stream *Stream) readBehindLocked() readStep {
 	deferred := stream.transfer.ReceiveDeferred()
-	if deferred > 0 && (!stream.writeAwaitsACK || !stream.readAheadRoomLocked(deferred)) {
+	if deferred == 0 {
+		return readStep{}
+	}
+	if !stream.writeAwaitsACK {
 		return readStep{changed: stream.changeLocked(recordReadReady)}
 	}
-	return readStep{}
-}
 
-// readAheadRoomLocked reports whether one more Data record fits the bound on
-// deferred bytes: one peer replay window plus the record being decoded. The
-// peer can never have more unacknowledged bytes in flight than that window.
-// An expanded window comes from the same owner budget as an expanded sender.
-func (stream *Stream) readAheadRoomLocked(deferred int) bool {
+	// Allow one peer replay window plus the record being decoded.
 	limit := wire.MaximumDataBytes
 	if stream.continuous {
 		limit = wire.MaximumContinuousDataBytes
 	}
 	if deferred+limit <= transfer.ReceiveReadAhead(stream.readAheadReserved, limit) {
-		return true
+		return readStep{}
 	}
-	if !stream.readAheadReserved && stream.replayBudget != nil && stream.replayBudget.reserve() {
-		stream.readAheadReserved = true
+	if stream.readAheadReserved || stream.replayBudget == nil || deferred+limit > transfer.ReceiveReadAhead(true, limit) {
+		return readStep{changed: stream.changeLocked(recordReadReady)}
 	}
-	return deferred+limit <= transfer.ReceiveReadAhead(stream.readAheadReserved, limit)
+	if replay := stream.replayBudget.reserveOrWait(); replay != nil {
+		return readStep{changed: stream.changeLocked(recordReadReady), replay: replay}
+	}
+	stream.readAheadReserved = true
+	return readStep{}
 }
 
 // readTailLocked applies the decoded end of this Attachment. A clean

@@ -4,7 +4,7 @@ import "sync"
 
 const replayWindowsPerOwner = 4
 
-// ReplayBudget limits expanded send windows across one Reader or Publication.
+// ReplayBudget limits expanded send and read-ahead windows across one Reader or Publication.
 // Its zero value is ready. A busy budget leaves the original window available.
 type ReplayBudget struct {
 	mu        sync.Mutex
@@ -16,6 +16,10 @@ type ReplayBudget struct {
 func (budget *ReplayBudget) waitAvailable() <-chan struct{} {
 	budget.mu.Lock()
 	defer budget.mu.Unlock()
+	return budget.waitAvailableLocked()
+}
+
+func (budget *ReplayBudget) waitAvailableLocked() <-chan struct{} {
 	if budget.windows < replayWindowsPerOwner {
 		return nil
 	}
@@ -26,13 +30,19 @@ func (budget *ReplayBudget) waitAvailable() <-chan struct{} {
 }
 
 func (budget *ReplayBudget) reserve() bool {
+	return budget.reserveOrWait() == nil
+}
+
+// reserveOrWait takes one window (nil) or subscribes to the next return
+// under the same lock. A wakeup grants no reservation to any waiter.
+func (budget *ReplayBudget) reserveOrWait() <-chan struct{} {
 	budget.mu.Lock()
 	defer budget.mu.Unlock()
-	if budget.windows == replayWindowsPerOwner {
-		return false
+	if wait := budget.waitAvailableLocked(); wait != nil {
+		return wait
 	}
 	budget.windows++
-	return true
+	return nil
 }
 
 func (budget *ReplayBudget) release() {

@@ -102,7 +102,7 @@ func (stream *Stream) readRecords(records *attachmentRecords, input *recordio.St
 			if step.changed == nil {
 				break
 			}
-			stream.waitChange(step.changed)
+			stream.waitChangeOrReplay(step.changed, step.replay)
 		}
 	}
 }

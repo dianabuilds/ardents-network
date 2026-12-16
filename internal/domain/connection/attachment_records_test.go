@@ -269,7 +269,7 @@ func TestAcceptedRecordsWakeOnlyRelevantWaiters(t *testing.T) {
 }
 
 // The genuine record reader actor runs over a scripted physical input. Its
-// commit keeps only the Stream lock: the fixture grants no Operation, Route
+// commit checks local cancellation under the Stream lock. It grants no Operation, Route
 // or TLS and isolates the loop's decode, commit and wait sequencing.
 type recordReaderFixture struct {
 	stream   *Stream
@@ -308,6 +308,12 @@ func newRecordReader(t *testing.T) recordReaderFixture {
 	stream.self = stream
 	records := &attachmentRecords{generation: initialAttachmentGeneration, readerDone: make(chan struct{}), writerDone: make(chan struct{})}
 	stream.records = records
+	return startRecordReader(t, stream)
+}
+
+func startRecordReader(t *testing.T, stream *Stream) recordReaderFixture {
+	t.Helper()
+	records := stream.records
 	reader, writer := io.Pipe()
 	committed := make(chan struct{}, 64)
 	commits := 0
@@ -315,6 +321,9 @@ func newRecordReader(t *testing.T) recordReaderFixture {
 		stream.mu.Lock()
 		commits++
 		defer stream.mu.Unlock()
+		if err := stream.ctx.Err(); err != nil {
+			return err
+		}
 		if err := action(); err != nil {
 			return err
 		}
