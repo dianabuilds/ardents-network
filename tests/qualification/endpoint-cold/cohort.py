@@ -11,8 +11,10 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 
+KVM_START = threading.Lock()
 HERE = Path(__file__).resolve().parent
 VM = runpy.run_path(str(HERE.parents[2] / "scripts/test-ubuntu-vm.py"))
 IMAGE = "ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2"
@@ -62,24 +64,35 @@ def launch(stack, root, slot, link, args):
         "-netdev", f"socket,id=line,fd={fd}",
         "-device", f"virtio-net-pci,netdev=line,mac=52:54:00:11:22:0{slot}",
     ]
-    if args.accel == "kvm":
-        command.extend(["-cpu", "host"])
-        if os.geteuid() == 0:
-            raise RuntimeError("unprivileged guest launcher required")
-        # The runner can lose its device ACL between successive VMs.
-        # Recheck at each launch, before any guest process is created.
-        if not os.access("/dev/kvm", os.R_OK | os.W_OK):
-            if args.runner_acl and os.getenv("GITHUB_ACTIONS") == "true":
-                print("COLD device_access_lost=1", flush=True)
-                subprocess.run(["sudo", "-n", "setfacl", "-m",
-                                f"u:{os.getuid()}:rw", "/dev/kvm"], check=True)
+    # QEMU opens the accelerator after Popen returns. Another VM can
+    # lose its device ACL during this interval. Serialize device admission
+    # through first console output, never the common transfer barrier.
+    with KVM_START:
+        if args.accel == "kvm":
+            command.extend(["-cpu", "host"])
+            if os.geteuid() == 0:
+                raise RuntimeError("unprivileged guest launcher required")
+            # The runner can lose its device ACL between successive VMs.
+            # Recheck at each launch, before any guest process is created.
             if not os.access("/dev/kvm", os.R_OK | os.W_OK):
-                raise RuntimeError("invalid KVM access")
-    with serial.open("xb") as log:
-        process = subprocess.Popen(command, pass_fds=(fd,), stdin=subprocess.PIPE,
-                                   stdout=log, stderr=subprocess.STDOUT)
-    stack.callback(stop, process)
-    link.close()
+                if args.runner_acl and os.getenv("GITHUB_ACTIONS") == "true":
+                    print("COLD device_access_lost=1", flush=True)
+                    subprocess.run(["sudo", "-n", "setfacl", "-m",
+                                    f"u:{os.getuid()}:rw", "/dev/kvm"], check=True)
+                if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+                    raise RuntimeError("invalid KVM access")
+        with serial.open("xb") as log:
+            process = subprocess.Popen(command, pass_fds=(fd,), stdin=subprocess.PIPE,
+                                       stdout=log, stderr=subprocess.STDOUT)
+        stack.callback(stop, process)
+        link.close()
+        if args.accel == "kvm" and args.count > 1:
+            boot = folder / "boot"
+            deadline = time.monotonic() + 30
+            while not boot.exists() or not boot.stat().st_size:
+                if process.poll() is not None or time.monotonic() >= deadline:
+                    break  # preserve the process and let the owner report failure
+                time.sleep(0.05)
     return process, serial, marker
 
 
