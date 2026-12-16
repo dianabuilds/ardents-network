@@ -8,18 +8,16 @@ permissions:
 
 jobs:
   single:
-    if: contains(github.event.head_commit.message, '[cold-kvm]') || contains(github.event.head_commit.message, '[cold-probe]')
+    if: contains(github.event.head_commit.message, '[cold-kvm]')
     strategy:
       fail-fast: false
       matrix:
         carrier: [tcp-tls, quic]
-        trial: ${{ fromJSON(contains(github.event.head_commit.message, '[cold-probe]') && '[1,2,3]' || '[1]') }}
     uses: ./.github/workflows/cold-stage.yml
     with:
       carrier: ${{ matrix.carrier }}
       pairs: 1
   sixteen:
-    if: ${{ !contains(github.event.head_commit.message, '[cold-probe]') }}
     needs: single
     strategy:
       fail-fast: false

@@ -205,31 +205,9 @@ def pair(args):
         except (OSError, RuntimeError, subprocess.SubprocessError):
             body = reader[1].read_text(errors="replace") if reader else ""
             interrupted(body)
-            for label, a, b, c in re.findall(r"^COLD_(BURST|SETTLE|LIMIT|WAIT) (\d+) (\d+) (\d+)$", body, re.M)[:8]:
-                print(f"COLD {label}={int(a)}/{int(b)}/{int(c)}", flush=True)
-            print("COLD dead=" + str(body.count("COLD_DEAD")) +
-                  " duplicate=" + str(body.count("actual JOIN admissions=")) +
-                  " sides=" + str(body.count("distinct JOIN sides")) +
-                  " recovered=" + str(body.count("healthy transfer opened")), flush=True)
-            print("COLD busy=" + str(body.count("COLD_BUSY")) + " retained=" +
-                  str(body.count("retained Hosting capacity")) + " accounting=" +
-                  str(body.count("original JOIN admissions=")) + " peer=" +
-                  str(body.count("peer retired")) + " framing=" +
-                  str(body.count("framing retirement")), flush=True)
-            print("COLD completed=" + str(body.count("authenticated CLI transfer: reader received 34603008"))
-                  + " missing_successor=" + str(body.count("no Forward issuance under a successor"))
-                  + " participant_error=" + str(body.count("participant did not join")), flush=True)
-            if publisher:
-                body += "\n" + publisher[1].read_text(errors="replace")
-            for kind in ("OPEN","CAUSE","SITE","BUSY","LOSS","RELAY","COLDSTART","FORWARD"):
-                codes = sorted(set(re.findall(r"^COLD_" + kind + r" ([0-9]{1,6})$", body, re.M)))
-                if codes:
-                    print("COLD " + kind + "=" + ",".join(codes[:32]), flush=True)
-            sites = sorted(set(re.findall(r"([a-z_]+_linux_test)[.]go:([0-9]{1,5}):", body)))
+            sites = sorted(set(re.findall(r"endpoint_journey_native_linux_test[.]go:([0-9]{1,5}):", body)))
             print(f"COLD reader={progress(reader)} publisher={progress(publisher)}", flush=True)
-            for name in ("endpoint_journey_native_linux_test", "publication_installed_linux_test", "connection_accepted_request_installed_linux_test", "authorization_service_linux_test"):
-                print(f"COLD {name}=" + ",".join(n for f,n in sites if f == name), flush=True)
-            print(f"COLD failed stage={stage} "
+            print(f"COLD failed stage={stage} sites={','.join(sites[:8])} "
                   f"ready={body.count('guest platform-led Endpoint reached Service readiness')} "
                   f"timeout={body.count('deadline exceeded')} oom={body.count('out of memory')}", flush=True)
             return False
