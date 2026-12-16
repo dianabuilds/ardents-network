@@ -404,6 +404,12 @@ does not acquire the emitted-OPEN fact. Its joined cleanup emits neither OPEN
 nor CLOSE; a later child cannot reuse the retained identifier.
 Physical session write/close failures survive Receiver and outgoing pool
 retirement; ordinary peer refusal and EOF remain local session outcomes.
+Physical write and close errors identify their original Session by weak
+pointer equality, which survives collection and address reuse. Receiver
+checks the exact tracked Session or accepted connection before recording
+peer retirement. Its witness keeps the verified cause without holding the
+physical owner alive. The retained error trees still grow with failures.
+Repeated Close returns the same result after those owners are collected.
 Command reporting identifies peer retirement only from the complete retained
 error tree. An owned physical Close error may accompany a started write failure
 only when both belong to the same session and every cause is a recognized peer

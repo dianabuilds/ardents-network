@@ -562,7 +562,7 @@ func (r *Receiver) frameEvidence(err error) error {
 func (r *Receiver) frameEvidenceLocked(err error) error {
 	for accepted := range r.acceptedFrames {
 		if accepted.OwnsPeerPhysicalFailure(err) {
-			return &acceptedPeerFailure{cause: err, session: accepted}
+			return &acceptedPeerFailure{cause: err}
 		}
 	}
 	// A paired result can contain one physical failure from each Carrier.
@@ -594,13 +594,9 @@ func (r *Receiver) trackAcceptedSession(s *framing.Session) func() {
 	return func() { r.mu.Lock(); delete(r.acceptedFrames, s); r.mu.Unlock() }
 }
 
-// acceptedPeerFailure is minted only for an accepted Carrier's own joined
-// physical result. It preserves the original error for all other consumers.
-type acceptedPeerFailure struct {
-	cause   error
-	session *framing.Session
-	carrier net.Conn
-}
+// Validate the exact accepted Session or Conn while it is still tracked.
+// The private witness retains that decision and the cause, never the Carrier.
+type acceptedPeerFailure struct{ cause error }
 
 func (e *acceptedPeerFailure) Error() string { return e.cause.Error() }
 func (e *acceptedPeerFailure) Unwrap() error { return e.cause }
@@ -608,7 +604,7 @@ func (e *acceptedPeerFailure) Unwrap() error { return e.cause }
 func (r *Receiver) recordAcceptedClose(conn net.Conn, err error) {
 	evidence := err
 	if conn != nil && transport.IsPeerRetirementCause(err) {
-		evidence = &acceptedPeerFailure{cause: err, carrier: conn}
+		evidence = &acceptedPeerFailure{cause: err}
 	}
 	r.recordWithPeerEvidence(err, evidence)
 }
@@ -625,7 +621,7 @@ func (r *Receiver) PeerRetirementOnly() bool {
 func acceptedPeerFailureTree(err error) bool {
 	switch failure := err.(type) {
 	case *acceptedPeerFailure:
-		return failure.cause != nil && (failure.session != nil) != (failure.carrier != nil)
+		return failure.cause != nil
 	case interface{ Unwrap() []error }:
 		children := failure.Unwrap()
 		if len(children) == 0 {

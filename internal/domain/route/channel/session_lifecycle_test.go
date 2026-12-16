@@ -109,7 +109,7 @@ func TestNestedCloseStartedPhysicalClosedErrorRetained(t *testing.T) {
 	t.Cleanup(func() { _ = upper.Close(); _ = lower.Close() })
 	result := upper.Close()
 	var failure *physicalWriteFailure
-	if !errors.Is(result, net.ErrClosed) || !errors.As(upper.PhysicalFailure(), &failure) || failure.owner != lower || failure.kind != ardp.KindClose || upper.Close() != result {
+	if !errors.Is(result, net.ErrClosed) || !errors.As(upper.PhysicalFailure(), &failure) || failure.owner != lower.physicalOwner() || failure.kind != ardp.KindClose || upper.Close() != result {
 		t.Fatal("started CLOSE physical provenance lost", result, upper.PhysicalFailure())
 	}
 	if len(physical.output) != 3 {

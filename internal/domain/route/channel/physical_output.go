@@ -556,7 +556,7 @@ retry:
 			l.physicalWriteFailed = true
 			physical := output.failure
 			if !output.nested {
-				physical = &physicalWriteFailure{owner: s, kind: f.Kind, cause: physical}
+				physical = &physicalWriteFailure{owner: s.physicalOwner(), kind: f.Kind, cause: physical}
 				err = physical
 			} else {
 				err = errors.Join(err, physical)

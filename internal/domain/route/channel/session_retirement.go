@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"weak"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
@@ -22,7 +23,7 @@ func (s *Session) physicalClose() error {
 			}
 			s.physicalErr = cleanup
 		} else if lower == nil && s.closeOutcome != nil {
-			s.physicalErr = &physicalCloseFailure{owner: s, cause: s.closeOutcome}
+			s.physicalErr = &physicalCloseFailure{owner: s.physicalOwner(), cause: s.closeOutcome}
 		}
 	})
 	return s.closeOutcome
@@ -118,9 +119,9 @@ func (s *Session) OwnsPeerPhysicalFailure(err error) bool {
 	}
 	switch failure := err.(type) {
 	case *physicalWriteFailure:
-		return failure.owner == s && transport.IsPeerRetirementCause(failure.cause)
+		return failure.owner == s.physicalOwner() && transport.IsPeerRetirementCause(failure.cause)
 	case *physicalCloseFailure:
-		return failure.owner == s && transport.IsPeerRetirementCause(failure.cause)
+		return failure.owner == s.physicalOwner() && transport.IsPeerRetirementCause(failure.cause)
 	case interface{ Unwrap() []error }:
 		children := failure.Unwrap()
 		if len(children) == 0 {
@@ -168,10 +169,17 @@ func (s *Session) WaitTerminal(bound time.Time) error {
 // Done signals sole-reader retirement. Close still joins every writer and child.
 func (s *Session) Done() <-chan struct{} { return s.readerDone }
 
+// A weak pointer compares by original object identity even after collection.
+// Compare the keys themselves: resolving two retired owners would yield two
+// nil pointers and let an unrelated write vouch for a close.
+type physicalOwner = weak.Pointer[Session]
+
+func (s *Session) physicalOwner() physicalOwner { return weak.Make(s) }
+
 // physicalWriteFailure is created only after a session selects and starts its
 // original physical frame. Queue refusal and ordinary EOF cannot mint it.
 type physicalWriteFailure struct {
-	owner *Session
+	owner physicalOwner
 	kind  uint8
 	cause error
 }
@@ -184,7 +192,7 @@ func (e *physicalWriteFailure) Unwrap() error { return e.cause }
 // physicalCloseFailure is minted only by the exact session's owned Conn.Close.
 // An equal native error elsewhere is not evidence of this physical operation.
 type physicalCloseFailure struct {
-	owner *Session
+	owner physicalOwner
 	cause error
 }
 
@@ -220,7 +228,7 @@ func physicalFailureTree(err error) (physical, peer bool) {
 		return frame.cause != nil, transport.IsPeerRetirementCause(frame.cause)
 	}
 	if close, ok := err.(*physicalCloseFailure); ok {
-		peer := close.owner != nil && transport.IsPeerRetirementCause(close.cause)
+		peer := close.owner != (physicalOwner{}) && transport.IsPeerRetirementCause(close.cause)
 		return peer, peer
 	}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
@@ -243,13 +251,13 @@ func physicalFailureTree(err error) (physical, peer bool) {
 }
 
 func closeOwnersHaveWrites(err error) bool {
-	writes := make(map[*Session]bool)
-	var closes []*Session
+	writes := make(map[physicalOwner]bool)
+	var closes []physicalOwner
 	var visit func(error)
 	visit = func(err error) {
 		switch failure := err.(type) {
 		case *physicalWriteFailure:
-			if failure.owner != nil && failure.cause != nil {
+			if failure.owner != (physicalOwner{}) && failure.cause != nil {
 				writes[failure.owner] = true
 			}
 		case *physicalCloseFailure:
@@ -264,7 +272,7 @@ func closeOwnersHaveWrites(err error) bool {
 	}
 	visit(err)
 	for _, owner := range closes {
-		if owner == nil || !writes[owner] {
+		if !writes[owner] {
 			return false
 		}
 	}

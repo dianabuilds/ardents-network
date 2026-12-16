@@ -341,8 +341,18 @@ func TestTerminalFailureStageCloseProvenanceCannotBorrowAnotherWrite(t *testing.
 		t.Fatal("foreign close hidden behind peer write", err)
 	}
 	other := failed(nil, true)
-	if err := errors.Join(other.PhysicalFailure(), closeOnly.PhysicalFailure()); TerminalFailureStage(err) != "terminal" {
-		t.Fatal("another owner supplied close's write witness", err)
+	distinct := errors.Join(other.PhysicalFailure(), closeOnly.PhysicalFailure())
+	writeOwner, closeOwner := other.physicalOwner(), closeOnly.physicalOwner()
+	if TerminalFailureStage(distinct) != "terminal" {
+		t.Fatal("another owner supplied close's write witness", distinct)
+	}
+	runtime.GC()
+	runtime.GC()
+	if writeOwner.Value() != nil || closeOwner.Value() != nil {
+		t.Fatal("physical errors retained their sessions")
+	}
+	if TerminalFailureStage(distinct) != "terminal" {
+		t.Fatal("collected owners became interchangeable", distinct)
 	}
 	valid := failed(syscall.EPIPE, true)
 	nested := fmt.Errorf("receiving: %w", errors.Join(valid.PhysicalFailure(), fmt.Errorf("release: %w", foreign)))
@@ -364,7 +374,7 @@ func TestNestedCloseRetainsActualLowerWriteOwner(t *testing.T) {
 		t.Fatal("nested Close lost or replaced actual lower write failure", first)
 	}
 	var write *physicalWriteFailure
-	if !errors.As(child.PhysicalFailure(), &write) || write.owner != parent {
+	if !errors.As(child.PhysicalFailure(), &write) || write.owner != parent.physicalOwner() {
 		t.Fatal("nested Close did not retain actual lower write owner", child.PhysicalFailure())
 	}
 	parent.Close()

@@ -275,7 +275,7 @@ func TestSharedChildRefusalJoinsStartedPhysicalFailure(t *testing.T) {
 		result := <-joined
 		var failure *physicalWriteFailure
 		if early || !errors.Is(result, conn.partial) || !errors.As(s.PhysicalFailure(), &failure) ||
-			failure.owner != s || failure.kind != ardp.KindClose || !errors.Is(failure, conn.partial) || s.Close() != result {
+			failure.owner != s.physicalOwner() || failure.kind != ardp.KindClose || !errors.Is(failure, conn.partial) || s.Close() != result {
 			t.Fatal("original session lost its physical CLOSE result", result, s.PhysicalFailure())
 		}
 		assertCapacityBudget(t, budget, 1024)
