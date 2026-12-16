@@ -87,4 +87,23 @@ if cause != nil {
 }
 records.recoveryCause = cause"""))
 files[str(path)] = str(out)
+for ident, name, key, label in [
+    (11,"route/channel/lane","if _, err := l.writePayload(input[:n], buffer[:ardp.HeaderSize+n], nil); err != nil {","RELAY"),
+    (3,"endpoint/funding/source","if err := flow.bootstrap(ctx, preparation, plan.Deadline, controlReceivers, false); err != nil {","COLDSTART"),
+    (7,"route/receiver/receiver_unix","if err := destination.RelayFrom(source, *buffer); err != nil {","FORWARD"),
+]:
+    out = target/(str(ident)+".go")
+    body = out.read_text()
+    if body.count(key)!=1: raise ValueError(name)
+    if '"strings"' not in body:
+        body = body.replace("import (", 'import (\n"strings"',1)
+    out.write_text(body.replace(key,key+"""
+    for i, message := range []string{""" + ",".join(json.dumps(p[0]) for p in positions) + """} {
+        if strings.Contains(err.Error(),message) { println("COLD_"""+label+"""",i) }
+    }
+"""))
+path = (src/"route/channel/physical_output.go").resolve()
+out = target/path.name
+out.write_text(path.read_text().replace("if charge > available {", 'if charge > available {\nprintln("COLD_LIMIT", charge,available,uint64(f.Kind))').replace("if err := s.yieldBootstrapLocked", 'println("COLD_WAIT",cost,uint64(delay.Until.Sub(time.Now()).Milliseconds()),uint64(time.Until(end).Milliseconds()))\nif err := s.yieldBootstrapLocked'))
+files[str(path)] = str(out)
 (target / "probe.json").write_text(json.dumps({"Replace":files}))

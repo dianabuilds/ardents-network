@@ -205,7 +205,7 @@ def pair(args):
         except (OSError, RuntimeError, subprocess.SubprocessError):
             body = reader[1].read_text(errors="replace") if reader else ""
             interrupted(body)
-            for label, a, b, c in re.findall(r"^COLD_(BURST|SETTLE) (\d+) (\d+) (\d+)$", body, re.M)[:8]:
+            for label, a, b, c in re.findall(r"^COLD_(BURST|SETTLE|LIMIT|WAIT) (\d+) (\d+) (\d+)$", body, re.M)[:8]:
                 print(f"COLD {label}={int(a)}/{int(b)}/{int(c)}", flush=True)
             print("COLD dead=" + str(body.count("COLD_DEAD")) +
                   " duplicate=" + str(body.count("actual JOIN admissions=")) +
@@ -221,7 +221,7 @@ def pair(args):
                   + " participant_error=" + str(body.count("participant did not join")), flush=True)
             if publisher:
                 body += "\n" + publisher[1].read_text(errors="replace")
-            for kind in ("OPEN","CAUSE","SITE","BUSY","LOSS"):
+            for kind in ("OPEN","CAUSE","SITE","BUSY","LOSS","RELAY","COLDSTART","FORWARD"):
                 codes = sorted(set(re.findall(r"^COLD_" + kind + r" ([0-9]{1,6})$", body, re.M)))
                 if codes:
                     print("COLD " + kind + "=" + ",".join(codes[:32]), flush=True)
