@@ -219,7 +219,9 @@ def pair(args):
             print("COLD completed=" + str(body.count("authenticated CLI transfer: reader received 34603008"))
                   + " missing_successor=" + str(body.count("no Forward issuance under a successor"))
                   + " participant_error=" + str(body.count("participant did not join")), flush=True)
-            for kind in ("OPEN","CAUSE","SITE","BUSY"):
+            if publisher:
+                body += "\n" + publisher[1].read_text(errors="replace")
+            for kind in ("OPEN","CAUSE","SITE","BUSY","LOSS"):
                 codes = sorted(set(re.findall(r"^COLD_" + kind + r" ([0-9]{1,6})$", body, re.M)))
                 if codes:
                     print("COLD " + kind + "=" + ",".join(codes[:32]), flush=True)

@@ -18,6 +18,7 @@ if [ "$slot" = 2 ]; then
     systemctl start ssh
     echo PUBLISHER_READY
     timeout 1800 bash -c 'until test -f /run/pair-finished; do sleep 1; done'
+    journalctl -q --no-pager -u ardents-endpoint.service -o cat | grep -Ex 'COLD_(OPEN|CAUSE|SITE|LOSS) [0-9]+' || true
     exit 0
 fi
 
@@ -50,7 +51,7 @@ done
 peer true
 echo PAIR_CONNECTED
 finish() {
-    journalctl -q --no-pager -u ardents-endpoint.service -o cat | grep -Ex 'COLD_(OPEN|CAUSE|SITE) [0-9]+' || true
+    journalctl -q --no-pager -u ardents-endpoint.service -o cat | grep -Ex 'COLD_(OPEN|CAUSE|SITE|LOSS) [0-9]+' || true
     peer touch /run/pair-finished
 }
 trap finish EXIT
