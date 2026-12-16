@@ -98,8 +98,14 @@ def run(args):
             "-serial", "stdio", "-no-reboot", "-nic", "user,restrict=on,model=virtio-net-pci",
             "-rtc", f"base={rtc},clock=rt",
             "-smbios", "type=1,product=Ardents UTC test guest,serial=ds=nocloud",
-            "-drive", f"file={disk},format=qcow2,if=virtio", "-cdrom", str(iso),
+            "-drive", f"file={disk},format=qcow2,if=virtio",
         ]
+        # Avoid the emulated SATA optical drive on nested KVM. Keep the
+        # same seed contents and read-only attachment on both paths.
+        if args.accelerator == "kvm":
+            command += ["-cpu", "host", "-drive", f"file={iso},format=raw,if=virtio,readonly=on"]
+        else:
+            command += ["-cdrom", str(iso)]
         # Keep boot and test output together while retaining the guest's exact
         # exit status. A timeout, missing marker or QEMU failure is invalid.
         with args.log.open("xb") as log:

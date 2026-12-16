@@ -4555,7 +4555,8 @@ use, available bytes and zero held bytes. The `[provider-kvm]` marker selects
 this profile alone, with three fresh guests per Carrier. All six jobs must
 pass in the same attempt. A retry remains a separate result. This series
 cannot qualify either separate-root control. It requires an Ubuntu amd64 runner with KVM access and the VM tools
-from `make tools-install TEST_VM_TOOLS_ONLY=1`. The Service readers workflow
+from `make tools-install TEST_VM_TOOLS_ONLY=1`. The KVM guest uses the runner CPU model and a read-only virtio seed disk.
+The Service readers workflow
 also accepts an explicit `[service-kvm]` commit marker on the candidate branch
 before manual dispatch becomes available. It has no release or gate authority.
 

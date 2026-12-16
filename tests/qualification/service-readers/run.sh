@@ -7,6 +7,7 @@ test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
 test ! -e /usr/lib/ardents
 test ! -e /etc/ardents
 sha256sum --quiet -c hashes
+echo VM_FILES_OK
 ip -o link show up dev lo | grep -q LOOPBACK
 ip -o -4 address show dev lo | grep -q ' inet 127[.]0[.]0[.]1/'
 budget=$(cat budget)
@@ -43,9 +44,11 @@ loopback() {
 }
 baseline=$(loopback)
 systemctl start "$unit"
+echo VM_COHORT_STARTED
 while systemctl is-active --quiet "$unit"; do sleep 2; done
 traffic=$(( $(loopback) - baseline ))
 echo "SERVICE loopback=$traffic"
+echo VM_COHORT_EXITED
 journalctl --sync
 journalctl --no-pager -q -o cat -u "$unit" >/run/results
 grep -Ex 'SERVICE used=[0-9]+ held=[0-9]+|SERVICE capacity=[0-9]+ refused=[0-9]+ admitted=[0-9]+ denied=[0-9]+|SERVICE bounded=[0-9]+|SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+' /run/results || true
@@ -69,6 +72,12 @@ count terminal 'Terminal controls'
 count capacity 'budget-exhausted'
 count timeout 'timeout|deadline|expired'
 count worker 'document worker'
+count identity 'cleanup invocation changed'
+count absent 'cleanup invocation is unavailable'
+count scope 'cgroup cleanup did not complete'
+count events 'cgroup observation|cgroup pin|cgroup population'
+count attachment 'attachment|unexpected worker'
+count cancelled 'context canceled'
 count memory 'out of memory|oom-kill'
 test "$(systemctl show --value -p Result "$unit")" = success
 grep -qx PASS /run/results
