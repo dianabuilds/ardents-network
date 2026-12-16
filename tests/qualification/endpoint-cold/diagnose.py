@@ -47,12 +47,16 @@ modified = (body[:start] + "".join(segment) + body[end:]).replace("import (", 'i
 files = {str(reader):str(target/"reader.go")}
 for ident, name in enumerate(["endpoint/reader/operation_unix", "endpoint/reader/source_unix",
                               "endpoint/funding/source", "connection/reader_source",
-                              "route/prefix/descriptor_exchange"],1):
+                              "route/prefix/descriptor_exchange", "route/prefix/issuer_exchange",
+                              "route/receiver/receiver_unix", "route/receiver/issuer_unix",
+                              "route/receiver/bootstrap_unix", "route/issuer/exchange"],1):
     path = (src/(name+".go")).resolve()
     lines = path.read_text().splitlines(True)
     for index, line in enumerate(lines):
+        if 'return nil, errors.New("route issuer operation busy")' in line:
+            lines[index] = 'println("COLD_BUSY", '+str(index+1)+')\n'+line
         if ident == 5 and index < 90: continue
-        if re.match(r"^\s*return .*\berr\b", line):
+        if "func(" not in line and re.match(r"^\s*return .*\berr\b", line):
             lines[index] = 'if err != nil { println("COLD_SITE", '+str(ident*10000+index+1)+') }\n'+line
     out = target / (str(ident)+".go")
     out.write_text("".join(lines))
