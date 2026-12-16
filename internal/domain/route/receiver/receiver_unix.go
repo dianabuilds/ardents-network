@@ -412,12 +412,12 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 					return err
 				}
 			}
-			if err := l.ConstrainTraffic(bootstrap.LaneBytes, func(cost uint64, closing bool) error {
+			if err := l.ConstrainTraffic(bootstrap.LaneBytes, func(cost uint64, closing bool) (time.Time, error) {
 				if closing {
 					if cost != ardp.HeaderSize+1 || terminal == nil {
-						return errors.Join(errors.New("bootstrap terminal output unavailable"), terminalErr)
+						return time.Time{}, errors.Join(errors.New("bootstrap terminal output unavailable"), terminalErr)
 					}
-					return terminal.Emit()
+					return time.Time{}, terminal.Emit()
 				}
 				return claim.ChargeOutput(cost)
 			}); err != nil {

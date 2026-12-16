@@ -57,7 +57,7 @@ type Lane struct {
 	trafficLimit, trafficUsed         uint64
 	carrierSetup                      uint64
 	roleAccounted                     bool
-	chargeOutput                      func(uint64, bool) error
+	chargeOutput                      func(uint64, bool) (time.Time, error)
 	localClosed, peerRefused          bool
 	physicalAttempts, payloadAttempts uint64
 	physicalWriteFailed               bool

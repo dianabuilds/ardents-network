@@ -3,8 +3,6 @@ package bootstrap
 import (
 	"testing"
 	"time"
-
-	"github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
 
 func TestBootstrapPacingExactSharedDebit(t *testing.T) {
@@ -27,21 +25,28 @@ func TestBootstrapPacingExactSharedDebit(t *testing.T) {
 			t.Fatal(err)
 		}
 		const frame = 16384
-		err = other.charge(now, frame)
-		wait, ok := err.(*channel.BootstrapDelay)
-		if !ok || b.credit != left*creditScale || !wait.Until.After(now) {
+		wait, err := other.chargeLocked(now, frame)
+		if err == nil || b.credit != left*creditScale || !wait.After(now) {
 			t.Fatal("missing refusal or premature debit", err)
 		}
-		if first.charge(wait.Until.Add(-time.Nanosecond), frame) == nil {
-			t.Fatal("early debit")
-		}
-		if err := first.charge(wait.Until, frame); err != nil {
+		short, err := b.Adjacency().reserve(now, wait)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if other.charge(wait.Until, frame) == nil {
+		if retry, err := short.chargeLocked(now, frame); err == nil || !retry.IsZero() {
+			t.Fatal("wait would outlive the claim", retry, err)
+		}
+		short.ReleaseAfterJoin()
+		if first.charge(wait.Add(-time.Nanosecond), frame) == nil {
+			t.Fatal("early debit")
+		}
+		if err := first.charge(wait, frame); err != nil {
+			t.Fatal(err)
+		}
+		if other.charge(wait, frame) == nil {
 			t.Fatal("delay promised shared credit twice")
 		}
-		if err := terminal.emitLocked(wait.Until); err != nil {
+		if err := terminal.emitLocked(wait); err != nil {
 			t.Fatal(err)
 		}
 	}

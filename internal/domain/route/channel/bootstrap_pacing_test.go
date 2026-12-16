@@ -28,18 +28,18 @@ func TestBootstrapPacingRetainsOneBoundedFrame(t *testing.T) {
 				sibling := lifecycleLane(t, s, 3)
 				start := time.Now()
 				charges := 0
-				l.chargeOutput = func(cost uint64, terminal bool) error {
+				l.chargeOutput = func(cost uint64, terminal bool) (time.Time, error) {
 					if terminal {
-						return nil
+						return time.Time{}, nil
 					}
 					charges++
 					if mode == "late" {
-						return &BootstrapDelay{Until: s.end}
+						return s.end, errors.New("too late")
 					}
 					if charges == 1 {
-						return &BootstrapDelay{Until: start.Add(time.Second)}
+						return start.Add(time.Second), errors.New("insufficient credit")
 					}
-					return nil
+					return time.Time{}, nil
 				}
 				done := make(chan error, 1)
 				go func() { _, err := l.Write([]byte("first")); done <- err }()

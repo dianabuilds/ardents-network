@@ -18,7 +18,8 @@ func (c *Claim) charge(now time.Time, n uint64) error {
 	b := c.state.adjacency.state.budget
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return c.chargeLocked(now, n)
+	_, err := c.chargeLocked(now, n)
+	return err
 }
 
 func TestBootstrapPrepaidTerminationSurvivesExhaustionOnce(t *testing.T) {
@@ -166,7 +167,7 @@ func TestBootstrapPublicConcurrentOutputDoesNotInventClockRollback(t *testing.T)
 		workers.Go(func() {
 			<-start
 			for range 1000 {
-				if err := c.ChargeOutput(1); err != nil {
+				if _, err := c.ChargeOutput(1); err != nil {
 					results <- err
 					return
 				}
@@ -364,7 +365,7 @@ func TestBootstrapExpiryAndSharedQueuedWork(t *testing.T) {
 		t.Fatal("sealed claim supplied a restriction")
 	}
 	c.ReleaseAfterJoin()
-	if err := c.ChargeOutput(1); err == nil {
+	if _, err := c.ChargeOutput(1); err == nil {
 		t.Fatal("released claim emitted")
 	}
 	queues := b.Queues()

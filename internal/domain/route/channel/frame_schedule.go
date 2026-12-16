@@ -269,11 +269,6 @@ func (s *Session) awaitOutput(t *frameTurn, f ardp.Frame, terminal bool) error {
 	}
 }
 
-// BootstrapDelay describes an unpaid output attempt under the duty's rate limit.
-type BootstrapDelay struct{ Until time.Time }
-
-func (*BootstrapDelay) Error() string { return "bootstrap output capacity unavailable" }
-
 // Keep the same bounded queue reservation and join ownership while another
 // lane uses the writer. Caller holds mu. Return unlocked in all cases.
 func (s *Session) yieldBootstrapLocked(t *frameTurn, f ardp.Frame, until time.Time) error {

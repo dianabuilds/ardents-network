@@ -381,19 +381,20 @@ retry:
 			return err
 		}
 	}
+	var until time.Time
 	var refusal error
 	if s.chargeOutput != nil {
-		refusal = s.chargeOutput(cost)
+		until, refusal = s.chargeOutput(cost)
 	}
 	if refusal == nil && l.chargeOutput != nil {
-		refusal = l.chargeOutput(cost, terminal && f.Kind == ardp.KindClose)
+		until, refusal = l.chargeOutput(cost, terminal && f.Kind == ardp.KindClose)
 	}
 	if refusal != nil {
 		// Only an uncharged Bootstrap payload can yield. No earlier debit,
 		// paid path hold, control output or selected terminal can be replayed.
-		if delay, ok := refusal.(*BootstrapDelay); ok && data && !terminal && !funded &&
-			(s.chargeOutput == nil) != (l.chargeOutput == nil) && delay.Until.Before(end) {
-			if err := s.yieldBootstrapLocked(turn, f, delay.Until); err != nil {
+		if !until.IsZero() && data && !terminal && !funded &&
+			(s.chargeOutput == nil) != (l.chargeOutput == nil) && until.Before(end) {
+			if err := s.yieldBootstrapLocked(turn, f, until); err != nil {
 				return err
 			}
 			goto retry
