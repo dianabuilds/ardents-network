@@ -219,8 +219,13 @@ func (b *Budget) chargeLocked(now time.Time, n uint64) error {
 	if err := b.refillLocked(now); err != nil {
 		return err
 	}
-	if n == 0 || n > LaneBytes || n*creditScale > b.credit {
+	if n == 0 || n > LaneBytes-b.held {
 		return errors.New("bootstrap output capacity unavailable")
+	}
+	if need := n * creditScale; need > b.credit {
+		// Round up once. This is a time to recheck, never permission to send.
+		ns := (need - b.credit + outputPerMinute - 1) / outputPerMinute
+		return &channel.BootstrapDelay{Until: now.Add(time.Duration(ns))}
 	}
 	b.credit -= n * creditScale
 	return nil

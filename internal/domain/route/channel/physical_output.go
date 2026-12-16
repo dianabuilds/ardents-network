@@ -290,6 +290,7 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 			return err
 		}
 	}
+retry:
 	if err := s.admitOutput(turn, f, terminal); err != nil {
 		return err
 	}
@@ -380,19 +381,26 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 			return err
 		}
 	}
+	var refusal error
 	if s.chargeOutput != nil {
-		if err := s.chargeOutput(cost); err != nil {
-			l.stopLocked(err)
-			s.mu.Unlock()
-			return &frameCapacityRefusal{cause: err}
-		}
+		refusal = s.chargeOutput(cost)
 	}
-	if l.chargeOutput != nil {
-		if err := l.chargeOutput(cost, terminal && f.Kind == ardp.KindClose); err != nil {
-			l.stopLocked(err)
-			s.mu.Unlock()
-			return &frameCapacityRefusal{cause: err}
+	if refusal == nil && l.chargeOutput != nil {
+		refusal = l.chargeOutput(cost, terminal && f.Kind == ardp.KindClose)
+	}
+	if refusal != nil {
+		// Only an uncharged Bootstrap payload can yield. No earlier debit,
+		// paid path hold, control output or selected terminal can be replayed.
+		if delay, ok := refusal.(*BootstrapDelay); ok && data && !terminal && !funded &&
+			(s.chargeOutput == nil) != (l.chargeOutput == nil) && delay.Until.Before(end) {
+			if err := s.yieldBootstrapLocked(turn, f, delay.Until); err != nil {
+				return err
+			}
+			goto retry
 		}
+		l.stopLocked(refusal)
+		s.mu.Unlock()
+		return &frameCapacityRefusal{cause: refusal}
 	}
 	if childCharge {
 		l.trafficUsed += cost

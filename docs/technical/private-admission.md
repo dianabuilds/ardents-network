@@ -676,6 +676,14 @@ burst. Refill retains fractional byte credit across output attempts, including
 refused sends; reaching the burst ceiling discards surplus credit. Fresh source
 addresses or keys cannot enlarge that aggregate ceiling.
 
+If only aggregate credit is temporarily insufficient, an already admitted
+Bootstrap payload may keep its existing queue reservation until enough credit
+could accrue within the original deadline. It yields the shared writer and
+does not reserve future credit. Recheck currentness, lifetime and all byte
+limits before charging once and sending. Cancellation interrupts this wait.
+Control and termination frames never wait for refill under this rule. This
+does not retry an operation, a physical write or an Issuer busy refusal.
+
 The issuer requires the offline permission before expensive signing.
 [ADR-0082](../adr/0082-bind-bootstrap-restriction-to-node-child.md) binds the
 issuer-bootstrap restriction to each authenticated Node-outer child. Entry
