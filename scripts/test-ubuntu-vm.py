@@ -131,7 +131,11 @@ def run(args):
         # Avoid the emulated SATA optical drive on nested KVM. Keep the
         # same seed contents and read-only attachment on both paths.
         if args.accelerator == "kvm":
-            # Populate guest RAM before boot, outside timed guest activity.
+            # Use one ordinary PCI interrupt per disk on nested KVM, with
+            # queue notifications handled by QEMU. Keep disk flushes intact.
+            command += ["-global", "virtio-blk-pci.vectors=0",
+                        "-global", "virtio-blk-pci.ioeventfd=off",
+                        "-global", "virtio-blk-pci.num-queues=1"]
             command += ["-mem-prealloc", "-cpu", "host", "-drive", f"file={iso},format=raw,if=virtio,readonly=on"]
         else:
             command += ["-cdrom", str(iso)]
