@@ -147,6 +147,11 @@
   ],
     "qualification_lanes": [
       {
+        "id": "endpoint-cold",
+        "owner": "network",
+        "path": "tests/qualification/endpoint-cold"
+      },
+      {
         "id": "service-readers",
         "owner": "network",
         "path": "tests/qualification/service-readers"

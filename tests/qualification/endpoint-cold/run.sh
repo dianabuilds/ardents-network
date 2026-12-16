@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+trap 'echo "PAIR_ERROR $LINENO $?"' ERR
+echo PAIR_DRIVER
 test "$ARDENTS_DISPOSABLE_TEST_GUEST" = 1
 test "$(cat /sys/class/dmi/id/product_name)" = 'Ardents UTC test guest'
 test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
@@ -9,6 +11,7 @@ case "$slot" in 1|2) ;; *) exit 2;; esac
 device=$(ip -o link | awk -v mac="52:54:00:11:22:0$slot" 'index($0,mac){sub(/:$/, "", $2);print $2}')
 ip link set "$device" up
 ip addr add "192.0.2.$slot/30" dev "$device"
+echo PAIR_NETWORK
 if [ "$slot" = 2 ]; then
     install -d -m700 /root/.ssh
     install -m600 access.pub /root/.ssh/authorized_keys
@@ -19,6 +22,7 @@ if [ "$slot" = 2 ]; then
 fi
 
 sha256sum --quiet -c hashes
+echo PAIR_HASHES
 install -d -m700 /opt/distribution
 install -m600 distribution/* /opt/distribution/
 chmod 700 /opt/distribution/ardents-node-linux-amd64
@@ -44,6 +48,7 @@ for i in {1..60}; do
     sleep 1
 done
 peer true
+echo PAIR_CONNECTED
 trap 'peer touch /run/pair-finished' EXIT
 peer "date -u -s @$(date +%s)" >/dev/null
 python3 -B align.py

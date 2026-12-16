@@ -80,6 +80,25 @@ def reported(job, timeout):
     return body
 
 
+def progress(job):
+    if not job:
+        return "absent"
+    process, serial, marker = job
+    body = serial.read_text(errors="replace")
+    boot = (serial.parent / "boot")
+    flags = ("VM_PAYLOAD_LOAD_START", "VM_PAYLOAD_LOAD_READY", "PAIR_DRIVER",
+             "PAIR_NETWORK", "PAIR_HASHES", "PAIR_CONNECTED", "READER_READY",
+             "PUBLISHER_READY", "COLD_START", "guest clocks not aligned",
+             "Permission denied", "Connection refused", "No route to host",
+             "KVM: entry failed", "No space left", "I/O error")
+    mask = sum(1 << index for index, item in enumerate(flags) if item in body)
+    errors = re.findall(r"^PAIR_ERROR (\d+) (\d+)$", body, re.M)
+    line, code = errors[-1] if errors else (0, 0)
+    result = re.findall("^" + marker + r"=(\d+)$", body, re.M)
+    return (f"{mask}/{line}/{code}/{process.poll()}/{result[-1] if result else 'none'}"
+            f"/{boot.stat().st_size if boot.exists() else 0}")
+
+
 def pair(args):
     stage = "prepare"
     reader = publisher = None
@@ -93,9 +112,11 @@ def pair(args):
             stack.enter_context(right)
             publisher = launch(stack, root, 2, left, args)
             reader = launch(stack, root, 1, right, args)
-            stage = "boot"
+            stage = "publisher-boot"
             deadline = time.monotonic() + 300
             for job, ready in [(publisher, b"PUBLISHER_READY"), (reader, b"READER_READY")]:
+                if job is reader:
+                    stage = "reader-boot"
                 while ready not in job[1].read_bytes().splitlines():
                     if time.monotonic() >= deadline or job[0].poll() is not None:
                         raise RuntimeError("guest unavailable")
@@ -140,6 +161,7 @@ def pair(args):
         except (OSError, RuntimeError, subprocess.SubprocessError):
             body = reader[1].read_text(errors="replace") if reader else ""
             sites = sorted(set(re.findall(r"endpoint_journey_native_linux_test[.]go:([0-9]{1,5}):", body)))
+            print(f"COLD reader={progress(reader)} publisher={progress(publisher)}", flush=True)
             print(f"COLD failed stage={stage} sites={','.join(sites[:8])} "
                   f"ready={body.count('guest platform-led Endpoint reached Service readiness')} "
                   f"timeout={body.count('deadline exceeded')} oom={body.count('out of memory')}", flush=True)
