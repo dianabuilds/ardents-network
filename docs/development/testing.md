@@ -4566,6 +4566,29 @@ only test-local names to those genuine handles, retaining original registration
 objects for cross-domain tests. Installed worker/Service qualification still uses
 its separately selected environment; a portable refusal cannot replace it.
 
+### Cold installed Endpoint pairs
+
+The opt-in [cold lab](../../.github/workflows/cold-endpoints.yml) uses
+`[cold-kvm]` on the candidate branch. It first requires one healthy pair on
+each Carrier, then 16 per Carrier, then 64 per Carrier in separate waves.
+Each pair has its own two fresh Ubuntu guests, system managers, closed
+socket-pair link, Endpoint installations, automatic Authorization and relay
+journals. Only the test distribution is shared within a runner. The signed
+fixture uses disposable keys and the pinned guest time. It supplies no
+Admission stock. No pair uses another pair's Authority or physical budget.
+
+Each loaded wave schedules four pairs per runner. The runner must observe
+each guest's launch line within two seconds of the common runner UTC target,
+before the test starts provisioning either Endpoint. This measures concurrent
+cold journeys, not simultaneous first token presentation. There is no
+cross-runner clock accuracy claim. A missed window fails the stage. An
+incomplete stage cannot establish the next load level. Each pair must pass
+`TestNativeInstalledAutomaticAdmissionFile` including 33 MiB content
+verification, original JOIN refills on both sides, both participant joins,
+positive JOIN Hosting usage and zero reservations. Only bounded counts and
+failure stages leave the runner. The guests share runner hardware. This is
+separate from dedicated physical hosts and from the prepared provider cohort.
+
 ### Synchronized installed Service readers
 
 The optional [KVM profile](../../tests/qualification/service-readers/check.sh)

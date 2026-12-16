@@ -11,19 +11,34 @@ import (
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
 
+// InfrastructureScope keeps the fixture clock and signed Root and Targets
+// in the same test environment.
+type InfrastructureScope struct {
+	Reference            time.Time
+	Environment, Network string
+}
+
 // ReleaseAuthority signs consecutive snapshots without manufacturing a
 // second first-pin or replacing the retained Root's five distinct public keys.
 type ReleaseAuthority struct {
+	scope     InfrastructureScope
 	rootBytes []byte
 	signers   []signature.Signer
 }
 
 // NewReleaseAuthority makes an independent fixture Root with five ephemeral keys.
-func NewReleaseAuthority(t testing.TB, expires time.Time) *ReleaseAuthority {
+func NewReleaseAuthority(t testing.TB, expires time.Time, selected ...InfrastructureScope) *ReleaseAuthority {
 	t.Helper()
+	scope := InfrastructureScope{Environment: "h3-test", Network: "new-release-test"}
+	if len(selected) != 0 {
+		scope = selected[0]
+		if len(selected) != 1 || scope.Environment == "" || scope.Network == "" || scope.Reference.IsZero() || !scope.Reference.Before(expires) {
+			t.Fatal("invalid test infrastructure scope")
+		}
+	}
 	root := metadata.Root(expires)
-	root.Signed.UnrecognizedFields = map[string]any{"ardents_schema_version": 1, "ardents_profile": "ardents-h3-release-v1", "ardents_environment": "h3-test", "ardents_network": "new-release-test"}
-	owned := &ReleaseAuthority{}
+	root.Signed.UnrecognizedFields = map[string]any{"ardents_schema_version": 1, "ardents_profile": "ardents-h3-release-v1", "ardents_environment": scope.Environment, "ardents_network": scope.Network}
+	owned := &ReleaseAuthority{scope: scope}
 	var ids []string
 	for range 5 {
 		public, private, err := ed25519.GenerateKey(rand.Reader)

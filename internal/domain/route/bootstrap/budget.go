@@ -114,10 +114,11 @@ func (c *Claim) Restriction() (ardp.ChildRestriction, error) {
 }
 
 // ChargeOutput reserves complete output before physical emission. A later
-// failed write cannot restore it. Fractional credit survives refused attempts.
-func (c *Claim) ChargeOutput(n uint64) error {
+// failed write cannot restore it. A refused charge can return the earliest
+// time to recheck, without reserving credit. Fractional credit survives refused attempts.
+func (c *Claim) ChargeOutput(n uint64) (time.Time, error) {
 	if c == nil || c.state == nil || c.state.adjacency == nil || c.state.adjacency.state == nil || c.state.adjacency.state.budget == nil {
-		return errors.New("bootstrap claim absent")
+		return time.Time{}, errors.New("bootstrap claim absent")
 	}
 	b := c.state.adjacency.state.budget
 	b.mu.Lock()
@@ -127,12 +128,16 @@ func (c *Claim) ChargeOutput(n uint64) error {
 	return c.chargeLocked(time.Now(), n)
 }
 
-func (c *Claim) chargeLocked(now time.Time, n uint64) error {
+func (c *Claim) chargeLocked(now time.Time, n uint64) (time.Time, error) {
 	b := c.state.adjacency.state.budget
 	if c.state.released || c.state.adjacency.state.sealed || !now.Before(c.state.deadline) {
-		return errors.New("bootstrap output lifetime unavailable")
+		return time.Time{}, errors.New("bootstrap output lifetime unavailable")
 	}
-	return b.chargeLocked(now, n)
+	until, err := b.chargeLocked(now, n)
+	if !until.Before(c.state.deadline) {
+		return time.Time{}, err
+	}
+	return until, err
 }
 
 // HoldTermination debits one complete CLOSE before accepting bootstrap work,
@@ -166,7 +171,7 @@ func (b *Budget) holdTerminationLocked(now, end time.Time) (*Termination, error)
 	if bound := now.Add(Lifetime); end.After(bound) {
 		end = bound
 	}
-	if err := b.chargeLocked(now, ardp.HeaderSize+1); err != nil {
+	if _, err := b.chargeLocked(now, ardp.HeaderSize+1); err != nil {
 		return nil, err
 	}
 	b.held += ardp.HeaderSize + 1
@@ -215,15 +220,20 @@ func (t *Termination) releaseLocked(now time.Time) {
 	}
 }
 
-func (b *Budget) chargeLocked(now time.Time, n uint64) error {
+func (b *Budget) chargeLocked(now time.Time, n uint64) (time.Time, error) {
 	if err := b.refillLocked(now); err != nil {
-		return err
+		return time.Time{}, err
 	}
-	if n == 0 || n > LaneBytes || n*creditScale > b.credit {
-		return errors.New("bootstrap output capacity unavailable")
+	if n == 0 || n > LaneBytes-b.held {
+		return time.Time{}, errors.New("bootstrap output capacity unavailable")
+	}
+	if need := n * creditScale; need > b.credit {
+		// Round up once. This is a time to recheck, never permission to send.
+		ns := (need - b.credit + outputPerMinute - 1) / outputPerMinute
+		return now.Add(time.Duration(ns)), errors.New("bootstrap output capacity unavailable")
 	}
 	b.credit -= n * creditScale
-	return nil
+	return time.Time{}, nil
 }
 
 func (b *Budget) refillLocked(now time.Time) error {

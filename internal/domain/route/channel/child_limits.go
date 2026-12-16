@@ -45,7 +45,7 @@ func (l *Lane) ConstrainQueues(q *Budget) error {
 // reserved before data. Output admission runs synchronously under the framing
 // lock: it must perform no I/O or call back into framing. The operation supplies
 // an actual shared output owner and a prepaid once-only CLOSE permit.
-func (l *Lane) ConstrainTraffic(maximum uint64, output func(uint64, bool) error) error {
+func (l *Lane) ConstrainTraffic(maximum uint64, output func(uint64, bool) (time.Time, error)) error {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
 	if output == nil || l.closed || l.finished || !l.handshake || !time.Now().Before(l.end) || l.trafficLimit != 0 || l.chargeOutput != nil || l.input.size() != 0 || l.queuedOutput != 0 || l.openEmitted || l.handshakeBytes != 0 || l.handshakeOutput != 0 || l.physicalAttempts != 0 || maximum < l.trafficUsed || maximum-l.trafficUsed < 2*(ardp.HeaderSize+1) {

@@ -81,9 +81,9 @@ func TestJoinOutputReusesExactClearedEnvelope(t *testing.T) {
 	const wire = width + ardp.HeaderSize
 	var raw, original []byte
 	var charges []uint64
-	lane.s.chargeOutput = func(n uint64) error {
+	lane.s.chargeOutput = func(n uint64) (time.Time, error) {
 		charges = append(charges, n)
-		return nil
+		return time.Time{}, nil
 	}
 	// The write fixture holds these references only as an oracle. Real
 	// net.Conn writers may use the slice only during the physical call.

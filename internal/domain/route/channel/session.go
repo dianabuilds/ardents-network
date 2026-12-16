@@ -79,7 +79,7 @@ type Session struct {
 	prepareOpen             func(*Lane, []byte) error
 	check                   func() error
 	parentControl           func(context.Context, ardp.Frame, uint64, uint64) error
-	chargeOutput            func(uint64) error
+	chargeOutput            func(uint64) (time.Time, error)
 	exchange                *parentExchange
 }
 
@@ -110,7 +110,8 @@ type Handlers struct {
 	ParentControl func(context.Context, ardp.Frame, uint64, uint64) error
 	// Output admits each complete physical frame before debit or emission.
 	// It runs under the framing lock and must perform no I/O or reenter it.
-	Output func(uint64) error
+	// A refusal may include the earliest recheck time for unpaid data.
+	Output func(uint64) (time.Time, error)
 }
 
 // Prepare leaves reading stopped so a dedicated accepted lane can be

@@ -290,6 +290,7 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 			return err
 		}
 	}
+retry:
 	if err := s.admitOutput(turn, f, terminal); err != nil {
 		return err
 	}
@@ -319,14 +320,17 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 		available = paid.left
 		lowerPaid = paid.next
 	}
+	var reserve uint64
 	if funded {
 		if _, err := fundingState(funding, false); err != nil {
 			s.mu.Unlock()
 			return err
 		}
-		reserve := uint64(paidControlReserve)
+		reserve = paidControlReserve
 		if f.Kind == ardp.KindCredit {
-			reserve = 0
+			// A CREDIT can reopen the entire negotiated receive window.
+			// Check room for returning traffic without spending it early.
+			reserve += uint64(l.receiveWindow)
 		}
 		if charge+reserve > available {
 			err := s.paidFrameBlockedLocked()
@@ -362,9 +366,10 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 		return &frameCapacityRefusal{cause: cause}
 	}
 	if funded && lowerPaid != nil {
-		reserve := uint64(paidControlReserve)
 		if f.Kind == ardp.KindCredit {
-			reserve = 0
+			// The shared forwarding path may also have a full window
+			// in flight. Its control traffic must still make progress.
+			reserve += uint64(ardp.ForwardingWindow)
 		}
 		if err := lowerPaid.hold(reserve); err != nil {
 			s.mu.Unlock()
@@ -380,19 +385,27 @@ func (s *Session) writeReserved(turn *frameTurn, f ardp.Frame, terminal bool, ra
 			return err
 		}
 	}
+	var until time.Time
+	var refusal error
 	if s.chargeOutput != nil {
-		if err := s.chargeOutput(cost); err != nil {
-			l.stopLocked(err)
-			s.mu.Unlock()
-			return &frameCapacityRefusal{cause: err}
-		}
+		until, refusal = s.chargeOutput(cost)
 	}
-	if l.chargeOutput != nil {
-		if err := l.chargeOutput(cost, terminal && f.Kind == ardp.KindClose); err != nil {
-			l.stopLocked(err)
-			s.mu.Unlock()
-			return &frameCapacityRefusal{cause: err}
+	if refusal == nil && l.chargeOutput != nil {
+		until, refusal = l.chargeOutput(cost, terminal && f.Kind == ardp.KindClose)
+	}
+	if refusal != nil {
+		// Only an uncharged Bootstrap payload can yield. No earlier debit,
+		// paid path hold, control output or selected terminal can be replayed.
+		if !until.IsZero() && data && !terminal && !funded &&
+			(s.chargeOutput == nil) != (l.chargeOutput == nil) && until.Before(end) {
+			if err := s.yieldBootstrapLocked(turn, f, until); err != nil {
+				return err
+			}
+			goto retry
 		}
+		l.stopLocked(refusal)
+		s.mu.Unlock()
+		return &frameCapacityRefusal{cause: refusal}
 	}
 	if childCharge {
 		l.trafficUsed += cost

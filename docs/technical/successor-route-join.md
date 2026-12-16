@@ -269,8 +269,15 @@ deadline expiry and independent I/O failures remain refusals.
 
 For a consumed JOIN CREDIT, the lane's joined credit writer checks the exact
 frame charge on the original JOIN and holds the nested TLS and ARDP charges
-on its Forwarding parents at output selection. It can use the paid control
-allowance while a refill is in progress. If a level cannot pay the frame, the
+on its Forwarding parents at output selection. A new grant can restore the
+whole negotiated receive window. After the frame charge, each account must
+still cover that window and the existing 16 KiB control reserve. Each shared
+Forwarding parent must also have room for one 1536 KiB forwarding window.
+These checks limit further grants while funding catches up. They neither
+debit future input nor guarantee its eventual delivery. Concurrent traffic
+can still use the balance, and every frame must still pay its actual charge.
+An in-progress refill permits CREDIT only within those bounds.
+If a level cannot cover the grant, the
 earned grant remains owned by the writer, which returns its output turn and
 prepares or joins the original funding attempt before retrying on an allowance
 change. Each retry observes currentness and retains the original deadline and

@@ -84,18 +84,26 @@ bash ./run.sh
 
 
 def run_guest(command, log, timeout, startup_marker):
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
                           stderr=subprocess.STDOUT) as guest:
         try:
             if startup_marker:
-                ready_by = min(deadline, time.monotonic() + 180)
-                while guest.poll() is None:
-                    if startup_marker.encode() in Path(log.name).read_bytes().splitlines():
-                        break
-                    if time.monotonic() >= ready_by:
+                ready_by = min(deadline, started + 180)
+                while True:
+                    exited = guest.poll() is not None
+                    observed = startup_marker.encode() in Path(log.name).read_bytes().splitlines()
+                    # Bound observation itself, even if the child has already
+                    # exited or the scheduler delayed the final poll.
+                    remaining = ready_by - time.monotonic()
+                    if remaining < 0:
                         raise RuntimeError("guest startup deadline exceeded")
-                    time.sleep(1)
+                    if observed:
+                        break
+                    if exited or remaining == 0:
+                        raise RuntimeError("guest startup marker missing")
+                    time.sleep(min(1, remaining))
             return guest.wait(timeout=max(0, deadline - time.monotonic()))
         finally:
             if guest.poll() is None:
@@ -148,8 +156,6 @@ def run(args):
                     log.write(b"\n--- boot console ---\n")
                     with boot.open("rb") as console:
                         shutil.copyfileobj(console, log)
-        if args.startup_marker and args.startup_marker.encode() not in args.log.read_bytes().splitlines():
-            raise RuntimeError("guest startup marker missing")
         matches = re.findall(rb"^" + marker.encode() + rb"=([0-9]+)\r?$",
                              args.log.read_bytes(), flags=re.MULTILINE)
         if status != 0 or len(matches) != 1:

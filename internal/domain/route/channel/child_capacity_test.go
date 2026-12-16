@@ -138,11 +138,11 @@ func TestChildCapacityFailedControlOPENReturnsReserve(t *testing.T) {
 			budget := NewBudget(64 << 20)
 			refused := errors.New("original output capacity refusal")
 			var refuse bool // Output and mutation are serialized by the session lock.
-			s := Prepare(t.Context(), physical, end, 32<<20, nil, false, budget, Handlers{Output: func(uint64) error {
+			s := Prepare(t.Context(), physical, end, 32<<20, nil, false, budget, Handlers{Output: func(uint64) (time.Time, error) {
 				if refuse {
-					return refused
+					return time.Time{}, refused
 				}
-				return nil
+				return time.Time{}, nil
 			}})
 			var resume sync.Once
 			t.Cleanup(func() {

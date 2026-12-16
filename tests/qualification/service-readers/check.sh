@@ -2,6 +2,7 @@
 set -euo pipefail
 case "$1" in tcp-tls|quic) ;; *) exit 2;; esac
 test -r /dev/kvm && test -w /dev/kvm || exit 2
+python3 -B tests/qualification/service-readers/startup_test.py
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 payload=$scratch/payload
