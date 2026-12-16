@@ -119,6 +119,25 @@ def progress(job):
             f"/{boot.stat().st_size if boot.exists() else 0}")
 
 
+def interrupted(body):
+    # Only report finite local categories and numeric observations.
+    reasons = ("application stream failed", "authenticated stream did not complete",
+               "local stream admission failed", "could not open the selected target",
+               "recovery bound", "control budget", "forward budget", "admission",
+               "lifetime expired", "transport deadline", "truncated", "integrity",
+               "original join terminal", "terminal completion", "cleanup failed",
+               "context cancelled", "retirement failed", "capacity",
+               "lost local admission", "unavailable", "reset", "broken pipe",
+               "timed out", "unexpected eof", "attachment", "refused")
+    text = body.lower()
+    mask = sum(1 << i for i, reason in enumerate(reasons) if reason in text)
+    transfer = re.search(r"cold transfer received=(\d+) admitted=(\d+) refilled=(\d+) batches=(\d+)", text)
+    if transfer:
+        received, admitted, refilled, batches = map(int, transfer.groups())
+        print(f"COLD received={received} admitted={admitted} refilled={refilled} "
+              f"batches={batches} reason_mask={mask}", flush=True)
+
+
 def pair(args):
     stage = "prepare"
     reader = publisher = None
@@ -185,6 +204,7 @@ def pair(args):
             return True
         except (OSError, RuntimeError, subprocess.SubprocessError):
             body = reader[1].read_text(errors="replace") if reader else ""
+            interrupted(body)
             sites = sorted(set(re.findall(r"endpoint_journey_native_linux_test[.]go:([0-9]{1,5}):", body)))
             print(f"COLD reader={progress(reader)} publisher={progress(publisher)}", flush=True)
             print(f"COLD failed stage={stage} sites={','.join(sites[:8])} "
