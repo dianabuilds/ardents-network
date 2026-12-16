@@ -172,9 +172,10 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 	var result error
 	writer := attachmentRecordWriter{continuous: stream.continuous}
 	defer func() { writer.finish(records, result) }()
-	writer.dataLimit = records.physical.dataWriteLimit()
 	if stream.continuous {
 		writer.dataLimit = wire.MaximumContinuousDataBytes
+	} else {
+		writer.dataLimit = records.physical.dataWriteLimit()
 	}
 	for {
 		if changed := stream.idleWriterChange(records); changed != nil {

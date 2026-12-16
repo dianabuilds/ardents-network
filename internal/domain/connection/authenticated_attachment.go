@@ -149,14 +149,14 @@ type attachmentIO struct {
 func (attachment attachmentIO) dataWriteLimit() int {
 	var joinLimit int
 	if attachment.initiator != nil {
-		joinLimit = attachment.initiator.physical.RecordWriteLimit()
+		joinLimit = attachment.initiator.physical.SingleFrameWriteLimit()
 	} else {
-		joinLimit = attachment.service.RecordWriteLimit()
+		joinLimit = attachment.service.SingleFrameWriteLimit()
 	}
-	// One unpadded TLS 1.3 record adds a five-byte header, a content-type byte
-	// and a 16-byte tag. Each original Route lane has already subtracted its
-	// own nested framing cost. Live credit may still shorten a Route turn.
-	return min(wire.MaximumDataBytes, min(joinLimit, 16<<10)-(5+1+16)-wire.DataEnvelopeOverhead)
+	// Service TLS adds its own header, content type and AEAD tag. Route has
+	// already subtracted its nested framing. Live credit may shorten a turn.
+	const serviceTLSOverhead = 5 + 1 + 16
+	return min(wire.MaximumDataBytes, joinLimit-serviceTLSOverhead-wire.DataEnvelopeOverhead)
 }
 
 // The concrete transport observes its exact original Source or Instance lease
