@@ -352,7 +352,10 @@ a failure. The eight-second deadline covers the join, with cgroup events
 checked every 20 ms. No step addresses a replacement by its unit name.
 The [kernel populated field](https://docs.kernel.org/admin-guide/cgroup-v2.html#un-populated-notification)
 includes descendants. Removal is recognized only by `ENODEV` on that already
-verified core events file, including its seek operation; a missing pathname,
+verified core events file, including its seek operation. If the file
+disappears after a complete population record but before the EOF check,
+require a second ENODEV on seek of that same descriptor. A truncated or
+invalid record and any other read or seek error still fail. A missing pathname,
 zero MainPID, unchanged inode
 link count, unknown observation or failed stop does not prove cleanup. The
 [kernfs read and seek paths](https://github.com/torvalds/linux/blob/v6.8/fs/kernfs/file.c)
