@@ -51,5 +51,5 @@ done
 for indicator in 'KVM: entry failed' 'hardware error' 'KVM internal error' 'kvm run failed' 'soft lockup' 'kernel panic' 'hard LOCKUP' 'blocked for more than' 'I/O error' 'Out of memory'; do
     echo "$indicator=$(grep -aicF "$indicator" "$scratch/serial" || true)"
 done
-tr -d '\r' <"$scratch/serial" | grep -aEx 'SERVICE used=[0-9]+ held=[0-9]+|SERVICE capacity=[0-9]+ refused=[0-9]+ admitted=[0-9]+ denied=[0-9]+|SERVICE bounded=[0-9]+|SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+|SERVICE loopback=[0-9]+|SITE line=[0-9]+ count=[0-9]+|FAILURES (refused|introduction|join|source|limit|authority|setup|request|terminal|capacity|timeout|worker|identity|absent|scope|events|attachment|cancelled|memory)=[0-9]+' || exit 1
+tr -d '\r' <"$scratch/serial" | grep -aEx 'SERVICE used=[0-9]+ held=[0-9]+|SERVICE capacity=[0-9]+ refused=[0-9]+ admitted=[0-9]+ denied=[0-9]+|SERVICE bounded=[0-9]+|SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+|SERVICE loopback=[0-9]+|SITE line=[0-9]+ count=[0-9]+|FAILURES (receiver|acceptedpeer|peer|closed|timed|localstop|reset|remote|refused|introduction|join|source|limit|authority|setup|request|terminal|capacity|timeout|worker|identity|absent|scope|events|attachment|cancelled|memory)=[0-9]+' || exit 1
 exit "$status"

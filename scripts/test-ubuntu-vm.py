@@ -136,7 +136,7 @@ def run(args):
             command += ["-global", "virtio-blk-pci.vectors=0",
                         "-global", "virtio-blk-pci.ioeventfd=off",
                         "-global", "virtio-blk-pci.num-queues=1"]
-            command += ["-mem-prealloc", "-cpu", "host", "-drive", f"file={iso},format=raw,if=virtio,readonly=on"]
+            command += ["-mem-prealloc", "-cpu", "host,kvm=off", "-drive", f"file={iso},format=raw,if=virtio,readonly=on"]
         else:
             command += ["-cdrom", str(iso)]
         # Keep boot and test output together while retaining the guest's exact

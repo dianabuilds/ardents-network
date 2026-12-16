@@ -1434,7 +1434,9 @@ func runInstalledExchange(t *testing.T, carrier transport.CarrierProfile, timing
 				injectedJoinMu.Unlock()
 				t.Log("retained actual original receiving peer retirement after attachment interruption", err)
 			} else {
-				t.Fatal("original receiving join", err)
+				t.Fatalf("original receiving join acceptedPeerOnly=%t peerOnly=%t closed=%t timeout=%t canceled=%t: %v",
+					server.PeerRetirementOnly(), transport.IsPeerRetirementCause(err),
+					errors.Is(err, net.ErrClosed), errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, context.Canceled), err)
 			}
 		}
 	}

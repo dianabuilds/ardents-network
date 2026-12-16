@@ -62,6 +62,14 @@ awk 'match($0, /connection_installed_linux_test[.]go:[0-9]+:/) {
     split(substr($0,RSTART,RLENGTH),part,":"); hits[part[2]]++
 }
 END { for (n in hits) printf "SITE line=%d count=%d\n",n,hits[n] }' /run/results
+count receiver 'original receiving join'
+count acceptedpeer 'acceptedPeerOnly=true'
+count peer 'peerOnly=true'
+count closed 'closed=true|use of closed network connection'
+count timed 'timeout=true|i/o timeout'
+count localstop 'canceled=true'
+count reset 'broken pipe|connection reset|stream canceled'
+count remote 'application error|remote error'
 count refused 'peer refused'
 count introduction 'initial Introduction'
 count join 'initial JOIN'
