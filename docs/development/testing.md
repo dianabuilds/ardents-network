@@ -4555,10 +4555,10 @@ use, available bytes and zero held bytes. The `[provider-kvm]` marker selects
 this profile alone, with three fresh guests per Carrier. All six jobs must
 pass in the same attempt. A retry remains a separate result. This series
 cannot qualify either separate-root control. It requires an Ubuntu amd64 runner with KVM access and the VM tools
-from `make tools-install TEST_VM_TOOLS_ONLY=1`. The guest runs with hardware KVM acceleration, the host CPU model without
-KVM paravirtual extensions and a read-only virtio seed disk.
-KVM allocates guest memory at launch and uses single-queue virtio block
-devices with legacy PCI interrupts and QEMU-handled notifications. The Service driver verifies and reads
+from `make tools-install TEST_VM_TOOLS_ONLY=1`. The KVM guest uses the runner CPU model and a read-only virtio seed disk.
+The guest driver has a dedicated serial port separate from the boot
+console and login prompt. Both logs stay on the disposable runner.
+The Service driver verifies and reads
 its files on the mounted seed directly. Failure to start the cohort within
 180 seconds fails the job. The full guest deadline remains 2100 seconds.
 The Service readers workflow

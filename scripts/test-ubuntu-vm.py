@@ -58,17 +58,18 @@ def seed_guest(volume, payload, at, marker, mounted=False):
         "runcmd:\n"
         "  - [ sh, -c, 'mkdir -p /mnt/ardents-seed && "
         "mount -o ro /dev/disk/by-label/cidata /mnt/ardents-seed && "
+        "stty -F /dev/ttyS1 115200 clocal -echo && "
         "exec systemd-run --no-block --unit=test-guest-driver "
         "--property=Type=exec --property=After=cloud-final.service "
         "--property=Conflicts=systemd-timesyncd.service --property=After=systemd-timesyncd.service "
-        "--property=StandardOutput=append:/dev/ttyS0 --property=StandardError=inherit "
+        "--property=StandardOutput=append:/dev/ttyS1 --property=StandardError=inherit "
         "/bin/bash /mnt/ardents-seed/guest.sh' ]\n"
     )
     (volume / "guest.sh").write_text(f"""#!/bin/bash
 set -euo pipefail
 finish() {{
     rc=$?
-    printf '\n{marker}=%d\n' "$rc"
+    printf '\n{marker}=%d\n' "$rc" || true
     sync
     systemctl poweroff --no-block
 }}
@@ -120,10 +121,13 @@ def run(args):
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
                         "-b", str(image), str(disk)], check=True)
         rtc = (args.utc - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S")
+        # ttyS0 belongs to the boot console and serial getty. Give the
+        # driver its own port for the entire lifetime of its open descriptor.
+        boot = root / "boot.log"
         command = [
             "qemu-system-x86_64", "-machine", "q35", "-accel", args.accelerator,
             "-m", "4096", "-smp", "4", "-display", "none", "-monitor", "none",
-            "-serial", "stdio", "-no-reboot", "-nic", "user,restrict=on,model=virtio-net-pci",
+            "-serial", f"file:{boot}", "-serial", "stdio", "-no-reboot", "-nic", "user,restrict=on,model=virtio-net-pci",
             "-rtc", f"base={rtc},clock=rt",
             "-smbios", "type=1,product=Ardents UTC test guest,serial=ds=nocloud",
             "-drive", f"file={disk},format=qcow2,if=virtio",
@@ -131,18 +135,19 @@ def run(args):
         # Avoid the emulated SATA optical drive on nested KVM. Keep the
         # same seed contents and read-only attachment on both paths.
         if args.accelerator == "kvm":
-            # Use one ordinary PCI interrupt per disk on nested KVM, with
-            # queue notifications handled by QEMU. Keep disk flushes intact.
-            command += ["-global", "virtio-blk-pci.vectors=0",
-                        "-global", "virtio-blk-pci.ioeventfd=off",
-                        "-global", "virtio-blk-pci.num-queues=1"]
-            command += ["-mem-prealloc", "-cpu", "host,kvm=off", "-drive", f"file={iso},format=raw,if=virtio,readonly=on"]
+            command += ["-cpu", "host", "-drive", f"file={iso},format=raw,if=virtio,readonly=on"]
         else:
             command += ["-cdrom", str(iso)]
         # Keep boot and test output together while retaining the guest's exact
         # exit status. A timeout, missing marker or QEMU failure is invalid.
         with args.log.open("xb") as log:
-            status = run_guest(command, log, args.timeout_seconds, args.startup_marker)
+            try:
+                status = run_guest(command, log, args.timeout_seconds, args.startup_marker)
+            finally:
+                if boot.exists():
+                    log.write(b"\n--- boot console ---\n")
+                    with boot.open("rb") as console:
+                        shutil.copyfileobj(console, log)
         if args.startup_marker and args.startup_marker.encode() not in args.log.read_bytes().splitlines():
             raise RuntimeError("guest startup marker missing")
         matches = re.findall(rb"^" + marker.encode() + rb"=([0-9]+)\r?$",
