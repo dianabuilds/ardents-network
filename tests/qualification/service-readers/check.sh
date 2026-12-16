@@ -40,12 +40,12 @@ PY
 curl --fail --silent --show-error --location --output "$scratch/base.img" \
     https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
 status=0
-python3 scripts/test-ubuntu-vm.py --image "$scratch/base.img" --accelerator kvm --mounted-payload \
+python3 scripts/test-ubuntu-vm.py --image "$scratch/base.img" --accelerator kvm --mounted-payload --startup-marker VM_COHORT_STARTED \
     --sha256 ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2 \
     --utc 2026-12-15T08:03:00Z --timeout-seconds 2100 --payload "$payload" \
     --log "$scratch/serial" || status=$?
 # A failed guest can stop before the test starts. Export only stage counts.
-for stage in VM_PAYLOAD_LOAD_START VM_PAYLOAD_LOAD_READY VM_FILES_OK VM_COHORT_STARTED VM_COHORT_EXITED; do
+for stage in VM_PAYLOAD_LOAD_START VM_PAYLOAD_LOAD_READY VM_DRIVER_START VM_HASH_START VM_FILES_OK VM_COHORT_STARTED VM_COHORT_EXITED; do
     echo "$stage=$(grep -ac "^$stage" "$scratch/serial" || true)"
 done
 for indicator in 'KVM: entry failed' 'hardware error' 'KVM internal error' 'kvm run failed' 'soft lockup' 'kernel panic' 'hard LOCKUP' 'blocked for more than' 'I/O error' 'Out of memory'; do

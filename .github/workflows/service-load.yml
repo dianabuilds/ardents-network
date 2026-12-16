@@ -30,7 +30,10 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          sudo apt-get update -qq
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$sources" || sources=/etc/apt/sources.list
+          test -s "$sources"
+          sudo apt-get -o Dir::Etc::sourcelist="$sources" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update -qq
           sudo make tools-install TEST_VM_TOOLS_ONLY=1 ARDENTS_TEST_VM_AGENT_UPDATE=1
       - name: Run one Carrier in a fresh guest
         run: bash tests/qualification/service-readers/check.sh ${{ matrix.carrier }} ${{ matrix.budget }}

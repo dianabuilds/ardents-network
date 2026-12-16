@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 
 def digest(path):
@@ -81,6 +82,25 @@ bash ./run.sh
 """)
 
 
+def run_guest(command, log, timeout, startup_marker):
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+                          stderr=subprocess.STDOUT) as guest:
+        try:
+            if startup_marker:
+                ready_by = min(deadline, time.monotonic() + 180)
+                while guest.poll() is None:
+                    if startup_marker.encode() in Path(log.name).read_bytes().splitlines():
+                        break
+                    if time.monotonic() >= ready_by:
+                        raise RuntimeError("guest startup deadline exceeded")
+                    time.sleep(1)
+            return guest.wait(timeout=max(0, deadline - time.monotonic()))
+        finally:
+            if guest.poll() is None:
+                guest.kill()
+
+
 def run(args):
     image, payload = args.image.resolve(strict=True), args.payload.resolve(strict=True)
     if not (payload / "run.sh").is_file():
@@ -111,17 +131,19 @@ def run(args):
         # Avoid the emulated SATA optical drive on nested KVM. Keep the
         # same seed contents and read-only attachment on both paths.
         if args.accelerator == "kvm":
-            command += ["-cpu", "host", "-drive", f"file={iso},format=raw,if=virtio,readonly=on"]
+            # Populate guest RAM before boot, outside timed guest activity.
+            command += ["-mem-prealloc", "-cpu", "host", "-drive", f"file={iso},format=raw,if=virtio,readonly=on"]
         else:
             command += ["-cdrom", str(iso)]
         # Keep boot and test output together while retaining the guest's exact
         # exit status. A timeout, missing marker or QEMU failure is invalid.
         with args.log.open("xb") as log:
-            result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=log,
-                                    stderr=subprocess.STDOUT, timeout=args.timeout_seconds)
+            status = run_guest(command, log, args.timeout_seconds, args.startup_marker)
+        if args.startup_marker and args.startup_marker.encode() not in args.log.read_bytes().splitlines():
+            raise RuntimeError("guest startup marker missing")
         matches = re.findall(rb"^" + marker.encode() + rb"=([0-9]+)\r?$",
                              args.log.read_bytes(), flags=re.MULTILINE)
-        if result.returncode != 0 or len(matches) != 1:
+        if status != 0 or len(matches) != 1:
             raise RuntimeError(f"guest did not report joined completion; see {args.log}")
         return int(matches[0])
 
@@ -135,6 +157,7 @@ def main():
     parser.add_argument("--utc", type=utc_time, required=True, help="controlled UTC before the test driver starts")
     parser.add_argument("--log", type=Path, required=True, help="new file for the raw serial journal")
     parser.add_argument("--accelerator", choices=("tcg", "kvm"), default="tcg")
+    parser.add_argument("--startup-marker", help="require this serial line within 180 seconds of launch")
     parser.add_argument("--timeout-seconds", type=int, default=900)
     args = parser.parse_args()
     try:

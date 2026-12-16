@@ -1,11 +1,13 @@
 #!/bin/bash
 set -euo pipefail
+echo VM_DRIVER_START
 test "$ARDENTS_DISPOSABLE_TEST_GUEST" = 1
 test "$(cat /sys/class/dmi/id/product_name)" = 'Ardents UTC test guest'
 test "$(uname -m)" = x86_64
 test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
 test ! -e /usr/lib/ardents
 test ! -e /etc/ardents
+echo VM_HASH_START
 sha256sum --quiet -c hashes
 echo VM_FILES_OK
 ip -o link show up dev lo | grep -q LOOPBACK
