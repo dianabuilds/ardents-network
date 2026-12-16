@@ -16,7 +16,7 @@ func TestSelectionObservesNetworkOutsideBothStateLocks(t *testing.T) {
 	view := installationView(t, 1)
 	var owner *Owner
 	var observations int
-	opened, err := Open(Config{
+	opened, err := Open(t.Context(), Config{
 		EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), Domain: 3,
 		Current: func() (network.RuntimeView, error) {
 			if owner != nil {
@@ -38,7 +38,7 @@ func TestSelectionObservesNetworkOutsideBothStateLocks(t *testing.T) {
 	}
 	owner = opened
 	defer owner.Close()
-	if _, err := owner.Select(); err != nil || observations != 4 {
+	if _, err := owner.SelectContext(t.Context()); err != nil || observations != 4 {
 		t.Fatalf("selection failed across the four observation boundaries: %d observations, %v", observations, err)
 	}
 }
@@ -59,7 +59,7 @@ func TestSelectionRefusesSuccessorNetworkGenerationMidSelection(t *testing.T) {
 			successor := installationGenerationView(t, 1, 9)
 			var started bool
 			var observations int
-			owner, err := Open(Config{
+			owner, err := Open(t.Context(), Config{
 				EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), Domain: 3,
 				Current: func() (network.RuntimeView, error) {
 					if started {
@@ -76,7 +76,7 @@ func TestSelectionRefusesSuccessorNetworkGenerationMidSelection(t *testing.T) {
 			}
 			defer owner.Close()
 			started = true
-			leg, err := owner.Select()
+			leg, err := owner.SelectContext(t.Context())
 			if err == nil || leg.Profile != (network.ProfileBinding{}) {
 				t.Fatal("a changed generation supplied a leg for the original attempt")
 			}
@@ -87,7 +87,7 @@ func TestSelectionRefusesSuccessorNetworkGenerationMidSelection(t *testing.T) {
 			// A separate attempt can still use the retained history with a fresh,
 			// coherent observation. The failed attempt grants no transport.
 			wantEntry := owner.entries.state.Sets[closedAdjacentIndex(3)]
-			leg, err = owner.Select()
+			leg, err = owner.SelectContext(t.Context())
 			if err != nil || leg.Profile != successor.ProfileBinding() || leg.Entry.NodeID != wantEntry.Members[0].NodeID ||
 				owner.entries.state.Generation != 2 || owner.interior.record.Generation != 2 {
 				t.Fatal("fresh coherent attempt did not retain the selected history", err)
@@ -102,7 +102,7 @@ func TestSelectionFinalObservationCannotIssueExpiredInterior(t *testing.T) {
 	afterInteriorExpiry := installationGenerationViewAt(t, 1, 2, 30*time.Minute)
 	var started bool
 	var observations int
-	owner, err := Open(Config{
+	owner, err := Open(t.Context(), Config{
 		EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), Domain: 3,
 		Current: func() (network.RuntimeView, error) {
 			if started {
@@ -119,7 +119,7 @@ func TestSelectionFinalObservationCannotIssueExpiredInterior(t *testing.T) {
 	}
 	defer owner.Close()
 	started = true
-	if leg, err := owner.Select(); err == nil || !leg.NotAfter.IsZero() || observations != 4 {
+	if leg, err := owner.SelectContext(t.Context()); err == nil || !leg.NotAfter.IsZero() || observations != 4 {
 		t.Fatal("final trusted time did not refuse the expired Interior", observations, err)
 	}
 	if owner.interior.record.Generation != 2 || !owner.interior.record.Set.NotAfter.Equal(afterInteriorExpiry.ObservedAt()) {
@@ -156,7 +156,7 @@ func TestSelectionCloseJoinsObservationAndPreservesCommittedFloors(t *testing.T)
 					return view, nil
 				},
 			}
-			owner, err := Open(config)
+			owner, err := Open(t.Context(), config)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -165,7 +165,7 @@ func TestSelectionCloseJoinsObservationAndPreservesCommittedFloors(t *testing.T)
 			observing = true
 			refusal := make(chan error, 1)
 			go func() {
-				leg, err := owner.Select()
+				leg, err := owner.SelectContext(t.Context())
 				if leg.EntryMember != (network.Member{}) || leg.InteriorMember != (network.Member{}) {
 					err = nil
 				}

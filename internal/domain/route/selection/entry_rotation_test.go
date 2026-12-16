@@ -58,7 +58,7 @@ func TestSelectionScheduledEntryRotation(t *testing.T) {
 				}}
 			open := func() *Owner {
 				t.Helper()
-				owner, err := Open(config)
+				owner, err := Open(t.Context(), config)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -70,7 +70,7 @@ func TestSelectionScheduledEntryRotation(t *testing.T) {
 				return owner
 			}
 			owner := open()
-			if _, err := owner.Select(); err != nil {
+			if _, err := owner.SelectContext(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			original := owner.entries.state.Sets[0]
@@ -78,7 +78,7 @@ func TestSelectionScheduledEntryRotation(t *testing.T) {
 				t.Fatal("fixture needs the full set to expire before its first Node")
 			}
 			view = rotationView(t, start, late, false)
-			if _, err := owner.Select(); err != nil {
+			if _, err := owner.SelectContext(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if scenario == "v1 overhang" {
@@ -101,7 +101,7 @@ func TestSelectionScheduledEntryRotation(t *testing.T) {
 			if scenario != "v1 overhang" && before.Set.NotAfter != end {
 				t.Errorf("durable Interior exceeds Entry horizon by %v", before.Set.NotAfter.Sub(end))
 			}
-			leg, err := owner.Select()
+			leg, err := owner.SelectContext(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,13 +130,13 @@ func TestSelectionScheduledEntryRotation(t *testing.T) {
 			if scenario == "v1 overhang" {
 				for _, at := range []time.Time{end, before.Set.NotAfter.Add(-time.Second)} {
 					view = rotationView(t, start, at, true)
-					if _, err := owner.Select(); err == nil || owner.interior.record != before || owner.entries.state.Generation != 3 {
+					if _, err := owner.SelectContext(t.Context()); err == nil || owner.interior.record != before || owner.entries.state.Generation != 3 {
 						t.Fatal("v1 mismatch changed a retained generation or issued a Leg", err)
 					}
 				}
 				view = rotationView(t, start, before.Set.NotAfter, true)
 			}
-			leg, err = owner.Select()
+			leg, err = owner.SelectContext(t.Context())
 			if err != nil {
 				t.Fatal("first selection at the recorded boundary", err)
 			}

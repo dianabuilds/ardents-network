@@ -22,7 +22,7 @@ func OpenBootstrap(ctx context.Context, plan funding.Plan, authority funding.Aut
 	if ctx == nil || !authority.Available() || holder == nil || plan.Domain != 1 || !plan.DisjointRoots(plan.EntryRoot, plan.InteriorRoot) {
 		return Prefix{}, errors.New("route bootstrap composition invalid")
 	}
-	selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: authority.Current, Exclusions: plan.Exclusions})
+	selected, err := selection.Open(ctx, selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: authority.Current, Exclusions: plan.Exclusions})
 	if err != nil {
 		return Prefix{}, err
 	}
@@ -35,7 +35,7 @@ func OpenBootstrap(ctx context.Context, plan funding.Plan, authority funding.Aut
 			result = errors.Join(result, selected.Close(), budget.Close())
 		}
 	}()
-	leg, err := selected.Select()
+	leg, err := selected.SelectContext(ctx)
 	if err != nil {
 		return Prefix{}, err
 	}

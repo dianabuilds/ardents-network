@@ -927,11 +927,32 @@ func testOnLine(t *testing.T, line *hosting.LineUse, retireEntries bool, mismatc
 					finishRouteJoinPeers(t, peers, budgets)
 					return
 				}
-				joinContext, err := session.OpenJoinContext(t.Context(), plan, funding.Observe(authority.Current, authority.Witness, authority.Presentation), holder)
+				// Cancel inside Source selection with propagation to the child
+				// delayed. The next opening must use the same live JOIN owner.
+				caller, cancelSelection := context.WithCancel(t.Context())
+				defer cancelSelection()
+				var armed atomic.Bool
+				observeSelection := func() (network.RuntimeView, error) {
+					view, err := authority.Current()
+					if err == nil && armed.CompareAndSwap(true, false) {
+						cancelSelection()
+					}
+					return view, err
+				}
+				joinContext, err := session.OpenJoinContext(t.Context(), plan, funding.Observe(observeSelection, authority.Witness, authority.Presentation), holder)
 				if err != nil {
 					t.Fatal("actual JOIN context", err)
 				}
 				defer joinContext.Close()
+				beforeSelection := holder.Status()
+				armed.Store(true)
+				denied, err := joinContext.Open(&e2eDeferredCaller{Context: caller})
+				if denied.Retained() || !errors.Is(err, context.Canceled) || armed.Load() || holder.Status() != beforeSelection {
+					t.Fatal("canceled JOIN selection reached admission or lost cancellation", err)
+				}
+				if reserved, err := routeBudgetReserved(budget); err != nil || reserved != 0 {
+					t.Fatal("canceled JOIN selection retained Hosting traffic", reserved, err)
+				}
 				first, err := joinContext.Open(t.Context())
 				if err != nil {
 					t.Fatal("first actual Prefix", err)

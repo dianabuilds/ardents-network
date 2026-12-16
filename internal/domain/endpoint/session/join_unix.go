@@ -27,7 +27,7 @@ func OpenJoinContext(ctx context.Context, plan funding.Plan, authority funding.A
 	if ctx == nil || !authority.Available() || !authority.HasPresentation() || holder == nil || plan.Domain != 1 && plan.Domain != 3 || !plan.DisjointRoots(roots...) {
 		return JoinContext{}, errors.New("route JOIN context setup unavailable")
 	}
-	installation, err := selection.OpenInstallation(selection.InstallationConfig{EntryRoot: plan.EntryRoot, Current: authority.Current, Exclusions: plan.Exclusions})
+	installation, err := selection.OpenInstallationContext(ctx, selection.InstallationConfig{EntryRoot: plan.EntryRoot, Current: authority.Current, Exclusions: plan.Exclusions})
 	if err != nil {
 		return JoinContext{}, err
 	}
@@ -59,12 +59,12 @@ func OpenJoinContext(ctx context.Context, plan funding.Plan, authority funding.A
 	if plan.Domain == 3 {
 		interior = plan.SourceInteriorRoot
 	}
-	source, err = installation.Borrow(selection.RoleConfig{InteriorRoot: interior, Domain: 1})
+	source, err = installation.BorrowContext(ctx, selection.RoleConfig{InteriorRoot: interior, Domain: 1})
 	if err != nil {
 		return JoinContext{}, err
 	}
 	if plan.Domain == 3 {
-		responder, err = installation.Borrow(selection.RoleConfig{InteriorRoot: plan.InteriorRoot, Domain: 3})
+		responder, err = installation.BorrowContext(ctx, selection.RoleConfig{InteriorRoot: plan.InteriorRoot, Domain: 3})
 		if err != nil {
 			return JoinContext{}, err
 		}

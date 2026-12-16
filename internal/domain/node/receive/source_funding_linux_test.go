@@ -45,7 +45,7 @@ func TestRegistrationStockRetainsIssuerControlForNextForwardBothCarriers(t *test
 			plan := funding.Declaration{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"),
 				HostingRoot: processfixture.ProcessBudget(t), Domain: 1, Deadline: time.Now().Add(25 * time.Second).UTC().Truncate(time.Second),
 				Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()}}
-			selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current})
+			selected, err := selection.Open(t.Context(), selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -411,7 +411,7 @@ func TestPublisherJoinedFailedIssuanceDoesNotBlockNextPreparation(t *testing.T) 
 				Work:        hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20},
 				Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()},
 			}
-			selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current})
+			selected, err := selection.Open(t.Context(), selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -702,7 +702,7 @@ func TestFundedPresentationDoesNotPrepareAfterAuthorityFailure(t *testing.T) {
 	plan := funding.Declaration{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"),
 		HostingRoot: processfixture.ProcessBudget(t), Domain: 1, Deadline: time.Now().Add(25 * time.Second).UTC().Truncate(time.Second),
 		Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: admission.ControlClass.ByteLimit(), Rx: admission.ControlClass.ByteLimit()}}
-	selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current})
+	selected, err := selection.Open(t.Context(), selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -808,7 +808,7 @@ func TestColdSourceRetiresJoinedBootstrapBatchBothCarriers(t *testing.T) {
 				plan := funding.Plan{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"),
 					HostingRoot: processfixture.ProcessBudget(t), Domain: 1, Deadline: time.Now().Add(25 * time.Second).UTC().Truncate(time.Second),
 					Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
-				selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current})
+				selected, err := selection.Open(t.Context(), selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1007,7 +1007,7 @@ func TestSourceSetupCancellationFencesRetainedSelection(t *testing.T) {
 			if holder.Status() != beforeStock || x.admissions.Load() != 0 || x.bootstrapHolds.Load() != 0 || x.issuerAdmissionCalls.Load() != 0 {
 				t.Fatal("canceled selection reached Stock or receiving admission")
 			}
-			if _, err := owner.Select(); err != nil {
+			if _, err := owner.SelectContext(t.Context()); err != nil {
 				t.Fatal("independent selection lost its shared owner", err)
 			}
 		})
@@ -1035,11 +1035,11 @@ func TestSignedEntryRotationAfterRetainedReopen(t *testing.T) {
 	f, end, advance := shortEntryState(t)
 	root := t.TempDir()
 	config := selection.Config{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), Domain: 1, Current: f.current}
-	owner, err := selection.Open(config)
+	owner, err := selection.Open(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	leg, err := owner.Select()
+	leg, err := owner.SelectContext(t.Context())
 	if err := errors.Join(err, owner.Close()); err != nil {
 		t.Fatal(err)
 	}
@@ -1056,16 +1056,16 @@ func TestSignedEntryRotationAfterRetainedReopen(t *testing.T) {
 		}
 	}
 	f.successor(t)
-	owner, err = selection.Open(config)
+	owner, err = selection.Open(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer owner.Close()
-	if _, err := owner.Select(); err == nil || !maps.Equal(entry, retainedFiles(t, config.EntryRoot)) || !maps.Equal(interior, retainedFiles(t, config.InteriorRoot)) {
+	if _, err := owner.SelectContext(t.Context()); err == nil || !maps.Equal(entry, retainedFiles(t, config.EntryRoot)) || !maps.Equal(interior, retainedFiles(t, config.InteriorRoot)) {
 		t.Fatal("loss of original duties allowed early reselection or changed history", err)
 	}
 	advance()
-	next, err := owner.Select()
+	next, err := owner.SelectContext(t.Context())
 	if err != nil || next.Entry.NodeID == leg.Entry.NodeID || next.Profile == leg.Profile || !next.NotAfter.After(end) {
 		t.Fatal("first selection after signed Entry expiry failed to use the successor", err)
 	}
@@ -1081,7 +1081,7 @@ func sameRetainedReaderPair(a, b selection.Leg) bool {
 func reopenReaderSelection(t *testing.T, f *issuerReceivingNetwork, plan funding.Plan) (*selection.Owner, selection.Leg) {
 	t.Helper()
 	config := selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 1, Current: f.current}
-	owner, err := selection.Open(config)
+	owner, err := selection.Open(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1092,7 +1092,7 @@ func reopenReaderSelection(t *testing.T, f *issuerReceivingNetwork, plan funding
 	if !leg.NotAfter.Equal(leg.InteriorMember.NotAfter()) || !leg.NotAfter.Before(plan.Deadline) || !time.Now().Before(leg.NotAfter) {
 		t.Fatal("fixture needs a live retained Interior shorter than the Reader request")
 	}
-	owner, err = selection.Open(config)
+	owner, err = selection.Open(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}

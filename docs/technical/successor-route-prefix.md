@@ -28,6 +28,14 @@ starts, Selection finishes that transaction. Cancellation between the two
 writes preserves the committed Entry and leaves Interior at its original floor.
 The installation keeps its participant-scoped Network observer for other callers.
 
+Local Prefix and Bootstrap pass their caller through Entry opening, Interior
+borrowing and selection. JOIN uses its context caller for the shared roots.
+Each physical Source or Responder selection checks both the original context
+and opening callers and their derived lifetimes, even before asynchronous
+cancellation propagates. A canceled physical opening releases its generation
+without binding later selections to that caller. Closing the JOIN context
+returns the role borrowers before releasing the installation.
+
 A newly selected Interior expires at the earliest of its thirty-minute limit,
 its members' duty expiries and the retained Entry Set's absolute deadline.
 The Leg also ends by that Entry Set deadline. At scheduled rotation the role

@@ -333,7 +333,7 @@ func TestRetainedInstallationCannotRecreateRoleHistory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := borrower.Select(); err != nil {
+			if _, err := borrower.SelectContext(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if err := borrower.Close(); err != nil {

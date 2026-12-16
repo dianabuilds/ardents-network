@@ -261,7 +261,7 @@ func TestPermissionSignerThroughBootstrap(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer selected.Close()
-				leg, err := selected.Select()
+				leg, err := selected.SelectContext(t.Context())
 				if err != nil {
 					t.Fatal(err)
 				}

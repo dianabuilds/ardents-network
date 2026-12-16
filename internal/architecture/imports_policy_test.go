@@ -473,6 +473,10 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 			}
 		case "internal/domain/network/state/command/command.go":
 			return local == "internal/host/artifacts" || local == "internal/domain/network"
+		case "internal/domain/endpoint/session/prefix_cancellation_unix_test.go":
+			if local == "internal/domain/network" {
+				return true
+			}
 		case "internal/domain/endpoint/session/local_holder.go":
 			if local == "internal/domain/network" || local == "internal/domain/network/state" {
 				return true

@@ -38,7 +38,9 @@ type Owner struct {
 	failure             error
 }
 
-func Open(config Config) (*Owner, error) {
+// Open bounds both root acquisitions and recovery by ctx. The returned
+// owner keeps its original observer and accepts a caller for each selection.
+func Open(ctx context.Context, config Config) (*Owner, error) {
 	if config.Current == nil || config.EntryRoot == "" || config.InteriorRoot == "" || closedAdjacentIndex(config.Domain) < 0 {
 		return nil, errors.New("route selection setup unavailable")
 	}
@@ -53,23 +55,20 @@ func Open(config Config) (*Owner, error) {
 	if rootsOverlap(entryRoot, interiorRoot) {
 		return nil, errors.New("route selection roots overlap")
 	}
-	installation, err := OpenInstallation(InstallationConfig{EntryRoot: config.EntryRoot, Current: config.Current, Exclusions: config.Exclusions})
+	installation, err := OpenInstallationContext(ctx, InstallationConfig{EntryRoot: config.EntryRoot, Current: config.Current, Exclusions: config.Exclusions})
 	if err != nil {
 		return nil, err
 	}
-	owner, err := installation.Borrow(RoleConfig{InteriorRoot: config.InteriorRoot, Domain: config.Domain})
+	owner, err := installation.BorrowContext(ctx, RoleConfig{InteriorRoot: config.InteriorRoot, Domain: config.Domain})
 	if err != nil {
 		return nil, errors.Join(err, installation.Close())
 	}
 	owner.privateInstallation = true
 	return owner, nil
 }
+
 func (o *Owner) candidates(view network.RuntimeView, subrole uint8) []ClosedSetMember {
 	return selectionCandidates(view, subrole, o.exclusions)
-}
-
-func (o *Owner) Select() (Leg, error) {
-	return o.SelectContext(context.Background())
 }
 
 // SelectContext binds selection effects to this caller while retaining the

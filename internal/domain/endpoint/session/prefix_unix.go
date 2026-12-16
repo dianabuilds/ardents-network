@@ -27,7 +27,7 @@ func OpenPrefix(ctx context.Context, plan funding.Plan, authority funding.Author
 	if !plan.DisjointRoots(plan.EntryRoot, plan.InteriorRoot) {
 		return Prefix{}, errors.New("route roots invalid")
 	}
-	selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: plan.Domain, Current: authority.Current, Exclusions: plan.Exclusions})
+	selected, err := selection.Open(ctx, selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: plan.Domain, Current: authority.Current, Exclusions: plan.Exclusions})
 	if err != nil {
 		return Prefix{}, err
 	}
@@ -40,7 +40,7 @@ func OpenPrefix(ctx context.Context, plan funding.Plan, authority funding.Author
 			result = errors.Join(result, selected.Close(), budget.Close())
 		}
 	}()
-	leg, err := selected.Select()
+	leg, err := selected.SelectContext(ctx)
 	if err != nil {
 		return Prefix{}, err
 	}

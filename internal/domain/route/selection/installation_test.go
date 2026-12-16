@@ -87,7 +87,7 @@ func TestInstallationSealWaitsForBorrowers(t *testing.T) {
 		}
 		runtime.Gosched()
 	}
-	if _, err := borrower.Select(); err == nil {
+	if _, err := borrower.SelectContext(t.Context()); err == nil {
 		t.Fatal("selection after seal")
 	}
 	if _, err := installation.Borrow(RoleConfig{InteriorRoot: filepath.Join(root, "late"), Domain: 4}); err == nil {
@@ -272,7 +272,7 @@ func TestInstallationRoleExclusionCannotRedrawSharedEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leg, err := first.Select()
+	leg, err := first.SelectContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,10 +281,10 @@ func TestInstallationRoleExclusionCannotRedrawSharedEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := second.Select(); err == nil {
+	if _, err := second.SelectContext(t.Context()); err == nil {
 		t.Fatal("role exclusion ignored")
 	}
-	retained, err := first.Select()
+	retained, err := first.SelectContext(t.Context())
 	if err != nil || retained.Entry != leg.Entry || retained.Interior != leg.Interior {
 		t.Fatalf("role changed shared retained choice: %v", err)
 	}
@@ -315,11 +315,11 @@ func TestInstallationSharedEntrySeparateRolesRetainedReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := a.Select()
+	first, err := a.SelectContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := b.Select()
+	second, err := b.SelectContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestInstallationSharedEntrySeparateRolesRetainedReopen(t *testing.T) {
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
 	}
-	retained, err := b.Select()
+	retained, err := b.SelectContext(t.Context())
 	if err != nil || retained.Entry != second.Entry || retained.Interior != second.Interior || retained.NotAfter != second.NotAfter {
 		t.Fatalf("sibling invalidated or redrawn: %v", err)
 	}
@@ -347,7 +347,7 @@ func TestInstallationSharedEntrySeparateRolesRetainedReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := a.Select()
+	reopened, err := a.SelectContext(t.Context())
 	if err != nil || reopened.Entry != first.Entry || reopened.Interior != first.Interior || reopened.NotAfter != first.NotAfter {
 		t.Fatalf("reopen changed retained selection: %v", err)
 	}
@@ -375,7 +375,7 @@ func TestInstallationRetainedLegOwnsAllKnownExclusions(t *testing.T) {
 	}
 	installationKnown[0] = route.Member{}
 	roleKnown[0] = route.Member{}
-	leg, err := borrower.Select()
+	leg, err := borrower.SelectContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

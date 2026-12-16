@@ -184,7 +184,7 @@ a child or sibling package an import.
 | internal/domain/endpoint/session | internal/domain/admission/issuer | `issuance_recipient_test.go` |
 | internal/domain/endpoint/session | internal/domain/admission/quota | `issuance_recipient_test.go` |
 | internal/domain/endpoint/session | internal/domain/admission/token | `issuance_recipient_test.go` |
-| internal/domain/endpoint/session | internal/domain/network | `local_holder.go` |
+| internal/domain/endpoint/session | internal/domain/network | `local_holder.go`, `prefix_cancellation_unix_test.go` |
 | internal/domain/endpoint/session | internal/domain/network/state | `execution_holder.go`, `execution_refusal_other_test.go`, `local_configuration.go`, `local_conversation.go`, `local_holder.go` |
 | internal/domain/execution/runtime | internal/application/endpointstream | `hostile_snapshot_installed_linux_test.go`, `document_publisher_handoff.go`, `document_publisher_linux.go`, `document_reader_handoff.go`, `document_reader_linux.go`, `stream_contract.go`, `stream_contract_test.go` |
 | internal/domain/execution/runtime | tests/qualification/worker-lifecycle/streamqualification | `stream_qualification_input_linux_test.go`, `stream_qualification_installed_linux_test.go`, `stream_qualification_linux_test.go` |

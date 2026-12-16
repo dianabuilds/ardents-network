@@ -16,36 +16,36 @@ func TestOwnerOpenRetainsChoiceAndReleasesPrivateInstallation(t *testing.T) {
 	root := ownedRootFixture(t)
 	view := installationView(t, 1)
 	config := Config{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), Domain: 3, Current: func() (network.RuntimeView, error) { return view, nil }}
-	owner, err := Open(config)
+	owner, err := Open(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	leg, err := owner.Select()
+	leg, err := owner.SelectContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if leg.EntryMember.RoleDomain != 3 {
 		t.Fatal("owner lost role binding")
 	}
-	repeated, err := owner.Select()
+	repeated, err := owner.SelectContext(t.Context())
 	if err != nil || repeated.Entry != leg.Entry || repeated.Interior != leg.Interior || repeated.NotAfter != leg.NotAfter {
 		t.Fatal("second select redrew the retained choice", err)
 	}
-	if second, err := Open(config); err == nil {
+	if second, err := Open(t.Context(), config); err == nil {
 		_ = second.Close()
 		t.Fatal("two owners claimed the same Entry root")
 	}
 	if err := owner.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owner.Select(); err == nil {
+	if _, err := owner.SelectContext(t.Context()); err == nil {
 		t.Fatal("selection after close")
 	}
-	reopened, err := Open(config)
+	reopened, err := Open(t.Context(), config)
 	if err != nil {
 		t.Fatal("Close did not release the private Entry installation", err)
 	}
-	retained, err := reopened.Select()
+	retained, err := reopened.SelectContext(t.Context())
 	if err != nil || retained.Entry != leg.Entry || retained.Interior != leg.Interior || retained.NotAfter != leg.NotAfter {
 		t.Fatal("reopen changed the retained selection", err)
 	}
@@ -67,7 +67,7 @@ func TestOwnerOpenRefusesOverlapAndIncompleteSetupWithoutCreation(t *testing.T) 
 		{EntryRoot: entry, InteriorRoot: filepath.Join(root, "interior"), Domain: 3},
 		{InteriorRoot: filepath.Join(root, "interior"), Domain: 3, Current: current},
 	} {
-		if owner, err := Open(config); err == nil {
+		if owner, err := Open(t.Context(), config); err == nil {
 			_ = owner.Close()
 			t.Fatalf("invalid standalone setup accepted: %+v", config)
 		}

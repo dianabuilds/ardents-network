@@ -2588,7 +2588,6 @@
           "internal/domain/route/selection.OpenInstallationContext",
           "internal/domain/route/selection.OpenRetainedInstallation",
           "internal/domain/route/selection.Owner.Close",
-          "internal/domain/route/selection.Owner.Select",
           "internal/domain/route/selection.Owner.SelectContext",
           "internal/domain/route/selection.Owner.available",
           "internal/domain/route/selection.Owner.availableLocked",

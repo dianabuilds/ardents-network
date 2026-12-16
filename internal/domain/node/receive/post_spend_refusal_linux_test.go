@@ -36,11 +36,11 @@ func TestRoutePostSpendRefusalRetainsBurnAcrossReopen(t *testing.T) {
 			plan := funding.Plan{EntryRoot: filepath.Join(t.TempDir(), "entry"), InteriorRoot: filepath.Join(t.TempDir(), "interior"),
 				HostingRoot: processfixture.ProcessBudget(t), Domain: 3, Deadline: now.Add(20 * time.Second).UTC().Truncate(time.Second), Work: work, Termination: termination}
 
-			selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 3, Current: stateOwner.CurrentRuntime})
+			selected, err := selection.Open(t.Context(), selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: 3, Current: stateOwner.CurrentRuntime})
 			if err != nil {
 				t.Fatal(err)
 			}
-			leg, err := selected.Select()
+			leg, err := selected.SelectContext(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}

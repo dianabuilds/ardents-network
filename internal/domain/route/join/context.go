@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 
@@ -261,7 +262,11 @@ func (c *Context) openPrefix(g *joinContextOpening, owner *selection.Owner, sour
 	if err := c.openingAllowed(g); err != nil {
 		return nil, err
 	}
-	leg, err := owner.Select()
+	// Both original callers can be canceled before their derived contexts
+	// are interrupted. Check them at each selection effect for this opening.
+	parent := channel.WithRequest(c.caller, c.ctx)
+	opening := channel.WithRequest(g.caller, g.ctx)
+	leg, err := owner.SelectContext(channel.WithRequest(parent, opening))
 	if err != nil {
 		return nil, err
 	}

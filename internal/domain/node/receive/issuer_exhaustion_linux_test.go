@@ -62,13 +62,13 @@ func TestNodeIssuerExhaustedResultBothCarriers(t *testing.T) {
 				t.Cleanup(func() { _ = original.Close() })
 			}
 			f := openRouteIssuerFixture(t, carrier, nil, nil, nil, nil, start, false).network
-			selected, err := selection.Open(selection.Config{EntryRoot: filepath.Join(t.TempDir(), "entry"),
+			selected, err := selection.Open(t.Context(), selection.Config{EntryRoot: filepath.Join(t.TempDir(), "entry"),
 				InteriorRoot: filepath.Join(t.TempDir(), "interior"), Domain: 1, Current: f.current})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer selected.Close()
-			leg, err := selected.Select()
+			leg, err := selected.SelectContext(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}

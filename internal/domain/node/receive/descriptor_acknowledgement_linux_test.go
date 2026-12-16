@@ -196,7 +196,7 @@ func openDescriptorACKSource(t *testing.T, carrier transport.CarrierProfile, pau
 	root := t.TempDir()
 	s.deadline = time.Now().Add(30 * time.Second).UTC().Truncate(time.Second)
 	plan := funding.Plan{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), HostingRoot: processfixture.ProcessBudget(t), Domain: 1, Deadline: s.deadline, Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
-	selected, err := selection.Open(selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: plan.Domain, Current: authority.Current})
+	selected, err := selection.Open(t.Context(), selection.Config{EntryRoot: plan.EntryRoot, InteriorRoot: plan.InteriorRoot, Domain: plan.Domain, Current: authority.Current})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -125,7 +125,7 @@ func openJoinFixtureRole(t *testing.T, f *joinReceivingFixture, installation *se
 	if err != nil {
 		return nil, selection.Leg{}, err
 	}
-	leg, err := selected.Select()
+	leg, err := selected.SelectContext(t.Context())
 	if err != nil {
 		return nil, leg, errors.Join(err, selected.Close())
 	}
