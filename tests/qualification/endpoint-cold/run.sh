@@ -49,7 +49,11 @@ for i in {1..60}; do
 done
 peer true
 echo PAIR_CONNECTED
-trap 'peer touch /run/pair-finished' EXIT
+finish() {
+    journalctl -q --no-pager -u ardents-endpoint.service -o cat | grep -Ex 'COLD_(OPEN|CAUSE) [0-9]+' || true
+    peer touch /run/pair-finished
+}
+trap finish EXIT
 peer "date -u -s @$(date +%s)" >/dev/null
 python3 -B align.py
 carrier=$(cat carrier)

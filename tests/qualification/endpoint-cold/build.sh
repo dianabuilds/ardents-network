@@ -5,7 +5,15 @@ out=$1
 mkdir -m700 "$out"
 export CGO_ENABLED=0 GOARCH=amd64 GOOS=linux
 flags=(-trimpath -buildvcs=false -ldflags=-w)
-for app in ardents-next ardents-custody ardents-worker-lifetime; do
+if [ "${PROBE:-false}" = true ]; then
+    probe=$(mktemp -d)
+    trap 'rm -rf -- "$probe"' EXIT
+    python3 -B tests/qualification/endpoint-cold/diagnose.py "$probe"
+    go build "${flags[@]}" -overlay="$probe/probe.json" -o "$out/ardents-next" ./cmd/ardents-next
+else
+    go build "${flags[@]}" -o "$out/ardents-next" ./cmd/ardents-next
+fi
+for app in ardents-custody ardents-worker-lifetime; do
     go build "${flags[@]}" -o "$out/$app" "./cmd/$app"
 done
 go build "${flags[@]}" -o "$out/ardents-document-worker" ./internal/application/filetransfer/worker

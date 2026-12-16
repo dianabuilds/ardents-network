@@ -1,0 +1,44 @@
+"""Disposable single-pair observation only. Emit source positions, never error text."""
+import json
+from pathlib import Path
+import re
+import sys
+
+target = Path(sys.argv[1])
+src = Path("internal/domain")
+reader = (src / "endpoint/reader/reader_unix.go").resolve()
+body = reader.read_text()
+start = body.index("func (owner *Reader) Open(")
+end = body.index("func readerCapacityRefusal", start)
+segment = body[start:end].splitlines(True)
+positions = []
+for n, line in enumerate(segment):
+    if line.lstrip().startswith("return nil,"):
+        segment[n] = 'println("COLD_OPEN", ' + str(body[:start].count("\n")+1+n) + ')\n' + line
+# Classify only existing fixed error descriptions from the current owners.
+for name in ["endpoint", "connection", "admission", "route", "reachability", "network", "execution", "hosting"]:
+    for path in sorted((src/name).rglob("*.go")):
+        if path.name.endswith("_test.go"):
+            continue
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            for message in re.findall(r'errors.New\("([a-zA-Z0-9 ,./_-]{12,})"\)', line):
+                positions.append((message, str(path), number))
+
+if len(sys.argv) == 3:
+    for index in map(int, sys.argv[2].split(",")):
+        print(*positions[index])
+    raise SystemExit
+
+segment.insert(1, """
+defer func() {
+ if result != nil {
+    text := result.Error()
+    for i, message := range []string{""" + ",".join(json.dumps(p[0]) for p in positions) + """} {
+        if strings.Contains(text,message) { println("COLD_CAUSE",i) }
+    }
+ }
+}()
+""")
+modified = (body[:start] + "".join(segment) + body[end:]).replace("import (", 'import (\n"strings"', 1)
+(target / "reader.go").write_text(modified)
+(target / "probe.json").write_text(json.dumps({"Replace": {str(reader):str(target/"reader.go")}}))

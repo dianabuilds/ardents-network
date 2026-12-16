@@ -205,6 +205,10 @@ def pair(args):
         except (OSError, RuntimeError, subprocess.SubprocessError):
             body = reader[1].read_text(errors="replace") if reader else ""
             interrupted(body)
+            for kind in ("OPEN","CAUSE"):
+                codes = sorted(set(re.findall(r"^COLD_" + kind + r" ([0-9]{1,5})$", body, re.M)))
+                if codes:
+                    print("COLD " + kind + "=" + ",".join(codes[:12]), flush=True)
             sites = sorted(set(re.findall(r"endpoint_journey_native_linux_test[.]go:([0-9]{1,5}):", body)))
             print(f"COLD reader={progress(reader)} publisher={progress(publisher)}", flush=True)
             print(f"COLD failed stage={stage} sites={','.join(sites[:8])} "
