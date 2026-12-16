@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
 
 // Real OPEN and BYTES frames share one physical reader and writer. The small
@@ -58,7 +59,7 @@ func TestNodeCarrierOnlyAdmittedLaneOutlivesSetupReserve(t *testing.T) {
 			if mode == "role" {
 				s = Prepare(t.Context(), local, end, reserve, nil, true, NewBudget(4<<20), handlers)
 			} else {
-				s = PrepareNodeCarrier(t.Context(), local, end, nil, true, NewBudget(4<<20), handlers)
+				s = PrepareNodeCarrier(t.Context(), local, transport.ClosedCarrierTCP, end, nil, true, NewBudget(4<<20), handlers)
 				s.limit = reserve
 			}
 			s.Start()
@@ -94,7 +95,7 @@ func errorsIsByteExhaustion(s *Session) bool {
 }
 
 func TestNodeCarrierAdmissionTransfersOnlyOriginalLaneSetup(t *testing.T) {
-	s := PrepareNodeCarrier(t.Context(), newLifecycleConn(false), time.Now().Add(time.Minute), nil, false, NewBudget(4<<20), Handlers{})
+	s := PrepareNodeCarrier(t.Context(), newLifecycleConn(false), transport.ClosedCarrierTCP, time.Now().Add(time.Minute), nil, false, NewBudget(4<<20), Handlers{})
 	defer s.Close()
 	forward := func() *Lane {
 		t.Helper()

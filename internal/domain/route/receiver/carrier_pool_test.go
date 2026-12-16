@@ -10,6 +10,7 @@ import (
 
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
 
 // These are pool-mechanism oracles, with injected validation and gated physical
@@ -185,7 +186,7 @@ func TestNodePoolJoinsCloseAlreadyStartedBySessionContext(t *testing.T) {
 	defer release()
 	owner := &heldCloseConn{lifecycleConn: newLifecycleConn(false), started: make(chan struct{}), hold: hold}
 	entry, err := p.borrow(t.Context(), role.Authority{}, func() error { return nil }, func(context.Context) (*framing.Session, <-chan struct{}, func(), error) {
-		s := framing.PrepareNodeCarrier(ctx, owner, time.Now().Add(time.Minute), nil, false, framing.NewBudget(64<<20), framing.Handlers{})
+		s := framing.PrepareNodeCarrier(ctx, owner, transport.ClosedCarrierTCP, time.Now().Add(time.Minute), nil, false, framing.NewBudget(64<<20), framing.Handlers{})
 		s.Start()
 		return s, owner.started, func() {}, nil
 	})
