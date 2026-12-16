@@ -49,9 +49,6 @@ def launch(stack, root, slot, link, args):
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
                     "-b", str(args.image.resolve()), str(disk)], check=True)
     serial = folder / "driver"
-    if args.accel == "kvm":
-        if os.geteuid() == 0 or not os.access("/dev/kvm", os.R_OK | os.W_OK):
-            raise RuntimeError("invalid KVM access")
     fd = link.fileno()
     command = [
         "qemu-system-x86_64", "-machine", "q35", "-accel", args.accel,
@@ -67,6 +64,17 @@ def launch(stack, root, slot, link, args):
     ]
     if args.accel == "kvm":
         command.extend(["-cpu", "host"])
+        if os.geteuid() == 0:
+            raise RuntimeError("unprivileged guest launcher required")
+        # The runner can lose its device ACL between successive VMs.
+        # Recheck at each launch, before any guest process is created.
+        if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+            if args.runner_acl and os.getenv("GITHUB_ACTIONS") == "true":
+                print("COLD device_access_lost=1", flush=True)
+                subprocess.run(["sudo", "-n", "setfacl", "-m",
+                                f"u:{os.getuid()}:rw", "/dev/kvm"], check=True)
+            if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+                raise RuntimeError("invalid KVM access")
     with serial.open("xb") as log:
         process = subprocess.Popen(command, pass_fds=(fd,), stdin=subprocess.PIPE,
                                    stdout=log, stderr=subprocess.STDOUT)
@@ -191,6 +199,8 @@ if __name__ == "__main__":
     parser.add_argument("build", type=Path)
     parser.add_argument("carrier", choices=["tcp-tls", "quic"])
     parser.add_argument("--accel", choices=["kvm", "tcg"], default="kvm")
+    parser.add_argument("--runner-acl", action="store_true",
+                        help="restore only the disposable Actions runner UID's KVM device ACL")
     parser.add_argument("--count", type=int, choices=[1, 4], default=1)
     parser.add_argument("--start", type=int, default=0)
     options = parser.parse_args()
