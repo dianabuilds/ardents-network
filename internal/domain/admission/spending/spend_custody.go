@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"io"
 	"os"
 )
 
@@ -115,14 +114,6 @@ func openSpendRegular(root *os.Root, name string) (*os.File, error) {
 		return nil, errors.Join(err, file.Close())
 	}
 	return file, nil
-}
-
-func readSpendJournal(file *os.File, maximum int) ([]byte, error) {
-	raw, err := io.ReadAll(io.LimitReader(file, int64(maximum)+1))
-	if err == nil && len(raw) > maximum {
-		err = errors.New("closed spend ledger exceeds bound")
-	}
-	return raw, err
 }
 
 func (l *Ledger) replaceJournal(raw []byte) (result error) {

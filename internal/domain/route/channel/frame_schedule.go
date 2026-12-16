@@ -268,3 +268,33 @@ func (s *Session) awaitOutput(t *frameTurn, f ardp.Frame, terminal bool) error {
 		s.mu.Lock()
 	}
 }
+
+// Keep the same bounded queue reservation and join ownership while another
+// lane uses the writer. Caller holds mu. Return unlocked in all cases.
+func (s *Session) yieldBootstrapLocked(t *frameTurn, f ardp.Frame, until time.Time) error {
+	l := t.lane
+	t.selected, t.ready = false, nil
+	t.queuedMetric = measurement.Track(runtimeevent.RouteQueuedFrames)
+	t.queuedMetric.Add(1)
+	s.writing = false
+	s.scheduleLocked()
+	waiter := l.notifyLocked()
+	var timer laneTimer
+	defer func() { timer.stop(); l.forgetLocked(waiter); s.mu.Unlock() }()
+	for {
+		if err := s.checkOutputLocked(l, f, false); err != nil {
+			return err
+		}
+		if !time.Now().Before(until) {
+			return nil
+		}
+		timer.reset(MinDeadline(until, l.frameDeadline(f, false)))
+		s.mu.Unlock()
+		select {
+		case <-waiter.ch:
+		case <-s.ctx.Done():
+		case <-timer.timer.C:
+		}
+		s.mu.Lock()
+	}
+}

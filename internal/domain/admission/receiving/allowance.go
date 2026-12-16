@@ -7,8 +7,8 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 )
 
-// Allowance is the finite result of redemption. Replenishment replaces the
-// remaining byte allowance and never changes the original terminal time.
+// Allowance is the finite result of redemption. A Forward refill carries
+// at most one unconsumed denomination on the same channel and never changes the original terminal time.
 type Allowance struct {
 	class    admission.Class
 	deadline time.Time
@@ -35,8 +35,8 @@ func NewAllowance(class admission.Class, now, operationEnd, dutyEnd time.Time) (
 func (a Allowance) Deadline() time.Time { return a.deadline }
 func (a Allowance) Bytes() uint64       { return a.bytes }
 func (a Allowance) Replenish(now time.Time, remaining uint64) (Allowance, error) {
-	if a.class != admission.ForwardClass || now.IsZero() || !now.Before(a.deadline) || remaining == 0 || remaining > a.bytes {
+	if a.class != admission.ForwardClass || now.IsZero() || !now.Before(a.deadline) || remaining == 0 || remaining > a.bytes || remaining > a.class.ByteLimit() {
 		return Allowance{}, errors.New("admission replenishment unavailable")
 	}
-	return Allowance{class: a.class, deadline: a.deadline, bytes: a.class.ByteLimit()}, nil
+	return Allowance{class: a.class, deadline: a.deadline, bytes: remaining + a.class.ByteLimit()}, nil
 }

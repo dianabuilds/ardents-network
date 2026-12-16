@@ -272,7 +272,7 @@ func (s *joinSide) startRefill(witness uint64, body []byte) error {
 	return nil
 }
 
-// Charge intervening traffic against the replacement at the ADMIT's original
+// Charge intervening traffic against the combined balance at the ADMIT's original
 // accounting position. ACK still shares the exact side's serialized writer.
 func (s *joinSide) acceptRefill(ctx context.Context, witness, remaining uint64, token []byte) error {
 	if err := errors.Join(ctx.Err(), s.current(), ctx.Err()); err != nil {
@@ -288,7 +288,7 @@ func (s *joinSide) acceptRefill(ctx context.Context, witness, remaining uint64, 
 		p.owner.mu.Unlock()
 		return &joinPairSealed{}
 	}
-	if allowance == 0 || witness > math.MaxUint64-allowance || s.used > witness+allowance {
+	if allowance <= remaining || witness > math.MaxUint64-allowance || s.used > witness+allowance {
 		p.owner.mu.Unlock()
 		return errors.New("JOIN replenishment no longer current")
 	}

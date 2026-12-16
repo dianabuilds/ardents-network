@@ -120,7 +120,7 @@ func (l *Lane) writeFundedCredit(frame ardp.Frame, fund func() (ReadFunding, err
 		if err != nil {
 			return err
 		}
-		done, err := fundingState(funding)
+		done, err := fundingState(funding, !blocked.held)
 		if err != nil {
 			return err
 		}

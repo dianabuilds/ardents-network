@@ -1,11 +1,13 @@
 package quota
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"io"
 	"time"
 )
 
@@ -151,17 +153,26 @@ func (s *ledgerState) validNewRecord(r debitRecord) bool {
 	return s.permissionCapacity(b, r.kind)
 }
 
-func (s *ledgerState) replayObserved(journal []byte) error {
+func (s *ledgerState) replayObserved(input io.Reader, size int64) error {
+	var header [sha256.Size]byte
+	if _, err := io.ReadFull(input, header[:]); err != nil || header != s.header {
+		return ErrUnavailable
+	}
+	if size == sha256.Size {
+		return nil
+	}
+	reader := bufio.NewReader(input)
+	var frame [shortRecordSize]byte
 	last := uint64(s.binding.Start.Unix())
 	width := recordSize
 	if s.binding.PermissionSigner != [32]byte{} {
 		width = shortRecordSize
 	}
-	for offset := sha256.Size; offset < len(journal); {
-		if len(journal)-offset < width {
+	for offset := sha256.Size; offset < int(size); {
+		debit := frame[:width]
+		if _, err := io.ReadFull(reader, debit); err != nil {
 			return ErrUnavailable
 		}
-		debit := journal[offset : offset+width]
 		r, ok := decodeDebit(debit, s.tail)
 		b := r.batch
 		if !ok || r.now < last || r.now > s.floor || !b.validAt(time.Unix(int64(r.now), 0)) ||
@@ -177,20 +188,21 @@ func (s *ledgerState) replayObserved(journal []byte) error {
 		offset += width
 		s.accept(r)
 		copy(s.tail[:], debit[width-sha256.Size-1:width-1])
-		p := &unsealedDebit{record: r, end: uint64(offset), hash: s.tail}
-		if offset == len(journal) {
-			s.pending = p
+		p := unsealedDebit{record: r, end: uint64(offset), hash: s.tail}
+		if offset == int(size) {
+			pending := p
+			s.pending = &pending
 			return nil
 		}
-		if len(journal)-offset < sealSize {
+		seal := frame[:sealSize]
+		if _, err := io.ReadFull(reader, seal); err != nil {
 			return ErrUnavailable
 		}
-		seal := journal[offset : offset+sealSize]
 		at, ok := p.decodeSeal(seal)
-		if !ok || !s.validSeal(at, p) || uint64(at.Unix()) > s.floor {
+		if !ok || !s.validSeal(at, &p) || uint64(at.Unix()) > s.floor {
 			return ErrUnavailable
 		}
-		s.rememberSeal(at, p)
+		s.rememberSeal(at, &p)
 		last = uint64(at.Unix())
 		copy(s.tail[:], seal[sealFields:sealSize-1])
 		offset += sealSize

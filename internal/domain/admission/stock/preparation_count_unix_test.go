@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package stock
 
@@ -37,10 +37,18 @@ func TestPreparationMissingPreservesOrderMultiplicityAndIrreversibleRights(t *te
 	if _, err := p.Missing([]token.ClosedTokenContext{wrong}); err == nil {
 		t.Fatal("foreign profile supplied stock")
 	}
+	reserved := presentation
+	reserved.KeepForward = true
+	if raw, err := o.Take(t.Context(), reserved, 2); err == nil || len(raw) != 0 {
+		t.Fatal("presentation consumed the reserved Forward")
+	}
 	raw, err := o.Take(t.Context(), presentation, 2)
 	clear(raw)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, exists := o.permission.stock[a]; exists {
+		t.Fatal("empty cohort retained after last presentation")
 	}
 	missing, err = p.Missing([]token.ClosedTokenContext{a, a, b})
 	if err != nil || len(missing) != 3 || missing[0] != a || missing[1] != a || missing[2] != b {

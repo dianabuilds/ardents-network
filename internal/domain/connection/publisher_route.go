@@ -47,7 +47,7 @@ func (owner *AuthenticatedAttachment) OpenPublisherStream(contract executionrunt
 	if err := responder.Commit(func(checkOriginal func() error) error { return checkOriginal() }); err != nil {
 		return nil, err
 	}
-	return owner.openStream(contract, route, nil, replay)
+	return owner.openStream(contract, route, nil, replay, nil)
 }
 
 // The physical handle is acquired only after Connection reserves its finite

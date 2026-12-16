@@ -46,7 +46,7 @@ func (s *LocalAllowance) Accept(ctx context.Context, class admission.Class, toke
 	return s.replace(next)
 }
 
-// Refill replaces an active allowance while preserving its original deadline.
+// Refill adds a Forward right to the active balance while preserving its original deadline.
 func (s *LocalAllowance) Refill(ctx context.Context, remaining uint64, token []byte) error {
 	if !s.active {
 		return errors.New("allowance absent")

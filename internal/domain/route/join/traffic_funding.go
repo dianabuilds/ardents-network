@@ -55,6 +55,9 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 		cancel()
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		if _, local := err.(*framing.RefillShortage); local && stop != nil {
+			err = errors.Join(err, stop)
+		}
 		attempt.err = err
 		attempt.stop = stop
 		if err == nil {
@@ -74,6 +77,10 @@ func (j *Joined) joinFunding() error {
 	a.mu.Unlock()
 	if attempt != nil {
 		<-attempt.done
+		// A refusal before presentation made no physical cleanup necessary.
+		if _, local := attempt.err.(*framing.RefillShortage); local {
+			return nil
+		}
 		if !framing.OnlyCancellation(attempt.err, attempt.stop) {
 			return attempt.err
 		}

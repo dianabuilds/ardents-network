@@ -49,6 +49,20 @@ func openHostingRoot(path string) (*os.Root, error) {
 	return root, nil
 }
 
+// currentDirectory checks the original descriptor against the operator's
+// current directory entry. Never follow a replacement for cleanup.
+func (j periodJournal) currentDirectory() bool {
+	if j.root == nil {
+		return false
+	}
+	pinned, err := j.root.Stat(".")
+	if err != nil {
+		return false
+	}
+	named, err := os.Lstat(j.root.Name())
+	return err == nil && named.IsDir() && named.Mode().Perm()&0002 == 0 && os.SameFile(named, pinned)
+}
+
 func initializeHosting(path string, policy Policy, reading counters.Reading, now time.Time) (outcome error) {
 	if _, err := policy.limit(); err != nil {
 		return err
@@ -225,6 +239,12 @@ func decodeHostingCanonical(raw []byte, output any) error {
 }
 
 func (j periodJournal) writeState(state hostingState) error {
+	return j.writeRecord(state)
+}
+
+// Both formats use the same bounded write, sync and confirmation path.
+// Their decoders and policy bindings remain disjoint.
+func (j periodJournal) writeRecord(state any) error {
 	body, err := json.Marshal(state)
 	if err != nil {
 		return err

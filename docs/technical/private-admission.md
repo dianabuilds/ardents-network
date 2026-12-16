@@ -406,7 +406,7 @@ acceptance is confined to the exact token window and receiver duty.
 | Class | Permission conferred by one token | Receiver-local restrictions |
 |---|---|---|
 | 1 Control | One confidential role operation, at most 64 KiB of framed request/response bytes and 30 seconds | No Application Data or arbitrary forwarding destination |
-| 2 Forward | One authenticated forwarding channel or data-join terminal lane, at most 32 MiB of receiver-accounted ingress plus egress and 1,800 seconds | A forwarding channel permits 256 concurrent work lanes plus two reserved control lanes; all child work remains charged to the same parent reserve |
+| 2 Forward | One authenticated forwarding channel or data-join terminal lane, 32 MiB per right of receiver-accounted ingress plus egress and 1,800 seconds | A forwarding channel permits 256 concurrent work lanes plus two reserved control lanes; all child work remains charged to the same parent reserve |
 | 3 Publication | One Introduction registration for at most 600 seconds and 1 MiB of capsule/control traffic | One slot, at most 16 pending capsules, delivery rate at most 4/s |
 
 The [new Admission class owner](../../internal/successor/admission/class.go)
@@ -423,12 +423,12 @@ records the workload limitation and proposed policy investigation; it does not
 authorize increasing the new allowance or promise 256 deliveries per slot.
 
 These are work maxima, not bytes the implementation should generate.
-Under [ADR-0085](../adr/0085-bound-forwarding-replenishment.md) and
+Under [ADR-0141](../adr/0141-carry-forward-paid-bytes.md) and
 [ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md), a
 fresh class-2 token replenishes its forwarding parent or its side of an active
 dedicated JOIN on lane zero before exhaustion. The original expiry and all
-aggregate parent limits and any [configured provider quota](../adr/0138-make-relay-provider-quotas-optional.md) apply. It restores that channel’s remaining
-reserve to 32 MiB at the charged request position; it does not accumulate a second allowance, refund earlier debits,
+aggregate parent limits and any [configured provider quota](../adr/0138-make-relay-provider-quotas-optional.md) apply. After charging ADMIT, require a positive remainder of at most 32 MiB.
+Add exactly 32 MiB there, up to 64 MiB. This cannot refund earlier debits,
 resurrect a closed lane, extend time or change its peer. Only actual work can
 request replenishment.
 
@@ -675,6 +675,14 @@ The duty's aggregate bootstrap output ceiling is 1 MiB/minute with a 128 KiB
 burst. Refill retains fractional byte credit across output attempts, including
 refused sends; reaching the burst ceiling discards surplus credit. Fresh source
 addresses or keys cannot enlarge that aggregate ceiling.
+
+If only aggregate credit is temporarily insufficient, an already admitted
+Bootstrap payload may keep its existing queue reservation until enough credit
+could accrue within the original deadline. It yields the shared writer and
+does not reserve future credit. Recheck currentness, lifetime and all byte
+limits before charging once and sending. Cancellation interrupts this wait.
+Control and termination frames never wait for refill under this rule. This
+does not retry an operation, a physical write or an Issuer busy refusal.
 
 The issuer requires the offline permission before expensive signing.
 [ADR-0082](../adr/0082-bind-bootstrap-restriction-to-node-child.md) binds the

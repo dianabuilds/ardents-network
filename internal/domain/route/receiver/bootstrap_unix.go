@@ -100,7 +100,7 @@ func (r *Receiver) serveBootstrap(ctx, wait context.Context, conn net.Conn, oute
 		if err := outer.ActivateBootstrap(h.Deadline); err != nil {
 			return err
 		}
-	} else if err := claim.ChargeOutput(ardp.HeaderSize + 5); err != nil {
+	} else if _, err := claim.ChargeOutput(ardp.HeaderSize + 5); err != nil {
 		return err
 	}
 	if err := framing.Accept(conn); err != nil {

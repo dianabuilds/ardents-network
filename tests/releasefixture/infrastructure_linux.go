@@ -30,7 +30,11 @@ func InfrastructureDistribution(t testing.TB, parent string, binary []byte, auth
 	}
 	unitName, descriptorName := "ardents-"+invocation+".service", "infrastructure-"+invocation+".json"
 	targetName := "ardents/linux-amd64/infrastructure/" + invocation
-	expires := InfrastructureReference().Add(365 * 24 * time.Hour)
+	at := InfrastructureReference()
+	if authority != nil && !authority.scope.Reference.IsZero() {
+		at = authority.scope.Reference
+	}
+	expires := at.Add(365 * 24 * time.Hour)
 	if authority == nil {
 		authority = NewReleaseAuthority(t, expires)
 	}
@@ -60,7 +64,7 @@ func InfrastructureDistribution(t testing.TB, parent string, binary []byte, auth
 		for _, builder := range []string{"fixture-builder-one", "fixture-builder-two"} {
 			attestations = append(attestations, map[string]string{"builder_identity": builder, "build_identity": "fixture-build", "source_revision": "fixture-source", "build_input_commitment": "fixture-inputs", "target_sha256": hex.EncodeToString(sum[:])})
 		}
-		fields := map[string]any{"schema_version": 1, "profile": "ardents-h3-release-v1", "platform": "linux-amd64", "architecture": "amd64", "environment": "h3-test", "network": "new-release-test", "release_identity": "infrastructure-fixture", "release_version": version, "source_revision": "fixture-source", "build_input_commitment": "fixture-inputs", "build_identity": "fixture-build", "dependency_identity": "fixture-dependencies", "sbom_identity": "fixture-sbom", "attestation_policy": "two-builder", "qualification": "qualified", "build_state": "current", "protocol_phase": "announced", "build_safety_no_new_work_after": InfrastructureReference().Add(30 * 24 * time.Hour), "build_safety_terminate_after": InfrastructureReference().Add(180 * 24 * time.Hour), "builder_attestations": attestations}
+		fields := map[string]any{"schema_version": 1, "profile": "ardents-h3-release-v1", "platform": "linux-amd64", "architecture": "amd64", "environment": authority.scope.Environment, "network": authority.scope.Network, "release_identity": "infrastructure-fixture", "release_version": version, "source_revision": "fixture-source", "build_input_commitment": "fixture-inputs", "build_identity": "fixture-build", "dependency_identity": "fixture-dependencies", "sbom_identity": "fixture-sbom", "attestation_policy": "two-builder", "qualification": "qualified", "build_state": "current", "protocol_phase": "announced", "build_safety_no_new_work_after": at.Add(30 * 24 * time.Hour), "build_safety_terminate_after": at.Add(180 * 24 * time.Hour), "builder_attestations": attestations}
 		raw, err := json.Marshal(fields)
 		if err != nil {
 			t.Fatal(err)

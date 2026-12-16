@@ -266,6 +266,10 @@ holds a pair and one when a previous exchange left a third. It funds these
 rights in the pending Control batch, replacing the issuer presentation once.
 A successful refill leaves two or three Authorization Controls. The signer
 charges the full Permission before delivery, even if work is interrupted.
+When renewal needs Bootstrap, its two issuer Controls count toward the
+requested stock. Only a remaining Control deficit requires a paid Control
+batch and its own issuer presentation. After the exchange the holder checks
+the original recipients and cohort again before issuing the balance.
 
 Endpoint context composition serializes issuance admission with its retained
 Source-operation reservation, but one private issuance operation owns each
@@ -1471,6 +1475,28 @@ replacement's control obligations.
 These physical lifetimes still require the coordinated recovery controller,
 authenticated generation commit and immediate replay before ordinary handoff.
 
+For a managed Reader the original manager keeps the exact installed
+command and provides the [private launch descriptors](successor-hosting-budget.md#fresh-managed-period).
+Only a reader-only declaration is eligible. Claim the first valid Target
+request before opening its route or launching its worker. Failed setup
+consumes this claim. The local server joins its framing and result writer
+before requesting the Reader cleanup receipt. That receipt also ends the
+one-shot participant. Keep the logical result separate from the physical
+cleanup error. Both must succeed before signaling a physical join.
+
+On a fresh [managed pair](successor-hosting-budget.md#fresh-managed-period),
+`OpenManagedStream` requires the original authenticated Attachment and
+continuous Execution contract. The trusted physical owner supplies one
+live line for the complete exchange. A line cannot create authentication.
+Capture local Data drain and peer Terminal for this generation under the
+Stream lock. The original writer waits outside that lock for protection
+only once both are true. Before that, a directional EOF and its receipt
+use work capacity. Validate the original control fields before signaling.
+Lost line custody cancels the Stream. A failed or canceled transition
+cannot write the protected control or establish completion. This fresh
+profile has no line successor. Ordinary recovery keeps its own sources
+and bounds.
+
 The first acknowledged replacement also synchronously shortens the original
 recipient's local accepting window. New openings and retained candidate reads
 check that exact bound independently of the physical retirement scheduler.
@@ -1492,7 +1518,11 @@ after private capsule binding and nonce commitment; original caller cancellation
 interrupts opening and is joined before transfer to the Publisher lifetime.
 At that same accepted nonce boundary, command composition prepares only the
 incoming Rendezvous Forward Stock through an exact existing Source handle,
-concurrently with the already funded Responder opening. `PrepareJoin` cannot
+concurrently with the already funded Responder opening. For a retained
+Responder, each parent below 17 MiB also requests its own missing Stock
+before refill. Recheck balances under the funding turn so a concurrent
+transfer cannot trigger a second purchase on an already funded parent.
+`PrepareJoin` cannot
 resolve another Source, open a JOIN or extend the caller. A sibling failure
 cancels the common preparation, and both original operations join before the
 delivery can return or retain success. Actual JOIN still obtains fresh recipient

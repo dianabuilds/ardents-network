@@ -371,6 +371,13 @@ func TestReaderRoutePreparationFundsNextSourceWithoutBootstrapReset(t *testing.T
 	}
 }
 
+type competingRequest struct {
+	context.Context
+	first context.Context
+}
+
+func (c competingRequest) OriginalRequest() context.Context { return c.first }
+
 func TestPublisherJoinedFailedIssuanceDoesNotBlockNextPreparation(t *testing.T) {
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
 		t.Run(string(carrier), func(t *testing.T) {
@@ -450,7 +457,7 @@ func TestPublisherJoinedFailedIssuanceDoesNotBlockNextPreparation(t *testing.T) 
 			before := holder.Status()
 			observe.Store(true)
 			drop.Store(true)
-			if err := flow.PrepareJoin(first, handle, other, nil); err == nil {
+			if err := flow.PrepareJoin(first, handle, other, leg, prefix.ParentRefill{}); err == nil {
 				t.Fatal("first issuer unexpectedly delivered its signed result")
 			}
 			refused := holder.Status()
@@ -459,11 +466,14 @@ func TestPublisherJoinedFailedIssuanceDoesNotBlockNextPreparation(t *testing.T) 
 			}
 			competing, cancelCompeting := context.WithDeadline(ctx, firstEnd)
 			defer cancelCompeting()
-			if err := flow.PrepareJoin(competing, handle, other, nil); err == nil || holder.Status() != refused {
+			if err := flow.PrepareJoin(competing, handle, other, leg, prefix.ParentRefill{}); err == nil || holder.Status() != refused {
 				t.Fatal("identical intent displaced the live caller's exact retry", err)
 			}
+			if err := flow.PrepareJoin(competingRequest{competing, first}, handle, other, leg, prefix.ParentRefill{}); err == nil || holder.Status() != refused {
+				t.Fatal("unrelated method displaced live retry", err)
+			}
 			cancelCompeting()
-			if err := flow.PrepareJoin(first, handle, other, nil); err != nil {
+			if err := flow.PrepareJoin(first, handle, other, leg, prefix.ParentRefill{}); err != nil {
 				t.Fatal("live Publisher issuer retry:", err)
 			}
 			if after := holder.Status(); after.Pending || after.Remaining[1] != refused.Remaining[1] {
@@ -471,7 +481,7 @@ func TestPublisherJoinedFailedIssuanceDoesNotBlockNextPreparation(t *testing.T) 
 			}
 
 			drop.Store(true)
-			if err := flow.PrepareJoin(first, handle, leg.Entry, nil); err == nil {
+			if err := flow.PrepareJoin(first, handle, leg.Entry, leg, prefix.ParentRefill{}); err == nil {
 				t.Fatal("another issuer response unexpectedly delivered")
 			}
 			retained := holder.Status()
@@ -482,7 +492,7 @@ func TestPublisherJoinedFailedIssuanceDoesNotBlockNextPreparation(t *testing.T) 
 			secondEnd := firstEnd.Add(3 * time.Second)
 			second, retireSecond := context.WithDeadline(ctx, secondEnd)
 			defer retireSecond()
-			if err := flow.PrepareJoin(second, handle, leg.Entry, nil); err != nil {
+			if err := flow.PrepareJoin(second, handle, leg.Entry, leg, prefix.ParentRefill{}); err != nil {
 				t.Fatal("the next Publisher request could not issue on the retained Source:", err)
 			}
 			if after := holder.Status(); after.Pending || after.Remaining[1] != retained.Remaining[1]-1 || after.BootstrapRemaining != refused.BootstrapRemaining {
@@ -639,7 +649,7 @@ func TestFundedSourceBootstrapAndAdmittedIssuanceBothCarriers(t *testing.T) {
 			if x.ordinaryIssues.Load() != 4 || holder.Status().Remaining != before.Remaining || holder.Status().BootstrapRemaining != 0 {
 				t.Fatal("canceled preparation changed finite allowance", holder.Status())
 			}
-			if err := flow.PrepareJoin(canceled, handle, leg.Entry, &leg); !errors.Is(err, context.Canceled) {
+			if err := flow.PrepareJoin(canceled, handle, leg.Entry, leg, prefix.ParentRefill{Entry: true, Interior: true}); !errors.Is(err, context.Canceled) {
 				t.Fatal("canceled JOIN Stock preparation accepted", err)
 			}
 			// A recipient outside the opened leg has no Forward yet. Funding
@@ -656,7 +666,7 @@ func TestFundedSourceBootstrapAndAdmittedIssuanceBothCarriers(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := flow.PrepareJoin(ctx, handle, duty, nil); err != nil {
+				if err := flow.PrepareJoin(ctx, handle, duty, leg, prefix.ParentRefill{}); err != nil {
 					t.Fatal("prepare missing Forward", err)
 				}
 				if x.ordinaryIssues.Load() != 6 || holder.Status().Remaining != [3]uint32{0, 0, 0} || x.bootstrapIssues.Load() != 2 {

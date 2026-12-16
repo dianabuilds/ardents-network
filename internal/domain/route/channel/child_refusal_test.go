@@ -50,7 +50,7 @@ func TestSharedChildRefusalPreservesSiblingAndAdmitsNextOPEN(t *testing.T) {
 						<-ctx.Done()
 						return nil
 					},
-					Output: func(n uint64) error { output += n; return nil },
+					Output: func(n uint64) (time.Time, error) { output += n; return time.Time{}, nil },
 				}
 				var s *Session
 				if node {

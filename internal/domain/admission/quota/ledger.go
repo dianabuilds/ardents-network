@@ -240,6 +240,10 @@ func (l *Ledger) Close() error {
 	}
 	s.closed = true
 	s.closeErr = errors.Join(s.inject("close"), releaseAdmissionLock(s.lock), s.root.Close())
+	s.records = nil
+	s.used = nil
+	s.permissions = nil
+	s.duty = dutyWindow{}
 	return s.closeErr
 }
 
@@ -294,9 +298,15 @@ func recordBytes(r debitRecord, tail [32]byte) []byte {
 		raw = binary.BigEndian.AppendUint64(raw, b.grantEnd)
 		raw = append(raw, b.bootstrapLimit)
 	}
+	digest := debitDigest(tail, raw)
+	raw = append(raw, digest[:]...)
+	return append(raw, 0)
+}
+
+func debitDigest(tail [32]byte, fields []byte) (digest [32]byte) {
 	hash := sha256.New()
 	_, _ = hash.Write(tail[:])
-	_, _ = hash.Write(raw)
-	raw = append(raw, hash.Sum(nil)...)
-	return append(raw, 0)
+	_, _ = hash.Write(fields)
+	_ = hash.Sum(digest[:0])
+	return digest
 }

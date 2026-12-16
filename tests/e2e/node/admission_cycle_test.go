@@ -183,8 +183,8 @@ func runAdmissionCycle(t *testing.T, check func(*testing.T, admission.AuthorityF
 		t.Fatal(grant)
 	}
 	refill := receive(map[string]any{"operation": "refill", "token": second.Token, "remaining": 1})
-	if refill.Outcome != "completed" || refill.Deadline != grant.Deadline || refill.Bytes != admission.ForwardClass.ByteLimit() {
-		t.Fatal("refill changed lifetime", refill)
+	if refill.Outcome != "completed" || refill.Deadline != grant.Deadline || refill.Bytes != admission.ForwardClass.ByteLimit()+1 {
+		t.Fatal("refill deadline or balance", refill.Outcome, refill.Deadline, refill.Bytes)
 	}
 	closeReceive()
 	receive, closeReceive = processfixture.OpenConfiguredAdmissionConsole(t, binary, "receiver", receiverConfig)

@@ -177,6 +177,13 @@ func (o Owner) current() (time.Time, error) {
 	return o.observeBoundDuty(false)
 }
 
+// OpenCurrent validated the complete value, including every key. Only
+// time can change validity while the freshly observed value remains equal.
+func (s *issuingLifetime) acceptsObservation(current *admission.AuthorityFacts, at, floor time.Time) bool {
+	return *current == s.initial && !at.IsZero() && !at.Before(floor) &&
+		!at.Before(s.initial.NotBefore) && at.Before(s.initial.NotAfter)
+}
+
 // A retained observation belongs to an already joined issuing call. It can
 // seal a committed debit during healthy Close while the lease is still held.
 func (o Owner) observeBoundDuty(retained bool) (time.Time, error) {
@@ -205,7 +212,7 @@ func (o Owner) observeBoundDuty(retained bool) (time.Time, error) {
 		o.Deny(err)
 		return time.Time{}, err
 	}
-	if current != s.initial || current.ValidateAt(at) != nil || at.Before(s.openedAt) {
+	if !s.acceptsObservation(&current, at, s.openedAt) {
 		err = errors.New("original issuance authority unavailable")
 		o.Deny(err)
 		return time.Time{}, err
@@ -241,7 +248,7 @@ func (o Owner) observeBoundDuty(retained bool) (time.Time, error) {
 		o.Deny(err)
 		return time.Time{}, err
 	}
-	if current != s.initial || current.ValidateAt(fresh) != nil || fresh.Before(at) {
+	if !s.acceptsObservation(&current, fresh, at) {
 		err = errors.New("original issuance authority unavailable after storage")
 		o.Deny(err)
 		return time.Time{}, err

@@ -429,7 +429,7 @@ A forwarding-channel admission reserves its own aggregate byte/time budget
 and permits at most 256 simultaneous work lanes and two reserved control lanes
 within that reserve. Each
 child has its own next-recipient admission. An additional child cannot multiply
-its parent's allowance. Under
+its parent's allowance.
 
 While a selected child waits for downstream HELLO/ACCEPT, its BYTES, CREDIT,
 EOF and CLOSE stay in the parent's existing bounded queue accounting. The
@@ -437,10 +437,8 @@ reader may serve lane-zero control and another eligible child; no unaccounted
 asynchronous forwarding queue exists. CLOSE cancels and joins that pending
 child only before releasing its lane reservation.
 
-[ADR-0085](../adr/0085-bound-forwarding-replenishment.md), replenishment
-changes only the parent's remaining byte reserve: after the complete
-post-initial ADMIT has been debited, it becomes exactly 32 MiB rather than an
-additional allowance. It never changes the peer, purpose, context, child
+Under [ADR-0141](../adr/0141-carry-forward-paid-bytes.md), the complete later ADMIT must leave a positive
+parent balance of at most 32 MiB. A successful refill adds 32 MiB to it. It never changes the peer, purpose, context, child
 allocation or original terminal deadline.
 
 An already selected forwarding EOF uses the same control classification at
@@ -462,7 +460,7 @@ compression, trailing data or extension negotiation. Header length is 16.
 Reject an unsupported generation/kind/flags/length before allocation.
 
 Lane zero carries the one HELLO and initial admission handshake. Under
-[ADR-0085](../adr/0085-bound-forwarding-replenishment.md), an admitted forwarding parent can receive class-2 replenishment on lane zero.
+[ADR-0141](../adr/0141-carry-forward-paid-bytes.md), an admitted forwarding parent can receive class-2 replenishment on lane zero.
 [ADR-0135](../adr/0135-continue-byte-transfers-across-admitted-connections.md) also permits
 the holder of an active dedicated JOIN to replenish its own channel on lane zero. Endpoint-initiated
 child lanes use monotonically increasing odd IDs; role-initiated lanes use
@@ -716,7 +714,7 @@ The forwarding and Source owners debit initial HELLO/ADMIT/ACCEPT and every
 complete ARDP input/output frame, including control, from the channel byte
 allowance. A replenishment ADMIT is first debited from the old
 remaining reserve; only a verified, durably spent class-2 token with the
-required host reservation then restores remaining reserve to exactly 32 MiB.
+required host reservation then adds exactly 32 MiB to that reserve.
 A semantic refusal after receipt or failed attempted output does not refund a
 debit. Carrier/TLS and whole-interface costs additionally belong to the
 complete hosting and qualification accounting.
@@ -947,7 +945,7 @@ their readers/writers. Count JOIN, RESULT, frame headers, data, credit and termi
 traffic against paid admission and aggregate bounds. A holder may send one
 in-flight class-2 ADMIT on lane zero while its own side is active. Charge all
 of ADMIT to the old allowance, keep the current receive credit and absolute
-deadline, and restore 32 MiB at the request's accounting position only after
+deadline, and add 32 MiB to that side’s positive remainder (at most 32 MiB) only after
 durable spend and any additional capacity required by the [configured provider quota](../adr/0138-make-relay-provider-quotas-optional.md). Charge the serialized lane-zero
 ACCEPT on that same side to the new allowance. Traffic charged concurrently
 survives the transition. An ambiguous exchange retires that channel. Reserve

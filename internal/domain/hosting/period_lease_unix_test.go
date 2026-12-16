@@ -93,3 +93,72 @@ func TestJoinedReservationRetainsHandleAcrossLeaseTimeout(t *testing.T) {
 		t.Fatalf("reopened foreign reserve: %d, %v", view.ReservedBytes, err)
 	}
 }
+
+// Independent handles start at the same instant. With a one millisecond
+// critical section the full cohort fits within a single lease wait.
+func TestHostingSynchronizedPeriodTransactions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root, reading, now := hostingFixture(t)
+		const n = 64
+		done := make(chan error, n)
+		start := make(chan struct{})
+		for range n {
+			b := openHostingFixture(t, root, reading, now)
+			go func() {
+				<-start
+				_, _, err := b.transact(t.Context(), 0, func(*checkedPeriod, time.Time) error {
+					time.Sleep(time.Millisecond)
+					return nil
+				})
+				done <- err
+			}()
+		}
+		began := time.Now()
+		close(start)
+		failed := 0
+		for range n {
+			if err := <-done; err != nil {
+				failed++
+			}
+		}
+		if failed != 0 || time.Since(began) >= time.Second {
+			t.Fatalf("failed %d/%d after %v", failed, n, time.Since(began))
+		}
+	})
+}
+
+func TestHostingQueueCancellationAndRetirement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root, reading, now := hostingFixture(t)
+		first := openHostingFixture(t, root, reading, now)
+		second := openHostingFixture(t, root, reading, now)
+		held, err := acquireTransactionLease(t.Context(), first.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { _, err := second.Observe(ctx); done <- err }()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		// A canceled waiter must not consume the turn or unlock its predecessor.
+		if next, err := acquireTransactionLease(t.Context(), second.root); err != errLeaseWait || next != nil {
+			t.Fatal("expected bounded wait before journal access", err)
+		}
+		if err := held.close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := second.Observe(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		periodQueues.Lock()
+		defer periodQueues.Unlock()
+		if len(periodQueues.active) != 0 {
+			t.Fatal("retained idle period queues")
+		}
+	})
+}

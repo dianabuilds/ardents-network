@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
@@ -17,12 +18,34 @@ func (p *Prefix) Replenish(ctx context.Context) error {
 	if p == nil || ctx == nil {
 		return errors.New("route refill prefix absent")
 	}
+	return p.refillParents(ctx, 0)
+}
+
+// ParentRefill identifies the retained recipients that need fresh rights.
+// It grants no authority to select a different leg or to present a token.
+type ParentRefill struct {
+	Entry, Interior bool
+}
+
+func (p *Prefix) parentsBelow(threshold uint64) ParentRefill {
+	if threshold == 0 {
+		// A prior request can commit Entry and then fail on Interior.
+		limit := admission.ForwardClass.ByteLimit()
+		return ParentRefill{Entry: !p.entry.CarriesAbove(limit), Interior: !p.interior.CarriesAbove(limit)}
+	}
+	return ParentRefill{
+		Entry:    !p.entry.HasRemaining(threshold),
+		Interior: !p.interior.HasRemaining(threshold),
+	}
+}
+
+func (p *Prefix) refillParents(ctx context.Context, threshold uint64) error {
 	release, err := p.beginFunding(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return p.replenish(ctx, 0)
+	return p.replenish(ctx, threshold)
 }
 
 func (p *Prefix) beginFunding(ctx context.Context) (func(), error) {
@@ -43,7 +66,7 @@ func (p *Prefix) beginFunding(ctx context.Context) (func(), error) {
 }
 
 // A nonzero threshold limits live-transfer funding to parents that have
-// reached that allowance threshold. An explicit refill renews both parents.
+// reached that allowance threshold. An explicit refill skips already funded parents.
 func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 	derived, cancel := context.WithCancel(ctx)
 	op := framing.WithRequest(ctx, derived)
@@ -85,14 +108,20 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 	if err := check(); err != nil {
 		return err
 	}
-	hold := func(ctx context.Context, additional uint64) error {
-		release, err := p.config.HoldRefill(ctx, additional)
-		if release != nil {
-			p.lifetimeMu.Lock()
-			p.refillReturns = append(p.refillReturns, release)
-			p.lifetimeMu.Unlock()
+	hold := func(ctx context.Context, additional uint64) (func(bool) error, error) {
+		resolve, err := p.config.HoldRefill(ctx, additional)
+		if resolve == nil {
+			return nil, err
 		}
-		return err
+		return func(charged bool) error {
+			release, err := resolve(charged)
+			if release != nil {
+				p.lifetimeMu.Lock()
+				p.refillReturns = append(p.refillReturns, release)
+				p.lifetimeMu.Unlock()
+			}
+			return err
+		}, err
 	}
 	present := p.config.Present
 	if refill := p.config.PresentParentRefill; refill != nil {
@@ -100,7 +129,11 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 			return refill(ctx, hello, p)
 		}
 	}
-	if threshold == 0 || !p.entry.HasRemaining(threshold) {
+	demand := p.parentsBelow(threshold)
+	if threshold == 0 && !demand.Entry && !demand.Interior {
+		return errors.New("route parents already carry a successor")
+	}
+	if demand.Entry {
 		if err := replenishParent(p.entry, op, ctx, p.entryHello, present, hold); err != nil {
 			return err
 		}
@@ -108,7 +141,7 @@ func (p *Prefix) replenish(ctx context.Context, threshold uint64) error {
 	if err := check(); err != nil {
 		return err
 	}
-	if threshold == 0 || !p.interior.HasRemaining(threshold) {
+	if (threshold == 0 && demand.Interior) || (threshold != 0 && !p.interior.HasRemaining(threshold)) {
 		if err := replenishParent(p.interior, op, ctx, p.interiorHello, present); err != nil {
 			return err
 		}

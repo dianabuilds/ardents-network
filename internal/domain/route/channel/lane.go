@@ -57,7 +57,7 @@ type Lane struct {
 	trafficLimit, trafficUsed         uint64
 	carrierSetup                      uint64
 	roleAccounted                     bool
-	chargeOutput                      func(uint64, bool) error
+	chargeOutput                      func(uint64, bool) (time.Time, error)
 	localClosed, peerRefused          bool
 	physicalAttempts, payloadAttempts uint64
 	physicalWriteFailed               bool
@@ -281,7 +281,7 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 			select {
 			case <-funded:
 				l.s.mu.Unlock()
-				if err := funding.Err(); err != nil {
+				if _, err := fundingState(funding, false); err != nil {
 					return 0, err
 				}
 				funding = nil
@@ -414,7 +414,7 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 				return n, err
 			}
 		}
-		funded, err := fundingState(funding)
+		funded, err := fundingState(funding, false)
 		if err != nil {
 			return n, err
 		}
@@ -441,7 +441,7 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 			if err != nil {
 				return n, err
 			}
-			done, err := fundingState(next)
+			done, err := fundingState(next, !blocked.held)
 			if err != nil {
 				return n, err
 			}

@@ -4,6 +4,7 @@ package stock
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/issuer"
@@ -158,6 +159,36 @@ func TestHolderBoundCompletionRechecksAuthorityAfterVerification(t *testing.T) {
 	if err := a.CompleteBound(issued.Response, nil, func() error { return nil }); err == nil {
 		t.Fatal("replacement revived obsolete completion")
 	}
+}
+
+func TestHourlyRequestRetriesKeepOriginalBytesAndWindow(t *testing.T) {
+	start := time.Unix(3600, 0).UTC()
+	o, h := preparedStockFixtureAt(t, start, 2)
+	maxima := [3]uint32{0, 4, 0}
+	first, err := o.RequestWithWindow(maxima)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(r HourlyRequest, want time.Time) {
+		t.Helper()
+		decoded, err := admission.DecodePermissionRequest(r.Raw)
+		if err != nil || sha256.Sum256(r.Raw) != r.Digest || r.NotBefore != want || r.NotAfter != want.Add(time.Hour) || r.NotBefore != decoded.Permission.NotBefore || r.NotAfter != decoded.Permission.NotAfter {
+			t.Fatal("window mismatch", err)
+		}
+	}
+	check(first, start)
+	clear(first.Raw)
+	again, err := o.RequestWithWindow(maxima)
+	if err != nil || again.Digest != first.Digest {
+		t.Fatal("changed retry", err)
+	}
+	check(again, start)
+	h.now = start.Add(time.Hour)
+	next, err := o.RequestWithWindow(maxima)
+	if err != nil || next.Digest == first.Digest {
+		t.Fatal("fresh request absent", err)
+	}
+	check(next, h.now)
 }
 
 func TestHolderRetryRevocationAndSingleCompletion(t *testing.T) {
@@ -503,5 +534,47 @@ func TestRetainedIssuerCommittedResultAuthorityLossCannotRevive(t *testing.T) {
 	defer clear(fresh.Response)
 	if fresh.Outcome != "already-issued" {
 		t.Fatal("committed result lost on independent reopen", fresh)
+	}
+}
+
+func TestIssuerRechecksOriginalFactsAndTimeAfterStorage(t *testing.T) {
+	_, h, _, _ := retainedIssuerRequest(t)
+	for _, tc := range []struct {
+		name   string
+		change func(*admission.AuthorityFacts, *time.Time)
+	}{
+		{"expiry", func(f *admission.AuthorityFacts, at *time.Time) { *at = f.NotAfter }},
+		{"rollback", func(_ *admission.AuthorityFacts, at *time.Time) { *at = at.Add(-time.Nanosecond) }},
+		{"key", func(f *admission.AuthorityFacts, _ *time.Time) { f.TokenKeys[0].SPKI[0] ^= 1 }},
+		{"epoch", func(f *admission.AuthorityFacts, _ *time.Time) { f.Epoch++ }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checking := false
+			calls := 0
+			observe := func() (admission.AuthorityFacts, time.Time, error) {
+				f, at, err := h.ProfileLocked()
+				if checking {
+					calls++
+					at = at.Add(time.Second)
+					if calls == 2 {
+						tc.change(&f, &at)
+					}
+				}
+				return f, at, err
+			}
+			o, opened := issuer.OpenCurrent(t.Context(), h.plan, observe)
+			if opened.Outcome != "opened" {
+				t.Fatal(opened)
+			}
+			defer o.Close(context.Background())
+			checking = true
+			if err := o.Check(); err == nil || calls != 2 {
+				t.Fatalf("recheck calls=%d err=%v", calls, err)
+			}
+			checking = false
+			if o.Check() == nil {
+				t.Fatal("restoration revived original issuer")
+			}
+		})
 	}
 }

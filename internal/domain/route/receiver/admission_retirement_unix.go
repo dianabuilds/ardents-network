@@ -132,8 +132,8 @@ func (c Channel) HoldRefillReservation(release func() error) (func() error, erro
 	return c.holdRefill(release)
 }
 
-// CheckRefillCapacity checks the same live admission when a relay has no
-// provider quota to retain. Each refill still consumes a fresh token.
+// CheckRefillCapacity requires the original live admission on every
+// refill, including when an existing provider hold covers the return.
 func (c Channel) CheckRefillCapacity() error {
 	_, err := c.holdRefill(nil)
 	return err

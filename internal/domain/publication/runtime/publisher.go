@@ -32,7 +32,7 @@ type Config struct {
 	// PrepareJoin funds the accepted Rendezvous and any requested refill of
 	// the two original parents through this exact Source. It joins issuance
 	// before returning and grants no physical opening or extended lifetime.
-	PrepareJoin func(ctx context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty, refillingParents bool) error
+	PrepareJoin func(ctx context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty, demand prefix.ParentRefill) error
 	Duty        network.RetainedDuty
 	Deadline    time.Time
 	Exclusions  []route.Member

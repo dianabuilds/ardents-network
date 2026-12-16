@@ -29,7 +29,7 @@ func constrainedIncomingChildren(t *testing.T, maximum uint64, output func(uint6
 	s := Prepare(t.Context(), physical, time.Now().Add(10*time.Second), 1<<20, nil, true, NewBudget(1<<20), Handlers{
 		PrepareOpen: func(l *Lane, _ []byte) error {
 			if l.id == 1 {
-				return l.ConstrainTraffic(maximum, output)
+				return l.ConstrainTraffic(maximum, func(n uint64, terminal bool) (time.Time, error) { return time.Time{}, output(n, terminal) })
 			}
 			return nil
 		},
@@ -106,13 +106,13 @@ func TestSessionOutputAdmissionCountsCompleteFramesBeforeWire(t *testing.T) {
 			capacity := errors.New("session output owner exhausted")
 			remaining := maximum
 			var charges []uint64
-			s := Prepare(t.Context(), physical, time.Now().Add(10*time.Second), 1<<20, nil, false, NewBudget(1<<20), Handlers{Output: func(cost uint64) error {
+			s := Prepare(t.Context(), physical, time.Now().Add(10*time.Second), 1<<20, nil, false, NewBudget(1<<20), Handlers{Output: func(cost uint64) (time.Time, error) {
 				charges = append(charges, cost)
 				if cost > remaining {
-					return capacity
+					return time.Time{}, capacity
 				}
 				remaining -= cost
-				return nil
+				return time.Time{}, nil
 			}})
 			t.Cleanup(func() { _ = s.Close() })
 			body := ardp.EncodeOpen(ardp.Open{RecipientNodeID: [32]byte{1}, RecipientDutyGeneration: 1, Purpose: 7, Deadline: time.Now().Add(5 * time.Second).UTC().Truncate(time.Second)}, false)
@@ -239,7 +239,7 @@ func TestChildTrafficInputLimitKeepsBufferedBytesAndOrdinarySibling(t *testing.T
 		PrepareOpen: func(l *Lane, _ []byte) error {
 			if l.id == 1 {
 				// OPEN=66, terminals=34, one one-byte BYTES frame=17.
-				return l.ConstrainTraffic(117, func(uint64, bool) error { return nil })
+				return l.ConstrainTraffic(117, func(uint64, bool) (time.Time, error) { return time.Time{}, nil })
 			}
 			return nil
 		},

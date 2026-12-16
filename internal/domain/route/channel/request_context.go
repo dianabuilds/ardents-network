@@ -15,12 +15,16 @@ func WithRequest(caller, interruption context.Context) context.Context {
 	return requestContext{Context: interruption, caller: caller}
 }
 
-// OriginalRequest identifies the caller independently of internal interruption.
-func (c requestContext) OriginalRequest() context.Context {
-	if nested, ok := c.caller.(interface{ OriginalRequest() context.Context }); ok {
-		return nested.OriginalRequest()
+// OriginalRequest strips only interruptions installed by WithRequest.
+// Other contexts remain independent callers even if they define similar methods.
+func OriginalRequest(ctx context.Context) context.Context {
+	for {
+		request, ok := ctx.(requestContext)
+		if !ok {
+			return ctx
+		}
+		ctx = request.caller
 	}
-	return c.caller
 }
 
 func (c requestContext) Err() error {

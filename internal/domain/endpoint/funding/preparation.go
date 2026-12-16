@@ -34,11 +34,11 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 	if err := source.Current(); err != nil {
 		return err
 	}
-	release, err := flow.beginPresentation(ctx)
+	turn, err := flow.beginPresentation(ctx)
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer turn.release()
 	preparation, err := flow.holder.Prepare(ctx)
 	if err != nil {
 		return err
@@ -60,7 +60,7 @@ func (flow *Flow) PrepareInitialOpening(ctx context.Context, legs ...selection.L
 		return err
 	}
 	end := minRouteDeadline(flow.plan.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
-	if err := flow.fundMissing(ctx, preparation, source, stockDemand{tokens: challenges}, end); err != nil {
+	if err := turn.fundMissing(preparation, source, stockDemand{tokens: challenges}, end); err != nil {
 		return err
 	}
 	view, err = flow.authority.CurrentContext(ctx)
@@ -82,38 +82,13 @@ type stockDemand struct {
 	forwardAfterControl uint32
 }
 
-// A lost grant reply can consume a second paid Control. Replenish both
-// possible presentations when only a pair remains, or one when a previous
-// first-attempt success left a third token. Fold the replacements into the
-// pending Control batch, paying for its issuer presentation exactly once.
-func paidControlRefill(need *[3]uint32, auth, issuer [32]byte, held int) [][32]byte {
-	replacements := [][32]byte{auth}
-	if held == 2 {
-		replacements = append(replacements, auth)
-	}
-	if need[0] == 0 {
-		replacements = append(replacements, issuer)
-	}
-	need[0] += uint32(len(replacements))
-	return replacements
-}
-
-func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparation, source routeStockIssuer, demand stockDemand, end time.Time) error {
-	caller := ctx
-	if request, ok := ctx.(interface{ OriginalRequest() context.Context }); ok {
-		caller = request.OriginalRequest()
-	}
-	flow.mu.Lock()
-	last := flow.lastIssuance
-	flow.mu.Unlock()
+func (turn *presentationTurn) fundMissing(preparation *stock.Preparation, source routeStockIssuer, demand stockDemand, end time.Time) error {
+	flow, ctx := turn.flow, turn.ctx
 	issue := func(end time.Time, class uint8, receivers [][32]byte, keepControl bool, retry ...stock.IssuanceIntent) error {
-		retainAttempt := func(attempt stock.Attempt) {
-			flow.mu.Lock()
-			flow.lastIssuance = sourceIssuance{attempt: attempt, caller: caller, keepIssuerControl: keepControl}
-			flow.mu.Unlock()
-		}
+		var started stock.Attempt
+		retainAttempt := func(attempt stock.Attempt) { started = attempt }
 		prepare := IssuerPreparation(ctx, flow.authority, flow.holder, flow.leg, class, receivers, preparation, retainAttempt, retry...)
-		return source.Issue(ctx, end, func(binding prefix.IssuerBinding) (prefix.IssuerBatch, error) {
+		err := source.Issue(ctx, end, func(binding prefix.IssuerBinding) (prefix.IssuerBatch, error) {
 			batch, err := prepare(binding)
 			if keepControl {
 				batch.Present = func(caller context.Context, hello ardp.Hello) ([]byte, error) {
@@ -122,8 +97,20 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			}
 			return batch, err
 		})
+		// Route has joined. If opening failed before Begin, the previous
+		// attempt still owns its retry. A successful deposit retains no caller.
+		if started != (stock.Attempt{}) {
+			var pending sourceIssuance
+			if err != nil && flow.holder.Status().Pending {
+				pending = sourceIssuance{attempt: started, caller: turn.caller, keepIssuerControl: keepControl}
+			}
+			flow.mu.Lock()
+			flow.pendingIssuance = pending
+			flow.mu.Unlock()
+		}
+		return err
 	}
-	if original := flow.holder.Status(last.attempt).Retry; original != nil {
+	if original := turn.retry; original != nil {
 		// The turn belongs to this originating request. Retry its exact
 		// exchange first, without provisioning fresh issuer Control.
 		if source == nil {
@@ -132,9 +119,10 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 		if original.Deadline.After(end) {
 			return errors.New("original issuance retry exceeds current bounds")
 		}
-		if err := issue(original.Deadline, 0, nil, last.keepIssuerControl || demand.keepIssuerControl, *original); err != nil {
+		if err := issue(original.Deadline, 0, nil, turn.keepIssuerControl || demand.keepIssuerControl, *original); err != nil {
 			return err
 		}
+		turn.retry = nil
 	}
 	if len(demand.tokens) == 0 {
 		return nil
@@ -147,27 +135,31 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 		return errors.New("original Source stock unavailable before admission")
 	}
 	class := admission.Class(demand.tokens[0].Class)
-	var replacements [][32]byte
-	if flow.plan.Permission != nil {
-		view, err := flow.authority.CurrentContext(ctx)
+	window := missing[0].WindowStart
+	// Pin the requested cohort for the whole preparation. A later
+	// exchange can change availability, never the original recipients.
+	targets, deficit := demand.tokens, missing
+	if class != admission.ControlClass {
+		targets, err = flow.issuerControls(ctx, class)
 		if err != nil {
 			return err
 		}
-		// Fund the exact class deficit and replace the issuer Control
-		// spent on a Control exchange.
-		var need [3]uint32
-		need[class-1] = uint32(len(missing))
-		if class == admission.ControlClass {
-			need[0]++ // Replace the issuer Control consumed issuing this batch.
-		} else {
-			controls, err := flow.missingIssuerControls(ctx, preparation, class)
-			if err != nil {
-				return err
-			}
-			if len(controls) > 0 {
-				need[0] = uint32(len(controls) + 1)
-			}
+		if targets[0].WindowStart != window {
+			return errors.New("original refill window changed")
 		}
+		deficit, err = preparation.Missing(targets)
+		if err != nil {
+			return err
+		}
+	}
+	var replacements [][32]byte
+	exchanged := false
+	if flow.plan.Permission != nil {
+		var need [3]uint32
+		if class != admission.ControlClass {
+			need[class-1] = uint32(len(missing))
+		}
+		need[0] = controlCost(len(deficit))
 		current, err := preparation.CanIssue(need)
 		if err != nil {
 			return err
@@ -177,31 +169,37 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			if !ok {
 				return errors.New("original Source has no authorization channel")
 			}
+			view, err := flow.authority.CurrentContext(ctx)
+			if err != nil {
+				return err
+			}
 			auth := view.AuthorizationNodeID()
 			controls, err := flow.challenges(ctx, &view, uint8(admission.ControlClass), [][32]byte{auth, auth, auth, flow.issuer})
 			if err != nil {
 				return err
 			}
+			if controls[0].WindowStart != window {
+				return errors.New("original refill window changed")
+			}
 			absent, err := preparation.Missing(controls)
 			if err != nil {
 				return err
 			}
-			// A paid attempt requires a replay pair and an issuer Control.
-			cold := len(absent) > 1 || len(absent) == 1 && absent[0].ReceiverNodeID == flow.issuer
 			if class == admission.ControlClass {
 				need[admission.ForwardClass-1] = demand.forwardAfterControl
 			}
+			grant := planRenewal(need, auth, flow.issuer, absent, deficit)
+			cold := len(grant.bootstrap) != 0
 			if cold {
 				paid = nil
-				need[0] += 4 // Two authorization Controls and two issuer Controls.
-			} else {
-				replacements = paidControlRefill(&need, auth, flow.issuer, 3-len(absent))
 			}
-			if err := flow.obtain(ctx, preparation, need, cold, paid); err != nil {
+			if err := flow.obtain(ctx, preparation, grant.maxima, cold, paid); err != nil {
 				return err
 			}
+			exchanged = true
+			replacements = grant.replacements
 			if cold {
-				if err := flow.bootstrap(ctx, preparation, end, [][32]byte{auth, auth, flow.issuer, flow.issuer}, true); err != nil {
+				if err := flow.bootstrap(ctx, preparation, end, grant.bootstrap, true); err != nil {
 					return err
 				}
 			} else if _, err := preparation.Missing(controls); err != nil {
@@ -213,7 +211,6 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 	// A retained Source crossing a window needs fresh issuer Control before
 	// ordinary issuance. A protected Reader refill needs one to present and
 	// one to retain. The new Permission funds one restricted Bootstrap batch.
-	window := missing[0].WindowStart
 	if !flow.openingHour.IsZero() && window.After(flow.openingHour) && flow.holder.Status().BootstrapRemaining == 2 {
 		issuer := [][32]byte{flow.issuer}
 		if demand.keepIssuerControl {
@@ -231,39 +228,42 @@ func (flow *Flow) fundMissing(ctx context.Context, preparation *stock.Preparatio
 			return err
 		}
 		if len(firstControl) != 0 {
+			exchanged = true
 			if err := flow.bootstrap(ctx, preparation, end, issuer[:len(firstControl)], true); err != nil {
 				return err
 			}
 		}
 	}
-	receivers := make([][32]byte, 0, len(missing)+1)
-	for _, challenge := range missing {
-		receivers = append(receivers, challenge.ReceiverNodeID)
-	}
-	if class == admission.ControlClass {
-		// Replace the issuer Control consumed by this same admitted exchange.
-		receivers = append(receivers, flow.issuer)
-		receivers = append(receivers, replacements...)
-	} else {
-		issuerMissing, err := flow.missingIssuerControls(ctx, preparation, class)
+	// The grant and Bootstrap may have changed Stock. Price and issue
+	// only the outstanding Control batch, preserving recipient order.
+	if exchanged {
+		deficit, err = preparation.Missing(targets)
 		if err != nil {
 			return err
 		}
-		if len(issuerMissing) != 0 {
-			for range len(issuerMissing) + 1 {
-				replacements = append(replacements, flow.issuer)
-			}
+	}
+	controls := controlBatch(deficit, flow.issuer)
+	if class == admission.ControlClass {
+		controls = append(controls, replacements...)
+	} else {
+		controls = append(replacements, controls...)
+	}
+	if len(controls) != 0 {
+		if err := issue(end, uint8(admission.ControlClass), controls, demand.keepIssuerControl); err != nil {
+			return err
 		}
-		if len(replacements) > 0 {
-			if err := issue(end, uint8(admission.ControlClass), replacements, demand.keepIssuerControl); err != nil {
-				return err
-			}
-		}
+	}
+	if class == admission.ControlClass {
+		return nil
+	}
+	receivers := make([][32]byte, len(missing))
+	for i, challenge := range missing {
+		receivers[i] = challenge.ReceiverNodeID
 	}
 	return issue(end, uint8(class), receivers, demand.keepIssuerControl)
 }
 
-func (flow *Flow) missingIssuerControls(ctx context.Context, preparation *stock.Preparation, class admission.Class) ([]token.ClosedTokenContext, error) {
+func (flow *Flow) issuerControls(ctx context.Context, class admission.Class) ([]token.ClosedTokenContext, error) {
 	controlsNeeded := [][32]byte{flow.issuer, flow.issuer}
 	// A Publisher registration retains enough Control for an incoming
 	// JOIN. A Reader retains an issuer Control for its next Source even
@@ -271,27 +271,23 @@ func (flow *Flow) missingIssuerControls(ctx context.Context, preparation *stock.
 	if class == admission.RegistrationClass || flow.reader {
 		controlsNeeded = append(controlsNeeded, flow.issuer)
 	}
-	issuerChallenges, err := flow.challenges(ctx, nil, uint8(admission.ControlClass), controlsNeeded)
-	if err != nil {
-		return nil, err
-	}
-	return preparation.Missing(issuerChallenges)
+	return flow.challenges(ctx, nil, uint8(admission.ControlClass), controlsNeeded)
 }
 
 // PrepareJoin funds the accepted Rendezvous and the exact parents that need
 // a refill through the original Source. Each later HELLO presents separately.
-func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty, refillLeg *selection.Leg) (result error) {
+func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, rendezvous network.RetainedDuty, leg selection.Leg, demand prefix.ParentRefill) (result error) {
 	if source == nil {
 		return errors.New("JOIN preparation original Source absent")
 	}
 	if err := errors.Join(ctx.Err(), source.Check()); err != nil {
 		return err
 	}
-	release, err := flow.beginPresentation(ctx)
+	turn, err := flow.beginPresentation(ctx)
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer turn.release()
 	preparation, err := flow.holder.Prepare(ctx)
 	if err != nil {
 		return err
@@ -305,26 +301,31 @@ func (flow *Flow) PrepareJoin(ctx context.Context, source *prefix.SourceHandle, 
 		return err
 	}
 	receivers := [][32]byte{rendezvous.NodeID}
-	if refillLeg != nil {
-		if err := refillLeg.Check(view, view.ObservedAt()); err != nil {
+	if demand.Entry || demand.Interior {
+		if err := leg.Check(view, view.ObservedAt()); err != nil {
 			return err
 		}
-		receivers = append(receivers, refillLeg.Entry.NodeID, refillLeg.Interior.NodeID)
+		if demand.Entry {
+			receivers = append(receivers, leg.Entry.NodeID)
+		}
+		if demand.Interior {
+			receivers = append(receivers, leg.Interior.NodeID)
+		}
 	}
 	challenges, err := flow.challenges(ctx, &view, uint8(admission.ForwardClass), receivers)
 	if err != nil {
 		return err
 	}
 	end := minRouteDeadline(flow.plan.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
-	if err := flow.fundMissing(ctx, preparation, source, stockDemand{tokens: challenges}, end); err != nil {
+	if err := turn.fundMissing(preparation, source, stockDemand{tokens: challenges}, end); err != nil {
 		return err
 	}
 	view, err = flow.authority.CurrentContext(ctx)
 	if err != nil {
 		return err
 	}
-	if refillLeg != nil {
-		if err := refillLeg.Check(view, time.Now()); err != nil {
+	if demand.Entry || demand.Interior {
+		if err := leg.Check(view, time.Now()); err != nil {
 			return err
 		}
 	}
@@ -341,11 +342,11 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	if err := source.Check(); err != nil {
 		return err
 	}
-	release, err := flow.beginPresentation(ctx)
+	turn, err := flow.beginPresentation(ctx)
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer turn.release()
 	preparation, err := flow.holder.Prepare(ctx)
 	if err != nil {
 		return err
@@ -374,7 +375,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	if err != nil {
 		return err
 	}
-	if err := flow.fundMissing(ctx, preparation, source, stockDemand{}, end); err != nil {
+	if err := turn.fundMissing(preparation, source, stockDemand{}, end); err != nil {
 		return err
 	}
 	missingForward, err := preparation.Missing(forward)
@@ -403,7 +404,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 		return err
 	}
 	demand := stockDemand{tokens: control, forwardAfterControl: uint32(len(missingForward))}
-	if err := flow.fundMissing(ctx, preparation, source, demand, end); err != nil {
+	if err := turn.fundMissing(preparation, source, demand, end); err != nil {
 		return err
 	}
 	// Reobserve after Control issuance. The new Permission may cover
@@ -412,7 +413,7 @@ func (flow *Flow) PrepareRoute(ctx context.Context, source *prefix.SourceHandle,
 	if err != nil {
 		return err
 	}
-	if err := flow.fundMissing(ctx, preparation, source, stockDemand{tokens: forward}, end); err != nil {
+	if err := turn.fundMissing(preparation, source, stockDemand{tokens: forward}, end); err != nil {
 		return err
 	}
 	view, err = flow.authority.CurrentContext(ctx)

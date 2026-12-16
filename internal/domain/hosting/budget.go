@@ -182,64 +182,21 @@ func (owner *Budget) transact(ctx context.Context, maximumAge time.Duration,
 		}
 		return empty, unavailable, errors.New("hosting owner is unavailable")
 	}
-	lease, err := acquireHostingLease(ctx, owner.root)
-	if err != nil {
-		return empty, unavailable, err
-	}
-	sampling := maximumAge > 0
-	if sampling && ctx.Err() != nil {
-		return empty, unavailable, errors.Join(ctx.Err(), lease.close())
-	}
-	state, err := owner.readState(sampling)
-	if err != nil {
-		return empty, unavailable, errors.Join(err, lease.close())
-	}
-	now := owner.now()
-	if now.Before(state.Observed) {
-		return empty, unavailable, errors.Join(errors.New("hosting observation moved backward"), lease.close())
-	}
-	recent := sampling && now.Sub(state.Observed) <= maximumAge
-	if !recent {
-		reading, measureErr := owner.measure(state.Policy.Interfaces)
-		err = measureErr
-		if err == nil {
-			err = state.observe(reading, now)
-		}
-		if err != nil {
-			return empty, unavailable, errors.Join(err, lease.close())
-		}
-	}
+	var state checkedPeriod
 	var refusal error
-	if err := ctx.Err(); err != nil {
-		if sampling {
-			// Measurement has no durable effect until writeState starts.
-			return empty, unavailable, errors.Join(err, lease.close())
-		}
-		refusal = err
-	} else if change != nil {
-		current := owner.now()
-		if current.Before(now) {
-			refusal = errors.New("hosting clock moved backward during observation")
-		} else {
-			refusal = change(&state, current)
-		}
+	if maximumAge > 0 {
+		state, refusal = owner.samplePeriod(ctx, maximumAge)
+	} else {
+		state, refusal = owner.commitPeriod(ctx, change)
 	}
-	// Even a refused reservation must retain already incurred host traffic.
-	if !recent || change != nil {
-		if err := owner.writeState(state.hostingState); err != nil {
-			return empty, unavailable, errors.Join(ErrUncertain, err, lease.close())
-		}
-	}
-	if err := lease.close(); err != nil {
-		return empty, unavailable, errors.Join(ErrUncertain, refusal, err)
+	if refusal != nil {
+		return empty, unavailable, refusal
 	}
 	observation := state.observation(owner.now())
-	if refusal == nil {
-		measurement.ObserveLast(runtimeevent.HostingObservedUsed, observation.UsedBytes)
-		measurement.ObserveLast(runtimeevent.HostingObservedReserved, observation.ReservedBytes)
-		measurement.ObserveLast(runtimeevent.HostingObservedRemaining, observation.RemainingBytes)
-	}
-	return state, observation, refusal
+	measurement.ObserveLast(runtimeevent.HostingObservedUsed, observation.UsedBytes)
+	measurement.ObserveLast(runtimeevent.HostingObservedReserved, observation.ReservedBytes)
+	measurement.ObserveLast(runtimeevent.HostingObservedRemaining, observation.RemainingBytes)
+	return state, observation, nil
 }
 
 func (owner *Budget) enter(ctx context.Context) error {

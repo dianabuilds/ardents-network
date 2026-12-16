@@ -1040,6 +1040,11 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		if read.Failure != "" && read.Proof != nil {
 			logJourneyTiming(t, "interrupted Reader", read.Timing)
 			t.Logf("installed Reader failed after receiving %d bytes: %s", read.Proof.Bytes, read.Failure)
+			if profile.online {
+				proof := evidence.recovery
+				t.Logf("cold transfer received=%d admitted=%d refilled=%d batches=%d", read.Proof.Bytes,
+					proof.joinAccepted.Load(), proof.joinRefilled.Load(), proof.paidSuccessors.Load())
+			}
 		}
 		transferDuration := time.Since(started)
 		results := []endpointfixture.PairMessage{read}

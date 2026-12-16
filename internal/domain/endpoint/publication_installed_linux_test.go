@@ -581,6 +581,7 @@ type installedReceiverEvidence struct {
 	verifyReopen      bool
 	recovery          *installedRecoverySpends
 	afterJoin         []func() int
+	cohort            *readerGroup
 	sharedLoopbackMiB uint64
 }
 
@@ -627,7 +628,9 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 			}
 		})
 		var budgetRoot string
-		if evidence != nil && evidence.sharedLoopbackMiB > 0 {
+		if evidence != nil && evidence.cohort != nil {
+			budgetRoot = evidence.cohort.guestBudget(t)
+		} else if evidence != nil && evidence.sharedLoopbackMiB > 0 {
 			budgetRoot = processfixture.ProcessBudgetWithCapacity(t, evidence.sharedLoopbackMiB)
 		} else {
 			budgetRoot = processfixture.ProcessBudget(t)
@@ -763,12 +766,38 @@ func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixtur
 					}
 					return holdRouteIssuerReservation(channel, held)
 				}
+				if evidence != nil && evidence.cohort != nil {
+					// As in Node, keep the reservation handle through the joined
+					// return. Only a pre-transaction lease wait can be retried.
+					held, err := networkTestHold(t, budget, channel.Hello.Deadline)
+					if err != nil {
+						if errors.Is(err, hosting.ErrCapacity) {
+							evidence.cohort.refused.Add(1)
+						}
+						return nil, err
+					}
+					return channel.HoldReservation(held.ReleaseJoined)
+				}
 				release, err := networkTestReservation(t, budget, channel.Hello.Deadline)
 				if err != nil {
 					return nil, err
 				}
 				return channel.HoldReservation(release)
 			})
+		}
+		if evidence != nil && evidence.cohort != nil {
+			admit := config.Admit
+			config.Admit = func(ctx context.Context, channel receiver.Channel, raw []byte) (receiving.Grant, error) {
+				grant, err := admit(ctx, channel, raw)
+				if channel.Hello.Purpose == ardp.PurposeDataJoin {
+					if err == nil {
+						evidence.cohort.admitted.Add(1)
+					} else {
+						evidence.cohort.denied.Add(1)
+					}
+				}
+				return grant, err
+			}
 		}
 		if evidence != nil && evidence.verifyReopen {
 			record, verify := processfixture.ObserveInstalledReceivingReopen(t, spendRoot, binding, receiverObservation, owner, budgetRoot, budget,

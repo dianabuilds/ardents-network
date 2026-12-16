@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
@@ -17,6 +18,9 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/publication"
 )
+
+// Line restricts one Reader request to the original transport generation.
+type Line = connection.TerminalBarrier
 
 // Reader uses the Endpoint's original qualified local runtime and
 // already imported Stock. The live Network observer belongs to the
@@ -31,6 +35,9 @@ type Reader struct {
 	check     func() error
 	route     *funding.Parents
 	replay    connection.ReplayBudget
+	line      connection.TerminalBarrier
+	finish    func(error)
+	claimed   atomic.Bool
 }
 
 func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (_ endpointstream.Stream, result error) {
@@ -45,6 +52,16 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 		return nil, endpointstream.Refuse(endpointstream.Outcome{
 			Class: endpointstream.ServiceUnavailable, Reason: "Endpoint could not open the selected Target Link",
 		})
+	}
+	if owner.line != nil {
+		if !owner.claimLine() {
+			return nil, endpointstream.Refuse(endpointstream.Outcome{Class: endpointstream.ServiceUnavailable})
+		}
+		defer func() {
+			if result != nil {
+				owner.finish(result)
+			}
+		}()
 	}
 	view, err := owner.authority.CurrentContext(ctx)
 	if err != nil {
@@ -86,7 +103,7 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 		return view, errors.Join(err, ctx.Err(), read.check())
 	}
 	authority = funding.Observe(current, authority.Witness, authority.Presentation)
-	pending, err := read.prepare(plan, authority, owner.holder, request.Value, owner.route, route, &owner.replay)
+	pending, err := read.prepare(plan, authority, owner.holder, request.Value, owner.route, route, &owner.replay, owner.line)
 	if err != nil {
 		switch {
 		case errors.Is(err, funding.ErrSourceBootstrapUnavailable):
@@ -100,7 +117,11 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 	if err := errors.Join(ctx.Err(), owner.check(), read.check()); err != nil {
 		return nil, errors.Join(err, pending.close())
 	}
-	return newByteStreamResult(ctx, owner.check, pending), nil
+	stream := newByteStreamResult(ctx, owner.check, pending)
+	if owner.line != nil {
+		stream.finish = owner.finish
+	}
+	return stream, nil
 }
 
 func readerCapacityRefusal(cause error, reason string) error {
@@ -110,6 +131,8 @@ func readerCapacityRefusal(cause error, reason string) error {
 // Config binds one original participant's retained owners. Reader borrows them;
 // the participant closes Stock, Network, Execution and Parents after requests join.
 type Config struct {
+	Line      connection.TerminalBarrier
+	Finish    func(error)
 	Local     *executionruntime.Owner
 	Principal [32]byte
 
@@ -126,6 +149,11 @@ type Config struct {
 // admission. A request that can take its local Interior qualifies a Reader
 // worker before opening its Source.
 func New(c Config) *Reader {
-	return &Reader{local: c.Local, principal: c.Principal, networkID: c.NetworkID, plan: c.Plan,
+	return &Reader{line: c.Line, finish: c.Finish, local: c.Local, principal: c.Principal, networkID: c.NetworkID, plan: c.Plan,
 		authority: c.Authority, holder: c.Holder, check: c.Check, route: c.Parents}
+}
+
+// claimLine is irreversible even when setup or delivery subsequently fails.
+func (owner *Reader) claimLine() bool {
+	return owner.finish != nil && owner.line != nil && owner.line.Context() != nil && owner.line.Context().Err() == nil && owner.claimed.CompareAndSwap(false, true)
 }

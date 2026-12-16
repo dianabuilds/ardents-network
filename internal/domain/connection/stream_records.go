@@ -212,7 +212,12 @@ func (stream *Stream) writeRecords(records *attachmentRecords) {
 			stream.waitChange(changed)
 			continue
 		}
-		writeErr := writer.write(records.physical, record)
+		var writeErr error
+		if writer.continuous && (record.Terminal != nil || record.Acknowledgement != nil && record.Acknowledgement.Terminal) {
+			writeErr = ticket.WriteContinuous(stream.ctx, records.physical, record)
+		} else {
+			writeErr = writer.write(records.physical, record)
+		}
 		result = writeErr
 		err = stream.commit(func() error {
 			var finishErr error

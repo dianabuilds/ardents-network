@@ -39,7 +39,7 @@ func testFundedWriterStopsBeforeUnpaidNestedTLSFrame(t *testing.T) {
 		close(entered)
 		select {
 		case <-allow:
-			return receiver.AcceptParent(ctx, witness, 32<<20)
+			return receiver.AcceptParent(ctx, witness, remaining+(32<<20))
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -125,7 +125,7 @@ func testFundedWriterStopsBeforeUnpaidNestedTLSFrame(t *testing.T) {
 	if err := <-second; err != nil {
 		t.Fatal("original Forwarding ACK failed to resume the nested frame", err)
 	}
-	remaining := uint64(32<<20-21-2*ardp.HeaderSize-transport.TLS13RecordOverhead-len(next)) - lowerCost
+	remaining := uint64(32<<20-21-2*ardp.HeaderSize-transport.TLS13RecordOverhead-len(next)) + paidControlReserve
 	if !lower.HasRemaining(remaining) || lower.HasRemaining(remaining+1) {
 		t.Fatal("Forwarding refill changed intervening nested debits")
 	}

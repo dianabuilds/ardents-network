@@ -53,6 +53,9 @@ func (s *State) InstallReplacement(episode *RecoveryEpisode, ticket *RecoveryTic
 // CheckReplacement verifies the peer's retained ranges without changing active
 // bytes. The independent original authority checks belong to the Connection.
 func (s *State) CheckReplacement(generation uint64, peer wire.Continuity) error {
+	if s.line != nil {
+		return ErrIntegrity
+	}
 	return errors.Join(s.send.checkReplacement(generation, peer.ReceiveNext),
 		s.receive.checkReplacement(generation, peer.SendBase, peer.SendEnd))
 }
@@ -60,7 +63,7 @@ func (s *State) CheckReplacement(generation uint64, peer wire.Continuity) error 
 // CanReplace reports whether the current ledgers agree on their generation and
 // have returned all Data and Terminal write tickets.
 func (s *State) CanReplace() bool {
-	return s.send.active == nil && s.terminal.active == nil && s.SameGeneration()
+	return s.line == nil && s.send.active == nil && s.terminal.active == nil && s.SameGeneration()
 }
 
 // SameGeneration reports the coherent identity used to plan Continuity.

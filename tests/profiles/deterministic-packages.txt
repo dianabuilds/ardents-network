@@ -19,6 +19,7 @@ github.com/dianabuilds/ardents-network/internal/application/filetransfer/localre
 github.com/dianabuilds/ardents-network/internal/application/filetransfer/worker
 github.com/dianabuilds/ardents-network/tests/qualification/worker-lifecycle/stream-worker
 github.com/dianabuilds/ardents-network/internal/host/console
+github.com/dianabuilds/ardents-network/internal/host/lineguard
 github.com/dianabuilds/ardents-network/internal/application/endpointstream
 github.com/dianabuilds/ardents-network/internal/application/endpointstream/client
 github.com/dianabuilds/ardents-network/internal/application/endpointstream/targetlink

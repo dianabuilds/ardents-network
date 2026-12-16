@@ -9,42 +9,57 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
 
-// refillCapacityDelta means no output started: release serialization before
-// requesting the additional local capacity exposed by intervening traffic.
-type refillCapacityDelta struct{ additional uint64 }
-
 // parentExchange is the one in-flight lane-zero exchange. Its fields belong
 // to the session lock; the control lane borrows this same state rather than
 // keeping another accounting witness or capacity counter.
 type parentExchange struct {
-	traffic      *TrafficRefill
-	caller       context.Context
-	reply        chan ardp.Frame
-	charged      bool
-	witness      uint64
-	remaining    uint64
-	held         uint64
-	requiresHold bool
+	traffic   *TrafficRefill
+	caller    context.Context
+	reply     chan ardp.Frame
+	charged   bool
+	increment uint64
 }
 
-func (e *refillCapacityDelta) Error() string { return "route refill capacity changed before output" }
+// CarriesAbove reports whether a live parent already holds more than
+// the requested balance. Pending output is still covered until charged.
+func (s *Session) CarriesAbove(amount uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.stopped && !s.finishingRole && s.used < s.limit && s.limit-s.used > amount
+}
 
 // ExchangeParent keeps one requested control exchange on the original parent. Its
 // sole reader delivers ACCEPT; presentation cannot start a second reader.
-func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, remaining uint64, prepare func(context.Context) (ardp.Frame, error), holds ...func(context.Context, uint64) error) error {
-	if ctx == nil || caller == nil || prepare == nil || remaining == 0 {
+func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, increment uint64, prepare func(context.Context) (ardp.Frame, error), holds ...func(context.Context, uint64) (func(bool) error, error)) (result error) {
+	if ctx == nil || caller == nil || prepare == nil || increment == 0 {
 		return errors.New("route replenishment composition unavailable")
 	}
 	s.mu.Lock()
-	if s.stopped || (s.dedicated && s.joinReceiveLane == nil) || s.exchange != nil || s.parentControl != nil || s.used+s.selectedOutputCharge >= s.limit || end != s.end {
+	if s.stopped || (s.dedicated && s.joinReceiveLane == nil) || s.exchange != nil || s.parentControl != nil || end != s.end ||
+		s.used >= s.limit || s.limit-s.used > increment || s.limit > math.MaxUint64-increment ||
+		s.availableLocked() <= ardp.HeaderSize+355 {
 		s.mu.Unlock()
 		return errors.New("route replenishment parent unavailable")
 	}
 	traffic, _ := caller.(*TrafficRefill)
-	exchange := &parentExchange{remaining: remaining, traffic: traffic}
+	exchange := &parentExchange{increment: increment, traffic: traffic}
 	s.exchange = exchange
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.exchange = nil; s.mu.Unlock() }()
+	var finish func(bool) error
+	defer func() {
+		// The writer has returned and cancellation has joined. Detach the
+		// sole reader before deciding whether the addition was ever exposed.
+		s.mu.Lock()
+		charged := exchange.charged
+		s.exchange = nil
+		s.mu.Unlock()
+		if finish != nil {
+			if err := finish(charged); err != nil {
+				s.Retire(err)
+				result = errors.Join(result, err)
+			}
+		}
+	}()
 	if traffic != nil {
 		defer traffic.finishExchange(exchange)
 	}
@@ -65,9 +80,9 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 		return err
 	}
 	defer clear(frame.Body)
-	// The steps before the output loop only set up local exchange state.
-	// Preserve cancellation here; the loop reobserves authority before writing.
-	if err := errors.Join(ctx.Err(), caller.Err(), s.ctx.Err()); err != nil {
+	// Presentation can block on durable stock. Reobserve authority before
+	// publishing the exchange to the reader and arming its cancellation.
+	if err := check(); err != nil {
 		return err
 	}
 	op, cancel := context.WithCancelCause(s.ctx)
@@ -100,30 +115,22 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 			<-interrupted
 		}
 	}()
-	exchange.requiresHold = len(holds) != 0 && holds[0] != nil
-	for {
+	// One immutable increment. No physical writer is held during storage,
+	// and intervening traffic cannot increase the price of a refill.
+	if len(holds) != 0 && holds[0] != nil {
 		if err := check(); err != nil {
 			return err
 		}
-		err := s.write(control, frame, false)
-		if changed, ok := errors.AsType[*refillCapacityDelta](err); ok {
-			// The selected turn has returned without charging/emitting ADMIT.
-			// Child frames continue while Hosting performs durable reservation.
-			if err := check(); err != nil {
-				return err
-			}
-			if err := holds[0](ctx, changed.additional); err != nil {
-				return err
-			}
-			s.mu.Lock()
-			exchange.held += changed.additional
-			s.mu.Unlock()
-			continue
-		}
+		finish, err = holds[0](ctx, increment)
 		if err != nil {
-			return errors.Join(err, ctx.Err(), caller.Err())
+			return err
 		}
-		break
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	if err := s.write(control, frame, false); err != nil {
+		return errors.Join(err, ctx.Err(), caller.Err())
 	}
 	// Once token bytes were emitted, lost acknowledgement cannot be retried on
 	// this parent: retire uncertainty and preserve irreversible presentation.
@@ -161,7 +168,7 @@ func (s *Session) ExchangeParent(ctx, caller context.Context, end time.Time, rem
 // and durable spend; the framing owner alone changes the usage limit and emits
 // the canonical control frame within its immutable physical horizon.
 func (s *Session) AcceptParent(ctx context.Context, witness, remaining uint64) error {
-	if err := s.replaceRemaining(witness, remaining); err != nil {
+	if err := s.installBalance(witness, remaining); err != nil {
 		return err
 	}
 	control := &Lane{s: s, end: s.end, writeEnd: s.end, ctx: ctx}
@@ -172,14 +179,15 @@ func (s *Session) AcceptParent(ctx context.Context, witness, remaining uint64) e
 	return s.write(control, accepted, false)
 }
 
-// replaceRemaining commits a verified refill against the usage witnessed after
+// installBalance commits a verified refill against the usage witnessed after
 // its ADMIT debit. Traffic charged during verification remains charged against
-// the replacement reserve; cumulative usage and child credit never reset.
-func (s *Session) replaceRemaining(witness, remaining uint64) error {
+// the combined balance; cumulative usage and child credit never reset.
+func (s *Session) installBalance(witness, remaining uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped || s.dedicated || !time.Now().Before(s.end) || remaining == 0 ||
-		witness > s.used || s.used > s.limit || witness > math.MaxUint64-remaining || s.used-witness+s.outputHeldLocked() > remaining {
+		witness > s.used || s.used > s.limit || witness >= s.limit || remaining <= s.limit-witness ||
+		witness > math.MaxUint64-remaining || s.outputHeldLocked() > s.limit-s.used {
 		return errors.New("route replenishment transition unavailable")
 	}
 	s.limit = witness + remaining

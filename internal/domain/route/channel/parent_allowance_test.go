@@ -37,7 +37,7 @@ func TestParentReplenishmentPreservesConcurrentDebits(t *testing.T) {
 	if err := <-written; err != nil {
 		t.Fatal(err)
 	}
-	go func() { written <- s.AcceptParent(t.Context(), witness, allowance) }()
+	go func() { written <- s.AcceptParent(t.Context(), witness, 400+allowance) }()
 	ack := make([]byte, 21)
 	if _, err := io.ReadFull(peer, ack); err != nil {
 		t.Fatal(err)
@@ -50,8 +50,8 @@ func TestParentReplenishmentPreservesConcurrentDebits(t *testing.T) {
 	if err != nil || !bytes.Equal(ack, expected) {
 		t.Fatalf("parent ACK grammar changed: %x (%v)", ack, err)
 	}
-	if s.used != 1121 || s.limit-s.used != allowance-121 {
-		t.Fatalf("replacement erased traffic or missed ACK debit: used=%d remaining=%d", s.used, s.limit-s.used)
+	if s.used != 1121 || s.limit-s.used != 400+allowance-121 {
+		t.Fatalf("refill erased traffic or missed ACK debit: used=%d remaining=%d", s.used, s.limit-s.used)
 	}
 }
 func TestParentAdmitChargesCompleteFrameBeforeVerification(t *testing.T) {
@@ -98,7 +98,7 @@ func TestParentReplenishmentRefusesInvalidTransition(t *testing.T) {
 		{end: time.Now().Add(time.Minute), used: math.MaxUint64 - 5, limit: math.MaxUint64},
 	} {
 		beforeUsed, beforeLimit := s.used, s.limit
-		if err := s.replaceRemaining(s.used, 33554432); err == nil {
+		if err := s.installBalance(s.used, 33554432); err == nil {
 			t.Fatal("invalid parent transition accepted")
 		}
 		if s.used != beforeUsed || s.limit != beforeLimit {
@@ -132,5 +132,62 @@ func TestParentRejectsWrongClassBeforeControlEffects(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+func TestParentCarryDoesNotDebitSelectedOutputTwice(t *testing.T) {
+	local, peer := net.Pipe()
+	defer peer.Close()
+	var s *Session
+	received := make(chan uint64, 1)
+	handlers := Handlers{ParentControl: func(ctx context.Context, _ ardp.Frame, witness, remaining uint64) error {
+		received <- remaining
+		// The writer completes selection after the ADMIT witness.
+		s.mu.Lock()
+		s.used += s.selectedOutputCharge
+		s.selectedOutputCharge = 0
+		s.mu.Unlock()
+		return s.AcceptParent(ctx, witness, remaining+(32<<20))
+	}}
+	end := time.Now().Add(3 * time.Second)
+	s = Prepare(t.Context(), local, end, 1200, nil, false, NewBudget(4<<20), handlers)
+	s.selectedOutputCharge = 100
+	s.Start()
+	defer s.Close()
+	if err := peer.SetDeadline(end); err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, 355)
+	body[0] = 2
+	if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindAdmit, Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	ack, err := ardp.ReadFrame(peer)
+	if err != nil || ack.Kind != ardp.KindAccept {
+		t.Fatal(err, ack.Kind)
+	}
+	if got := <-received; got != 1200-371 {
+		t.Fatal("held output was treated as spent", got)
+	}
+	const want = 1200 - 371 - 100 + (32 << 20) - 21
+	if !s.HasRemaining(want) || s.HasRemaining(want+1) {
+		t.Fatal("wrong carry after intervening output")
+	}
+}
+
+func TestHolderRefusesEarlyOrOverflowingCarryBeforePresentation(t *testing.T) {
+	for _, used := range []uint64{0, math.MaxUint64 - (32 << 20) - 1} {
+		end := time.Now().Add(time.Minute)
+		s := &Session{end: end, used: used, limit: used + (32 << 20) + 1}
+		if used != 0 {
+			s.limit--
+		}
+		err := s.ExchangeParent(t.Context(), t.Context(), end, 32<<20, func(context.Context) (ardp.Frame, error) {
+			t.Fatal("invalid refill reached presentation")
+			return ardp.Frame{}, nil
+		})
+		if err == nil || s.exchange != nil {
+			t.Fatal("invalid refill accepted")
+		}
 	}
 }

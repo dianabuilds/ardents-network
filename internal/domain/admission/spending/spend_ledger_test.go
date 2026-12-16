@@ -148,7 +148,8 @@ func TestLedgerRecoveryRefusesRepairFailure(t *testing.T) {
 	binding := Binding{NetworkID: [32]byte{1}, ProfileDigest: [32]byte{2}, ReceiverNodeID: [32]byte{3}, ReceiverDutyGeneration: 4}
 	repairErr := errors.New("truncate sync failed")
 	calls := 0
-	ledger, err := decodeLedgerWithRepair("journal", binding, append(encodeClosedSpendHeader(binding), 1), func(string, int64) error {
+	raw := append(encodeClosedSpendHeader(binding), 1)
+	ledger, err := decodeLedgerWithRepair("journal", binding, bytes.NewReader(raw), int64(len(raw)), func(string, int64) error {
 		calls++
 		return repairErr
 	})
@@ -252,6 +253,33 @@ func TestLedgerPruneFenceMatchesFullScan(t *testing.T) {
 		}
 		if !ledger.earliestWindow.Equal(earliest) {
 			t.Fatalf("now=%s earliestWindow=%s want=%s", now, ledger.earliestWindow, earliest)
+		}
+	}
+}
+
+func TestSpendReplayOnlyRepairsObservedTail(t *testing.T) {
+	binding := Binding{NetworkID: [32]byte{1}, ProfileDigest: [32]byte{2}, ReceiverNodeID: [32]byte{3}, ReceiverDutyGeneration: 4}
+	header := encodeClosedSpendHeader(binding)
+	raw := append(header, make([]byte, closedSpendRecordSize)...)
+	for _, tail := range []int{1, closedSpendRecordSize - 1, closedSpendRecordSize} {
+		size := len(header) + tail
+		for _, delta := range []int{-1, 0, 1} {
+			stream := bytes.NewReader(append(bytes.Clone(raw), 1)[:size+delta])
+			repairs := 0
+			ledger, err := decodeLedgerWithRepair("journal", binding, stream, int64(size), func(_ string, offset int64) error {
+				repairs++
+				if offset != int64(len(header)) {
+					t.Fatalf("repair offset %d", offset)
+				}
+				return nil
+			})
+			if delta == 0 {
+				if err != nil || ledger == nil || repairs != 1 {
+					t.Fatalf("tail %d repairs %d error %v", tail, repairs, err)
+				}
+			} else if err == nil || ledger != nil || repairs != 0 {
+				t.Fatalf("changed tail %d delta %d repaired", tail, delta)
+			}
 		}
 	}
 }

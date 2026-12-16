@@ -38,6 +38,9 @@ func TestSpendPruningNeverRevivesEarlierWindow(t *testing.T) {
 				if err := ledger.Close(); err != nil {
 					t.Fatal(err)
 				}
+				if ledger.spent != nil {
+					t.Fatal("closed owner retained journal index")
+				}
 				ledger, err = Open(root, binding)
 				if err != nil {
 					t.Fatal(err)
@@ -120,7 +123,7 @@ func TestSpendRecoveryRejectsInvalidPruningFloor(t *testing.T) {
 			}
 			raw = append(raw, record...)
 			repaired := false
-			ledger, err := decodeLedgerWithRepair("journal", binding, raw, func(string, int64) error { repaired = true; return nil })
+			ledger, err := decodeLedgerWithRepair("journal", binding, bytes.NewReader(raw), int64(len(raw)), func(string, int64) error { repaired = true; return nil })
 			if err == nil || ledger != nil || repaired {
 				t.Fatalf("invalid floor accepted or repaired: %v / %v / %v", ledger, err, repaired)
 			}

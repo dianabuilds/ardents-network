@@ -96,7 +96,7 @@ or rebuilds an expired request with a new deadline.
 4. Send the issuer response to holder `complete`, then `take` with the exact
    receiver and presentation nonce. Present the returned token to `receiver`.
 5. Receiver `accept` takes `token`, `class`, `deadline`. `refill` takes another
-   `token` and `remaining`; it replaces allowance without extending its deadline.
+   `token` and `remaining`; it adds 32 MiB to the balance without extending its deadline.
    `release` retires the receipt. This command has no physical workload and
    deliberately acquires no Hosting reservation. Reopening its root still
    rejects an already spent token.

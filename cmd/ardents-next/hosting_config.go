@@ -78,3 +78,20 @@ func exactHostingObject(raw []byte, allowed ...string) bool {
 	}
 	return true
 }
+
+func decodeLinePlan(raw []byte) (hosting.LinePlan, error) {
+	var p hosting.LinePlan
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if strictjson.UniqueJSON(d) != nil || !exactHostingObject(raw, "root", "policy", "work", "terminal") {
+		return p, hosting.ErrInvalid
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 4 || !exactHostingObject(fields["policy"], "provider", "start", "end", "unit", "quantity", "directions", "interfaces", "initial_used_bytes", "low_watermark_bytes") {
+		return p, hosting.ErrInvalid
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return p, hosting.ErrInvalid
+	}
+	return p, nil
+}

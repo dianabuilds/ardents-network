@@ -455,3 +455,30 @@ func TestOpeningRetirementPreservesOnlyPhysicalProvenance(t *testing.T) {
 		})
 	}
 }
+
+func TestResponderRefillSelectsOnlyDepletedParents(t *testing.T) {
+	for _, tc := range []struct {
+		entry, interior uint64
+		want            ParentRefill
+	}{
+		{16, 48, ParentRefill{Entry: true}},
+		{48, 16, ParentRefill{Interior: true}},
+		{16, 16, ParentRefill{Entry: true, Interior: true}},
+		{17, 48, ParentRefill{}},
+	} {
+		parent := func(mib uint64) *framing.Session {
+			local, peer := net.Pipe()
+			s := framing.Prepare(t.Context(), local, time.Now().Add(time.Minute), mib<<20, nil, false, framing.NewBudget(4<<20), framing.Handlers{})
+			s.Start()
+			t.Cleanup(func() { _ = peer.Close(); <-s.Done(); _ = local.Close() })
+			return s
+		}
+		p := Prefix{entry: parent(tc.entry), interior: parent(tc.interior)}
+		if got := p.parentsBelow(0); got.Entry != (tc.entry <= 32) || got.Interior != (tc.interior <= 32) {
+			t.Fatalf("explicit request retried a funded parent: %d %d %+v", tc.entry, tc.interior, got)
+		}
+		if got := p.parentsBelow(17 << 20); got != tc.want {
+			t.Fatalf("entry %d interior %d demand %+v want %+v", tc.entry, tc.interior, got, tc.want)
+		}
+	}
+}

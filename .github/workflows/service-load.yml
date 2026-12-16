@@ -1,0 +1,39 @@
+name: Service readers on KVM
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/1390-forward-balance]
+
+permissions:
+  contents: read
+
+jobs:
+  readers:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[service-kvm]') || contains(github.event.head_commit.message, '[provider-kvm]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        carrier: [tcp-tls, quic]
+        trial: ${{ fromJSON(contains(github.event.head_commit.message, '[provider-kvm]') && '[1,2,3]' || '[1]') }}
+        budget: ${{ fromJSON(contains(github.event.head_commit.message, '[provider-kvm]') && '["provider"]' || '["base","shared","provider"]') }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Prepare disposable runner
+        run: |
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$sources" || sources=/etc/apt/sources.list
+          test -s "$sources"
+          sudo apt-get -o Dir::Etc::sourcelist="$sources" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update -qq
+          sudo make tools-install TEST_VM_TOOLS_ONLY=1 ARDENTS_TEST_VM_AGENT_UPDATE=1
+      - name: Run one Carrier in a fresh guest
+        run: bash tests/qualification/service-readers/check.sh ${{ matrix.carrier }} ${{ matrix.budget }}

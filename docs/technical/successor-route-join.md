@@ -269,8 +269,15 @@ deadline expiry and independent I/O failures remain refusals.
 
 For a consumed JOIN CREDIT, the lane's joined credit writer checks the exact
 frame charge on the original JOIN and holds the nested TLS and ARDP charges
-on its Forwarding parents at output selection. It can use the paid control
-allowance while a refill is in progress. If a level cannot pay the frame, the
+on its Forwarding parents at output selection. A new grant can restore the
+whole negotiated receive window. After the frame charge, each account must
+still cover that window and the existing 16 KiB control reserve. Each shared
+Forwarding parent must also have room for one 1536 KiB forwarding window.
+These checks limit further grants while funding catches up. They neither
+debit future input nor guarantee its eventual delivery. Concurrent traffic
+can still use the balance, and every frame must still pay its actual charge.
+An in-progress refill permits CREDIT only within those bounds.
+If a level cannot cover the grant, the
 earned grant remains owned by the writer, which returns its output turn and
 prepares or joins the original funding attempt before retrying on an allowance
 change. Each retry observes currentness and retains the original deadline and
@@ -284,10 +291,25 @@ frame and debits the paired credit before forwarding the same encoded bytes.
 The buffer stays with its pump through physical output and is cleared when the
 pump joins. Locally generated acknowledgements and terminal frames use the
 ordinary encoder.
+The encrypted process scenario `TestRoutePairedJoinCarriesPaidBytes` uses two
+rights per eligible receiver and side. It requires 52 MiB plus 32 KiB beyond an initial
+96 KiB exchange, one complete outer refill per holder and joined cleanup on
+each Carrier. The TLS pair carries actual Connection Data, acknowledgements
+and terminal records. Verify the receiver position and the fully acknowledged
+sender position after a pause at 16 MiB. Before Terminal the last 32 KiB
+are still awaiting the cumulative ACK. Require complete acknowledgement
+after Terminal. The recipient waits for request EOF before writing a
+32 KiB response. Check the complete reply and both final positions.
+On a fresh managed pair one physical owner covers the entire exchange.
+Request EOF uses work credit. The first control after both directions
+drain waits for the protected phase. Losing the owner interrupts both
+original streams. Fixture certificates establish no Service identity or
+installed qualification.
+
 The pump lends one bounded token copy to its original side's refill worker.
 The pump continues forwarding frames covered by the old allowance during
 reservation and spend. The worker charges intervening traffic against the
-replacement at the ADMIT's position and uses the same serialized output for
+combined balance after adding 32 MiB at the ADMIT's position and uses the same serialized output for
 ACCEPT. Each side observes its original authority before queuing prepared
 output. Prepared relay frames and acknowledgements take turns in arrival
 order. A selected writer reobserves after intervening output, then checks
@@ -452,3 +474,14 @@ These mechanical fixtures supply no successful neighboring authority. Source
 identities, commands, preserved failures and results belong in the selected
 GitHub issue. None of this establishes complete Route, opaque recipient ACK,
 Publication, installed qualification or privacy qualification.
+
+## Local allocation exhaustion during JOIN preparation
+
+The 16 MiB threshold starts preparation. Missing local stock or a Forward
+or Control allocation refusal before token presentation leaves paid traffic usable on the same
+live acquisition. Retain that one outcome without retry. Charge each covered
+frame through all original layers and preserve the 16 KiB control reserve
+for payload admission. Surface the refusal when the frame needs an additional right.
+A local shortage alone is no physical cleanup failure. Authority, deadlines,
+cancellation, uncertain presentation, network and mixed failures retain
+their existing stop and cleanup rules.

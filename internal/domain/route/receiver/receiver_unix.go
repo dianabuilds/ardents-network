@@ -412,12 +412,12 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 					return err
 				}
 			}
-			if err := l.ConstrainTraffic(bootstrap.LaneBytes, func(cost uint64, closing bool) error {
+			if err := l.ConstrainTraffic(bootstrap.LaneBytes, func(cost uint64, closing bool) (time.Time, error) {
 				if closing {
 					if cost != ardp.HeaderSize+1 || terminal == nil {
-						return errors.Join(errors.New("bootstrap terminal output unavailable"), terminalErr)
+						return time.Time{}, errors.Join(errors.New("bootstrap terminal output unavailable"), terminalErr)
 					}
-					return terminal.Emit()
+					return time.Time{}, terminal.Emit()
 				}
 				return claim.ChargeOutput(cost)
 			}); err != nil {
@@ -833,7 +833,10 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 				return 0, err
 			}
 			next, err := r.config.Refill(ctx, start, currentGrant, remaining, token)
-			additions = append(additions, next)
+			r.recordReservationReturn(err)
+			if next.HoldsReservation() {
+				additions = append(additions, next)
+			}
 			if err := errors.Join(err, ctx.Err(), check()); err != nil {
 				return 0, err
 			}
@@ -855,11 +858,11 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	}}
 	if refill != nil {
 		handlers.ParentControl = func(ctx context.Context, f ardp.Frame, witness, remaining uint64) error {
-			added, err := refill(ctx, remaining, f.Body[1:])
+			balance, err := refill(ctx, remaining, f.Body[1:])
 			if err != nil {
 				return err
 			}
-			if err := s.AcceptParent(ctx, witness, added); err != nil {
+			if err := s.AcceptParent(ctx, witness, balance); err != nil {
 				return err
 			}
 			return errors.Join(ctx.Err(), check())
