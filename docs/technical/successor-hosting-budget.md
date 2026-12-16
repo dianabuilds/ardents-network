@@ -21,13 +21,28 @@ and reads back the journal before reusing a measurement. A visible
 There is no global in-memory cache or process/cgroup placement. Reservations
 always measure fresh counters.
 
-Within one process, ordinary Budget transactions on independent handles
-to the same directory queue before attempting the filesystem lease. Waiting
-locally and waiting for the kernel lock share the original one-second bound
-and caller cancellation. The queue stores no policy, balance or authorization.
-It disappears when the last participant leaves. Every transaction still opens
-and checks its own lock file, acquires the kernel lease and confirms the
-journal. Another process can still cause a bounded refusal.
+Within one process, ordinary Budget handles pinned to the same directory
+queue by device and inode. Only the kernel lease grants journal access.
+Queueing and acquisition share the original one-second wait. After acquiring
+the lease, the first transaction can claim up to 15 already waiting ordinary
+transactions in order, without waiting for more. Sample is a separate barrier.
+No queue survives its last participant. Managed periods keep their own lease.
+
+Each participant measures fresh counters. Before any reservation change, the
+group checks continuity across those independent readings. A failed reading
+stops the group before mutation and preserves the valid prefix of usage.
+The latest reading bounds every admission. Each callback still checks its own
+cancellation, deadline, original authority and coverage against the preceding
+changes. A refused reservation cannot spend available capacity. The group
+commits a single final image, retaining the original pending file, sync,
+rename, directory sync, confirmation and lock release requirements.
+
+A waiting caller can withdraw before selection. Once selected, it joins the
+result even if canceled. An ambiguous commit or unlock fails the entire group.
+No handle is published on that failure. A return that began mutation remains
+sealed. A confirmed but canceled reservation follows the ordinary joined
+return path. A crash can retain unused coverage and never authorizes a refund.
+The period format, watermark, sample age and termination coverage are unchanged.
 
 Fresh roots use ardents-hosting-budget-v1 and budget.pin, budget.lock,
 budget.json and budget.pending. Old period roots refuse without effects;

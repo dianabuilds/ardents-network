@@ -44,7 +44,8 @@ loopback() {
 baseline=$(loopback)
 systemctl start "$unit"
 while systemctl is-active --quiet "$unit"; do sleep 2; done
-echo "SERVICE loopback=$(( $(loopback) - baseline ))"
+traffic=$(( $(loopback) - baseline ))
+echo "SERVICE loopback=$traffic"
 journalctl --sync
 journalctl --no-pager -q -o cat -u "$unit" >/run/results
 grep -Ex 'SERVICE used=[0-9]+ held=[0-9]+|SERVICE capacity=[0-9]+ refused=[0-9]+ admitted=[0-9]+ denied=[0-9]+|SERVICE bounded=[0-9]+|SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+' /run/results || true
@@ -72,3 +73,7 @@ count memory 'out of memory|oom-kill'
 test "$(systemctl show --value -p Result "$unit")" = success
 grep -qx PASS /run/results
 grep -qx 'SERVICE prepared=64 published=64 authenticated=64 delivered=64 joined=64' /run/results
+if [ "$budget" = provider ]; then
+    grep -qx "SERVICE used=$traffic held=0" /run/results
+    grep -qx 'SERVICE capacity=6400 refused=0 admitted=128 denied=0' /run/results
+fi

@@ -16,6 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         carrier: [tcp-tls, quic]
+        trial: ${{ fromJSON(contains(github.event.head_commit.message, '[provider-kvm]') && '[1,2,3]' || '[1]') }}
         budget: ${{ fromJSON(contains(github.event.head_commit.message, '[provider-kvm]') && '["provider"]' || '["base","shared","provider"]') }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd

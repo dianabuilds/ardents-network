@@ -4552,7 +4552,9 @@ reservation refusals and accepted and denied JOIN presentations.
 The `provider` profile uses a single 6400 MiB journal (100 MiB per offered
 pair pooled before startup), reopened after all cleanup to check measured
 use, available bytes and zero held bytes. The `[provider-kvm]` marker selects
-this profile alone. It cannot qualify either separate-root control. It requires an Ubuntu amd64 runner with KVM access and the VM tools
+this profile alone, with three fresh guests per Carrier. All six jobs must
+pass in the same attempt. A retry remains a separate result. This series
+cannot qualify either separate-root control. It requires an Ubuntu amd64 runner with KVM access and the VM tools
 from `make tools-install TEST_VM_TOOLS_ONLY=1`. The Service readers workflow
 also accepts an explicit `[service-kvm]` commit marker on the candidate branch
 before manual dispatch becomes available. It has no release or gate authority.

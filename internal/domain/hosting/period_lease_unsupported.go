@@ -18,3 +18,7 @@ func (*hostingLease) close() error { return ErrUnsupportedPlatform }
 func acquireTransactionLease(ctx context.Context, root *os.Root) (*hostingLease, error) {
 	return acquireHostingLease(ctx, root)
 }
+
+func queuePeriod(context.Context, *os.Root, *periodRequest) (*hostingLease, error) {
+	return nil, ErrUnsupportedPlatform
+}

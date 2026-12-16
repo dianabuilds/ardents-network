@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
-	"sync"
+
 	"syscall"
 	"time"
 )
@@ -14,66 +14,6 @@ import (
 type hostingLease struct {
 	file  *os.File
 	leave func()
-}
-
-// A queue exists only while transactions on this directory are active.
-// The key schedules local contenders. Only flock grants journal access.
-type periodKey struct{ device, inode uint64 }
-type periodQueue struct {
-	turn  chan struct{}
-	users int
-}
-
-var periodQueues = struct {
-	sync.Mutex
-	active map[periodKey]*periodQueue
-}{active: make(map[periodKey]*periodQueue)}
-
-func acquireTransactionLease(ctx context.Context, root *os.Root) (*hostingLease, error) {
-	wait, cancel := context.WithTimeoutCause(ctx, time.Second, errLeaseWait)
-	defer cancel()
-	info, err := root.Stat(".")
-	if err != nil {
-		return nil, err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return nil, ErrUnavailable
-	}
-	key := periodKey{uint64(stat.Dev), uint64(stat.Ino)}
-	periodQueues.Lock()
-	q := periodQueues.active[key]
-	if q == nil {
-		q = &periodQueue{turn: make(chan struct{}, 1)}
-		periodQueues.active[key] = q
-	}
-	q.users++
-	periodQueues.Unlock()
-	drop := func() {
-		periodQueues.Lock()
-		q.users--
-		if q.users == 0 {
-			delete(periodQueues.active, key)
-		}
-		periodQueues.Unlock()
-	}
-	select {
-	case q.turn <- struct{}{}:
-	case <-wait.Done():
-		drop()
-		if context.Cause(wait) == errLeaseWait {
-			return nil, errLeaseWait
-		}
-		return nil, wait.Err()
-	}
-	leave := func() { <-q.turn; drop() }
-	lease, err := acquireHostingLease(wait, root)
-	if err != nil {
-		leave()
-		return nil, err
-	}
-	lease.leave = leave
-	return lease, nil
 }
 
 func acquireHostingLease(ctx context.Context, root *os.Root) (*hostingLease, error) {
@@ -136,4 +76,17 @@ func (lease *hostingLease) close() error {
 		defer lease.leave()
 	}
 	return errors.Join(syscall.Flock(int(lease.file.Fd()), syscall.LOCK_UN), lease.file.Close())
+}
+
+func leaseDirectory(root *os.Root) (periodKey, error) {
+	info, err := root.Stat(".")
+	if err != nil {
+		return periodKey{}, err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return periodKey{}, ErrUnavailable
+	}
+	return periodKey{uint64(stat.Dev), uint64(stat.Ino)}, nil
+
 }
