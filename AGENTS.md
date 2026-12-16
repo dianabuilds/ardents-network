@@ -25,7 +25,9 @@ of model names, issue numbers and current assignments.
 
 [GitHub Issues in C0 Closed Alpha](https://github.com/dianabuilds/ardents-network/milestone/1)
 is the sole C0 ledger. If unavailable, only clarify contracts, review work
-or repair a failing baseline. Follow the latest direct Product Owner selection.
+or repair a failing baseline. Follow the latest direct Product Owner instruction.
+Under the [delegated C0 cycle](docs/development/agent-execution.md#delegated-c0-cycle)
+the coordinator explicitly selects one issue at a time within that mandate.
 
 - At most two explicitly selected implementation issues may be active across
   the project by default. Record any larger Product Owner authorization,

@@ -18,6 +18,59 @@ Only explicit selection starts or resumes another domain. A completed predecesso
 idle thread, document cleanup or historical assignment cannot select new work,
 research, branches, worktrees or threads.
 
+## Delegated C0 cycle
+
+The [Product Owner mandate](https://github.com/dianabuilds/ardents-network/issues/497#issuecomment-7782104132)
+delegates explicit selection to the coordinator (the orchestrator), one open
+C0 issue at a time within the WIP limits. A later stop or narrower instruction
+takes effect at any step. Pause work outside it, preserve the checkpoint and
+record what permits resumption. These role assignments take precedence over
+the general transition below. Self-review cannot replace independent review.
+
+At each handoff or state change the coordinator records in #497 the mandate,
+selected issue, observable result, assigned threads and roles, branch and
+worktree, base and candidate SHAs when known, stage and **one next action
+with its owner**. Link evidence in the owning issue.
+
+On restart reconcile both issues with live threads, operations, worktrees,
+diffs and remote refs. Resume the recorded step with the same owners without
+duplicating live work. If already integrated, proceed to reconciliation.
+On a blocker or conflicting evidence the coordinator preserves the work,
+records the exact cause and condition for resumption and resolves the conflict
+before proceeding.
+
+1. **Select.** The coordinator checks the open milestone against actual
+   remote `dev` behavior, prerequisites and remaining evidence. Exclude deferred
+   directions, their children and work depending on them until the Product
+   Owner restores scope. Prioritize reproducible obstacles from cold start
+   through two-way exchange, recovery and cleanup. Record why this result is
+   next and how to falsify it. For a nontrivial choice compare mechanisms in
+   analogous systems using dated, versioned primary sources. Record relevant
+   differences and a measurable Ardents test. Follow the
+   [research workflow](../research/README.md#workflow) and
+   [design handoff](documentation.md#research-to-implementation-handoff)
+   before dependent implementation.
+2. **Prepare.** One implementer returns the verified, published candidate,
+   base, SHA, tree, diff, checks, failures, limits and resources to the
+   coordinator for assignment to a separate reviewer.
+3. **Review and integrate.** The reviewer inspects the change read-only.
+   The same implementer fixes concrete review findings and returns the
+   reverified candidate to the same reviewer. Only that reviewer may
+   integrate the reviewed SHA into `dev` after the
+   [required gates](../../AGENTS.md#verify-and-deliver) pass. Recheck both
+   remote refs immediately before integration. If the base or candidate
+   changes, return to preparation and repeat review and gates. Confirm and
+   report the remote revision and tree to the coordinator.
+4. **Reconcile.** The coordinator independently verifies remote `dev` and
+   the integrated result, checks that GitHub retains the evidence and
+   remaining obligations, and accounts for processes, leases and artifacts.
+   Confirm original operations ended, leases were released and required
+   artifacts are retained outside the checkout. Inspect staged,
+   unstaged, untracked and ignored files. Remove only this assignment's clean,
+   fully merged worktree and branches without force. Preserve shared, foreign
+   or uncertain resources. Resolve discrepancies and record the outcome in
+   #497 before the next selection.
+
 ## Delegated project-wide domain transition
 
 The Product Owner delegated the entire DDD transition on 2026-10-04. The
