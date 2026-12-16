@@ -15,9 +15,9 @@ import (
 // Exchange carries one prepared batch over an already authenticated and admitted
 // role channel under its original deadline. The caller holds finite copy/queue
 // capacity, interrupts physical I/O and joins the lower channel before Stock
-// completion. Returned bytes are caller-owned and require Stock verification.
-func Exchange(conn net.Conn, request []byte, check func() error) (payload []byte, result error) {
-	if conn == nil || check == nil {
+// completion. The payload borrows frame until that verification returns.
+func Exchange(conn net.Conn, frame *ardp.IssuerFrame, size int, check func() error) (payload []byte, result error) {
+	if conn == nil || frame == nil || check == nil {
 		return nil, errors.New("route issuer exchange composition absent")
 	}
 	defer func() { result = errors.Join(result, check()) }()
@@ -28,26 +28,13 @@ func Exchange(conn net.Conn, request []byte, check func() error) (payload []byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return nil, err
 	}
-	body, err := ardp.EncodeIssuerRequest(nonce, request)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(body)
-	if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindOperation, Body: body}); err != nil {
+	if err := frame.WriteRequest(conn, nonce, size); err != nil {
 		return nil, err
 	}
 	if err := check(); err != nil {
 		return nil, err
 	}
-	frame, err := ardp.ReadFrame(conn)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(frame.Body)
-	if frame.Kind != ardp.KindResult || frame.Lane != 0 {
-		return nil, errors.New("route issuer RESULT required")
-	}
-	status, borrowed, err := ardp.DecodeIssuerResult(frame.Body, nonce)
+	status, borrowed, err := frame.ReadResult(conn, nonce)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +44,7 @@ func Exchange(conn net.Conn, request []byte, check func() error) (payload []byte
 	if err := check(); err != nil {
 		return nil, err
 	}
-	payload = append([]byte(nil), borrowed...)
+	payload = borrowed
 	writer, ok := conn.(interface{ CloseWrite() error })
 	if !ok {
 		return payload, errors.New("route issuer TLS half-close unavailable")

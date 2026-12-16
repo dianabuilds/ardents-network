@@ -87,6 +87,14 @@ func (pending *PendingClosedTokenBatch) Request() []byte {
 	return append([]byte(nil), pending.raw...)
 }
 
+// CopyRequest fills caller-owned space without lending the retained retry bytes.
+func (pending *PendingClosedTokenBatch) CopyRequest(dst []byte) (int, error) {
+	if pending == nil || len(pending.raw) == 0 || len(dst) < len(pending.raw) {
+		return 0, errors.New("closed token batch request buffer unavailable")
+	}
+	return copy(dst, pending.raw), nil
+}
+
 // Finalize verifies every returned blind signature and returns RFC 9578
 // token bytes only for a complete issued batch. It always drops the opaque
 // CIRCL State, so a failed finalization cannot be retried after this call.

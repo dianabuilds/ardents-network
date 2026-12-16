@@ -19,14 +19,17 @@ type IssuerBinding struct {
 	ID, ProfileDigest [32]byte
 	Deadline          time.Time
 	Bootstrap         bool
+	// RequestBuffer is writable only during begin. Do not retain it.
+	RequestBuffer []byte
 }
 
-// IssuerBatch transfers copied request bytes to this operation. Complete owns
+// IssuerBatch reports the bytes written to RequestBuffer. Complete owns
 // Stock finalization and must enforce check after verification, before deposit.
-// The check performs only local original-lifetime checks, without I/O.
+// The payload is borrowed only for the duration of Complete. The check
+// performs only local original-lifetime checks, without I/O.
 type IssuerBatch struct {
-	Request  []byte
-	Deadline time.Time
+	RequestSize int
+	Deadline    time.Time
 	// Present optionally supplies the local Stock presentation for this exchange.
 	Present  role.Presentation
 	Complete func(payload []byte, exchangeErr error, check func() error) error
@@ -45,6 +48,17 @@ func (h *SourceHandle) Issue(ctx context.Context, end time.Time, begin func(Issu
 
 func (p *Prefix) Issue(caller context.Context, end time.Time, begin func(IssuerBinding) (IssuerBatch, error)) (result error) {
 	return p.exchangePermissionOrBatch(caller, end, ardp.PurposeIssuer, begin, nil)
+}
+
+// The holder reuses the request frame for RESULT. Outcome checking and
+// Stock verification decode signatures successively. Authorization retains
+// its independent copy allowance and never borrows this frame.
+func holderCopyBytes(purpose ardp.Purpose) uint64 {
+	const signatures = admission.MaximumBatchTokens * admission.BlindSignatureSize
+	if purpose == ardp.PurposeIssuer {
+		return uint64(len(ardp.IssuerFrame{})) + signatures
+	}
+	return 4*(ardp.HeaderSize+ardp.IssuerBodySize) + signatures
 }
 
 func (p *Prefix) exchangePermissionOrBatch(caller context.Context, end time.Time, purpose ardp.Purpose, begin func(IssuerBinding) (IssuerBatch, error), proof role.PermissionProof) (result error) {
@@ -110,16 +124,22 @@ func (p *Prefix) exchangePermissionOrBatch(caller context.Context, end time.Time
 	if p.queues == nil {
 		return errors.New("route issuer queue owner absent")
 	}
-	releaseCopies, err := p.queues.HoldChild(4*(ardp.HeaderSize+ardp.IssuerBodySize) + admission.MaximumBatchTokens*admission.BlindSignatureSize)
+	releaseCopies, err := p.queues.HoldChild(holderCopyBytes(purpose))
 	if err != nil {
 		return err
 	}
 	defer releaseCopies()
-	batch, err := begin(IssuerBinding{ID: p.entryHello.ChannelNonce, ProfileDigest: p.config.Leg.Profile.Digest, Deadline: end, Bootstrap: p.bootstrap})
+	binding := IssuerBinding{ID: p.entryHello.ChannelNonce, ProfileDigest: p.config.Leg.Profile.Digest, Deadline: end, Bootstrap: p.bootstrap}
+	var frame *ardp.IssuerFrame
+	if purpose == ardp.PurposeIssuer {
+		frame = new(ardp.IssuerFrame)
+		defer clear(frame[:])
+		binding.RequestBuffer = frame.RequestBuffer()
+	}
+	batch, err := begin(binding)
 	if err != nil {
 		return err
 	}
-	defer clear(batch.Request)
 	var payload []byte
 	// Complete follows all physical cleanup, while the opening is still held.
 	defer func() {
@@ -173,7 +193,7 @@ func (p *Prefix) exchangePermissionOrBatch(caller context.Context, end time.Time
 	if purpose == ardp.PurposeAuthorization {
 		payload, err = role.RequestPermission(conn, hello, proof, check)
 	} else {
-		payload, err = issuertransport.Exchange(conn, batch.Request, check)
+		payload, err = issuertransport.Exchange(conn, frame, batch.RequestSize, check)
 	}
 	if err != nil {
 		return err

@@ -1,7 +1,6 @@
 package stock
 
 import (
-	"bytes"
 	"errors"
 	"time"
 
@@ -85,6 +84,20 @@ func (o *Owner) begin(intent IssuanceIntent, preparation *Preparation) (Attempt,
 
 // Request returns a copy. Revocation and terminal completion erase access.
 func (a Attempt) Request() ([]byte, time.Time, error) {
+	return a.request(nil)
+}
+
+// RequestInto copies the original signed request into an exchange's bounded
+// storage. The caller never borrows the retry batch or its blind state.
+func (a Attempt) RequestInto(dst []byte) (int, time.Time, error) {
+	if dst == nil {
+		return 0, time.Time{}, errors.New("issuance request buffer absent")
+	}
+	raw, end, err := a.request(dst)
+	return len(raw), end, err
+}
+
+func (a Attempt) request(dst []byte) ([]byte, time.Time, error) {
 	if a.state == nil {
 		return nil, time.Time{}, errors.New("attempt absent")
 	}
@@ -100,7 +113,14 @@ func (a Attempt) Request() ([]byte, time.Time, error) {
 	if err != nil || s.done || o.active != s || o.permission != s.permission || p != s.profile || !now.Before(s.deadline) {
 		return nil, time.Time{}, errors.Join(errors.New("attempt unavailable"), err)
 	}
-	return bytes.Clone(s.batch.Pending.Request()), s.deadline, nil
+	if dst == nil {
+		return s.batch.Pending.Request(), s.deadline, nil
+	}
+	n, err := s.batch.Pending.CopyRequest(dst)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return dst[:n], s.deadline, nil
 }
 
 // Complete is one terminal transition. A failed external exchange preserves

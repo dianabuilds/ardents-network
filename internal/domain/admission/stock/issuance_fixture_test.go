@@ -88,6 +88,61 @@ func issuedStockFixtureAt(t *testing.T, now time.Time, hours int) (*Owner, *spen
 		ChannelNonce: fixtureID(10), Deadline: profile.NotAfter}
 }
 
+func TestRequestIntoRetainsExactRetryThroughBoundCompletion(t *testing.T) {
+	owner, host, _ := issuedStockFixture(t)
+	intent := nextIntent(host)
+	intent.Bootstrap = false
+	first, err := owner.Begin(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, end, err := first.Request()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := bytes.Clone(raw)
+	clear(raw)
+	dst := bytes.Repeat([]byte{1}, len(want)+1)
+	for _, short := range [][]byte{nil, dst[:len(want)-1]} {
+		if n, _, err := first.RequestInto(short); err == nil || n != 0 || !bytes.Equal(dst, bytes.Repeat([]byte{1}, len(dst))) {
+			t.Fatal("insufficient space allowed a partial copy")
+		}
+	}
+	n, deadline, err := first.RequestInto(dst)
+	if err != nil || deadline != end || !bytes.Equal(dst[:n], want) || dst[n] != 1 {
+		t.Fatal("caller copy or deadline differs", err)
+	}
+	clear(dst)
+	cause := errors.New("exchange interrupted")
+	if err := first.Complete(nil, cause); !errors.Is(err, cause) {
+		t.Fatal("lost original interruption", err)
+	}
+	retry, err := owner.Begin(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := first.RequestInto(dst); err == nil {
+		t.Fatal("completed attempt retained access")
+	}
+	n, deadline, err = retry.RequestInto(dst)
+	if err != nil || deadline != end || !bytes.Equal(dst[:n], want) {
+		t.Fatal("caller changed retained retry", err)
+	}
+	result := admissionissuer.IssueCurrent(t.Context(), host.plan, dst[:n], quota.Admitted, host.ProfileLocked)
+	if result.Outcome != "issued-offline" {
+		t.Fatal("ordinary issuance failed", result.Outcome)
+	}
+	checked := false
+	err = retry.CompleteBound(result.Response, nil, func() error { checked = true; return nil })
+	clear(result.Response)
+	if status := owner.Status(); err != nil || !checked || status.Pending || status.Busy {
+		t.Fatal("Stock did not complete original issuance", err)
+	}
+	if _, _, err := retry.RequestInto(dst); err == nil {
+		t.Fatal("completed retry retained access")
+	}
+}
+
 func preparedStockFixtureAt(t *testing.T, now time.Time, hours int) (*Owner, *spendHostFixture) {
 	t.Helper()
 	window := now.Truncate(time.Hour)

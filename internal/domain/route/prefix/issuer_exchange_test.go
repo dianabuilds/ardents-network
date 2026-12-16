@@ -21,8 +21,44 @@ import (
 	roletls "github.com/dianabuilds/ardents-network/internal/domain/route/transport/tls"
 )
 
+func TestIssuerHolderCopyBudget(t *testing.T) {
+	issued := admission.ClosedTokenBatchResult{Status: admission.ClosedTokenIssued}
+	for range admission.MaximumBatchTokens {
+		issued.Signatures = append(issued.Signatures, bytes.Repeat([]byte{1}, admission.BlindSignatureSize))
+	}
+	raw, err := admission.EncodeClosedTokenBatchResult(issued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := admission.DecodeClosedTokenBatchResult(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := len(ardp.IssuerFrame{})
+	for _, signature := range result.Signatures {
+		total += cap(signature)
+	}
+	if total != 24592 || holderCopyBytes(ardp.PurposeIssuer) != uint64(total) || holderCopyBytes(ardp.PurposeAuthorization) != 73792 {
+		t.Fatal("holder copy allowances differ from buffer capacities", total)
+	}
+}
+
+func checkIssuerHeld(t *testing.T, q *framing.Budget, held uint64) {
+	t.Helper()
+	release, err := q.HoldChild(4<<20 - held)
+	if err != nil {
+		t.Errorf("more than %d bytes held: %v", held, err)
+		return
+	}
+	defer release()
+	if extra, err := q.HoldChild(1); err == nil {
+		extra()
+		t.Errorf("fewer than %d bytes held", held)
+	}
+}
+
 func TestIssueLowerTerminal(t *testing.T) {
-	for _, terminal := range []string{"cancel", "peer-eof-and-close", "peer-refusal", "extra-byte"} {
+	for _, terminal := range []string{"preparation-refused", "cancel", "peer-eof-and-close", "peer-refusal", "extra-byte"} {
 		t.Run(terminal, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { testIssueLowerTerminal(t, terminal) })
 		})
@@ -43,6 +79,21 @@ func testIssueLowerTerminal(t *testing.T, terminal string) {
 		Leg:      leg,
 		Current:  func() (network.RuntimeView, error) { return view, nil },
 		Present:  func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil },
+	}
+	if terminal == "preparation-refused" {
+		cause := errors.New("preparation refused")
+		var borrowed []byte
+		err := prefix.Issue(t.Context(), end, func(binding IssuerBinding) (IssuerBatch, error) {
+			checkIssuerHeld(t, prefix.queues, 24592)
+			borrowed = binding.RequestBuffer
+			copy(borrowed, "incomplete")
+			return IssuerBatch{}, cause
+		})
+		if !errors.Is(err, cause) || !bytes.Equal(borrowed, make([]byte, 16351)) {
+			t.Fatal("preparation refusal lost its cause or retained request bytes", err)
+		}
+		checkIssuerHeld(t, prefix.queues, 0)
+		return
 	}
 	request := []byte("Issuer transport fixture request")
 	payload, err := admission.EncodeClosedTokenBatchResult(admission.ClosedTokenBatchResult{Status: admission.ClosedTokenUnavailable})
@@ -85,13 +136,21 @@ func testIssueLowerTerminal(t *testing.T, terminal string) {
 		payload []byte
 		err     error
 	}
+	// Keep a test-only view to observe reuse and erasure after Issue returns.
+	var viewOfFrame []byte
 	completed := make(chan completion, 1)
 	result := make(chan error, 1)
 	go func() {
-		result <- prefix.Issue(caller, end, func(IssuerBinding) (IssuerBatch, error) {
+		result <- prefix.Issue(caller, end, func(binding IssuerBinding) (IssuerBatch, error) {
+			viewOfFrame = binding.RequestBuffer
+			checkIssuerHeld(t, prefix.queues, 24592)
 			return IssuerBatch{
-				Request: bytes.Clone(request), Deadline: end,
+				RequestSize: copy(binding.RequestBuffer, request), Deadline: end,
 				Complete: func(body []byte, exchangeErr error, _ func() error) error {
+					checkIssuerHeld(t, prefix.queues, 24592)
+					if len(body) == 0 || &body[0] != &viewOfFrame[4] {
+						t.Error("completion lost original result storage")
+					}
 					completed <- completion{bytes.Clone(body), exchangeErr}
 					return nil
 				},
@@ -107,6 +166,7 @@ func testIssueLowerTerminal(t *testing.T, terminal string) {
 		t.Fatal("Issuer returned before the holder's lower EOF was observed", err)
 	}
 	synctest.Wait()
+	checkIssuerHeld(t, prefix.queues, 24592+16<<10)
 	select {
 	case err := <-result:
 		t.Fatal("Issue returned before the peer sent its terminal", err)
@@ -125,6 +185,11 @@ func testIssueLowerTerminal(t *testing.T, terminal string) {
 	if got := <-completed; !bytes.Equal(got.payload, payload) || !validIssuerTerminalResult(terminal, got.err) {
 		t.Errorf("Stock completion for %s: expected payload=%t, error=%v", terminal, bytes.Equal(got.payload, payload), got.err)
 	}
+	if !bytes.Equal(viewOfFrame, make([]byte, 16351)) {
+		t.Error("holder retained original exchange bytes")
+	}
+	synctest.Wait()
+	checkIssuerHeld(t, prefix.queues, 0)
 }
 
 func validIssuerTerminalResult(terminal string, err error) bool {

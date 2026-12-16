@@ -595,6 +595,16 @@ and genuine ordinary admission or an immutable bootstrap claim. Receiver derives
 the issuance kind and retains exclusive work, queues and Hosting until join.
 The exchange opens no roots, signs nothing and releases no physical capacity.
 
+Before preparing an outgoing Issuer batch, Prefix holds 24,592 bytes for
+one 16,400-byte frame and up to 32 decoded signatures of 256 bytes each.
+Stock copies its retained request directly into the frame. Only after the
+complete write returns can RESULT reuse that storage. Outcome checking and
+Stock verification decode signatures in sequence. The payload borrows the
+frame through lower termination and Stock completion. Prefix clears the
+frame before returning the copy reservation, including on refusal or
+cancellation. Control and queued frames remain separately charged.
+Authorization and receiving Issuer keep their own copy reservations.
+
 The holder uses a separate typed `BootstrapPrefix`, exposing only issuance and
 joined retirement. It retains the original Domain-1 selection, ten-second bound,
 128 KiB lane allowance and shared 256 KiB queue. It shares actual channel and

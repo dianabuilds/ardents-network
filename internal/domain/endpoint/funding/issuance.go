@@ -53,7 +53,7 @@ func IssuerPreparation(ctx context.Context, authority Authority, holder *stock.O
 			intent = stock.IssuanceIntent{Challenges: challenges, Selection: stock.ExchangeBinding{ID: binding.ID, ProfileDigest: binding.ProfileDigest}, Bootstrap: binding.Bootstrap, Deadline: binding.Deadline, RequireAttemptForRetry: retainAttempt != nil}
 		}
 		// Only pure draft construction separates this view from validation.
-		// Stock.Begin and Request independently reobserve before their effects;
+		// Stock.Begin and RequestInto independently reobserve before their effects;
 		// the original Route also retains its own I/O and final live gates.
 		if err := ValidateIntent(view, intent); err != nil {
 			return prefix.IssuerBatch{}, err
@@ -70,10 +70,10 @@ func IssuerPreparation(ctx context.Context, authority Authority, holder *stock.O
 		if retainAttempt != nil {
 			retainAttempt(attempt)
 		}
-		raw, end, err := attempt.Request()
+		size, end, err := attempt.RequestInto(binding.RequestBuffer)
 		if err != nil {
 			return prefix.IssuerBatch{}, errors.Join(err, attempt.Complete(nil, err))
 		}
-		return prefix.IssuerBatch{Request: raw, Deadline: end, Complete: attempt.CompleteBound}, nil
+		return prefix.IssuerBatch{RequestSize: size, Deadline: end, Complete: attempt.CompleteBound}, nil
 	}
 }

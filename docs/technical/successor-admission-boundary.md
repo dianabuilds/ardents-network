@@ -173,6 +173,9 @@ Fresh Stock observations are serialized through acquisition of the local state
 lock, so concurrent callbacks cannot commit their time observations in reverse
 order and manufacture a rollback refusal. The separate observation lock grants
 no cached authority and does not delay synchronous retirement of Stock state.
+Stock copies the signed batch into caller-owned request space only while the
+attempt is current. A short destination receives no bytes. Stock retains the
+independent original bytes and blind state for an eligible exact retry.
 Completion keeps its active original
 attempt through verification and final observation; verified tokens remain local
 until the final deposit gate. Close seals admission and erases secrets before
