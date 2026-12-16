@@ -1,0 +1,73 @@
+name: Cold pair stage
+on:
+  workflow_call:
+    inputs:
+      carrier:
+        type: string
+        required: true
+      pairs:
+        type: number
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  schedule:
+    runs-on: ubuntu-24.04
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      count: ${{ steps.plan.outputs.count }}
+      start: ${{ steps.plan.outputs.start }}
+    steps:
+      - id: plan
+        env:
+          PAIRS: ${{ inputs.pairs }}
+        run: |
+          case "$PAIRS" in
+            1) count=1; start=0 ;;
+            16|64) count=4; start=$(( $(date +%s) + 360 )) ;;
+            *) exit 2 ;;
+          esac
+          echo "shards=[$(seq -s, 1 $((PAIRS / count)))]" >> "$GITHUB_OUTPUT"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "start=$start" >> "$GITHUB_OUTPUT"
+  installed:
+    needs: schedule
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.schedule.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Prepare KVM
+        run: |
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$sources" || sources=/etc/apt/sources.list
+          test -s "$sources"
+          sudo apt-get -o Dir::Etc::sourcelist="$sources" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update -qq
+          sudo make tools-install TEST_VM_TOOLS_ONLY=1 ARDENTS_TEST_VM_AGENT_UPDATE=1
+      - name: Verify installed pairs
+        env:
+          COUNT: ${{ needs.schedule.outputs.count }}
+          START: ${{ needs.schedule.outputs.start }}
+          CARRIER: ${{ inputs.carrier }}
+        run: |
+          umask 077
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          echo "COLD cpus=$(nproc) memory_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo) start=$START"
+          profile=tests/qualification/endpoint-cold
+          bash "$profile/build.sh" "$scratch/build"
+          curl -fsSL -o "$scratch/image" https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
+          python3 -B "$profile/cohort.py" "$scratch/image" "$scratch/build" "$CARRIER" --count "$COUNT" --start "$START"

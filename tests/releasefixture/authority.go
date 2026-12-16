@@ -21,8 +21,13 @@ type ReleaseAuthority struct {
 // NewReleaseAuthority makes an independent fixture Root with five ephemeral keys.
 func NewReleaseAuthority(t testing.TB, expires time.Time) *ReleaseAuthority {
 	t.Helper()
+	return newScopedAuthority(t, expires, "h3-test", "new-release-test")
+}
+
+func newScopedAuthority(t testing.TB, expires time.Time, environment, network string) *ReleaseAuthority {
+	t.Helper()
 	root := metadata.Root(expires)
-	root.Signed.UnrecognizedFields = map[string]any{"ardents_schema_version": 1, "ardents_profile": "ardents-h3-release-v1", "ardents_environment": "h3-test", "ardents_network": "new-release-test"}
+	root.Signed.UnrecognizedFields = map[string]any{"ardents_schema_version": 1, "ardents_profile": "ardents-h3-release-v1", "ardents_environment": environment, "ardents_network": network}
 	owned := &ReleaseAuthority{}
 	var ids []string
 	for range 5 {

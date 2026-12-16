@@ -25,14 +25,19 @@ func InfrastructureReference() time.Time {
 // InfrastructureDistribution writes the original signed infrastructure test bundle.
 func InfrastructureDistribution(t testing.TB, parent string, binary []byte, authority *ReleaseAuthority, version int64, mutate func(map[string]*metadata.TargetFiles), invocation string, unitOverride ...[]byte) (string, string, map[string][]byte) {
 	t.Helper()
+	return scopedDistribution(t, InfrastructureReference(), "h3-test", "new-release-test", parent, binary, authority, version, mutate, invocation, unitOverride...)
+}
+
+func scopedDistribution(t testing.TB, at time.Time, environment, network, parent string, binary []byte, authority *ReleaseAuthority, version int64, mutate func(map[string]*metadata.TargetFiles), invocation string, unitOverride ...[]byte) (string, string, map[string][]byte) {
+	t.Helper()
 	if invocation != "source" && invocation != "forwarding" && invocation != "issuer" && invocation != "descriptor" && invocation != "introduction" && invocation != "join" && invocation != "authorization" {
 		t.Fatal("unsupported test artifact invocation")
 	}
 	unitName, descriptorName := "ardents-"+invocation+".service", "infrastructure-"+invocation+".json"
 	targetName := "ardents/linux-amd64/infrastructure/" + invocation
-	expires := InfrastructureReference().Add(365 * 24 * time.Hour)
+	expires := at.Add(365 * 24 * time.Hour)
 	if authority == nil {
-		authority = NewReleaseAuthority(t, expires)
+		authority = newScopedAuthority(t, expires, environment, network)
 	}
 	unit := []byte("[Unit]\nDescription=Source public template fixture\n[Service]\nType=exec\nRestart=no\nKillMode=control-group\n")
 	if len(unitOverride) == 1 {
@@ -60,7 +65,7 @@ func InfrastructureDistribution(t testing.TB, parent string, binary []byte, auth
 		for _, builder := range []string{"fixture-builder-one", "fixture-builder-two"} {
 			attestations = append(attestations, map[string]string{"builder_identity": builder, "build_identity": "fixture-build", "source_revision": "fixture-source", "build_input_commitment": "fixture-inputs", "target_sha256": hex.EncodeToString(sum[:])})
 		}
-		fields := map[string]any{"schema_version": 1, "profile": "ardents-h3-release-v1", "platform": "linux-amd64", "architecture": "amd64", "environment": "h3-test", "network": "new-release-test", "release_identity": "infrastructure-fixture", "release_version": version, "source_revision": "fixture-source", "build_input_commitment": "fixture-inputs", "build_identity": "fixture-build", "dependency_identity": "fixture-dependencies", "sbom_identity": "fixture-sbom", "attestation_policy": "two-builder", "qualification": "qualified", "build_state": "current", "protocol_phase": "announced", "build_safety_no_new_work_after": InfrastructureReference().Add(30 * 24 * time.Hour), "build_safety_terminate_after": InfrastructureReference().Add(180 * 24 * time.Hour), "builder_attestations": attestations}
+		fields := map[string]any{"schema_version": 1, "profile": "ardents-h3-release-v1", "platform": "linux-amd64", "architecture": "amd64", "environment": environment, "network": network, "release_identity": "infrastructure-fixture", "release_version": version, "source_revision": "fixture-source", "build_input_commitment": "fixture-inputs", "build_identity": "fixture-build", "dependency_identity": "fixture-dependencies", "sbom_identity": "fixture-sbom", "attestation_policy": "two-builder", "qualification": "qualified", "build_state": "current", "protocol_phase": "announced", "build_safety_no_new_work_after": at.Add(30 * 24 * time.Hour), "build_safety_terminate_after": at.Add(180 * 24 * time.Hour), "builder_attestations": attestations}
 		raw, err := json.Marshal(fields)
 		if err != nil {
 			t.Fatal(err)

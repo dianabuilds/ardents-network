@@ -1,0 +1,42 @@
+name: Cold installed Endpoints
+on:
+  push:
+    branches: [codex/1390-forward-balance]
+
+permissions:
+  contents: read
+
+jobs:
+  single:
+    if: contains(github.event.head_commit.message, '[cold-kvm]')
+    strategy:
+      fail-fast: false
+      matrix:
+        carrier: [tcp-tls, quic]
+    uses: ./.github/workflows/cold-stage.yml
+    with:
+      carrier: ${{ matrix.carrier }}
+      pairs: 1
+  sixteen:
+    needs: single
+    strategy:
+      fail-fast: false
+      matrix:
+        carrier: [tcp-tls, quic]
+    uses: ./.github/workflows/cold-stage.yml
+    with:
+      carrier: ${{ matrix.carrier }}
+      pairs: 16
+  sixty-four-tcp:
+    needs: sixteen
+    uses: ./.github/workflows/cold-stage.yml
+    with:
+      carrier: tcp-tls
+      pairs: 64
+  sixty-four-quic:
+    needs: [sixteen, sixty-four-tcp]
+    if: ${{ !cancelled() && needs.sixteen.result == 'success' }}
+    uses: ./.github/workflows/cold-stage.yml
+    with:
+      carrier: quic
+      pairs: 64
