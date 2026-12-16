@@ -11,7 +11,10 @@ body = reader.read_text()
 start = body.index("func (owner *Reader) Open(")
 end = body.index("func readerCapacityRefusal", start)
 segment = body[start:end].splitlines(True)
-positions = []
+positions = [(k, "native", 0) for k in (
+    "context canceled", "deadline exceeded", "timeout", "EOF", "closed",
+    "connection initial", "refused", "unavailable", "permission", "reset",
+    "clock", "epoch", "expired", "rejected", "invalid", "failed", "too early")]
 for n, line in enumerate(segment):
     if line.lstrip().startswith("return nil,"):
         segment[n] = 'println("COLD_OPEN", ' + str(body[:start].count("\n")+1+n) + ')\n' + line
@@ -41,4 +44,17 @@ defer func() {
 """)
 modified = (body[:start] + "".join(segment) + body[end:]).replace("import (", 'import (\n"strings"', 1)
 (target / "reader.go").write_text(modified)
-(target / "probe.json").write_text(json.dumps({"Replace": {str(reader):str(target/"reader.go")}}))
+files = {str(reader):str(target/"reader.go")}
+for ident, name in enumerate(["endpoint/reader/operation_unix", "endpoint/reader/source_unix",
+                              "endpoint/funding/source", "connection/reader_source",
+                              "route/prefix/descriptor_exchange"],1):
+    path = (src/(name+".go")).resolve()
+    lines = path.read_text().splitlines(True)
+    for index, line in enumerate(lines):
+        if ident == 5 and index < 90: continue
+        if re.match(r"^\s*return .*\berr\b", line):
+            lines[index] = 'if err != nil { println("COLD_SITE", '+str(ident*10000+index+1)+') }\n'+line
+    out = target / (str(ident)+".go")
+    out.write_text("".join(lines))
+    files[str(path)] = str(out)
+(target / "probe.json").write_text(json.dumps({"Replace":files}))

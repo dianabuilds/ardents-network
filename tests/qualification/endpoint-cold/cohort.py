@@ -205,13 +205,16 @@ def pair(args):
         except (OSError, RuntimeError, subprocess.SubprocessError):
             body = reader[1].read_text(errors="replace") if reader else ""
             interrupted(body)
-            for kind in ("OPEN","CAUSE"):
+            print("COLD completed=" + str(body.count("authenticated CLI transfer: reader received 34603008"))
+                  + " missing_successor=" + str(body.count("no Forward issuance under a successor"))
+                  + " participant_error=" + str(body.count("participant did not join")), flush=True)
+            for kind in ("OPEN","CAUSE","SITE"):
                 codes = sorted(set(re.findall(r"^COLD_" + kind + r" ([0-9]{1,5})$", body, re.M)))
                 if codes:
                     print("COLD " + kind + "=" + ",".join(codes[:12]), flush=True)
             sites = sorted(set(re.findall(r"endpoint_journey_native_linux_test[.]go:([0-9]{1,5}):", body)))
             print(f"COLD reader={progress(reader)} publisher={progress(publisher)}", flush=True)
-            print(f"COLD failed stage={stage} sites={','.join(sites[:8])} "
+            print(f"COLD failed stage={stage} sites={','.join(sites[:30])} "
                   f"ready={body.count('guest platform-led Endpoint reached Service readiness')} "
                   f"timeout={body.count('deadline exceeded')} oom={body.count('out of memory')}", flush=True)
             return False

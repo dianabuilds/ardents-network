@@ -50,7 +50,7 @@ done
 peer true
 echo PAIR_CONNECTED
 finish() {
-    journalctl -q --no-pager -u ardents-endpoint.service -o cat | grep -Ex 'COLD_(OPEN|CAUSE) [0-9]+' || true
+    journalctl -q --no-pager -u ardents-endpoint.service -o cat | grep -Ex 'COLD_(OPEN|CAUSE|SITE) [0-9]+' || true
     peer touch /run/pair-finished
 }
 trap finish EXIT
