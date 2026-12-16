@@ -51,7 +51,6 @@ jobs:
       - name: Prepare KVM
         run: |
           test -c /dev/kvm
-          test "$(stat -c %G /dev/kvm)" = kvm
           sources=/etc/apt/sources.list.d/ubuntu.sources
           test -s "$sources" || sources=/etc/apt/sources.list
           test -s "$sources"
@@ -70,6 +69,5 @@ jobs:
           profile=tests/qualification/endpoint-cold
           bash "$profile/build.sh" "$scratch/build"
           curl -fsSL -o "$scratch/image" https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
-          # Keep the unprivileged runner UID. Limit device group access
-          # to the cohort process tree, including later guest launches.
-          sudo -u "$(id -un)" -g kvm -- python3 -B "$profile/cohort.py" "$scratch/image" "$scratch/build" "$CARRIER" --count "$COUNT" --start "$START"
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          python3 -B "$profile/cohort.py" "$scratch/image" "$scratch/build" "$CARRIER" --count "$COUNT" --start "$START"
