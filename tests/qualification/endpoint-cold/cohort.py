@@ -2,6 +2,7 @@
 import argparse
 import concurrent.futures
 import contextlib
+import os
 from pathlib import Path
 import re
 import runpy
@@ -48,6 +49,9 @@ def launch(stack, root, slot, link, args):
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
                     "-b", str(args.image.resolve()), str(disk)], check=True)
     serial = folder / "driver"
+    if args.accel == "kvm":
+        if os.geteuid() == 0 or not os.access("/dev/kvm", os.R_OK | os.W_OK):
+            raise RuntimeError("invalid KVM access")
     fd = link.fileno()
     command = [
         "qemu-system-x86_64", "-machine", "q35", "-accel", args.accel,
@@ -92,6 +96,14 @@ def progress(job):
              "Permission denied", "Connection refused", "No route to host",
              "KVM: entry failed", "No space left", "I/O error")
     mask = sum(1 << index for index, item in enumerate(flags) if item in body)
+    if process.poll() is not None and (not boot.exists() or not boot.stat().st_size):
+        # Only name known host resources. Never export native messages.
+        resources = ("kvm", "KVM", "qcow2", "seed.iso", "backing file",
+                     "lock", "-netdev", "stdio", "socket", "chardev",
+                     "serial", "failed to initialize", "failed to open",
+                     "create VM", "memory", "vfio", "drive", "accel")
+        print("COLD resource_mask=" + str(sum(1 << i for i, key in enumerate(resources)
+                                              if key in body)), flush=True)
     errors = re.findall(r"^PAIR_ERROR (\d+) (\d+)$", body, re.M)
     line, code = errors[-1] if errors else (0, 0)
     result = re.findall("^" + marker + r"=(\d+)$", body, re.M)
@@ -110,7 +122,9 @@ def pair(args):
             left, right = socket.socketpair()
             stack.enter_context(left)
             stack.enter_context(right)
+            stage = "publisher-create"
             publisher = launch(stack, root, 2, left, args)
+            stage = "reader-create"
             reader = launch(stack, root, 1, right, args)
             stage = "publisher-boot"
             deadline = time.monotonic() + 300
@@ -118,6 +132,9 @@ def pair(args):
                 if job is reader:
                     stage = "reader-boot"
                 while ready not in job[1].read_bytes().splitlines():
+                    if reader[0].poll() is not None:
+                        stage = "reader-exit"
+                        raise RuntimeError("reader unavailable")
                     if time.monotonic() >= deadline or job[0].poll() is not None:
                         raise RuntimeError("guest unavailable")
                     time.sleep(0.5)

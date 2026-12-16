@@ -24,7 +24,8 @@ func TestColdPairDistribution(t *testing.T) {
 		return body
 	}
 	at := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
-	_, pin, _ := scopedDistribution(t, at, "alpha", "isolated-authorization", dir, read("ardents-next"), nil, 1, nil, "authorization", read("infrastructure.service.in"))
+	authority := NewReleaseAuthority(t, at.Add(365*24*time.Hour), InfrastructureScope{Reference: at, Environment: "alpha", Network: "isolated-authorization"})
+	_, pin, _ := InfrastructureDistribution(t, dir, read("ardents-next"), authority, 1, nil, "authorization", read("infrastructure.service.in"))
 	if err := os.WriteFile(filepath.Join(dir, "inventory.pin"), []byte(pin), 0600); err != nil {
 		t.Fatal(err)
 	}
