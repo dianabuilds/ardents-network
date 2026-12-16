@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -39,9 +40,17 @@ def make_seed(volume, iso):
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
 
 
-def seed_guest(volume, payload, at, marker):
-    with tarfile.open(volume / "payload.tar", "w") as archive:
-        archive.add(payload, arcname="payload")
+def seed_guest(volume, payload, at, marker, mounted=False):
+    if mounted:
+        # A sealed, read-only payload needs no guest staging or writable copy.
+        if any(not item.is_file() or item.is_symlink() for item in payload.iterdir()):
+            raise ValueError("mounted payload must consist of regular files")
+        shutil.copytree(payload, volume / "payload")
+        prepare = "cd /mnt/ardents-seed/payload"
+    else:
+        with tarfile.open(volume / "payload.tar", "w") as archive:
+            archive.add(payload, arcname="payload")
+        prepare = "tar -xf /mnt/ardents-seed/payload.tar -C /var/tmp\ncd /var/tmp/payload"
     (volume / "meta-data").write_text("instance-id: ardents-test-vm\nlocal-hostname: ardents-test-vm\n")
     (volume / "user-data").write_text(
         "#cloud-config\n"
@@ -64,9 +73,8 @@ finish() {{
 }}
 trap finish EXIT
 printf 'VM_PAYLOAD_LOAD_START\\n'
-tar -xf /mnt/ardents-seed/payload.tar -C /var/tmp
+{prepare}
 printf 'VM_PAYLOAD_LOAD_READY\\n'
-cd /var/tmp/payload
 date -u -s '{at.isoformat()}' -Ins
 export ARDENTS_DISPOSABLE_TEST_GUEST=1
 bash ./run.sh
@@ -87,7 +95,7 @@ def run(args):
         root = Path(scratch)
         volume, iso, disk = (root / name for name in ("seed", "seed.iso", "guest.qcow2"))
         volume.mkdir()
-        seed_guest(volume, payload, args.utc, marker)
+        seed_guest(volume, payload, args.utc, marker, args.mounted_payload)
         make_seed(volume, iso)
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
                         "-b", str(image), str(disk)], check=True)
@@ -122,6 +130,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, required=True, help="Ubuntu cloud image in qcow2 format")
     parser.add_argument("--sha256", required=True, help="independently pinned image SHA-256")
+    parser.add_argument("--mounted-payload", action="store_true", help="run a flat read-only payload directly on the seed disk")
     parser.add_argument("--payload", type=Path, required=True, help="directory holding run.sh and test artifacts")
     parser.add_argument("--utc", type=utc_time, required=True, help="controlled UTC before the test driver starts")
     parser.add_argument("--log", type=Path, required=True, help="new file for the raw serial journal")

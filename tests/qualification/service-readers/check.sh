@@ -40,7 +40,7 @@ PY
 curl --fail --silent --show-error --location --output "$scratch/base.img" \
     https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
 status=0
-python3 scripts/test-ubuntu-vm.py --image "$scratch/base.img" --accelerator kvm \
+python3 scripts/test-ubuntu-vm.py --image "$scratch/base.img" --accelerator kvm --mounted-payload \
     --sha256 ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2 \
     --utc 2026-12-15T08:03:00Z --timeout-seconds 2100 --payload "$payload" \
     --log "$scratch/serial" || status=$?
@@ -48,7 +48,7 @@ python3 scripts/test-ubuntu-vm.py --image "$scratch/base.img" --accelerator kvm 
 for stage in VM_PAYLOAD_LOAD_START VM_PAYLOAD_LOAD_READY VM_FILES_OK VM_COHORT_STARTED VM_COHORT_EXITED; do
     echo "$stage=$(grep -ac "^$stage" "$scratch/serial" || true)"
 done
-for indicator in 'soft lockup' 'kernel panic' 'hard LOCKUP' 'blocked for more than' 'I/O error' 'Out of memory'; do
+for indicator in 'KVM: entry failed' 'hardware error' 'KVM internal error' 'kvm run failed' 'soft lockup' 'kernel panic' 'hard LOCKUP' 'blocked for more than' 'I/O error' 'Out of memory'; do
     echo "$indicator=$(grep -aicF "$indicator" "$scratch/serial" || true)"
 done
 tr -d '\r' <"$scratch/serial" | grep -aEx 'SERVICE used=[0-9]+ held=[0-9]+|SERVICE capacity=[0-9]+ refused=[0-9]+ admitted=[0-9]+ denied=[0-9]+|SERVICE bounded=[0-9]+|SERVICE prepared=[0-9]+ published=[0-9]+ authenticated=[0-9]+ delivered=[0-9]+ joined=[0-9]+|SERVICE loopback=[0-9]+|SITE line=[0-9]+ count=[0-9]+|FAILURES (refused|introduction|join|source|limit|authority|setup|request|terminal|capacity|timeout|worker|identity|absent|scope|events|attachment|cancelled|memory)=[0-9]+' || exit 1
