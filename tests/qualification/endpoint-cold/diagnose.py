@@ -49,7 +49,7 @@ for ident, name in enumerate(["endpoint/reader/operation_unix", "endpoint/reader
                               "endpoint/funding/source", "connection/reader_source",
                               "route/prefix/descriptor_exchange", "route/prefix/issuer_exchange",
                               "route/receiver/receiver_unix", "route/receiver/issuer_unix",
-                              "route/receiver/bootstrap_unix", "route/issuer/exchange", "route/channel/lane", "route/channel/paid_output", "route/join/traffic_funding", "route/prefix/join_channel"],1):
+                              "route/receiver/bootstrap_unix", "route/issuer/exchange", "route/channel/lane", "route/channel/paid_output", "route/join/traffic_funding", "route/prefix/join_channel", "route/prefix/bootstrap_prefix"],1):
     path = (src/(name+".go")).resolve()
     lines = path.read_text().splitlines(True)
     for index, line in enumerate(lines):
@@ -104,6 +104,12 @@ for ident, name, key, label in [
 """))
 path = (src/"route/channel/physical_output.go").resolve()
 out = target/path.name
-out.write_text(path.read_text().replace("if charge > available {", 'if charge > available {\nprintln("COLD_LIMIT", charge,available,uint64(f.Kind))').replace("if err := s.yieldBootstrapLocked", 'println("COLD_WAIT",cost,uint64(delay.Until.Sub(time.Now()).Milliseconds()),uint64(time.Until(end).Milliseconds()))\nif err := s.yieldBootstrapLocked'))
+# Probe only. Scope the credit comparison to disposable guest binaries.
+candidate = path.read_text()
+for old, new in [('\tif funded {\n\t\tif _, err := fundingState(funding, false); err != nil {\n\t\t\ts.mu.Unlock()\n\t\t\treturn err\n\t\t}\n\t\treserve := uint64(paidControlReserve)\n\t\tif f.Kind == ardp.KindCredit {\n\t\t\treserve = 0\n\t\t}\n\t\t', '\tvar reserve uint64\n\tif funded {\n\t\tif _, err := fundingState(funding, false); err != nil {\n\t\t\ts.mu.Unlock()\n\t\t\treturn err\n\t\t}\n\t\treserve = paidControlReserve\n\t\tif f.Kind == ardp.KindCredit {\n\t\t\t// A CREDIT can reopen the entire negotiated receive window.\n\t\t\t// Check room for returning traffic without spending it early.\n\t\t\treserve += uint64(l.receiveWindow)\n\t\t}\n\t\t'), ('if funded && lowerPaid != nil {\n\t\treserve := uint64(paidControlReserve)\n\t\tif f.Kind == ardp.KindCredit {\n\t\t\treserve = 0\n\t\t}\n', 'if funded && lowerPaid != nil {\n\t\tif f.Kind == ardp.KindCredit {\n\t\t\t// The shared forwarding path may also have a full window\n\t\t\t// in flight. Its control traffic must still make progress.\n\t\t\treserve += uint64(ardp.ForwardingWindow)\n\t\t}\n')]:
+    if candidate.count(old) != 1:
+        raise ValueError("unexpected frame implementation")
+    candidate = candidate.replace(old,new)
+out.write_text(candidate.replace("if charge > available {", 'if charge > available {\nprintln("COLD_LIMIT", charge,available,uint64(f.Kind))').replace("if err := s.yieldBootstrapLocked", 'println("COLD_WAIT",cost,uint64(delay.Until.Sub(time.Now()).Milliseconds()),uint64(time.Until(end).Milliseconds()))\nif err := s.yieldBootstrapLocked'))
 files[str(path)] = str(out)
 (target / "probe.json").write_text(json.dumps({"Replace":files}))
