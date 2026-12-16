@@ -61,4 +61,19 @@ for ident, name in enumerate(["endpoint/reader/operation_unix", "endpoint/reader
     out = target / (str(ident)+".go")
     out.write_text("".join(lines))
     files[str(path)] = str(out)
+for filename, before, extra in [
+    ("route/bootstrap/budget.go", 'return errors.New("bootstrap output capacity unavailable")',
+     'println("COLD_BURST",n,b.credit/creditScale,b.held)'),
+    ("route/bootstrap/budget.go", 'return errors.New("bootstrap output lifetime unavailable")',
+     'println("COLD_DEAD",1)'),
+    ("endpoint/endpoint_journey_native_linux_test.go", "actual := proof.joinAccepted.Load()",
+     'println("COLD_SETTLE", proof.joinAccepted.Load(),proof.joinRefilled.Load(),proof.paidSuccessors.Load())'),
+]:
+    path = (src/filename).resolve()
+    out = target/path.name
+    source = out if out.exists() else path
+    text = source.read_text()
+    if text.count(before)!=1: raise ValueError(filename)
+    out.write_text(text.replace(before,extra+"\n"+before))
+    files[str(path)] = str(out)
 (target / "probe.json").write_text(json.dumps({"Replace":files}))

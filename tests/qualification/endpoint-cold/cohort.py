@@ -205,6 +205,12 @@ def pair(args):
         except (OSError, RuntimeError, subprocess.SubprocessError):
             body = reader[1].read_text(errors="replace") if reader else ""
             interrupted(body)
+            for label, a, b, c in re.findall(r"^COLD_(BURST|SETTLE) (\d+) (\d+) (\d+)$", body, re.M)[:8]:
+                print(f"COLD {label}={int(a)}/{int(b)}/{int(c)}", flush=True)
+            print("COLD dead=" + str(body.count("COLD_DEAD")) +
+                  " duplicate=" + str(body.count("actual JOIN admissions=")) +
+                  " sides=" + str(body.count("distinct JOIN sides")) +
+                  " recovered=" + str(body.count("healthy transfer opened")), flush=True)
             print("COLD busy=" + str(body.count("COLD_BUSY")) + " retained=" +
                   str(body.count("retained Hosting capacity")) + " accounting=" +
                   str(body.count("original JOIN admissions=")) + " peer=" +
