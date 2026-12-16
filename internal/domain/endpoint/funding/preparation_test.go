@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
+	"github.com/dianabuilds/ardents-network/internal/domain/admission/token"
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
@@ -20,7 +21,7 @@ import (
 func TestRouteTokenConcurrentPreparationWaitsAndRetainsCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		flow := &Flow{holder: &stock.Owner{}}
-		release, err := flow.beginPresentation(t.Context())
+		turn, err := flow.beginPresentation(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -31,9 +32,9 @@ func TestRouteTokenConcurrentPreparationWaitsAndRetainsCancellation(t *testing.T
 		canceled, cancel := context.WithCancel(t.Context())
 		outcome := make(chan error, 1)
 		go func() {
-			unlock, err := flow.beginPresentation(canceled)
+			nextTurn, err := flow.beginPresentation(canceled)
 			if err == nil {
-				unlock()
+				nextTurn.release()
 			}
 			outcome <- err
 		}()
@@ -48,9 +49,9 @@ func TestRouteTokenConcurrentPreparationWaitsAndRetainsCancellation(t *testing.T
 			t.Fatal("queued presentation lost original cancellation", err)
 		}
 		go func() {
-			unlock, err := flow.beginPresentation(t.Context())
+			nextTurn, err := flow.beginPresentation(t.Context())
 			if err == nil {
-				defer unlock()
+				defer nextTurn.release()
 				var next *stock.Preparation
 				next, err = flow.holder.Prepare(t.Context())
 				if err == nil {
@@ -68,7 +69,7 @@ func TestRouteTokenConcurrentPreparationWaitsAndRetainsCancellation(t *testing.T
 		if err := first.Close(); err != nil {
 			t.Fatal(err)
 		}
-		release()
+		turn.release()
 		if err := <-outcome; err != nil {
 			t.Fatal("next presentation failed after original preparation joined", err)
 		}
@@ -154,8 +155,15 @@ func TestPaidControlRefill(t *testing.T) {
 		{"registration", [3]uint32{0, 0, 1}, 3, [3]uint32{2, 0, 1}, [][32]byte{auth, issuer}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			need := tc.need
-			replacements := paidControlRefill(&need, auth, issuer, tc.held)
+			var absent []token.ClosedTokenContext
+			if tc.held == 2 {
+				absent = []token.ClosedTokenContext{{ReceiverNodeID: auth}}
+			}
+			plan := planRenewal(tc.need, auth, issuer, absent, nil)
+			if len(plan.bootstrap) != 0 {
+				t.Fatal("unexpected Bootstrap")
+			}
+			need, replacements := plan.maxima, plan.replacements
 			if need != tc.want || !slices.Equal(replacements, tc.requests) {
 				t.Fatalf("grant %v, replacements %v", need, replacements)
 			}
@@ -184,5 +192,65 @@ func TestIssuerPreparationCaller(t *testing.T) {
 	prepare := IssuerPreparation(ctx, authority, nil, selection.Leg{}, 1, nil, nil, nil)
 	if _, err := prepare(prefix.IssuerBinding{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("lost caller during issuer observation: %v", err)
+	}
+}
+
+func TestControlDeficitAndColdRenewal(t *testing.T) {
+	auth, issuer, store := [32]byte{1}, [32]byte{2}, [32]byte{3}
+	if len(controlBatch(nil, issuer)) != 0 {
+		t.Fatal("empty demand spent Control")
+	}
+	missing := []token.ClosedTokenContext{{ReceiverNodeID: store}, {ReceiverNodeID: issuer}, {ReceiverNodeID: store}}
+	batch := controlBatch(missing, issuer)
+	if !slices.Equal(batch, [][32]byte{store, issuer, store, issuer}) {
+		t.Fatal("changed deficit or issuer cost", batch)
+	}
+	for _, absent := range [][]token.ClosedTokenContext{
+		{{ReceiverNodeID: issuer}},
+		{{ReceiverNodeID: auth}, {ReceiverNodeID: auth}},
+		{{ReceiverNodeID: auth}, {ReceiverNodeID: issuer}},
+	} {
+		grant := planRenewal([3]uint32{uint32(len(batch)), 3}, auth, issuer, absent, missing)
+		if grant.maxima != [3]uint32{7, 3} || len(grant.replacements) != 0 || !slices.Equal(grant.bootstrap, [][32]byte{auth, auth, issuer, issuer}) {
+			t.Fatal("wrong cold allocation", grant)
+		}
+	}
+}
+
+func TestOpeningControlRecipients(t *testing.T) {
+	issuer, auth, store := [32]byte{1}, [32]byte{2}, [32]byte{3}
+	publisher := sourceOpening{controls: PublisherIssuerControls, resolution: true}
+	if got := publisher.controlReceivers(issuer, auth, store, true); !slices.Equal(got, [][32]byte{issuer, issuer, issuer, issuer, auth, auth, store}) {
+		t.Fatal(got)
+	}
+	reader := sourceOpening{controls: 1, resolution: true, reader: true}
+	if got := reader.controlReceivers(issuer, auth, store, true); !slices.Equal(got, [][32]byte{issuer, auth, auth, store}) {
+		t.Fatal(got)
+	}
+	if got := reader.controlReceivers(issuer, auth, store, false); !slices.Equal(got, [][32]byte{issuer, store}) {
+		t.Fatal(got)
+	}
+}
+
+func TestRenewalChargesOnlyOutstandingControl(t *testing.T) {
+	auth, issuer, store := [32]byte{1}, [32]byte{2}, [32]byte{3}
+	absent := []token.ClosedTokenContext{{ReceiverNodeID: issuer}}
+	for _, tc := range []struct {
+		recipients [][32]byte
+		cost       uint32
+	}{
+		{[][32]byte{issuer, issuer}, 4},
+		{[][32]byte{issuer, issuer, issuer}, 6},
+		{[][32]byte{store, issuer, store, issuer}, 7},
+		{[][32]byte{store}, 6},
+	} {
+		var deficit []token.ClosedTokenContext
+		for _, id := range tc.recipients {
+			deficit = append(deficit, token.ClosedTokenContext{ReceiverNodeID: id})
+		}
+		grant := planRenewal([3]uint32{uint32(len(controlBatch(deficit, issuer))), 1}, auth, issuer, absent, deficit)
+		if grant.maxima != [3]uint32{tc.cost, 1} || len(grant.bootstrap) != 4 {
+			t.Errorf("%d missing, charged %v, want %d Control", len(deficit), grant.maxima, tc.cost)
+		}
 	}
 }

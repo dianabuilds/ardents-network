@@ -515,7 +515,26 @@ func (source *InitiatorSource) AuthenticateInitial() (_ *AuthenticatedAttachment
 // OpenStream installs this genuine original replacement source before record
 // actors start. It consumes only the same original initial authentication;
 // replacement never constructs another Application operation or byte contract.
-func (source *InitiatorSource) OpenStream(contract executionruntime.StreamContract) (_ *Stream, result error) {
+func (source *InitiatorSource) OpenStream(contract executionruntime.StreamContract) (*Stream, error) {
+	return source.openStream(contract, nil)
+}
+
+// TerminalBarrier is borrowed from the original physical owner.
+type TerminalBarrier interface {
+	Context() context.Context
+	PrepareTerminalContext(context.Context) error
+}
+
+// OpenManagedStream retains all original Source authentication and handoff
+// checks. A missing or retired line cannot fall back to ordinary recovery.
+func (source *InitiatorSource) OpenManagedStream(contract executionruntime.StreamContract, line TerminalBarrier) (*Stream, error) {
+	if line == nil || line.Context() == nil || line.Context().Err() != nil || !contract.Continuous() {
+		return nil, errIntegrity
+	}
+	return source.openStream(contract, line)
+}
+
+func (source *InitiatorSource) openStream(contract executionruntime.StreamContract, line TerminalBarrier) (_ *Stream, result error) {
 	if err := source.check(); err != nil {
 		return nil, err
 	}
@@ -535,7 +554,11 @@ func (source *InitiatorSource) OpenStream(contract executionruntime.StreamContra
 			return nil, err
 		}
 	}
-	stream, err := owner.openStream(contract, nil, source, source.config.ReplayBudget)
+	replay := source.config.ReplayBudget
+	if line != nil {
+		replay = nil
+	}
+	stream, err := owner.openStream(contract, nil, source, replay, line)
 	if err != nil {
 		return nil, err
 	}

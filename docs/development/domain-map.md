@@ -774,7 +774,9 @@ policy. Issuer owns the canonical result after current-authority issuance;
 composition supplies the exact signer observation and Bootstrap or ordinary
 issuance selection. This command is an existing component consumer. Its
 Forwarding refill uses the same reserve-before-spend operation as the original
-Node Forwarding role. Each consumer retains its own reservation map and lifetime.
+Node Forwarding role. Under [ADR-0141](../adr/0141-carry-forward-paid-bytes.md), Admission adds one 32 MiB right to the
+retained balance, Route preserves concurrent debits and each metered owner
+reserves the full new volume before spend. Each consumer retains its own reservation map and lifetime.
 
 `internal/domain/node/runtime` composes original Forwarding, Issuer, Authorization, Descriptor,
 Introduction and JOIN lifetimes through the typed CLI adapters in
@@ -899,6 +901,10 @@ bounds and terminal result; no late completion can act on a replacement.
 
 `internal/domain/endpoint/funding` coordinates original Source Stock
 preparation/issuance/presentation and retains shared Entry/Hosting parents.
+Funding owns the ordered opening recipients, the Control cost of paid issuance
+and the choice between paid Permission renewal and restricted Bootstrap.
+It rechecks issuer stock after an exchange. Only Stock can reserve a batch or
+mark a presentation, and only the original attempt can replay its request.
 `endpoint/reader` owns the qualified request's Source, lookup history, selected
 roles, stream handoff and joined local result. Its one qualified Operation
 is consumed by both installed IPC and the console Reader; root construction
@@ -1140,6 +1146,8 @@ import. The technical owner defines the exact callable or wire Interface.
 | Admission to Route | Purpose/receiver-bound finite accepted allowance and exactly transferred reservation lifetime | Admission owns the Control, Forward and Registration class bounds in the [private admission contract](../technical/private-admission.md); this map does not maintain another numeric register. No token refund, new deadline, second claim or transport authorization based only on Node identity. Receiving Admission may request reservation rollback; Route's `Channel.HoldReservation` retains its physical return until joined retirement, including refusal without a Grant |
 | Admission root creation to Route slot-history initialization | `receiving.Owner.TakeFreshRoot` passes an opaque one-use fact of genuinely durable fresh receiving-root creation for an exact public duty binding, before admission attempts; Route consumes it through its own history initialization | This is storage lifecycle evidence, not token/Network/Service authority. Retained reopen or pruned-empty spends cannot recreate a missing Route floor; attempts, Close, stale binding and late completion invalidate the fact. No shared lease/mutex or private spend parsing. The [implemented owner](../technical/successor-route-introduction.md) retains the failure/adoption boundary |
 | Route Introduction lifetime to receiving composition | `OpenReceivingRegistry` prepares one original Registry/native History before listener; `ReceiverConfig.Introduction` borrows it and `Registry.Check` supplies exact-binding native/short-state reobservation without a foreign observer | Composition denies, interrupts and joins Receiver before Registry physical Close, then Receiving/Hosting. Route retains slot/floor policy, original root/lease/snapshot pins and first native failure; short Stop cannot wait behind physical history I/O. Request refusal grants no original failure or refund |
+| Installed Reader on a managed line | [One-use activation](../technical/successor-hosting-budget.md#fresh-managed-period) binds Hosting coverage before startup | Endpoint claims one request and joins the local exchange and original routes. Connection authenticates the original Service and disables replacement. Hosting requires independent final reconciliation. |
+| Managed line supervisor to Hosting and Route | [ADR-0142](../adr/0142-bind-managed-hosting-periods.md) requires independent control of both billed directions and evidence bound to one local generation | The supervisor can revoke access independently. No Route keys, record contents, right issuance or budget return. Route joins transport users and Hosting retains coverage without proof. The fresh Linux pair uses separate confined phase operator, guard and durable Hosting manager. Ordinary interfaces remain ineligible. |
 | Hosting to actual work owner | Finite work and termination reservation | Work owner joins physical borrowers before release; no duplicated budget or hidden cleanup reserve. Hosting still owns the budget and actual return; Route delays the composed return callback until physical join rather than changing Hosting or Admission policy |
 | Execution to operation composition / Publication / Connection / Route | Exact live Job/operation permit and local generation; joined result checked against exact last Job | Revoke is synchronous; neighbors check before effects and final handoff, stop/join their own resources and never mutate Job state. Late completion cannot enter replacement generation; no eventually delivered event substitute |
 | Execution to permission preparation composition | Private retained provenance of a successfully joined verified preparation launch under its still-live local session | It is not a live worker permit or network authority; Network/Admission still verify current facts and permission. Do not retain a dead worker's rights through this proof |

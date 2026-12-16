@@ -14,6 +14,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/bootstrap"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
@@ -26,21 +27,21 @@ var ErrSourceBootstrapUnavailable = errors.New("original cold Source bootstrap a
 // Flow obtains stock only for this original operation's requested
 // channels. Source, selection, authority and provider budget remain real owners.
 type Flow struct {
-	authority     Authority
-	holder        *stock.Owner
-	plan          Plan
-	leg           selection.Leg
-	budget        *hosting.Budget
-	openingHour   time.Time
-	reader        bool
-	issuer        [32]byte
-	mu            sync.Mutex
-	presenting    chan struct{}
-	source        *prefix.Prefix
-	currentSource func(context.Context) (*prefix.SourceHandle, error)
-	initial       *stock.Preparation
-	lastIssuance  sourceIssuance
-	retain        func(error)
+	authority       Authority
+	holder          *stock.Owner
+	plan            Plan
+	leg             selection.Leg
+	budget          *hosting.Budget
+	openingHour     time.Time
+	reader          bool
+	issuer          [32]byte
+	mu              sync.Mutex
+	presenting      chan struct{}
+	source          *prefix.Prefix
+	currentSource   func(context.Context) (*prefix.SourceHandle, error)
+	initial         *stock.Preparation
+	pendingIssuance sourceIssuance
+	retain          func(error)
 }
 
 type sourceIssuance struct {
@@ -201,15 +202,15 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 	// Every Take independently observes authority and durably marks the token.
 	// Only absence before consumption may enter preparation; other failures
 	// cannot trigger another attempt or reconstruct a consumed token.
-	raw, takeErr := flow.holder.Take(ctx, presentation, uint8(class))
-	if takeErr == nil || stock.TransferFailureStage(takeErr) != "stock" {
+	raw, missing, takeErr := flow.holder.TakeAvailable(ctx, presentation, uint8(class))
+	if !missing {
 		return raw, takeErr
 	}
-	release, err := flow.beginPresentation(ctx)
+	turn, err := flow.beginPresentation(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer release()
+	defer turn.release()
 	flow.mu.Lock()
 	preparation, source, currentSource := flow.initial, flow.source, flow.currentSource
 	flow.mu.Unlock()
@@ -240,17 +241,27 @@ func (flow *Flow) presentRequested(ctx context.Context, hello ardp.Hello, reques
 	}
 	end := minRouteDeadline(flow.plan.Deadline, hello.Deadline, time.Now().Add(admission.ControlClass.Lifetime()).UTC().Truncate(time.Second))
 	demand := stockDemand{tokens: requested, keepIssuerControl: flow.reader && refilling != nil}
-	if err := flow.fundMissing(ctx, preparation, issuingSource, demand, end); err != nil {
+	if err := turn.fundMissing(preparation, issuingSource, demand, end); err != nil {
 		return nil, err
 	}
 	return flow.holder.Take(ctx, presentation, uint8(class))
+}
+
+// One turn spans all demands of a preparation. Stock revalidates the
+// detached retry capability when Begin transfers the pending batch.
+type presentationTurn struct {
+	flow              *Flow
+	ctx, caller       context.Context
+	retry             *stock.IssuanceIntent
+	keepIssuerControl bool
+	release           func()
 }
 
 // Concurrent missing-token paths share one Stock preparation owner. Serialize
 // preparation through the joined issuance and final Take, retaining each
 // original caller's cancellation. The issuer's already funded Control path
 // above must bypass this coordination: it is borrowed by the active issuance.
-func (flow *Flow) beginPresentation(ctx context.Context) (func(), error) {
+func (flow *Flow) beginPresentation(ctx context.Context) (*presentationTurn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -269,29 +280,29 @@ func (flow *Flow) beginPresentation(ctx context.Context) (func(), error) {
 		<-presenting
 		return nil, err
 	}
-	// The previous owner released the turn after joining its issuer exchange.
-	// Only a retired caller loses the right to retry the exact pending batch.
+	turn := &presentationTurn{flow: flow, ctx: ctx, caller: channel.OriginalRequest(ctx), release: func() { <-presenting }}
 	flow.mu.Lock()
-	last := flow.lastIssuance
+	last := flow.pendingIssuance
 	flow.mu.Unlock()
-	if flow.holder.Status(last.attempt).Retry != nil {
-		if last.caller.Err() != nil {
-			last.attempt.Discard()
-			flow.mu.Lock()
-			flow.lastIssuance = sourceIssuance{}
-			flow.mu.Unlock()
-		} else {
-			caller := ctx
-			if request, ok := ctx.(interface{ OriginalRequest() context.Context }); ok {
-				caller = request.OriginalRequest()
-			}
-			if !reflect.ValueOf(caller).Comparable() || caller != last.caller {
-				<-presenting
-				return nil, errors.New("original issuance retry belongs to another live request")
-			}
-		}
+	if last.attempt == (stock.Attempt{}) {
+		return turn, nil
 	}
-	return func() { <-presenting }, nil
+	if last.caller.Err() != nil {
+		last.attempt.Discard()
+	} else if retry := flow.holder.Status(last.attempt).Retry; retry != nil {
+		// Context identity only excludes competing callers. The exact attempt,
+		// not equality of deadlines, cancellation channels or demands, grants retry.
+		if !reflect.ValueOf(turn.caller).Comparable() || turn.caller != last.caller {
+			turn.release()
+			return nil, errors.New("original issuance retry belongs to another live request")
+		}
+		turn.retry, turn.keepIssuerControl = retry, last.keepIssuerControl
+		return turn, nil
+	}
+	flow.mu.Lock()
+	flow.pendingIssuance = sourceIssuance{}
+	flow.mu.Unlock()
+	return turn, nil
 }
 
 func OpenSource(ctx context.Context, plan Plan, selected *selection.Owner, budget *hosting.Budget,
@@ -327,8 +338,8 @@ func OpenReaderSource(operation, setup context.Context, plan Plan, selected *sel
 		WorkUntil: flow.plan.Deadline, NoNewRecoveryAfter: flow.plan.Deadline.Add(-readerRecoveryMargin),
 		RetireIssuance: func() {
 			flow.mu.Lock()
-			last := flow.lastIssuance
-			flow.lastIssuance = sourceIssuance{}
+			last := flow.pendingIssuance
+			flow.pendingIssuance = sourceIssuance{}
 			flow.mu.Unlock()
 			last.attempt.Discard()
 		},
@@ -401,14 +412,7 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 	if opening.controls < 1 || opening.controls > admission.MaximumBatchTokens {
 		return nil, selection.Leg{}, nil, errors.Join(errors.New("initial issuer Control stock count invalid"), config.Release())
 	}
-	controlReceivers := make([][32]byte, opening.controls)
-	for index := range controlReceivers {
-		controlReceivers[index] = flow.issuer
-	}
-	if plan.Permission != nil {
-		// A paid grant replay uses a new role channel and consumes its own Control.
-		controlReceivers = append(controlReceivers, view.AuthorizationNodeID(), view.AuthorizationNodeID())
-	}
+	var store [32]byte
 	if opening.resolution {
 		// The signed inventory determines this recipient before bootstrap.
 		// Its actual role operation still reselects and verifies it afresh.
@@ -416,8 +420,9 @@ func openSource(caller, ctx context.Context, plan Plan, selected *selection.Owne
 		if err != nil {
 			return nil, selection.Leg{}, nil, errors.Join(err, config.Release())
 		}
-		controlReceivers = append(controlReceivers, duty.NodeID)
+		store = duty.NodeID
 	}
+	controlReceivers := opening.controlReceivers(flow.issuer, view.AuthorizationNodeID(), store, plan.Permission != nil)
 	if plan.Permission != nil {
 		// The cold exchange opens the two forwarding parents and funds the
 		// known Control recipients. Subsequent demand uses the paid Source.

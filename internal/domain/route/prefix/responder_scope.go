@@ -157,7 +157,7 @@ func (r *ResponderScope) Commit(action func(func() error) error) error {
 // Its caller supplies the existing setup/proposal bound; no retry is performed.
 // Optional Stock preparation runs after the scope checks and before a parent
 // refill. The original presentation, spend and handoff checks still run.
-func (r *ResponderScope) Acquire(ctx, caller context.Context, prepareStock func(context.Context, bool) error) (*ResponderHandle, error) {
+func (r *ResponderScope) Acquire(ctx, caller context.Context, prepareStock func(context.Context, ParentRefill) error) (*ResponderHandle, error) {
 	if r == nil || r.self != r || ctx == nil || caller == nil {
 		return nil, errors.New("responder acquisition absent")
 	}
@@ -187,15 +187,20 @@ func (r *ResponderScope) Acquire(ctx, caller context.Context, prepareStock func(
 	// Both directions debit the original reserve. Leave headroom for
 	// framing and control beyond the 16 MiB duplex payload budget.
 	minimum := admission.ForwardClass.ByteLimit()/2 + (1 << 20)
-	refillingParents := g != nil && (!g.physical.entry.HasRemaining(minimum) || !g.physical.interior.HasRemaining(minimum))
+	var demand ParentRefill
+	if g != nil {
+		demand = g.physical.parentsBelow(minimum)
+	}
 	request := framing.WithRequest(caller, ctx)
 	if prepareStock != nil {
-		if err := prepareStock(request, refillingParents); err != nil {
+		if err := prepareStock(request, demand); err != nil {
 			return nil, err
 		}
 	}
-	if refillingParents {
-		if err := g.physical.Replenish(request); err != nil {
+	if demand.Entry || demand.Interior {
+		// A live transfer may have funded either parent during preparation.
+		// Recheck each balance under the original funding turn.
+		if err := g.physical.refillParents(request, minimum); err != nil {
 			return nil, err
 		}
 	}

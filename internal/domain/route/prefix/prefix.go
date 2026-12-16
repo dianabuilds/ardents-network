@@ -37,7 +37,7 @@ type Config struct {
 	PresentParentRefill func(context.Context, ardp.Hello, *Prefix) ([]byte, error)
 	Deadline            time.Time
 	Release             func() error
-	HoldRefill          func(context.Context, uint64) (func() error, error)
+	HoldRefill          func(context.Context, uint64) (func(bool) (func() error, error), error)
 }
 
 // NetworkObserver binds the same observation operation, including its

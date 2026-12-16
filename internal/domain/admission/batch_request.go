@@ -24,6 +24,9 @@ const (
 	maximumClosedTokenBatchSize = 16 << 10
 )
 
+// ErrStockUnavailable reports missing local stock before token consumption.
+var ErrStockUnavailable = errors.New("admission token stock unavailable")
+
 // ErrControlIssuanceExhausted reports a holder refusing a whole Control batch
 // because its remaining signed allocation cannot cover it.
 var ErrControlIssuanceExhausted = errors.New("admission Control issuance allocation is exhausted")

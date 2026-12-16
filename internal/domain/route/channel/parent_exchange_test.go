@@ -75,7 +75,7 @@ func testHolderRefillAccounting(t *testing.T, remainingBeforeAdmit uint64, loseA
 	s.mu.Lock()
 	stopped, used, remaining := s.stopped, s.used, s.limit-s.used
 	s.mu.Unlock()
-	if used != admittedUsage || remaining != 33554432-21 || stopped != loseAuthority {
+	if used != admittedUsage || remaining != remainingBeforeAdmit+33554432-admittedUsage || stopped != loseAuthority {
 		t.Fatalf("ADMIT/ACCEPT debit, replacement or retirement wrong: used=%d remaining=%d stopped=%v", used, remaining, stopped)
 	}
 	if count := handoffChecks.Load(); count != 1 {
@@ -125,7 +125,7 @@ func TestHolderCapacityRefusalStartsNoAdmitAndKeepsParent(t *testing.T) {
 	called := false
 	err := probeParentExchange(s, t.Context(), t.Context(), ardp.Hello{Purpose: ardp.PurposeForwarding, Deadline: end}, func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil }, func(_ context.Context, delta uint64) error {
 		called = true
-		if delta != 33554432-29 {
+		if delta != 33554432 {
 			t.Error("wrong additional exposure", delta)
 		}
 		s.mu.Lock()
@@ -182,7 +182,7 @@ func TestHolderRefillRechecksAuthorityAfterCapacityHold(t *testing.T) {
 	}
 }
 
-func TestHolderRefillReservationAllowsChildControlAndTopsUpDelta(t *testing.T) {
+func TestHolderRefillReservationAllowsChildControlWithOneFullHold(t *testing.T) {
 	local, peer := net.Pipe()
 	defer peer.Close()
 	end := time.Now().Add(2 * time.Second)
@@ -219,9 +219,7 @@ func TestHolderRefillReservationAllowsChildControlAndTopsUpDelta(t *testing.T) {
 			child := &Lane{s: s, id: 1, end: end, writeEnd: end, ctx: t.Context()}
 			return writeConsumedCredit(s, child, ardp.Frame{Kind: ardp.KindCredit, Lane: 1, Body: []byte{0, 0, 0, 1}}, false)
 		}
-		if calls != 2 || delta != 20 {
-			t.Error("wrong missing capacity", calls, delta)
-		}
+		t.Error("duplicate reservation", calls, delta)
 		return nil
 	})
 	if err != nil {
@@ -230,13 +228,13 @@ func TestHolderRefillReservationAllowsChildControlAndTopsUpDelta(t *testing.T) {
 	if err = <-peerResult; err != nil {
 		t.Fatal(err)
 	}
-	if calls != 2 || held != 33554432-59 {
+	if calls != 1 || held != 33554432 {
 		t.Fatalf("double/omitted reserve: calls=%d held=%d", calls, held)
 	}
 	s.mu.Lock()
 	used, remaining := s.used, s.limit-s.used
 	s.mu.Unlock()
-	if used != 412 || remaining != 33554432-21 {
+	if used != 412 || remaining != 450+33554432-412 {
 		t.Fatalf("child/refill accounting: used=%d remaining=%d", used, remaining)
 	}
 }
@@ -342,10 +340,14 @@ func TestHolderInvalidRefillAcceptCannotReplaceAllowance(t *testing.T) {
 // probeParentExchange supplies a fixed wire probe and an independent replacement
 // allowance. It exercises the channel, not holder presentation or token policy.
 func probeParentExchange(s *Session, ctx, caller context.Context, hello ardp.Hello, present func(context.Context, ardp.Hello) ([]byte, error), holds ...func(context.Context, uint64) error) error {
+	var capacity []func(context.Context, uint64) (func(bool) error, error)
+	for _, hold := range holds {
+		capacity = append(capacity, func(ctx context.Context, amount uint64) (func(bool) error, error) { return nil, hold(ctx, amount) })
+	}
 	return s.ExchangeParent(ctx, caller, hello.Deadline, 33554432, func(ctx context.Context) (ardp.Frame, error) {
 		raw, err := present(ctx, hello)
 		return ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, raw...)}, err
-	}, holds...)
+	}, capacity...)
 }
 
 type refillDeferredCaller struct {
@@ -441,5 +443,46 @@ func TestTrafficRefillSealRetainsOnlySelectedAdmit(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestRefillExposureAfterExchangeJoins(t *testing.T) {
+	for _, emit := range []bool{false, true} {
+		local, peer := net.Pipe()
+		end := time.Now().Add(3 * time.Second)
+		s := New(t.Context(), local, end, 1000, nil, false, NewBudget(64<<20), nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		if emit {
+			go func() { _, err := ardp.ReadFrame(peer); cancel(); done <- err }()
+		}
+		var calls int
+		err := s.ExchangeParent(ctx, ctx, end, 32<<20, func(context.Context) (ardp.Frame, error) {
+			return ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, make([]byte, 354)...)}, nil
+		}, func(context.Context, uint64) (func(bool) error, error) {
+			if !emit {
+				cancel()
+			}
+			return func(charged bool) error {
+				calls++
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if charged != emit || s.exchange != nil || s.active != nil {
+					t.Error("exposure decision before join", charged, emit)
+				}
+				return nil
+			}, nil
+		})
+		cancel()
+		_ = peer.Close()
+		_ = s.Close()
+		if emit {
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !errors.Is(err, context.Canceled) || calls != 1 {
+			t.Fatal(emit, calls, err)
+		}
 	}
 }

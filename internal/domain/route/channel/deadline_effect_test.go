@@ -249,13 +249,14 @@ func TestLaneDeadlineBeforePhysicalWritePreservesAllowance(t *testing.T) {
 				expiry := time.Now().Add(time.Second)
 				end := expiry.Add(time.Minute)
 				// Allow the incoming CREDIT and the earlier write in the
-				// concurrent case. Fit exactly one full window on retry.
+				// concurrent case. The retry consumes the original window exactly.
 				concurrent := name == "concurrent credit and refill"
 				width := ardp.MaximumBodySize - ardp.HeaderSize
 				retryCost := uint64(len(payload) + ((len(payload)+width-1)/width)*ardp.HeaderSize)
-				var priorCost uint64
+				var priorCost, increment uint64
 				const seedBytes = 37
 				if concurrent {
+					increment = 32 << 20
 					priorCost = seedBytes + 2*ardp.HeaderSize + 4
 				}
 				s := Prepare(t.Context(), physical, end, retryCost+priorCost, nil, false, NewBudget(4<<20), Handlers{})
@@ -305,7 +306,7 @@ func TestLaneDeadlineBeforePhysicalWritePreservesAllowance(t *testing.T) {
 					if physical.input.Len() != 0 {
 						t.Fatal("earlier write's CREDIT did not reach the reader")
 					}
-					if err := s.replaceRemaining(witness, retryCost); err != nil {
+					if err := s.installBalance(witness, retryCost+increment); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -327,9 +328,9 @@ func TestLaneDeadlineBeforePhysicalWritePreservesAllowance(t *testing.T) {
 				s.mu.Lock()
 				credit, used, available := lane.credit, s.used, s.availableLocked()
 				s.mu.Unlock()
-				if credit != Window || used != priorCost || available != retryCost {
+				if credit != Window || used != priorCost || available != retryCost+increment {
 					t.Errorf("after expiry credit=%d, used=%d, available=%d; want %d, %d, %d",
-						credit, used, available, Window, priorCost, retryCost)
+						credit, used, available, Window, priorCost, retryCost+increment)
 				}
 				if err := lane.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
 					t.Fatal(err)
@@ -353,8 +354,8 @@ func TestLaneDeadlineBeforePhysicalWritePreservesAllowance(t *testing.T) {
 				s.mu.Lock()
 				credit, used, available = lane.credit, s.used, s.availableLocked()
 				s.mu.Unlock()
-				if credit != 0 || used != priorCost+retryCost || available != 0 {
-					t.Errorf("after retry credit=%d, used=%d, available=%d; want 0, %d, 0", credit, used, available, priorCost+retryCost)
+				if credit != 0 || used != priorCost+retryCost || available != increment {
+					t.Errorf("after retry credit=%d, used=%d, available=%d; want 0, %d, %d", credit, used, available, priorCost+retryCost, increment)
 				}
 			})
 		})

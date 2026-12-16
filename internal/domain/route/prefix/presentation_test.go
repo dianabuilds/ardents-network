@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
@@ -75,5 +77,13 @@ func TestParentPresentationRefusesWrongPurposeAndTokenBeforeOutput(t *testing.T)
 				t.Fatal("pre-effect refusal retired the original parent")
 			}
 		})
+	}
+}
+
+func TestOnlyLocalAllocationBeforePresentation(t *testing.T) {
+	for _, err := range []error{admission.ErrStockUnavailable, admission.ErrForwardIssuanceExhausted, admission.ErrControlIssuanceExhausted} {
+		if !localAllocationOnly(errors.Join(err)) || localAllocationOnly(errors.Join(err, context.Canceled)) || localAllocationOnly(errors.New(err.Error())) || localAllocationOnly(errors.Join(err, errors.New("cleanup"))) {
+			t.Fatal(err)
+		}
 	}
 }

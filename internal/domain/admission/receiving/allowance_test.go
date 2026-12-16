@@ -8,15 +8,27 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/receiving"
 )
 
-func TestAllowancePreservesOriginalDeadlineAndReplacesRemaining(t *testing.T) {
+func TestAllowancePreservesOriginalDeadlineAndCarriesRemaining(t *testing.T) {
 	now := time.Unix(1800000100, 0)
 	a, err := receiving.NewAllowance(admission.ForwardClass, now, now.Add(time.Minute), now.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, err := a.Replenish(now.Add(time.Second), 1)
-	if err != nil || b.Bytes() != 32<<20 || b.Deadline() != now.Add(time.Minute) {
+	if err != nil || b.Bytes() != (32<<20)+1 || b.Deadline() != now.Add(time.Minute) {
 		t.Fatalf("refill=%+v err=%v", b, err)
+	}
+	if _, err := b.Replenish(now.Add(2*time.Second), b.Bytes()); err == nil {
+		t.Fatal("accepted more than one unused denomination")
+	}
+	full, err := b.Replenish(now.Add(2*time.Second), 32<<20)
+	if err != nil || full.Bytes() != 64<<20 || full.Deadline() != a.Deadline() {
+		t.Fatal("wrong maximum balance", full, err)
+	}
+	for _, left := range []uint64{(32 << 20) + 1, ^uint64(0)} {
+		if _, err := full.Replenish(now.Add(3*time.Second), left); err == nil {
+			t.Fatal("invalid balance", left)
+		}
 	}
 	if _, err = a.Replenish(now, 0); err == nil {
 		t.Fatal("resurrected exhausted allowance")

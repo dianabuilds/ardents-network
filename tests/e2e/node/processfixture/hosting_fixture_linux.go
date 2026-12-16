@@ -18,8 +18,7 @@ func ProcessBudget(t testing.TB) string {
 // ProcessBudgetWithCapacity provisions multiple simultaneous role reservations when required.
 func ProcessBudgetWithCapacity(t testing.TB, capacity uint64) string {
 	t.Helper()
-	root := filepath.Join(TempDir(t), "budget")
-	start := time.Now().UTC().Truncate(time.Hour)
+
 	// Route fixtures use 127.0.0.1; the interface name is a host fact.
 	interfaces, err := net.Interfaces()
 	if err != nil {
@@ -48,7 +47,20 @@ func ProcessBudgetWithCapacity(t testing.TB, capacity uint64) string {
 	if loopback == "" {
 		t.Fatal("invalid environment: 127.0.0.1 loopback interface unavailable")
 	}
-	if err := hosting.Initialize(root, hosting.Policy{Provider: "Route process test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: capacity, Directions: "tx+rx", Interfaces: []string{loopback}, LowWatermarkBytes: 1000}); err != nil {
+	return processBudgetOn(t, capacity, []string{loopback})
+}
+
+// ProcessBudgetOnPair observes both pre-isolated arms for the managed JOIN test.
+func ProcessBudgetOnPair(t testing.TB, capacity uint64) string {
+	t.Helper()
+	return processBudgetOn(t, capacity, []string{"edge0", "edge1"})
+}
+
+func processBudgetOn(t testing.TB, capacity uint64, interfaces []string) string {
+	t.Helper()
+	root := filepath.Join(TempDir(t), "budget")
+	start := time.Now().UTC().Truncate(time.Hour)
+	if err := hosting.Initialize(root, hosting.Policy{Provider: "Route process test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: capacity, Directions: "tx+rx", Interfaces: interfaces, LowWatermarkBytes: 1000}); err != nil {
 		t.Fatal(err)
 	}
 	return root

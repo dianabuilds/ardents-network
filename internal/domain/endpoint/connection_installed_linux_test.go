@@ -487,6 +487,16 @@ func runInstalledConnectionText(t *testing.T, carrier transport.CarrierProfile, 
 }
 
 func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfile, timing string) {
+	runInstalledExchange(t, carrier, timing, nil)
+}
+
+func runInstalledExchange(t *testing.T, carrier transport.CarrierProfile, timing string, group *readerGroup) {
+	var releaseSetup func()
+	if group != nil {
+		group.setup.Lock()
+		releaseSetup = sync.OnceFunc(group.setup.Unlock)
+		defer releaseSetup()
+	}
 	setupHandoff := timing == "setup-handoff"
 	if setupHandoff {
 		timing = ""
@@ -546,7 +556,7 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 	var expectedPublisherClose error
 	var expectedSourceClose, expectedPublicationClose error
 	f, reservations, certificates := installedPublisherNetwork(t, carrier, sourceLoss || publisherSourceLoss)
-	receiverEvidence := &installedReceiverEvidence{verifyReopen: reopen}
+	receiverEvidence := &installedReceiverEvidence{verifyReopen: reopen, cohort: group}
 	var smoke *installedRecoverySpends
 	if timing == acceptedRequestRecovery {
 		smoke = &installedRecoverySpends{}
@@ -578,7 +588,11 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 	} else {
 		plan, target = installedPublisherInstance(t, f.profile.NetworkID)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
+	limit := 75 * time.Second
+	if group != nil {
+		limit = 10 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
 	defer cancel()
 	var observationDelay func()
 	var armObservation, releaseObservation func()
@@ -691,9 +705,24 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 		}
 	})
 	root := t.TempDir()
-	end := time.Now().Add(65 * time.Second).UTC().Truncate(time.Second)
+	var prepared, publisherStock *stock.Owner
+	var releaseSlot func()
+	budget := processfixture.ProcessBudget
+	lifetime := 65 * time.Second
+	if group != nil {
+		budget = group.guestBudget
+		lifetime = admission.RegistrationClass.Lifetime()
+		publisherStock = installedConnectionPublisherStock(t, publisherNetwork)
+		prepared = installedReaderStock(t, readerNetwork, 6, false, false)
+		releaseSetup()
+		group.await(t, ctx, &group.prepared, group.ready)
+		group.slots <- struct{}{}
+		releaseSlot = sync.OnceFunc(func() { <-group.slots })
+		defer releaseSlot()
+	}
+	end := time.Now().Add(lifetime).UTC().Truncate(time.Second)
 	routePlan := funding.Declaration{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "introduction"),
-		SourceInteriorRoot: filepath.Join(root, "source"), ResponderInteriorRoot: filepath.Join(root, "responder"), HostingRoot: processfixture.ProcessBudget(t),
+		SourceInteriorRoot: filepath.Join(root, "source"), ResponderInteriorRoot: filepath.Join(root, "responder"), HostingRoot: budget(t),
 		Domain: 4, Deadline: end, Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 	publisherAuthority := publisherNetwork.authority
 	if controlGate != nil && controlGate.role == "publisher" {
@@ -723,7 +752,10 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 			return view, err
 		}
 	}
-	published, err := endpointpublisher.Open(publisherOperation.Context(), plan, routePlan.Plan(), fundingAuthority(publisherAuthority), installedConnectionPublisherStock(t, publisherNetwork, parentLoss, publisherSourceLoss, recoveryStock), publisherOperation)
+	if publisherStock == nil {
+		publisherStock = installedConnectionPublisherStock(t, publisherNetwork, parentLoss, publisherSourceLoss, recoveryStock)
+	}
+	published, err := endpointpublisher.Open(publisherOperation.Context(), plan, routePlan.Plan(), fundingAuthority(publisherAuthority), publisherStock, publisherOperation)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -790,7 +822,22 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 	if publisherObservation {
 		readerObservation = nil
 	}
+	var expiry *time.Timer
+	if group != nil {
+		releaseSlot()
+		group.await(t, ctx, &group.published, group.start)
+		expiry = time.AfterFunc(60*time.Second, cancel)
+		defer expiry.Stop()
+	}
 	readerEnd := end.Add(-5 * time.Second)
+	// Each worker starts before the cohort barrier. Its original authority
+	// can therefore end before the later Publication window.
+	if group != nil {
+		if bound, ok := readerOperation.Context().Deadline(); ok && readerEnd.After(bound) {
+			group.bounded.Add(1)
+			readerEnd = bound.UTC().Truncate(time.Second)
+		}
+	}
 	if authorityFault == "deadline" {
 		readerEnd = time.Now().Add(15 * time.Second).UTC().Truncate(time.Second)
 	}
@@ -800,7 +847,7 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 	}
 	source := installedConnectionInitiatorObserved(t, readerNetwork, readerOperation, link, readerEnd, readerObservation, installedReaderRecoveryStock{
 		expectCancellation: expectedCancellation, loseSource: sourceLoss, separateSource: sourceLoss || publisherSourceLoss,
-		reserveSource: recoveryStock, exhausted: stockLoss, expectedClose: sourceExpectedClose})
+		reserveSource: recoveryStock, exhausted: stockLoss, expectedClose: sourceExpectedClose, prepared: prepared, cohort: group})
 	// This Text-worker qualification uses the same bounded record profile on
 	// both sides. The ordinary CLI byte stream has its own installed profile.
 	const textDirectionalLimit = 4 << 20
@@ -824,6 +871,9 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 	defer cancelSetupCaller()
 	go func() {
 		stream, err := publisher.NextStream(setupCaller, publisherContract)
+		if group != nil && err != nil && setupCaller.Err() == nil {
+			t.Log("Publisher acquisition failed", err)
+		}
 		incoming <- accepted{stream, err}
 	}()
 	waited := false
@@ -845,6 +895,9 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 			t.Error(err)
 		}
 	})
+	if expiry != nil && !expiry.Stop() {
+		t.Fatal("Reader setup expired")
+	}
 	peer := <-incoming
 	waited = true
 	if peer.err != nil || peer.stream == nil {
@@ -879,6 +932,11 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 			}
 		}
 	})
+	if group != nil {
+		wait, stop := context.WithTimeout(ctx, 25*time.Second)
+		defer stop()
+		group.await(t, wait, &group.authenticated, group.connected)
+	}
 	if setupHandoff {
 		// Both authentications have transferred their original JOINs. Reader's
 		// setup caller is already canceled by AuthenticateInitial's return;
@@ -1285,6 +1343,9 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 		t.Fatal("one original Text request", err)
 	}
 	defer result.Close()
+	if group != nil {
+		group.delivered.Add(1)
+	}
 	if err := readerOperation.CheckReader(); err != nil {
 		t.Fatal("original Reader retired before Source join", err)
 	}
@@ -1373,7 +1434,9 @@ func runInstalledConnectionTextLoss(t *testing.T, carrier transport.CarrierProfi
 				injectedJoinMu.Unlock()
 				t.Log("retained actual original receiving peer retirement after attachment interruption", err)
 			} else {
-				t.Fatal("original receiving join", err)
+				t.Fatalf("original receiving join acceptedPeerOnly=%t peerOnly=%t closed=%t timeout=%t canceled=%t: %v",
+					server.PeerRetirementOnly(), transport.IsPeerRetirementCause(err),
+					errors.Is(err, net.ErrClosed), errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, context.Canceled), err)
 			}
 		}
 	}
@@ -1435,6 +1498,8 @@ func installedConnectionPublisherStock(t *testing.T, f *networkAdmissionFixture,
 }
 
 type installedReaderRecoveryStock struct {
+	cohort             *readerGroup
+	prepared           *stock.Owner
 	expectCancellation bool
 	loseSource         bool
 	separateSource     bool
@@ -1455,47 +1520,9 @@ func installedConnectionInitiatorObserved(t *testing.T, f *networkAdmissionFixtu
 	if separateSource {
 		exclusions = []route.Member{{NodeID: [32]byte{14}}, {NodeID: [32]byte{15}}}
 	}
-	holder := routePermissionStock(t, f, admission.AllocationUser, [3]uint32{4, forwardLimit, 0})
-	var forwards, controls []token.ClosedTokenContext
-	challenge := func(id byte, class uint8) token.ClosedTokenContext {
-		return token.ClosedTokenContext{NetworkID: f.profile.NetworkID, ProfileDigest: f.profile.Digest,
-			IssuerNodeID: f.profile.IssuerNodeID, ReceiverNodeID: [32]byte{id}, ReceiverDutyGeneration: 9,
-			Class: class, WindowStart: time.Now().UTC().Truncate(time.Hour)}
-	}
-	forwardNodes := []byte{12, 13, 14, 15, 41, 41}
-	if separateSource {
-		forwardNodes = []byte{12, 13, 18, 19, 41, 41}
-	}
-	for _, id := range forwardNodes {
-		forwards = append(forwards, challenge(id, 2))
-	}
-	if reserveSource {
-		for _, id := range forwardNodes[:4] {
-			forwards = append(forwards, challenge(id, 2))
-		}
-	}
-	for range 2 {
-		controls = append(controls, challenge(17, 1), challenge(25, 1))
-	}
-	for i, challenges := range [][]token.ClosedTokenContext{forwards, controls} {
-		attempt, err := holder.Begin(stock.IssuanceIntent{Challenges: challenges, Bootstrap: true, Deadline: f.profile.NotAfter,
-			Selection: stock.ExchangeBinding{ID: [32]byte{byte(91 + i)}, ProfileDigest: f.profile.Digest}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _, err := attempt.Request()
-		if err != nil {
-			t.Fatal(err)
-		}
-		issued := issuer.IssueCurrent(t.Context(), f.plan, raw, quota.Bootstrap, func() (admission.AuthorityFacts, time.Time, error) {
-			return f.authority.Issuer(f.plan.KeyBinding.Signer)
-		})
-		if issued.Outcome != "issued-offline" {
-			t.Fatal("finite Reader fixture issuance refused", issued.Outcome)
-		}
-		if err := attempt.Complete(issued.Response, nil); err != nil {
-			t.Fatal(err)
-		}
+	holder := recovery.prepared
+	if holder == nil {
+		holder = installedReaderStock(t, f, forwardLimit, separateSource, reserveSource)
 	}
 	root := t.TempDir()
 	installation, err := selection.OpenInstallation(selection.InstallationConfig{EntryRoot: filepath.Join(root, "entry"), Current: f.current, Exclusions: exclusions})
@@ -1516,7 +1543,11 @@ func installedConnectionInitiatorObserved(t *testing.T, f *networkAdmissionFixtu
 			t.Error(err)
 		}
 	})
-	hostingRoot := processfixture.ProcessBudget(t)
+	budgetFor := processfixture.ProcessBudget
+	if recovery.prepared != nil {
+		budgetFor = recovery.cohort.guestBudget
+	}
+	hostingRoot := budgetFor(t)
 	budget, err := hosting.Open(hostingRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -1605,5 +1636,103 @@ func TestInstalledConnectionDurableReopenTCP(t *testing.T) {
 	}
 	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP} {
 		t.Run(string(carrier), func(t *testing.T) { runInstalledConnectionTextLoss(t, carrier, "durable-reopen") })
+	}
+}
+
+func installedReaderStock(t *testing.T, f *networkAdmissionFixture, forwardLimit uint32, separateSource, reserveSource bool) *stock.Owner {
+	holder := routePermissionStock(t, f, admission.AllocationUser, [3]uint32{4, forwardLimit, 0})
+	var forwards, controls []token.ClosedTokenContext
+	challenge := func(id byte, class uint8) token.ClosedTokenContext {
+		return token.ClosedTokenContext{NetworkID: f.profile.NetworkID, ProfileDigest: f.profile.Digest,
+			IssuerNodeID: f.profile.IssuerNodeID, ReceiverNodeID: [32]byte{id}, ReceiverDutyGeneration: 9,
+			Class: class, WindowStart: time.Now().UTC().Truncate(time.Hour)}
+	}
+	forwardNodes := []byte{12, 13, 14, 15, 41, 41}
+	if separateSource {
+		forwardNodes = []byte{12, 13, 18, 19, 41, 41}
+	}
+	for _, id := range forwardNodes {
+		forwards = append(forwards, challenge(id, 2))
+	}
+	if reserveSource {
+		for _, id := range forwardNodes[:4] {
+			forwards = append(forwards, challenge(id, 2))
+		}
+	}
+	for range 2 {
+		controls = append(controls, challenge(17, 1), challenge(25, 1))
+	}
+	for i, challenges := range [][]token.ClosedTokenContext{forwards, controls} {
+		attempt, err := holder.Begin(stock.IssuanceIntent{Challenges: challenges, Bootstrap: true, Deadline: f.profile.NotAfter,
+			Selection: stock.ExchangeBinding{ID: [32]byte{byte(91 + i)}, ProfileDigest: f.profile.Digest}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _, err := attempt.Request()
+		if err != nil {
+			t.Fatal(err)
+		}
+		issued := issuer.IssueCurrent(t.Context(), f.plan, raw, quota.Bootstrap, func() (admission.AuthorityFacts, time.Time, error) {
+			return f.authority.Issuer(f.plan.KeyBinding.Signer)
+		})
+		if issued.Outcome != "issued-offline" {
+			t.Fatal("finite Reader fixture issuance refused", issued.Outcome)
+		}
+		if err := attempt.Complete(issued.Response, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return holder
+}
+
+// The guest driver validates lo before systemd restricts address families.
+func (g *readerGroup) guestBudget(t testing.TB) string {
+	if g.root != "" {
+		return g.root
+	}
+	root := filepath.Join(t.TempDir(), "budget")
+	start := time.Now().UTC().Truncate(time.Hour)
+	if err := hosting.Initialize(root, hosting.Policy{Provider: "Route process test", Start: start, End: start.Add(2 * time.Hour), Unit: "MiB", Quantity: g.capacity, Directions: "tx+rx", Interfaces: []string{"lo"}, LowWatermarkBytes: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestInstalledServiceReaders(t *testing.T) {
+	for _, carrier := range []transport.CarrierProfile{transport.ClosedCarrierTCP, transport.ClosedCarrierQUIC} {
+		t.Run(string(carrier), func(t *testing.T) {
+			for _, profile := range []struct {
+				name     string
+				capacity uint64
+			}{
+				{"provider", 100 * readerCount},
+				{"base", 100},
+				{"shared", 100 + (20*readerCount*512000+(1<<20)-1)/(1<<20)},
+			} {
+				t.Run(profile.name, func(t *testing.T) {
+					runReaderGroup(t, profile.capacity, profile.name == "provider", func(t *testing.T, g *readerGroup) { runInstalledExchange(t, carrier, "", g) })
+				})
+			}
+		})
+	}
+}
+
+// Run after every subtest and its cleanup, with a fresh handle on the
+// original journal. Each process handle closes before this inspection.
+func (g *readerGroup) inspectProvider(t *testing.T) {
+	budget, err := hosting.Open(g.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	observed, err := budget.Observe(ctx)
+	if err := errors.Join(err, budget.Close()); err != nil {
+		t.Fatal(err)
+	}
+	g.used, g.held = observed.UsedBytes, observed.ReservedBytes
+	if g.used == 0 || g.held != 0 || observed.Protect || observed.Drain || g.used+observed.RemainingBytes != g.capacity<<20 {
+		t.Error("incomplete provider settlement")
 	}
 }

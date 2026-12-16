@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"github.com/dianabuilds/ardents-network/tests/e2e/node/processfixture"
+	"os"
 	"os/exec"
+	"syscall"
 	"testing"
 )
 
@@ -16,7 +18,21 @@ type routeBootstrapPeer struct {
 
 func startRouteBootstrapPeer(t *testing.T, binary, config string) *routeBootstrapPeer {
 	t.Helper()
+	return startReceiver(t, binary, config, false)
+}
+func startReceiver(t *testing.T, binary, config string, managed bool) *routeBootstrapPeer {
+	t.Helper()
 	peer := &routeBootstrapPeer{command: exec.CommandContext(t.Context(), binary, "route", "receive", "--config", config)}
+	if managed {
+		dup, err := syscall.Dup(4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signal := os.NewFile(uintptr(dup), "line revoke")
+		defer signal.Close()
+		peer.command.ExtraFiles = []*os.File{signal}
+		peer.command.Args = append(peer.command.Args, "--line-stop")
+	}
 	out, err := peer.command.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

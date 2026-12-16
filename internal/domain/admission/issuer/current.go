@@ -42,7 +42,7 @@ func IssueCurrent(ctx context.Context, p Plan, raw []byte, kind quota.Kind, obse
 	}
 	if r.Response != nil {
 		current, at, err := observe()
-		if err != nil || current != o.state.initial || current.ValidateAt(at) != nil || at.Before(o.state.lastIssueAt) || !request.IssuableAt(at) || ctx.Err() != nil {
+		if err != nil || !o.state.acceptsObservation(&current, at, o.state.lastIssueAt) || !request.IssuableAt(at) || ctx.Err() != nil {
 			clear(r.Response)
 			r.Response = nil
 			r.Phase = "authority"

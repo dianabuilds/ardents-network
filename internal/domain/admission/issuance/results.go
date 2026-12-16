@@ -37,23 +37,22 @@ type savedResult struct {
 	checked       time.Time
 }
 type resultState struct {
-	mu                  sync.Mutex
-	root                *os.Root
-	path                string
-	identity            os.FileInfo
-	files               map[string]os.FileInfo
-	lock                *os.File
-	store               Store
-	binding             quota.LedgerBinding
-	pinnedBindingDigest [32]byte // immutable binding digest, computed once at open (audit AD-3)
-	header, tail        [32]byte
-	floor               uint64
-	size                int64
-	signatures          int
-	records             map[[32]byte]savedResult
-	closed              bool
-	failure, closeErr   error
-	fault               func(string) error
+	mu                sync.Mutex
+	root              *os.Root
+	path              string
+	identity          os.FileInfo
+	files             map[string]os.FileInfo
+	lock              *os.File
+	store             Store
+	verifier          quota.BatchVerifier
+	header, tail      [32]byte
+	floor             uint64
+	size              int64
+	signatures        int
+	records           map[[32]byte]savedResult
+	closed            bool
+	failure, closeErr error
+	fault             func(string) error
 }
 
 // ResultStore copies share one transaction owner, lease and terminal lifecycle.
@@ -118,21 +117,20 @@ func (r ResultStore) Issue(ctx context.Context, c quota.DebitConfirmation, now t
 	if !valid {
 		return nil, false, ErrInvalid
 	}
-	digest, err := quota.BindingDigest(b)
-	if err != nil || digest != s.bindingDigest() {
+	if !s.verifier.Matches(b) {
 		return nil, false, ErrInvalid
 	}
 	if now.Nanosecond() != 0 || now.Unix() < 0 || now.Before(checked) || uint64(now.Unix()) < s.floor {
 		return nil, false, ErrValidity
 	}
-	id, count, outcome := quota.ValidateBatch(ctx, raw, b, now)
+	id, count, outcome := s.verifier.ValidateBatch(ctx, raw, now)
 	if outcome != admission.Accepted {
 		if outcome == admission.Canceled {
 			return nil, false, ctx.Err()
 		}
 		return nil, false, ErrValidity
 	}
-	if err = s.check(); err != nil {
+	if err := s.check(); err != nil {
 		s.failure = err
 		return nil, false, ErrUncertain
 	}
@@ -196,8 +194,6 @@ func (s *resultState) advanceFloor(now uint64) error {
 	return nil
 }
 
-func (s *resultState) bindingDigest() [32]byte { return s.pinnedBindingDigest }
-
 // Check observes original result-root custody before a new debit; no result
 // or quota authority is minted, and observed storage loss remains terminal.
 func (r ResultStore) Check() error {
@@ -228,6 +224,7 @@ func (r ResultStore) Close() error {
 	if !s.closed {
 		s.closed = true
 		s.closeErr = errors.Join(s.failure, s.check(), releaseLock(s.lock), s.root.Close())
+		s.records = nil
 	}
 	return s.closeErr
 }

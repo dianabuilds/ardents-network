@@ -16,6 +16,8 @@ var (
 // State retains both directions and the exact current exchange of Terminal
 // records. The caller serializes all transitions under the logical Stream lock.
 type State struct {
+	line                   TerminalBarrier
+	lineArmed              bool
 	send                   *sendLedger
 	receive                *receiveLedger
 	terminal               *terminalExchange

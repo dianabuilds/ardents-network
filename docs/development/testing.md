@@ -3032,6 +3032,30 @@ Neither category substitutes for the other.
 | Actual public refill and paired JOIN: signed/current Network, durable Stock/spend, real Hosting and TCP/TLS | `internal/domain/node/receive/forwarding_refill_linux_test.go`, `tests/e2e/routeprocess/route_join_linux_test.go` and their real command fixtures; Linux durable composition prerequisites remain explicit |
 | Prefix original-generation retention: idle retirement of a stopped terminal borrower waits for its physical join before parent readers and resource return, preserves its late failure and repeated result | `internal/domain/route/prefix/borrowing_test.go`; controlled borrower completion with actual parent pipe readers. No successful authority or Registration is supplied. The actual Prefix mechanics and these tests are portable on Windows and Linux; Prefix is the actual generation owner |
 
+The additional managed variant of `TestRoutePairedJoinCarriesPaidBytes`
+requires `ARDENTS_TEST_MANAGED_PAIR=fresh`, a single selected Carrier
+per invocation and a fresh isolated Linux pair as specified by
+[Hosting](../technical/successor-hosting-budget.md#fresh-managed-period).
+Give the test the consumed-readiness stop pipe on 4 and its private
+419364864-byte work port on 5. All ten receivers inherit the stop signal.
+The recipient sends its 32 KiB reply only after reading request EOF.
+Both the ordinary and managed cases require complete acknowledgement.
+`TestCrossedEOFUsesReceiptToArmLine` checks the simultaneous case.
+`TestCancelBlockedTerminalWait` interrupts a stalled group drain.
+The launcher waits for physical exit and checks the reopened journal.
+Exercise both transports separately and inject loss of the guard during
+Data. Require a failed transfer and full retained coverage on loss.
+Ordinary loopback coverage remains required. Neither profile authenticates
+a Service. `TestPhysicalUsersDrainAndJoin` covers the 1/16/64 consumer
+barrier independently of the number of network transfers.
+`TestLinePlanProtectsGroupCompletionInsideFixedLimit` checks that changing
+the group size preserves the same physical ceiling and rejects even one
+extra egress byte at the boundary. For concurrent Carrier checks, record
+the aggregate work and terminal limits, accepted bytes and quota state
+separately. Include an undersized terminal control. On exhaustion require
+failure with full coverage retained in the reopened journal. A successful
+single-user close gives no bound on concurrent transport traffic.
+
 These are behavior-owner links, not a second task ledger or an installed
 qualification claim. Test filenames follow their rule owner when extraction
 changes its package. A mechanically injected failure establishes the named
@@ -4541,3 +4565,44 @@ harnesses call the moved implementation. `route_composition_linux_test.go` adapt
 only test-local names to those genuine handles, retaining original registration
 objects for cross-domain tests. Installed worker/Service qualification still uses
 its separately selected environment; a portable refusal cannot replace it.
+
+### Synchronized installed Service readers
+
+The optional [KVM profile](../../tests/qualification/service-readers/check.sh)
+runs from the repository root with Bash, a Carrier (`tcp-tls` or
+`quic`) and a budget profile. The `base` control retains 100 MiB. The
+`shared` control uses the installed journey formula of 100 MiB plus 20 times
+the combined offered payload, rounded up to MiB (725 MiB total). Each runs
+in a separate guest and must pass independently. Both count receiver
+reservation refusals and accepted and denied JOIN presentations.
+The `provider` profile uses a single 6400 MiB journal (100 MiB per offered
+pair pooled before startup), reopened after all cleanup to check measured
+use, available bytes and zero held bytes. The `[provider-kvm]` marker selects
+this profile alone, with three fresh guests per Carrier. All six jobs must
+pass in the same attempt. A retry remains a separate result. This series
+cannot qualify either separate-root control. It requires an Ubuntu amd64 runner with KVM access and the VM tools
+from `make tools-install TEST_VM_TOOLS_ONLY=1`. The KVM guest uses the runner CPU model and a read-only virtio seed disk.
+The guest driver has a dedicated serial port separate from the boot
+console and login prompt. Both logs stay on the disposable runner.
+The Service driver verifies and reads
+its files on the mounted seed directly. Failure to start the cohort within
+180 seconds fails the job. The full guest deadline remains 2100 seconds.
+The Service readers workflow
+also accepts an explicit `[service-kvm]` commit marker on the candidate branch
+before manual dispatch becomes available. It has no release or gate authority.
+
+A disposable four-vCPU guest runs one Endpoint test process under the packaged
+confinement with private temporary roots and separate installed worker jobs.
+The guest validates loopback before confinement. Each of 64 pairs prepares
+its own Network, stock and receiver set on that shared interface. Only the
+base and shared controls use independent Hosting journals. Publication concurrency is four. All Readers start together after
+publication. Both sides must authenticate within a 25-second cohort window
+from the first authenticated pair before any Application request proceeds.
+Reader setup retains its 60-second bound. Each pair verifies 512000 response
+bytes, independent terminal completion and joined cleanup. A missing pair,
+guest result or test failure fails the profile. Only aggregate counts leave
+the runner. Error counts measure matching journal lines and may overlap.
+
+This measures prepared Reader concurrency in one guest. Cold simultaneous
+issuance, separate installed Endpoint managers, managed line isolation and
+sustained refill throughput require separate evidence.

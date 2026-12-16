@@ -302,7 +302,7 @@ Store authority, Publication readiness or complete Service integration.
 
 ## Forwarding-parent replenishment
 
-This boundary implements the existing [ADR-0085](../adr/0085-bound-forwarding-replenishment.md)
+This boundary implements the existing [ADR-0141](../adr/0141-carry-forward-paid-bytes.md)
 and [byte-accounting contract](../technical/protected-route-protocol.md#flow-control-and-scheduling).
 It adds no quota, retry, threshold, idle maintenance or deadline policy.
 The admitted forwarding parent is the consistency owner: its immutable HELLO,
@@ -319,7 +319,7 @@ regression or evidence of complete Route delivery.
 
 Route checks the exact admitted forwarding state before any refill callback,
 Hosting reservation or token spend. Only a complete class-2 ADMIT on lane zero
-is eligible. Dedicated JOIN, Registration, other terminal purposes, outer Node
+is eligible. Registration, other terminal purposes, outer Node
 Carriers, restricted bootstrap channels and child lanes gain no such right.
 The caller retains its original live prefix and current selected recipient;
 fresh stock is durably marked before token bytes leave. Only requested work
@@ -329,10 +329,10 @@ Debit all 371 bytes of the ADMIT header/body from the old parent allowance
 before its effect, with a positive remaining reserve as required by Admission.
 Verify the genuine token and reserve actual additional Hosting work capacity
 and any termination capacity not already held before durable spend. After
-successful spend and currentness checks, replace remaining reserve with exactly
-32 MiB. Keep cumulative usage and all concurrent input/output debits accounted
-at one explicit transition; do not implement this by adding 32 MiB or resetting
-usage history. The matching lane-zero ACCEPT and all following traffic are
+successful spend and currentness checks, add exactly 32 MiB to a positive
+post-ADMIT balance of at most 32 MiB. Keep cumulative usage, outstanding
+holds and all concurrent input/output debits accounted at one transition.
+The matching lane-zero ACCEPT and all following traffic are
 also charged. Refill does not alter child lanes, credit windows, peer, purpose,
 selection, original deadline or another hop's allowance.
 
@@ -347,8 +347,9 @@ explicit; no deadline extension, refund or resurrection follows.
 
 Each returned Admission Grant and Hosting reservation has an explicit owner
 until that parent's physical borrowers join. Preserve the original live Grant
-required by Refill. Successful refill must not drop the new Grant: the current
-retirement adapter returns only callbacks whose release was requested. Refused
+required by Refill. Keep each distinct release obligation. Hosting
+aggregates the additional work on one retained handle per original channel.
+Refused
 post-reservation work must follow the same joined return path. Do not release
 capacity early, refund a token, reopen a budget root, multiply a provider period
 or indefinitely accumulate completed control attempts. Bound retained active
@@ -370,7 +371,7 @@ and prove the same channel can carry real child traffic after refill. Exercise
 wrong class/purpose/lane and exhausted parent before reservation/spend; replay,
 State change or expiry during I/O; actual capacity refusal; loss of ACK after
 spend and reopen without refund; cancellation and late physical failure; repeated
-Close and exactly-once release after all children join. Forbidden JOIN refill
+Close and exactly-once release after all children join. Refill before JOIN pairing or on the wrong lane
 remains a negative integration control. Use signed Network, genuine tokens and
 separate durable roots on both Carriers and compiled real consumers, followed by
 full regression of all new owners and the required repository gates.
@@ -491,10 +492,10 @@ EOF closes one direction; CLOSE stops effects and joins both directions.
 Received bytes survive a following raw transport EOF within original bounds,
 then end with unexpected closure unless an inner verified CLOSE was received.
 
-Later ADMIT is forbidden on JOIN, including lane zero. Check channel eligibility
-before requesting a Hosting refill or spending a token. Receiving.Refill remains
-available only for the accepted forwarding-parent contract under ADR-0085.
-The old positive JOIN-replenishment test is not an invariant for the new owner.
+Only a paired data JOIN may refill its own side on lane zero under
+[ADR-0141](../adr/0141-carry-forward-paid-bytes.md). Check eligibility
+before requesting Hosting capacity or spending a token. Neither the opposite
+side nor a new JOIN inherits the remaining bytes.
 
 Source JOIN and capsule submission run concurrently after their independent
 stocks/presentations are prepared and durably marked. This orchestration belongs

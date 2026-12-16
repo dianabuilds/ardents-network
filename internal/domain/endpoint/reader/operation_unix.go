@@ -67,7 +67,7 @@ type preparedRead struct {
 	result        error
 }
 
-func (read *readerOperation) prepare(plan funding.Plan, authority funding.Authority, holder *stock.Owner, target string, shared *funding.Parents, route *readerRoute, replay *connection.ReplayBudget) (_ *preparedRead, result error) {
+func (read *readerOperation) prepare(plan funding.Plan, authority funding.Authority, holder *stock.Owner, target string, shared *funding.Parents, route *readerRoute, replay *connection.ReplayBudget, line connection.TerminalBarrier) (_ *preparedRead, result error) {
 	pending := &preparedRead{read: read, route: route}
 	defer func() {
 		if result != nil {
@@ -90,7 +90,11 @@ func (read *readerOperation) prepare(plan funding.Plan, authority funding.Author
 	pending.releaseSource = release
 	joined := make(chan struct{})
 	stop := context.AfterFunc(setup, func() { defer close(joined); _ = release() })
-	pending.service, err = source.OpenStream(read.contract)
+	if line != nil {
+		pending.service, err = source.OpenManagedStream(read.contract, line)
+	} else {
+		pending.service, err = source.OpenStream(read.contract)
+	}
 	if !stop() {
 		<-joined
 	}

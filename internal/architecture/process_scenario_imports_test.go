@@ -53,7 +53,7 @@ func processScenarioImport(source, dependency, local string, localImport bool) i
 				local == "internal/domain/admission/token" || local == "internal/domain/endpoint/funding" || local == "internal/domain/endpoint/session" || local == "internal/domain/hosting" ||
 				local == "internal/domain/network" || local == "internal/domain/network/epoch" || local == "internal/domain/network/state" || local == "tests/epochfixture/network")
 		case "tests/e2e/routeprocess/route_join_linux_test.go":
-			return explicitImportResult(local == "internal/domain/admission" || local == "internal/domain/admission/quota" || local == "internal/domain/admission/stock" ||
+			return explicitImportResult(local == "internal/domain/connection/wire" || local == "internal/domain/admission" || local == "internal/domain/admission/quota" || local == "internal/domain/admission/stock" ||
 				local == "internal/domain/admission/token" || local == "internal/domain/endpoint/funding" || local == "internal/domain/endpoint/session" ||
 				local == "internal/domain/hosting" || local == "internal/domain/network" || local == "internal/domain/network/epoch" || local == "internal/domain/network/state" || local == "tests/epochfixture/network")
 		case "tests/e2e/routeprocess/route_descriptor_linux_test.go":

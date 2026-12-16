@@ -58,11 +58,7 @@ func (vault *Vault) issueAdmissionPermission(ctx context.Context, operation Oper
 	}
 	now := vault.now().UTC().Truncate(time.Hour)
 	request, err := allocation.Prepare(operation.AdmissionRequest, operation.Expected.Network, now)
-	if err != nil {
-		return Receipt{}, ErrInvalid
-	}
-	decoded, err := admission.DecodePermissionRequest(operation.AdmissionRequest)
-	if err != nil || sha256.Sum256(decoded.AuthorityKey[:]) != operation.Expected.IDCommitment {
+	if err != nil || !request.MatchesAuthority(operation.Expected.IDCommitment) {
 		return Receipt{}, ErrInvalid
 	}
 	raw, err := vault.readVaultFile(recordPath(vault.records, operation.RecordID), maximumEnvelopeBytes)

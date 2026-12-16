@@ -1,7 +1,6 @@
 package stock
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
@@ -21,7 +20,7 @@ type permission struct {
 	batches     uint8
 	reserved    [3]uint32
 	pending     *batch
-	stock       map[admissiontoken.ClosedTokenContext]*stockEntry
+	stock       map[admissiontoken.ClosedTokenContext][][]byte
 	profile     admission.AuthorityFacts
 	request     admission.PermissionRequest
 	public      []byte
@@ -86,39 +85,25 @@ func newRequestScope(profile admission.AuthorityFacts, now time.Time,
 	return requestScope{profile: profile, window: window, role: role, maxima: maxima}, nil
 }
 
-// retainedRequest returns an exact same-hour request without exposing its
-// retained public backing bytes. An expired owner leaves the caller free to
-// retire it before creating a fresh holder.
-func (perm *permission) retainedRequest(scope requestScope) ([]byte, [32]byte, bool, error) {
-	if !scope.window.Before(perm.request.Permission.NotAfter) {
-		return nil, [32]byte{}, false, nil
-	}
-	if perm.profile != scope.profile || perm.request.Permission.NotBefore != scope.window ||
-		perm.request.Permission.Maxima != scope.maxima {
-		return nil, [32]byte{}, true, errors.New("admission permission request cannot be replaced in its hour")
-	}
-	return bytes.Clone(perm.public), perm.digest, true, nil
-}
-
 func emptyPermission(profile admission.AuthorityFacts) *permission {
 	return &permission{profile: profile, stockMetric: measurement.Track(runtimeevent.AdmissionStockTokens)}
 }
 
-func preparePermission(scope requestScope) (*permission, []byte, [32]byte, error) {
+func preparePermission(scope requestScope) (*permission, error) {
 	request, holder, err := admission.PreparePermissionRequest(scope.profile.IssuanceAuthorityKey,
 		scope.profile.NetworkID, scope.profile.IssuerNodeID, scope.profile.IssuerDutyGeneration,
 		scope.role, scope.window, scope.maxima)
 	if err != nil {
-		return nil, nil, [32]byte{}, err
+		return nil, err
 	}
 	public, err := admission.EncodePermissionRequest(request)
 	if err != nil {
 		clear(holder)
-		return nil, nil, [32]byte{}, err
+		return nil, err
 	}
 	permission := emptyPermission(scope.profile)
 	permission.request, permission.public, permission.digest, permission.holder = request, public, sha256.Sum256(public), holder
-	return permission, bytes.Clone(public), permission.digest, nil
+	return permission, nil
 }
 
 // acceptResponse verifies the signed response against this owner's exact
@@ -149,8 +134,8 @@ func clearPermission(target *permission) {
 		target.pending.Pending.Discard()
 	}
 	for _, stock := range target.stock {
-		target.stockMetric.Decrease(uint64(len(stock.Tokens)))
-		for _, token := range stock.Tokens {
+		target.stockMetric.Decrease(uint64(len(stock)))
+		for _, token := range stock {
 			clear(token)
 		}
 	}

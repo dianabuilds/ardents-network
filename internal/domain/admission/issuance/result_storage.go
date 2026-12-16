@@ -179,11 +179,11 @@ func openResults(ctx context.Context, path string, store Store, b quota.LedgerBi
 	}
 	// The binding is immutable for this owner; prove its digest once here rather
 	// than re-validating every key on each confirmation (audit AD-3).
-	bindingDigest, err := quota.BindingDigest(protected.Binding)
+	verifier, err := quota.NewBatchVerifier(protected.Binding)
 	if err != nil {
 		return ResultStore{}, errors.Join(ErrInvalid, root.Close())
 	}
-	s := &resultState{root: root, path: path, identity: identity, store: store, binding: protected.Binding, pinnedBindingDigest: bindingDigest, files: map[string]os.FileInfo{}, records: map[[32]byte]savedResult{}, fault: fault, header: sha256.Sum256(pin)}
+	s := &resultState{root: root, path: path, identity: identity, store: store, verifier: verifier, files: map[string]os.FileInfo{}, records: map[[32]byte]savedResult{}, fault: fault, header: sha256.Sum256(pin)}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, releaseLock(s.lock), root.Close())
@@ -243,7 +243,7 @@ func openResults(ctx context.Context, path string, store Store, b quota.LedgerBi
 		if kind != quota.Bootstrap && kind != quota.Admitted {
 			return ResultStore{}, ErrUnavailable
 		}
-		id, count, outcome := quota.ValidateBatch(ctx, raw, s.binding, checked)
+		id, count, outcome := s.verifier.ValidateBatch(ctx, raw, checked)
 		if outcome != admission.Accepted {
 			if outcome == admission.Canceled {
 				return ResultStore{}, ctx.Err()

@@ -50,7 +50,7 @@ func (plan Plan) ReserveTraffic(ctx context.Context, budget *hosting.Budget, end
 		}
 		return TrafficReservation{}, nil
 	}
-	held, err := budget.Reserve(ctx, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: end, HoldUntil: end.Add(5 * time.Second)})
+	held, err := budget.ReserveAt(ctx, plan.HostingRoot, hosting.ReservationRequest{Work: plan.Work, Termination: plan.Termination, WorkUntil: end, HoldUntil: end.Add(5 * time.Second)})
 	return TrafficReservation{budget: budget, held: held}, err
 }
 
@@ -61,7 +61,7 @@ func (r TrafficReservation) ReleaseJoined() error {
 	return r.held.ReleaseJoined()
 }
 
-func (r TrafficReservation) HoldRefill(ctx context.Context, additional uint64) (func() error, error) {
+func (r TrafficReservation) HoldRefill(ctx context.Context, additional uint64) (func(bool) (func() error, error), error) {
 	if ctx == nil {
 		return nil, errors.New("endpoint refill context is absent")
 	}
@@ -69,12 +69,8 @@ func (r TrafficReservation) HoldRefill(ctx context.Context, additional uint64) (
 		return nil, ctx.Err()
 	}
 	limit := admission.ForwardClass.ByteLimit()
-	held, err := r.budget.ReserveAdditionalJoint(ctx, r.held, hosting.AdditionalReservationRequest{
-		Work:                 hosting.JointTraffic{Tx: additional, Rx: additional, Total: additional},
-		RequiredOriginalWork: hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit},
-	})
-	if err != nil {
-		return nil, err
+	if additional != limit {
+		return nil, errors.New("endpoint refill requires a full Forward right")
 	}
-	return held.ReturnThroughOriginal, nil
+	return r.budget.ReserveRefill(ctx, r.held, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit})
 }

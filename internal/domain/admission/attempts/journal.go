@@ -84,7 +84,7 @@ func (journal *Journal) Mark(token []byte, record Attempt) error {
 			journal.failure = err
 			return err
 		}
-		raw := encodeAttempt(record)
+		raw := appendAttempt(make([]byte, 0, attemptSize), record)
 		var written int
 		written, err = file.Write(raw)
 		if err == nil && written != len(raw) {
@@ -112,18 +112,27 @@ func (journal *Journal) prune(now time.Time) error {
 	if len(journal.records) == 0 || now.Before(journal.earliestWindow.Add(time.Hour+time.Minute)) {
 		return nil
 	}
-	retained := make(map[[32]byte]Attempt, len(journal.records))
+	// Count survivors before sizing the replacement. After idle time even a
+	// full journal can shrink to zero, and the old index must survive failed I/O.
+	cutoff := now.Add(-(time.Hour + time.Minute))
+	count := 0
+	for _, record := range journal.records {
+		if record.Window.After(cutoff) {
+			count++
+		}
+	}
+	if count == len(journal.records) {
+		return nil
+	}
+	retained := make(map[[32]byte]Attempt, count)
 	var earliest time.Time
 	for hash, record := range journal.records {
-		if now.Before(record.Window.Add(time.Hour + time.Minute)) {
+		if record.Window.After(cutoff) {
 			retained[hash] = record
 			if earliest.IsZero() || record.Window.Before(earliest) {
 				earliest = record.Window
 			}
 		}
-	}
-	if len(retained) == len(journal.records) {
-		return nil
 	}
 	if err := journal.replace(retained, now); err != nil {
 		return err
@@ -142,6 +151,7 @@ func (journal *Journal) Close() error {
 	defer journal.mu.Unlock()
 	if !journal.closed {
 		journal.closed = true
+		journal.records = nil
 		journal.failure = errors.Join(journal.failure, journal.lease.release())
 	}
 	return journal.failure
@@ -161,8 +171,7 @@ func validAttempt(record Attempt) bool {
 		!record.observed.Before(record.Window) && record.observed.Before(record.Window.Add(record.redemptionLifetime()))
 }
 
-func encodeAttempt(record Attempt) []byte {
-	raw := make([]byte, 0, attemptSize)
+func appendAttempt(raw []byte, record Attempt) []byte {
 	for _, field := range [][32]byte{record.digest, record.Profile, record.Receiver} {
 		raw = append(raw, field[:]...)
 	}

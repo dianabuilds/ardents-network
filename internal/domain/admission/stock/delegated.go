@@ -67,13 +67,13 @@ func (p *Preparation) ObtainPermission(ctx context.Context, maxima [3]uint32, co
 
 func (perm *permission) pruneExpired(now time.Time) {
 	for ch, entry := range perm.stock {
-		if len(entry.Tokens) > 0 && admission.RedeemableCohort(ch.WindowStart, now, ch.ShortCohort) {
+		if len(entry) > 0 && admission.RedeemableCohort(ch.WindowStart, now, ch.ShortCohort) {
 			continue
 		}
-		for _, raw := range entry.Tokens {
+		for _, raw := range entry {
 			clear(raw)
 		}
-		perm.stockMetric.Decrease(uint64(len(entry.Tokens)))
+		perm.stockMetric.Decrease(uint64(len(entry)))
 		delete(perm.stock, ch)
 	}
 }

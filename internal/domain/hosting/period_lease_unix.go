@@ -6,11 +6,15 @@ import (
 	"context"
 	"errors"
 	"os"
+
 	"syscall"
 	"time"
 )
 
-type hostingLease struct{ file *os.File }
+type hostingLease struct {
+	file  *os.File
+	leave func()
+}
 
 func acquireHostingLease(ctx context.Context, root *os.Root) (*hostingLease, error) {
 	return acquireHostingLeaseMode(ctx, root, syscall.LOCK_EX)
@@ -68,5 +72,21 @@ func openHostingLease(root *os.Root) (*os.File, error) {
 }
 
 func (lease *hostingLease) close() error {
+	if lease.leave != nil {
+		defer lease.leave()
+	}
 	return errors.Join(syscall.Flock(int(lease.file.Fd()), syscall.LOCK_UN), lease.file.Close())
+}
+
+func leaseDirectory(root *os.Root) (periodKey, error) {
+	info, err := root.Stat(".")
+	if err != nil {
+		return periodKey{}, err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return periodKey{}, ErrUnavailable
+	}
+	return periodKey{uint64(stat.Dev), uint64(stat.Ino)}, nil
+
 }

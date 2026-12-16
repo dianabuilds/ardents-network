@@ -29,6 +29,10 @@ type terminalWrite struct {
 	owner              *terminalExchange
 	generation, serial uint64
 	record             wire.StreamRecord
+	offset             uint64
+	confirmation       bool
+	written            bool
+	barrier            TerminalBarrier
 	consumed           bool
 }
 
@@ -103,6 +107,12 @@ func (x *terminalExchange) beginWrite(sentNext uint64) (*terminalWrite, error) {
 	x.writeSerial++
 	ticket := &terminalWrite{owner: x, generation: x.generation, serial: x.writeSerial, record: record}
 	ticket.self = ticket
+	if record.Terminal != nil {
+		ticket.offset = record.Terminal.Offset
+	} else {
+		ticket.offset = record.Acknowledgement.Offset
+		ticket.confirmation = record.Acknowledgement.TerminalConfirmation
+	}
 	x.active = ticket
 	if record.Terminal != nil {
 		x.terminalWriting = true

@@ -52,10 +52,32 @@ func BindingDigest(b LedgerBinding) ([32]byte, error) {
 	return sha256.Sum256(raw), nil
 }
 
-// ValidateBatch checks retained request evidence without issuing confirmation.
-// It is suitable for journal integrity checks; it never debits or authorizes.
-func ValidateBatch(ctx context.Context, raw []byte, b LedgerBinding, now time.Time) ([32]byte, int, admission.Outcome) {
-	if ctx == nil || !b.valid() {
+// BatchVerifier owns a validated, immutable copy of one result journal's
+// binding. It cannot debit quota or produce a DebitConfirmation.
+type BatchVerifier struct {
+	binding LedgerBinding
+	digest  [32]byte
+}
+
+// NewBatchVerifier checks all keys and the signer before retaining the binding.
+func NewBatchVerifier(b LedgerBinding) (BatchVerifier, error) {
+	digest, err := BindingDigest(b)
+	if err != nil {
+		return BatchVerifier{}, err
+	}
+	return BatchVerifier{binding: cloneBinding(b), digest: digest}, nil
+}
+
+// Matches checks the independent binding from a durable debit.
+func (v *BatchVerifier) Matches(b LedgerBinding) bool {
+	digest, err := BindingDigest(b)
+	return err == nil && digest == v.digest
+}
+
+// ValidateBatch verifies each request and its time against the pinned keys.
+func (v *BatchVerifier) ValidateBatch(ctx context.Context, raw []byte, now time.Time) ([32]byte, int, admission.Outcome) {
+	b := v.binding
+	if ctx == nil || len(b.Keys) == 0 {
 		return [32]byte{}, 0, admission.InvalidInput
 	}
 	// Extract only framing here. verifyBatch authenticates the entire owned

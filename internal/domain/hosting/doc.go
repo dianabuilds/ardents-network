@@ -14,5 +14,9 @@
 // a Linux/macOS exclusive lease in period_lease_unix.go and native boot and
 // interface observations in counters. Other hosts receive a typed refusal.
 //
+// For a fresh isolated pair, line_lifetime.go owns the supervised phase
+// sequence, managed_period.go the separate journal and permissions.go the
+// per-consumer work limits. line_user.go joins one original physical user.
+//
 // The ardents-next adapter owns flags, exact config JSON and finite outcomes.
 package hosting

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/quota"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/token"
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/transfer"
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/session"
 	"github.com/dianabuilds/ardents-network/internal/domain/hosting"
@@ -42,6 +45,37 @@ func TestRoutePairedJoin(t *testing.T) {
 
 func TestRoutePairedJoinEncryptedTraffic(t *testing.T) {
 	testRouteJoin(t, false, "encrypted")
+}
+
+// Two rights per possible recipient suffice for 52 MiB only if the
+// first refill preserves the old balance and a missing third right
+// leaves covered traffic usable below the second low-water threshold.
+func TestRoutePairedJoinCarriesPaidBytes(t *testing.T) {
+	profile, ok := os.LookupEnv("ARDENTS_TEST_MANAGED_PAIR")
+	if !ok {
+		testRouteJoin(t, false, "carry")
+		return
+	}
+	if profile != "fresh" {
+		t.Fatal("invalid managed pair profile")
+	}
+	file := os.NewFile(5, "physical permission")
+	conn, err := net.FileConn(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = hosting.WithLine(t.Context(), conn, 419364864, func(line hosting.LineUse) error {
+		testOnLine(t, &line, false, "carry")
+		if t.Failed() {
+			return errors.New("join failed")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal("line owner", err)
+	}
 }
 
 func TestRouteRetainsFailedPrefixClose(t *testing.T) {
@@ -109,9 +143,21 @@ func TestRouteRetiredJoinHandleCannotAdoptReplacement(t *testing.T) {
 }
 
 func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
+	testOnLine(t, nil, retireEntries, mismatch...)
+}
+func testOnLine(t *testing.T, line *hosting.LineUse, retireEntries bool, mismatch ...string) {
 	t.Helper()
 	for _, carrier := range routeScenarioCarriers {
 		t.Run(carrier, func(t *testing.T) {
+			ctx := t.Context()
+			budgetFor := processfixture.ProcessBudgetWithCapacity
+			var barrier transfer.TerminalBarrier
+			if line != nil {
+				ctx = line.Context()
+				barrier = *line
+				budgetFor = processfixture.ProcessBudgetOnPair
+			}
+			carry := len(mismatch) != 0 && mismatch[0] == "carry"
 			sharedPeers := len(mismatch) != 0 && mismatch[0] == "shared-peers"
 			reopen := len(mismatch) != 0 && mismatch[0] == "reopen"
 			cancelRefillHold := len(mismatch) != 0 && mismatch[0] == "cancel-refill-reserve"
@@ -185,14 +231,19 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 				if sharedPeers {
 					capacity = 256
 				}
-				budget := processfixture.ProcessBudgetWithCapacity(t, capacity)
+				if carry {
+					// All ten processes measure the same loopback interface,
+					// including the other hops and both directions.
+					capacity = 1024
+				}
+				budget := budgetFor(t, capacity)
 				budgets = append(budgets, budget)
 				spendRoot := processfixture.TempDir(t)
 				plan := map[string]any{"network": seed(), "node_id": id, "spend_root": spendRoot, "hosting_root": budget,
 					"certificate": cert, "private_key": key, "work": hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}, "termination": hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
 				listeners[id]()
 				config := processfixture.WriteConfig(t, plan)
-				peers = append(peers, startRouteBootstrapPeer(t, binary, config))
+				peers = append(peers, startReceiver(t, binary, config, line != nil))
 				if (trackPair || cancelOpen) && i < 16 {
 					forwardingSpends = append(forwardingSpends, filepath.Join(spendRoot, "closed-token-spends"))
 					forwardingConfigs = append(forwardingConfigs, config)
@@ -201,7 +252,7 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 					rendezvousSpends[id] = filepath.Join(spendRoot, "closed-token-spends")
 				}
 			}
-			if len(mismatch) != 0 && mismatch[0] == "encrypted" {
+			if carry || len(mismatch) != 0 && mismatch[0] == "encrypted" {
 				var prefixes [2]session.Prefix
 				var contexts [2]session.JoinContext
 				var holders [2]*stock.Owner
@@ -225,7 +276,11 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 					}
 					holders[side] = holder
 					defer holder.Close()
-					request, digest, err := holder.Request([3]uint32{0, 10, 0})
+					rights := uint32(10)
+					if carry {
+						rights *= 2
+					}
+					request, digest, err := holder.Request([3]uint32{0, rights, 0})
 					if err != nil {
 						t.Fatal("holder request", err)
 					}
@@ -236,6 +291,9 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 					for i := byte(12); i <= 21; i++ {
 						challenges = append(challenges, token.ClosedTokenContext{NetworkID: facts.NetworkID, ProfileDigest: facts.Digest, IssuerNodeID: facts.IssuerNodeID,
 							ReceiverNodeID: [32]byte{i}, ReceiverDutyGeneration: 9, Class: 2, WindowStart: now.UTC().Truncate(time.Hour)})
+					}
+					if carry {
+						challenges = append(challenges, challenges...)
 					}
 					attempt, err := holder.Begin(stock.IssuanceIntent{Challenges: challenges, Selection: stock.ExchangeBinding{ID: [32]byte{91, byte(side)}, ProfileDigest: facts.Digest}, Bootstrap: true, Deadline: facts.NotAfter})
 					if err != nil {
@@ -253,7 +311,11 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 						t.Fatal("issuance result", err)
 					}
 					root := processfixture.TempDir(t)
-					budget := processfixture.ProcessBudget(t)
+					capacity := uint64(100)
+					if carry {
+						capacity = 1024
+					}
+					budget := budgetFor(t, capacity)
 					budgets = append(budgets, budget)
 					domain := uint8(1)
 					if side == 1 {
@@ -261,12 +323,15 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 					}
 					plan := funding.Plan{EntryRoot: filepath.Join(root, "entry"), InteriorRoot: filepath.Join(root, "interior"), SourceInteriorRoot: filepath.Join(root, "source-interior"), HostingRoot: budget,
 						Domain: domain, Deadline: deadline, Work: hosting.Traffic{Tx: 2 << 20, Rx: 2 << 20}, Termination: hosting.Traffic{Tx: 64 << 10, Rx: 64 << 10}}
-					contexts[side], err = session.OpenJoinContext(t.Context(), plan, funding.Observe(authority.Current, authority.Witness, authority.Presentation), holder)
+					if carry {
+						plan.Work = hosting.Traffic{Tx: 16 << 20, Rx: 16 << 20}
+					}
+					contexts[side], err = session.OpenJoinContext(ctx, plan, funding.Observe(authority.Current, authority.Witness, authority.Presentation), holder)
 					if err != nil {
 						t.Fatal("JOIN context", side, err)
 					}
 					defer contexts[side].Close()
-					prefixes[side], err = contexts[side].Open(t.Context())
+					prefixes[side], err = contexts[side].Open(ctx)
 					if err != nil {
 						t.Fatal("JOIN Prefix", side, err)
 					}
@@ -295,7 +360,7 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 				}
 				opened := make(chan result, 2)
 				for side, prefix := range prefixes {
-					go func() { stream, err := prefix.Join(t.Context(), intent); opened <- result{side, stream, err} }()
+					go func() { stream, err := prefix.Join(ctx, intent); opened <- result{side, stream, err} }()
 				}
 				var streams [2]net.Conn
 				for range 2 {
@@ -340,7 +405,51 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 						}
 					}
 				}
-				testRouteJoinedTLS(t, streams)
+				// Source is retained on both sides. The publisher also holds a
+				// separate Responder. Only the data-bearing prefix needs a refill.
+				const prefixCost = (32 << 20) + (128 << 10)
+				initial := [2]uint64{prefixCost, 2 * prefixCost}
+				var before, active []hosting.Observation
+				if carry {
+					before = observePaidJoin(t, budgets)
+					for side, root := range budgets[len(budgets)-2:] {
+						held, err := routeBudgetReserved(root)
+						if err != nil || held != initial[side] || before[len(before)-2+side].ReservedBytes != held {
+							t.Fatal("initial prefix capacity", side, held, err)
+						}
+					}
+				}
+				if line != nil {
+					done := make(chan struct{})
+					stop := context.AfterFunc(ctx, func() {
+						defer close(done)
+						for _, c := range streams {
+							_ = c.Close()
+						}
+					})
+					defer func() {
+						if !stop() {
+							<-done
+						}
+					}()
+				}
+				testRouteJoinedTLS(t, streams, carry, barrier)
+				if carry {
+					active = observePaidJoin(t, budgets)
+					for side, root := range budgets[len(budgets)-2:] {
+						held, err := routeBudgetReserved(root)
+						if err != nil || held != initial[side]+(32<<20) || active[len(active)-2+side].ReservedBytes != held {
+							t.Fatal("outer traffic should retain one full refill", side, held, err)
+						}
+					}
+					// Every period in this isolated fixture observes the same
+					// loopback. Do not sum the views or attribute them to a role.
+					for i, v := range active {
+						if v.UsedBytes < before[i].UsedBytes || v.UsedBytes-before[i].UsedBytes < paidConnectionBytes {
+							t.Fatal("missing measured JOIN traffic", i, before[i], v)
+						}
+					}
+				}
 				for side, stream := range streams {
 					if err := stream.Close(); err != nil {
 						t.Fatal("stream close", side, err)
@@ -357,6 +466,15 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 					}
 				}
 				finishRouteJoinPeers(t, peers, budgets)
+				if carry {
+					joined := observePaidJoin(t, budgets)
+					for i, v := range joined {
+						if v.ReservedBytes != 0 || v.UsedBytes < active[i].UsedBytes {
+							t.Fatal("joined release changed measured traffic", i, active[i], v)
+						}
+					}
+					checkTrafficAfterJoin(t, budgets, joined)
+				}
 				return
 			}
 			if retiredHandle {
@@ -424,7 +542,7 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 							if readErr != nil {
 								return view, readErr
 							}
-							reached = reserved > originalReserve
+							reached = reserved == originalReserve+(32<<20)
 						}
 						if cancelRefillSpend || cancelRefillInterior {
 							reached = false
@@ -572,8 +690,8 @@ func testRouteJoin(t *testing.T, retireEntries bool, mismatch ...string) {
 					}
 					if cancelRefillHold {
 						reserved, err := routeBudgetReserved(refillBudget)
-						if err != nil || reserved <= originalReserve {
-							t.Fatal("additional reserve did not remain held", reserved, originalReserve, err)
+						if err != nil || reserved != originalReserve {
+							t.Fatal("unused refill was not returned after cancellation joined", reserved, originalReserve, err)
 						}
 					}
 					presentationMu.Lock()
@@ -1333,7 +1451,56 @@ func finishRouteJoinPeers(t *testing.T, peers []*routeBootstrapPeer, budgets []s
 	}
 }
 
-func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn) {
+// All twelve provider periods count both directions on loopback after JOIN
+// retires. Concurrent traffic can raise the delta above the payload floor.
+func checkTrafficAfterJoin(t *testing.T, roots []string, joined []hosting.Observation) {
+	t.Helper()
+	socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	if err := socket.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	const size = 1024
+	var packet [size]byte
+	if n, err := socket.WriteTo(packet[:], socket.LocalAddr()); err != nil || n != size {
+		t.Fatal("unrelated datagram send", n, err)
+	}
+	if n, _, err := socket.ReadFrom(packet[:]); err != nil || n != size {
+		t.Fatal("unrelated datagram receive", n, err)
+	}
+	for i, v := range observePaidJoin(t, roots) {
+		if v.ReservedBytes != 0 || v.UsedBytes < joined[i].UsedBytes || v.UsedBytes-joined[i].UsedBytes < 2*size {
+			t.Fatal("post-JOIN provider traffic", i, joined[i], v)
+		}
+	}
+}
+
+// Read all twelve independent periods through their actual budget owners.
+// The observation must survive close and does not authorize any new work.
+func observePaidJoin(t *testing.T, roots []string) []hosting.Observation {
+	t.Helper()
+	if len(roots) != 12 {
+		t.Fatal("missing JOIN participants", len(roots))
+	}
+	views := make([]hosting.Observation, len(roots))
+	for i, root := range roots {
+		b, err := hosting.Open(root)
+		if err != nil {
+			t.Fatal("JOIN budget reopen", i, err)
+		}
+		v, readErr := b.Observe(t.Context())
+		if err := errors.Join(readErr, b.Close()); err != nil {
+			t.Fatal("JOIN observation", i, err)
+		}
+		views[i] = v
+	}
+	return views
+}
+
+func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn, carry bool, barrier transfer.TerminalBarrier) {
 	t.Helper()
 	var certs [2]tls.Certificate
 	var keys [2]ed25519.PublicKey
@@ -1359,9 +1526,13 @@ func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn) {
 	}
 	client := tls.Client(streams[0], &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certs[0]}, InsecureSkipVerify: true, VerifyConnection: pin(keys[1])})
 	server := tls.Server(streams[1], &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certs[1]}, ClientAuth: tls.RequireAnyClientCert, VerifyConnection: pin(keys[0])})
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	timeout := 15 * time.Second
+	if carry {
+		timeout = 45 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
-	if err := errors.Join(client.SetDeadline(time.Now().Add(15*time.Second)), server.SetDeadline(time.Now().Add(15*time.Second))); err != nil {
+	if err := errors.Join(client.SetDeadline(time.Now().Add(timeout)), server.SetDeadline(time.Now().Add(timeout))); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -1386,6 +1557,9 @@ func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn) {
 	_, readErr := io.ReadFull(server, got)
 	if err := errors.Join(readErr, <-done); err != nil || !bytes.Equal(got, payload) {
 		t.Fatal("credit-controlled encrypted payload", err)
+	}
+	if carry {
+		testPaidConnectionRecords(t, client, server, barrier)
 	}
 	go func() { done <- server.CloseWrite() }()
 	if err := errors.Join(client.CloseWrite(), <-done); err != nil {
@@ -1424,4 +1598,110 @@ func routeBudgetReserved(root string) (uint64, error) {
 		return 0, err
 	}
 	return state.Reserved, nil
+}
+
+const paidConnectionBytes = 52 << 20
+
+// The tested TLS pair carries real Connection records. Fixture pins do
+// not establish Service identity, replacement authority or installation.
+func testPaidConnectionRecords(t *testing.T, client, server net.Conn, barrier transfer.TerminalBarrier) {
+	t.Helper()
+	const total = paidConnectionBytes + (32 << 10)
+	const width = 32 << 10
+	var peers [2]*transfer.State
+	links := [2]net.Conn{client, server}
+	for i := range peers {
+		var state *transfer.State
+		var err error
+		if barrier == nil {
+			state, err = transfer.NewContinuous(1, total, total)
+		} else {
+			state, err = transfer.NewManagedContinuous(1, total, total, barrier)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		peers[i] = state
+		defer state.Retire()
+	}
+	done := make(chan error, 1)
+	move := func(side int) {
+		t.Helper()
+		src, dst := peers[side], peers[1-side]
+		record, ticket, err := src.BeginRecordWrite(width)
+		if err != nil || ticket == nil {
+			t.Fatal("missing Connection record", side, err)
+		}
+		go func() {
+			e := ticket.WriteContinuous(t.Context(), links[side], record)
+			if e != nil {
+				_ = links[side].Close()
+			}
+			done <- e
+		}()
+		in, readErr := wire.ReadContinuousStream(links[1-side])
+		if err := errors.Join(readErr, src.FinishRecordWrite(ticket, <-done)); err != nil {
+			t.Fatal("Connection exchange", side, err)
+		}
+		if err := dst.AcceptRecord(wire.Record{Data: in.Data, Acknowledgement: in.Acknowledgement, Terminal: in.Terminal}); err != nil {
+			t.Fatal("Connection acceptance", side, err)
+		}
+	}
+	block, got := make([]byte, width), make([]byte, width)
+	for offset := 0; offset < total; offset += width {
+		for j := range block {
+			block[j] = byte(j + offset/width)
+		}
+		binary.BigEndian.PutUint64(block, uint64(offset))
+		if err := peers[0].Write(block); err != nil {
+			t.Fatal(offset, err)
+		}
+		move(0)
+		if n, err := peers[1].Read(got); err != nil || n != width || !bytes.Equal(got, block) {
+			t.Fatal("paid JOIN record", offset, n, err)
+		}
+		if peers[1].RecordWritePending() {
+			move(1)
+		}
+		if offset+width == 16<<20 {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	if peers[0].ReplayOffsets().SendBase != paidConnectionBytes || peers[1].ReplayOffsets().ReceiveNext != total {
+		t.Fatal("unconfirmed paid Connection offsets")
+	}
+	if peers[0].CloseInput() != nil || peers[1].ReadReady() || peers[1].DataDrained() {
+		t.Fatal("bad request state")
+	}
+	move(0)
+	if n, e := peers[1].Read(got); n != 0 || e != io.EOF {
+		t.Fatal("missing request EOF", n, e)
+	}
+	for j := range block {
+		block[j] = byte(j + 7)
+	}
+	if err := peers[1].Write(block); err != nil {
+		t.Fatal(err)
+	}
+	for j := 0; j < 5 && !peers[0].ReadReady(); j++ {
+		move(1)
+	}
+	if n, err := peers[0].Read(got); err != nil || n != len(got) || !bytes.Equal(got, block) {
+		t.Fatal("response", n, err)
+	}
+	if peers[1].CloseInput() != nil || !peers[0].DataDrained() || !peers[1].DataDrained() {
+		t.Fatal("bad response state")
+	}
+	for range 10 {
+		for side, p := range peers {
+			if p.RecordWritePending() {
+				move(side)
+			}
+		}
+	}
+	for side, p := range peers {
+		if !p.DeliveryComplete() || p.RecordWritePending() || p.ReplayOffsets().SendBase != p.ReplayOffsets().SendEnd {
+			t.Fatal("incomplete Connection terminal", side)
+		}
+	}
 }

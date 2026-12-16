@@ -4,10 +4,18 @@ package command
 
 import (
 	"context"
+	"errors"
 	"io"
 
 	"github.com/dianabuilds/ardents-network/internal/diagnostics/runtimeevent"
 )
+
+func RunLine(context.Context, string, io.Writer, interface {
+	Context() context.Context
+	PrepareTerminalContext(context.Context) error
+}) error {
+	return errors.New("managed Endpoint requires Linux")
+}
 
 func Run(ctx context.Context, args []string, diagnostic io.Writer) int {
 	if ctx == nil || len(args) == 0 {

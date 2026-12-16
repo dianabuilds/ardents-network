@@ -13,15 +13,15 @@ import (
 
 // replenishParent composes holder presentation with one channel exchange.
 // Stock owns the durable presentation; the channel retains its original
-// witness and commits the replacement once, before the acknowledgement debit.
-func replenishParent(s *framing.Session, ctx, caller context.Context, hello ardp.Hello, present role.Presentation, holds ...func(context.Context, uint64) error) error {
+// usage and commits the increment once, before the acknowledgement debit.
+func replenishParent(s *framing.Session, ctx, caller context.Context, hello ardp.Hello, present role.Presentation, holds ...func(context.Context, uint64) (func(bool) error, error)) error {
 	if hello.Purpose != ardp.PurposeForwarding {
 		return errors.New("route replenishment requires its forwarding parent")
 	}
 	return exchangeRefill(s, ctx, caller, hello, present, holds...)
 }
 
-func exchangeRefill(s *framing.Session, ctx, caller context.Context, hello ardp.Hello, present role.Presentation, holds ...func(context.Context, uint64) error) error {
+func exchangeRefill(s *framing.Session, ctx, caller context.Context, hello ardp.Hello, present role.Presentation, holds ...func(context.Context, uint64) (func(bool) error, error)) error {
 	if s == nil || ctx == nil || caller == nil || present == nil || (hello.Purpose != ardp.PurposeForwarding && hello.Purpose != ardp.PurposeDataJoin) {
 		return errors.New("route replenishment composition unavailable")
 	}
@@ -29,6 +29,11 @@ func exchangeRefill(s *framing.Session, ctx, caller context.Context, hello ardp.
 		raw, err := present(ctx, hello)
 		defer clear(raw)
 		if err != nil {
+			// No token or frame may have escaped. Never classify a remote
+			// refusal, cancellation, or independent cleanup error as local.
+			if len(raw) == 0 && localAllocationOnly(err) && ctx.Err() == nil && caller.Err() == nil {
+				return ardp.Frame{}, &framing.RefillShortage{Cause: err}
+			}
 			return ardp.Frame{}, err
 		}
 		if len(raw) != 354 {
@@ -36,4 +41,21 @@ func exchangeRefill(s *framing.Session, ctx, caller context.Context, hello ardp.
 		}
 		return ardp.Frame{Kind: ardp.KindAdmit, Body: append([]byte{2}, raw...)}, nil
 	}, holds...)
+}
+
+func localAllocationOnly(err error) bool {
+	switch e := err.(type) {
+	case interface{ Unwrap() []error }:
+		causes := e.Unwrap()
+		for _, cause := range causes {
+			if !localAllocationOnly(cause) {
+				return false
+			}
+		}
+		return len(causes) > 0
+	case interface{ Unwrap() error }:
+		return localAllocationOnly(e.Unwrap())
+	default:
+		return err == admission.ErrStockUnavailable || err == admission.ErrForwardIssuanceExhausted || err == admission.ErrControlIssuanceExhausted
+	}
 }

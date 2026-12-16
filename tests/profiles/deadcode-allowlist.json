@@ -651,6 +651,7 @@
           "tests/e2e/node/processfixture.PinnedCommand",
           "tests/e2e/node/processfixture.PinnedOwnerTest",
           "tests/e2e/node/processfixture.ProcessBudget",
+          "tests/e2e/node/processfixture.ProcessBudgetOnPair",
           "tests/e2e/node/processfixture.ProcessBudgetWithCapacity",
           "tests/e2e/node/processfixture.RequireFailedStartupCleanup",
           "tests/e2e/node/processfixture.RequireIssuerRootsHeld",
@@ -669,6 +670,7 @@
           "tests/e2e/node/processfixture.launchRole",
           "tests/e2e/node/processfixture.nativeUnitCommand",
           "tests/e2e/node/processfixture.nodeEnvelope",
+          "tests/e2e/node/processfixture.processBudgetOn",
           "tests/e2e/node/processfixture.verifyPinnedCommand",
           "tests/e2e/node/processfixture.waitForRole",
           "tests/e2e/node/processfixture.writeOperationMarker",
@@ -744,6 +746,19 @@
       }
     ],
     "windows-amd64": [
+      {
+        "symbols": [
+          "internal/domain/connection.InitiatorSource.OpenManagedStream",
+          "internal/domain/connection.InitiatorSource.openStream",
+          "internal/domain/connection/transfer.NewManagedContinuous",
+          "internal/domain/connection/transfer.RecordWrite.WriteContinuous",
+          "internal/domain/connection/transfer.State.DataDrained"
+        ],
+        "classification": "Windows excludes installed Reader activation",
+        "rationale": "The original Linux Reader opens a continuous authenticated Source on an isolated pair. Windows refuses the installed launch before the Reader can run. Portable tests exercise the directional close and cancellation rules.",
+        "owner": "Service Connection and Endpoint Reader",
+        "retirement": "Remove each Windows entry when that platform reaches the corresponding Reader path or the owner retires it."
+      },
       {
         "symbols": [
           "internal/application/administration.drainMalformedTail",
@@ -990,7 +1005,7 @@
           "internal/domain/endpoint/funding.Flow.beginPresentation",
           "internal/domain/endpoint/funding.Flow.bootstrap",
           "internal/domain/endpoint/funding.Flow.challenges",
-          "internal/domain/endpoint/funding.Flow.fundMissing",
+          "internal/domain/endpoint/funding.presentationTurn.fundMissing",
           "internal/domain/endpoint/funding.Flow.presentRequested",
           "internal/domain/endpoint/funding.IssuerPreparation",
           "internal/domain/endpoint/funding.OpenParents",
@@ -1477,8 +1492,11 @@
           "internal/domain/route/channel.NewBudget",
           "internal/domain/route/channel.NewTrafficRefill",
           "internal/domain/route/channel.OnlyCancellation",
+          "internal/domain/route/channel.OriginalRequest",
           "internal/domain/route/channel.PrepareNodeCarrier",
           "internal/domain/route/channel.ReadHello",
+          "internal/domain/route/channel.RefillShortage.Error",
+          "internal/domain/route/channel.RefillShortage.Unwrap",
           "internal/domain/route/channel.SendHello",
           "internal/domain/route/channel.WithRequest",
           "internal/domain/route/channel.WriteFrame",
@@ -1632,7 +1650,9 @@
           "internal/domain/route/prefix.Prefix.openJoinChannel",
           "internal/domain/route/prefix.Prefix.openRoleLane",
           "internal/domain/route/prefix.Prefix.originalCurrent",
+          "internal/domain/route/prefix.Prefix.parentsBelow",
           "internal/domain/route/prefix.Prefix.presentRoleLane",
+          "internal/domain/route/prefix.Prefix.refillParents",
           "internal/domain/route/prefix.Prefix.replenish",
           "internal/domain/route/prefix.Prefix.retainBorrowLocked",
           "internal/domain/route/prefix.Prefix.retainOpeningLocked",
@@ -1640,6 +1660,7 @@
           "internal/domain/route/prefix.Prefix.watch",
           "internal/domain/route/prefix.exchangeRefill",
           "internal/domain/route/prefix.interruptPrefixOpening",
+          "internal/domain/route/prefix.localAllocationOnly",
           "internal/domain/route/prefix.openPrefix",
           "internal/domain/route/prefix.prefixOpening.finish",
           "internal/domain/route/prefix.prefixOpening.publishBorrow",
@@ -2797,16 +2818,18 @@
       },
       {
         "symbols": [
-          "internal/domain/admission.IssuingCohort",
           "internal/domain/admission/stock.Preparation.CanIssue",
           "internal/domain/admission/stock.Preparation.ObtainPermission",
           "internal/domain/admission/stock.permission.pruneExpired",
-          "internal/domain/endpoint/funding.Flow.missingIssuerControls",
+          "internal/domain/endpoint/funding.Flow.issuerControls",
           "internal/domain/endpoint/funding.Flow.obtain",
-          "internal/domain/endpoint/funding.paidControlRefill"
+          "internal/domain/endpoint/funding.controlBatch",
+          "internal/domain/endpoint/funding.controlCost",
+          "internal/domain/endpoint/funding.planRenewal",
+          "internal/domain/endpoint/funding.sourceOpening.controlReceivers"
         ],
         "classification": "Enrolled Endpoint stock and paid refill",
-        "rationale": "The installed Linux Reader and Publisher request scoped grants and obtain missing stock on their original Source. Flow.fundMissing calls paidControlRefill for the paid grant. Windows omits the installed Endpoint and its funding composition. The portable TestPaidControlRefill exercises the replacement counts on Windows.",
+        "rationale": "The installed Linux Reader and Publisher request scoped grants and obtain missing stock on their original Source. presentationTurn.fundMissing uses controlCost, controlBatch and planRenewal to price Control exchanges and renewal. Windows omits the installed Endpoint and its funding composition. The portable TestPaidControlRefill exercises the replacement counts on Windows.",
         "owner": "Endpoint funding and Admission stock",
         "retirement": "Remove when the matching Windows installed consumer reaches the symbol or the funding operation retires."
       },

@@ -53,6 +53,19 @@ func Run(ctx context.Context, args []string, diagnostic io.Writer) int {
 	return code
 }
 
+// RunLine reports success only after the complete single-use participant joins.
+// Requested cancellation is not a completion receipt.
+func RunLine(ctx context.Context, root string, diagnostic io.Writer, line interface {
+	Context() context.Context
+	PrepareTerminalContext(context.Context) error
+}) error {
+	phase, err := endpoint.RunLine(ctx, root, installedProgressReporter(diagnostic), line)
+	if err != nil {
+		_ = writeInstalledCommand(context.Background(), diagnostic, phase, "unavailable")
+	}
+	return err
+}
+
 func installedProgressReporter(out io.Writer) func(context.Context, endpoint.Progress) error {
 	var mu sync.Mutex
 	return func(ctx context.Context, progress endpoint.Progress) error {
