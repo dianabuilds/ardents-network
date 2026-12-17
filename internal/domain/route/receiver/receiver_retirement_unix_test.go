@@ -170,15 +170,12 @@ func TestIssuerBlockedRefusalOutputRetainsCancellationAndExclusiveWork(t *testin
 		finished <- issuertransport.Serve(ctx, physical, ardp.Hello{Purpose: ardp.PurposeIssuer, Deadline: time.Now().Add(5 * time.Second)}, 64<<10, ctx.Err, func(ctx context.Context, request []byte) ([]byte, error) { return r.config.Issue(ctx, request, false) })
 	}()
 	// Framing-only batch: no valid permission or holder signature.
-	batch := make([]byte, 689+259)
+	var frame ardp.IssuerFrame
+	defer clear(frame[:])
+	batch := frame.RequestBuffer()[:689+259]
 	copy(batch, "ARDIBR01")
 	binary.BigEndian.PutUint16(batch[623:625], 1)
-	body, err := ardp.EncodeIssuerRequest([32]byte{1}, batch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer clear(body)
-	if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindOperation, Body: body}); err != nil {
+	if err := frame.WriteRequest(peer, [32]byte{1}, len(batch)); err != nil {
 		t.Fatal(err)
 	}
 	select {

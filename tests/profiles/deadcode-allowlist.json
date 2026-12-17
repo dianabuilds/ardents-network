@@ -1340,10 +1340,23 @@
       },
       {
         "symbols": [
+          "internal/domain/admission/stock.Attempt.RequestInto",
+          "internal/domain/route/ardp.IssuerFrame.ReadResult",
+          "internal/domain/route/ardp.IssuerFrame.RequestBuffer",
+          "internal/domain/route/ardp.IssuerFrame.WriteRequest",
+          "internal/domain/route/ardp.wrapIssuerRequest",
+          "internal/domain/route/prefix.holderCopyBytes"
+        ],
+        "classification": "outgoing Issuer frame and copy reservation behind native holder composition",
+        "rationale": "Linux ardents-next reaches Prefix.Issue through Endpoint funding. Prefix reserves the holder copies, IssuerPreparation copies the Stock request into the frame and issuer.Exchange reuses it for RESULT. Windows refuses OpenPrefix and OpenBootstrap before opening the durable Route roots.",
+        "owner": "Route Prefix and Admission Stock, docs/technical/successor-route-prefix.md and docs/technical/successor-admission-boundary.md",
+        "retirement": "Remove each entry when supported Windows holder issuance reaches that symbol or the owning operation retires it."
+      },
+      {
+        "symbols": [
           "internal/domain/admission.UnpadClosedTokenBatch",
           "internal/domain/route/ardp.DecodeIssuerRequest",
           "internal/domain/route/ardp.DecodeIssuerResult",
-          "internal/domain/route/ardp.EncodeIssuerRequest",
           "internal/domain/route/ardp.EncodeIssuerResult",
           "internal/domain/route/ardp.EncodeNodeOpen",
           "internal/domain/route/bootstrap.Adjacency.Reserve",

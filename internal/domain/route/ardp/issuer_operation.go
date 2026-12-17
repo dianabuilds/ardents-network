@@ -8,17 +8,6 @@ import (
 
 const IssuerBodySize = 16384
 
-// EncodeIssuerRequest wraps the Admission-owned batch without interpreting it.
-// Admission owns its exact length, proof and zero padding validation.
-func EncodeIssuerRequest(nonce [32]byte, batch []byte) ([]byte, error) {
-	body := make([]byte, IssuerBodySize)
-	if err := wrapIssuerRequest(body, nonce, len(batch)); err != nil {
-		return nil, err
-	}
-	copy(body[33:], batch)
-	return body, nil
-}
-
 // Leave the batch region untouched so the holder can fill it directly.
 func wrapIssuerRequest(body []byte, nonce [32]byte, size int) error {
 	if nonce == [32]byte{} || size < 1 || size > IssuerBodySize-33 {

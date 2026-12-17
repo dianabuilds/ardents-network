@@ -21,13 +21,14 @@ func TestHolderIssuerFrame(t *testing.T) {
 		if err := frame.WriteRequest(&sent, nonce, size); err != nil {
 			t.Fatal(err)
 		}
-		body := make([]byte, 16384)
-		body[0] = 1
-		copy(body[1:], nonce[:])
-		copy(body[33:], batch)
-		want, err := EncodeFrame(Frame{Kind: KindOperation, Body: body})
-		if err != nil || !bytes.Equal(sent.Bytes(), want) {
-			t.Fatal("holder changed operation or padding", err)
+		// Independent v3 OPERATION vector: lane zero, 16 KiB body, opcode 1.
+		want := make([]byte, 16400)
+		copy(want, []byte{'A', 'R', 'D', 'P', 0, 3, 10, 0, 0, 0, 0, 0, 0, 0, 0x40, 0})
+		want[16] = 1
+		copy(want[17:49], nonce[:])
+		copy(want[49:], batch)
+		if !bytes.Equal(sent.Bytes(), want) {
+			t.Fatal("holder changed operation or padding")
 		}
 	}
 	var refused bytes.Buffer
@@ -69,9 +70,18 @@ func TestHolderIssuerFrame(t *testing.T) {
 func TestIssuerEnvelopeFixedWidthsAndNonce(t *testing.T) {
 	nonce := [32]byte{7}
 	batch := []byte("opaque admission batch")
-	body, err := EncodeIssuerRequest(nonce, batch)
-	if err != nil || len(body) != 16384 || body[0] != 1 || !bytes.Equal(body[1:33], nonce[:]) || !bytes.Equal(body[33:33+len(batch)], batch) {
-		t.Fatal("request envelope changed", err)
+	var frame IssuerFrame
+	copy(frame.RequestBuffer(), batch)
+	var sent bytes.Buffer
+	if err := frame.WriteRequest(&sent, nonce, len(batch)); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Len() != 16400 {
+		t.Fatal("request frame size changed")
+	}
+	body := sent.Bytes()[16:]
+	if body[0] != 1 || !bytes.Equal(body[1:33], nonce[:]) || !bytes.Equal(body[33:33+len(batch)], batch) {
+		t.Fatal("request envelope changed")
 	}
 	for _, value := range body[33+len(batch):] {
 		if value != 0 {

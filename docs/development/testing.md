@@ -2406,7 +2406,14 @@ contract with immediate release; they provide no Execution or Service authority.
 The new Route prefix has a real Linux command caller. Its TCP/TLS
 mechanisms and common Carrier behavior tests are portable; actual adapter
 execution on Windows does not qualify durable Route roots or an installation.
-Portable Route rules and canonical framing retain their portable tests. The migration also records the
+Portable Route rules and canonical framing retain their portable tests.
+The outgoing Issuer frame, its copy reservation and the Stock request copy
+have exact Windows production allowances because Windows refuses both holder
+openings. Linux reaches them through Endpoint funding. The portable frame
+test compares the entire OPERATION against independently constructed bytes.
+The Unix Receiver cancellation test sends the same production frame.
+
+The migration also records the
 predecessor Network's tested unsigned preparation, local participation and
 diagnostic/wait contracts as awaiting their genuine production composition,
 with individual retirement conditions. Those entries do not qualify Node or
