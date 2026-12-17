@@ -21,3 +21,7 @@
 !cmd/
 !cmd/ardents-diagnostics/
 !cmd/ardents-diagnostics/*.go
+
+!third_party/
+!third_party/quic-go/
+!third_party/quic-go/**
