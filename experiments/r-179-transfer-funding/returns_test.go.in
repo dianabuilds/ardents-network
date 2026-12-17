@@ -1,0 +1,45 @@
+package receiver
+
+import (
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+	"testing"
+)
+
+func TestFundingReturns(t *testing.T) {
+	for _, metered := range []bool{false, true} {
+		c := Channel{Hello: ardp.Hello{Purpose: ardp.PurposeForwarding}, capacity: &admissionRetirement{}}
+		calls := 0
+		release := func() error { calls++; return nil }
+		original, err := c.HoldReservation(release)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		for i := 1; i <= 1024; i++ {
+			if metered {
+				undo, err := c.HoldRefillReservation(release)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := undo(); err != nil {
+					t.Fatal(err)
+				}
+				want++
+			} else if err := c.CheckRefillCapacity(); err != nil {
+				t.Fatal(err)
+			}
+			if len(c.capacity.returns) != want || calls != 0 {
+				t.Fatal(i, calls, want)
+			}
+		}
+		t.Log("metered", metered, "retained", want)
+		if err := original(); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := c.capacity.finish(); err != nil || calls != want {
+				t.Fatal(err, calls)
+			}
+		}
+	}
+}

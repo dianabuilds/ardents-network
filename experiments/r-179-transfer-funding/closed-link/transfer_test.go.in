@@ -1,0 +1,573 @@
+package hosting
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// Only on this closed UDP4 link with exactly one copy in each direction.
+// Additional handles are private to the link. No exposed send callback.
+const packet = 1228
+const baseWork = 16 << 20
+const endCover = 4096
+const floor = 1 << 20
+
+func admitPacket(ctx context.Context, x *Reservation) error { return admitGroup(ctx, x, 1) }
+func admitGroup(ctx context.Context, x *Reservation, count int) error {
+	if count < 1 || count > 16 {
+		return ErrInvalid
+	}
+	p := x.parent
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if p.sealed || p.released || p.borrowers == 0 || x.released || x.sealed || x.owner != p.owner {
+		return ErrInvalid
+	}
+	x.sealed = true
+	_, _, e := x.owner.transact(ctx, 0, func(s *checkedPeriod, now time.Time) error {
+		if !now.Before(p.request.WorkUntil) || context.Cause(x.owner.uncertainty) != nil {
+			return ErrUnavailable
+		}
+		tx, rx := uint64(packet*count), uint64(packet*count)
+		if s.Policy.Directions == "tx" {
+			rx = 0
+		}
+		if s.Policy.Directions == "rx" {
+			tx = 0
+		}
+		if tx+rx != x.bytes || x.bytes > s.Reserved-s.InTx-s.InRx {
+			return ErrInvalid
+		}
+		s.InTx += tx
+		s.InRx += rx
+		return nil
+	})
+	// Even a lost result cannot be converted back to a usable release handle.
+	x.released = true
+	x.err = e
+	if e != nil {
+		p.sealed = true
+		p.additionErr = errors.Join(ErrUncertain, e)
+		return e
+	}
+	p.borrowers--
+	if ctx.Err() != nil || !x.owner.now().Before(p.request.WorkUntil) {
+		return ErrUnavailable
+	}
+	return nil
+}
+func newQueue(t *testing.T, d string) (string, *Budget) {
+	root := filepath.Join(t.TempDir(), "period")
+	now := time.Now().UTC().Truncate(time.Second)
+	policy := Policy{Provider: "closed link", Start: now.Add(-time.Minute), End: now.Add(time.Hour), Unit: "MiB", Quantity: 4096, Directions: d, Interfaces: []string{"lo"}, LowWatermarkBytes: floor}
+	if e := Initialize(root, policy); e != nil {
+		t.Fatal(e)
+	}
+	return root, openQueue(t, root)
+}
+func openQueue(t *testing.T, root string) *Budget {
+	b, e := Open(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	return b
+}
+func original(t *testing.T, b *Budget) *Reservation {
+	until := time.Now().Add(10 * time.Minute)
+	p, e := b.Reserve(t.Context(), ReservationRequest{Work: Traffic{Tx: baseWork, Rx: baseWork}, Termination: Traffic{Tx: endCover, Rx: endCover}, WorkUntil: until, HoldUntil: until})
+	if e != nil {
+		t.Fatal(e)
+	}
+	return p
+}
+func additional(t *testing.T, p *Reservation) *Reservation {
+	x, e := p.owner.ReserveAdditionalJoint(t.Context(), p, AdditionalReservationRequest{Work: JointTraffic{Tx: packet, Rx: packet, Total: 2 * packet}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	return x
+}
+func observe(t *testing.T, b *Budget) Observation {
+	t.Helper()
+	v, e := b.Observe(t.Context())
+	if e != nil {
+		t.Fatal(e)
+	}
+	return v
+}
+func receiver(t *testing.T) *net.UDPConn {
+	r, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	return r
+}
+func transmit(t *testing.T, r *net.UDPConn, x *Reservation, id, round int) {
+	c, e := net.DialUDP("udp4", nil, r.LocalAddr().(*net.UDPAddr))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	var payload [1200]byte
+	payload[0], payload[1] = byte(id), byte(round)
+	if x != nil {
+		if e = admitPacket(t.Context(), x); e != nil {
+			t.Fatal(e)
+		}
+		if !errors.Is(admitPacket(t.Context(), x), ErrInvalid) {
+			t.Fatal("replay")
+		}
+	}
+	if n, e := c.Write(payload[:]); n != len(payload) || e != nil {
+		t.Fatal(n, e)
+	}
+}
+func readBatch(t *testing.T, r *net.UDPConn, start, width, round int) {
+	if e := r.SetReadDeadline(time.Now().Add(5 * time.Second)); e != nil {
+		t.Fatal(e)
+	}
+	var seen [65]bool
+	for i := start; i <= width; i++ {
+		var data [1500]byte
+		n, _, e := r.ReadFromUDP(data[:])
+		id := int(data[0])
+		if e != nil || n != 1200 || id < start || id > width || seen[id] || int(data[1]) != round {
+			t.Fatal(n, e, id)
+		}
+		seen[id] = true
+	}
+}
+func TestQueueProgress(t *testing.T) {
+	for _, d := range []string{"tx", "rx", "tx+rx"} {
+		for _, width := range []int{1, 16, 64} {
+			t.Run(fmt.Sprintf("%s/%d", d, width), func(t *testing.T) {
+				root, b := newQueue(t, d)
+				other := openQueue(t, root)
+				r := receiver(t)
+				scale := uint64(1)
+				if d == "tx+rx" {
+					scale = 2
+				}
+				parents := make([]*Reservation, width+1)
+				for i := range parents {
+					parents[i] = original(t, b)
+				}
+				base := uint64(width+1) * (baseWork + endCover) * scale
+				var submitted, peak uint64
+				// The last participant is independent local traffic under the same
+				// accounting owner. Participant zero stops after one submission.
+				for round := 0; round < 64; round++ {
+					start := 0
+					if round > 0 {
+						start = 1
+					}
+					for i := start; i <= width; i++ {
+						transmit(t, r, additional(t, parents[i]), i, round)
+						submitted += scale * packet
+					}
+					v := observe(t, other)
+					if v.ReservedBytes+v.UsedBytes != base+submitted || v.ReservedBytes < base {
+						t.Fatal("gap", v, submitted)
+					}
+					peak = max(peak, v.ReservedBytes-base)
+					readBatch(t, r, start, width, round)
+					v = observe(t, b)
+					if v.ReservedBytes != base || v.UsedBytes != submitted {
+						t.Fatal("double charge", v, submitted)
+					}
+				}
+				for _, p := range parents {
+					if e := p.ReleaseJoined(); e != nil {
+						t.Fatal(e)
+					}
+				}
+				v := observe(t, other)
+				if v.ReservedBytes != 0 || v.UsedBytes != submitted {
+					t.Fatal(v)
+				}
+				info, e := os.Stat(filepath.Join(root, periodStateFile))
+				if e != nil {
+					t.Fatal(e)
+				}
+				t.Log("charged", submitted, "sampled pending peak", peak, "final journal bytes", info.Size())
+			})
+		}
+	}
+}
+
+func TestQueueLate(t *testing.T) {
+	root, b := newQueue(t, "tx+rx")
+	other := openQueue(t, root)
+	r := receiver(t)
+	p := original(t, b)
+	transmit(t, r, additional(t, p), 0, 0)
+	if e := p.ReleaseJoined(); e != nil {
+		t.Fatal(e)
+	}
+	if e := b.Close(); e != nil {
+		t.Fatal(e)
+	}
+	reopened := openQueue(t, root)
+	v := observe(t, reopened)
+	if v.ReservedBytes != 2*packet || v.UsedBytes != 0 {
+		t.Fatal("missing delayed sample", v)
+	}
+	// A request based on the observed floor alone would incorrectly fit.
+	now := time.Now()
+	if _, e := other.Reserve(t.Context(), confirmationRequest(now, (4096<<20)-floor-10)); !errors.Is(e, ErrCapacity) {
+		t.Fatal("uncovered admission", e)
+	}
+	next, e := other.Reserve(t.Context(), confirmationRequest(now, v.RemainingBytes-floor-10))
+	if e != nil {
+		t.Fatal(e)
+	}
+	first := observe(t, other)
+	readBatch(t, r, 0, 0, 0)
+	last := observe(t, reopened)
+	if first.RemainingBytes != floor || last.RemainingBytes != floor || last.UsedBytes != 2*packet || last.ReservedBytes != first.ReservedBytes-2*packet || first.UsedBytes != 0 {
+		t.Fatal(first, last)
+	}
+	if e := next.ReleaseJoined(); e != nil {
+		t.Fatal(e)
+	}
+	if final := observe(t, other); final.ReservedBytes != 0 || final.UsedBytes != 2*packet {
+		t.Fatal(final)
+	}
+	t.Log("after close", v.ReservedBytes, "before and after delivery", first.RemainingBytes, last.RemainingBytes)
+}
+func TestQueueRefusal(t *testing.T) {
+	_, b := newQueue(t, "tx+rx")
+	r := receiver(t)
+	transmit(t, r, nil, 0, 0)
+	readBatch(t, r, 0, 0, 0)
+	if _, e := b.Observe(t.Context()); e == nil {
+		t.Fatal("uncovered traffic")
+	}
+	if _, e := b.Reserve(t.Context(), confirmationRequest(time.Now(), 100)); e == nil {
+		t.Fatal("admitted after loss")
+	}
+}
+func TestQueueCrash(t *testing.T) {
+	if mode := os.Getenv("QUEUE_CUT"); mode != "" {
+		b := openQueue(t, os.Getenv("QUEUE_ROOT"))
+		x := additional(t, original(t, b))
+		if mode == "before" {
+			os.Exit(71)
+		}
+		b.syncFile = func(f *os.File) error {
+			info, e := f.Stat()
+			if e != nil {
+				return e
+			}
+			if e = f.Sync(); e != nil {
+				return e
+			}
+			if mode == "pending" && !info.IsDir() || mode == "committed" && info.IsDir() {
+				os.Exit(71)
+			}
+			return nil
+		}
+		if e := admitPacket(t.Context(), x); e != nil {
+			t.Fatal(e)
+		}
+		t.Fatal("missed cut")
+	}
+	for _, mode := range []string{"before", "pending", "committed"} {
+		t.Run(mode, func(t *testing.T) {
+			root, b := newQueue(t, "tx+rx")
+			c := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestQueueCrash$")
+			c.Env = append(os.Environ(), "QUEUE_ROOT="+root, "QUEUE_CUT="+mode)
+			output, e := c.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(e, &exit) || exit.ExitCode() != 71 {
+				t.Fatal(e, string(output))
+			}
+			if mode == "pending" {
+				if _, e := b.Observe(t.Context()); !errors.Is(e, ErrUncertain) {
+					t.Fatal(e)
+				}
+				return
+			}
+			again := openQueue(t, root)
+			state, v, e := again.transact(t.Context(), 0, nil)
+			if e != nil || v.UsedBytes != 0 || v.ReservedBytes != 2*(baseWork+endCover+packet) {
+				t.Fatal(e, v)
+			}
+			want := uint64(0)
+			if mode == "committed" {
+				want = packet
+			}
+			if state.InTx != want || state.InRx != want {
+				t.Fatal("incorrect durable handoff")
+			}
+		})
+	}
+}
+
+// Each group belongs to one original. Only the private link owner can
+// dequeue the next datagram. Unsent bytes are never reusable on a crash.
+type queueBlock struct {
+	left      int
+	id, round int
+	until     time.Time
+}
+
+func precharge(t *testing.T, p *Reservation, id, round, n int) *queueBlock {
+	count := uint64(n * packet)
+	x, e := p.owner.ReserveAdditionalJoint(t.Context(), p, AdditionalReservationRequest{
+		Work: JointTraffic{Tx: count, Rx: count, Total: count * 2}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = admitGroup(t.Context(), x, n); e != nil {
+		t.Fatal(e)
+	}
+	if !errors.Is(admitGroup(t.Context(), x, n), ErrInvalid) {
+		t.Fatal("duplicate group")
+	}
+	return &queueBlock{n, id, round, p.request.WorkUntil}
+}
+func (q *queueBlock) send(t *testing.T, r *net.UDPConn, id, round int) bool {
+	if q.left == 0 || id != q.id || round != q.round || !time.Now().Before(q.until) {
+		return false
+	}
+	q.left--
+	q.round++
+	transmit(t, r, nil, id, round)
+	return true
+}
+
+func TestQueueBatch(t *testing.T) {
+	for _, size := range []int{1, 4, 16} {
+		for _, width := range []int{1, 16, 64} {
+			t.Run(fmt.Sprintf("block%d/width%d", size, width), func(t *testing.T) {
+				root, b := newQueue(t, "tx+rx")
+				other := openQueue(t, root)
+				r := receiver(t)
+				parents := make([]*Reservation, width+1)
+				slots := make([]*queueBlock, len(parents))
+				for i := range parents {
+					parents[i] = original(t, b)
+				}
+				base := uint64(width+1) * (baseWork + endCover) * 2
+				var submitted, delivered, peak uint64
+				transfers := 0
+				startTime := time.Now()
+				for round := 0; round < 64; round++ {
+					start := 0
+					if round > 0 {
+						start = 1
+					}
+					for i := start; i <= width; i++ {
+						if slots[i] == nil || slots[i].left == 0 {
+							n := size
+							if i == 0 {
+								n = 1
+							}
+							slots[i] = precharge(t, parents[i], i, round, n)
+							submitted += uint64(n * 2 * packet)
+							transfers++
+						}
+						q := slots[i]
+						if q.send(t, r, i+1, round) || !q.send(t, r, i, round) || q.send(t, r, i, round) {
+							t.Fatal("wrong group owner, refusal or replay")
+						}
+						delivered += 2 * packet
+					}
+					v := observe(t, other)
+					if v.UsedBytes+v.ReservedBytes != base+submitted || v.ReservedBytes < base {
+						t.Fatal("missing cover", v)
+					}
+					peak = max(peak, v.ReservedBytes-base)
+					readBatch(t, r, start, width, round)
+					v = observe(t, b)
+					if v.UsedBytes != delivered || v.ReservedBytes != base+submitted-delivered {
+						t.Fatal("wrong debit", v)
+					}
+				}
+				elapsed := time.Since(startTime)
+				if transfers != 1+width*(64/size) || submitted != delivered || submitted != uint64(1+width*64)*2*packet {
+					t.Fatal("mismatched work")
+				}
+				for i, p := range parents {
+					if slots[i].left != 0 {
+						t.Fatal("unspent")
+					}
+					if e := p.ReleaseJoined(); e != nil {
+						t.Fatal(e)
+					}
+				}
+				v := observe(t, other)
+				if v.ReservedBytes != 0 || v.UsedBytes != submitted {
+					t.Fatal(v)
+				}
+				t.Log("handoffs", transfers, "charged", submitted, "sampled pending peak", peak, "elapsed", elapsed)
+			})
+		}
+	}
+}
+
+func TestQueueInterruptedBatch(t *testing.T) {
+	root, b := newQueue(t, "tx+rx")
+	r := receiver(t)
+	p := original(t, b)
+	block := precharge(t, p, 1, 0, 16)
+	if !block.send(t, r, 1, 0) {
+		t.Fatal("first")
+	}
+	readBatch(t, r, 1, 1, 0)
+	block = nil // the owner has lost the rest. No receipt, no refund.
+	if e := p.ReleaseJoined(); e != nil {
+		t.Fatal(e)
+	}
+	if e := b.Close(); e != nil {
+		t.Fatal(e)
+	}
+	next := openQueue(t, root)
+	v := observe(t, next)
+	if v.ReservedBytes != 15*2*packet || v.UsedBytes != 2*packet {
+		t.Fatal(v)
+	}
+	t.Log("retained after lost batch", v.ReservedBytes)
+}
+
+// One closed-link owner serializes the entire experiment. At most one
+// ready payload per original. No wait for a batch and no future payloads.
+// Only the durable write is shared. A refusal cannot borrow another slot.
+func readyRound(t *testing.T, b *Budget, r *net.UDPConn, parents []*Reservation, start, round int) int {
+	t.Helper()
+	if len(parents) > 65 || len(parents) <= start {
+		t.Fatal("width")
+	}
+	type item struct {
+		id    int
+		body  [1200]byte
+		until time.Time
+	}
+	var selected []item
+	var ready []item
+	for id := start; id < len(parents); id++ {
+		p := parents[id]
+		if p.owner != b || p.released || p.sealed || p.request.Termination == (Traffic{}) {
+			t.Fatal("invalid parent")
+		}
+		q := item{id: id, until: p.request.WorkUntil}
+		q.body[0], q.body[1] = byte(id), byte(round)
+		ready = append(ready, q)
+	}
+	_, _, err := b.transact(t.Context(), 0, func(s *checkedPeriod, now time.Time) error {
+		if s.Policy.Directions != "tx+rx" || context.Cause(b.uncertainty) != nil {
+			return ErrInvalid
+		}
+		for _, q := range ready {
+			v := s.observation(now)
+			if v.Protect || v.Drain || !now.Before(q.until) || v.RemainingBytes-s.Policy.LowWatermarkBytes < 2*packet {
+				continue
+			}
+			s.Reserved += 2 * packet
+			s.InTx += packet
+			s.InRx += packet
+			selected = append(selected, q)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range selected {
+		if !time.Now().Before(q.until) || t.Context().Err() != nil {
+			t.Fatal("expired delivery")
+		}
+		c, e := net.DialUDP("udp4", nil, r.LocalAddr().(*net.UDPAddr))
+		if e != nil {
+			t.Fatal(e)
+		}
+		n, e := c.Write(q.body[:])
+		if closeErr := c.Close(); n != 1200 || e != nil || closeErr != nil {
+			t.Fatal(n, e, closeErr)
+		}
+	}
+	return len(selected)
+}
+
+func TestQueueReady(t *testing.T) {
+	for _, width := range []int{1, 16, 64} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			root, b := newQueue(t, "tx+rx")
+			other := openQueue(t, root)
+			r := receiver(t)
+			parents := make([]*Reservation, width+1)
+			for i := range parents {
+				parents[i] = original(t, b)
+			}
+			base := uint64(width+1) * (baseWork + endCover) * 2
+			var submitted, peak uint64
+			started := time.Now()
+			for round := 0; round < 64; round++ {
+				start := 0
+				if round > 0 {
+					start = 1
+				}
+				n := readyRound(t, b, r, parents, start, round)
+				if n != len(parents)-start {
+					t.Fatal("unexpected refusal", n)
+				}
+				submitted += uint64(n * 2 * packet)
+				v := observe(t, other)
+				if v.ReservedBytes < base || v.ReservedBytes+v.UsedBytes != base+submitted {
+					t.Fatal(v)
+				}
+				peak = max(peak, v.ReservedBytes-base)
+				readBatch(t, r, start, width, round)
+				v = observe(t, b)
+				if v.ReservedBytes != base || v.UsedBytes != submitted {
+					t.Fatal(v)
+				}
+			}
+			t.Log("ready transactions", 64, "charged", submitted, "sampled pending peak", peak, "elapsed", time.Since(started))
+			// Leave space for one of two independent requests, then for none.
+			current := observe(t, other)
+			fill, e := other.Reserve(t.Context(), confirmationRequest(time.Now(), current.RemainingBytes-floor-2*packet-10))
+			if e != nil {
+				t.Fatal(e)
+			}
+			if n := readyRound(t, b, r, parents[:2], 0, 64); n != 1 {
+				t.Fatal("bad partial admission", n)
+			}
+			if n := readyRound(t, b, r, parents[:2], 0, 65); n != 0 {
+				t.Fatal("oversubscription", n)
+			}
+			readBatch(t, r, 0, 0, 64)
+			if v := observe(t, other); v.RemainingBytes != floor || v.UsedBytes != submitted+2*packet {
+				t.Fatal(v)
+			}
+			if e := fill.ReleaseJoined(); e != nil {
+				t.Fatal(e)
+			}
+			if n := readyRound(t, b, r, parents[:2], 1, 66); n != 1 {
+				t.Fatal("second blocked", n)
+			}
+			readBatch(t, r, 1, 1, 66)
+			for _, p := range parents {
+				if e := p.ReleaseJoined(); e != nil {
+					t.Fatal(e)
+				}
+			}
+			v := observe(t, other)
+			if v.ReservedBytes != 0 || v.UsedBytes != submitted+4*packet {
+				t.Fatal(v)
+			}
+		})
+	}
+}

@@ -1,0 +1,99 @@
+package authorization
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
+)
+
+// Exercise the decision on a copy as the store does. JSON round-trip is
+// deliberately only a state copy. Native durable reopen has separate tests.
+func TestFundingSigner(t *testing.T) {
+	pair := func() ([32]byte, ed25519.PrivateKey) {
+		pub, key, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [32]byte(pub), key
+	}
+	pub, signer := pair()
+	scope := admission.PermissionSignerScope{Network: [32]byte{1}, Issuer: [32]byte{2}, Duty: 3, Signer: pub}
+	offline, sk := pair()
+	cert, err := admission.DelegatePermissionSigner(scope, sk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Unix(1800000000, 0).UTC()
+	for role := range 2 {
+		for _, batch := range []uint32{32, 1, 2, 3} {
+			session, _ := pair()
+			j := journal{}
+			j.Roles[role] = enrollment{Session: session, Credit: freshCredits(role)}
+			var rights, ctrl uint32
+			for second := 0; second <= 600; second++ {
+				for {
+					c, n := uint32(3), batch
+					if batch == 32 {
+						c = 0
+						if second == 599 {
+							n = 15
+						}
+						if second == 600 {
+							n = 1
+						}
+					}
+					now := start.Add(time.Duration(second) * time.Second)
+					holder, _ := pair()
+					i, err := NewGrant(scope, session, holder, j.Roles[role].Sequence+1, [3]uint32{c, n}, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					j.Scope = i.request.scope
+					next := j
+					raw, changed, err := next.decide(i.request, i.Commitment(), scope, signer, now, start.Add(time.Hour))
+					if errors.Is(err, errExhausted) {
+						break
+					}
+					if err != nil || !changed {
+						t.Fatal(err)
+					}
+					p, err := i.CheckGrant(raw, scope, offline[:], cert, now)
+					if err != nil || p.NotAfter.Sub(now) != 120*time.Second {
+						t.Fatal("grant", err)
+					}
+					data, err := json.Marshal(next)
+					if err != nil {
+						t.Fatal(err)
+					}
+					j = journal{}
+					if err = json.Unmarshal(data, &j); err != nil {
+						t.Fatal(err)
+					}
+					copyJ := j
+					replay, changed, err := copyJ.decide(i.request, i.Commitment(), scope, signer, now, start.Add(time.Hour))
+					if err != nil || changed || !bytes.Equal(raw, replay) || copyJ.Roles[role].Credit != j.Roles[role].Credit {
+						t.Fatal("replay", err)
+					}
+					_, _, err = copyJ.decide(i.request, i.Commitment(), scope, signer, p.NotAfter, start.Add(time.Hour))
+					if err == nil {
+						t.Fatal("expired")
+					}
+					rights += n
+					ctrl += c
+				}
+				if second == 599 && batch == 32 && rights != 271 {
+					t.Fatal(rights)
+				}
+			}
+			t.Log("role", role, "batch", batch, "F", rights, "C", ctrl, "grants", j.Roles[role].Sequence)
+			if rights != map[uint32]uint32{32: 272, 1: 110, 2: 220, 3: 270}[batch] {
+				t.Fatal(rights)
+			}
+		}
+	}
+}

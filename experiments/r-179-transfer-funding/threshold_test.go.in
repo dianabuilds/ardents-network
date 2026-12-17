@@ -1,0 +1,10 @@
+package prefix
+
+import "testing"
+
+func TestFundingThreshold(t *testing.T) {
+	if joinRefillThreshold != 16<<20 {
+		t.Fatal(joinRefillThreshold)
+	}
+	t.Log("low water", joinRefillThreshold)
+}
