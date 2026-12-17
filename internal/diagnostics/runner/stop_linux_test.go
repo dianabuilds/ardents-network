@@ -56,8 +56,8 @@ func checkBlockedWrite(t *testing.T, sink, mode string) {
 trap 'echo term >> "$1/term"; if [ "$2" = cancel ]; then exit 23; fi' TERM
 sh -c 'trap "" TERM; echo $$ > "$1/child"; exec sleep 60' sh "$1" &
 while [ ! -s "$1/child" ]; do sleep .02; done
-echo '{"schema":"ardents-node-event-v1","kind":"lifecycle","state":"READY"}'
 echo diagnostic >&2
+echo '{"schema":"ardents-node-event-v1","kind":"lifecycle","state":"READY"}'
 while [ ! -f "$1/finish" ]; do sleep .02; done
 exit 17`
 	done := make(chan error, 1)
