@@ -50,8 +50,18 @@ isolation, replacement and explicit repair.
 ### Installed stream throughput
 
 The installed TCP/TLS and QUIC file scenarios use the same 33 MiB published file and verification. The installed TCP pair also checks a deliberately paced
-reverse stream and a separate unpaced duplex case. For each active direction
-the fixture compares the SHA-256 of the delivered payload and reports its
+reverse stream and a separate unpaced duplex case. In ordinary paired stream
+publication, the participant polls Administration for readiness, then runs
+`link` once with the same executable and socket as `stream publish` within the
+original 55 seconds. It checks the command outcome, the one LF-terminated
+line against the active publication, the original Endpoint invocation and
+the publishing process. Both pair controllers reject a bare Administration
+value without the LF. The Reader writes the CLI line to its private Link file.
+Failure stops the handoff before `stream connect`. The permission
+rollover probe retains its separate timing and Link handoff.
+
+For each active direction the fixture compares the SHA-256 of the delivered
+payload and reports its
 first-byte delay, sustained MiB/s, slowest one-MiB window, longest gap and its
 byte offset. The first-byte clock starts when each local receiver opens. Run
 the direct reference before starting the Publisher listener, so its first-byte

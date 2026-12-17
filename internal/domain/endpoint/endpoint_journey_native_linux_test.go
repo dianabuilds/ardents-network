@@ -384,6 +384,9 @@ func runNativeEndpointPlatformLedJourney(t *testing.T, byteStream bool, streams 
 		t.Fatal("installed publisher supplied no Link")
 	}
 	if byteStream {
+		if !filePublication && !strings.HasSuffix(publication.Link, "\n") {
+			t.Fatal("stream publisher did not supply the CLI Link line")
+		}
 		sent := bytes.Repeat([]byte{129, 0, 254, 3, 5}, 5000)
 		request := endpointfixture.PairMessage{Operation: "stream-connect", Link: publication.Link, Body: sent}
 		if streams != nil {
@@ -1023,6 +1026,9 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 		published := exchange(0, endpointfixture.PairMessage{Operation: publicationCommand, Stream: &streams[0]})
 		if published.Link == "" || published.Original != identities[0] {
 			t.Fatal("installed stream publisher supplied no Link for its original invocation")
+		}
+		if !filePublication && !strings.HasSuffix(published.Link, "\n") {
+			t.Fatal("stream publisher did not supply the CLI Link line")
 		}
 		if service != nil {
 			service.CheckLink(t, published.Link, 1)

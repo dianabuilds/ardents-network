@@ -89,6 +89,7 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 		var publisherProcess *exec.Cmd
 		var stopPublisher context.CancelFunc
 		var publisherOutput, publisherDiagnostic bytes.Buffer
+		var rolloverPublisher bool
 		var publisherDone chan error
 		var publisherStream *endpointfixture.MeasuredJourneyOutput
 		defer func() {
@@ -178,7 +179,11 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				stopPublisher = cancelPublisher
 				process := exec.CommandContext(publisherCtx, os.Getenv("ARDENTS_PREBUILT_NEXT"), "stream", "publish", socket)
 				process.Stdin = bytes.NewReader(command.Body)
-				process.Stdout, process.Stderr = &publisherOutput, &publisherDiagnostic
+				process.Stdout, process.Stderr = &publisherOutput, io.Discard
+				rolloverPublisher = command.PermissionRollover
+				if rolloverPublisher {
+					process.Stderr = &publisherDiagnostic
+				}
 				if command.Stream != nil {
 					publisherStream = endpointfixture.NewMeasuredJourneyOutput()
 					process.Stdin = command.Stream.PacedReader(publisherCtx)
@@ -203,19 +208,19 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 					}
 					done <- err
 				}(publisherDone, publisherStream)
-				journeyWait(t, 55*time.Second, func() bool {
+				requirePublisher := func() {
+					t.Helper()
 					select {
 					case err := <-publisherDone:
 						publisherProcess = nil
-						t.Fatalf("stream publisher stopped before readiness: %v: %s", err, &publisherDiagnostic)
+						if rolloverPublisher {
+							t.Fatalf("stream publisher stopped before readiness: %v: %s", err, &publisherDiagnostic)
+						}
+						t.Fatal("stream publisher stopped before Link handoff")
 					default:
 					}
-					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-					defer cancel()
-					link, err := administration.RequestPublishedLink(ctx, socket)
-					response.Link = link
-					return err == nil && link != ""
-				})
+				}
+				response.Link = journeyPublisherLink(t, process.Path, socket, original, rolloverPublisher, requirePublisher)
 			case "stream-connect":
 				if role != "reader" {
 					t.Fatal("invalid byte-stream connection command")
@@ -228,7 +233,12 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				process := exec.CommandContext(t.Context(), os.Getenv("ARDENTS_PREBUILT_NEXT"), "stream", "connect", socket, "--link-file", path)
 				process.Stdin = bytes.NewReader(command.Body)
 				var diagnostic bytes.Buffer
-				process.Stderr = &diagnostic
+				// Only the public stream Link carries the CLI's terminating LF.
+				cliLink := strings.HasSuffix(command.Link, "\n")
+				process.Stderr = io.Discard
+				if !cliLink {
+					process.Stderr = &diagnostic
+				}
 
 				var output []byte
 				var err error
@@ -252,8 +262,11 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 					response.Proof, response.Timing = &proof, &stream.Timing
 				}
 				if err != nil {
-					endpointfixture.DumpJourneyJournal(t)
-					response.Failure = fmt.Sprintf("stream connect: %v: %s", err, &diagnostic)
+					response.Failure = "stream connect failed"
+					if !cliLink {
+						endpointfixture.DumpJourneyJournal(t)
+						response.Failure = fmt.Sprintf("stream connect: %v: %s", err, &diagnostic)
+					}
 					t.Log(response.Failure)
 				}
 				response.Body = output
@@ -266,8 +279,11 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 				stopPublisher = nil
 				publisherProcess = nil
 				if err != nil {
-					endpointfixture.DumpJourneyJournal(t)
-					response.Failure = fmt.Sprintf("stream publish: %v: %s", err, &publisherDiagnostic)
+					response.Failure = "stream publish failed"
+					if rolloverPublisher {
+						endpointfixture.DumpJourneyJournal(t)
+						response.Failure = fmt.Sprintf("stream publish: %v: %s", err, &publisherDiagnostic)
+					}
 					t.Log(response.Failure)
 				} else {
 					response.Original = endpointfixture.StartupIdentity(t, t.Context())
@@ -339,6 +355,38 @@ func TestNativeEndpointPlatformLedJourneyParticipant(t *testing.T) {
 		binary = buildArdentsNext(t)
 	}
 	endpointfixture.RunJourneyParticipant(t, binary, base, etcDir, *input.Network, input.LargeTransfer, approve, issueService, exercise)
+}
+
+func journeyPublisherLink(t *testing.T, binary, socket string, original [3]string, rollover bool, requirePublisher func()) string {
+	t.Helper()
+	const bound = 55 * time.Second
+	deadline := time.Now().Add(bound)
+	var published string
+	journeyWait(t, bound, func() bool {
+		requirePublisher()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		link, err := administration.RequestPublishedLink(ctx, socket)
+		published = link
+		return err == nil && link != ""
+	})
+	if rollover {
+		return published
+	}
+
+	// Run link once, outside the readiness poll and within its original budget.
+	requirePublisher()
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	line, err := journeyStreamLink(ctx, binary, socket, published)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endpointfixture.StartupIdentity(t, ctx) != original || ctx.Err() != nil {
+		t.Fatal("stream link did not confirm the original Publisher within the readiness deadline")
+	}
+	requirePublisher()
+	return line
 }
 
 func journeyPeakRSS(t *testing.T, pid string) uint64 {
