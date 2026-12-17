@@ -13,10 +13,14 @@ import shlex
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
+import time
+import zlib
 
 HOST_CODE = Path(__file__).resolve().with_name("host.py").read_bytes()
 VERSION = hashlib.sha256(HOST_CODE).hexdigest()
+HANDLER = 'python3 -I "$HOME/.local/share/standctl/host-' + VERSION + '.py"'
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 TARGET = re.compile(r"(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9_.:-]*")
 TOKEN = re.compile(r"[0-9a-f]{32}")
@@ -29,12 +33,19 @@ GIT_LOCATION_ENV = {
 }
 
 INSTALL = """\
-import hashlib, os, pathlib, stat, sys, tempfile
+import fcntl, hashlib, os, pathlib, stat, sys, tempfile
 os.umask(0o077)
 root = pathlib.Path.home() / ".local/share/standctl"
 root.mkdir(mode=0o700, parents=True, exist_ok=True)
 if root.is_symlink() or root.stat().st_uid != os.getuid():
     raise SystemExit("standctl directory must belong to the SSH user")
+lock = (root / "operation.lock").open("ab")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    raise SystemExit("stand operation in progress")
+if (root / "lease.json").exists():
+    raise SystemExit("stand is leased")
 root.chmod(0o700)
 version, socket = sys.argv[1:]
 source = sys.stdin.buffer.read()
@@ -108,23 +119,29 @@ def inventory(path):
     return hosts, requirements
 
 
-def ssh(host, command, **kwargs):
+def ssh_args(host, command, *, compress=False):
     args = [
         "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
         "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=10",
         "-o", "ServerAliveCountMax=2",
     ]
+    if compress:
+        args.append("-C")
     if "identity" in host:
         args += ["-o", "IdentitiesOnly=yes", "-i", str(Path(host["identity"]).expanduser())]
     if "known_hosts" in host:
         args += ["-o", "UserKnownHostsFile=" + str(Path(host["known_hosts"]).expanduser())]
     if "port" in host:
         args += ["-p", str(int(host["port"]))]
-    return subprocess.run([*args, "--", host["ssh"], command], **kwargs)
+    return [*args, "--", host["ssh"], command]
+
+
+def ssh(host, command, **kwargs):
+    return subprocess.run(ssh_args(host, command), **kwargs)
 
 
 def request(host, message, *, capture=False, stream=None):
-    command = 'python3 -I "$HOME/.local/share/standctl/host-' + VERSION + '.py"'
+    command = HANDLER
     output = {"stdout": subprocess.PIPE} if capture else {}
     if stream is not None:
         return ssh(host, command, stdin=stream, **output)
@@ -269,28 +286,121 @@ def acquire(hosts, requirements, args, commit):
     raise StandError("no free Docker stand meets the run requirements")
 
 
-def make_archive(root, commit, archive):
-    git_at(root, "archive", "--format=tar", commit, stdout=archive)
-    size = archive.tell()
+def make_artifacts(manifest, archive):
+    """Only explicitly pinned, regular Linux executables from the manifest directory."""
+    manifest = Path(manifest).resolve(strict=True)
+    pins = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(pins, list) or not pins or len(pins) > 256:
+        raise StandError("expected a nonempty list of at most 256 artifacts")
+    names = set()
+    with tarfile.open(fileobj=archive, mode="w") as bundle:
+        for pin in pins:
+            if not isinstance(pin, dict) or set(pin) != {"name", "sha256"}:
+                raise StandError("each artifact requires name and sha256")
+            name = pin["name"]
+            if not isinstance(name, str) or not NAME.fullmatch(name) or name in names:
+                raise StandError("invalid or duplicate artifact name")
+            names.add(name)
+            path = manifest.parent / name
+            if path.is_symlink() or not path.is_file():
+                raise StandError("expected a regular artifact file")
+            info = tarfile.TarInfo(name)
+            info.size = path.stat().st_size
+            info.mode = 0o755
+            if archive.tell() + info.size > 1024**3:
+                raise StandError("artifacts exceed 1 GiB")
+            with path.open("rb") as source:
+                bundle.addfile(info, source)
     archive.seek(0)
-    sha256 = hashlib.sha256()
-    for chunk in iter(lambda: archive.read(256 * 1024), b""):
-        sha256.update(chunk)
-    archive.seek(0)
-    return size, sha256.hexdigest()
+    with tarfile.open(fileobj=archive) as bundle:
+        for member, pin in zip(bundle, pins):
+            with bundle.extractfile(member) as source:
+                if source.read(6) != b"\x7fELF\x02\x01":
+                    raise StandError("native artifacts must be ELF64 binaries")
+                source.seek(0)
+                if hash_stream(source) != pin["sha256"]:
+                    raise StandError("artifact checksum mismatch")
 
 
-def upload(host, token, archive, size, sha256):
-    with tempfile.TemporaryFile() as stream:
-        stream.write(header({
-            "action": "upload", "token": token, "size": size, "sha256": sha256,
-        }))
-        while chunk := archive.read(256 * 1024):
-            stream.write(chunk)
-        stream.seek(0)
-        result = request(host, None, stream=stream)
-    if result.returncode:
-        raise StandError("source upload failed")
+def hash_stream(file):
+    digest = hashlib.sha256()
+    while chunk := file.read(256 * 1024):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def describe(archive):
+    """Keep every archive byte outside regular file bodies, including pax and padding."""
+    size = archive.seek(0, os.SEEK_END)
+    if not 0 < size <= 1024**3:
+        raise StandError("archive must be at most 1 GiB")
+    archive.seek(0)
+    checksum = hash_stream(archive)
+    archive.seek(0)
+    blocks, entries, metadata = {}, [], bytearray()
+    cursor = 0
+    with tarfile.open(fileobj=archive, mode="r:") as bundle:
+        for member in bundle:
+            if not member.isfile() or not member.size:
+                continue
+            archive.seek(cursor)
+            if len(metadata) + member.offset_data - cursor > 32 * 1024**2:
+                raise StandError("archive metadata exceeds 32 MiB")
+            metadata.extend(archive.read(member.offset_data - cursor))
+            with bundle.extractfile(member) as source:
+                key = hash_stream(source)
+            entries.append((member.offset_data, member.size, key))
+            blocks.setdefault(key, (member.offset_data, member.size))
+            cursor = member.offset_data + member.size
+    archive.seek(cursor)
+    metadata.extend(archive.read(32 * 1024**2 + 1 - len(metadata)))
+    plan = json.dumps(entries, separators=(",", ":")).encode() + b"\n" + metadata
+    if len(plan) > 32 * 1024**2:
+        raise StandError("archive metadata exceeds 32 MiB")
+    return size, checksum, blocks, zlib.compress(plan, 1)
+
+
+def upload(host, token, archive, kind):
+    started = time.monotonic()
+    size, checksum, blocks, plan = describe(archive)
+    opening = header({
+        "action": "sync", "token": token, "size": size, "sha256": checksum,
+        "plan_size": len(plan), "kind": kind,
+    })
+    command = ssh_args(host, HANDLER, compress=True)
+    sent = 0
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+        try:
+            child.stdin.write(opening)
+            child.stdin.write(plan)
+            child.stdin.flush()
+            response = child.stdout.readline(4 * 1024**2)
+            if not response:
+                raise StandError("stand refused snapshot")
+            missing = json.loads(response)
+            if not isinstance(missing, list) or len(missing) > len(blocks):
+                raise StandError("invalid missing file list")
+            for key in missing:
+                if not isinstance(key, str) or key not in blocks:
+                    raise StandError("unexpected or duplicate file request")
+                offset, remaining = blocks.pop(key)
+                archive.seek(offset)
+                while remaining:
+                    chunk = archive.read(min(remaining, 256 * 1024))
+                    if not chunk:
+                        raise StandError("short local archive")
+                    child.stdin.write(chunk)
+                    remaining -= len(chunk)
+                    sent += len(chunk)
+            child.stdin.close()
+            receipt = child.stdout.readline(4096)
+            if child.wait() or not receipt or json.loads(receipt) != checksum:
+                raise StandError("unconfirmed snapshot")
+        finally:
+            child.stdin.close()
+    print(f"standctl {kind}: sha256={checksum} files_sent={len(missing)} "
+          f"content_bytes={sent} control_bytes={len(opening)+len(plan)+len(response)+len(receipt)} "
+          f"sync_seconds={time.monotonic()-started:.3f}", file=sys.stderr)
 
 
 def service_args(host, command, service):
@@ -319,22 +429,28 @@ def new_run(hosts, requirements, args, command):
     location = Path(args.repo).expanduser() if args.repo else Path.cwd()
     root, commit = source_revision(location, args.ref)
     print(f"standctl source: {root} @ {commit}", file=sys.stderr)
-    with tempfile.TemporaryFile() as archive:
-        size, sha256 = make_archive(root, commit, archive)
-        if size > 1024**3:
-            raise StandError("Git archive exceeds 1 GiB")
-        host, token, reference = acquire(hosts, requirements, args, commit)
-        try:
-            upload(host, token, archive, size, sha256)
-        except StandError:
-            action(host, token, "release")
-            raise
+    host, token, reference = acquire(hosts, requirements, args, commit)
+    try:
+        if not getattr(args, "no_source", False):
+            with tempfile.TemporaryFile() as archive:
+                if getattr(args, "artifacts", None):
+                    make_artifacts(args.artifacts, archive)
+                    kind = "artifacts"
+                else:
+                    git_at(root, "archive", "--format=tar", commit, stdout=archive)
+                    kind = "source"
+                upload(host, token, archive, kind)
+    except (Exception, KeyboardInterrupt):
+        action(host, token, "release")
+        raise
     if args.action == "acquire":
         print(reference)
         return 0
     code = compose(host, token, service_args(host, command, args.service))
-    action(host, token, "logs")
-    action(host, token, "release")
+    try:
+        action(host, token, "logs")
+    finally:
+        action(host, token, "release")
     return code
 
 
@@ -366,6 +482,10 @@ def cli():
         sub.add_argument("--host", help="select a specific inventory entry")
         sub.add_argument("--repo", help="Git checkout to archive (default: caller's worktree)")
         sub.add_argument("--ref", default="HEAD", help="Git commit, branch, or tag in that checkout")
+        if name == "acquire":
+            payload = sub.add_mutually_exclusive_group()
+            payload.add_argument("--no-source", action="store_true", help="lease without uploading files")
+            payload.add_argument("--artifacts", metavar="MANIFEST", help="stage pinned native binaries only")
         add_requirements_options(sub, with_service=name == "run")
         sub.add_argument("--owner", default=os.environ.get(
             "STANDCTL_OWNER", f"{getpass.getuser()}@{socket.gethostname()}:{os.getpid()}"))

@@ -9,9 +9,12 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
+import zlib
 
 ROOT = Path.home() / ".local/share/standctl"
 STATE = ROOT / "lease.json"
@@ -157,7 +160,13 @@ def acquire(request):
         "since": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "phase": "leased",
     }
+    # A native lease also gets a private, empty working directory.
+    base = directory(lease)
     save(lease)
+    base.mkdir()
+    evidence = base / "evidence"
+    evidence.mkdir(exist_ok=True)
+    evidence.chmod(0o777)  # UID inside the rootless Docker mount differs.
     return 0
 
 
@@ -181,50 +190,258 @@ def owned(token):
     return lease
 
 
+SHA = re.compile(r"[a-f0-9]{64}")
+CACHE_BYTES = 2 * GIB
+CACHE_FILES = 32768
+PLAN_BYTES = 32 * 1024**2
+BLOCK = 256 * 1024
+
+# Published quic-go v0.66.0 test vectors. Neither the names nor the hashes
+# alone authorize reuse. In particular a renamed copy must fail even on a hit.
+TEST_VECTORS = {
+    "third_party/quic-go/internal/testdata/priv.key":
+        "1a0066fcd8be2b1397002fe040bb28c221c539ef44d165556d56eb107f78c4c2",
+    "third_party/quic-go/internal/testdata/ca.pem":
+        "1dabfeda5e2efd6c2e08c0fc296751e85343e07be2bbef62f228c931bca3a7c4",
+    "third_party/quic-go/internal/testdata/cert.pem":
+        "546bbd701cdad4976baafcee284e2609974d1b0f3b70ebdea000b959f389e9ba",
+}
+
+
+def check_name(member, key, kind):
+    name = member.name
+    parts = name.split("/")
+    if (not name or name.startswith("/")
+            or any(p in ("", ".", "..") for p in parts)):
+        raise StandError("unsafe snapshot path")
+    if not (member.isfile() or member.isdir() or member.issym()) or member.issparse():
+        raise StandError("unsupported archive entry")
+    if member.issym() and (not member.linkname or member.linkname.startswith("/")):
+        raise StandError("unsafe link target")
+    if kind == "artifacts" and not (
+        member.isfile() and member.size and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name)
+        and member.mode == 0o755
+    ):
+        raise StandError("invalid artifact entry")
+    if name in TEST_VECTORS or key in TEST_VECTORS.values():
+        if not member.isfile() or not key or TEST_VECTORS.get(name) != key:
+            raise StandError("unrecognized test vector")
+        return
+    leaf = parts[-1].lower()
+    if (any(p.lower() in {".ssh", ".git", "keys", "secrets", "logs", "credentials",
+                          "userdata", "user-data", "evidence"} for p in parts)
+            or leaf.startswith((".env", "id_rsa", "id_ed25519", "id_ecdsa"))
+            or leaf.endswith((".pem", ".key", ".p12", ".pfx", ".log", ".sqlite", ".db"))
+            or leaf in {"authorized_keys", "known_hosts", "hosts.json", "credentials.json"}):
+        raise StandError("private data is not eligible for snapshot sync")
+
+
+def copy_exact(source, target, size):
+    digest = hashlib.sha256()
+    while size:
+        chunk = source.read(min(BLOCK, size))
+        if not chunk:
+            raise StandError("incomplete snapshot")
+        digest.update(chunk)
+        if target is not None:
+            target.write(chunk)
+        size -= len(chunk)
+    return digest.hexdigest()
+
+
+def read_plan(request, stream, archive):
+    size, length = request["size"], request["plan_size"]
+    if (type(size) is not int or not 0 < size <= GIB
+            or type(length) is not int or not 0 < length <= PLAN_BYTES
+            or request["kind"] not in ("source", "artifacts")
+            or not SHA.fullmatch(request["sha256"])):
+        raise StandError("invalid snapshot bounds")
+    decoder = zlib.decompressobj()
+    compressed = stream.read(length)
+    if len(compressed) != length:
+        raise StandError("incomplete plan")
+    plan = decoder.decompress(compressed, PLAN_BYTES + 1)
+    if len(plan) > PLAN_BYTES or not decoder.eof or decoder.unused_data:
+        raise StandError("invalid snapshot plan")
+    index, separator, metadata = plan.partition(b"\n")
+    entries = json.loads(index)
+    if not separator or not isinstance(entries, list) or len(entries) > CACHE_FILES:
+        raise StandError("invalid file index")
+
+    # Reconstruct a sparse tar, initially leaving holes for all regular bodies.
+    cursor = 0
+    blocks = {}
+    for offset, count, key in entries:
+        if (type(offset) is not int or type(count) is not int or not SHA.fullmatch(key)
+                or offset < archive.tell() or count <= 0 or offset + count > size):
+            raise StandError("invalid archive span")
+        end = cursor + offset - archive.tell()
+        if end > len(metadata):
+            raise StandError("missing archive metadata")
+        archive.write(metadata[cursor:end])
+        cursor = end
+        archive.seek(offset + count)
+        previous, offsets = blocks.setdefault(key, (count, []))
+        if previous != count:
+            raise StandError("conflicting file sizes")
+        offsets.append(offset)
+    archive.write(metadata[cursor:])
+    if archive.tell() != size:
+        raise StandError("invalid archive size")
+    archive.truncate(size)
+    archive.seek(0)
+
+    # Only actual regular-file spans may be filled, never tar control bytes.
+    seen = {}
+    index = 0
+    with tarfile.open(fileobj=archive, mode="r:") as bundle:
+        for member in bundle:
+            if len(seen) >= CACHE_FILES or member.name in seen:
+                raise StandError("duplicate or excessive archive entries")
+            seen[member.name] = member.isdir()
+            key = None
+            if member.isfile() and member.size:
+                if (index >= len(entries)
+                        or entries[index][:2] != [member.offset_data, member.size]):
+                    raise StandError("archive entry does not match index")
+                key = entries[index][2]
+                index += 1
+            check_name(member, key, request["kind"])
+    if request["kind"] == "artifacts" and not 1 <= len(seen) <= 256:
+        raise StandError("invalid artifact count")
+    for name in seen:
+        if any(not seen.get(str(parent), True) for parent in Path(name).parents):
+            raise StandError("archive parent is not a directory")
+    if index != len(entries):
+        raise StandError("extra file spans")
+    return blocks
+
+
+def cache_hit(path, count):
+    try:
+        info = path.lstat()
+        if (info.st_uid != os.getuid() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_size != count or info.st_mode & 0o077):
+            return False
+        with path.open("rb") as file:
+            return copy_exact(file, None, count) == path.name
+    except (FileNotFoundError, StandError):
+        return False
+
+
+def receive_files(archive, blocks, cache, stream):
+    missing = [key for key, (count, _) in blocks.items() if not cache_hit(cache / key, count)]
+    print(json.dumps(missing, separators=(",", ":")), flush=True)
+    pending = set(missing)
+    for key, (count, offsets) in blocks.items():
+        if key in pending:
+            archive.seek(offsets[0])
+            if copy_exact(stream, archive, count) != key:
+                raise StandError("file checksum mismatch")
+        else:
+            with (cache / key).open("rb") as file:
+                archive.seek(offsets[0])
+                if copy_exact(file, archive, count) != key:
+                    raise StandError("cache changed during sync")
+        for offset in offsets[1:]:
+            # Copy within the private tar; never link a writable tree to the cache.
+            for pos in range(0, count, BLOCK):
+                archive.seek(offsets[0] + pos)
+                chunk = archive.read(min(BLOCK, count - pos))
+                archive.seek(offset + pos)
+                archive.write(chunk)
+    if stream.read(1):
+        raise StandError("unexpected snapshot data")
+    return pending
+
+
+def check_payloads(archive, blocks, kind):
+    for key, (count, offsets) in blocks.items():
+        if key in TEST_VECTORS.values():
+            continue
+        archive.seek(offsets[0])
+        tail = b""
+        while count:
+            chunk = archive.read(min(count, BLOCK))
+            if not chunk:
+                raise StandError("incomplete file")
+            if not tail and kind == "artifacts" and not chunk.startswith(b"\x7fELF\x02\x01"):
+                raise StandError("invalid native executable")
+            window = tail + chunk
+            if re.search(rb"(?m)^-----BEGIN [A-Z0-9 ]{0,64}PRIVATE KEY-----", window):
+                raise StandError("private keys cannot enter the cache")
+            tail = window[-128:]
+            count -= len(chunk)
+
+
+def retain(cache, archive, blocks, pending):
+    # The lease lock serializes all writers. Reserve space for the complete
+    # working set before adding any files, including after a killed transfer.
+    spare = []
+    total = sum(count for count, _ in blocks.values())
+    for path in cache.iterdir():
+        if not SHA.fullmatch(path.name):
+            raise StandError("unexpected cache entry")
+        if path.name not in blocks:
+            info = path.lstat()
+            total += info.st_size
+            spare.append((info.st_mtime_ns, path, info.st_size))
+    spare.sort(reverse=True)
+    while total > CACHE_BYTES or len(spare) + len(blocks) > CACHE_FILES:
+        if not spare:
+            raise StandError("snapshot exceeds cache bounds")
+        _, path, size = spare.pop()
+        path.unlink()
+        total -= size
+    for key, (count, offsets) in blocks.items():
+        target = cache / key
+        if key in pending:
+            archive.seek(offsets[0])
+            stage = Path(archive.name).parent / "blob"
+            with stage.open("xb") as file:
+                copy_exact(archive, file, count)
+            stage.replace(target)
+        else:
+            os.utime(target, follow_symlinks=False)
+
+
 def upload(lease, request):
     if not hasattr(tarfile, "data_filter"):
         raise StandError("Python tarfile data extraction filter is required")
     base = directory(lease)
-    source = base / "source"
-    if source.exists():
-        raise StandError("source already uploaded for this lease")
+    if request["kind"] not in ("source", "artifacts"):
+        raise StandError("invalid snapshot kind")
+    target = base / request["kind"]
+    if target.exists():
+        raise StandError("invalid or already published snapshot")
     base.mkdir(exist_ok=True)
-    stage = base / "incoming"
-    if stage.exists():
-        shutil.rmtree(stage)
-    stage.mkdir()
-    archive = base / "source.tar"
-    remaining = request["size"]
-    if not isinstance(remaining, int) or not 0 < remaining <= 1024**3:
-        raise StandError("invalid archive size (maximum 1 GiB)")
-    hasher = hashlib.sha256()
-    with archive.open("wb") as file:
-        while remaining:
-            chunk = sys.stdin.buffer.read(min(remaining, 256 * 1024))
-            if not chunk:
-                raise StandError("source upload was interrupted")
-            file.write(chunk)
-            hasher.update(chunk)
-            remaining -= len(chunk)
-    if hasher.hexdigest() != request["sha256"]:
-        raise StandError("source checksum mismatch")
-    with tarfile.open(archive, "r:") as bundle:
-        bundle.extractall(stage, filter="data")
-    compose_file = (stage / lease["compose"]).resolve()
-    if not compose_file.is_relative_to(stage) or not compose_file.is_file():
-        raise StandError("Compose file must be inside the uploaded revision")
-    # The staging tree sits under a private host directory. Inside the
-    # read-only bind mount, the container's distinct UID must be able to
-    # traverse every source directory created under our restrictive umask.
-    for source_directory, _, _ in os.walk(stage):
-        Path(source_directory).chmod(0o755)
-    stage.rename(source)
-    archive.unlink()
-    evidence = base / "evidence"
-    evidence.mkdir(exist_ok=True)
-    # Containers can run as a UID distinct from the SSH account. The enclosing
-    # standctl state directory is private to the account on the host.
-    evidence.chmod(0o777)
+    cache = ROOT / "objects-v1"
+    cache.mkdir(mode=0o700, exist_ok=True)
+    if cache.is_symlink() or cache.stat().st_uid != os.getuid():
+        raise StandError("unsafe cache root")
+    cache.chmod(0o700)
+    with tempfile.TemporaryDirectory(dir=base) as temporary:
+        stage = Path(temporary) / "tree"
+        stage.mkdir()
+        with (Path(temporary) / "archive").open("w+b") as archive:
+            blocks = read_plan(request, sys.stdin.buffer, archive)
+            pending = receive_files(archive, blocks, cache, sys.stdin.buffer)
+            archive.seek(0)
+            if copy_exact(archive, None, request["size"]) != request["sha256"]:
+                raise StandError("archive checksum mismatch")
+            check_payloads(archive, blocks, request["kind"])
+            archive.seek(0)
+            with tarfile.open(fileobj=archive, mode="r:") as bundle:
+                bundle.extractall(stage, filter="data")
+            if request["kind"] == "source":
+                compose_file = (stage / lease["compose"]).resolve()
+                if not compose_file.is_relative_to(stage.resolve()) or not compose_file.is_file():
+                    raise StandError("Compose file must be inside the uploaded revision")
+            for parent, _, _ in os.walk(stage):
+                Path(parent).chmod(0o755)
+            retain(cache, archive, blocks, pending)
+        stage.rename(target)
+    print(json.dumps(request["sha256"]), flush=True)
 
 
 def compose(lease, args, descriptor):
@@ -355,7 +572,7 @@ def dispatch(request):
         lease = owned(request["token"])
         if lease["phase"] != "leased" and action != "recover":
             raise StandError("lease needs recovery; inspect operations.log first")
-        if action == "upload":
+        if action == "sync":
             upload(lease, request)
             return 0
         if action not in ("compose", "release", "recover"):
@@ -381,6 +598,7 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (StandError, OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
+    except (StandError, OSError, ValueError, KeyError, TypeError, zlib.error,
+            tarfile.TarError, subprocess.SubprocessError) as error:
         print(f"standctl host: {error}", file=sys.stderr)
         sys.exit(1)

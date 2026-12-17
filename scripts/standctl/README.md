@@ -63,6 +63,66 @@ hourly Admission in a disposable guest with controlled UTC. The standalone
 Docker service continues to serve clock-independent build and diagnostic
 work. [Guest clock setup](../../docs/development/testing.md#validity-and-reruns).
 
+## Incremental delivery
+
+Each source run reads a fresh `git archive` for the selected commit. One SSH
+exchange sends a compressed index with tar headers, paths, links, padding
+and SHA-256 digests. The host checks the requested objects and asks for
+missing or damaged file bodies once per digest. It verifies each body and the
+whole reconstructed archive before filtered extraction and atomic publication.
+Each lease gets a fresh tree, with no links to cached bodies. Deletions,
+renames, executable bits, export substitutions and exclusions follow the
+archive and the existing safe extraction rules. A disconnected upload cannot
+publish a partial tree. Release your lease before retrying.
+
+The sync receipt on stderr reports distinct bodies sent, their total
+`content_bytes`, bidirectional `control_bytes` for the sync protocol and
+`sync_seconds` from indexing to confirmation. Counts precede SSH compression
+and exclude SSH framing, admission and release. An unchanged warm snapshot
+sends zero file bytes. Eviction or corruption can require retransmission.
+The host keeps at most 2 GiB and 32,768 private objects in
+`~/.local/share/standctl/objects-v1`, evicting the oldest unused objects
+as needed. The archive limit is 1 GiB, with at most 32,768 entries and
+32 MiB of metadata including the index.
+
+Use only trusted, reviewed commits and release binaries. Everyone with
+access to the shared SSH account has access to retained objects. Keep
+credentials, user data, logs and evidence out of both inputs. The handler
+rejects known private paths and PEM private key headers. This check cannot
+identify arbitrary sensitive bytes. The three published quic-go v0.66.0 test
+fixtures require the exact regular file path and digest in `host.py` even on
+a cache hit. Review any upstream change against the
+[dependency register](../../docs/development/dependencies.md).
+
+### Native leases
+
+Use `acquire --no-source` for a reservation with no upload. To deliver only
+prebuilt Linux ELF64 binaries, pass `acquire --artifacts /absolute/manifest.json`.
+Both options retain normal host admission, Git revision selection and cleanup.
+Choose the build commit with `--ref`. Verify build provenance independently.
+The manifest must be a nonempty JSON array with at most 256 entries of the form
+`{"name":"ardents","sha256":"<64 lowercase hex digits>"}`.
+Use distinct simple filenames in the manifest directory. The client verifies
+the staged bytes against the pins. The handler materializes executable files
+under `~/.local/share/standctl/standctl-<id>/artifacts` using the public ID
+from `status`. No adjacent files or manifest are uploaded. Only changed
+binary bodies are sent on a warm stand. A separate copy of a kit archive
+remains a separate transfer.
+
+These leases have no Compose source tree. Use the approved native procedure
+under the lease and stop its processes before release. The reservation grants
+no additional system privileges or isolation.
+
+### Upgrade and test
+
+Run `install` only on a free host. It takes the shared operation lock and
+refuses an existing lease. The previous version stays available. For rollback,
+use the previous checkout's client and its corresponding installed handler.
+Older checkouts retain their original upload protocol. Finish existing runs
+with the same client version. Run `python3.12 -B scripts/standctl/test_sync.py`
+on a POSIX development machine for local protocol tests with stand-ins for
+SSH and Docker.
+
 ## Lease lifecycle
 
 `run` displays the container result, removes resources labelled with its
