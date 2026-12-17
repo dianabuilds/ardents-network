@@ -69,6 +69,14 @@ func TestTypedConnectionCarriesOrderedBytesAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.Close()
+	// The first short response must arrive before more input or directional EOF.
+	if n, err := stream.Write([]byte{0xff}); err != nil || n != 1 {
+		t.Fatal("first byte write", n, err)
+	}
+	var first [1]byte
+	if _, err := io.ReadFull(stream, first[:]); err != nil || first[0] != 0xff {
+		t.Fatal("first byte response", first, err)
+	}
 	payload := bytes.Repeat([]byte("bounded"), 4000)
 	written := make(chan error, 1)
 	go func() {

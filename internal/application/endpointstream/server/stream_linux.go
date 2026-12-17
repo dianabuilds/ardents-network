@@ -56,11 +56,16 @@ func ServeStream(ctx context.Context, local *net.UnixConn, application endpoints
 			_ = application.Close()
 		}
 	})
-	buffer := make([]byte, endpointstream.MaximumFrame)
+	const headerSize = 4
+	frame := make([]byte, headerSize+endpointstream.MaximumFrame)
 	for {
-		read, readErr := application.Read(buffer)
-		if read > 0 && endpointstream.WriteData(local, buffer[:read]) != nil {
-			return
+		read, readErr := application.Read(frame[headerSize:])
+		if read > 0 {
+			binary.BigEndian.PutUint32(frame, uint32(read))
+			data := frame[:headerSize+read]
+			if n, err := local.Write(data); err != nil || n != len(data) {
+				return
+			}
 		}
 		if readErr != nil {
 			if directionalEOF && errors.Is(readErr, io.EOF) {

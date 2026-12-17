@@ -771,6 +771,11 @@ directional EOF and reverse response. When local serving ends or the server
 stops, the handler wakes the observer and joins it and the original Stream
 before releasing the client slot.
 
+For both Reader and Publisher, the AAI4 server reads up to 16 KiB directly
+after four reserved bytes in its reusable output buffer. Each nonempty read
+goes to the local socket in one Write with its big-endian length, without
+waiting for another read. A short or failed write ends output immediately.
+
 While the Application is live, local writes retain ordinary backpressure.
 When its first terminal result is available, AAI4 allows one second to finish
 writing to the original socket, capped by the original context deadline. This
