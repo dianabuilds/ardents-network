@@ -48,6 +48,7 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 	}
 	request, cancel := framing.NewTrafficRefill(a.ctx, j.end)
 	attempt := &trafficFunding{request: request, done: make(chan struct{})}
+	j.lane.SetJoinFunding(attempt.done)
 	j.funding = attempt
 	go func() {
 		err := j.fund(request)
@@ -61,6 +62,7 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 		attempt.err = err
 		attempt.stop = stop
 		if err == nil {
+			j.lane.SetJoinFunding(nil)
 			j.funding = nil
 		}
 		close(attempt.done)

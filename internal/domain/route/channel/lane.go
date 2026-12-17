@@ -67,6 +67,7 @@ type Lane struct {
 	joinRequestOutput                 bool   // one unpublished holder JOIN request; guarded by s.mu
 	deadlines                         sync.WaitGroup
 	refill                            *parentExchange
+	joinFunding                       <-chan struct{}  // original attempt identity, guarded by s.mu
 	paidOutput                        *paidFrameBudget // selected upper writer's exact nested output
 	ctx                               context.Context
 	caller                            context.Context
@@ -329,6 +330,14 @@ func (l *Lane) Write(p []byte) (int, error) {
 	return l.writePayload(p, nil, nil)
 }
 
+// grantedInputLocked excludes credit the physical writer has yet to emit.
+func (l *Lane) grantedInputLocked() uint32 {
+	if l.eof {
+		return 0
+	}
+	return l.receive - l.pendingCredit - l.queuedCredit
+}
+
 // WriteFunded starts or joins the original refill before each payload frame.
 // Only a frame which cannot be paid from current allowances waits for it.
 func (l *Lane) WriteFunded(p []byte, fund func() (ReadFunding, error)) (int, error) {
@@ -432,6 +441,10 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 			wire = buffer[n : n+ardp.HeaderSize+count]
 		}
 		err = l.s.writeFrame(l, ardp.Frame{Kind: ardp.KindBytes, Lane: l.id, Body: p[:count]}, false, wire, fund != nil, funding)
+		if err == errFundingChanged {
+			// The turn has returned. Rejoin funding outside Session.mu.
+			continue
+		}
 		if blocked, ok := err.(*paidFrameBlocked); ok {
 			// The turn was returned before any debit or TLS output. An ACK
 			// can now take the original writer or advance a lower parent.
@@ -441,9 +454,14 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 			if err != nil {
 				return n, err
 			}
-			done, err := fundingState(next, !blocked.held)
+			done, err := fundingState(next, !blocked.held && blocked.grant == 0)
 			if err != nil {
 				return n, err
+			}
+			if done == nil && blocked.grant != 0 {
+				// Even a local shortage ends the temporary input protection.
+				// Recheck the original paid balance before requiring a right.
+				continue
 			}
 			if done == nil && !blocked.held {
 				select {
@@ -454,13 +472,16 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 				}
 			}
 			l.s.mu.Lock()
-			stopped := l.closed || l.outputEOF || l.s.stopped
+			// A multi-byte input frees unused header coverage. Do not miss
+			// its signal between returning the turn and registering a waiter.
+			retry := l.closed || l.outputEOF || l.s.stopped ||
+				(blocked.grant != 0 && blocked.grant != l.grantedInputLocked())
 			end := l.writeEnd
-			if !stopped && waiter == nil {
+			if !retry && waiter == nil {
 				waiter = l.notifyLocked()
 			}
 			l.s.mu.Unlock()
-			if stopped {
+			if retry {
 				continue
 			}
 			if err := waitLaneProgress(waiter.ch, done, blocked.changed, end, &timer); err != nil {

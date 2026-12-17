@@ -27,7 +27,7 @@ func TestJoinedReadDrainsAcceptedBytesWhileFundingIsHeld(t *testing.T) {
 }
 
 func TestJoinedWriteUsesPaidFramesBeforeRefillAcknowledgement(t *testing.T) {
-	for _, mode := range []string{"accept", "refuse", "close-after-terminal", "local", "mixed"} {
+	for _, mode := range []string{"accept", "refuse", "close-after-terminal", "local", "mixed", "eof"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { testJoinedWriteWithHeldAck(t, mode) })
 		})
@@ -47,7 +47,7 @@ func testJoinedWriteWithHeldAck(t *testing.T, mode string) {
 	defer peer.Close()
 	end := time.Now().Add(time.Minute)
 	first := bytes.Repeat([]byte{0x57}, 8192)
-	const reserve = uint64(16 << 10)
+	reserve := uint64(16 << 10)
 	const admitCost = ardp.HeaderSize + 355
 	parent := framing.Prepare(ctx, conn, end, 1<<20, nil, false, framing.NewBudget(4<<20), framing.Handlers{})
 	offer, err := parent.ReserveJoinReceive()
@@ -55,7 +55,19 @@ func testJoinedWriteWithHeldAck(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	defer offer.Release()
-	s, lane, err := parent.PrepareNegotiatedJoined(ctx, conn, end, reserve+admitCost+uint64(ardp.HeaderSize+len(first)), nil, offer, framing.Window)
+	// Before ACCEPT the first frame must fit alongside the advertised
+	// input even at one byte per frame. EOF leaves only the control floor.
+	var eofCost uint64
+	switch mode {
+	case "eof":
+		eofCost = ardp.HeaderSize
+	case "accept", "refuse", "close-after-terminal":
+		if offer.Credit() != 768<<10 {
+			t.Fatal("unexpected JOIN receive grant")
+		}
+		reserve += (768 << 10) * 17
+	}
+	s, lane, err := parent.PrepareNegotiatedJoined(ctx, conn, end, reserve+eofCost+admitCost+uint64(ardp.HeaderSize+len(first)), nil, offer, framing.Window)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +89,7 @@ func testJoinedWriteWithHeldAck(t *testing.T, mode string) {
 			return ardp.Frame{Kind: ardp.KindAdmit, Body: body}, nil
 		})
 	}
-	j := &Joined{fund: fund, trafficReady: func() bool { return s.HasRemaining(64 << 10) },
+	j := &Joined{fund: fund, trafficReady: func() bool { return s.HasRemaining(16 << 20) },
 		acquisition: a, session: s, lane: lane, parent: joinedReadParent{},
 		retiring: make(chan struct{}), watcherDone: make(chan struct{}), end: end}
 	if err := a.publish(ctx, j); err != nil {
@@ -146,6 +158,17 @@ func testJoinedWriteWithHeldAck(t *testing.T, mode string) {
 	}
 	paid, physical := write(first), readFrame()
 	synctest.Wait()
+	if mode == "eof" {
+		select {
+		case <-physical:
+			t.Fatal("payload spent outstanding input cover before EOF")
+		default:
+		}
+		if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindEOF, Lane: 1}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+	}
 	select {
 	case got := <-physical:
 		if got.err != nil || got.frame.Kind != ardp.KindBytes || got.frame.Lane != 1 || !bytes.Equal(got.frame.Body, first) {
@@ -161,7 +184,7 @@ func testJoinedWriteWithHeldAck(t *testing.T, mode string) {
 		closeJoinedWithHeldAck(t, j, peer)
 		return
 	}
-	accepted := mode == "accept"
+	accepted := mode == "accept" || mode == "eof"
 	second := []byte("next paid frame")
 	blocked, physical := write(second), readFrame()
 	synctest.Wait()
@@ -750,4 +773,118 @@ type observedScopeClaim struct {
 func (claim *observedScopeClaim) CheckOriginal() error {
 	claim.observations++
 	return errors.New("unscoped observation refused")
+}
+
+func TestJoinedWriteRechecksFundingAfterInputStartsRefill(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		claim := &joinedReadClaim{new(acquisitionLifetimeClaim)}
+		a, err := startAcquisition(ctx, func(func(), func() error) (joinClaim, error) { return claim, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close()
+		conn, peer := net.Pipe()
+		defer peer.Close()
+		end := time.Now().Add(time.Minute)
+		parent := framing.Prepare(ctx, conn, end, 1<<20, nil, false, framing.NewBudget(4<<20), framing.Handlers{})
+		offer, err := parent.ReserveJoinReceive()
+		if err != nil || offer.Credit() != 768<<10 {
+			t.Fatal("missing full offer", err)
+		}
+		defer offer.Release()
+		// The writer has observed sufficient funds but has no turn yet.
+		entered, release := make(chan struct{}), make(chan struct{})
+		resume := sync.OnceFunc(func() { close(release) })
+		var first atomic.Bool
+		check := func() error {
+			if first.CompareAndSwap(false, true) {
+				close(entered)
+				<-release
+			}
+			return nil
+		}
+		const initial = 16<<20 + 18627
+		s, lane, err := parent.PrepareNegotiatedJoined(ctx, conn, end, initial, check, offer, framing.Window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Start()
+		defer s.Close()
+		defer resume()
+		fund := func(ctx context.Context) error {
+			return s.ExchangeParent(ctx, ctx, end, 32<<20, func(context.Context) (ardp.Frame, error) {
+				body := make([]byte, 355)
+				body[0] = 2
+				return ardp.Frame{Kind: ardp.KindAdmit, Body: body}, nil
+			})
+		}
+		j := &Joined{fund: fund, trafficReady: func() bool { return s.HasRemaining(16 << 20) }, acquisition: a, session: s, lane: lane, parent: joinedReadParent{}, retiring: make(chan struct{}), watcherDone: make(chan struct{}), end: end}
+		if err := a.publish(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+		go j.watch(ctx)
+		payload := bytes.Repeat([]byte{3}, 49331)
+		written := make(chan error, 1)
+		go func() {
+			n, err := j.Write(payload)
+			if n != len(payload) {
+				err = errors.Join(err, io.ErrShortWrite)
+			}
+			written <- err
+		}()
+		<-entered
+		raw, err := ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: make([]byte, 64<<10)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 64<<10)
+		for i := 0; i < 52; i++ {
+			if _, err := peer.Write(raw); err != nil {
+				t.Fatal(i, err)
+			}
+			synctest.Wait()
+			if n, err := j.Read(buf); err != nil || n != len(buf) {
+				t.Fatal(i, n, err)
+			}
+			if f, err := ardp.ReadFrame(peer); err != nil || f.Kind != ardp.KindCredit || !bytes.Equal(f.Body, []byte{0, 1, 0, 0}) {
+				t.Fatal("missing CREDIT", i, err)
+			}
+		}
+		read := make(chan error, 1)
+		go func() { _, err := j.Read(buf); read <- err }()
+		if f, err := ardp.ReadFrame(peer); err != nil || f.Kind != ardp.KindAdmit {
+			t.Fatal("missing ADMIT", err)
+		}
+		const cover = 17*(768<<10) + (16 << 10)
+		if !s.HasRemaining(cover) || s.HasRemaining(cover+1) {
+			t.Fatal("wrong pre-selection balance")
+		}
+		resume()
+		synctest.Wait()
+		if !s.HasRemaining(cover) {
+			t.Fatal("stale funding observation spent granted input cover")
+		}
+		accept, err := ardp.AcceptFrame(0, framing.Window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ardp.WriteFrame(peer, accept); err != nil {
+			t.Fatal(err)
+		}
+		want, err := ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, len(want))
+		if _, err := io.ReadFull(peer, got); err != nil || !bytes.Equal(got, want) {
+			t.Fatal("writer did not resume", err)
+		}
+		if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte{1}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(<-written, <-read); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

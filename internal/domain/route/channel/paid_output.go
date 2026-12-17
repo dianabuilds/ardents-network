@@ -14,9 +14,21 @@ import (
 // normal wire charges and uses its existing independent queue reservation.
 const paidControlReserve = 16 << 10
 
+var errFundingChanged = errors.New("route JOIN funding changed before payload selection")
+
+// SetJoinFunding publishes the original acquisition's attempt at the same
+// lock as payload selection. A failed attempt remains current for the next
+// operation. Only the acquisition starts attempts and clears successful ones.
+func (l *Lane) SetJoinFunding(done <-chan struct{}) {
+	l.s.mu.Lock()
+	l.joinFunding = done
+	l.s.mu.Unlock()
+}
+
 type paidFrameBlocked struct {
 	changed <-chan struct{}
 	held    bool
+	grant   uint32 // Nonzero only when outstanding JOIN input blocked an otherwise paid frame.
 }
 
 func (*paidFrameBlocked) Error() string { return "route paid frame awaiting allowance" }
@@ -46,7 +58,7 @@ func (s *Session) availableLocked() uint64 {
 	return s.limit - s.used - s.outputHeldLocked()
 }
 
-func (s *Session) paidFrameBlockedLocked() error {
+func (s *Session) paidFrameBlockedLocked() *paidFrameBlocked {
 	if s.paidOutputChanged == nil {
 		s.paidOutputChanged = make(chan struct{})
 	}

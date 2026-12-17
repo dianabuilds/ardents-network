@@ -241,6 +241,22 @@ use the 16 KiB of paid allowance left by payload on each level. The existing
 control queue and actual wire debits still apply. A frame that cannot fit
 returns its output turn before waiting. It can retry when the limiting account
 changes, including on that parent's ACK while another refill is still pending.
+
+The acquisition publishes its refill attempt under the JOIN selection lock
+before starting work. If a reader started a different attempt while a payload
+writer was preparing or waiting, the writer returns the turn without charging
+and rejoins funding outside that lock.
+
+While a refill is pending, outgoing JOIN payload must leave the original
+control reserve plus room for each outstanding byte of peer credit in a
+separate BYTES frame (one byte plus its 16-byte header). This check applies
+only to payload selection on the JOIN. It does not debit input, promise
+delivery or reserve additional capacity on either parent. Pending and queued
+CREDIT cannot authorize input. Incoming EOF ends the grant. The writer
+returns its turn before waiting and can retry when a larger incoming frame
+uses fewer headers. A local shortage before presentation ends this temporary
+restriction under [ADR-0141](../adr/0141-carry-forward-paid-bytes.md).
+
 Negotiated BYTES reserves the exact ARDP header and body size in the queue.
 Only after the selected writer is admitted to physical output does it encode
 the envelope for payload without a caller-owned header. It clears the envelope

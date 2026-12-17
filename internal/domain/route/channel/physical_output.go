@@ -322,7 +322,14 @@ retry:
 	}
 	var reserve uint64
 	if funded {
-		if _, err := fundingState(funding, false); err != nil {
+		// An empty read can start another attempt while the writer is
+		// preparing or queued. Do not enter the acquisition under s.mu.
+		if data && l.joinFunding != nil && (funding == nil || funding.Done() != l.joinFunding) {
+			s.mu.Unlock()
+			return errFundingChanged
+		}
+		pending, err := fundingState(funding, false)
+		if err != nil {
 			s.mu.Unlock()
 			return err
 		}
@@ -333,9 +340,20 @@ retry:
 			reserve += uint64(l.receiveWindow)
 		}
 		if charge+reserve > available {
-			err := s.paidFrameBlockedLocked()
+			blocked := s.paidFrameBlockedLocked()
 			s.mu.Unlock()
-			return err
+			return blocked
+		}
+		if data && pending != nil && s.joinReceiveLane == l {
+			// CREDIT counts payload. The peer may send one BYTES header
+			// per byte before ACCEPT. Do not claim this on the parents.
+			grant := l.grantedInputLocked()
+			if charge+reserve+uint64(grant)*(1+ardp.HeaderSize) > available {
+				blocked := s.paidFrameBlockedLocked()
+				blocked.grant = grant
+				s.mu.Unlock()
+				return blocked
+			}
 		}
 	}
 	if charge > available {
