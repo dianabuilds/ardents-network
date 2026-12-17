@@ -120,11 +120,24 @@ func TestRoutePostSpendRefusalRetainsBurnAcrossReopen(t *testing.T) {
 			if err == nil || spends.Load() != 1 {
 				t.Fatal("post-spend authority loss accepted or failed before burn", err, spends.Load())
 			}
-			clockUnavailable.Store(false)
+			// Keep the clock unavailable until the Receiver observes the loss and joins on its own.
+			_, clockErr := stateOwner.CurrentRuntime()
+			if clockErr == nil {
+				t.Fatal("Network accepted unavailable clock")
+			}
+			select {
+			case <-server.Done():
+			case <-time.After(2 * time.Second):
+				t.Fatal("post-spend clock loss did not retire receiver")
+			}
 			joinErr := server.Close()
 			serverJoined = true
-			if joinErr != nil {
-				t.Fatal("join receiver after authority loss:", joinErr)
+			if !processfixture.OnlyFailureBranches(joinErr, func(branch error) bool { return branch == clockErr }) {
+				t.Fatal("expected only the original clock failure at receiver retirement:", joinErr)
+			}
+			clockUnavailable.Store(false)
+			if again := server.Close(); again != joinErr {
+				t.Fatal("receiver retirement result changed after clock recovery:", again)
 			}
 			if releases.Load() != 1 {
 				t.Fatal("refused Grant capacity did not return exactly once", releases.Load())
