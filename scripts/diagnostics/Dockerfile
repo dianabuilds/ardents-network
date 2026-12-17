@@ -12,6 +12,7 @@ COPY scripts/diagnostics/install-powershell.sh ./scripts/diagnostics/install-pow
 COPY scripts/install-quality-analyzer.go ./scripts/install-quality-analyzer.go
 COPY scripts/check-tools.go ./scripts/check-tools.go
 RUN make tools-install DIAGNOSTIC_TOOLS=1
+COPY third_party/quic-go/ ./third_party/quic-go/
 RUN go mod download && go mod verify
 COPY internal/diagnostics/runtimeevent/ ./internal/diagnostics/runtimeevent/
 COPY internal/diagnostics/logstore/ ./internal/diagnostics/logstore/

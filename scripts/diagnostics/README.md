@@ -45,6 +45,10 @@ From repository root:
 docker build -f scripts/diagnostics/Dockerfile -t ardents-diagnostics:local .
 ```
 
+Use BuildKit so the diagnostic Dockerfile's own ignore file selects the
+build context. Keep `third_party/quic-go` in the checkout. The root
+`go.mod` resolves quic-go from that directory during `go mod download`.
+
 Build explicitly installs reviewed Go tools through `make tools-install
 DIAGNOSTIC_TOOLS=1`. It downloads build dependencies; diagnostic runs never
 implicitly install/upgrade tools. The image contains Go 1.27.5, the exact
