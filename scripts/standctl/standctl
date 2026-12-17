@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import secrets
 import shlex
 import socket
@@ -18,7 +19,8 @@ import tempfile
 import time
 import zlib
 
-HOST_CODE = Path(__file__).resolve().with_name("host.py").read_bytes()
+HOST_PATH = Path(__file__).resolve().with_name("host.py")
+HOST_CODE = HOST_PATH.read_bytes()
 VERSION = hashlib.sha256(HOST_CODE).hexdigest()
 HANDLER = 'python3 -I "$HOME/.local/share/standctl/host-' + VERSION + '.py"'
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
@@ -140,12 +142,9 @@ def ssh(host, command, **kwargs):
     return subprocess.run(ssh_args(host, command), **kwargs)
 
 
-def request(host, message, *, capture=False, stream=None):
-    command = HANDLER
+def request(host, message, *, capture=False):
     output = {"stdout": subprocess.PIPE} if capture else {}
-    if stream is not None:
-        return ssh(host, command, stdin=stream, **output)
-    return ssh(host, command, input=header(message), **output)
+    return ssh(host, HANDLER, input=header(message), **output)
 
 
 def header(message):
@@ -288,6 +287,7 @@ def acquire(hosts, requirements, args, commit):
 
 def make_artifacts(manifest, archive):
     """Only explicitly pinned, regular Linux executables from the manifest directory."""
+    valid_elf = runpy.run_path(str(HOST_PATH))["valid_elf"]
     manifest = Path(manifest).resolve(strict=True)
     pins = json.loads(manifest.read_text(encoding="utf-8"))
     if not isinstance(pins, list) or not pins or len(pins) > 256:
@@ -315,7 +315,7 @@ def make_artifacts(manifest, archive):
     with tarfile.open(fileobj=archive) as bundle:
         for member, pin in zip(bundle, pins):
             with bundle.extractfile(member) as source:
-                if source.read(6) != b"\x7fELF\x02\x01":
+                if not valid_elf(source, member.size):
                     raise StandError("native artifacts must be ELF64 binaries")
                 source.seek(0)
                 if hash_stream(source) != pin["sha256"]:
@@ -433,7 +433,7 @@ def new_run(hosts, requirements, args, command):
     try:
         if not getattr(args, "no_source", False):
             with tempfile.TemporaryFile() as archive:
-                if getattr(args, "artifacts", None):
+                if getattr(args, "artifacts", None) is not None:
                     make_artifacts(args.artifacts, archive)
                     kind = "artifacts"
                 else:
@@ -502,6 +502,8 @@ def cli():
         command = argv[index + 1:]
         argv = argv[:index]
     args = parser.parse_args(argv)
+    if getattr(args, "artifacts", None) is not None and not args.artifacts.strip():
+        parser.error("--artifacts requires a nonempty manifest path")
     if args.action in ("doctor", "run", "acquire"):
         if getattr(args, "service", None) and not NAME.fullmatch(args.service):
             parser.error("invalid Compose service name")

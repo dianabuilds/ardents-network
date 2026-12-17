@@ -130,16 +130,65 @@ esac""")
         self.assertIn("content_bytes=0 ", self.cli("run", "--", "true").stderr)
         self.assertIn("free", self.cli("status").stdout)
 
+    def test_empty_artifact_option_never_contacts_host(self):
+        self.commit()
+        self.stub("ssh", 'touch "$HOME/contacted"\nexit 1')
+        for arg in ("", "  "):
+            self.cli("acquire", "--artifacts", arg, fail=True)
+        self.assertFalse((self.home / "contacted").exists())
+        self.assertFalse((self.root / "lease.json").exists())
+        self.assertFalse(self.cache.exists())
+
+    def test_unreadable_object(self):
+        self.commit()
+        self.acquire()
+        self.release()
+        data = (self.repo / "compose.yaml").read_bytes()
+        obj = self.cache / sha(data)
+        obj.chmod(0)
+        self.assertIn(f"content_bytes={len(data)} ", self.acquire())
+        self.assertEqual(obj.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(obj.read_bytes(), data)
+        self.release()
+        self.assertIn("content_bytes=0 ", self.acquire())
+        self.release()
+
+    def reject_compose(self):
+        for args in (("ps",), ("up",), ("exec", "--", "true")):
+            self.cli(args[0], self.reference, *args[1:], fail=True)
+            self.assertEqual(self.cli("status").stdout.split()[1], "leased")
+
+    def test_truncated_binary(self):
+        binary = self.home / "short"
+        manifest = self.home / "manifest.json"
+        for invalid in (b"\x7fELF\x02\x01", b"\x7fELF\x02\x01" + bytes(58)):
+            binary.write_bytes(invalid)
+            manifest.write_text(json.dumps([{"name": "short", "sha256": sha(invalid)}]))
+            with self.assertRaises(CLIENT["StandError"]):
+                CLIENT["make_artifacts"](manifest, io.BytesIO())
+            with self.assertRaises(HOST["StandError"]):
+                HOST["check_payloads"](io.BytesIO(invalid), {sha(invalid): (len(invalid), [0])},
+                                       "artifacts")
+
     def test_artifacts(self):
         self.commit()
         self.assertNotIn("content_bytes", self.acquire("--no-source"))
         self.assertEqual(list(self.base.iterdir()), [self.base / "evidence"])
         self.assertFalse(self.cache.exists())
+        self.reject_compose()
         self.release()
         manifest = self.home / "manifest.json"
-        files = {"one": b"\x7fELF\x02\x01a", "two": b"\x7fELF\x02\x01b"}
-        for expected in (14, 0, 8):
-            if expected == 8:
+        main = self.home / "main.go"
+        main.write_text("package main\nfunc main() {}\n")
+        subprocess.run(
+            ["go", "build", "-trimpath", "-buildvcs=false", "-o", str(self.home / "one"), str(main)],
+            env=dict(os.environ, GOOS="linux", GOARCH="amd64", CGO_ENABLED="0", GOPROXY="off"),
+            cwd=self.home, check=True, timeout=120,
+        )
+        binary = (self.home / "one").read_bytes()
+        files = {"one": binary, "two": binary + b"b"}
+        for expected in (len(binary) * 2 + 1, 0, len(binary) + 2):
+            if expected == len(binary) + 2:
                 files["two"] += b"c"
             for name, data in files.items():
                 (self.home / name).write_bytes(data)
@@ -147,6 +196,8 @@ esac""")
             manifest.write_text(json.dumps(pins))
             self.assertIn(f"content_bytes={expected} ", self.acquire("--artifacts", manifest))
             self.assertFalse((self.base / "source").exists())
+            if expected == 0:
+                self.reject_compose()
             self.assertEqual((self.base / "artifacts/two").read_bytes(), files["two"])
             self.release()
         (self.home / "one").write_bytes(files["two"])
@@ -168,6 +219,7 @@ esac""")
 
     def test_published_fixtures(self):
         for path, key in HOST["TEST_VECTORS"].items():
+            self.assertEqual(sha((HERE.parents[1] / path).read_bytes()), key)
             member = tarfile.TarInfo(path)
             HOST["check_name"](member, key, "source")
             for name, digest in ((path, "a" * 64), (path, None), ("moved", key)):

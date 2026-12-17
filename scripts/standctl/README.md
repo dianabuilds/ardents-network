@@ -99,17 +99,21 @@ a cache hit. Review any upstream change against the
 Use `acquire --no-source` for a reservation with no upload. To deliver only
 prebuilt Linux ELF64 binaries, pass `acquire --artifacts /absolute/manifest.json`.
 Both options retain normal host admission, Git revision selection and cleanup.
-Choose the build commit with `--ref`. Verify build provenance independently.
+Choose the build commit with `--ref`.
 The manifest must be a nonempty JSON array with at most 256 entries of the form
 `{"name":"ardents","sha256":"<64 lowercase hex digits>"}`.
 Use distinct simple filenames in the manifest directory. The client verifies
-the staged bytes against the pins. The handler materializes executable files
+the staged bytes against the pins. An empty manifest path fails before lease
+acquisition. Both peers check the little-endian ELF64 header, program table
+and a file-backed executable entry point. Check architecture, runtime
+compatibility and provenance separately. The handler materializes files
 under `~/.local/share/standctl/standctl-<id>/artifacts` using the public ID
 from `status`. No adjacent files or manifest are uploaded. Only changed
 binary bodies are sent on a warm stand. A separate copy of a kit archive
 remains a separate transfer.
 
-These leases have no Compose source tree. Use the approved native procedure
+These leases reject Compose commands and remain available for normal release.
+Use the approved native procedure
 under the lease and stop its processes before release. The reservation grants
 no additional system privileges or isolation.
 
@@ -120,7 +124,7 @@ refuses an existing lease. The previous version stays available. For rollback,
 use the previous checkout's client and its corresponding installed handler.
 Older checkouts retain their original upload protocol. Finish existing runs
 with the same client version. Run `python3.12 -B scripts/standctl/test_sync.py`
-on a POSIX development machine for local protocol tests with stand-ins for
+on a POSIX development machine with Go for local protocol tests with stand-ins for
 SSH and Docker.
 
 ## Lease lifecycle

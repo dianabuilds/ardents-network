@@ -2,7 +2,6 @@
 
 import contextlib
 from datetime import datetime, timezone
-import fcntl
 import hashlib
 import json
 import os
@@ -10,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -31,6 +31,8 @@ class StandError(Exception):
 
 @contextlib.contextmanager
 def lock():
+    import fcntl
+
     with (ROOT / "operation.lock").open("ab") as file:
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -321,11 +323,11 @@ def cache_hit(path, count):
     try:
         info = path.lstat()
         if (info.st_uid != os.getuid() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                or info.st_size != count or info.st_mode & 0o077):
+                or info.st_size != count or stat.S_IMODE(info.st_mode) != 0o600):
             return False
         with path.open("rb") as file:
             return copy_exact(file, None, count) == path.name
-    except (FileNotFoundError, StandError):
+    except (FileNotFoundError, PermissionError, StandError):
         return False
 
 
@@ -355,18 +357,50 @@ def receive_files(archive, blocks, cache, stream):
     return pending
 
 
+def valid_elf(file, size):
+    """Check the ELF64 envelope and executable entry, without running the file."""
+    start = file.tell()
+    if size < 64:
+        return False
+    header = file.read(64)
+    if len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01" or header[7] not in (0, 3):
+        return False
+    kind, machine, version, entry, table, _, _, width, stride, count = struct.unpack_from(
+        "<HHIQQQIHHH", header, 16,
+    )
+    if (kind not in (2, 3) or not machine or version != 1 or width != 64
+            or stride != 56 or not 1 <= count <= 1024 or table < width
+            or table + count * stride > size):
+        return False
+    file.seek(start + table)
+    executable = False
+    for _ in range(count):
+        segment = file.read(stride)
+        if len(segment) != stride:
+            return False
+        tag, flags, offset, address, _, length, memory, _ = struct.unpack("<IIQQQQQQ", segment)
+        if tag == 1:  # PT_LOAD
+            if length > memory or offset + length > size:
+                return False
+            if flags & 1 and address <= entry < address + length:
+                executable = True
+    return executable
+
+
 def check_payloads(archive, blocks, kind):
     for key, (count, offsets) in blocks.items():
         if key in TEST_VECTORS.values():
             continue
         archive.seek(offsets[0])
+        if kind == "artifacts":
+            if not valid_elf(archive, count):
+                raise StandError("invalid native executable")
+            archive.seek(offsets[0])
         tail = b""
         while count:
             chunk = archive.read(min(count, BLOCK))
             if not chunk:
                 raise StandError("incomplete file")
-            if not tail and kind == "artifacts" and not chunk.startswith(b"\x7fELF\x02\x01"):
-                raise StandError("invalid native executable")
             window = tail + chunk
             if re.search(rb"(?m)^-----BEGIN [A-Z0-9 ]{0,64}PRIVATE KEY-----", window):
                 raise StandError("private keys cannot enter the cache")
@@ -447,8 +481,6 @@ def upload(lease, request):
 def compose(lease, args, descriptor):
     base = directory(lease)
     source = base / "source"
-    if not source.is_dir():
-        raise StandError("upload source before running Compose")
     files = ["--file", str(source / lease["compose"])]
     limits = lease.get("cpu_limits", {})
     if limits:
@@ -577,6 +609,8 @@ def dispatch(request):
             return 0
         if action not in ("compose", "release", "recover"):
             raise StandError("unknown action")
+        if action == "compose" and not (directory(lease) / "source").is_dir():
+            raise StandError("Compose requires a source lease")
         process = start_worker(descriptor, lease, request)
         # The worker keeps the same flock while this SSH request waits. If the
         # request dies, the worker retains the lock and its output stays on disk.
