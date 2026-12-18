@@ -57,12 +57,13 @@ func (s *State) DataDrained() bool {
 }
 
 // RecordWritePending reports work for the original writer without acquiring a
-// ticket or exposing bytes. Terminal readiness may conservatively wake it.
+// ticket or exposing bytes. Match terminalExchange.beginWrite so a deferred
+// receipt alone cannot wake the writer or suppress a reverse confirmation.
 func (s *State) RecordWritePending() bool {
 	terminal := s.terminal
 	return s.installationACKPending || s.send.next != s.send.end || s.dataAcknowledgementDue() || terminal.active != nil ||
 		terminal.localClosed && !terminal.terminalWritten ||
-		terminal.remoteTerminalCurrent && !terminal.receiptWritten ||
+		terminal.remoteTerminalCurrent && !terminal.receiptWritten && s.receive.pendingSize == 0 && s.receive.next == terminal.remoteOffset ||
 		terminal.receiptReceived && !terminal.confirmationWritten
 }
 
@@ -118,7 +119,7 @@ func (s *State) beginRecordWrite(dataLimit int, snapshot *DataSnapshot) (wire.Re
 	if s.InputClosed() && !s.DataDrained() {
 		return wire.Record{}, nil, ErrIntegrity
 	}
-	control, err := s.terminal.beginWrite(s.send.next)
+	control, err := s.terminal.beginWrite(s.send.next, s.receive.next, s.receive.pendingSize)
 	if err != nil {
 		return wire.Record{}, nil, err
 	}

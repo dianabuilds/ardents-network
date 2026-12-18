@@ -1254,10 +1254,18 @@ ring allocated on first deferral. It grows within the current read-ahead
 bound. Admission clears the transferred slots. Once empty, the ring keeps
 at most one record of capacity. Recovery and retirement clear and release
 that storage. Only live bytes count toward the receive gauge and read-ahead.
-The peer's Terminal is final for its
-direction at once and admits no later Data; only the EOF of the bytes before
-it waits for their delivery. Authenticated replacement retains both
-the received and consumed cursors and the original directional byte limit.
+The peer's Terminal immediately fixes the final offset for its direction.
+Check the end of all received Data, including the deferred range, and any
+previously authenticated final offset before changing either ledger. EOF
+follows delivery of all preceding bytes. A Terminal receipt advances the
+peer's replay base, so the writer may send it only for a current Terminal
+with no deferred bytes and ReceiveNext equal to that final offset. Waiting
+for admission leaves reverse traffic eligible. Admitting the last byte
+wakes the writer for the receipt and any remaining cumulative ACK without
+another incoming record. On loss, discard the deferred range and retain
+the final offset. Authenticated replacement preserves the received and
+consumed cursors and directional byte limit, replays only the missing suffix
+and renews the Terminal at the same offset.
 Each Attachment reader additionally owns 16 KiB of private prefetch scratch and
 lazily allocates one separate record body after the envelope length passes its
 original bound. The first allocation matches that length. A larger record
