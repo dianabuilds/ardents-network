@@ -7,7 +7,8 @@ import (
 )
 
 // The model starts after authentication. One physical purchase belongs to
-// the account at its starting depth. No accepted result can fund a sibling.
+// the account at its starting depth. A JOIN account stays private.
+// Interior and Entry are shared.
 type purchase struct {
 	side  *paidSide
 	depth int
@@ -20,7 +21,7 @@ func (s *paidSide) refuse(depth int) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	a := s.path[depth]
-	if s.sealed || a.funding != nil || a.shortage || a.gross-a.selected >= lowWater {
+	if p.sealed || s.sealed || a.funding != nil || a.shortage || a.gross-a.selected >= lowWater {
 		return false
 	}
 	a.shortage = true
@@ -35,7 +36,7 @@ func (s *paidSide) refill(depth int) *purchase {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	a := s.path[depth]
-	if s.sealed || a.shortage || a.funding != nil || a.gross-a.selected >= lowWater ||
+	if p.sealed || s.sealed || a.shortage || a.funding != nil || a.gross-a.selected >= lowWater ||
 		a.gross <= 371 || a.gross-371 > increment {
 		return nil
 	}
@@ -78,7 +79,9 @@ func (r *purchase) accept() bool {
 	}
 	a.funding = nil
 	p.notify()
-	if s.sealed {
+	// The initiating side supplies the protected reply slot through
+	// settlement. Only the original account owns the increment.
+	if p.sealed || (r.depth == 0 && s.sealed) {
 		return false
 	}
 	a.gross += increment
@@ -103,7 +106,7 @@ func (s *paidSide) restore(direction int, blocked bool) (restoration, <-chan str
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	d := &s.flow[direction]
-	if s.sealed {
+	if p.sealed || s.sealed {
 		return retired, nil
 	}
 	if d.active != nil {

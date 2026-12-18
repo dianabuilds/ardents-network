@@ -226,6 +226,7 @@ func TestPaidHorizonThresholdAndSeal(t *testing.T) {
 	}
 	f := s.selectFrame(0, 1, horizon)
 	r := s.refill(2)
+	s.prefix.seal() // The account being refilled is Entry.
 	if r == nil || !f.cancel(false) || s.stop(true) || r.accept() || !s.stop(true) || a.gross != lowWater-392 {
 		t.Fatal("late result or early release")
 	}
@@ -361,5 +362,55 @@ func TestPaidHorizonWakeOnSeal(t *testing.T) {
 	}
 	if state, _ := s.restore(0, false); state != retired || r.accept() || !s.stop(true) {
 		t.Fatal("retired generation")
+	}
+}
+
+func TestPaidSharedParentAfterJoin(t *testing.T) {
+	for _, refill := range []bool{false, true} {
+		p := newPaidPrefix(increment, 17<<20, 0, 0)
+		a, b := p.open(increment), p.open(increment)
+		if a == nil || b == nil {
+			t.Fatal("two admitted sides")
+		}
+		entry := &p.parents[1]
+		// 11,275 complete minimum frames spend 1,048,575 B on Entry.
+		for range 11275 {
+			sendFrame(t, a, 0, 1)
+		}
+		if entry.gross != lowWater+1 || entry.held != 8006712-1048575 {
+			t.Fatal("before partial", entry)
+		}
+		f := a.selectFrame(1, 1, horizon)
+		if f == nil || !f.post(2) || entry.gross != lowWater-92 {
+			t.Fatal("partial Entry input")
+		}
+		var r *purchase
+		if refill {
+			r = a.refill(2)
+			if r == nil || b.refill(2) != nil {
+				t.Fatal("single shared attempt")
+			}
+		}
+		before := entry.held
+		if a.stop(false) || a.stop(true) || !f.cancel(true) || entry.held != before {
+			t.Fatal("early release")
+		}
+		wantGross := uint64(lowWater - 92)
+		if refill {
+			accepted := r.accept()
+			wantGross += increment - 392
+			if !accepted || r.accept() {
+				t.Errorf("live parent ACCEPT=%v gross=%d want %d", accepted, entry.gross, wantGross)
+			}
+		}
+		if !a.stop(true) || a.stop(true) || entry.held != 5060124 || entry.maximum != 5060124 || p.parents[0].held != 3878418 ||
+			entry.gross != wantGross || p.memory != 3588208 || a.path[0].held != paidControlReserve {
+			t.Fatalf("refill=%v after join %+v", refill, entry)
+		}
+		sendFrame(t, b, 0, 1)
+		if entry.gross != wantGross-93 || entry.held != 5060124-93 || !b.stop(true) || entry.held != 2113536 {
+			t.Fatal("survivor", entry)
+		}
+		t.Logf("refill=%v after first join G=%d held=5060124, second spent 93, final held=%d", refill, wantGross, entry.held)
 	}
 }

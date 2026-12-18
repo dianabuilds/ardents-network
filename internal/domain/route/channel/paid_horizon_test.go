@@ -54,6 +54,7 @@ type paidAccount struct {
 type paidPrefix struct {
 	mu      sync.Mutex
 	parents [2]paidAccount
+	sealed  bool
 	memory  uint64
 	changed chan struct{}
 }
@@ -73,6 +74,14 @@ func newPaidPrefix(interior, entry, extraPaid, extraQueues uint64) *paidPrefix {
 		p.parents[i] = paidAccount{gross: g, held: base, maximum: base}
 	}
 	return p
+}
+
+// Closing one child never seals the original parent generation.
+func (p *paidPrefix) seal() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sealed = true
+	p.notify()
 }
 
 func (p *paidPrefix) notify() {
@@ -98,7 +107,7 @@ type paidDirection struct {
 func (p *paidPrefix) open(gross uint64) *paidSide {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if gross > 2*increment || p.memory+sideQueues > 4<<20 {
+	if p.sealed || gross > 2*increment || p.memory+sideQueues > 4<<20 {
 		return nil
 	}
 	s := &paidSide{prefix: p, control: protection()}
@@ -167,7 +176,7 @@ func (s *paidSide) selectFrame(direction int, body, grant uint64) *frameClaim {
 	s.prefix.mu.Lock()
 	defer s.prefix.mu.Unlock()
 	d := &s.flow[direction]
-	if s.sealed || d.active != nil || body == 0 || body > ardp.MaximumJoinBytes ||
+	if s.prefix.sealed || s.sealed || d.active != nil || body == 0 || body > ardp.MaximumJoinBytes ||
 		grant > d.end || grant < d.position || grant-d.position < body+ardp.HeaderSize {
 		return nil
 	}

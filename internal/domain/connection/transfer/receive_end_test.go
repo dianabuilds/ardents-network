@@ -3,6 +3,8 @@ package transfer
 import (
 	"math"
 	"testing"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 )
 
 // Accounting at the Stream lock, after authenticated record validation.
@@ -10,10 +12,28 @@ import (
 // represents the whole additional ring after the copy has completed.
 type receiveEnd struct {
 	bound, delivered, retained, capacity uint64
+	reported, published                  uint64
+	writing                              bool
 }
 
-func (r receiveEnd) limit() uint64 {
+func (r receiveEnd) backedEnd() uint64 {
 	return r.delivered + min(r.capacity, r.bound-r.delivered)
+}
+
+// The freshest (R,L) is implicit in the stream state. Snapshot it at
+// physical writer admission, even if local completion comes after DATA.
+// A failed or ambiguous completion cannot retract either position.
+func (r *receiveEnd) admitReport() bool {
+	next := r.backedEnd()
+	if r.writing || (r.reported == r.retained && r.published == next) {
+		return false
+	}
+	r.reported, r.published, r.writing = r.retained, next, true
+	return true
+}
+
+func (r *receiveEnd) finishReport() {
+	r.writing = false
 }
 
 // The receive expansion partition is independent of replay storage.
@@ -45,7 +65,7 @@ func (pool *receivePartition) retire(r *receiveEnd) bool {
 }
 
 func (r *receiveEnd) retain(n uint64) bool {
-	if n == 0 || n > r.limit()-r.retained {
+	if n == 0 || n > wire.MaximumContinuousDataBytes || r.retained > r.published || n > r.published-r.retained {
 		return false
 	}
 	r.retained += n
@@ -85,26 +105,58 @@ func (s *sendEnd) expose(queued uint64) uint64 {
 	return n
 }
 
+func publishEnd(t *testing.T, r *receiveEnd, s *sendEnd) {
+	t.Helper()
+	if !r.admitReport() || !s.report(1, r.reported, r.published) {
+		t.Fatal("report")
+	}
+	r.finishReport()
+}
+
 func TestReceiveEndSeparateFromReplay(t *testing.T) {
 	r := receiveEnd{bound: math.MaxUint64, capacity: logicalQueueLimit}
 	s := sendEnd{generation: 1, bound: r.bound}
-	if s.expose(1) != 0 || !s.report(1, 0, r.limit()) || s.expose(262144) != 262144 || !r.retain(262144) || r.retain(1) {
-		t.Fatal("initial limit")
+	if s.expose(1) != 0 || r.retain(1) {
+		t.Fatal("implicit initial limit")
 	}
-	if !s.report(1, r.retained, r.limit()) || s.expose(1) != 0 || s.replayBase != 262144 {
+	publishEnd(t, &r, &s)
+	for left := uint64(262144); left > 0; {
+		n := min(left, wire.MaximumContinuousDataBytes)
+		if s.expose(n) != n || !r.retain(n) {
+			t.Fatal("initial limit")
+		}
+		left -= n
+	}
+	if r.retain(1) {
+		t.Fatal("full")
+	}
+	publishEnd(t, &r, &s)
+	if s.expose(1) != 0 || s.replayBase != 262144 {
 		t.Fatal("ACK created space")
 	}
-	if !r.consume(8191) || !s.report(1, r.retained, r.limit()) || s.replayBase != 262144 || s.expose(48<<10) != 8191 {
+	if !r.consume(8191) {
+		t.Fatal("consume")
+	}
+	publishEnd(t, &r, &s)
+	if s.replayBase != 262144 || s.expose(48<<10) != 8191 {
 		t.Fatal("independent limit")
 	}
-	if !r.retain(8191) || !s.report(1, r.retained, r.limit()) || s.replayBase != 270335 || s.expose(1) != 0 {
+	if !r.retain(8191) {
 		t.Fatal("split record")
 	}
+	publishEnd(t, &r, &s)
+	if s.replayBase != 270335 || s.expose(1) != 0 {
+		t.Fatal("split ACK")
+	}
 	var pool receivePartition
-	if pool.grow(&r, 4<<20-1) || r.limit() != 270335 || !pool.grow(&r, 4<<20) || pool.grow(&r, 4<<20) || r.limit() != 4202495 {
+	if pool.grow(&r, 4<<20-1) || r.backedEnd() != 270335 || !pool.grow(&r, 4<<20) || pool.grow(&r, 4<<20) || r.backedEnd() != 4202495 {
 		t.Fatal("unbacked growth")
 	}
-	if !s.report(1, r.retained, r.limit()) || s.replayBase != 270335 || s.expose(48<<10) != 48<<10 {
+	if r.retain(1) {
+		t.Fatal("unpublished expansion")
+	}
+	publishEnd(t, &r, &s)
+	if s.replayBase != 270335 || s.expose(48<<10) != 48<<10 {
 		t.Fatal("growth changed replay")
 	}
 }
@@ -120,8 +172,8 @@ func TestReceiveEndAtomicReports(t *testing.T) {
 	if !s.report(3, 40, 100) || !s.report(3, 30, 90) || s != old {
 		t.Fatal("dominated")
 	}
-	r := receiveEnd{bound: math.MaxUint64, delivered: math.MaxUint64 - 10, retained: math.MaxUint64 - 10, capacity: logicalQueueLimit}
-	if r.limit() != math.MaxUint64 || r.retain(11) || !r.retain(10) || r.consume(11) || !r.consume(10) || r.limit() != math.MaxUint64 {
+	r := receiveEnd{bound: math.MaxUint64, delivered: math.MaxUint64 - 10, retained: math.MaxUint64 - 10, capacity: logicalQueueLimit, published: math.MaxUint64}
+	if r.backedEnd() != math.MaxUint64 || r.retain(11) || !r.retain(10) || r.consume(11) || !r.consume(10) || r.backedEnd() != math.MaxUint64 {
 		t.Fatal("wrap")
 	}
 }
@@ -137,10 +189,51 @@ func TestReceiveEndExpansionPartition(t *testing.T) {
 		}
 	}
 	fifth := &streams[4]
-	if fifth.limit() != 262144 || !fifth.retain(262144) || !fifth.consume(1) || fifth.limit() != 262145 {
+	if !fifth.admitReport() || fifth.published != 262144 {
+		t.Fatal("base")
+	}
+	fifth.finishReport()
+	for range 8 {
+		if !fifth.retain(32768) {
+			t.Fatal("base record")
+		}
+	}
+	if !fifth.consume(1) || fifth.backedEnd() != 262145 {
 		t.Fatal("base stalled")
 	}
-	if !pool.retire(&streams[0]) || pool.retire(&streams[0]) || !pool.grow(fifth, 4<<20) || fifth.limit() != 4194305 {
+	if !pool.retire(&streams[0]) || pool.retire(&streams[0]) || !pool.grow(fifth, 4<<20) || fifth.backedEnd() != 4194305 {
 		t.Fatal("reuse")
+	}
+}
+
+func TestReceiveEndPublicationFence(t *testing.T) {
+	r := receiveEnd{bound: 1 << 20, capacity: logicalQueueLimit}
+	if !r.admitReport() || r.published != 262144 {
+		t.Fatal("initial L")
+	}
+	r.finishReport()
+	for range 5 {
+		if !r.retain(49152) {
+			t.Fatal("record")
+		}
+	}
+	if !r.consume(10000) || !r.retain(16384) || r.retained != 262144 {
+		t.Fatal("through L")
+	}
+	before := r
+	if r.retain(1) || r != before {
+		t.Fatalf("unpublished L+1 accepted: %+v", r)
+	}
+
+	if !r.admitReport() || r.published != 272144 || r.reported != 262144 || !r.retain(1) || r.retained != 262145 || r.admitReport() {
+		t.Fatal("admission did not expose new L")
+	}
+	r.finishReport()
+	if !r.admitReport() || r.reported != 262145 || r.published != 272144 {
+		t.Fatal("missed progress during I/O")
+	}
+	r.finishReport()
+	if r.admitReport() {
+		t.Fatal("duplicate report")
 	}
 }

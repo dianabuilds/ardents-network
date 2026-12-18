@@ -11,20 +11,31 @@ import (
 const (
 	fullCover  = 256 << 10
 	leastFrame = ardp.HeaderSize + 1
+	grantCost  = ardp.HeaderSize + 8
+	grantSlots = 12 // ADR-0143 simultaneous feedback sets per direction.
 )
 
 type intersection struct {
 	ingress, forwarded         uint64
 	sendOffer, receiveOffer    uint64
 	incoming, outgoing         uint64
-	grant, delivered           uint64
+	grant, applied             uint64
+	pending, selected          uint64
+	writing                    bool
+	arrived                    uint64
+	sent                       [grantSlots]grantExposure
+	outstanding                int
 	demand, requested, relayed bool
+}
+
+type grantExposure struct {
+	previous, end uint64
 }
 
 type fundedPair struct {
 	flow     [2]intersection
 	gross    [2]uint64
-	feedback [2]uint64
+	feedback [2]uint64 // Debited controls whose protected reserve has not been restored.
 	sealed   bool
 }
 
@@ -38,7 +49,7 @@ func newFundedPair(first, second uint64) *fundedPair {
 	p := &fundedPair{gross: [2]uint64{first, second}}
 	for i := range p.flow {
 		p.flow[i] = intersection{sendOffer: fullCover, receiveOffer: fullCover,
-			incoming: fullCover, outgoing: fullCover, grant: fullCover, delivered: fullCover}
+			incoming: fullCover, outgoing: fullCover, grant: fullCover, applied: fullCover}
 	}
 	return p
 }
@@ -49,8 +60,21 @@ func (p *fundedPair) held(side int) uint64 {
 	return 16384 + 65536 - p.feedback[side] + (in.incoming - in.ingress) + (out.outgoing - out.forwarded)
 }
 
+// Pending and selected output still draw on the protected partition.
+// Once admitted, their cost has already been debited.
+func (d *intersection) reserved() int {
+	n := 0
+	if d.pending != 0 {
+		n++
+	}
+	if d.selected != 0 && !d.writing {
+		n++
+	}
+	return n
+}
+
 func (p *fundedPair) charge(side int, n uint64) bool {
-	if p.sealed || p.feedback[side]+n > 8192 {
+	if p.sealed || p.feedback[side]+n+uint64(p.flow[side].reserved())*grantCost > 8192 {
 		p.sealed = true
 		return false
 	}
@@ -98,7 +122,7 @@ func (d *intersection) minimum() uint64 {
 // started requests even if an already exposed grant crosses the round.
 func (p *fundedPair) request(dir int) bool {
 	d := &p.flow[dir]
-	if p.sealed || d.requested || d.delivered-d.ingress >= leastFrame {
+	if p.sealed || d.requested || d.applied-d.ingress >= leastFrame {
 		return false
 	}
 	if d.ingress > math.MaxUint64-leastFrame || !p.charge(dir, 16) {
@@ -109,7 +133,7 @@ func (p *fundedPair) request(dir int) bool {
 	return true
 }
 
-// Grant selection uses local exposure only. It never waits for peer receipt.
+// Coalesce one pending end independently of the selected writer.
 // Re-evaluate after every input, grant, settlement or funding event. The
 // two local deficiencies are independent. Relay to Y once, in order,
 // even when another component sets the current minimum.
@@ -128,33 +152,110 @@ func (p *fundedPair) progress(dir int) (wakeIn, wakeOut bool, grant uint64) {
 			d.relayed = true
 		}
 	}
-	if end := d.minimum(); end >= target && end > d.grant {
-		if !p.charge(dir, 24) {
+	if end := d.minimum(); end >= target && end > max(d.grant, d.selected, d.pending) {
+		d.pending = end
+		if d.outstanding+d.reserved() > grantSlots || p.feedback[dir]+uint64(d.reserved())*grantCost > 8192 {
+			d.pending = 0
+			p.sealed = true
 			return false, false, 0
 		}
-		d.grant = end
 		return wakeIn, wakeOut, end
 	}
 	return wakeIn, wakeOut, 0
 }
 
-func (p *fundedPair) deliver(dir int, end uint64) bool {
+func (p *fundedPair) selectGrant(dir int) uint64 {
 	d := &p.flow[dir]
-	if p.sealed || end != d.grant || end <= d.delivered {
+	if p.sealed || d.selected != 0 || d.pending == 0 {
+		return 0
+	}
+	end := d.pending
+	d.pending = 0
+	if end <= d.grant || end-d.ingress < leastFrame {
+		return 0
+	}
+	d.selected = end
+	return end
+}
+
+// Local admission creates an irrevocable charge and an ordered obligation.
+// Writer completion frees only the local writer, never the in-flight slot.
+func (p *fundedPair) admitGrant(dir int) bool {
+	d := &p.flow[dir]
+	if p.sealed || d.selected == 0 || d.writing || d.outstanding == len(d.sent) {
 		return false
 	}
-	d.delivered = end
+	d.writing = true
+	if !p.charge(dir, grantCost) {
+		return false
+	}
+	d.sent[d.outstanding] = grantExposure{d.grant, d.selected}
+	d.outstanding++
+	d.grant = d.selected
+	return true
+}
+
+func (p *fundedPair) finishGrant(dir int) bool {
+	d := &p.flow[dir]
+	if !d.writing {
+		return false
+	}
+	d.selected, d.writing = 0, false
+	return true
+}
+
+// Model ordered arrival at the holder independently of local completion
+// at Rendezvous. No receipt travels back to the grant writer.
+func (p *fundedPair) deliver(dir int, end uint64) bool {
+	d := &p.flow[dir]
+	if p.sealed || d.arrived != 0 || end <= d.applied {
+		return false
+	}
+	for _, sent := range d.sent[:d.outstanding] {
+		if sent.end <= d.applied {
+			continue
+		}
+		if sent.end != end {
+			return false
+		}
+		d.arrived = end
+		return true
+	}
+	return false
+}
+
+func (p *fundedPair) applyGrant(dir int) bool {
+	d := &p.flow[dir]
+	end := d.arrived
+	if p.sealed || end <= d.applied || end > d.sendOffer || end-d.ingress > fullCover {
+		return false
+	}
+	d.applied, d.arrived = end, 0
 	if end-d.ingress >= leastFrame {
 		d.demand = false
 	}
 	return true
 }
 
+// Passing the previous end on validated ingress is causal evidence that
+// this grant was usable. Restore a control hold only from remaining funds.
+func (p *fundedPair) observeUse(dir int) {
+	d := &p.flow[dir]
+	for d.outstanding > 0 && d.ingress > d.sent[0].previous {
+		d.outstanding--
+		copy(d.sent[:], d.sent[1:d.outstanding+1])
+		d.sent[d.outstanding] = grantExposure{}
+		if p.gross[dir]-p.held(dir) >= grantCost {
+			p.feedback[dir] -= grantCost
+		}
+	}
+}
+
 func (d *intersection) body() uint64 {
-	if d.delivered-d.ingress < leastFrame {
+	if d.applied-d.ingress < leastFrame {
 		return 0
 	}
-	return min(ardp.MaximumJoinBytes, d.delivered-d.ingress-ardp.HeaderSize)
+	return min(ardp.MaximumJoinBytes, d.applied-d.ingress-ardp.HeaderSize)
 }
 
 func (p *fundedPair) frame(dir int, n uint64) bool {
@@ -164,6 +265,7 @@ func (p *fundedPair) frame(dir int, n uint64) bool {
 	}
 	d.ingress += ardp.HeaderSize + n
 	p.gross[dir] -= ardp.HeaderSize + n
+	p.observeUse(dir)
 	d.requested, d.relayed = false, false
 	return true
 }
