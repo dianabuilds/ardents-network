@@ -888,54 +888,274 @@ No exposed Hosting return follows from a grant or an ACK.
 
 ## Proposed amendments and compatibility boundary
 
-| Decision | Exact change proposed for the coordinated edition |
+**D7 recommendation.** Keep A as the only serving edition. Consider S
+only as a separate, voluntary, closed qualification cohort under a new
+explicit authority decision. Require a disjoint Network and isolated
+participants, trust, resources and launch access. No shared pool,
+admission rights or live roots with A. This requires a second complete
+deployment and an independent check of every eligible invocation.
+It permits rejection of S without replacing A. It establishes neither
+stable interoperability nor a public authority to approve participants.
+
+### Exact scope of the edition
+
+| Decision | Proposed change in S |
 |---|---|
-| [0117](0117-reset-closed-service-formats-to-v3.md) and [0134](0134-use-one-application-byte-stream.md) | Replace the Connection record prefix, numeric version and fixed profile v3 with v4. Change the logical and Attachment context, nonce, continuity key/MAC/commitment, exporter domains and label from v3 to v4 together. Use the ACK grammar above for all streams. Keep one Application byte stream, AAI4, Credential, Target, Link, Descriptor, Publication and persisted roots unchanged. |
-| [0135](0135-continue-byte-transfers-across-admitted-connections.md) | Gate exposure on the reported absolute end and replace discardable read-ahead with backed retention. Keep cumulative replay ACK, same-Instance recovery, Terminal markers, one healthy channel and original lane-zero replenishment. |
-| [0081](0081-select-closed-protected-service-contract.md), [0083](0083-activate-joined-rendezvous-data-lane.md), [0139](0139-expand-the-funded-data-join-receive-window.md) | Replace only the affected closed framing, dedicated JOIN offer, RESULT, CREDIT, ring and edition rules above. Preserve admission order, opposite-side pairing, fixed outer sizes and lane separation. |
-| [0137](0137-reserve-forwarding-credit-before-admission.md) | Require bounded one-to-one opaque relay packing and the protected pre-admission check below. Preserve advance window reservation, Forwarding CREDIT and maximum JOIN body. |
-| [0141](0141-carry-forward-paid-bytes.md) | Add the non-overlapping prospective holds and their conversion rules. Preserve joint actual debits, denomination, low water, local shortage, original ACCEPT and Hosting settlement. A grant never purchases work. |
+| [0117](0117-reset-closed-service-formats-to-v3.md), [0134](0134-use-one-application-byte-stream.md), [0135](0135-continue-byte-transfers-across-admitted-connections.md) | Switch the Connection bytes below together, ordinary ACK kind 5 to three u64 and receive authority to the backed end. Keep one Application byte stream, replay ACK, Terminal forms, one healthy channel and same-Instance recovery within the edition. |
+| [0081](0081-select-closed-protected-service-contract.md), [0137](0137-reserve-forwarding-credit-before-admission.md) | Require the protected kind 17 checks, change first OPEN ordering and require bounded one-to-one opaque relay packing. Limit each paid one-operation direction to 32 KiB ciphertext in at most 64 Interior BYTES as specified below. Preserve advance reservation, child CREDIT, deadline and Admission class ceilings. |
+| [0082](0082-bind-bootstrap-restriction-to-node-child.md), [0140](0140-renew-admission-on-live-connections.md) | Extend the Node Carrier ordering rule to restricted children. Preserve the immutable restriction, exact destinations, authorization and renewal owners. Apply the paid limit to ordinary Permission and Issuer exchanges. |
+| [0083](0083-activate-joined-rendezvous-data-lane.md), [0139](0139-expand-the-funded-data-join-receive-window.md) | Change the dedicated inner JOIN ALPN, offer and RESULT. Replace lane-1 consumption CREDIT and ring with the funded ends and kinds 14–16. Preserve pairing, lane separation, fixed outer sizes and maximum JOIN BYTES body. |
+| [0141](0141-carry-forward-paid-bytes.md) | Add disjoint prospective holds and conversion. Preserve actual joint debits, original ACCEPT, denomination, low water, shortage and Hosting settlement. A grant buys nothing. |
 
-Keep the signed `ardents-route-v3`, Carrier identities, public ALPN and
-ordinary role ALPN unchanged. Require a protected Forwarding reservation
-offer and echo on lane zero using kind 17 in place of kind 13, same exact
-u32 window, before **that parent's** presentation and receiving spend.
-Retain kind 13 for the existing child window. Both relay endpoints must
-support the packing rule, including Node relays. Require the same kind 17
-offer and echo on authenticated Node Carriers after HELLO acceptance and
-before OPEN, as an edition check only, with no window increase. This
-costs a round trip on a fresh Carrier and precludes pipelining that
-first OPEN across the check. Charge
-the exchange to the original setup bound. Never reuse an unchecked pool.
-Pin only `ardents-route-v3-data-join-3` at inner data JOIN TLS on both
-Carriers before HELLO, presentation and spend. Refuse old, missing or
-ambiguous selection. RESULT alone would be too late. No extra Service
-ALPN is needed. The JOIN edition requires the v4 endpoint and the protected
-v4 transcript verifies it before Application effects.
+**Connection only.** Replace the final ASCII `v3` with `v4` in exactly
+these literals from the [Reader](../../internal/domain/connection/reader_authentication.go)
+and [wire owner](../../internal/domain/connection/wire/record.go).
+Preserve each indicated single NUL byte and its absence elsewhere.
+Change the big-endian record version u16 from 3 to 4.
 
-**Limit of that proof.** An upstream token can already be spent before a
-later hop is contacted. The Instance TLS handshake itself runs on paid
-JOIN. No later negotiation proves whole-chain compatibility before the
-first spend. Require a closed, isolated deployment with a verified common
-edition across both Endpoint builds and every eligible role and relay
-before enabling any S admission. Bind release artifact digests, eligible
-duty generations and activation interval to independently authenticated
-deployment evidence, rechecked on change and recovery. No peer boolean,
-unsigned inventory, mixed pool or Target-to-path directory. Missing evidence
-keeps S disabled. This is a new deployment prerequisite, with no current
-proof of enforcement. A participant violating its advertised edition can
-still cause paid failure. Prior valid spends stand.
+```text
+ardents-service-connection-v3\0
+ardents-service-connection-profile-v3
+ardents-initiator-binding-v3\0
+ardents-service-context-v3\0
+ardents-attachment-context-v3\0
+ardents-service-connection-nonce-v3\0
+ardents-service-connection-continuity-v3\0
+ardents-service-connection-continuity-key-v3\0
+ardents-service-connection-continuity-commitment-v3\0
+ardents-service-connection-exporter-v3\0
+EXPORTER-ardents-service-connection-v3
+```
 
-Keep [setup](0121-bound-installed-connection-setup.md),
-[renewal](0140-renew-admission-on-live-connections.md), [both Carriers](0136-return-quic-from-patched-official-source.md)
-and [migration isolation](../development/route-migration-contract.md) intact.
-No changed quota, selection, fallback, time floor or retry. Recheck original
-Network, Execution, Publication, caller and Work Safety before effects,
-after I/O and at handoff. Roll back by sealing new S starts, draining or
-closing and joining all its generations, then revalidating a complete
-permitted A deployment against current floors. No in-place switch, downgrade
-on failure, reset of spent rights or root conversion. If A is ineligible,
-remain unavailable.
+The Reader computes a fresh salted initiator binding in the new domain.
+Its salt stays local. The capsule still transports an opaque 32-byte
+value. Keep Route's `EXPORTER-ardents-channel-v3` over the original HELLO
+digest and HPKE `ardents-introduction-capsule-v3\0` with its profile and
+associated data. Keep AAI4, Credential, Target, Link, Descriptor,
+Instance, Publication, persisted formats and roots. No repetition of
+0117's fresh-root reset. Refuse the wrong Connection grammar before
+Application effects. Service authentication runs on paid JOIN and
+cannot establish compatibility before Route spend.
+
+**Route and Admission.** Keep the signed `ardents-route-v3`, both v2
+Carrier identities, generation-3 ARDP header and common Carrier and
+ordinary role ALPN `ardents-route-v3-join-refill-1`. On both
+[Carriers](0136-return-quic-from-patched-official-source.md) require
+all of the following.
+
+* On each paid Forwarding parent replace lane-zero kind 13 by 17
+  (exact big-endian u32 1,572,864). Reserve before offer and echo,
+  require the echo before that holder's presentation and check the
+  exchange before receiving spend. Keep 13 only for the existing
+  eligible child grant. Direct restricted Bootstrap retains its
+  BOOTSTRAP exchange and has no paid window or parent kind 17.
+* On **every** fresh Node Carrier, even for Bootstrap, complete mutual
+  TLS, HELLO and its successful ACCEPT, then the dialer's lane-zero 17
+  and matching echo with that same value, then the first OPEN. Here 17
+  checks the edition only and grants zero credit. Reject early OPEN
+  before child allocation. This replaces HELLO/OPEN pipelining. Only
+  after the echo may OPEN carry its bounded initial handshake in the
+  same flight. Charge both frames (40 B) to Carrier setup and include
+  both waits (up to two extra round trips versus pipelining) under
+  [0121](0121-bound-installed-connection-setup.md). Keep the earlier original bounds.
+  Refuse missing, wrong or unexpected forms in either direction.
+* Reuse only a checked pool with current original peer, duty, profile,
+  Carrier and activation. Ordinary and restricted children may share
+  that pool within S. Keep Endpoint-role OPEN exactly 49 B and Node
+  OPEN exactly 50 B. The forwarding owner derives the last byte from
+  actual admission. Zero adds no authority. One binds before TLS
+  allocation and propagates only along the restricted path to Issuer
+  or the delegated profile's pinned Authorization duty. No private
+  ADMIT, relabelling after issuance or inferred missing byte.
+* Pin only `ardents-route-v3-data-join-3` instead of
+  `ardents-route-v3-data-join-2` on inner data JOIN TLS before HELLO,
+  presentation and spend on that side. Refuse missing, ambiguous or
+  incompatible selection. The later version-3 RESULT cannot protect
+  that spend. No Service ALPN change or downgrade retry.
+
+Apply [the one-operation limit](#what-can-travel-under-u) to exactly
+the paid [Control purposes](../../internal/domain/route/role/presentation.go)
+in the [role grammar](../technical/protected-route-protocol.md#terminal-payloads-and-private-reachability).
+These are Issuer issue (1), Authorization's separate Permission
+exchange including status or activation, Descriptor lookup (2) and
+publish (6), and Introduction submit (4). Each fresh permitted exchange,
+including an exact retry, requires its own coverage on its actual
+parents. An exact retry preserves the original logical effect and still
+pays for its new transport. Require separate coverage for submit,
+including its own queues and copies. Do not borrow a Stock slot.
+
+Limit each direction over the **whole** operation to 32,768 ciphertext
+bytes and 64 Interior BYTES of at most 16,278 B each, including TLS,
+failure and shutdown. CREDIT never resets the totals. Independently
+retain the 4,096 B pending OPEN allowance, 64 KiB base receive window
+and [class 1](../technical/private-admission.md#resource-classes-and-admission)
+joint 64 KiB of framed request and response and 30 s maximum.
+An 80 KiB parent provision changes no token or class. Registration (3),
+its deliveries and withdrawal (7) stay on the owning class-3 channel
+with separate withdrawal cover. JOIN (5), Forwarding and restricted
+Bootstrap retain their own bounds. Names remain unavailable. Fail an
+unproved required profile before any spend and an unclassified child
+before OPEN or implicit credit. Never rely on detecting excess after
+an affected promise.
+
+### Evidence before the first irreversible effect
+
+A holder and Entry can pass 17 and spend before discovering an A relay,
+JOIN or Publisher. Even changing the common ALPN only checks the current
+peer. It cannot prove distant launches, exclusion of old clients or
+compliance with the new bounds. Keep the local checks above **and**
+require the following independent condition for the isolated proposal.
+
+1. **Establish the closed set outside S.** The owner must separately
+   authorize a qualification operator, an independent witness for
+   that cohort and its verifier pin, scope and finite validity. The
+   operator controls host access, launch permissions and network
+   isolation. Require a distinct witness signing purpose and key.
+   Do not reuse any Release, Network, Admission or Service key.
+   The witness must independently inspect the permitted
+   inventory and enforced exclusions via an authenticated management
+   path independent of the candidate, its peers, Stock and paid Routes.
+   Neither a release manifest nor a participant's self-report suffices.
+   Supply the initial signed State and Release evidence independently
+   too. If obtaining evidence needs an S exchange, do not start.
+2. **Stage with traffic closed.** Each original platform or infrastructure
+   owner verifies and binds its exact program, generation, resources,
+   configuration, unit, account and actual invocation at startup under
+   [0119](0119-bind-protected-endpoint-generation-to-release.md),
+   [0123](0123-bind-installed-infrastructure-generations.md) and
+   [0125](0125-separate-software-delivery-and-infrastructure-deployment.md).
+   Require joined predecessor evidence and independently checked launch
+   and access controls excluding stale processes, alternative launchers,
+   old activation triggers, pools, credentials usable by excluded
+   invocations and unlisted ingress. Keep replacements fenced until a
+   new check. An inactive file, process count, selected path or a
+   successful handshake cannot prove these exclusions.
+3. **Witness the whole set.** Compare against an exhaustive allowed
+   Endpoint inventory (every Reader and Publisher, including workers)
+   and independently verified Network membership and assignments.
+   Include every eligible alternative, Source, Entry, Interior, relay,
+   Issuer, Authorization, Descriptor, Introduction and JOIN, including
+   cold preparation and recovery. Match each allowed invocation to
+   its startup evidence. For on-demand jobs bind the exclusive launch
+   rule and exact allowed program before activation, then check the
+   actual launch before any effect. Missing, unknown, mixed or uninspectable
+   members block the whole cohort. Never prune selection to rescue it.
+   The witness authenticates one complete inventory commitment binding
+   the cohort, exact S rules and limits, Network, Epoch, State generation
+   and digest, profile, duty generations, allowed Carriers, executable
+   and configuration digests, invocation bindings, exclusion evidence,
+   monotonic activation number and absolute validity interval.
+4. **Verify locally.** Before opening traffic, each original runtime's
+   admission boundary verifies the witness signature against the
+   independently provisioned pin, current whole-set commitment and its
+   own inclusion and invocation. The witness signs each local binding
+   against that same commitment. Require its authenticated status over
+   the separate management path, bound to this activation, revocation
+   sequence and a fresh local challenge on start, restart and refresh.
+   Persist the highest
+   accepted activation, commitment, revocation and time floors before
+   enabling effects. Reject older or conflicting evidence, replayed
+   freshness responses, uncertain persistence, stale status and revoked
+   or expired authority. Equal evidence cannot extend validity or
+   authorize a different launch. Keep exact remote builds and inventory
+   in restricted management custody. Supply each verifier only the
+   authenticated common decision and its local binding. No build list,
+   Target, path, pairing or per-operation lookup on the data plane.
+5. **Maintain the condition.** Keep an independently refreshed, bounded
+   local authorization. Expire it at the earliest of signed evidence
+   expiry, status issue time plus its independently pinned maximum age,
+   Release, State, duty and Work Safety bounds. Require verified time,
+   finite age and revocation delivery bounds before qualification.
+   The witness stops refresh and distributes authenticated withdrawal
+   on loss of the complete set. A withdrawn activation cannot reopen.
+   Close admission before any planned membership, State, launch or
+   isolation change. Keep old exclusions until every gate is closed
+   and outstanding work has proved physical completion. Expiry alone
+   cannot prove this. Recheck the entire set at a newer activation.
+   No overlapping incompatible permits. Do not use a cached positive
+   result across loss of monitoring, withdrawal or restart.
+
+Check the current local condition under the same admission fence as
+each effect, **before Bootstrap and Stock preparation**, Permission or
+quota consumption, every durable holder mark, emission, receiving spend
+and success. Include repeated use of retained stock, pool or parent,
+refill, renewal and recovery. Retain Network, Publication, Execution,
+caller and Work Safety checks before effects, after I/O and at handoff.
+Revocation or evidence loss seals new work synchronously
+on observation, cancels pending work and interrupts and joins started
+users within original limits. Keep only required bounded settlement
+and termination. Preserve uncertain and committed effects without
+refund. No later observation authorizes an old attempt.
+
+This is a proposed **additional trust assumption** for isolated tests.
+The witness cannot mint Release, State, Admission or Service authority.
+[Release](../technical/release-update-custody.md#release-and-update-ownership)
+authenticates local artifacts and Network authenticates assignments.
+Neither proves remote replacement. The gate excludes known or unknown
+mixtures before spend only with complete inventory, honest observation,
+effective isolation and enforced launch control. Startup verification
+does not attest continuous remote integrity. A lying witness, compromise,
+undetected change or revocation still in transit can cause paid failure.
+There is no instantaneous global revocation guarantee. The witness learns
+deployment membership. Keep management refresh independent of user traffic
+and review that exposure. No such mechanism is qualified today. Absent
+a reviewed verifier, freshness bounds or proof of exclusion, S stays off.
+
+### Transition and interruption under P10
+
+Follow [P10](../development/privacy-qualification.md#integration-and-migration-contract)
+and [the delivery owners](../development/domain-map.md#software-delivery-and-infrastructure-deployment).
+The isolated option leaves serving A untouched. For a separately authorized
+replacement within a cohort, apply this order to each original owner.
+A design vote is distinct from durable local adoption.
+
+| Boundary | Required action and interrupted outcome |
+|---|---|
+| Before cutover | Verify the complete candidate set, fresh coherent Release authorizations, units, configuration, retained histories and recovery evidence. Stage without traffic. On failure retain only a still-authorized A. |
+| Quiescence | Block new predecessor starts and work. Drain under the earliest signed and owner limits. Installed Jobs get at most five seconds for orderly exit, then force termination and wait for physical join. Close channels and pools, join all borrowers, workers and native users. An unknown completion blocks replacement and restart. Preserve the journal and original failures. |
+| Before local acceptance | Recheck exact staged artifacts, predecessor completion and fresh authority. An interrupted switch or failed local check keeps traffic closed. Recover only from the original owner's journal, fresh proofs and retained generations. Resume A only with proven non-adoption, fresh permission and an intact, compatible predecessor set. Ambiguity stays unavailable. |
+| Local acceptance | Atomically accept one complete local generation at the owner's durable boundary. Filesystem, manager and other hosts do not switch atomically together. Reverify actual startup and close all traffic until the entire cohort passes the witness gate. Partial rollout, crash or missing receipt leaves adopted members closed. Reconcile forward from retained evidence. |
+| After acceptance | Seal, interrupt and join S before replacement. Rollback of executable bytes requires a **new, freshly authorized delivery supporting the adopted protection generation**, with retained floors and the same complete verification. Running protocol A again additionally requires a separate current migration and protocol authorization. A retired A-only executable, restored backup or failed handshake cannot grant either. Otherwise remain unavailable. |
+
+Preserve Release, State, time, conflict, presentation, quota, spend,
+Publication, withdrawal, replay and Hosting histories and tombstones
+through their required lifetimes. Keep each owner's durable keys under
+original custody. Transfer no live channels, unused old grants, volatile
+keys, private caches, JOIN state or Attachment continuity across editions.
+Keep [Route isolation](../development/route-migration-contract.md).
+No reset, automatic fallback, changing Carrier, new retry or deadline
+extension. [0120](0120-authorize-operator-prepared-qualification-release.md)
+authorized one earlier operation and cannot authorize this one.
+
+**Alternative for the owner.** If S would replace a stable generation,
+defer it for a separate voluntary transition under
+[0006](0006-separate-release-safety-from-protocol-transition.md),
+[0074](0074-target-non-administrative-public-operation.md) and
+[0077](0077-evolve-one-common-protection-baseline.md). The isolated
+contract alone cannot support that rollout. Require the
+[protocol lifecycle](../product/operating-model.md#protocol-and-build-state-machines)
+from announcement through overlap, preference, requirement and retirement.
+Budget at least 90 days of current and previous stable support, authenticated
+selection of the highest mutually qualified profile, independent capacity
+and drain reserve across every role and control/discovery dependency
+before requirement. Sign separate finite no-new-work and terminal/no-recovery
+deadlines. Keep build vulnerability and revocation independent. Only the
+specified expiring 4-of-5 emergency for a credible exploitable flaw,
+compromised primitive or key, or demonstrated safety incompatibility can
+shorten ordinary overlap, with explicit possible unavailability and no
+installation power. Require ordinary threshold ratification before expiry.
+Closed membership supplies no exception. If neither option is justified,
+keep A under its existing authority.
+
+Require independent negative checks on both Carriers for A/S in both
+directions, a stale distant member behind a compatible Entry, cold Stock,
+old pools, early OPEN, replay, revocation and interrupted adoption at each
+boundary. Check 32,768 bytes, 64 fragments and 16,278 B per fragment at the
+limit and ±1 including failure and close, plus the original class and
+pending handshake bounds.
+For a missing cohort proof require zero holder marks, receiving spends
+and issuance effects. For loss after a valid spend require bounded stop
+with the original effect retained. No walkthrough qualifies these gates.
 
 ## What would disprove the proposal
 
