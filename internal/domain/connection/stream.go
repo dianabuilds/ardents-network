@@ -43,7 +43,9 @@ type Stream struct {
 	replayBudget      *ReplayBudget
 	replayReserved    bool
 	writeAwaitsACK    bool // An Application Write waits for acknowledged replay capacity.
-	readAheadReserved bool // The reader's expanded window, returned when the Stream joins.
+	memory            *endpointMemory
+	charge            int64
+	request           *replayRequest
 	key               [32]byte
 	failure           error
 	closing           bool
@@ -84,7 +86,7 @@ func (owner *AuthenticatedAttachment) openStream(contract executionruntime.Strea
 	owner.streamStart.Lock()
 	defer owner.streamStart.Unlock()
 	owner.mu.Lock()
-	unavailable := owner.closed || owner.consumed || owner.key == [32]byte{}
+	unavailable := owner.closed || owner.consumed || owner.memory == nil || owner.key == [32]byte{}
 	owner.mu.Unlock()
 	if unavailable {
 		return nil, errIntegrity
@@ -120,7 +122,7 @@ func (owner *AuthenticatedAttachment) openStream(contract executionruntime.Strea
 	handoff := func(checkOriginal func() error) error {
 		owner.mu.Lock()
 		defer owner.mu.Unlock()
-		if owner.closed || owner.consumed || owner.key == [32]byte{} {
+		if owner.closed || owner.consumed || owner.memory == nil || owner.key == [32]byte{} {
 			return errIntegrity
 		}
 		if err := errors.Join(checkOriginal(), owner.checkInitialCommit()); err != nil {
@@ -156,8 +158,11 @@ func (owner *AuthenticatedAttachment) openStream(contract executionruntime.Strea
 			if lineCtx != nil {
 				stream.initiatorRoute = nil
 			}
+			owner.transferMemoryLocked(stream)
 			initiatorRoute.stream = stream
 			initiatorRoute.mu.Unlock()
+		} else {
+			owner.transferMemoryLocked(stream)
 		}
 		owner.consumed = true
 		clear(owner.key[:])

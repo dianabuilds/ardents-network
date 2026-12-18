@@ -12,7 +12,6 @@ type readStep struct {
 	finished bool            // The actor exits.
 	retire   bool            // The authenticated Terminal authorized retirement.
 	changed  <-chan struct{} // nil: decode the next record.
-	replay   <-chan struct{} // Optional additional wakeup when the owner budget is full.
 	err      error
 }
 
@@ -46,16 +45,11 @@ func (stream *Stream) readBehindLocked() readStep {
 	if stream.continuous {
 		limit = wire.MaximumContinuousDataBytes
 	}
-	if deferred+limit <= transfer.ReceiveReadAhead(stream.readAheadReserved, limit) {
-		return readStep{}
-	}
-	if stream.readAheadReserved || stream.replayBudget == nil || deferred+limit > transfer.ReceiveReadAhead(true, limit) {
+	// A continuous peer may already have expanded its own send window.
+	// Admission covered that entire right, even for a base-only local writer.
+	if deferred+limit > transfer.ReceiveReadAhead(stream.continuous, limit) {
 		return readStep{changed: stream.changeLocked(recordReadReady)}
 	}
-	if replay := stream.replayBudget.reserveOrWait(); replay != nil {
-		return readStep{changed: stream.changeLocked(recordReadReady), replay: replay}
-	}
-	stream.readAheadReserved = true
 	return readStep{}
 }
 

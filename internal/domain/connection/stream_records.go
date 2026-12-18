@@ -102,7 +102,7 @@ func (stream *Stream) readRecords(records *attachmentRecords, input *recordio.St
 			if step.changed == nil {
 				break
 			}
-			stream.waitChangeOrReplay(step.changed, step.replay)
+			stream.waitChange(step.changed)
 		}
 	}
 }
@@ -264,6 +264,11 @@ func (stream *Stream) finishRecordWriteLocked(records *attachmentRecords, ticket
 
 func (stream *Stream) notifySendSpaceLocked(unsent, replay uint64) {
 	nextUnsent, nextReplay := stream.transfer.SendSpace()
+	// An ACK can make the base sufficient even while the writer is still
+	// checking authority. Pass on any unused grant as soon as that happens.
+	if r := stream.request; r != nil && nextReplay >= r.size {
+		stream.withdrawReplayLocked()
+	}
 	if nextUnsent > unsent || nextReplay > replay {
 		stream.notifyLocked(applicationWriteReady)
 	}
