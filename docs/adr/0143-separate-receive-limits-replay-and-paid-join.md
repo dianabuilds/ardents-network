@@ -358,10 +358,12 @@ conditions, not measurements or permission to generate traffic.
      binding end. Count both inputs (up to six ordinary advances), one
      selected and one pending update. Reserve the other four sets for a
      crossing request, its reply and the next blocked frontier including
-     a return to full cover. Allow one demand per blocked C and one
-     partial answer per binding component there. Cover at least C+17
-     on that request or refuse. Require a usable frame to be consumed
-     before another such round. No train of sub-frame grants,
+     a return to full cover. For [one blocked position](#one-demand-until-a-frame-fits)
+     allow one request on each affected leg and one partial answer
+     per deficient component. Retain the answer slot through any
+     change of minimum below C+17. Rechecking a different limiter
+     uses the same demand. Only consumption of another complete frame
+     permits a new round in this direction. No train of sub-frame grants,
      repeat replies, speculative partial increases or unsolicited retries.
      Reuse requires causal consumption or proven retirement of prior
      obligations, including reports in transit. For example, passing
@@ -574,6 +576,18 @@ admit the third. The former 48,928 B margin already failed an extra
 64 KiB by 16,608 B. Even with the proven loan another such queue now
 fails by 49,392 B. Never strand funding by fitting payload first.
 
+The 16,144 B margin cannot absorb even one uncounted 16,400 B buffer
+(256 B short). Require a peak bound through cancellation and transfer.
+Under the [window rules](../technical/protected-route-protocol.md#flow-control-and-scheduling)
+keep the old borrower attached through physical reads and remaining
+consumers. Discard unread bytes only after join with no consumer.
+Returning the window releases no other old JOIN claim. Transfer bytes
+in order and count both allocations until the old base is released.
+Prove the lower simultaneous total under the queue lock before another
+admission. Two complete remaining sides leave 278,352 B without a loan.
+Four overlapping sets fail even if one is retiring. Until the loan and
+all scratch lifetimes are proved, refuse any third side relying on them.
+
 On each channel reserve its own 16 KiB for control. Require the complete
 simultaneous output set including prepared frames and replies to fit.
 Partition 4 KiB for CREDIT, child and terminal controls,
@@ -720,7 +734,10 @@ without a smaller implicit profile.
   toward C+H after reserving it. Coalesce while blocked. The two components
   can advance separately. Recompute on either offer, actual charge,
   released hold or corresponding ACCEPT even with no new incoming BYTES.
-  Rendezvous emits any resulting increase independently of its pumps.
+  Rendezvous coalesces increases independently of its pumps. At grant
+  selection require a strict increase and at least 17 bytes beyond
+  the current validated ingress C. Keep smaller advances in the local
+  minimum. An already exposed grant can still cross later BYTES.
   Never echo unchanged state. Do not issue an increase on a timer. Normal
   increases restore H. Allow smaller extensions only under test 3 on actual blocked
   demand. Include the next offer, grant, demand and refusal in the hold
@@ -757,19 +774,80 @@ missing required ACCEPT or unsolicited response retires the channel.
 A definitive local shortage before presentation is retained without retry.
 Use existing covered work and any smaller extension allowed by test 3.
 Do not fail an idle direction merely for missing the preferred horizon.
-To distinguish actual blocked demand from idle, allow empty lane-1 kind 16
-from a sender with pending ciphertext and less than 17 bytes left.
-The ordered ingress fixes C without a shared identifier. Rendezvous
-regenerates the request after forwarding through C only if the opposite
-receive offer binds. A crossing increase satisfies a stale request
-without new work. If the sender's offer binds it must also wake its own
-funding directly. On demand, recheck all limiting accounts,
-join existing funding or send the affordable update. If even the next
-frame and necessary controls cannot be covered and no funding remains,
-return the original shortage locally and charged CLOSE(exhausted) to the
-peer where possible. Rendezvous applies the same refusal if its own
-account binds with no remaining authorized replenishment. Preserve the
-coarse outcome without exposing the limiting role or granting free work.
+
+### One demand until a frame fits
+
+For X → Y fix C at the last complete frame before the blocked write.
+The target is T = C+17, computed with checked arithmetic. An impossible
+target terminates with the original bound. Keep one pending demand for
+this direction and physical generation. Growth by 1 through 16 from C
+cannot satisfy it. The reverse direction has its own state.
+
+1. X has pending ciphertext and less than 17 bytes of usable grant.
+   Record demand before releasing the lock. Wake X's own funding if
+   its offer is below T. Regardless of which offer binds, send **one**
+   empty lane-1 kind 16 to Rendezvous after all frames through C. If a usable 15
+   crosses it, cancel a provably unstarted request or finish the
+   started one before later BYTES. The ordered stream fixes C at the
+   reader without transmitting a position or identifier.
+2. Rendezvous retains that demand. Recompute the minimum of both
+   offers and both local covered ends. Check **every** component below
+   T, including ties and a side above today's minimum. Wake both local
+   accounts as needed. If Y's receive offer is below T, regenerate
+   one empty 16 to Y after forwarding through C, before any subsequent
+   BYTES. Recheck on forwarding completion. Cancel an unstarted relay
+   request if Y already covers T. Y infers C in order and
+   wakes its own funding. Neither side waits for the other to extend.
+   An offer already covering T needs no new response. Keep a sent flag
+   per leg until the round ends. A change of limiter cannot reset it.
+3. On either offer, grant, debit, proven release, forwarding completion
+   or funding outcome, recheck under the owning lock and arm the next
+   wait atomically. Each deficient owner restores full cover under
+   test 1, starts or joins authorized funding, or uses test 3 after a
+   definitive shortage to cover at least T. Count only the new
+   rounded difference. With an unchanged deficit and a pending event,
+   sleep outside the writer. No polling, timeout refresh, duplicate
+   presentation, second demand at C or dependency on reverse traffic.
+4. Rendezvous answers when the covered minimum reaches T. If a usable
+   grant is already queued or in flight, retain that output instead of
+   sending a duplicate. Keep the response covered through physical
+   admission and settlement. X resumes only on a validated current
+   grant at least T. Until then keep the demand with its current owner,
+   including during the handoff to a committed reply. A smaller crossing
+   15 retains demand and reply coverage even if the end advances. An already
+   satisfied crossing 16 creates no new work. Debit each actual control
+   once. Only a new frame can change the blocked position.
+
+If any required component cannot reach T with necessary control and no
+funding remains, return the retained shortage locally and charged
+CLOSE(exhausted) where possible. This also applies at Rendezvous.
+Preserve the coarse outcome. Expiry, cancellation, ambiguity, write
+failure or seal ends the wait under the original retirement rules.
+Late events settle only their own generation. No release on a timeout.
+
+**Why a positive increase is insufficient.** Assume controls and CREDIT
+are covered, both Entry accounts bind under test 3 and other funds suffice.
+
+1. At C₀ let X offer C₀+51 and Y offer C₀+52. Send one 51 B frame.
+   Now C = C₀+51. X has zero left and Y has one byte.
+2. E(51) = 279, E(52) = 285 and E(1) = 6. Each Entry debits 51+76 =
+   127 B. After settlement X frees 279−127 = 152 B and Y frees
+   285−127−6 = 152 B. This is released slack, never a refund.
+3. X can now offer C+27 for E(27) = 148 B. The old Y offer makes
+   the minimum C+1. Clearing demand here would strand X. If X's 14
+   precedes its 16, retain the increased minimum and process the 16.
+   If 16 arrives first, Y already needs a request even while X is
+   lower. X's later 14 changes the limiter without a second request.
+4. Y can offer C+28 for E(28)−E(1) = 154−6 = 148 B. Either order
+   yields C+27, sufficient for a frame. If Y's update arrives before
+   X's, the minimum stays C until X advances. If an update crosses a
+   request, reuse its coverage. Withhold new DATA throughout the wait.
+
+Check residual grants 0, 1 and 16 (still pending), 17 (one body byte)
+and 18 (two). Exchange roles, delay the last ACCEPT past subscription,
+repeat unchanged offers, exhaust one required account and seal before
+reply. Require one transition to usable credit or a terminal outcome, no
+second grant for the same end and no discarded or duplicated hold.
 
 ## What makes progress possible
 
