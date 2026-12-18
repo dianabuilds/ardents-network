@@ -1263,7 +1263,11 @@ with no deferred bytes and ReceiveNext equal to that final offset. Waiting
 for admission leaves reverse traffic eligible. Admitting the last byte
 wakes the writer for the receipt and any remaining cumulative ACK without
 another incoming record. On loss, discard the deferred range and retain
-the final offset. Authenticated replacement preserves the received and
+the final offset. Once fixed, that offset must equal the peer's SendEnd
+both when checking Continuity and when installing the replacement. Before
+the renewed Terminal arrives, reject any Data record extending past that
+offset in full, before copying, deferring or acknowledging any of it.
+Authenticated replacement preserves the received and
 consumed cursors and directional byte limit, replays only the missing suffix
 and renews the Terminal at the same offset.
 Each Attachment reader additionally owns 16 KiB of private prefetch scratch and

@@ -163,7 +163,13 @@ func (s *State) AcceptRecord(record wire.Record) error {
 	}
 	switch {
 	case record.Data != nil:
-		if err := s.receive.accept(*record.Data); err != nil {
+		// An Attachment may replay the missing suffix before renewing its
+		// Terminal. Reject the whole record before copying or deferring bytes.
+		data := record.Data
+		if x := s.terminal; x.remoteClosed && (data.Offset > x.remoteOffset || uint64(len(data.Payload)) > x.remoteOffset-data.Offset) {
+			return ErrIntegrity
+		}
+		if err := s.receive.accept(*data); err != nil {
 			return err
 		}
 		return s.received()
