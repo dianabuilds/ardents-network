@@ -146,6 +146,7 @@ func newApplicationWaitStream(t *testing.T, role wire.Role) (*Stream, *observedA
 	}
 	owner.self = owner
 	stream := newContinuousTestStream(t, logical, owner, &ReplayBudget{})
+	admitTestStream(t, &endpointMemory{}, stream)
 	return stream, observed, cancelLogical
 }
 
@@ -212,6 +213,7 @@ func TestApplicationWriteWakesOnJoinedNeighborReplayWindow(t *testing.T) {
 			owner := &AuthenticatedAttachment{}
 			owner.self = owner
 			neighbor := newContinuousTestStream(t, t.Context(), owner, budget)
+			admitTestStream(t, waiting.memory, neighbor)
 			neighbor.settled = true
 			block := fillApplicationSendQueue(t, neighbor)
 			_, ticket := beginApplicationRecordWrite(t, neighbor)

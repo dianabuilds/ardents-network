@@ -40,6 +40,9 @@ func AuthenticatePublisher(ctx context.Context, operation *executionruntime.Oper
 			result = errors.Join(result, owner.Close())
 		}
 	}()
+	if err := processMemory.reserveInitial(owner); err != nil {
+		return nil, err
+	}
 	callerDone := make(chan struct{})
 	stopCaller := context.AfterFunc(ctx, func() { defer close(callerDone); _ = owner.Close() })
 	var callerOnce sync.Once

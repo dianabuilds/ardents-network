@@ -99,6 +99,9 @@ func (stream *Stream) Write(body []byte) (int, error) {
 				return
 			}
 			writeErr = stream.writeApplicationLocked(body[accepted : accepted+size])
+			if writeErr == nil {
+				stream.withdrawReplayLocked()
+			}
 			if errors.Is(writeErr, transfer.ErrBackpressure) {
 				// A neighbor may have claimed the last replay window before commit.
 				// Recheck both readiness sources under their original locks.
@@ -145,7 +148,7 @@ func (stream *Stream) blockedWriteChange(size int) (<-chan struct{}, <-chan stru
 	}
 	var replay <-chan struct{}
 	if stream.replayBudget != nil && !stream.replayReserved && stream.transfer.CanExpandSendReplay(size) {
-		replay = stream.replayBudget.waitAvailable()
+		replay = stream.replayWaitLocked()
 		if replay == nil {
 			return nil, nil
 		}
@@ -165,6 +168,7 @@ func (stream *Stream) blockedWriteChange(size int) (<-chan struct{}, <-chan stru
 func (stream *Stream) acknowledgementDemandEnded() {
 	stream.mu.Lock()
 	stream.writeAwaitsACK = false
+	stream.withdrawReplayLocked()
 	stream.mu.Unlock()
 }
 

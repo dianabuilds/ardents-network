@@ -58,15 +58,14 @@ func TestReaderAccountsAcknowledgementsBehindDeferredData(t *testing.T) {
 				}
 				stream := &Stream{transfer: state, ctx: t.Context(), continuous: true, replayBudget: budget}
 				stream.self = stream
+				admitTestStream(t, &endpointMemory{}, stream)
 				return stream
 			}
 			var fastBudget, slowBudget ReplayBudget
 			if tc.capacity == 256<<10 {
 				// The owner's four windows are reserved: the slow sender keeps
 				// its base replay window.
-				for range replayWindowsPerOwner {
-					slowBudget.reserve()
-				}
+				slowBudget.windows = replayWindowsPerOwner
 			}
 			slow, fast := newStream(&slowBudget), newStream(&fastBudget)
 			enqueue := func(stream *Stream, body []byte, canGrow bool) {
@@ -244,6 +243,7 @@ func TestReaderAccountsAcknowledgementsBehindDeferredData(t *testing.T) {
 func TestDeferredBytesHoldTheReaderUntilAWriteAwaitsACKs(t *testing.T) {
 	const blockSize = wire.MaximumContinuousDataBytes
 	stream := newDeferredStream(t, true, &ReplayBudget{})
+	admitTestStream(t, &endpointMemory{}, stream)
 	state := stream.transfer
 	head := wire.Data{AttachmentGeneration: initialAttachmentGeneration, Offset: 5 * blockSize, Payload: bytes.Repeat([]byte{6}, blockSize)}
 	if step := feed(t, stream, wire.Record{Data: &head}); step.err != nil || step.changed == nil {
@@ -334,31 +334,28 @@ func TestDeferredBytesHoldTheReaderUntilAWriteAwaitsACKs(t *testing.T) {
 }
 
 // Demand never exceeds one peer replay window plus the record being decoded:
-// the peer cannot have more unacknowledged bytes in flight. One expanded
-// window belongs to the same owner budget as an expanded sender.
+// the peer cannot have more unacknowledged bytes in flight. The peer can
+// send that range even when the local expansion pool is exhausted.
 func TestReaderBoundsDeferredBytesToOnePeerReplayWindow(t *testing.T) {
 	const blockSize = wire.MaximumContinuousDataBytes
 	for _, tc := range []struct {
 		name       string
 		continuous bool
 		held       int // Windows the owner budget lent to other streams.
-		reserved   int // Windows the read-ahead may take.
 		limit      int
 		max        int
 	}{
-		{"continuous with a free owner window", true, 0, 1, 4 << 20, 86 * blockSize},
-		{"continuous with an exhausted owner budget", true, replayWindowsPerOwner, 0, 256 << 10, 6 * blockSize},
-		{"plain byte stream", false, 0, 0, 256 << 10, 17 * wire.MaximumDataBytes},
+		{"continuous with a free owner window", true, 0, 4 << 20, 86 * blockSize},
+		{"continuous with an exhausted owner budget", true, replayWindowsPerOwner, 4 << 20, 86 * blockSize},
+		{"plain byte stream", false, 0, 256 << 10, 17 * wire.MaximumDataBytes},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var budget *ReplayBudget
 			if tc.continuous {
-				budget = &ReplayBudget{}
-				for range tc.held {
-					budget.reserve()
-				}
+				budget = &ReplayBudget{windows: tc.held}
 			}
 			stream := newDeferredStream(t, tc.continuous, budget)
+			admitTestStream(t, &endpointMemory{}, stream)
 			record := blockSize
 			if !tc.continuous {
 				record = wire.MaximumDataBytes
@@ -382,7 +379,7 @@ func TestReaderBoundsDeferredBytesToOnePeerReplayWindow(t *testing.T) {
 			if got := stream.transfer.ReceiveDeferred(); got != tc.max || got > tc.limit+record {
 				t.Fatalf("reader deferred %d bytes in %d records, want at most one %d-byte window plus one record", got, fed, tc.limit)
 			}
-			if budget != nil && budget.windows != tc.held+tc.reserved {
+			if budget != nil && budget.windows != tc.held {
 				t.Fatal("read-ahead reserved the wrong number of owner windows", budget.windows)
 			}
 

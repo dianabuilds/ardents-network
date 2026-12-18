@@ -147,6 +147,9 @@ func AuthenticateInitiator(ctx context.Context, binding *InitiatorBinding, physi
 			result = errors.Join(result, owner.Close())
 		}
 	}()
+	if err := processMemory.reserveInitial(owner); err != nil {
+		return nil, err
+	}
 	callerDone := make(chan struct{})
 	stopCaller := context.AfterFunc(ctx, func() { defer close(callerDone); _ = owner.Close() })
 	originalSetupDone := make(chan struct{})

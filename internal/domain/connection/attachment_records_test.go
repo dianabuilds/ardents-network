@@ -298,14 +298,11 @@ func newRecordReader(t *testing.T) recordReaderFixture {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	// The owner's windows are reserved: both directions keep their base replay
-	// window, where a peer's acknowledgements queue behind deferred Data.
-	budget := &ReplayBudget{}
-	for range replayWindowsPerOwner {
-		budget.reserve()
-	}
+	// Only the sender's optional expansion is exhausted.
+	budget := &ReplayBudget{windows: replayWindowsPerOwner}
 	stream := &Stream{transfer: state, ctx: ctx, cancel: cancel, continuous: true, replayBudget: budget}
 	stream.self = stream
+	admitTestStream(t, &endpointMemory{}, stream)
 	records := &attachmentRecords{generation: initialAttachmentGeneration, readerDone: make(chan struct{}), writerDone: make(chan struct{})}
 	stream.records = records
 	return startRecordReader(t, stream)

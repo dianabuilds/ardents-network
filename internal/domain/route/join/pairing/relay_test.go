@@ -897,14 +897,20 @@ func TestJoinCapacityAggregateRefusalRetainsOriginalBorrowers(t *testing.T) {
 }
 
 func TestJoinRelayOriginalByteAllowanceCountsSetupAndHeaders(t *testing.T) {
+	t.Run("first side", func(t *testing.T) { testExhaustedSide(t, 1) })
+	t.Run("second side", func(t *testing.T) { testExhaustedSide(t, 2) })
+}
+
+func testExhaustedSide(t *testing.T, side uint8) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		fixture := newJoinBoundsFixture()
 		defer fixture.close(t)
 		// Independent wire accounting: HELLO/ADMIT/ACCEPT, JOIN and RESULT,
 		// one single-byte data frame, then only the next header can fit.
 		const limit = (3*16 + 209 + 355 + 5) + (16 + 4096) + (16 + 16384) + (16 + 1) + 16
-		first := fixture.startWithBounds(t, joinBoundsRequest(1, 1), nil, [32]byte{3}, limit)
-		second := fixture.start(t, joinBoundsRequest(2, 2), nil)
+		first := fixture.startWithBounds(t, joinBoundsRequest(side, 1), nil, [32]byte{3}, limit)
+		second := fixture.start(t, joinBoundsRequest(3-side, 2), nil)
 		readJoinBoundsResult(t, first, 1)
 		readJoinBoundsResult(t, second, 2)
 		written := make(chan error, 1)

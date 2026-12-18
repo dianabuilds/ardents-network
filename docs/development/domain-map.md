@@ -913,9 +913,11 @@ transfer. Connection owns the live stream and recovery to its authenticated
 peer after attachment loss. Publication retains the original stream through
 physical retirement.
 Connection also owns the sender's unsent queue and confirmed replay
-cursor. The original Reader coordinator and each Publication supply their
-own bounded replay storage budget. A Stream holds one reservation across
-Attachment recovery and returns it after all of its actors join.
+cursor. Connection reserves both directions from one Endpoint process
+budget before initial authentication. Each Reader coordinator and Publication
+supplies a sublimit on optional sender expansion. A Stream keeps the initial
+claim and any expanded window across Attachment recovery and returns them
+after all actors join. Route owns the separate funded JOIN receive offer.
 `endpoint/publisher` owns snapshot
 launch, pending/active handoff, Source/Introduction/Responder composition,
 Instance/history borrows, serving and joined withdrawal. These are application

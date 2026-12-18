@@ -22,8 +22,10 @@
 // physical reads. wire owns the canonical records and transcripts. transfer
 // owns ordered replay and Terminal ledgers under Stream.mu. stream_records.go
 // matches each record effect to the exact Attachment's actors and generation.
-// stream_io.go owns Application buffer handoff. replay_budget_test.go checks
-// how blocked writes and record readers share returned windows across Streams.
+// stream_io.go owns Application buffer handoff. endpoint_memory.go reserves
+// Connection storage before authentication. replay_budget.go assigns optional
+// sender windows. endpoint_memory_test.go exercises contention and replacement,
+// replay_budget_test.go checks ACK progress with all windows held.
 //
 // Replacement commit. stream_replacement.go joins the previous record pair
 // before installing the new Attachment and replay state under Stream.mu.

@@ -74,6 +74,7 @@ func (stream *Stream) sealRetirementLocked(cause error) {
 		return
 	}
 	stream.closing = true
+	stream.withdrawReplayLocked()
 	if stream.failure == nil {
 		stream.failure = cause
 		if original := context.Cause(stream.ctx); original != nil {
@@ -136,14 +137,7 @@ func (stream *Stream) retire() {
 		_ = records.join()
 		stream.mu.Lock()
 		stream.transfer.Retire()
-		// An expanded sender and an expanded reader each hold one window.
-		if stream.replayReserved {
-			stream.replayBudget.release()
-		}
-		if stream.readAheadReserved {
-			stream.readAheadReserved = false
-			stream.replayBudget.release()
-		}
+		stream.releaseMemoryLocked()
 		if orderly {
 			stream.failure = terminalWork
 		}

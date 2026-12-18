@@ -22,11 +22,13 @@ import (
 func TestReplayBudgetReturnsWindowAfterOriginalActorsJoin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var budget ReplayBudget
+		var memory endpointMemory
 		newStream := func() (*Stream, []byte) {
 			t.Helper()
 			owner := &AuthenticatedAttachment{}
 			owner.self = owner
 			stream := newContinuousTestStream(t, t.Context(), owner, &budget)
+			admitTestStream(t, &memory, stream)
 			stream.settled = true
 			close(stream.records.readerDone)
 			block := fillApplicationSendQueue(t, stream)

@@ -967,16 +967,53 @@ data to 256 KiB. Physical completion or an authenticated acknowledgement
 advances that cursor. Only an authenticated acknowledgement releases replay
 bytes. The current Attachment's writer uses its own cursor, which can rewind
 to the peer's confirmed offset when an original Attachment fails.
-An ordinary sender starts with a 256 KiB replay buffer. At backpressure
-it can obtain one 4 MiB replay window from its original Reader or
-Publication's budget of four expanded windows. When every window is
-reserved, that stream uses its base window. The receiving direction draws
-on the same budget when it has to retain an expanded peer's deferred
-range; an expanded sender and such a receiver each hold one window. A new
-Attachment stages cursor updates after the former record actors join and
-reuses both original buffers and the same reservation. Final retirement
-joins the original actors, drops the payload buffers and then returns the
-reservation.
+
+Connection shares one byte budget across every Reader and Publication in
+the Endpoint process. Both roles reserve before the initial authentication
+flight on the admitted JOIN. Insufficient base capacity refuses setup before
+initial Continuity. Failed authentication retains the claim through physical
+close. The original Attachment transfers it once to the logical Stream.
+A replacement reuses the reservation and rings after the previous record
+actors join. Final retirement joins all users and drops payload buffers
+before returning the reservation. A new owner cannot reset the budget.
+
+| Reserved capacity | Continuous Stream | Plain Stream after handoff |
+|---|---:|---:|
+| Send replay including unsent bytes | 256 KiB | 256 KiB |
+| Receive ring including comparison history | 256 KiB | 256 KiB |
+| Deferred range including one more record | 4,144 KiB | 272 KiB |
+| Temporary coexistence with the previous deferred allocation during growth, conservative upper bound | 4,144 KiB | 272 KiB |
+| Protected record processing and control | 256 KiB | 256 KiB |
+| Total base | 9,056 KiB | 1,312 KiB |
+
+The record allowance covers a 48 KiB snapshot, encoded envelope, two
+decoder bodies during growth and 16 KiB prefetch, leaving over 47 KiB for
+headers, Terminal and replacement control. Before the immutable workload
+handoff reserve the larger base. The base partition covers 320 such claims
+(64 outbound plus 256 incoming), or 2,830 MiB. Another 16 MiB funds optional
+sender expansion. These are limits on buffer commitments. Allocation is
+lazy. Runtime objects, allocator rounding, garbage awaiting collection, TLS
+internals, local IPC and Route buffers add separate costs. This arithmetic
+does not establish installed concurrency or resident memory qualification.
+
+When only replay space blocks an ordinary sender, it can obtain one 4 MiB
+window. The old 256 KiB ring remains covered during the copy. Each original
+Reader or Publication has a four-window sublimit inside the same expansion
+partition. When all windows are occupied, a new stream can still use its
+base. A sender keeps its one expansion through retirement. No ACK displaces
+a live reservation. Each return assigns one window to the next waiting owner
+in rotation, in arrival order within that owner. The selected writer must
+still pass the original authority checks. Cancellation, lost demand or
+failed authority passes unused capacity on. No budget lock spans I/O,
+authority observation, waiting or payload allocation.
+
+The peer can expand independently. The current record format carries no
+negotiated smaller receive limit. Even five continuous streams require
+18.75 MiB more deferred coverage than five 256 KiB peer windows, before
+growth scratch. Neither a local sender sublimit nor the separately funded
+[JOIN offer](../adr/0139-expand-the-funded-data-join-receive-window.md)
+reduces this obligation. Payment and cumulative replay ACKs remain independent.
+
 Each physical writer lazily allocates its own Data snapshot and encoded
 envelope, bounded by that Attachment's Data limit and the same limit plus
 the wire envelope overhead. The snapshot copies the replay range under the
@@ -1000,7 +1037,7 @@ mark is set, the record reader may decode past a deferred Data record to
 reach the peer's acknowledgements. The mark ends before the write
 returns. When unsent space is available and only the
 shared replay budget prevents expansion, returning a neighbor’s window
-also wakes the writer.
+wakes the selected writer.
 Retirement and Attachment replacement wake all affected waiters. Resumed
 delivery and output still cross the original authority fences.
 The local byte-stream bridge reads up to the worker credit available in one
@@ -1292,16 +1329,12 @@ order and handles Terminal as above. If the write returns during a decode,
 the reader finishes applying that record and then waits again. The range is
 bounded by one peer replay window plus the record being decoded, because
 the peer cannot have more unacknowledged bytes in flight than its own
-window. A base peer window needs no reservation. Decoding behind a range
-that already fills the base bound takes one 4 MiB window of the original
-Reader or Publication's budget, as an expanded sender does; a plain
-non-continuous stream never expands. A reader that needs a window while the
-budget is full stays within the base bound and waits for local capacity, a window
-return or cancellation. A return wakes contenders without granting a window.
-Each reader rechecks the original owners, Attachment generation, write demand
-and remaining space before reserving. If demand persists and a window is
-still free, decoding resumes without an Application read. Recovery drops the
-range for the peer's replay before a replacement is prepared.
+window. Continuous readers already hold coverage for a 4 MiB peer
+window. Plain streams cover 256 KiB. The reader checks demand, original
+authority, generation and remaining capacity again on wakeup. No local
+sender window needs to return before a waiting writer can reach its ACK.
+Recovery drops the unacknowledged deferred range for the peer's replay
+before preparing a replacement.
 An established TLS read can fill one whole plaintext record, so decoding the
 Stream envelope and its body can share that verified read. There are no
 background reads. Buffered records remain unaccepted until each one's

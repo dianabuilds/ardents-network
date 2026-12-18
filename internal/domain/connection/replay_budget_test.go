@@ -29,21 +29,14 @@ func sendUnacknowledged(t *testing.T, stream *Stream, blocks int) {
 	}
 }
 
-func replayNeighbor(t *testing.T, budget *ReplayBudget) *Stream {
-	t.Helper()
-	neighbor := newDeferredStream(t, true, budget)
-	sendUnacknowledged(t, neighbor, 6)
-	close(neighbor.records.readerDone)
-	close(neighbor.records.writerDone)
-	return neighbor
-}
-
-// Five records fit the unread queue. Six more fill the base read-ahead
-// allowance, leaving the cumulative ACK as the very next record.
-func queueReplayACK(t *testing.T, budget *ReplayBudget) recordReaderFixture {
+// Five records fit the unread queue. Six more cross the 256 KiB
+// base replay boundary before the cumulative ACK.
+func queueReplayACK(t *testing.T, memory *endpointMemory, budget *ReplayBudget) recordReaderFixture {
 	t.Helper()
 	stream, _, cancel := newApplicationWaitStream(t, wire.RolePublisher)
 	t.Cleanup(func() { cancel(context.Canceled) })
+	stream.releaseMemoryLocked()
+	admitTestStream(t, memory, stream)
 	stream.replayBudget = budget
 	const size = wire.MaximumContinuousDataBytes
 	sendUnacknowledged(t, stream, (4<<20)/size)
@@ -59,20 +52,11 @@ func queueReplayACK(t *testing.T, budget *ReplayBudget) recordReaderFixture {
 	return f
 }
 
-func waitForReplayACK(t *testing.T, f recordReaderFixture) <-chan applicationIOResult {
-	t.Helper()
-	done := runApplicationIO(func() (int, error) { return f.stream.Write(uniformBlock(wire.MaximumContinuousDataBytes)) })
-	if got := f.consumed(); got != 11 || !awaitsACKs(f.stream) || f.stream.readAheadReserved {
-		t.Fatal("expected a blocked writer and the ACK still on the wire", got)
-	}
-	return done
-}
-
 func checkReplayACK(t *testing.T, f recordReaderFixture, done <-chan applicationIOResult) {
 	t.Helper()
 	const size = wire.MaximumContinuousDataBytes
-	if got := f.consumed(); got != 12 || !f.stream.readAheadReserved || f.stream.transfer.ReplayOffsets().SendBase != 2*size {
-		t.Fatal("returned window did not release the ACK", got, f.stream.transfer.ReplayOffsets())
+	if got := f.consumed(); got != 12 || f.stream.transfer.ReplayOffsets().SendBase != 2*size {
+		t.Fatal("ACK did not pass the deferred data", got, f.stream.transfer.ReplayOffsets())
 	}
 	// The fixture refuses at the original owner. Only ACK processing and
 	// the writer's return to that check are under test.
@@ -92,99 +76,70 @@ func checkReplayACK(t *testing.T, f recordReaderFixture, done <-chan application
 	f.stream.retire()
 }
 
-func TestReaderResumesACKsOnReplayWindowReturn(t *testing.T) {
-	for _, order := range []string{"free_before", "free_after"} {
-		t.Run(order, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				var budget ReplayBudget
-				defer replayNeighbor(t, &budget).retire()
-				defer replayNeighbor(t, &budget).retire()
-				neighbor := replayNeighbor(t, &budget)
-				f := queueReplayACK(t, &budget)
-				var done <-chan applicationIOResult
-				if order == "free_after" {
-					done = waitForReplayACK(t, f)
-				}
-				neighbor.retire()
-				if order == "free_before" {
-					if got := f.consumed(); got != 6 || budget.windows != 3 {
-						t.Fatal("return without demand changed the reader", got, budget.windows)
-					}
-					done = runApplicationIO(func() (int, error) { return f.stream.Write(uniformBlock(wire.MaximumContinuousDataBytes)) })
-				}
-				checkReplayACK(t, f, done)
-				if budget.windows != 2 {
-					t.Fatal("retirement did not return both reservations", budget.windows)
-				}
-			})
-		})
-	}
-}
-
-func TestReplayWindowReturnAdmitsOneWaitingReader(t *testing.T) {
+func TestReaderReachesACKWithoutAnyReturnedWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		var memory endpointMemory
 		var budget ReplayBudget
-		neighbor, last := replayNeighbor(t, &budget), replayNeighbor(t, &budget)
-		first, second := queueReplayACK(t, &budget), queueReplayACK(t, &budget)
-		a, b := waitForReplayACK(t, first), waitForReplayACK(t, second)
-		neighbor.retire()
-		synctest.Wait()
-		if second.stream.readAheadReserved {
-			first, second, a, b = second, first, b, a
+		first := queueReplayACK(t, &memory, &budget)
+		second := queueReplayACK(t, &memory, &budget)
+		for range 2 {
+			neighbor := newDeferredStream(t, true, &budget)
+			admitTestStream(t, &memory, neighbor)
+			sendUnacknowledged(t, neighbor, 6)
+			close(neighbor.records.readerDone)
+			close(neighbor.records.writerDone)
+			defer neighbor.retire()
 		}
-		if budget.windows != 4 || first.consumed() != 12 || second.consumed() != 11 || !awaitsACKs(second.stream) {
-			t.Fatal("one slot must release exactly one ACK", budget.windows, first.consumed(), second.consumed())
+		write := func(f recordReaderFixture) <-chan applicationIOResult {
+			return runApplicationIO(func() (int, error) { return f.stream.Write(uniformBlock(wire.MaximumContinuousDataBytes)) })
+		}
+		a, b := write(first), write(second)
+		if first.consumed() != 12 || second.consumed() != 12 || budget.windows != 4 || memory.expanded != 16<<20 {
+			t.Fatal("both ACKs must pass before any return")
 		}
 		checkReplayACK(t, first, a)
 		checkReplayACK(t, second, b)
-		last.retire()
-		if budget.windows != 0 {
-			t.Fatal("unexpected remaining reservations", budget.windows)
+		if budget.windows != 2 {
+			t.Fatal("wrong joined window count", budget.windows)
 		}
 	})
 }
 
-func TestReplayWindowWaitRechecksReaderState(t *testing.T) {
+func TestDeferredReaderRechecksDemandAndGeneration(t *testing.T) {
 	for _, event := range []string{"demand ended", "canceled", "retiring", "stale generation"} {
 		t.Run(event, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				var memory endpointMemory
 				var budget ReplayBudget
-				for range 3 {
-					budget.reserve()
-				}
-				f := queueReplayACK(t, &budget)
+				f := queueReplayACK(t, &memory, &budget)
 				stream := f.stream
-				if wait, _ := stream.blockedWriteChange(wire.MaximumContinuousDataBytes); wait == nil || f.consumed() != 11 {
-					t.Fatal("expected a reader waiting for a replay window")
-				}
-				switch event {
-				case "demand ended":
-					stream.acknowledgementDemandEnded()
-				case "canceled":
-					stream.cancel()
-					synctest.Wait()
-					if f.recordsWait() || !errors.Is(f.records.readerResult, context.Canceled) {
-						t.Fatal("reader did not exit on cancellation alone")
+				f.locked(func() {
+					stream.writeAwaitsACK = true
+					stream.notifyLocked(recordReadReady)
+					switch event {
+					case "demand ended":
+						stream.writeAwaitsACK = false
+					case "canceled":
+						stream.cancel()
+					case "retiring":
+						f.records.retiring = true
+					case "stale generation":
+						f.records.generation++
 					}
-				case "retiring":
-					f.locked(func() { f.records.retiring = true })
-				case "stale generation":
-					f.locked(func() { f.records.generation++ })
-				}
-				budget.release()
-				if got := f.consumed(); got != 11 || budget.windows != 3 || stream.transfer.ReplayOffsets().SendBase != 0 {
-					t.Fatal("obsolete demand consumed the ACK or a window", got, budget.windows)
-				}
-				if f.recordsWait() != (event == "demand ended") {
-					t.Fatal("wrong reader lifetime after wakeup")
+				})
+				if f.consumed() != 6 || stream.transfer.ReplayOffsets().SendBase != 0 || f.recordsWait() != (event == "demand ended") {
+					t.Fatal("obsolete reader changed replay or lifetime")
 				}
 				if event == "stale generation" && !errors.Is(f.records.readerResult, errIntegrity) {
-					t.Fatal("stale reader lost its refusal", f.records.readerResult)
+					t.Fatal(f.records.readerResult)
+				}
+				if event == "canceled" && !errors.Is(f.records.readerResult, context.Canceled) {
+					t.Fatal(f.records.readerResult)
 				}
 				close(f.records.writerDone)
 				stream.retire()
-				if budget.windows != 2 {
-					t.Fatal("sender leaked its window", budget.windows)
+				if memory.base != 0 || memory.expanded != 0 || budget.windows != 0 {
+					t.Fatal("memory leak")
 				}
 			})
 		})

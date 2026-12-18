@@ -102,7 +102,7 @@ func putWindow(window []byte, offset uint64, data []byte) {
 	copy(second, data[len(first):])
 }
 
-// The Stream controls read-ahead and reserves expansion. Grow only on
+// The Stream covers read-ahead at admission. Grow only on
 // demand, without allocating into the expanded window for a base range.
 func (ledger *receiveLedger) deferBytes(fresh []byte) {
 	size := ledger.pendingSize + len(fresh)

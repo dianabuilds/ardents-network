@@ -244,3 +244,15 @@ func ReceiveReadAhead(expanded bool, dataLimit int) int {
 	}
 	return window + dataLimit
 }
+
+// Storage counts byte-buffer capacity, including the old and new deferred
+// rings that can coexist during geometric growth. The first-send queue is
+// part of replay and unread bytes share the comparison history. Continuous
+// peers can expand independently of the local sender.
+const (
+	PlainStorage      = 2*logicalQueueLimit + 2*(logicalQueueLimit+wire.MaximumDataBytes)
+	ContinuousStorage = 2*logicalQueueLimit + 2*(expandedReplayBytes+wire.MaximumContinuousDataBytes)
+	// ReplayExpansion includes the full new ring while the original base
+	// allocation is still the source of the copy.
+	ReplayExpansion = expandedReplayBytes
+)
