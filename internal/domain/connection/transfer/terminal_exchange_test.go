@@ -36,12 +36,12 @@ func finishControl(t *testing.T, x *terminalExchange, ticket *terminalWrite) {
 
 func completeTerminalExchange(t *testing.T, x *terminalExchange) {
 	t.Helper()
-	terminal, err := x.beginWrite(7)
+	terminal, err := x.beginWrite(7, 9, 0)
 	if err != nil || terminal == nil || terminal.record.Terminal == nil || terminal.record.Terminal.Offset != 7 {
 		t.Fatal("Terminal must be first")
 	}
 	finishControl(t, x, terminal)
-	receipt, err := x.beginWrite(7)
+	receipt, err := x.beginWrite(7, 9, 0)
 	if err != nil || receipt == nil || receipt.record.Acknowledgement == nil || receipt.record.Acknowledgement.TerminalConfirmation || receipt.record.Acknowledgement.Offset != 9 {
 		t.Fatal("receipt must follow peer Terminal")
 	}
@@ -53,7 +53,7 @@ func completeTerminalExchange(t *testing.T, x *terminalExchange) {
 	if err := x.receiveAcknowledgement(wire.Acknowledgement{AttachmentGeneration: x.generation, Offset: 7, Terminal: true, TerminalConfirmation: false}); err != nil {
 		t.Fatal(err)
 	}
-	confirmation, err := x.beginWrite(7)
+	confirmation, err := x.beginWrite(7, 9, 0)
 	if err != nil || confirmation == nil || confirmation.record.Acknowledgement == nil || !confirmation.record.Acknowledgement.TerminalConfirmation || confirmation.record.Acknowledgement.Offset != 7 {
 		t.Fatal("confirmation must match local receipt")
 	}
@@ -78,7 +78,7 @@ func TestTerminalControlRequiresEveryCausalProof(t *testing.T) {
 	if err := x.receiveAcknowledgement(wire.Acknowledgement{AttachmentGeneration: 1, Offset: 9, Terminal: true, TerminalConfirmation: true}); !errors.Is(err, ErrIntegrity) {
 		t.Fatal("confirmation before receipt accepted")
 	}
-	if ticket, err := x.beginWrite(6); err != nil || ticket != nil {
+	if ticket, err := x.beginWrite(6, 9, 0); err != nil || ticket != nil {
 		t.Fatal("Terminal overtook pending Data")
 	}
 	completeTerminalExchange(t, x)
@@ -118,19 +118,19 @@ func TestTerminalReplacementRenewsControlWithoutAnotherEOF(t *testing.T) {
 			t.Fatalf("foreign/pre-causal control accepted: %+v", value)
 		}
 	}
-	terminal, err := x.beginWrite(7)
+	terminal, err := x.beginWrite(7, 9, 0)
 	if err != nil || terminal == nil || terminal.record.Terminal == nil {
 		t.Fatal("replacement failed to replay local Terminal")
 	}
 	finishControl(t, x, terminal)
-	if ticket, err := x.beginWrite(7); err != nil || ticket != nil {
+	if ticket, err := x.beginWrite(7, 9, 0); err != nil || ticket != nil {
 		t.Fatal("receipt emitted before current peer Terminal")
 	}
 	first, err := x.receiveTerminal(wire.Terminal{AttachmentGeneration: 2, Offset: 9}, 9, false)
 	if err != nil || first {
 		t.Fatal("replacement produced another EOF")
 	}
-	receipt, _ := x.beginWrite(7)
+	receipt, _ := x.beginWrite(7, 9, 0)
 	finishControl(t, x, receipt)
 	if err := x.receiveAcknowledgement(wire.Acknowledgement{AttachmentGeneration: 2, Offset: 9, Terminal: true, TerminalConfirmation: true}); err != nil {
 		t.Fatal(err)
@@ -138,7 +138,7 @@ func TestTerminalReplacementRenewsControlWithoutAnotherEOF(t *testing.T) {
 	if err := x.receiveAcknowledgement(wire.Acknowledgement{AttachmentGeneration: 2, Offset: 7, Terminal: true, TerminalConfirmation: false}); err != nil {
 		t.Fatal(err)
 	}
-	confirmation, _ := x.beginWrite(7)
+	confirmation, _ := x.beginWrite(7, 9, 0)
 	finishControl(t, x, confirmation)
 	if !x.complete(7) {
 		t.Fatal("replacement control did not settle")
@@ -150,17 +150,17 @@ func TestTerminalStaleWriteCannotCompleteReplacement(t *testing.T) {
 	for _, boundary := range []string{"terminal", "receipt", "confirmation"} {
 		t.Run(boundary, func(t *testing.T) {
 			x := preparedTerminals(t)
-			ticket, _ := x.beginWrite(7)
+			ticket, _ := x.beginWrite(7, 9, 0)
 			if boundary != "terminal" {
 				finishControl(t, x, ticket)
-				ticket, _ = x.beginWrite(7)
+				ticket, _ = x.beginWrite(7, 9, 0)
 			}
 			if boundary == "confirmation" {
 				finishControl(t, x, ticket)
 				if err := x.receiveAcknowledgement(wire.Acknowledgement{AttachmentGeneration: 1, Offset: 7, Terminal: true, TerminalConfirmation: false}); err != nil {
 					t.Fatal(err)
 				}
-				ticket, _ = x.beginWrite(7)
+				ticket, _ = x.beginWrite(7, 9, 0)
 			}
 			if err := x.replace(2); err != nil {
 				t.Fatal(err)
@@ -181,24 +181,24 @@ func TestTerminalReplacementRefusesCopiedAndForeignWriteTickets(t *testing.T) {
 	for _, boundary := range []string{"terminal", "receipt", "confirmation"} {
 		t.Run(boundary, func(t *testing.T) {
 			x := preparedTerminals(t)
-			ticket, _ := x.beginWrite(7)
+			ticket, _ := x.beginWrite(7, 9, 0)
 			if boundary != "terminal" {
 				finishControl(t, x, ticket)
-				ticket, _ = x.beginWrite(7)
+				ticket, _ = x.beginWrite(7, 9, 0)
 			}
 			if boundary == "confirmation" {
 				finishControl(t, x, ticket)
 				if err := x.receiveAcknowledgement(wire.Acknowledgement{AttachmentGeneration: 1, Offset: 7, Terminal: true}); err != nil {
 					t.Fatal(err)
 				}
-				ticket, _ = x.beginWrite(7)
+				ticket, _ = x.beginWrite(7, 9, 0)
 			}
 			if ticket == nil {
 				t.Fatal("missing original physical writer")
 			}
 			copied := *ticket
 			foreign := preparedTerminals(t)
-			foreignTicket, _ := foreign.beginWrite(7)
+			foreignTicket, _ := foreign.beginWrite(7, 9, 0)
 			if err := x.replace(2); err != nil {
 				t.Fatal(err)
 			}
@@ -249,8 +249,8 @@ func TestTerminalRefusesForeignRangeGenerationAndGap(t *testing.T) {
 func TestTerminalSingleWriterAndPhysicalFailure(t *testing.T) {
 	t.Parallel()
 	x := preparedTerminals(t)
-	ticket, _ := x.beginWrite(7)
-	if _, err := x.beginWrite(7); err == nil {
+	ticket, _ := x.beginWrite(7, 9, 0)
+	if _, err := x.beginWrite(7, 9, 0); err == nil {
 		t.Fatal("second writer admitted")
 	}
 	foreign := *ticket
@@ -269,14 +269,14 @@ func TestTerminalSingleWriterAndPhysicalFailure(t *testing.T) {
 
 func TestTerminalMissingPeerConfirmationNeverSettles(t *testing.T) {
 	x := preparedTerminals(t)
-	terminal, _ := x.beginWrite(7)
+	terminal, _ := x.beginWrite(7, 9, 0)
 	finishControl(t, x, terminal)
-	receipt, _ := x.beginWrite(7)
+	receipt, _ := x.beginWrite(7, 9, 0)
 	finishControl(t, x, receipt)
 	if err := x.receiveAcknowledgement(wire.Acknowledgement{AttachmentGeneration: 1, Offset: 7, Terminal: true, TerminalConfirmation: false}); err != nil {
 		t.Fatal(err)
 	}
-	confirmation, _ := x.beginWrite(7)
+	confirmation, _ := x.beginWrite(7, 9, 0)
 	finishControl(t, x, confirmation)
 	if x.complete(7) {
 		t.Fatal("successful local confirmation write replaced missing peer confirmation")

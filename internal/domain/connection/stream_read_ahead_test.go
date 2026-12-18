@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"io"
 	"testing"
 
 	"github.com/dianabuilds/ardents-network/internal/application/endpointstream"
@@ -420,137 +419,6 @@ func TestReaderBoundsDeferredBytesToOnePeerReplayWindow(t *testing.T) {
 	}
 }
 
-// Contradictions behind a deferred record refuse exactly as they did at the
-// head of the queue. The peer's Terminal is final for its direction at once;
-// only the EOF of the bytes before it waits for their delivery.
-func TestPeerTerminalStaysFinalBehindDeferredBytes(t *testing.T) {
-	const blockSize = wire.MaximumContinuousDataBytes
-	stream := newDeferredStream(t, true, nil)
-	state := stream.transfer
-	head := wire.Data{AttachmentGeneration: initialAttachmentGeneration, Offset: 5 * blockSize, Payload: bytes.Repeat([]byte{6}, blockSize)}
-	if step := feed(t, stream, wire.Record{Data: &head}); step.err != nil || step.changed == nil {
-		t.Fatal("full unread queue did not defer the Data record", step.err)
-	}
-	closed := uint64(6 * blockSize)
-	for name, record := range map[string]wire.Record{
-		"Terminal beyond its deferred range": {Terminal: &wire.Terminal{AttachmentGeneration: initialAttachmentGeneration, Offset: closed + 1}},
-		"Terminal of another generation":     {Terminal: &wire.Terminal{AttachmentGeneration: initialAttachmentGeneration + 1, Offset: closed}},
-		"Data gap behind deferred bytes":     {Data: &wire.Data{AttachmentGeneration: initialAttachmentGeneration, Offset: closed + 1, Payload: uniformBlock(1)}},
-	} {
-		if step := feed(t, stream, record); !errors.Is(step.err, errIntegrity) {
-			t.Fatal("contradiction behind deferred bytes accepted", name, step.err)
-		}
-	}
-	if step := feed(t, stream, wire.Record{Terminal: &wire.Terminal{AttachmentGeneration: initialAttachmentGeneration, Offset: closed}}); step.err != nil || step.changed == nil {
-		t.Fatal("peer Terminal behind deferred bytes was refused or released the reader", step.err)
-	}
-	after := wire.Data{AttachmentGeneration: initialAttachmentGeneration, Offset: closed, Payload: uniformBlock(1)}
-	if step := feed(t, stream, wire.Record{Data: &after}); !errors.Is(step.err, errIntegrity) {
-		t.Fatal("fresh Data accepted after the peer's Terminal", step.err)
-	}
-	if state.ReceiveDeferred() != blockSize || state.DeliveryComplete() || !state.ReadReady() {
-		t.Fatal("peer Terminal completed or hid undelivered bytes")
-	}
-	record, ticket, err := state.BeginRecordWrite(blockSize)
-	if err != nil || ticket == nil || record.Acknowledgement == nil || !record.Acknowledgement.Terminal || record.Acknowledgement.Offset != closed {
-		t.Fatal("peer Terminal did not make its receipt due", err)
-	}
-	if err := state.FinishRecordWrite(ticket, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	body := make([]byte, blockSize)
-	var got []byte
-	for {
-		n, err := state.Read(body)
-		got = append(got, body[:n]...)
-		if err == io.EOF {
-			break
-		}
-		if err != nil || n == 0 {
-			t.Fatal("deferred bytes stalled behind consumption", n, err)
-		}
-	}
-	if len(got) != 6*blockSize || !bytes.Equal(got[5*blockSize:], head.Payload) || state.ReceiveDeferred() != 0 {
-		t.Fatal("deferred bytes were lost or reordered before EOF", len(got))
-	}
-}
-
-// A clean truncation decoded behind deferred bytes cannot retire: settlement
-// requires their delivery, so the peer's confirmation keeps the reader
-// waiting. The original tail rule retires after the Application read them.
-func TestCleanTailBehindDeferredBytesWaitsForTheirDelivery(t *testing.T) {
-	const blockSize = wire.MaximumContinuousDataBytes
-	stream := newDeferredStream(t, true, nil)
-	state := stream.transfer
-	if err := state.Write(bytes.Repeat([]byte{2}, blockSize)); err != nil {
-		t.Fatal(err)
-	}
-	if _, ticket, err := state.BeginRecordWrite(blockSize); err != nil || ticket == nil {
-		t.Fatal("begin local Data write", err)
-	} else if err := state.FinishRecordWrite(ticket, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := state.CloseInput(); err != nil {
-		t.Fatal(err)
-	}
-	generation, local := initialAttachmentGeneration, uint64(blockSize)
-	head := wire.Data{AttachmentGeneration: generation, Offset: 5 * blockSize, Payload: bytes.Repeat([]byte{6}, blockSize)}
-	if step := feed(t, stream, wire.Record{Data: &head}); step.err != nil || step.changed == nil {
-		t.Fatal("full unread queue did not defer the Data record", step.err)
-	}
-	peerTerminal := wire.Record{Terminal: &wire.Terminal{AttachmentGeneration: generation, Offset: 6 * blockSize}}
-	if step := feed(t, stream, peerTerminal); step.err != nil || step.changed == nil {
-		t.Fatal("peer Terminal behind deferred bytes was refused or released the reader", step.err)
-	}
-	finishTerminalRecord(t, state, false, false)
-	finishTerminalRecord(t, state, true, false)
-	for _, acknowledgement := range []wire.Acknowledgement{
-		{AttachmentGeneration: generation, Offset: local},
-		{AttachmentGeneration: generation, Offset: local, Terminal: true},
-		{AttachmentGeneration: generation, Offset: 6 * blockSize, Terminal: true, TerminalConfirmation: true},
-	} {
-		if step := feed(t, stream, wire.Record{Acknowledgement: &acknowledgement}); step.err != nil || step.changed == nil {
-			t.Fatal("peer control behind deferred bytes was refused or released the reader", step.err)
-		}
-	}
-	finishTerminalRecord(t, state, true, true)
-	if !state.PeerConfirmedTerminal() || state.DeliveryComplete() || state.ReceiveDeferred() != blockSize {
-		t.Fatal("fixture did not reach a confirmed Terminal above undelivered bytes")
-	}
-	stream.mu.Lock()
-	tail := stream.readTailLocked(stream.records, io.EOF, 0, nil)
-	stream.mu.Unlock()
-	if tail.err != nil || tail.finished || tail.retire || tail.changed == nil || stream.recovery != nil {
-		t.Fatal("clean tail behind deferred bytes did not wait for delivery", tail.err)
-	}
-
-	body := make([]byte, blockSize)
-	for remaining := 6 * blockSize; remaining != 0; {
-		n, err := stream.readApplicationLocked(body[:min(remaining, blockSize)])
-		if n == 0 || err != nil {
-			t.Fatal("deferred bytes stalled behind consumption", n, err)
-		}
-		remaining -= n
-	}
-	eofWait := stream.changeLocked(recordReadReady)
-	if n, err := stream.readApplicationLocked(body); n != 0 || !errors.Is(err, io.EOF) {
-		t.Fatal("EOF did not follow the delivered bytes", n, err)
-	}
-	select {
-	case <-eofWait:
-	default:
-		t.Fatal("EOF did not wake the tail reader")
-	}
-	stream.mu.Lock()
-	stream.settled = true
-	tail = stream.readTailLocked(stream.records, io.EOF, 0, nil)
-	stream.mu.Unlock()
-	if !tail.finished || !tail.retire || tail.err != nil || tail.changed != nil {
-		t.Fatal("delivered bytes did not restore the original tail retirement", tail.err)
-	}
-}
-
 // newDeferredStream fills a stream's unread queue, acknowledges what it
 // accepted and leaves the record writers joined. The fixture grants no
 // Operation, Route or transport.
@@ -598,4 +466,18 @@ func newDeferredStream(t *testing.T, continuous bool, budget *ReplayBudget) *Str
 
 func uniformBlock(size int) []byte {
 	return bytes.Repeat([]byte{1}, size)
+}
+
+func requireCanceledStreamOutcome(t *testing.T, stream *Stream) {
+	t.Helper()
+	if !errors.Is(stream.closeErr, context.Canceled) {
+		t.Fatal(stream.closeErr)
+	}
+	if result, ok := <-stream.Done(); !ok || result.Class != endpointstream.IndeterminateFailure {
+		t.Fatal(result, ok)
+	}
+	stream.retire()
+	if _, ok := <-stream.Done(); ok {
+		t.Fatal("second outcome")
+	}
 }

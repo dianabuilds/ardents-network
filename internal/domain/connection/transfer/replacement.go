@@ -56,6 +56,11 @@ func (s *State) CheckReplacement(generation uint64, peer wire.Continuity) error 
 	if s.line != nil {
 		return ErrIntegrity
 	}
+	// Dropping deferred bytes reopens the receive queue for replay, but
+	// the logical Terminal still fixes the peer's exact send end.
+	if s.terminal.remoteClosed && peer.SendEnd != s.terminal.remoteOffset {
+		return ErrIntegrity
+	}
 	return errors.Join(s.send.checkReplacement(generation, peer.ReceiveNext),
 		s.receive.checkReplacement(generation, peer.SendBase, peer.SendEnd))
 }
@@ -86,6 +91,9 @@ type Replacement struct {
 func (s *State) PrepareReplacement(generation uint64, peer wire.Continuity) (*Replacement, error) {
 	if !s.CanReplace() {
 		return nil, ErrIntegrity
+	}
+	if err := s.CheckReplacement(generation, peer); err != nil {
+		return nil, err
 	}
 	send, sendErr := s.send.prepareReplacement(generation, peer.ReceiveNext)
 	receive, terminal := *s.receive, *s.terminal

@@ -83,7 +83,7 @@ func (x *terminalExchange) receiveAcknowledgement(value wire.Acknowledgement) er
 // beginWrite chooses the next causally permitted control after the caller has
 // serialized all accepted Data. There is at most one active physical writer.
 // Receipt and confirmation may arrive while its matching write is in progress.
-func (x *terminalExchange) beginWrite(sentNext uint64) (*terminalWrite, error) {
+func (x *terminalExchange) beginWrite(sentNext, receiveNext uint64, pendingSize int) (*terminalWrite, error) {
 	if x.active != nil {
 		return nil, errors.New("terminal control writer already retained")
 	}
@@ -94,7 +94,9 @@ func (x *terminalExchange) beginWrite(sentNext uint64) (*terminalWrite, error) {
 			return nil, nil
 		}
 		record.Terminal = &wire.Terminal{AttachmentGeneration: x.generation, Offset: x.localOffset}
-	case x.remoteTerminalCurrent && !x.receiptWritten:
+	case x.remoteTerminalCurrent && !x.receiptWritten && pendingSize == 0 && receiveNext == x.remoteOffset:
+		// The receipt advances the peer's replay base. Deferred bytes
+		// can disappear on loss even though their final offset is fixed.
 		record.Acknowledgement = &wire.Acknowledgement{AttachmentGeneration: x.generation, Offset: x.remoteOffset, Terminal: true, TerminalConfirmation: false}
 	case x.receiptReceived && !x.confirmationWritten:
 		record.Acknowledgement = &wire.Acknowledgement{AttachmentGeneration: x.generation, Offset: x.localOffset, Terminal: true, TerminalConfirmation: true}

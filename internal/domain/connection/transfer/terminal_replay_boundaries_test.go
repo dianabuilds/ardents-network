@@ -37,7 +37,7 @@ func TestTerminalReplayAcrossBothRolesAndEveryControlCut(t *testing.T) {
 					found := false
 					for round := 0; round < 6 && !found; round++ {
 						for index, sender := range peers {
-							ticket, err := sender.beginWrite(sender.localOffset)
+							ticket, err := sender.beginWrite(sender.localOffset, offsets[1-index], 0)
 							if err != nil {
 								t.Fatal(err)
 							}
@@ -90,7 +90,7 @@ func TestTerminalReplayAcrossBothRolesAndEveryControlCut(t *testing.T) {
 					}
 					for round := 0; round < 6 && (!peers[0].complete(offsets[0]) || !peers[1].complete(offsets[1])); round++ {
 						for index, sender := range peers {
-							ticket, err := sender.beginWrite(sender.localOffset)
+							ticket, err := sender.beginWrite(sender.localOffset, offsets[1-index], 0)
 							if err != nil {
 								t.Fatal(err)
 							}

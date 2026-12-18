@@ -163,18 +163,30 @@ func (s *State) AcceptRecord(record wire.Record) error {
 	}
 	switch {
 	case record.Data != nil:
-		if err := s.receive.accept(*record.Data); err != nil {
+		// An Attachment may replay the missing suffix before renewing its
+		// Terminal. Reject the whole record before copying or deferring bytes.
+		data := record.Data
+		if x := s.terminal; x.remoteClosed && (data.Offset > x.remoteOffset || uint64(len(data.Payload)) > x.remoteOffset-data.Offset) {
+			return ErrIntegrity
+		}
+		if err := s.receive.accept(*data); err != nil {
 			return err
 		}
 		return s.received()
 	case record.Terminal != nil:
+		// A replacement may still owe bytes up to a previously authenticated
+		// Terminal. Check that final offset before exposing EOF at the new
+		// Attachment's shorter cursor. Publish both ledgers under the lock.
+		terminal := *s.terminal
+		end := s.receive.next + uint64(s.receive.pendingSize)
+		if _, err := terminal.receiveTerminal(*record.Terminal, end, false); err != nil {
+			return err
+		}
 		if err := s.receive.closeInput(*record.Terminal); err != nil {
 			return err
 		}
-		// The peer's Terminal is final for its direction at once; only the
-		// EOF of the deferred bytes before it waits for their delivery.
-		_, err := s.terminal.receiveTerminal(*record.Terminal, s.receive.next+uint64(s.receive.pendingSize), false)
-		return err
+		*s.terminal = terminal
+		return nil
 	case record.Acknowledgement != nil:
 		value := *record.Acknowledgement
 		if value.Terminal {
