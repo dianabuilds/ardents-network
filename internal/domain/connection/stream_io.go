@@ -103,8 +103,7 @@ func (stream *Stream) Write(body []byte) (int, error) {
 				stream.withdrawReplayLocked()
 			}
 			if errors.Is(writeErr, transfer.ErrBackpressure) {
-				// A neighbor may have claimed the last replay window before commit.
-				// Recheck both readiness sources under their original locks.
+				// Recheck readiness under the original locks before retrying.
 				writeErr = nil
 				return
 			}
@@ -146,13 +145,6 @@ func (stream *Stream) blockedWriteChange(size int) (<-chan struct{}, <-chan stru
 		stream.transfer.CheckWrite(size) != transfer.ErrBackpressure {
 		return nil, nil
 	}
-	var replay <-chan struct{}
-	if stream.replayBudget != nil && !stream.replayReserved && stream.transfer.CanExpandSendReplay(size) {
-		replay = stream.replayWaitLocked()
-		if replay == nil {
-			return nil, nil
-		}
-	}
 	if _, space := stream.transfer.SendSpace(); space < uint64(size) {
 		// An exhausted replay window needs the peer's acknowledgements, with
 		// or without a pending window reservation. The record reader then
@@ -160,6 +152,13 @@ func (stream *Stream) blockedWriteChange(size int) (<-chan struct{}, <-chan stru
 		// the new demand.
 		stream.writeAwaitsACK = true
 		stream.notifyLocked(recordReadReady)
+	}
+	var replay <-chan struct{}
+	if stream.replayBudget != nil && !stream.replayReserved && stream.transfer.CanExpandSendReplay(size) {
+		replay = stream.replayWaitLocked(size)
+		if replay == nil {
+			return nil, nil
+		}
 	}
 	return stream.changeLocked(applicationWriteReady), replay
 }

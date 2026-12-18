@@ -1002,10 +1002,16 @@ Reader or Publication has a four-window sublimit inside the same expansion
 partition. When all windows are occupied, a new stream can still use its
 base. A sender keeps its one expansion through retirement. No ACK displaces
 a live reservation. Each return assigns one window to the next waiting owner
-in rotation, in arrival order within that owner. The selected writer must
-still pass the original authority checks. Cancellation, lost demand or
-failed authority passes unused capacity on. No budget lock spans I/O,
-authority observation, waiting or payload allocation.
+in rotation, in arrival order within that owner. The same locked decision
+either claims a free window immediately or queues the writer. While the
+writer checks original authority, a later writer cannot take its grant.
+The record reader may reach ACKs behind deferred Data in either case.
+An ACK that frees enough base space for the pending write removes its
+request and passes any unused grant on, even before handoff. A partial
+ACK that leaves too little space preserves the claim and queue position.
+Cancellation and failed authority also release unused grants. Only the
+final handoff can grow the ring and accept bytes. No budget lock spans
+I/O, authority observation, waiting or payload allocation.
 
 The peer can expand independently. The current record format carries no
 negotiated smaller receive limit. Even five continuous streams require

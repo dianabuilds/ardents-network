@@ -18,6 +18,7 @@ type ReplayBudget struct {
 // One serialized Application write may wait per Stream. A grant holds a
 // specific window through the final authority check, without allocating it.
 type replayRequest struct {
+	size    uint64 // Replay space needed for this write, immutable after registration.
 	ready   chan struct{}
 	granted bool
 }
@@ -53,9 +54,9 @@ func (m *endpointMemory) giveBack(b *ReplayBudget) {
 	}
 }
 
-// Register under the return lock to avoid a lost wakeup. When a window is
-// free the write tries to acquire it inside the original handoff.
-func (s *Stream) replayWaitLocked() <-chan struct{} {
+// Claim a free window or join the queue under the same return lock.
+// Both grants survive the authority check without holding the budget lock.
+func (s *Stream) replayWaitLocked(size int) <-chan struct{} {
 	m, b := s.memory, s.replayBudget
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -65,15 +66,18 @@ func (s *Stream) replayWaitLocked() <-chan struct{} {
 		}
 		return r.ready
 	}
+	r := &replayRequest{size: uint64(size)}
+	s.request = r
 	if m.available(b) {
+		m.take(b)
+		r.granted = true
 		return nil
 	}
-	r := &replayRequest{ready: make(chan struct{})}
+	r.ready = make(chan struct{})
 	if len(b.waiting) == 0 {
 		m.owners = append(m.owners, b)
 	}
 	b.waiting = append(b.waiting, r)
-	s.request = r
 	return r.ready
 }
 

@@ -145,3 +145,151 @@ func TestDeferredReaderRechecksDemandAndGeneration(t *testing.T) {
 		})
 	}
 }
+
+// Pause the first writer between readiness and the original authority
+// handoff. A later writer must not steal the last window. The record actor
+// runs on scripted input, without TLS or successful Application authority.
+func TestLastReplayWindowAcrossHandoff(t *testing.T) {
+	for _, owners := range []string{"shared", "separate"} {
+		for _, event := range []string{"expand", "cancel", "ACK before commit", "ACK while queued"} {
+			t.Run(owners+"/"+event, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) { testLastReplayWindow(t, owners == "separate", event) })
+			})
+		}
+	}
+}
+
+func testLastReplayWindow(t *testing.T, split bool, event string) {
+	var memory endpointMemory
+	var a, b ReplayBudget
+	other := &a
+	if split {
+		other = &b
+	}
+	build := func(owner *ReplayBudget) *Stream {
+		s := newDeferredStream(t, true, owner)
+		admitTestStream(t, &memory, s)
+		close(s.records.writerDone)
+		return s
+	}
+	var held []*Stream
+	for range 3 {
+		s := build(other)
+		close(s.records.readerDone)
+		sendUnacknowledged(t, s, 6)
+		held = append(held, s)
+	}
+	const size = wire.MaximumContinuousDataBytes
+	first, later := build(&a), build(other)
+	for _, s := range []*Stream{first, later} {
+		fillApplicationSendQueue(t, s)
+		for range 2 {
+			_, ticket := beginApplicationRecordWrite(t, s)
+			if err := s.transfer.FinishRecordWrite(ticket, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	reader, idle := first, later
+	if event == "ACK while queued" {
+		reader, idle = later, first
+	}
+	close(idle.records.readerDone)
+	f := startRecordReader(t, reader)
+	block := uniformBlock(size)
+	f.offer(wire.Record{Data: &wire.Data{AttachmentGeneration: 1, Offset: 5 * size, Payload: block}})
+	if f.consumed() != 1 || reader.transfer.ReceiveDeferred() != size {
+		t.Fatal("missing deferred data")
+	}
+	for range 2 {
+		if wait, grant := first.blockedWriteChange(size); wait != nil || grant != nil {
+			t.Fatal("first writer queued behind itself")
+		}
+	}
+	wait, grant := later.blockedWriteChange(size)
+	if wait == nil || grant == nil {
+		t.Fatal("later writer could take the last window during handoff")
+	}
+	if memory.expanded != 16<<20 || first.replayReserved || first.transfer.ReplayOffsets().SendEnd != 5*size {
+		t.Fatal("readiness must reserve capacity without expanding or accepting bytes")
+	}
+	write := func(s *Stream, expanded bool) {
+		t.Helper()
+		if wait, grant := s.blockedWriteChange(size); wait != nil || grant != nil {
+			t.Fatal("writer still blocked after grant or sufficient ACK")
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := s.writeApplicationLocked(block); err != nil || s.replayReserved != expanded || s.transfer.ReplayOffsets().SendEnd != 6*size {
+			t.Fatal("wrong delivery", err, s.replayReserved)
+		}
+	}
+	switch event {
+	case "expand":
+		write(first, true)
+		select {
+		case <-grant:
+			t.Fatal("live expansion returned")
+		default:
+		}
+	case "cancel":
+		first.Stop()
+		if first.transfer.ReplayOffsets().SendEnd != 5*size {
+			t.Fatal("canceled writer accepted data")
+		}
+	case "ACK before commit", "ACK while queued":
+		ack := func(offset uint64) {
+			f.offer(wire.Record{Acknowledgement: &wire.Acknowledgement{AttachmentGeneration: 1, Offset: offset}})
+			synctest.Wait()
+			if reader.transfer.ReplayOffsets().SendBase != offset || reader.transfer.ReceiveDeferred() != size {
+				t.Fatal("ACK did not pass deferred data", offset)
+			}
+		}
+		ack(1)
+		if reader.request == nil {
+			t.Fatal("partial ACK discarded the request")
+		}
+		select {
+		case <-grant:
+			t.Fatal("partial ACK returned the window")
+		default:
+		}
+		ack(2 * size)
+		if reader.request != nil {
+			t.Fatal("ACK left an unnecessary claim")
+		}
+		if reader == later {
+			select {
+			case <-wait:
+			default:
+				t.Fatal("ACK did not wake blocked writer")
+			}
+			write(later, false)
+			write(first, true)
+		} else {
+			write(first, false)
+		}
+	}
+	f.locked(func() { f.records.retiring = true; reader.notifyLocked(recordReadReady) })
+	f.end()
+	if event == "expand" {
+		// The physical actors still own the expanded ring until joined.
+		first.retire()
+	}
+	if event != "ACK while queued" {
+		select {
+		case <-grant:
+		default:
+			t.Fatal("window did not pass to the queued writer")
+		}
+		write(later, true)
+	}
+	first.retire()
+	later.retire()
+	for _, s := range held {
+		s.retire()
+	}
+	if memory.base != 0 || memory.expanded != 0 || len(memory.owners) != 0 || a.windows != 0 || b.windows != 0 {
+		t.Fatal("leaked claims")
+	}
+}
