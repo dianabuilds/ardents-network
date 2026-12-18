@@ -3,6 +3,10 @@
 [ADR-0143](../adr/0143-separate-receive-limits-replay-and-paid-join.md) governs
 Connection receive limits and replay in isolated development of S only.
 The serving rules below remain in force for A. No S traffic is authorized.
+The [test-only model](../../internal/domain/connection/transfer/receive_end_test.go)
+checks retained and advertised positions separately and accounts for four
+additional receive rings. It assumes completed allocation and authenticated
+records. It does not qualify buffer movement, replay or recovery.
 
 ## Selected protected installation handoff
 

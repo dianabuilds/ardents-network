@@ -423,6 +423,25 @@ The bounded console exposes no raw Application byte operation or Service
 success. Unsupported platforms refuse before opening Route roots. Private pair
 intent stays local; diagnostics contain fixed operation/phase/outcome only.
 
+## Isolated accounting model
+
+[ADR-0143](../adr/0143-separate-receive-limits-replay-and-paid-join.md)
+applies to S development only. The [holder model](../../internal/domain/route/channel/paid_horizon_test.go)
+uses one lock per physical parent pair. It counts two promises per side,
+reserves control and CREDIT separately and rejects a third side before OPEN
+without relying on a future loan. [Restoration](../../internal/domain/route/channel/paid_restoration_test.go)
+distinguishes live coverage, full admission and a final smaller offer.
+The [pair model](../../internal/domain/route/join/pairing/paid_intersection_test.go)
+checks the intersection and retains demand through crossed reports. Its
+events represent ordered, validated inputs and physical charges.
+
+Run `go test -race ./internal/domain/route/channel ./internal/domain/route/join/pairing -run 'Test(Paid|Funded)' -count=1`.
+These test-only models assume the specified packing, prepaid envelopes,
+original authority and joined events. They exercise finite schedules.
+They do not implement the wire change or establish actual queue peaks,
+control reuse, Stock availability, proof of launch exclusion or either
+Carrier's progress. A remains the only serving edition.
+
 ## Reproducing evidence
 
 `Joined.CommitOriginal` observes the genuine retained parents before entering
