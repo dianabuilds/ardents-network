@@ -338,21 +338,54 @@ conditions, not measurements or permission to generate traffic.
    termination. Additionally budget K = 65,536 B per local JOIN side on
    each traversed account for non-CREDIT controls, at that account's
    **fully nested** price. Budget 24 KiB for initial role admission and
-   pairing, 8 KiB for offers, grants and demands, 8 KiB for one refill
-   per level and closing frames, and 24 KiB for outstanding prior controls,
+   pairing, 8 KiB for offers, grants and demands, 8 KiB for serial refills
+   and closing frames, and 24 KiB for outstanding prior controls,
    renewal and other control obligations. For example HELLO, ADMIT,
    ACCEPT, JOIN and RESULT cost 225+371+21+4112+16400 = 21,129 B on
    JOIN and at most 21,585 B at Entry (six pieces). One kind 14, 15
    and 16 together cost at most 108+100+92 B there. One ADMIT/ACCEPT at each
-   of three depths costs 392+468+544 B at Entry. Include both directions,
-   queued responses, cancellation and any required peer replies. A
-   control cannot displace an already required reply. An 8 KiB slot
-   can cover 27 such 300 B sets, never an unlimited series of tiny
-   extensions. Restore its slot
-   against remaining money before allowing another triggering effect.
-   Check the full set that can arrive under existing authority, not just
-   locally queued frames. If the valid burst cannot be bounded within
-   these caps, refuse the profile before exposure.
+   of three depths costs 392+468+544 B at Entry.
+
+   Apply these **simultaneous** limits, including work made possible
+   before the next reservation, in both directions together.
+
+   * In 8 KiB allow 12 sets of 14/15/16 per direction, 7,200 B total.
+     Charge a combined 14 to both for this test. Require H/2 progress
+     per ordinary increase of a component after restoring H. With no
+     further use of reports, only H can pass under the last usable end.
+     Thus at most two further ordinary offers per component can arise,
+     plus a boundary report. Each grant increase needs an advance of a
+     binding end. Count both inputs (up to six ordinary advances), one
+     selected and one pending update. Reserve the other four sets for a
+     crossing request, its reply and the next blocked frontier including
+     a return to full cover. Allow one demand per blocked C and one
+     partial answer per binding component there. Cover at least C+17
+     on that request or refuse. Require a usable frame to be consumed
+     before another such round. No train of sub-frame grants,
+     repeat replies, speculative partial increases or unsolicited retries.
+     Reuse requires causal consumption or proven retirement of prior
+     obligations, including reports in transit. For example, passing
+     the old end witnesses a usable increase, and the next ordered
+     offer can subsume an earlier one at the receiver. A local Write
+     return alone says nothing about peer consumption.
+   * In the next 8 KiB allow the selected and adjacent refill exchanges
+     (2 × 1,404 B), plus cancellation, EOF and CLOSE in both directions
+     at all three depths (at most 12 frames at 93 B each). Even two
+     such terminal sets fit. Include TLS shutdown in the setup and
+     teardown allowance below. Reserve 8 KiB each of the final 24 KiB
+     for prior debt, authenticated lease renewal and its exact replay,
+     including replies. Credential traffic inside Service uses C.
+     Require an independently checked maximum for the actual renewal
+     codec and retry schedule. A time renewal is not a 392 B assumption.
+   * Protect replies before every triggering effect. Count pending,
+     selected, unobserved and possible peer traffic together. Restore
+     the affected slot from remaining money before reuse. Require a
+     finite bound on legal repeats even if they change no end. A rate
+     alone gives no burst bound without a time bound. If the ordered
+     writers, peer rules or actual timing admit more than these counts,
+     reject S before first admission. Never drop a required response to
+     make the accounting pass.
+
 2. Additionally cover Forwarding CREDIT. For each direction allow 48
    previous 32 KiB batches (a full 1.5 MiB window), one partial batch
    and one selected return at each level. A 20-byte Interior return
@@ -369,23 +402,15 @@ mI = 2*I(H) + K + 2*20*rI
 mE = 2*E(H) + K + 2*(58*rI + 20*rE)
 ```
 
-3. On each parent reserve a further **2 MiB aggregate admission allowance**
-   U for other obligations including parent setup, OPEN and handshake,
-   shared controls, issuance, Authorization, permitted exact retries,
-   overlapping siblings outside this count and their nested CREDIT,
-   selected and in-flight work. Apply the same test on the actual Source
-   used to obtain Stock. Reserve the entire necessary funding path before
-   admitting a dependent flight, including when later Stock is missing.
-   For each unclassified body grant of b bytes allow 17b at that level
-   for one-byte fragmentation, then project the permitted outer packing
-   and control returns. For example a 64 KiB unrelated grant can cost
-   1,114,112 B at that level. Two such unbounded-fragmentation grants
-   already exceed U. Use tighter bounds only with proof. Include every
-   independent producer. Do not assume that all valid control exchanges
-   fit U. An unknown or larger maximum fails admission. No idle U is a
-   debit, a new token, or a second control queue.
+3. Reserve **U = 2 MiB per parent** for the following concurrent work.
+   Protect three 640 KiB Stock preparations, four 24 KiB setup and
+   shutdown allowances (parent pair together and up to three JOIN TLS
+   children) and 32 KiB of shared control. For larger n add 24 KiB per
+   additional side. Even simultaneous cancellation must fit. Add every
+   independent excess before admission. There is no general-purpose unpriced lane in U.
 
-For n sides on one parent use `M = 16384 + U + n*m` with mI or mE.
+For n sides on one parent use `M = 16384 + U + n*m + extras` with mI or mE.
+The table gives the base test with zero extras. Failing it suffices to refuse.
 For each dedicated side use `M = 16384 + mJ` without U. At 256 KiB,
 rI=78, rE=96 and mJ/mI/mE are 589,824 / 1,764,882 / 2,946,588 B.
 Thus the dedicated account requires 606,208 B. Three sides require
@@ -393,36 +418,193 @@ Thus the dedicated account requires 606,208 B. Three sides require
 tests. The earlier 19,260 B example at 1 MiB covered only a subset of
 CREDIT. Never use it as total control provision.
 
-| H | Entry M for one side | Two | Three | Five | Regular update interval in charged bytes |
+| H | Entry M for one side | Two | Three | Five before extras | Regular update interval in charged bytes |
 |---|---:|---:|---:|---:|---:|
 | 1 MiB | 13,678,944 | 25,244,352 | 36,809,760 | 59,940,576 | 524,288 |
 | 512 KiB | 7,933,064 | 13,752,592 | 19,572,120 | 31,211,176 | 262,144 |
 | 256 KiB | 5,060,124 | 8,006,712 | 10,953,300 | 16,846,476 | 131,072 |
 
-**Memory is another gate.** On one [Prefix](../../internal/domain/route/prefix/prefix.go)
-require two 1.5 MiB windows, two 16 KiB control queues and two 16,400 B
-input staging slots. For each side allow 128 KiB staging plus 16 B header,
-16 KiB control, 65,552 B JOIN output, two 16,400 B enclosing outputs
-and 64 KiB sibling receive space even for the one eligible for a larger
-loan. This gives `3,211,296 + 311,360*n + other <= 4,194,304` bytes.
-Three leave 48,928 B for all other simultaneous queue claims. Four and
-five already fail that conservative test. Include other control children,
-setup copies, any extra staging and pending retirement before deciding.
-Enforce each 16 KiB queue separately, with the existing reserved child
-slots, per-Node frame, channel and 64 MiB aggregate gates. Verify real
-peaks and ownership before adopting these envelopes.
+### What can travel under U
 
-**Recommendation.** Use a single 256 KiB H for the shared case and
-independent parents alike. It is the largest of these three choices
-allowing a third side under both illustrative gates. First prove the
-remaining control and queue demands fit. Five on one Prefix fail even
-though their bare Entry holds of 14,340,820 B fit. The full Entry test
-misses by 69,260 B. Require independent funded parents for a five-stream
-positive control, and check pre-promise refusal on the overloaded parent
-separately. Never count refusal as successful 4+1. If five on one Prefix
-is required, reject this design. Reducing H alone cannot fix that memory
-deficit. If one side alone is the target, 1 MiB reduces regular feedback
-about fourfold but still needs the same gates. No per-peer downgrade.
+**Reject an unclassified child before OPEN or implicit credit.** A 64 KiB
+Interior body grant spent one byte at a time allows 65,536 × 17 =
+1,114,112 B at Interior and 65,536 × (17 + 38) = **3,604,480 B** at
+Entry under one outer piece per frame. This exceeds U by 1,507,328 B
+before CREDIT, even one way. A free-standing Entry grant costs 17b for
+b body bytes. A 1.5 MiB loan magnifies either risk. Memory CREDIT can
+recur, so pricing the first window alone cannot bound a continuing
+exchange. Require a separate finite lifetime or replenishable envelope
+on every producer behind a shared lane, including the Interior that
+borrows Entry. Unknown packing, free fragmentation of other traffic or
+an additional ordinary window cannot silently consume JOIN coverage.
+
+**Proposed restriction for S.** For a paid one-operation child require
+both authenticated ends and relays to enforce the following limits for
+the entire exchange, including failure, before admitting its profile.
+The existing 64 KiB memory credit and pending 4,096 B handshake limit
+still apply. Credit cannot enlarge the operation. No new path label.
+Check local ciphertext counts at the originating and receiving lane,
+preserve each opaque body in transit and verify the outer packing at
+its writer. Entry need not infer a terminal purpose. A participant
+unable to guarantee these limits rules out this edition before spend.
+
+* Per direction allow at most 32,768 ciphertext bytes in at most 64
+  Interior BYTES, each at most 16,278 B. Count TLS handshake, padding,
+  admission, operation, reply, alerts and shutdown. This permits short
+  fragments within the count. Issuer uses two 16,400 B frames in opposite
+  directions. [Authorization](../technical/protected-route-protocol.md#permission-exchange)
+  uses 4,112 and 16,400 B. Even 16,400 plus the entire 617 B admission
+  leaves 15,751 B for TLS and other ciphertext in that direction.
+  That margin requires proof for each selected build and Carrier.
+* On each parent reserve **80 KiB per exchange**. Interior needs at most
+  2 × (32,768 + 64 × 16) = 67,584 B and Entry at most
+  2 × (32,768 + 64 × 54) = 72,448 B before controls. Allow another
+  4,096 B at nested price for OPEN, setup responses, EOF, cancellation
+  and CLOSE, up to 16 frames of at most 128 B each plus 2,048 B of
+  prior debt. Count the fresh lane's one possible 32 KiB CREDIT each
+  way and conservatively 50 prior plus two new Entry returns each way
+  (36,224 + 4,096 + 58 < 65,536). Even at Entry this totals
+  72,448 + 4,096 + 2 × (58 + 52 × 20) = **78,740 B**. Include older
+  unsettled returns until discharged. No fresh-lane assumption on reuse.
+* For each 24 KiB setup allowance require at most 8 KiB of additional
+  ciphertext each way in at most 32 such pieces per direction, plus
+  4 KiB fully nested controls including OPEN, window changes, failed
+  setup and both shutdowns. This costs at most 23,936 B. Include the
+  two parents' own admission here. JOIN role admission is already in K.
+  Split shared control into 6 KiB prior debt, 8 KiB ordinary refill
+  and termination, 8 KiB renewal including replay and 10 KiB CREDIT.
+  The four allowances plus shared control total 128 KiB. Even assigning
+  all of it to one direction gives four new 32 KiB batches in aggregate.
+  Allow up to four more for separate rounding on the parent and
+  children and one more at Entry for enclosing returns. Together with
+  50 prior batches on the shared lane, 60 returns at each level each
+  way cost 2 × 60 × (58 + 20) = 9,360 B. Child backlogs already
+  belong to their own envelopes. Count any further lane, outstanding
+  fraction, keepalive or required reply before admission.
+  Unknown simultaneous debt or unsupported renewal precludes admission.
+
+**Stock dependency.** Use the [actual Source](../../internal/domain/endpoint/funding/source.go)
+for missing rights. A Reader may be replenishing that very Prefix.
+A [Publisher](../../internal/domain/endpoint/publisher/opening_unix.go)
+uses its retained Source separately from its Responder and Introduction.
+Never charge an Issuer flight to the Responder just because it needs
+a right. Reserve the ability to obtain Stock on the Source even with
+no current shortage. Check every applicable account before admitting
+dependent work, including on replacement.
+
+One [preparation](../../internal/domain/endpoint/funding/preparation.go)
+allows up to eight paid exchanges. Count one original pending Issuer
+retry, up to two status checks and one activation, one Permission and
+one exact retry under the [activation owner](../../internal/domain/endpoint/activation_session_linux.go),
+one replacement Control batch and one requested batch. Thus 8 × 80 =
+640 KiB. This overcounts mutually exclusive cases. It authorizes no
+extra attempt. Check actual available Controls, quotas and validity.
+[Restricted Bootstrap](../../internal/domain/route/prefix/bootstrap_prefix.go)
+has its own 128 KiB lane and 256 KiB queue limits, duties, time and
+batch ceilings. It supplies no paid capacity here. Refuse an unsupported
+cold path independently. Issuer Control cannot issue itself.
+
+Protect one preparation for the Source's own Entry, one for its own
+Interior and one for a dependent demand. Serialize Stock operations through
+physical join, including any permitted retry. Keep separate money through debit
+even when queue space is reused. A simultaneous shortage on both parents
+has prepaid transport for both requests. Service the Source parents
+first, then dependent demands fairly, rechecking before **each** further
+preparation. Do not hold the presentation turn while waiting for another
+preparation, a parent refill or a DATA writer. The already paid Issuer
+presentation bypasses this turn. No recursive purchase. If a debit
+crosses low water during a preparation, finish the covered operation
+and wake the parent owner. Do not reuse a spent slot until restored.
+Successful parent replenishment adds 32 MiB, enough to restore the
+admitted maximum on that account. Do not treat a dependency
+as a new trigger for a purchase on an idle channel. Require the Source
+to have an authorized preparation path under its own live work rules.
+If authorization or resources fail, keep covered work and apply the
+retained failure rules below.
+
+Price a simultaneous Descriptor exchange separately at another 80 KiB
+per parent with the same limits. A Source with no JOIN and one such
+exchange needs 2,195,456 B per parent. A Reader with one JOIN and that
+overlap needs 5,142,044 B at Entry. Reserve required Publication work
+before admitting competing work. A persistent Introduction registration,
+delivery, submission or other sibling cannot use a one-operation estimate
+without proof. Check its original separate Prefix and all shared owners.
+If a required overlap has no bound, refuse the proposed load before
+promising it, including if this leaves no viable S profile.
+
+### Queue ownership independent of payment
+
+Count simultaneous [Prefix](../../internal/domain/route/prefix/prefix.go)
+claims through joined retirement. Count each [role input](../../internal/domain/route/transport/tls/role_input.go)
+conservatively as well. These are proposed queue reservations, not RSS.
+
+| Owner | Simultaneous bytes |
+|---|---:|
+| Entry and Interior | Two 1.5 MiB windows, two 16 KiB control queues, two 16,400 B frame inputs, two 16 KiB TLS inputs and one 16,400 B Entry output for separate Interior control = 3,260,464 |
+| Each JOIN | 128 KiB staging plus 16 B header, 16 KiB control, 16 KiB TLS input, 65,552 B output, two 16,400 B enclosing outputs and 64 KiB base receive = 327,744 |
+| Each ordinary terminal | 64 KiB receive, 16 KiB control, 16 KiB TLS input and two 16,400 B enclosing outputs = 131,104 before copies |
+| [Stock copies](../../internal/domain/route/prefix/issuer_exchange.go) | Issuer 16,400 + 32 × 256 = 24,592 or Authorization 4 × 16,400 + 32 × 256 = 73,792. Protect the larger with its terminal = 204,896 |
+| [Descriptor copies](../../internal/domain/route/prefix/descriptor_exchange.go) | 6 × 16,400 = 98,400 plus its terminal = 229,504 |
+
+Require one protected Stock terminal slot on each issuing Source. A
+serialized preparation reuses it only after all copy, read, output and
+retirement claims join. Charge overlap independently. Initial JOIN
+operation and RESULT must use the side's staging before Service starts.
+A 16,400 B frame exceeds a 16 KiB control queue. Use the dedicated
+synchronous role buffers above and bounded enclosing BYTES, never that
+queue. Keep one enclosing output per active writer per level. A
+waiting control must have reserved space and a turn independent of
+unselected data. If more outputs can coexist, charge them separately.
+
+| Prefix case | Required B | Free B within 4 MiB |
+|---|---:|---:|
+| Publisher Source, Stock and one Descriptor | 3,694,864 | 499,440 |
+| Reader Source, one JOIN and Stock | 3,793,104 | 401,200 |
+| Same with one Descriptor | 4,022,608 | 171,696 |
+| Responder, two JOINs | 3,915,952 | 278,352 |
+| Responder, three with three base allocations | 4,243,696 | −49,392 |
+| Responder, three with one proven loan | 4,178,160 | 16,144 |
+| Responder, four or five with one loan | 4,505,904 / 4,833,648 | −311,600 / −639,344 |
+
+Subtract 65,536 B **once** only if an exact JOIN child owns Interior's
+[loan](../../internal/domain/route/channel/forwarding_credit.go) instead
+of a base allocation throughout that overlap. Recheck on turnover.
+Retain the old claim during a pending read or copy. A future loan cannot
+admit the third. The former 48,928 B margin already failed an extra
+64 KiB by 16,608 B. Even with the proven loan another such queue now
+fails by 49,392 B. Never strand funding by fitting payload first.
+
+On each channel reserve its own 16 KiB for control. Require the complete
+simultaneous output set including prepared frames and replies to fit.
+Partition 4 KiB for CREDIT, child and terminal controls,
+4 KiB for funding and feedback and 8 KiB for renewal. Four children
+each with two sets of OPEN, window, CREDIT, EOF and CLOSE cost at most
+8 × (66 + 20 + 20 + 16 + 17) = 1,112 B. Two refill exchanges plus
+two prepared feedback sets per direction cost 2 × 392 + 4 × 72 =
+1,072 B. Coalesce before preparation, retain one selected and one pending
+per component and precharge every independent response. Paid in-flight
+debt is distinct from locally queued output. Verify each actual peak,
+including refusal and late writers, rate admission, the two reserved
+[child slots](../../internal/domain/route/channel/child_capacity.go),
+per-session and whole-Node 64 MiB limits, relay frames, copies and
+shared Carrier users. No capacity transfer between owners. Keep a
+reader and the protected output turn available through waiting Stock,
+including CREDIT for the lower lane carrying an upper reply. A fresh
+Stock flight uses at most half the 64 KiB base each way. It needs no
+credit return from its own consumer to finish. The shared outer lane
+still needs the independent reader and batched returns described below. A missing
+bound fails the profile before its first dependent promise.
+
+**Recommendation.** Keep H = 256 KiB. Of the three choices it alone
+permits a third shared side under the paid gate. Require the loan proof
+for that queue case, otherwise refuse the third before OPEN. Five fail
+the base Entry test by 69,260 B even before extra setup costs. With
+five simultaneous setup allowances add 49,152 B, giving 16,895,628 B
+and a deficit of 118,412 B. Reducing H alone cannot repair the queue.
+Use independent funded parents for a five-stream positive control.
+Refusal cannot count as 4+1. If five on one Prefix or unclassified
+fragmentation is required, reject S and retain A. For one side alone
+1 MiB cuts regular feedback roughly fourfold. No per-peer downgrade.
 
 ### Refill threshold and admission order
 
@@ -441,17 +623,44 @@ on work. Recheck the gross denomination and positive remainder at the
 ADMIT boundary independently. A purchase blocked by the denomination
 ceiling cannot block use of the existing money.
 
-* Before opening the dependent child or presenting its JOIN right,
-  serialize admission against every original local account. Require
-  **M <= 16 MiB and M <= G** including the candidate, plus all memory,
-  authority and provider checks. Cover setup from its own component.
-  Repeat at spend, offer, paired success, extension and any competing
-  use. Once admitted, include the full restorable maximum in every
-  subsequent admission test. Transfer charged portions out of live holds.
-  Count Pout within M. Attribute each started or queued item to its
-  outstanding range or control slot until its debit. Any uncovered
-  overlap needs separate U capacity before advancing a range. Keep
-  the original admission claim through physical join.
+Use three distinct tests under the same local admission locks. At each
+account let A_live include Pout, unselected promises, unresolved work,
+all still required controls, protected funding and termination, once
+each, at their full remaining price. Keep A_live <= G at every effect.
+
+1. **New load or full restoration.** Before opening a dependent child,
+   implicit credit, presentation, spend, offer and paired success require
+   **M <= 16 MiB and M <= G** including the candidate. Repeat for every
+   full extension and competing admission. Check memory, original
+   authority and provider capacity too. Count Pout within its originating
+   envelope. Add uncovered overlap separately. Retain the maximum for
+   subsequent admission tests through physical join.
+2. **Using existing cover.** Even with G < M, convert
+   covered work from promise to selection to debit. Require A_live <= G
+   before and after, with the same debit leaving both sides. No new
+   M <= G test for these conversions, required replies or already
+   protected funding. This includes opening and spending for a Stock
+   exchange already reserved under U, even on the parent being refilled.
+   Recheck authority, denomination, capacity and the remaining prepaid
+   sequence at each step. No automatic restoration of a consumed slot.
+3. **Final local shortage before presentation.** Only for real blocked
+   demand on an existing side, after a definitive shortage and no
+   applicable funding pending, allow a smaller increase with G < M.
+   Keep the admitted maximum M <= 16 MiB. On **every** affected account
+   require A_live + delta <= G. Delta includes the difference of rounded
+   holds on the actual outstanding range, any extra CREDIT batches,
+   both directions' additional feedback, refusal and cleanup still
+   needed, excluding only provably covered items. Recheck applicable
+   offers and the intersection at each view. Never infer a peer's
+   funds. Select the largest covered increase below full restoration
+   that allows at least one complete frame at the limiting end. For
+   example from zero remainder, with controls and CREDIT already held,
+   17 additional bytes require 17 / 55 / 93 B. Exactly those free sums
+   suffice even below M. With 92 B free at Entry no frame fits. If
+   another control is needed, add its exact cost first. Preserve the
+   retained refusal on failure. This exception cannot open a child,
+   bypass the initial H or spend a protected reserve on payload.
+
 * Above or at the trigger, G >= 16 MiB >= M. Therefore restoring even
   the last direction cannot require another direction to spend first.
   In particular no third idle hold can strand a fourth writer. Refuse
@@ -470,10 +679,9 @@ ceiling cannot block use of the existing money.
   a debit conversion or a proven release rechecks pending demand without
   another DATA, including an ACCEPT racing subscription. A late result
   after seal cannot fund the successor. If funding is unavailable, keep
-  all old grants, use any affordable smaller extension on real demand
-  after covering all outstanding promises and mandatory control, or
-  return the retained shortage as specified below. No retry for a
-  definitive local shortage, no indefinite wait on idle siblings.
+  all old grants and apply test 3 or return the retained shortage.
+  No retry for a definitive local shortage, no indefinite wait on idle
+  siblings.
 
 ### Protected offers and progress
 
@@ -514,7 +722,7 @@ without a smaller implicit profile.
   released hold or corresponding ACCEPT even with no new incoming BYTES.
   Rendezvous emits any resulting increase independently of its pumps.
   Never echo unchanged state. Do not issue an increase on a timer. Normal
-  increases restore H. Allow smaller extensions only on actual blocked
+  increases restore H. Allow smaller extensions only under test 3 on actual blocked
   demand. Include the next offer, grant, demand and refusal in the hold
   before extending. Rate-limit duplicates and retain one pending request
   per direction. Never fund an unbounded sequence of control responses.
@@ -547,7 +755,7 @@ An exact sequenced renewal replay buys nothing. Ambiguous presentation,
 missing required ACCEPT or unsolicited response retires the channel.
 
 A definitive local shortage before presentation is retained without retry.
-Use existing covered work and any smaller provably affordable extension.
+Use existing covered work and any smaller extension allowed by test 3.
 Do not fail an idle direction merely for missing the preferred horizon.
 To distinguish actual blocked demand from idle, allow empty lane-1 kind 16
 from a sender with pending ciphertext and less than 17 bytes left.
