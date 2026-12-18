@@ -1,30 +1,35 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-18
 ---
 
 # ADR-0143 — Separate receive limits, replay and paid JOIN
 
-**Proposal for Product Owner decision.** No amendment is in force.
+The [Product Owner accepted D3 and D7](https://github.com/dianabuilds/ardents-network/issues/1069#issuecomment-7854918672)
+on 2026-12-18 for isolated development of S only, following
+[independent review](https://github.com/dianabuilds/ardents-network/issues/1069#issuecomment-7854699440)
+of the [proposal as reviewed](https://github.com/dianabuilds/ardents-network/blob/d4bbd5ef9cb0ed7a0c13ebce49571996da78b5f7/docs/adr/0143-separate-receive-limits-replay-and-paid-join.md).
 The [reviewed baseline](https://github.com/dianabuilds/ardents-network/issues/1069#issuecomment-7851414030)
-is `c9fafff195af58ef2daffaf06844b462c022e78f` (A). Keep A in service.
-This document proposes one incompatible closed edition (S). It authorizes
-no implementation, migration, qualification or release.
+is `c9fafff195af58ef2daffaf06844b462c022e78f` (A). A remains the
+only serving edition. Develop the incompatible closed edition S in isolation.
+This decision authorizes no partial activation, deployment, migration,
+qualification or release. All evidence requirements below remain open.
 
 ## Choice
 
 * **D3.** Select a 256 KiB receive base with optional expansion to 4 MiB,
   independently per direction. Use a **256 KiB** outstanding full-frame
-  ceiling each way on JOIN. Renew at half under the [admission budget](#complete-proposed-admission-budget).
+  ceiling each way on JOIN. Renew at half under the [admission budget](#complete-admission-budget).
   Keep 16 KiB protected for paid control and 1.5 MiB of Forwarding memory
   separate. Reject the prototype's flat sum, 4 MiB horizon and 2 MiB trigger
   as guarantees. One maximum frame costs 65,552 bytes on each JOIN account.
-  Smaller frames and nested prices remain distinct. These are proposed
+  Smaller frames and nested prices remain distinct. These are
   design bounds. Require proof of the packing and control budgets before
   freezing this edition.
-* **D7.** Adopt the amendments below together only if independently reviewed
-  and explicitly approved. Review the [edition changes](#proposed-amendments-and-compatibility-boundary)
-  and [rejection criteria](#what-would-disprove-the-proposal) together.
+* **D7.** Develop the amendments below together. Adoption requires
+  independent review and separate explicit approval.
+  Review the [edition changes](#isolated-amendments-and-compatibility-boundary)
+  and [rejection criteria](#what-would-disprove-the-design) together.
   If the price of changing Forwarding, the closed
   cutover or the residual observability is unacceptable, keep A. The smaller
   memory commitment alone does not establish a speed improvement.
@@ -117,7 +122,7 @@ the full small ring publishes (262144,270335) and enables exactly 8,191
 more bytes. An ACK advancing R to 270335 then frees replay and grants zero
 further bytes. Reversing the two sizes changes no rule.
 
-### Proposed Endpoint commitment
+### Endpoint commitment
 
 The [Service owner](../technical/endpoint-service-runtime.md#publication-and-connection-lifecycle)
 covers A's 256 KiB send, 256 KiB receive, two 4,144 KiB deferred allocations
@@ -127,7 +132,7 @@ promise. In S even the last byte of the largest legal record already has a
 slot. Retain record scratch, prefetch and the one writer snapshot for
 authenticated validation and concurrent ACK. No second payload range grows.
 
-| Buffer commitments per Endpoint | A | Proposed S |
+| Buffer commitments per Endpoint | A | S |
 |---|---:|---:|
 | Base per continuous Stream | 9,056 KiB | 768 KiB |
 | 320 bases (same 64 outbound and 256 incoming ceilings) | 2,830 MiB | 240 MiB |
@@ -229,7 +234,7 @@ price. Two concurrent spenders can each pass a snapshot test and use the
 same remainder. An unbounded number of short lower writes per record
 invalidates a projection based on ideal packing.
 
-Propose this additional restriction on [Forwarding](../technical/protected-route-protocol.md#flow-control-and-scheduling)
+Require this additional restriction on [Forwarding](../technical/protected-route-protocol.md#flow-control-and-scheduling)
 in both directions. Each sender writes one complete JOIN frame as one
 bounded Route TLS write, split only at the projected maximum. A non-final
 piece carries exactly 16,256 JOIN plaintext bytes. The resulting TLS
@@ -325,13 +330,13 @@ found two distinct failures of a fresh-balance-only test at H = 1 MiB.
   gates admitting them. It does not require three simultaneous transfers
   or claim that a particular installed workload reaches those exact offsets.
 
-### Complete proposed admission budget
+### Complete admission budget
 
 Use a **maximum simultaneous liability** M at every account. Price all
 admitted ends restored to H together, even when currently drained. This
 is an admission test. The live ledger still holds only real commitments
 and charges only real work. Maintain disjoint coverage for the following
-items at each original owner. The caps below are proposed admission
+items at each original owner. The caps below are admission
 conditions, not measurements or permission to generate traffic.
 
 1. Keep a 16,384 B paid floor per account for protected control and
@@ -440,7 +445,7 @@ on every producer behind a shared lane, including the Interior that
 borrows Entry. Unknown packing, free fragmentation of other traffic or
 an additional ordinary window cannot silently consume JOIN coverage.
 
-**Proposed restriction for S.** For a paid one-operation child require
+**Restriction for S.** For a paid one-operation child require
 both authenticated ends and relays to enforce the following limits for
 the entire exchange, including failure, before admitting its profile.
 The existing 64 KiB memory credit and pending 4,096 B handshake limit
@@ -538,7 +543,7 @@ promising it, including if this leaves no viable S profile.
 
 Count simultaneous [Prefix](../../internal/domain/route/prefix/prefix.go)
 claims through joined retirement. Count each [role input](../../internal/domain/route/transport/tls/role_input.go)
-conservatively as well. These are proposed queue reservations, not RSS.
+conservatively as well. These are queue reservations, not RSS.
 
 | Owner | Simultaneous bytes |
 |---|---:|
@@ -609,7 +614,7 @@ credit return from its own consumer to finish. The shared outer lane
 still needs the independent reader and batched returns described below. A missing
 bound fails the profile before its first dependent promise.
 
-**Recommendation.** Keep H = 256 KiB. Of the three choices it alone
+**Decision.** Keep H = 256 KiB. Of the three choices it alone
 permits a third shared side under the paid gate. Require the loan proof
 for that queue case, otherwise refuse the third before OPEN. Five fail
 the base Entry test by 69,260 B even before extra setup costs. With
@@ -886,9 +891,9 @@ tail. A wait timeout never proves join. Under
 in work, the protected terminal phase and single-use replacement refusal.
 No exposed Hosting return follows from a grant or an ACK.
 
-## Proposed amendments and compatibility boundary
+## Isolated amendments and compatibility boundary
 
-**D7 recommendation.** Keep A as the only serving edition. Consider S
+**D7 boundary.** Keep A as the only serving edition. Consider S
 only as a separate, voluntary, closed qualification cohort under a new
 explicit authority decision. Require a disjoint Network and isolated
 participants, trust, resources and launch access. No shared pool,
@@ -899,7 +904,7 @@ stable interoperability nor a public authority to approve participants.
 
 ### Exact scope of the edition
 
-| Decision | Proposed change in S |
+| Decision | Change in S |
 |---|---|
 | [0117](0117-reset-closed-service-formats-to-v3.md), [0134](0134-use-one-application-byte-stream.md), [0135](0135-continue-byte-transfers-across-admitted-connections.md) | Switch the Connection bytes below together, ordinary ACK kind 5 to three u64 and receive authority to the backed end. Keep one Application byte stream, replay ACK, Terminal forms, one healthy channel and same-Instance recovery within the edition. |
 | [0081](0081-select-closed-protected-service-contract.md), [0137](0137-reserve-forwarding-credit-before-admission.md) | Require the protected kind 17 checks, change first OPEN ordering and require bounded one-to-one opaque relay packing. Limit each paid one-operation direction to 32 KiB ciphertext in at most 64 Interior BYTES as specified below. Preserve advance reservation, child CREDIT, deadline and Admission class ceilings. |
@@ -1004,7 +1009,7 @@ A holder and Entry can pass 17 and spend before discovering an A relay,
 JOIN or Publisher. Even changing the common ALPN only checks the current
 peer. It cannot prove distant launches, exclusion of old clients or
 compliance with the new bounds. Keep the local checks above **and**
-require the following independent condition for the isolated proposal.
+require the following independent condition for the isolated edition.
 
 1. **Establish the closed set outside S.** The owner must separately
    authorize a qualification operator, an independent witness for
@@ -1087,7 +1092,7 @@ users within original limits. Keep only required bounded settlement
 and termination. Preserve uncertain and committed effects without
 refund. No later observation authorizes an old attempt.
 
-This is a proposed **additional trust assumption** for isolated tests.
+This is an **additional trust assumption** for isolated tests.
 The witness cannot mint Release, State, Admission or Service authority.
 [Release](../technical/release-update-custody.md#release-and-update-ownership)
 authenticates local artifacts and Network authenticates assignments.
@@ -1157,7 +1162,7 @@ For a missing cohort proof require zero holder marks, receiving spends
 and issuance effects. For loss after a valid spend require bounded stop
 with the original effect retained. No walkthrough qualifies these gates.
 
-## What would disprove the proposal
+## What would disprove the design
 
 * Under [0077](0077-evolve-one-common-protection-baseline.md) and
   [0078](0078-select-common-split-circuit-privacy.md), with intact TLS,

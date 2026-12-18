@@ -1,5 +1,9 @@
 # Protected forwarding protocol
 
+[ADR-0143](../adr/0143-separate-receive-limits-replay-and-paid-join.md) governs
+Route framing, paid JOIN and Forwarding in isolated development of S only.
+The serving rules below remain in force for A. No S traffic is authorized.
+
 Status: **closed successor design contract**; authenticated generation 3,
 profile name `ardents-route-v3`. It is the one construction for the
 [selected workload](../product/protected-service-workload.md).

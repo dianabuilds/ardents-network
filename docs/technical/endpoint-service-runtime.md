@@ -1,5 +1,9 @@
 # Endpoint and Service runtime
 
+[ADR-0143](../adr/0143-separate-receive-limits-replay-and-paid-join.md) governs
+Connection receive limits and replay in isolated development of S only.
+The serving rules below remain in force for A. No S traffic is authorized.
+
 ## Selected protected installation handoff
 
 [ADR-0125](../adr/0125-separate-software-delivery-and-infrastructure-deployment.md)
