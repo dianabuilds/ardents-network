@@ -599,6 +599,13 @@ before releasing paid holds. Queue return also requires the caller's
 release. [Pipe tests](../../internal/domain/route/join/pairing/result_limits_test.go)
 observe both byte streams and block the second close after partial output.
 
+An unmatched initial refusal has no pair timer. Apply the earliest of
+its request deadline, original HELLO and 30 seconds from reservation to
+the physical writer. Recheck the same bound after observing authority.
+Expiry before output leaves 4,729 B charged. Timeout of an already
+started refusal retains 21,129 B. Return that side's queue only after
+physical completion, independently of the original waiting side.
+
 The component assumes admission and installed limits. Wiring the inner
 ALPN before presentation and spend, actual Admission and Hosting,
 holder exchange, data relay on this pair, funding, late grants and

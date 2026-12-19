@@ -187,10 +187,10 @@ func (o *Pairing) serve(s *joinSide, capacity *Capacity) (result error) {
 	if err := s.current(); err != nil {
 		return err
 	}
-	if !time.Now().Before(s.request.Deadline) || s.request.Deadline.After(hello.Deadline) {
-		return errors.Join(errors.New("route JOIN setup deadline invalid"), s.refuse())
-	}
 	setup = framing.MinDeadline(setup, s.request.Deadline)
+	if !time.Now().Before(s.request.Deadline) || s.request.Deadline.After(hello.Deadline) {
+		return errors.Join(errors.New("route JOIN setup deadline invalid"), s.refuse(setup))
+	}
 	o.mu.Lock()
 	if err := ctx.Err(); err != nil {
 		o.mu.Unlock()
@@ -208,7 +208,7 @@ func (o *Pairing) serve(s *joinSide, capacity *Capacity) (result error) {
 		other := p.sides[2-s.request.Side]
 		if p.sealed || other == nil || other.limited() != s.limited() || p.context != s.request.Context || p.profile != hello.ProfileDigest || p.sides[s.request.Side-1] != nil || !time.Now().Before(p.setup) {
 			o.mu.Unlock()
-			return errors.Join(errors.New("route JOIN counterpart unavailable"), s.refuse())
+			return errors.Join(errors.New("route JOIN counterpart unavailable"), s.refuse(setup))
 		}
 	} else {
 		p = &joinPair{owner: o, secret: s.request.Secret, context: s.request.Context, profile: hello.ProfileDigest, setup: setup, matched: make(chan struct{}), stopped: make(chan struct{}), joined: make(chan struct{})}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -186,6 +187,139 @@ func TestJoinLimitInitialResults(t *testing.T) {
 					assertInitialBudget(t, q, 262208)
 				})
 			})
+		}
+	}
+}
+
+func TestJoinLimitInitialRefusalReservationCeiling(t *testing.T) {
+	for original := range 2 {
+		t.Run(fmt.Sprint(original), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var o Pairing
+				q := framing.NewBudget(3 * 131104)
+				first := startInitial(t, &o, q, initialRequest(original), 610937, nil, nil)
+				body := initialRequest(original)
+				start := time.Now()
+				binary.BigEndian.PutUint64(body[98:], uint64(start.Unix()+45))
+				// Five seconds elapse before the conflict is discovered. The
+				// writer must not get another thirty seconds from that point.
+				delayed := false
+				other := startInitial(t, &o, q, body, 610937, func() error {
+					if !delayed {
+						delayed = true
+						time.Sleep(5 * time.Second)
+					}
+					return nil
+				}, nil)
+				other.cap.Release()
+				time.Sleep(5 * time.Second)
+				synctest.Wait()
+				second := startInitial(t, &o, q, initialRequest(1-original), 610937, nil, nil)
+				readInitial(t, first, original, true)
+				readInitial(t, second, 1-original, true)
+				initialJoined(t, first, 21129, true)
+				initialJoined(t, second, 21129, true)
+				time.Sleep(25*time.Second - time.Nanosecond)
+				synctest.Wait()
+				assertInitialBudget(t, q, 2*131104)
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				assertInitialBudget(t, q, 3*131104)
+				initialJoined(t, other, 21129, false)
+				if elapsed := time.Since(start); elapsed != 30*time.Second {
+					t.Fatal("renewed reservation", elapsed)
+				}
+			})
+		})
+	}
+}
+
+func TestJoinLimitInitialRefusalDeadline(t *testing.T) {
+	for original := range 2 {
+		for _, conflict := range []string{"duplicate", "context"} {
+			for _, when := range []string{"before", "at", "after", "unread", "expired", "past", "during-check"} {
+				t.Run(fmt.Sprintf("%d/%s/%s", original, conflict, when), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						var o Pairing
+						q := framing.NewBudget(262208)
+						first := startInitial(t, &o, q, initialRequest(original), 610937, nil, nil)
+						side := original
+						if conflict == "context" {
+							side = 1 - original
+						}
+						body := initialRequest(side)
+						if conflict == "context" {
+							body[66]++
+						}
+						start := time.Now()
+						const end = 2 * time.Second
+						wait, charge := end, uint64(21129)
+						request := start.Add(end)
+						switch when {
+						case "expired", "past":
+							wait, charge = 0, 4729
+							request = start
+							if when == "past" {
+								request = request.Add(-time.Second)
+							}
+						case "before":
+							wait -= time.Nanosecond
+						case "after":
+							wait += time.Nanosecond
+						case "during-check":
+							charge = 4729
+						}
+						binary.BigEndian.PutUint64(body[98:], uint64(request.Unix()))
+						checks := 0
+						check := func() error {
+							checks++
+							if when == "during-check" && checks == 2 {
+								time.Sleep(end)
+							}
+							return nil
+						}
+						other := startInitial(t, &o, q, body, 610937, check, nil)
+						other.cap.Release()
+						other.cap.Release()
+						if wait > 0 {
+							time.Sleep(end - time.Nanosecond)
+							synctest.Wait()
+							assertInitialBudget(t, q, 0)
+							time.Sleep(wait - (end - time.Nanosecond))
+						}
+						synctest.Wait()
+						switch when {
+						case "before":
+							readInitial(t, other, side, false)
+						case "after":
+							if f, err := ardp.ReadFrame(other.conn); err != io.EOF {
+								t.Fatalf("late frame at %v, size=%d err=%v", time.Since(start), 16+len(f.Body), err)
+							}
+						case "at":
+							assertInitialBudget(t, q, 131104)
+						}
+						<-other.done
+						if elapsed := time.Since(start); elapsed != wait {
+							t.Fatalf("returned at %v, want %v, charged=%d", elapsed, wait, other.receipt.Charged)
+						}
+						initialJoined(t, other, charge, false)
+						if charge == 4729 && !errors.Is(other.err, context.DeadlineExceeded) {
+							t.Fatal("missing pre-output expiry", other.err)
+						}
+						if charge == 21129 && when != "before" && !errors.Is(other.err, os.ErrDeadlineExceeded) {
+							t.Fatal("missing writer timeout", other.err)
+						}
+						assertInitialBudget(t, q, 131104)
+						// The original request still has its own deadline and reservation.
+						second := startInitial(t, &o, q, initialRequest(1-original), 610937, nil, nil)
+						readInitial(t, first, original, true)
+						readInitial(t, second, 1-original, true)
+						initialJoined(t, first, 21129, true)
+						initialJoined(t, second, 21129, true)
+						assertInitialBudget(t, q, 262208)
+					})
+				})
+			}
 		}
 	}
 }

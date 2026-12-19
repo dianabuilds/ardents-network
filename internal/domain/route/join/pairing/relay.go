@@ -108,13 +108,44 @@ func (s *joinSide) deadline(end time.Time, writeOnly bool) error {
 
 // A canonical unmatched request receives the same fixed-size local outcome;
 // it never joins, mutates or cancels an already retained side.
-func (s *joinSide) refuse() error {
+func (s *joinSide) refuse(setup time.Time) error {
+	if s.limited() {
+		// There is no pair timer on a rejected side. Bound its only output
+		// by the original reservation, HELLO and decoded request together.
+		if !time.Now().Before(setup) {
+			return context.DeadlineExceeded
+		}
+		if err := s.deadline(setup, true); err != nil {
+			return err
+		}
+	}
 	body, err := s.refusalBody()
 	if err != nil {
 		return err
 	}
 	defer clear(body)
-	return s.writeFrame(ardp.Frame{Kind: ardp.KindResult, Lane: 1, Body: body})
+	frame := ardp.Frame{Kind: ardp.KindResult, Lane: 1, Body: body}
+	if !s.limited() {
+		return s.writeFrame(frame)
+	}
+	// This side never attached. Its sole writer needs no relay turn.
+	// The authority observation may itself have consumed the remaining time.
+	if err := s.current(); err != nil {
+		return err
+	}
+	if !time.Now().Before(setup) {
+		return context.DeadlineExceeded
+	}
+	cost := uint64(ardp.HeaderSize + len(body))
+	if _, err := s.accountLocked(cost, false); err != nil {
+		return err
+	}
+	out := framing.WriteFrame(s.conn, frame)
+	if out.Unstarted() {
+		s.used -= cost
+	}
+	s.physicalErr = errors.Join(s.physicalErr, out.PhysicalFailure())
+	return out.Err()
 }
 
 type relayFrame struct {
@@ -227,10 +258,6 @@ func (s *joinSide) write(f ardp.Frame, wire []byte) error {
 		output = framing.WriteFrame(s.conn, f)
 	} else {
 		output = framing.WriteRelayedJoinFrame(s.conn, wire)
-	}
-	if s.pair == nil && s.limited() && output.Unstarted() {
-		// Unmatched initial refusal. This side has no other writer.
-		s.used -= cost
 	}
 	s.physicalErr = errors.Join(s.physicalErr, output.PhysicalFailure())
 	return output.Err()
