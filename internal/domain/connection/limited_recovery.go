@@ -23,9 +23,15 @@ func (s *limitedState) stop(cause error) error {
 }
 
 // The Reader still has a deadline after local installation until the
-// Publisher confirms. A late record cannot clear an expired episode.
+// Publisher confirms. Retirement preserves both the deadline and the
+// first final cause, which can differ from the reason to refuse progress.
+func (s *limitedState) recoveryExpired() bool {
+	d := s.episode.Deadline()
+	return !d.IsZero() && !time.Now().Before(d)
+}
+
 func (s *limitedState) recoveryError() error {
-	if d := s.episode.Deadline(); !d.IsZero() && !time.Now().Before(d) {
+	if s.recoveryExpired() {
 		return s.stop(transfer.ErrRecoveryExhausted)
 	}
 	return s.stopErr

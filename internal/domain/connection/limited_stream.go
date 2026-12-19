@@ -287,8 +287,8 @@ func (s *limitedState) Finish(w *transfer.LimitedWrite, physicalErr error) error
 	s.writer = nil
 	// A late physical success must return its ticket and clear the
 	// snapshot without advancing a cursor or completing a control.
-	if physicalErr == nil && errors.Is(s.recoveryError(), transfer.ErrRecoveryExhausted) {
-		return s.flow.Finish(w, transfer.ErrRecoveryExhausted)
+	if physicalErr == nil && (s.recoveryExpired() || errors.Is(s.stopErr, transfer.ErrRecoveryExhausted)) {
+		return s.flow.Finish(w, s.stop(transfer.ErrRecoveryExhausted))
 	}
 	before := s.flow.Progress()
 	err := s.flow.Finish(w, physicalErr)

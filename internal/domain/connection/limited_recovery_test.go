@@ -413,6 +413,102 @@ func TestLimitedRecoveryExhaustion(t *testing.T) {
 // instants are independent of the implementation's computed deadline.
 const limitedCutoff = 14990 * time.Millisecond
 
+func TestLimitedRetiredWriterDeadline(t *testing.T) {
+	for _, side := range []struct {
+		name string
+		role wire.Role
+	}{{"reader", wire.RoleInitiator}, {"publisher", wire.RolePublisher}} {
+		for _, kind := range []string{"data", "terminal", "receipt", "confirmation"} {
+			for _, when := range []time.Duration{limitedCutoff - time.Nanosecond, limitedCutoff, limitedCutoff + time.Nanosecond} {
+				for _, mode := range []string{"detached", "retired"} {
+					t.Run(side.name+"/"+kind+"/"+when.String()+"/"+mode, func(t *testing.T) {
+						synctest.Test(t, func(t *testing.T) {
+							checkWriterDeadline(t, side.role, kind, when, mode == "retired")
+						})
+					})
+				}
+			}
+		}
+	}
+}
+
+func pendingLimitedWrite(t *testing.T, s *limitedStream, kind string) *transfer.LimitedWrite {
+	t.Helper()
+	switch kind {
+	case "data":
+		limitedOK(t, s.Write(t.Context(), []byte{1, 2, 3}))
+	case "terminal":
+		limitedOK(t, s.CloseInput())
+	case "receipt":
+		limitedOK(t, receiveLimited(t, s, 1, transfer.LimitedRecord{Terminal: &wire.Terminal{AttachmentGeneration: 1}}))
+	case "confirmation":
+		limitedOK(t, s.CloseInput())
+		limitedOK(t, s.Finish(nextLimited(t, s, 1), nil))
+		ack := &wire.Acknowledgement{AttachmentGeneration: 1, Terminal: true}
+		limitedOK(t, receiveLimited(t, s, 1, transfer.LimitedRecord{Receipt: ack}))
+	}
+	w := nextLimited(t, s, 1)
+	r := w.Record
+	switch {
+	case kind == "data" && r.Data != nil && bytes.Equal(r.Data.Payload, []byte{1, 2, 3}):
+	case kind == "terminal" && r.Terminal != nil && r.Terminal.Offset == 0:
+	case (kind == "receipt" || kind == "confirmation") && r.Receipt != nil &&
+		r.Receipt.Terminal && r.Receipt.TerminalConfirmation == (kind == "confirmation"):
+	default:
+		t.Fatalf("expected %s", kind)
+	}
+	return w
+}
+
+func checkWriterDeadline(t *testing.T, role wire.Role, kind string, when time.Duration, retire bool) {
+	s := startLimited(t, new(LimitedOwner), role)
+	w := pendingLimitedWrite(t, s, kind)
+	limitedOK(t, s.Detach(1))
+	const early = limitedCutoff - time.Nanosecond
+	time.Sleep(early)
+	if retire && s.Retire() {
+		t.Fatal("released outstanding writer")
+	}
+	checkLimitedMemory(t, 1, 0, 0)
+	time.Sleep(when - early)
+	before := s.flow.Progress()
+	if w.Record.Data != nil && !bytes.Equal(w.Record.Data.Payload, []byte{1, 2, 3}) {
+		t.Fatal("snapshot cleared before return")
+	}
+	err := s.Finish(w, nil)
+	after := s.flow.Progress()
+	var cause error
+	if retire {
+		cause = io.ErrClosedPipe
+	} else if when >= limitedCutoff {
+		cause = transfer.ErrRecoveryExhausted
+	}
+	if when < limitedCutoff {
+		if err != nil || before == after {
+			t.Errorf("timely finish = %v, missing progress", err)
+		}
+	} else if err != cause || before != after {
+		t.Errorf("late finish = %v, want %v and unchanged progress: %+v -> %+v", err, cause, before, after)
+	}
+	if w.Record.Data != nil && !bytes.Equal(w.Record.Data.Payload, []byte{0, 0, 0}) {
+		t.Error("retained snapshot")
+	}
+	limitedRefusal(t, s.Finish(w, nil))
+	if s.flow.Progress() != after || s.stopErr != cause {
+		t.Fatal("duplicate progress or wrong retained cause", s.stopErr)
+	}
+	if cause != nil {
+		if got := s.Write(t.Context(), []byte{4}); got != cause {
+			t.Errorf("write = %v, want %v", got, cause)
+		}
+	}
+	checkLimitedMemory(t, 1, 0, 0)
+	if !s.Retire() || s.Retire() {
+		t.Fatal("retirement not single-use")
+	}
+	checkLimitedMemory(t, 0, 0, 0)
+}
+
 func TestLimitedDetachedCompletions(t *testing.T) {
 	for _, side := range []struct {
 		name  string

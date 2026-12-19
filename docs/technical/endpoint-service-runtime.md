@@ -38,7 +38,11 @@ any concurrent physical failure available to the record owner.
 At or after the deadline, the first record return, retirement or local
 input close observes exhaustion under the stream lock. An earlier final
 cause remains fixed. Late returns clear snapshots and release tickets
-without advancing progress. A Reader awaiting Publisher confirmation
+without advancing progress. The writer checks the original deadline
+independently of the retained cause. Even after early retirement, a late
+physical success returns the retained error without advancing the send
+cursor or completing a Terminal, receipt or confirmation.
+A Reader awaiting Publisher confirmation
 cannot fix its local final offset after expiry. Reservations still wait
 for the last physical user.
 
