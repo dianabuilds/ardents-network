@@ -228,6 +228,8 @@ func TestSuccessorIsolationPolicy(t *testing.T) {
 		{"Other Route processes cannot own transfers", "tests/e2e/routeprocess/route_registration_linux_test.go", modulePath + "/internal/domain/connection/transfer", false},
 		{"Other Route processes cannot encode Connection records", "tests/e2e/routeprocess/route_registration_linux_test.go", modulePath + "/internal/domain/connection/wire", false},
 		{"Stream retains ordered transfer state", "internal/domain/connection/stream.go", modulePath + "/internal/domain/connection/transfer", true},
+		{"Limited Stream owns its transfer ledgers", "internal/domain/connection/limited_stream.go", modulePath + "/internal/domain/connection/transfer", true},
+		{"Limited prefix grants no transfer access", "internal/domain/connection/limited_other.go", modulePath + "/internal/domain/connection/transfer", false},
 		{"Capsule owner derives the shared recipient facts", "internal/domain/connection/recipient_binding.go", modulePath + "/internal/domain/connection/recipient", true},
 		{"Recipient facts leave Capsule with the existing owner", "internal/domain/connection/recipient/binding.go", modulePath + "/internal/domain/route/capsule", false},
 		{"Recipient facts cannot borrow an Execution operation", "internal/domain/connection/recipient/binding.go", modulePath + "/internal/domain/execution/runtime", false},

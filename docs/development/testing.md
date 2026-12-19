@@ -27,6 +27,13 @@ the local unit inventory blocks `affected-test` before execution. Use the
 [current profiles](#current-profiles) and [guest setup](#validity-and-reruns)
 for those checks. CI keeps its explicit merge parents and separate full gate.
 
+`make connection-limits-check` vets and tests Connection and its transfer
+ledgers with `-tags connection_limits`. Both `quick-check` and the full gate
+run this isolated component profile. For concurrent handoff and replacement
+use `go test -race -tags connection_limits -run '^TestLimited' -count=10 ./internal/domain/connection`.
+The profile exercises decoded records only and grants no serving or
+installed qualification.
+
 ## Direct network commands on Linux
 
 `make direct-network-check` runs the pinned canonical CLI as direct Source and

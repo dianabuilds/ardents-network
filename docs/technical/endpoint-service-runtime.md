@@ -8,6 +8,29 @@ checks retained and advertised positions separately and accounts for four
 additional receive rings. It assumes completed allocation and authenticated
 records. It does not qualify buffer movement, replay or recovery.
 
+The isolated [Connection component](../../internal/domain/connection/limited_stream.go)
+uses the [transfer ledgers](../../internal/domain/connection/transfer/limited_flow.go)
+under the `connection_limits` build tag. One initial claim covers two
+256 KiB rings and the 256 KiB record reserve. Separate process partitions
+each allow four additional 4 MiB rings. A waiting stream can still use its
+base. Only a completed Application read advances D. A validated contiguous
+suffix advances R. Only physical writer admission publishes L, including
+when completion becomes uncertain. A read or late grant wakes the writer
+without requiring reverse DATA. Only the peer's retained offset retires
+replay. The writer owns its private snapshot through physical completion.
+
+Loss seals record admission. Both record tickets, local buffer users and
+the previous proposal must return before reuse. Replacement preserves the
+original charge, comparison history, unread bytes and unsent or unconfirmed
+suffix. It requires the new generation's report before replay. Retirement
+returns each reservation once after join.
+
+This boundary starts with decoded, authenticated records and assumes the
+Attachment owner checks authority and interrupts physical I/O. It supplies
+no authentication, wire encoding, Route payment, command or installed
+consumer. The tag is confined to [component checks](../development/testing.md#local-change-selection).
+The existing A build, codec and serving composition remain unchanged.
+
 ## Selected protected installation handoff
 
 [ADR-0125](../adr/0125-separate-software-delivery-and-infrastructure-deployment.md)

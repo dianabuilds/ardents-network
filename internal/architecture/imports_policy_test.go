@@ -298,6 +298,9 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		case "tests/e2e/routeprocess/route_join_linux_test.go":
 			return true
 		case "internal/domain/connection/endpoint_memory.go", "internal/domain/connection/endpoint_memory_test.go",
+			"internal/domain/connection/limited_memory.go", "internal/domain/connection/limited_memory_test.go",
+			"internal/domain/connection/limited_stream.go", "internal/domain/connection/limited_stream_test.go",
+			"internal/domain/connection/limited_recovery.go", "internal/domain/connection/limited_recovery_test.go",
 			"internal/domain/connection/replay_budget.go",
 			"internal/domain/connection/stream.go", "internal/domain/connection/stream_retirement.go",
 			"internal/domain/connection/stream_io.go", "internal/domain/connection/stream_records.go",
