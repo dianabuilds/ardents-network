@@ -35,6 +35,12 @@ Installation, repeated or dominated reports and retries cannot renew the
 clock. An active episode keeps its original deadline and three-proposal
 limit. Exhaustion wakes parked calls with `ErrRecoveryExhausted` and keeps
 any concurrent physical failure available to the record owner.
+At or after the deadline, the first record return, retirement or local
+input close observes exhaustion under the stream lock. An earlier final
+cause remains fixed. Late returns clear snapshots and release tickets
+without advancing progress. A Reader awaiting Publisher confirmation
+cannot fix its local final offset after expiry. Reservations still wait
+for the last physical user.
 
 When a queued byte exceeds L, its local Terminal waits behind that byte.
 The isolated writer can still issue the receipt for a retained peer

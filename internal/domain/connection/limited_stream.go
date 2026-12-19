@@ -178,7 +178,10 @@ func (s *limitedState) Write(ctx context.Context, body []byte) error {
 func (s *limitedState) CloseInput() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.detached || s.stopErr != nil || s.writing {
+	if err := s.recoveryError(); err != nil {
+		return err
+	}
+	if s.detached || s.writing {
 		return transfer.ErrIntegrity
 	}
 	if err := s.flow.CloseInput(); err != nil {
@@ -282,6 +285,11 @@ func (s *limitedState) Finish(w *transfer.LimitedWrite, physicalErr error) error
 		return transfer.ErrIntegrity
 	}
 	s.writer = nil
+	// A late physical success must return its ticket and clear the
+	// snapshot without advancing a cursor or completing a control.
+	if physicalErr == nil && errors.Is(s.recoveryError(), transfer.ErrRecoveryExhausted) {
+		return s.flow.Finish(w, transfer.ErrRecoveryExhausted)
+	}
 	before := s.flow.Progress()
 	err := s.flow.Finish(w, physicalErr)
 	if err != nil {

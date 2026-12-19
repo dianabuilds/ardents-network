@@ -408,3 +408,217 @@ func TestLimitedRecoveryExhaustion(t *testing.T) {
 		})
 	})
 }
+
+// Recovery reserves 10 ms of the 15 s episode for physical join. These
+// instants are independent of the implementation's computed deadline.
+const limitedCutoff = 14990 * time.Millisecond
+
+func TestLimitedDetachedCompletions(t *testing.T) {
+	for _, side := range []struct {
+		name  string
+		role  wire.Role
+		offer uint64
+	}{
+		{"reader", wire.RoleInitiator, 0}, {"publisher", wire.RolePublisher, 2},
+	} {
+		for _, when := range []time.Duration{limitedCutoff - time.Nanosecond, limitedCutoff, limitedCutoff + time.Nanosecond} {
+			for _, first := range []string{"read", "write", "retire", "detach"} {
+				t.Run(side.name+"/"+when.String()+"/"+first, func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						checkDetachedCompletions(t, side.role, side.offer, when, first)
+					})
+				})
+			}
+		}
+	}
+}
+
+func checkDetachedCompletions(t *testing.T, role wire.Role, offer uint64, when time.Duration, first string) {
+	s := startLimited(t, new(LimitedOwner), role)
+	limitedOK(t, s.Write(t.Context(), []byte{31}))
+	w := nextLimited(t, s, 1)
+	r, err := s.BeginRecord(1)
+	limitedOK(t, err)
+	limitedOK(t, s.Detach(1))
+	time.Sleep(when)
+
+	var want error
+	if when >= limitedCutoff {
+		want = transfer.ErrRecoveryExhausted
+	}
+	switch first {
+	case "retire":
+		if s.Retire() {
+			t.Fatal("released both loans")
+		}
+		if want == nil {
+			want = io.ErrClosedPipe
+		}
+	case "detach":
+		err = s.Detach(1)
+		if want == nil {
+			limitedRefusal(t, err)
+		} else if !errors.Is(err, want) {
+			t.Fatal(err)
+		}
+	}
+	var readErr, writeErr error
+	finishRead := func() { readErr = s.EndRecord(r, limitedBytes(1, 0, []byte{9}), io.ErrUnexpectedEOF) }
+	finishWrite := func() { writeErr = s.Finish(w, io.ErrShortWrite) }
+	if first == "write" {
+		finishWrite()
+		finishRead()
+	} else {
+		finishRead()
+		if first == "retire" && s.Retire() {
+			t.Fatal("released writer loan")
+		}
+		if w.Record.Data.Payload[0] != 31 {
+			t.Fatal("snapshot cleared too soon")
+		}
+		finishWrite()
+	}
+	checkCompletionCause(t, readErr, io.ErrUnexpectedEOF, want)
+	checkCompletionCause(t, writeErr, io.ErrShortWrite, want)
+	if w.Record.Data.Payload[0] != 0 || s.flow.Offsets() != (transfer.ReplayOffsets{SendEnd: 1}) {
+		t.Fatal("snapshot or offsets")
+	}
+	checkLimitedMemory(t, 1, 0, 0)
+	ticket, off, err := s.BeginReplacement(offer)
+	if want == nil {
+		limitedOK(t, err)
+		if off != (transfer.ReplayOffsets{SendEnd: 1}) || s.Reject(ticket, io.EOF) != io.EOF {
+			t.Fatal("unexpected replacement")
+		}
+	} else {
+		if ticket != nil || !errors.Is(err, want) {
+			t.Errorf("replacement got %v, want %v", err, want)
+		}
+		if err = s.Write(t.Context(), []byte{5}); !errors.Is(err, want) {
+			t.Errorf("write got %v, want %v", err, want)
+		}
+	}
+	if !s.Retire() || s.Retire() {
+		t.Fatal("retirement not single-use")
+	}
+	checkLimitedMemory(t, 0, 0, 0)
+}
+
+func checkCompletionCause(t *testing.T, got, physical, final error) {
+	t.Helper()
+	if !errors.Is(got, physical) ||
+		errors.Is(got, transfer.ErrRecoveryExhausted) != (final == transfer.ErrRecoveryExhausted) ||
+		errors.Is(got, io.ErrClosedPipe) != (final == io.ErrClosedPipe) {
+		t.Errorf("got %v, want physical %v and final %v", got, physical, final)
+	}
+}
+
+func TestLimitedRetirementBeforeDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := startLimited(t, new(LimitedOwner), wire.RolePublisher)
+		r, err := s.BeginRecord(1)
+		limitedOK(t, err)
+		limitedOK(t, s.Detach(1))
+		time.Sleep(limitedCutoff - time.Nanosecond)
+		if s.Retire() {
+			t.Fatal("lost outstanding read")
+		}
+		time.Sleep(2 * time.Nanosecond)
+		checkCompletionCause(t, s.EndRecord(r, transfer.LimitedRecord{}, io.ErrUnexpectedEOF), io.ErrUnexpectedEOF, io.ErrClosedPipe)
+		if _, _, err = s.BeginReplacement(2); err != io.ErrClosedPipe {
+			t.Fatal("earlier cause overwritten", err)
+		}
+		if !s.Retire() {
+			t.Fatal("joined release")
+		}
+	})
+}
+
+func TestLimitedCloseInputDeadline(t *testing.T) {
+	for _, when := range []time.Duration{limitedCutoff - time.Nanosecond, limitedCutoff, limitedCutoff + time.Nanosecond} {
+		for _, first := range []string{"close", "record"} {
+			t.Run(when.String()+"/"+first, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					s := startLimited(t, new(LimitedOwner), wire.RoleInitiator)
+					// A full, previously sent replay window makes CanGrowSend a
+					// non-mutating probe. Closing input disables this eligibility.
+					fullLimitedSend(t, s)
+					limitedOK(t, s.Detach(1))
+					p, off, err := s.BeginReplacement(0)
+					limitedOK(t, err)
+					limitedOK(t, s.InstallReplacement(p, wire.Continuity{Role: wire.RolePublisher, AttachmentGeneration: 2}, nil))
+					w := nextLimited(t, s, 2)
+					expectPair(t, w, 2, 0, 262144)
+					limitedOK(t, s.Finish(w, nil))
+					if !s.flow.CanGrowSend(1) {
+						t.Fatal("missing initial send eligibility")
+					}
+					time.Sleep(when)
+					var r *recordRead
+					var closeErr, recordErr error
+					if first == "record" {
+						r, recordErr = s.BeginRecord(2)
+					}
+					closeErr = s.CloseInput()
+					if first == "close" {
+						r, recordErr = s.BeginRecord(2)
+					}
+					if when < limitedCutoff {
+						limitedOK(t, closeErr)
+						limitedOK(t, recordErr)
+						if s.flow.CanGrowSend(1) {
+							t.Fatal("local end missing")
+						}
+						limitedOK(t, s.EndRecord(r, limitedPair(2, 0, 262144), nil))
+					} else {
+						if !errors.Is(closeErr, transfer.ErrRecoveryExhausted) || !errors.Is(recordErr, transfer.ErrRecoveryExhausted) || r != nil {
+							t.Errorf("close=%v record=%v", closeErr, recordErr)
+						}
+						if !s.flow.CanGrowSend(1) {
+							t.Error("expired close fixed local end")
+						}
+						if ticket, err := s.Admit(t.Context(), 2); ticket != nil || !errors.Is(err, transfer.ErrRecoveryExhausted) {
+							t.Fatal("late admission", err)
+						}
+					}
+					if s.flow.Offsets() != off || !s.Retire() {
+						t.Fatal("offsets or outstanding loan")
+					}
+					checkLimitedMemory(t, 0, 0, 0)
+				})
+			})
+		}
+	}
+}
+
+func TestLimitedLateRecordSuccess(t *testing.T) {
+	for _, role := range []wire.Role{wire.RoleInitiator, wire.RolePublisher} {
+		name := "reader"
+		if role == wire.RolePublisher {
+			name = "publisher"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := startLimited(t, new(LimitedOwner), role)
+				limitedOK(t, s.Write(t.Context(), []byte{8}))
+				w := nextLimited(t, s, 1)
+				r, err := s.BeginRecord(1)
+				limitedOK(t, err)
+				limitedOK(t, s.Detach(1))
+				before := s.flow.Progress()
+				time.Sleep(limitedCutoff)
+				writeErr := s.Finish(w, nil)
+				readErr := s.EndRecord(r, limitedBytes(1, 0, []byte{1}), nil)
+				if !errors.Is(writeErr, transfer.ErrRecoveryExhausted) || !errors.Is(readErr, transfer.ErrRecoveryExhausted) {
+					t.Errorf("late success write=%v read=%v", writeErr, readErr)
+				}
+				if w.Record.Data.Payload[0] != 0 || s.flow.Progress() != before {
+					t.Error("late progress or uncleared snapshot")
+				}
+				if !s.Retire() {
+					t.Fatal("retained loan")
+				}
+			})
+		})
+	}
+}

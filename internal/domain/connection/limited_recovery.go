@@ -47,7 +47,9 @@ func (s *limitedState) detach() error {
 		}
 		s.signal()
 	}
-	return s.stopErr
+	// An earlier loss may have started the episode while the record
+	// actors were still in I/O. Their return can be the first expiry check.
+	return s.recoveryError()
 }
 
 func (s *limitedState) Detach(generation uint64) error {
@@ -155,7 +157,9 @@ func (s *limitedState) Retire() bool {
 	if s.flow == nil {
 		return false
 	}
-	s.stop(io.ErrClosedPipe)
+	if s.recoveryError() == nil {
+		s.stop(io.ErrClosedPipe)
+	}
 	if !s.recordsJoined() || s.reading || s.writing || s.proposal != nil {
 		return false
 	}
