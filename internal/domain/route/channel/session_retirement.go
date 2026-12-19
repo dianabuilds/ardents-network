@@ -153,7 +153,8 @@ func (s *Session) Live() bool {
 func (s *Session) HasRemaining(bytes uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.stopped && !s.finishingRole && s.availableLocked() >= bytes
+	// Low water counts selected output, never future promises.
+	return !s.stopped && !s.finishingRole && s.limit-s.used-s.outputHeldLocked()-s.joins.pendingOutput() >= bytes
 }
 
 // WaitTerminal joins the sole dedicated reader within the original channel

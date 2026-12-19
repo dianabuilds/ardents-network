@@ -20,6 +20,10 @@ const (
 // purposes may borrow the extra reserve. The claim is fixed until physical
 // Finish, even if an ordinary slot becomes available in the meantime.
 func (s *Session) newChildLocked(id uint32, body []byte) (*Lane, error) {
+	// Unclassified siblings cannot borrow a protected JOIN envelope.
+	if s.joins.reserved() != 0 {
+		return nil, errSharedChildCapacity
+	}
 	reserved := s.live-s.reservedControls >= workChildren
 	if reserved && (s.reservedControls >= controlChildren || !reservedControlOpen(body)) {
 		return nil, errors.New("route child unavailable")

@@ -23,6 +23,7 @@ const Window = uint32(64 << 10)
 // owner cancels admission before interrupting I/O; Close waits for the reader
 // and every child handler, retaining physical and protocol cleanup failures.
 type Session struct {
+	joins                   joinCapacity
 	forwardingReceive       *ForwardingReceive
 	forwardingLane          *Lane
 	forwardingBuffer        []byte

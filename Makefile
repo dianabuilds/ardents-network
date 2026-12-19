@@ -72,7 +72,7 @@ endif
 # Installed integrity checks freshly compare the whole signed executable. Omit
 # DWARF from distributed commands while retaining symbols for stacks/profiles.
 override CANONICAL_GO_BUILD_FLAGS := -trimpath -buildvcs=false -ldflags=-w
-QUICK_CHECK_TARGETS := vet unit build mod-check artifact-representation-check installed-tag-compile-check platform-installed-compile-check release-operation-compile-check installation-native-compile-check network-preparation-compile-check network-signing-compile-check quic-go-source-test connection-limits-check
+QUICK_CHECK_TARGETS := vet unit build mod-check artifact-representation-check installed-tag-compile-check platform-installed-compile-check release-operation-compile-check installation-native-compile-check network-preparation-compile-check network-signing-compile-check quic-go-source-test connection-limits-check join-limits-check
 
 ifeq ($(OS),Windows_NT)
 HEADLESS_ARTIFACT_SHELL ?= C:/Program Files/Git/bin/bash.exe
@@ -300,6 +300,11 @@ node-join-check:
 	@test "$(HEADLESS_GOOS)" = linux || (echo "node-join-check requires Linux"; exit 2)
 	$(TEST_CLOCK_RUNNER) sh ./scripts/node/run-join-native.sh -timeout=3m
 
+.PHONY: join-limits-check
+join-limits-check:
+	go vet -tags join_limits ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/join
+	go test -short -count=1 -tags join_limits ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/join
+
 .PHONY: connection-limits-check
 connection-limits-check:
 	go vet -tags connection_limits ./internal/domain/connection ./internal/domain/connection/transfer
@@ -337,6 +342,7 @@ check: check-core
 
 .PHONY: check-core check-core-static
 check-core: check-core-static
+	go test -race -count=1 -tags join_limits ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/join
 	$(MAKE) --output-sync=target clocked-unit
 	$(MAKE) --output-sync=target e2e
 ifeq ($(HEADLESS_GOOS),linux)

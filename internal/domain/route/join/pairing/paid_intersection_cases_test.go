@@ -12,6 +12,46 @@ func writeGrant(t *testing.T, p *fundedPair, dir int, end uint64) {
 	}
 }
 
+// Pair-side oracle for the holder's delayed offer trace. There is no
+// cross-package test connection or assumption that an output was applied.
+func TestFundedDelayedHolderOffer(t *testing.T) {
+	for x := range 2 {
+		y := 1 - x
+		p := newFundedPair(32<<20, 32<<20)
+		d := &p.flow[x]
+		for i, n := range []uint64{65536, 65536, 65536, 65472} {
+			if !p.frame(x, n) || !p.forward(x) {
+				t.Fatal("frame", i)
+			}
+			if i == 1 && (d.ingress != 131104 || !p.cover(x, 393248, 393248) || !p.offer(x, 393248, 262144)) {
+				t.Fatal("early sender offer")
+			}
+			if _, _, end := p.progress(x); end != 0 {
+				t.Fatal("premature grant")
+			}
+		}
+		if d.ingress != 262144 || !p.request(x) || p.request(x) {
+			t.Fatal("request count")
+		}
+		p.progress(x)
+		if !d.relayed || !p.offer(y, 262144, 393248) {
+			t.Fatal("late receiver offer")
+		}
+		if _, _, end := p.progress(x); end != 393248 {
+			t.Fatal("grant", end)
+		}
+		writeGrant(t, p, x, 393248)
+		p.progress(x)
+		if p.selectGrant(x) != 0 || p.frame(x, 1) || !p.deliver(x, 393248) || p.frame(x, 1) {
+			t.Fatal("duplicate grant or use before application")
+		}
+		if !p.applyGrant(x) || d.demand || d.body() != 65536 || p.flow[y].ingress != 0 ||
+			p.feedback[x] != 72 || p.feedback[y] != 48 {
+			t.Fatal("application or feedback", p.feedback)
+		}
+	}
+}
+
 func TestFundedPairSymmetry(t *testing.T) {
 	if newFundedPair(606207, 606208) != nil || newFundedPair(606208, 606207) != nil {
 		t.Fatal("funded only one side")

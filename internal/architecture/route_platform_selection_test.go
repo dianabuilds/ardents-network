@@ -11,26 +11,50 @@ import (
 // The shared channel has no native mechanism. Check actual Go file selection,
 // including tests: a passing suite must not silently omit an inherited OS file.
 func TestSuccessorRouteChannelRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
-	directory := path.Join(repositoryRoot(t), "internal/domain/route/channel")
+	checkJoinProfiles(t, "channel", "join_capacity_serving.go",
+		"join_capacity.go", "join_capacity_test.go", "join_feedback.go",
+		"join_frame.go", "join_frame_test.go", "join_relay.go", "join_relay_test.go")
+}
+
+// All shared sources must be present on every target in both profiles.
+// Only the exact isolated files and their serving counterpart can differ.
+func checkJoinProfiles(t *testing.T, pkg, serving string, isolated ...string) {
+	t.Helper()
+	directory := path.Join(repositoryRoot(t), "internal/domain/route", pkg)
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
+	exclusive := map[string]bool{serving: false}
+	for _, name := range isolated {
+		exclusive[name] = true
+	}
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") {
 			continue
 		}
-		for _, target := range []string{"windows", "linux"} {
-			profile := build.Default
-			profile.GOOS, profile.GOARCH, profile.CgoEnabled = target, "amd64", false
-			selected, err := profile.MatchFile(directory, entry.Name())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !selected {
-				t.Errorf("portable channel source %s excluded on %s", entry.Name(), target)
+		limited, specific := exclusive[name]
+		delete(exclusive, name)
+		for _, target := range []string{"windows", "linux", "darwin"} {
+			for _, tagged := range []bool{false, true} {
+				profile := build.Default
+				profile.GOOS, profile.GOARCH, profile.CgoEnabled = target, "amd64", false
+				if tagged {
+					profile.BuildTags = []string{"join_limits"}
+				}
+				selected, err := profile.MatchFile(directory, name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if selected != (!specific || tagged == limited) {
+					t.Errorf("%s/%s on %s join_limits=%t selected=%t", pkg, name, target, tagged, selected)
+				}
 			}
 		}
+	}
+	for name := range exclusive {
+		t.Errorf("missing %s/%s", pkg, name)
 	}
 }
 
@@ -54,28 +78,7 @@ func TestSuccessorRouteRoleRulesRunOnWindowsAndLinux(t *testing.T) {
 // Prefix consumes retained facts and actual portable adapters. Durable roots
 // belong to selection/Admission, not to its physical generation or borrowers.
 func TestSuccessorRoutePrefixRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
-	directory := path.Join(repositoryRoot(t), "internal/domain/route/prefix")
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") {
-			continue
-		}
-		for _, target := range []string{"windows", "linux"} {
-			profile := build.Default
-			profile.GOOS, profile.GOARCH, profile.CgoEnabled = target, "amd64", false
-			selected, err := profile.MatchFile(directory, name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !selected {
-				t.Errorf("portable Prefix source %s excluded on %s", name, target)
-			}
-		}
-	}
+	checkJoinProfiles(t, "prefix", "join_opening_serving.go", "join_opening_limits.go", "join_opening_limits_test.go")
 }
 
 // Receiving pairing/relay opens no durable root and owns no native mechanism.

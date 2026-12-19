@@ -55,7 +55,7 @@ func (s *Session) outputHeldLocked() uint64 {
 }
 
 func (s *Session) availableLocked() uint64 {
-	return s.limit - s.used - s.outputHeldLocked()
+	return s.limit - s.used - s.outputHeldLocked() - s.joins.reserved()
 }
 
 func (s *Session) paidFrameBlockedLocked() *paidFrameBlocked {

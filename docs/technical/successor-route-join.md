@@ -423,6 +423,47 @@ The bounded console exposes no raw Application byte operation or Service
 success. Unsupported platforms refuse before opening Route roots. Private pair
 intent stays local; diagnostics contain fixed operation/phase/outcome only.
 
+## Isolated holder admission
+
+The `join_limits` build profile exercises the local resource decision from
+[ADR-0143](../adr/0143-separate-receive-limits-replay-and-paid-join.md)
+before an Endpoint opens a dependent lane. `Acquisition.Join` calls
+`JoinBorrow.OpenChannel`. The original Source or Responder enters
+`Prefix.openJoinChannel` and reserves before `openRoleLane` and
+`presentRoleLane`. The serving build keeps its control hold here and
+its negotiated receive reservation after presentation. Even a successful
+isolated reservation returns an explicit edition refusal before OPEN.
+There is no fallback to the serving handshake.
+
+Each reservation binds the actual Interior Session to the Entry child
+that carries it. Under the side, Interior and Entry locks, reserve both
+directions, protected control, Forwarding CREDIT and concurrent parent
+work. Check the shared queue separately. The physical windows and control
+queues already belong to the Prefix. Count remaining parent buffers once,
+327,744 bytes per JOIN and the 204,896-byte Stock slot on the issuing
+Source. No loan is assumed. A Responder with two sides needs 3,915,952
+bytes. The third exceeds 4 MiB by 49,392 bytes. Unclassified children
+cannot use this isolated reservation. Refusal releases partial holds.
+Original setup cleanup retains the Stock dependency through the last
+ticket return. Only unspent coverage returns to the same parent.
+
+At the component boundary, the dedicated denomination is a projection
+before spend. Tickets convert each validated physical charge once,
+retain packing slack through settlement and keep feedback outside the
+complete-frame counter. The holder accepts a grant only on its original
+generation. The bounded trace keeps feedback slots charged without
+reuse. A separate Forwarding operation copies exactly one already
+verified opaque body into supplied staging and waits for whole-body
+credit before physical output. A short read cannot create a new frame.
+
+These checks do not run an S handshake, authenticate a peer, consume Stock
+or start Service traffic. The holder tests supply charge events and
+authenticated control inputs. The pair's grant selection remains a model.
+Binding the actual readers to frame lengths, nested TLS writers to charges,
+funding and control reuse to their ordered events, and both RESULTs to
+the paid pair remains open. No end-to-end memory peak, Carrier, performance
+or activation claim follows from this profile.
+
 ## Isolated accounting model
 
 [ADR-0143](../adr/0143-separate-receive-limits-replay-and-paid-join.md)

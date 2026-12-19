@@ -34,6 +34,15 @@ use `go test -race -tags connection_limits -run '^TestLimited' -count=10 ./inter
 The profile exercises decoded records only and grants no serving or
 installed qualification.
 
+`make join-limits-check` runs vet and short tests with `-tags join_limits`
+for Route channel, Prefix and holder JOIN in quick-check and check-core.
+The full check-core also runs those packages with the tag and race detector.
+The tag stops the holder before a dependent OPEN even after successful
+local reservation. Run `go test -race -tags join_limits -count=10 -run '^TestJoinLimit' ./internal/domain/route/channel ./internal/domain/route/prefix`
+for the isolated cases. `TestFundedDelayedHolderOffer` in
+`internal/domain/route/join/pairing` is a separate model check.
+The untagged profile keeps the serving handshake.
+
 ## Direct network commands on Linux
 
 `make direct-network-check` runs the pinned canonical CLI as direct Source and
