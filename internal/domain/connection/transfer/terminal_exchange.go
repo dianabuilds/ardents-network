@@ -13,6 +13,7 @@ type terminalExchange struct {
 	generation                               uint64
 	localClosed, remoteClosed                bool
 	remoteTerminalCurrent                    bool
+	independentReceipt                       bool // Only the isolated limit-aware writer can be blocked by peer credit.
 	localOffset, remoteOffset                uint64
 	terminalWriting, terminalWritten         bool
 	receiptWriting, receiptWritten           bool
@@ -84,22 +85,18 @@ func (x *terminalExchange) receiveAcknowledgement(value wire.Acknowledgement) er
 // serialized all accepted Data. There is at most one active physical writer.
 // Receipt and confirmation may arrive while its matching write is in progress.
 func (x *terminalExchange) beginWrite(sentNext, receiveNext uint64, pendingSize int) (*terminalWrite, error) {
-	// Preserve the original all-DATA gate for the serving writer.
-	if x.active == nil && x.localClosed && !x.terminalWritten && sentNext != x.localOffset {
-		return nil, nil
-	}
-	return x.beginReadyControl(sentNext, receiveNext, pendingSize)
-}
-
-// A blocked local final offset does not make an independently retained
-// peer Terminal ineligible for its receipt.
-func (x *terminalExchange) beginReadyControl(sentNext, receiveNext uint64, pendingSize int) (*terminalWrite, error) {
 	if x.active != nil {
 		return nil, errors.New("terminal control writer already retained")
 	}
+	localPending := x.localClosed && !x.terminalWritten
+	// Keep the serving writer's original DATA gate. With independent
+	// limits a blocked local end must still allow the peer's receipt.
+	if localPending && sentNext != x.localOffset && !x.independentReceipt {
+		return nil, nil
+	}
 	var record wire.StreamRecord
 	switch {
-	case x.localClosed && !x.terminalWritten && sentNext == x.localOffset:
+	case localPending && sentNext == x.localOffset:
 		record.Terminal = &wire.Terminal{AttachmentGeneration: x.generation, Offset: x.localOffset}
 	case x.remoteTerminalCurrent && !x.receiptWritten && pendingSize == 0 && receiveNext == x.remoteOffset:
 		// The receipt advances the peer's replay base. Deferred bytes

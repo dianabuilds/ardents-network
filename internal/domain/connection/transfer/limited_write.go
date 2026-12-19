@@ -41,7 +41,7 @@ func (f *LimitedFlow) Admit() (*LimitedWrite, error) {
 		w.Record.Data, w.data, w.payload = data, ticket, data.Payload
 		s.lastWasDataACK = false
 	default:
-		t, err := s.terminal.beginReadyControl(s.send.next, s.receive.next, 0)
+		t, err := s.terminal.beginWrite(s.send.next, s.receive.next, 0)
 		if err != nil || t == nil {
 			return nil, err
 		}

@@ -65,6 +65,7 @@ func NewLimitedFlow(sendBound, receiveBound uint64, continuous bool) (*LimitedFl
 		return nil, err
 	}
 	s.receive.data = make([]byte, logicalQueueLimit)
+	s.terminal.independentReceipt = true
 	return &LimitedFlow{state: s}, nil
 }
 
