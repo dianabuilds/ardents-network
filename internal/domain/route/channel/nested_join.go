@@ -16,10 +16,11 @@ import (
 )
 
 type nestedStream struct {
-	conn          net.Conn
-	lane          *Lane
-	input, output []byte
-	joining       bool
+	conn                          net.Conn
+	lane                          *Lane
+	input, output                 []byte
+	creditEnd                     time.Time
+	interruptDone, awaitingCredit bool
 }
 
 // BindNested takes exclusive use of an established data TLS stream for
@@ -64,6 +65,7 @@ func (r *JoinReservation) BindNested(secured *tls.Conn) error {
 	for i, leg := range []*Lane{l, r.child} {
 		leg.s.joins.nested = &nestedAccount{lane: leg, owner: r, level: i + 1, incoming: joinPromise(joinWindow)[i+1], receipts: make([]uint16, 0, nestedPieces)}
 	}
+	go r.watchNested(r.nested)
 	return nil
 }
 
@@ -84,41 +86,86 @@ func (r *JoinReservation) readyNested(input bool) error {
 	return nil
 }
 
-// A cancellation wakes a blocked lower read or credit wait on this
-// original lane. Join the interruption before giving up the ticket.
-func (r *JoinReservation) watchNested(l *Lane) func() {
-	watch := func(ctx context.Context) func() {
-		done := make(chan struct{})
-		stop := context.AfterFunc(ctx, func() {
-			defer close(done)
-			l.s.mu.Lock()
-			l.stopLocked(context.Cause(ctx))
-			l.s.mu.Unlock()
-		})
-		return func() {
-			if !stop() {
-				<-done
+// One watcher lives for the binding, including the interval after the
+// payload tickets return when a CREDIT can still own a physical writer.
+func (r *JoinReservation) watchNested(n *nestedStream) {
+	var cause error
+	select {
+	case <-r.ctx.Done():
+		cause = context.Cause(r.ctx)
+	case <-r.caller.Done():
+		cause = context.Cause(r.caller)
+	case <-n.lane.ctx.Done():
+		cause = context.Cause(n.lane.ctx)
+	}
+
+	r.lock()
+	r.stopNestedLocked(cause)
+	// Interior propagates its own active DATA or enclosed CREDIT down
+	// the original TLS stack. Entry can also own an independent CREDIT.
+	inner := n.lane.interruptOutputLocked()
+	var outer *outputDeadline
+	if r.entry.active == r.child && r.entry.activeKind == ardp.KindCredit {
+		outer = r.child.boundSelectedOutputLocked(n.creditEnd)
+	}
+	r.unlock()
+
+	// Deadline effects may block or re-enter the lower Session. A
+	// failed interruption must retire the original physical owner.
+	for _, d := range []*outputDeadline{outer, inner} {
+		if d != nil {
+			s := d.lane.s
+			if _, err := s.applyOutputDeadline(d); err != nil {
+				s.Retire(err)
 			}
 		}
 	}
-	a, b := watch(r.ctx), watch(r.caller)
-	return func() { a(); b() }
+	r.lock()
+	defer r.unlock()
+	n.interruptDone = true
+	r.releaseJoined()
+}
+
+// The first stop fixes the cleanup horizon. Do not change the shared
+// child's read deadline, write horizon or future cleanup allowance.
+func (r *JoinReservation) stopNestedLocked(cause error) {
+	n := r.nested
+	if !n.creditEnd.IsZero() {
+		return
+	}
+	n.creditEnd = MinDeadline(n.lane.end, time.Now().Add(time.Second))
+	if n.lane.cleanupEnd.IsZero() {
+		n.lane.cleanupEnd = n.creditEnd
+	}
+	n.lane.stopLocked(cause)
+	r.child.signalLocked()
+}
+
+// An earned CREDIT may be waiting for a turn at the first stop. It must
+// keep the same bound when it becomes active. Called under Session.mu.
+func (c *joinCapacity) creditDeadline(l *Lane) time.Time {
+	if c.nestedLane(l) {
+		if end := c.nested.owner.nested.creditEnd; !end.IsZero() {
+			return MinDeadline(l.end, end)
+		}
+	}
+	return l.end
 }
 
 // joiningCredit runs after the last data ticket. CREDIT can still be
 // using the original enclosing writer. Recheck both owners on return.
 func (r *JoinReservation) joiningCredit() bool {
-	if r.nested.joining {
+	if r.nested.awaitingCredit {
 		return true
 	}
 	for _, l := range []*Lane{r.nested.lane, r.child} {
 		if done := l.creditDone; done != nil {
-			r.nested.joining = true
+			r.nested.awaitingCredit = true
 			go func() {
 				<-done
 				r.lock()
 				defer r.unlock()
-				r.nested.joining = false
+				r.nested.awaitingCredit = false
 				r.releaseJoined()
 			}()
 			return true
@@ -213,7 +260,6 @@ func (r *JoinReservation) WriteNested(body []byte) error {
 	raw := stream.output[:size]
 	err := ardp.EncodeBytesInPlace(raw, 1, true)
 	copy(raw[ardp.HeaderSize:], body)
-	join := r.watchNested(stream.lane)
 	if err == nil {
 		err = r.waitNestedCredit(stream.lane, size)
 	}
@@ -227,7 +273,6 @@ func (r *JoinReservation) WriteNested(body []byte) error {
 			err = ErrJoinCapacity
 		}
 		r.unlock()
-		join()
 		clear(raw)
 		return errors.Join(err, r.ctx.Err(), r.caller.Err(), f.Cancel())
 	}
@@ -249,7 +294,6 @@ func (r *JoinReservation) WriteNested(body []byte) error {
 	if n != len(raw) && err == nil {
 		err = io.ErrShortWrite
 	}
-	join()
 
 	r.lock()
 	defer r.unlock()
@@ -284,7 +328,6 @@ func (r *JoinReservation) ReadNested(dst []byte) (int, error) {
 	remaining := d.allowed - d.position
 	r.unlock()
 
-	join := r.watchNested(stream.lane)
 	header := stream.input[:ardp.HeaderSize]
 	_, err := io.ReadFull(stream.conn, header)
 	size := uint64(binary.BigEndian.Uint32(header[12:])) + ardp.HeaderSize
@@ -294,7 +337,6 @@ func (r *JoinReservation) ReadNested(dst []byte) (int, error) {
 	if err == nil {
 		_, err = io.ReadFull(stream.conn, stream.input[ardp.HeaderSize:size])
 	}
-	join()
 	if err == io.EOF {
 		err = io.ErrUnexpectedEOF
 	}

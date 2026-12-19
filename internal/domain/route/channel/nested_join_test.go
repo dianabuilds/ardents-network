@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"os"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,10 +33,19 @@ type physicalSide struct {
 
 func nestedSides(t *testing.T, wrap func(net.Conn) net.Conn) [2]*physicalSide {
 	t.Helper()
+	return nestedSidesAt(t, 0, wrap)
+}
+
+func nestedSidesAt(t *testing.T, wrapped int, wrap func(net.Conn) net.Conn) [2]*physicalSide {
+	t.Helper()
 	end := time.Now().Add(time.Minute)
 	a, b := net.Pipe()
 	if wrap != nil {
-		a = wrap(a)
+		if wrapped == 0 {
+			a = wrap(a)
+		} else {
+			b = wrap(b)
+		}
 	}
 	sides := [2]*physicalSide{{}, {}}
 	parent := func(q *Budget, conn net.Conn) *Session {
@@ -207,12 +218,163 @@ func (g *nestedGate) Write(body []byte) (int, error) {
 	return g.Conn.Write(body)
 }
 
+// Pause only the peer's next Read after it has accepted an Entry header.
+// The writer remains the real, deadline-sensitive pipe. Never reopen the
+// reader to make the operation or its physical join complete.
+type nestedPausedReader struct {
+	net.Conn
+	pause           bool
+	blocked, resume chan struct{}
+}
+
+func (c *nestedPausedReader) Read(b []byte) (int, error) {
+	if c.pause {
+		c.pause = false
+		close(c.blocked)
+		<-c.resume
+	}
+	return c.Conn.Read(b)
+}
+
+func blockedNestedSides(t *testing.T, sender int) (*physicalSide, *physicalSide, <-chan struct{}) {
+	t.Helper()
+	c := &nestedPausedReader{blocked: make(chan struct{}), resume: make(chan struct{})}
+	sides := nestedSidesAt(t, 1-sender, func(peer net.Conn) net.Conn { c.Conn = peer; return c })
+	t.Cleanup(func() { close(c.resume) })
+	// Both readers are already inside the pipe waiting for a header.
+	synctest.Wait()
+	c.pause = true
+	return sides[sender], sides[1-sender], c.blocked
+}
+
+func checkNestedReturn(t *testing.T, p *physicalSide) {
+	t.Helper()
+	p.r.ReleaseJoined()
+	p.r.ReleaseJoined()
+	synctest.Wait()
+	if p.q.used != 3588208 || p.interior.joins.live != 3878418 || p.entry.joins.live != 5060124 ||
+		p.entry.outputHeldLocked() != 0 || p.interior.outputHeldLocked() != 0 ||
+		p.r.flow[0].active != nil || p.r.flow[0].position != 0 || p.r.flow[1].position != 0 {
+		t.Fatal("wrong settlement or sibling coverage", p.q.used, p.interior.joins.live, p.entry.joins.live)
+	}
+}
+
+func nestedSynctest(t *testing.T, name string, run func(*testing.T)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) { synctest.Test(t, run) })
+}
+
+func TestJoinLimitNestedBlockedData(t *testing.T) {
+	for sender := range 2 {
+		for _, cancel := range []bool{false, true} {
+			for _, size := range []int{1, 65536} {
+				nestedSynctest(t, fmt.Sprintf("sender%d/%d/cancel%t", sender, size, cancel), func(t *testing.T) {
+					p, _, blocked := blockedNestedSides(t, sender)
+					done := make(chan error, 1)
+					go func() { done <- p.r.WriteNested(make([]byte, size)) }()
+					<-blocked
+					synctest.Wait()
+					if !p.entry.writing || !p.interior.writing || p.q.used != 3977632 || p.r.flow[0].active == nil {
+						t.Fatal("missing active writers")
+					}
+					start := time.Now()
+					if cancel {
+						p.cancel()
+					} else {
+						p.r.Release()
+					}
+					err := <-done
+					elapsed := time.Since(start)
+					t.Logf("DATA sender=%d size=%d cancel=%t elapsed=%v", sender, size, cancel, elapsed)
+					checkNestedReturn(t, p)
+					if !errors.Is(err, os.ErrDeadlineExceeded) || cancel && !errors.Is(err, context.Canceled) || !errors.Is(p.child.physicalErr, os.ErrDeadlineExceeded) {
+						t.Errorf("lost cause: %v, Entry %v", err, p.child.physicalErr)
+					}
+					want := joinAmounts{17, 55, 93}
+					if size == 65536 {
+						want = joinAmounts{65552, 16294, 16332}
+					}
+					if got := (joinAmounts{p.base[0] - p.r.gross, p.interior.used - p.base[1], p.entry.used - p.base[2]}); got != want {
+						t.Errorf("charges %v want %v", got, want)
+					}
+					if elapsed != 0 {
+						t.Errorf("DATA interruption took %v", elapsed)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestJoinLimitNestedBlockedCredit(t *testing.T) {
+	for sender := range 2 {
+		for _, mode := range []string{"release", "earlier", "cancel"} {
+			nestedSynctest(t, fmt.Sprintf("sender%d/%s", sender, mode), func(t *testing.T) {
+				p, peer, blocked := blockedNestedSides(t, sender)
+				want := time.Second
+				if mode == "earlier" {
+					want = 250 * time.Millisecond
+					requireCover(t, p.child.Bound(time.Now().Add(want)))
+				}
+				requireCover(t, peer.r.WriteNested(make([]byte, 33000)))
+				<-blocked
+				synctest.Wait()
+				if p.child.creditDone == nil || p.entry.joins.nested.control[0] != 20 || !p.entry.activeControl || p.entry.active != p.child {
+					t.Fatal("missing selected CREDIT")
+				}
+				start := time.Now()
+				readEnd := p.child.readEnd
+				var joined <-chan struct{}
+				if mode == "cancel" {
+					// No payload ticket or Release can drive this interruption.
+					joined = p.child.creditDone
+					p.cancel()
+				} else {
+					done := make(chan struct{})
+					joined = done
+					go func() { p.r.ReleaseJoined(); close(done) }()
+				}
+				synctest.Wait()
+				p.r.lock()
+				p.q.mu.Lock()
+				if p.r.released || p.q.used != 3977632 || p.entry.stopped || p.child.closed || !p.child.readEnd.Equal(readEnd) {
+					t.Error("early release or shared read interruption")
+				}
+				p.q.mu.Unlock()
+				p.r.unlock()
+				if mode != "cancel" {
+					time.Sleep(want / 2)
+					p.r.Release()
+				}
+				<-joined
+				elapsed := time.Since(start)
+				t.Logf("CREDIT sender=%d mode=%s elapsed=%v", sender, mode, elapsed)
+				checkNestedReturn(t, p)
+				if p.entry.used-p.base[2] != 33264 || p.interior.used-p.base[1] != 33130 || p.base[0] != p.r.gross {
+					t.Error("credit charges", p.entry.used-p.base[2], p.interior.used-p.base[1])
+				}
+				if !errors.Is(p.child.creditErr, os.ErrDeadlineExceeded) || !errors.Is(p.child.physicalErr, os.ErrDeadlineExceeded) {
+					t.Errorf("lost CREDIT failure: %v, physical %v", p.child.creditErr, p.child.physicalErr)
+				}
+				if elapsed != want {
+					t.Errorf("CREDIT interruption took %v want %v", elapsed, want)
+				}
+			})
+		}
+	}
+}
+
 type nestedDeadline struct {
 	net.Conn
-	failure error
+	failure          error
+	applying, finish chan struct{}
 }
 
 func (c *nestedDeadline) SetWriteDeadline(end time.Time) error {
+	if c.applying != nil && time.Until(end) <= time.Second {
+		close(c.applying)
+		<-c.finish
+	}
 	if c.failure != nil {
 		return c.failure
 	}
@@ -295,6 +457,35 @@ func TestJoinLimitNestedCreditReturn(t *testing.T) {
 		if p.q.used != 3588208 || p.entry.used-p.base[2] != 33016+3*76+20 {
 			t.Fatal("credit settlement", p.q.used, p.entry.used-p.base[2])
 		}
+	})
+}
+
+func TestJoinLimitNestedDeadlineJoin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &nestedGate{}
+		d := &nestedDeadline{Conn: g, applying: make(chan struct{}), finish: make(chan struct{})}
+		sides := nestedSides(t, func(c net.Conn) net.Conn { g.Conn = c; return d })
+		p, peer := sides[0], sides[1]
+		entered := make(chan struct{})
+		g.entered, g.resume = entered, make(chan struct{})
+		requireCover(t, peer.r.WriteNested(make([]byte, 33000)))
+		<-entered
+		p.r.Release()
+		<-d.applying
+		// A pending physical deadline must not hold either parent lock.
+		ticket, err := p.neighbor.SelectSend(1)
+		requireCover(t, err)
+		requireCover(t, ticket.Cancel())
+		close(g.resume)
+		synctest.Wait()
+		if p.child.creditDone != nil || p.r.released || p.q.used != 3977632 {
+			t.Error("reservation did not outlive its deadline effect")
+		}
+		close(d.finish)
+		checkNestedReturn(t, p)
+		ticket, err = p.neighbor.SelectSend(65536)
+		requireCover(t, err)
+		requireCover(t, ticket.Cancel())
 	})
 }
 

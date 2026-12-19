@@ -251,7 +251,7 @@ func (r *JoinReservation) Release() {
 	r.closed = true
 	r.retiring = true
 	if r.nested != nil && !r.released {
-		r.nested.lane.stopLocked(net.ErrClosed)
+		r.stopNestedLocked(net.ErrClosed)
 	}
 	r.releaseJoined()
 }
@@ -269,7 +269,7 @@ func (r *JoinReservation) releaseJoined() {
 	if !r.retiring || r.released || r.flow[0].active != nil || r.flow[1].active != nil {
 		return
 	}
-	if r.nested != nil && r.joiningCredit() {
+	if r.nested != nil && (!r.nested.interruptDone || r.joiningCredit()) {
 		return
 	}
 	r.released = true

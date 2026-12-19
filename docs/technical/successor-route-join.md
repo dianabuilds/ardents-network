@@ -507,8 +507,18 @@ credit before entering TLS. Each record also checks downstream credit
 before taking the Interior turn. One bounded call splits JOIN plaintext
 at 16,256 bytes. The ordinary writers move each actual charge from the
 original selection to physical admission at its own level. A failed
-record keeps started debits and restores only unstarted amounts. Closing
-waits for data tickets and pending CREDIT writers before returning holds.
+record keeps started debits and restores only unstarted amounts.
+
+Cancellation or release seals the dedicated lane and interrupts active
+payload output through the original TLS layers. A watcher remains through
+the binding even when no data ticket is live. It bounds selected CREDIT
+at the earlier of its original deadline and one second from the first
+stop. This covers both an enclosed Interior return and an independent
+Entry return. The latter keeps the shared lane's read deadline unchanged.
+Take the exact active writer under the accounting locks and apply its
+deadline outside them. Return holds only after the deadline effects,
+data tickets and pending CREDIT writers have completed. A physical timeout
+retains the original failure and started charges.
 
 The two Session readers debit incoming frames at their actual lengths.
 Each retains up to floor(262,144 / 17) unsigned 16-bit lengths for input

@@ -666,18 +666,23 @@ func (l *Lane) boundControlOutput(end time.Time) error {
 	l.s.mu.Lock()
 	l.writeEnd = MinDeadline(l.end, end)
 	l.signalLocked()
+	deadline := l.boundSelectedOutputLocked(end)
+	l.s.mu.Unlock()
+	_, err := l.s.applyOutputDeadline(deadline)
+	return err
+}
+
+// Retain just the currently selected turn. Its owner applies the physical
+// deadline outside the lock, independent of any future use of this lane.
+func (l *Lane) boundSelectedOutputLocked(end time.Time) *outputDeadline {
 	if l.s.stopped || l.s.ctx.Err() != nil || l.s.active != l {
-		l.s.mu.Unlock()
 		return nil
 	}
 	l.s.activeEnd = MinDeadline(l.s.activeEnd, end)
 	l.s.activeDeadline.cutoff = MinDeadline(l.s.activeDeadline.cutoff, end)
 	l.s.activeDeadline.end = MinDeadline(l.s.activeDeadline.end, end)
 	l.s.activeDeadline.control = l.s.activeControl || l.s.activeKind == ardp.KindCredit
-	deadline := l.retainOutputDeadlineLocked()
-	l.s.mu.Unlock()
-	_, err := l.s.applyOutputDeadline(deadline)
-	return err
+	return l.retainOutputDeadlineLocked()
 }
 
 // A nested lane decides whether its own deadline effect reached physical I/O.
@@ -854,7 +859,7 @@ func (l *Lane) frameDeadline(f ardp.Frame, terminal bool) time.Time {
 		return MinDeadline(l.cleanupEnd, l.s.end)
 	}
 	if f.Kind == ardp.KindCredit || f.Kind == ardp.KindForwardingCredit {
-		return l.end
+		return l.s.joins.creditDeadline(l)
 	}
 	if f.Kind == ardp.KindOpen {
 		return MinDeadline(l.openEnd, l.writeEnd)

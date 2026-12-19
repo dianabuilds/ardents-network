@@ -5,10 +5,13 @@ package channel
 import (
 	"io"
 	"net"
+	"time"
 )
 
 // The serving edition retains its original selected-output accounting.
 type joinCapacity struct{}
+
+func (joinCapacity) creditDeadline(l *Lane) time.Time { return l.end }
 
 func (*Lane) waitEnclosingCredit(int) error { return nil }
 
