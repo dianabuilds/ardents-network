@@ -3,34 +3,66 @@
 package connection
 
 import (
+	"errors"
+	"io"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/transfer"
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 )
 
-func (s *limitedState) detach() {
-	if !s.detached {
+// The first final cause survives cleanup and wakes both Application calls.
+// Outstanding physical tickets still have to finish or be rejected.
+func (s *limitedState) stop(cause error) error {
+	if s.stopErr == nil {
+		s.stopErr = cause
+		s.episode.Stop()
+		s.signal()
+	}
+	return s.stopErr
+}
+
+// The Reader still has a deadline after local installation until the
+// Publisher confirms. A late record cannot clear an expired episode.
+func (s *limitedState) recoveryError() error {
+	if d := s.episode.Deadline(); !d.IsZero() && !time.Now().Before(d) {
+		return s.stop(transfer.ErrRecoveryExhausted)
+	}
+	return s.stopErr
+}
+
+func (s *limitedState) detach() error {
+	if !s.detached && s.stopErr == nil {
 		s.detached = true
-		if s.episode.Start(s.flow.Generation(), time.Now()) != nil {
-			s.stopped = true
+		// A waiting write has borrowed no replay bytes. Release any unused
+		// expansion and recheck the new replay base after installation.
+		if !s.send.used {
+			s.send.release()
+		}
+		if err := s.episode.Start(s.flow.Generation(), time.Now()); err != nil {
+			return s.stop(err)
+		}
+		if !s.episode.CanRetry(time.Now()) {
+			return s.stop(transfer.ErrRecoveryExhausted)
 		}
 		s.signal()
 	}
+	return s.stopErr
 }
 
 func (s *limitedState) Detach(generation uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.live(generation) {
-		return transfer.ErrIntegrity
+	if err := s.recordError(generation); err != nil {
+		return err
 	}
-	s.detach()
-	return nil
+	return s.detach()
 }
 
-func (s *limitedState) joined() bool {
-	return s.reader == nil && s.writer == nil && !s.reading && !s.writing && !s.selecting
+// Only record actors cross the mutex with a loan from this Attachment.
+// A parked Application call owns its caller's slice and no ring span.
+func (s *limitedState) recordsJoined() bool {
+	return s.reader == nil && s.writer == nil && !s.selecting
 }
 
 // Reader chooses the next proposal (offered == 0). Publisher retains
@@ -39,7 +71,10 @@ func (s *limitedState) BeginReplacement(offered uint64) (*transfer.RecoveryTicke
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var empty transfer.ReplayOffsets
-	if s.stopped || !s.detached || !s.joined() || s.proposal != nil {
+	if err := s.recoveryError(); err != nil {
+		return nil, empty, err
+	}
+	if !s.detached || !s.recordsJoined() || s.proposal != nil {
 		return nil, empty, transfer.ErrIntegrity
 	}
 	var err error
@@ -52,6 +87,9 @@ func (s *limitedState) BeginReplacement(offered uint64) (*transfer.RecoveryTicke
 		return nil, empty, transfer.ErrIntegrity
 	}
 	if err != nil {
+		if errors.Is(err, transfer.ErrRecoveryExhausted) {
+			s.stop(err)
+		}
 		return nil, empty, err
 	}
 	return s.proposal, s.flow.Offsets(), nil
@@ -64,16 +102,23 @@ func (s *limitedState) Reject(t *transfer.RecoveryTicket, cause error) error {
 		return transfer.ErrIntegrity
 	}
 	s.proposal = nil
-	return s.episode.Reject(t, cause)
+	err := s.episode.Reject(t, cause)
+	if !s.episode.CanRetry(time.Now()) {
+		s.stop(transfer.ErrRecoveryExhausted)
+	}
+	return err
 }
 
 // The Attachment authenticates the peer and rechecks original authority
 // outside this component. Check both ranges before responding and again
 // at installation. Retain failed proposals through joined rejection.
 func (s *limitedState) check(t *transfer.RecoveryTicket, p wire.Continuity) error {
-	if s.stopped || !s.detached || t == nil || s.proposal != t || p.Role == s.role ||
-		p.Role != wire.RoleInitiator && p.Role != wire.RolePublisher || p.AttachmentGeneration != t.Generation() || !time.Now().Before(t.Deadline()) {
+	if !s.detached || t == nil || s.proposal != t || p.Role == s.role ||
+		p.Role != wire.RoleInitiator && p.Role != wire.RolePublisher || p.AttachmentGeneration != t.Generation() {
 		return transfer.ErrIntegrity
+	}
+	if err := s.recoveryError(); err != nil {
+		return err
 	}
 	return s.flow.CheckReplacement(p)
 }
@@ -91,6 +136,9 @@ func (s *limitedState) InstallReplacement(t *transfer.RecoveryTicket, p wire.Con
 		return err
 	}
 	if err := s.flow.Install(s.episode, t, p, reader); err != nil {
+		if errors.Is(err, transfer.ErrRecoveryExhausted) {
+			s.stop(err)
+		}
 		return err
 	}
 	s.detached = false
@@ -107,10 +155,8 @@ func (s *limitedState) Retire() bool {
 	if s.flow == nil {
 		return false
 	}
-	s.stopped = true
-	s.episode.Stop()
-	s.signal()
-	if !s.joined() || s.proposal != nil {
+	s.stop(io.ErrClosedPipe)
+	if !s.recordsJoined() || s.reading || s.writing || s.proposal != nil {
 		return false
 	}
 	s.flow.Retire()

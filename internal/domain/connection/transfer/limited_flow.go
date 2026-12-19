@@ -38,6 +38,13 @@ type LimitedProgress struct {
 	peer LimitReport
 }
 
+// AdvancedFrom includes a strictly larger authenticated limit on the
+// same Attachment. An initial or replacement report only establishes
+// the binding. A limit never changes the retained byte offset.
+func (p LimitedProgress) AdvancedFrom(before LimitedProgress) bool {
+	return p.Progress != before.Progress || p.peer.Generation == before.peer.Generation && p.peer.Limit > before.peer.Limit
+}
+
 func (f *LimitedFlow) Progress() LimitedProgress {
 	return LimitedProgress{f.state.Progress(), f.peer}
 }

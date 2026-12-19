@@ -4,6 +4,7 @@ package connection
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"testing"
@@ -121,12 +122,289 @@ func TestLimitedShortRecordAndDeadline(t *testing.T) {
 			t.Fatal("partial read retained")
 		}
 		time.Sleep(15 * time.Second)
-		limitedRefusal(t, s.InstallReplacement(ticket, wire.Continuity{AttachmentGeneration: 2, Role: wire.RolePublisher}, nil))
+		if err := s.InstallReplacement(ticket, wire.Continuity{AttachmentGeneration: 2, Role: wire.RolePublisher}, nil); !errors.Is(err, transfer.ErrRecoveryExhausted) {
+			t.Fatal("expired installation", err)
+		}
 		if s.Retire() {
 			t.Fatal("physical proposal retained")
 		}
 		if s.Reject(ticket, io.EOF) != io.EOF || !s.Retire() {
 			t.Fatal("joined rejection")
 		}
+	})
+}
+
+func TestLimitedWaitingApplication(t *testing.T) {
+	for _, role := range []wire.Role{wire.RoleInitiator, wire.RolePublisher} {
+		name := "reader"
+		if role == wire.RolePublisher {
+			name = "publisher"
+		}
+		for _, outcome := range []string{"resume", "cancel", "deadline", "stop", "proposals"} {
+			t.Run(name+"/"+outcome, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					checkWaitingApplication(t, role, outcome)
+				})
+			})
+		}
+	}
+}
+
+func checkWaitingApplication(t *testing.T, role wire.Role, outcome string) {
+	s := startLimited(t, new(LimitedOwner), role)
+	prefix := bytes.Repeat([]byte("prefix!!"), 32768)
+	for off := 0; off < len(prefix); off += 49152 {
+		limitedOK(t, s.Write(t.Context(), prefix[off:min(off+49152, len(prefix))]))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	read, write := make(chan error, 1), make(chan error, 1)
+	dst := []byte{0}
+	var n int
+	go func() {
+		var err error
+		n, err = s.Read(ctx, dst)
+		read <- err
+	}()
+	go func() { write <- s.Write(ctx, []byte{91}) }()
+	synctest.Wait()
+	if len(read)+len(write) != 0 {
+		t.Fatal("not initially blocked")
+	}
+	limitedOK(t, s.Detach(1))
+	synctest.Wait()
+	if len(read)+len(write) != 0 {
+		cancel()
+		t.Fatalf("detach completed application calls: read=%v write=%v", <-read, <-write)
+	}
+	peer := wire.Continuity{Role: wire.RolePublisher, AttachmentGeneration: 2, SendEnd: 1}
+	var offered uint64
+	var report *transfer.LimitReport
+	if role == wire.RolePublisher {
+		offered = 2
+		peer.Role = wire.RoleInitiator
+		report = limitedPair(2, 0, 262144).Report
+	}
+	ticket, offsets, err := s.BeginReplacement(offered)
+	limitedOK(t, err)
+	if offsets != (transfer.ReplayOffsets{SendEnd: 262144}) {
+		t.Fatal(offsets)
+	}
+	var want error
+	switch outcome {
+	case "cancel":
+		cancel()
+		want = context.Canceled
+	case "deadline":
+		time.Sleep(14990 * time.Millisecond)
+		want = transfer.ErrRecoveryExhausted
+	case "stop":
+		if s.Retire() {
+			t.Fatal("released active proposal")
+		}
+		want = io.ErrClosedPipe
+	case "proposals":
+		for gen := uint64(2); gen <= 4; gen++ {
+			if gen > 2 {
+				if role == wire.RolePublisher {
+					offered = gen
+				}
+				ticket, _, err = s.BeginReplacement(offered)
+				limitedOK(t, err)
+			}
+			if s.Reject(ticket, io.EOF) != io.EOF {
+				t.Fatal("lost physical failure")
+			}
+		}
+		want = transfer.ErrRecoveryExhausted
+	}
+	synctest.Wait()
+	if want != nil {
+		if len(read) != 1 || len(write) != 1 {
+			t.Fatalf("no final wake for %v", want)
+		}
+		if re, we := <-read, <-write; !errors.Is(re, want) || !errors.Is(we, want) || n != 0 || dst[0] != 0 || s.flow.Offsets() != offsets {
+			t.Fatalf("outcome %v read %v write %v n %d", want, re, we, n)
+		}
+		if outcome == "proposals" {
+			_, _, err = s.BeginReplacement(offered)
+			if !errors.Is(err, want) {
+				t.Fatal(err)
+			}
+			return
+		}
+		if outcome != "cancel" {
+			if s.Reject(ticket, io.EOF) != io.EOF || !s.Retire() {
+				t.Fatal("retirement")
+			}
+			return
+		}
+	}
+	limitedOK(t, s.InstallReplacement(ticket, peer, report))
+	w := nextLimited(t, s, 2)
+	expectPair(t, w, 2, 0, 262144)
+	limitedOK(t, s.Finish(w, nil))
+	if role == wire.RoleInitiator {
+		limitedOK(t, receiveLimited(t, s, 2, limitedPair(2, 0, 262144)))
+	}
+	limitedOK(t, receiveLimited(t, s, 2, limitedBytes(2, 0, []byte{37})))
+	limitedOK(t, receiveLimited(t, s, 2, limitedBytes(2, 0, []byte{37})))
+	synctest.Wait()
+	wantLimit := uint64(262145)
+	if outcome == "cancel" {
+		wantLimit = 262144
+	}
+	var sent []byte
+	for len(sent) < 262144 {
+		w = nextLimited(t, s, 2)
+		if d := w.Record.Data; d != nil {
+			if d.Offset != uint64(len(sent)) {
+				t.Fatal("duplicate or gap")
+			}
+			sent = append(sent, d.Payload...)
+		} else {
+			expectPair(t, w, 2, 1, wantLimit)
+		}
+		limitedOK(t, s.Finish(w, nil))
+		if len(sent) > 0 {
+			limitedOK(t, receiveLimited(t, s, 2, limitedPair(2, uint64(len(sent)), 262144)))
+		}
+	}
+	if !bytes.Equal(sent, prefix) {
+		t.Fatal("lost queued bytes")
+	}
+	if outcome == "cancel" {
+		readLimited(t, s, []byte{37})
+		if s.flow.Offsets().SendEnd != 262144 {
+			t.Fatal("cancelled write committed")
+		}
+		return
+	}
+	synctest.Wait()
+	if len(read) != 1 || len(write) != 1 {
+		t.Fatal("not resumed")
+	}
+	limitedOK(t, <-read)
+	limitedOK(t, <-write)
+	if n != 1 || dst[0] != 37 || s.flow.Offsets().SendEnd != 262145 {
+		t.Fatal("wrong resumed bytes")
+	}
+	limitedOK(t, receiveLimited(t, s, 2, limitedPair(2, 262144, 262145)))
+	w = nextLimited(t, s, 2)
+	if d := w.Record.Data; d == nil || d.Offset != 262144 || !bytes.Equal(d.Payload, []byte{91}) {
+		t.Fatal("wrong resumed suffix")
+	}
+	limitedOK(t, s.Finish(w, nil))
+	limitedOK(t, receiveLimited(t, s, 2, transfer.LimitedRecord{Terminal: &wire.Terminal{AttachmentGeneration: 2, Offset: 1}}))
+	if n, err := s.Read(ctx, dst); n != 0 || err != io.EOF {
+		t.Fatal("second delivery")
+	}
+}
+
+func TestLimitedRecoveryAnchor(t *testing.T) {
+	for _, mode := range []string{"limit", "retained", "duplicate", "dominated", "installation"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := startLimited(t, new(LimitedOwner), wire.RoleInitiator)
+				fullLimitedSend(t, s)
+				r := uint64(262144)
+				if mode == "retained" {
+					r--
+				}
+				limitedOK(t, receiveLimited(t, s, 1, limitedPair(1, r, 262144)))
+				generation := uint64(1)
+				if mode == "installation" {
+					limitedOK(t, s.Detach(1))
+					ticket, _, err := s.BeginReplacement(0)
+					limitedOK(t, err)
+					limitedOK(t, s.InstallReplacement(ticket, wire.Continuity{Role: wire.RolePublisher, AttachmentGeneration: 2, ReceiveNext: 262144}, nil))
+					w := nextLimited(t, s, 2)
+					limitedOK(t, s.Finish(w, nil))
+					generation = 2
+				}
+				time.Sleep(14 * time.Second)
+				pair := limitedPair(generation, 262144, 262145)
+				if mode == "duplicate" {
+					pair = limitedPair(1, 262144, 262144)
+				}
+				if mode == "dominated" {
+					pair = limitedPair(1, 262143, 262143)
+				}
+				limitedOK(t, receiveLimited(t, s, generation, pair))
+				if s.flow.Offsets() != (transfer.ReplayOffsets{SendBase: 262144, SendEnd: 262144}) {
+					t.Fatal("unexpected offsets")
+				}
+				time.Sleep(2 * time.Second)
+				detachErr := s.Detach(generation)
+				ticket, _, err := s.BeginReplacement(0)
+				if mode == "limit" || mode == "retained" {
+					if detachErr != nil || err != nil {
+						t.Fatalf("detach %v begin %v", detachErr, err)
+					}
+					if left := time.Until(ticket.Deadline()); left != 12990*time.Millisecond {
+						t.Fatal(left)
+					}
+					if s.Reject(ticket, io.EOF) != io.EOF {
+						t.Fatal("reject")
+					}
+					time.Sleep(time.Second)
+					retry, _, err := s.BeginReplacement(0)
+					limitedOK(t, err)
+					if retry.Deadline() != ticket.Deadline() {
+						t.Fatal("episode extended")
+					}
+					if s.Reject(retry, io.EOF) != io.EOF {
+						t.Fatal("reject retry")
+					}
+				} else if !errors.Is(detachErr, transfer.ErrRecoveryExhausted) || !errors.Is(err, transfer.ErrRecoveryExhausted) {
+					t.Fatalf("detach %v begin %v", detachErr, err)
+				}
+			})
+		})
+	}
+}
+
+func TestLimitedRecoveryExhaustion(t *testing.T) {
+	t.Run("late_confirmation", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := startLimited(t, new(LimitedOwner), wire.RoleInitiator)
+			limitedOK(t, s.Detach(1))
+			ticket, _, err := s.BeginReplacement(0)
+			limitedOK(t, err)
+			time.Sleep(14 * time.Second)
+			limitedOK(t, s.InstallReplacement(ticket, wire.Continuity{Role: wire.RolePublisher, AttachmentGeneration: 2}, nil))
+			w := nextLimited(t, s, 2)
+			limitedOK(t, s.Finish(w, nil))
+			r, err := s.BeginRecord(2)
+			limitedOK(t, err)
+			done := make(chan error, 1)
+			go func() { done <- s.Write(t.Context(), []byte{1}) }()
+			synctest.Wait()
+			if len(done) != 0 {
+				t.Fatal("application resumed before confirmation")
+			}
+			time.Sleep(990 * time.Millisecond)
+			if err := s.EndRecord(r, limitedPair(2, 0, 262145), nil); !errors.Is(err, transfer.ErrRecoveryExhausted) {
+				t.Fatal("late confirmation", err)
+			}
+			if err := <-done; !errors.Is(err, transfer.ErrRecoveryExhausted) || s.flow.Offsets().SendEnd != 0 {
+				t.Fatal("expired application", err)
+			}
+		})
+	})
+	t.Run("physical_failure", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := startLimited(t, new(LimitedOwner), wire.RolePublisher)
+			r, err := s.BeginRecord(1)
+			limitedOK(t, err)
+			time.Sleep(15 * time.Second)
+			err = s.EndRecord(r, transfer.LimitedRecord{}, io.ErrUnexpectedEOF)
+			if !errors.Is(err, io.ErrUnexpectedEOF) || !errors.Is(err, transfer.ErrRecoveryExhausted) {
+				t.Fatal("lost cause", err)
+			}
+			if _, _, err := s.BeginReplacement(2); !errors.Is(err, transfer.ErrRecoveryExhausted) {
+				t.Fatal("lost exhaustion", err)
+			}
+		})
 	})
 }

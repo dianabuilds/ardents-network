@@ -19,11 +19,26 @@ when completion becomes uncertain. A read or late grant wakes the writer
 without requiring reverse DATA. Only the peer's retained offset retires
 replay. The writer owns its private snapshot through physical completion.
 
-Loss seals record admission. Both record tickets, local buffer users and
-the previous proposal must return before reuse. Replacement preserves the
-original charge, comparison history, unread bytes and unsent or unconfirmed
-suffix. It requires the new generation's report before replay. Retirement
-returns each reservation once after join.
+Loss seals record admission. Both record tickets, buffer users and the
+previous proposal must return before reuse. A parked Application read or
+write holds no ring span. The same call waits through recovery until the
+replacement is confirmed, the caller cancels or the stream stops. It
+rechecks the original queue and offsets under the lock before copying.
+Replacement preserves the original charge, comparison history, unread bytes
+and unsent or unconfirmed suffix. It requires the new generation's report
+before replay. Retirement returns each reservation once after join.
+
+A strict increase in L in an authenticated ordinary report on the current
+Attachment counts as control progress for the next recovery deadline.
+It leaves delivery and replay offsets unchanged when R stays fixed.
+Installation, repeated or dominated reports and retries cannot renew the
+clock. An active episode keeps its original deadline and three-proposal
+limit. Exhaustion wakes parked calls with `ErrRecoveryExhausted` and keeps
+any concurrent physical failure available to the record owner.
+
+When a queued byte exceeds L, its local Terminal waits behind that byte.
+The isolated writer can still issue the receipt for a retained peer
+Terminal immediately. The serving writer keeps its original DATA gate.
 
 This boundary starts with decoded, authenticated records and assumes the
 Attachment owner checks authority and interrupts physical I/O. It supplies

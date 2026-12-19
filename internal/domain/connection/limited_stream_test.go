@@ -298,3 +298,51 @@ func TestLimitedDuplexWithoutGrowth(t *testing.T) {
 		checkLimitedMemory(t, 6, 0, 4)
 	})
 }
+
+func TestLimitedBlockedTerminalReceipt(t *testing.T) {
+	for _, mode := range []string{"open", "closed"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := startLimited(t, new(LimitedOwner), wire.RoleInitiator)
+				fullLimitedSend(t, s)
+				limitedOK(t, receiveLimited(t, s, 1, limitedPair(1, 262144, 262144)))
+				limitedOK(t, s.Write(t.Context(), []byte{81}))
+				if mode == "closed" {
+					limitedOK(t, s.CloseInput())
+				}
+				limitedOK(t, receiveLimited(t, s, 1, transfer.LimitedRecord{Terminal: &wire.Terminal{AttachmentGeneration: 1, Offset: 0}}))
+				if n, err := s.Read(t.Context(), make([]byte, 1)); n != 0 || err != io.EOF {
+					t.Fatal(n, err)
+				}
+				start := time.Now()
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				w, err := s.Admit(ctx, 1)
+				if err != nil || time.Since(start) != 0 {
+					t.Fatalf("receipt after %s: %v", time.Since(start), err)
+				}
+				if ack := w.Record.Receipt; ack == nil || *ack != (wire.Acknowledgement{AttachmentGeneration: 1, Terminal: true}) {
+					t.Fatal("wrong receipt")
+				}
+				limitedOK(t, s.Finish(w, nil))
+				if mode == "open" {
+					limitedOK(t, s.CloseInput())
+				}
+				if w, err := s.Admit(ctx, 1); w != nil || !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatal("extra control or premature DATA")
+				}
+				limitedOK(t, receiveLimited(t, s, 1, limitedPair(1, 262144, 262145)))
+				w = nextLimited(t, s, 1)
+				if d := w.Record.Data; d == nil || d.Offset != 262144 || !bytes.Equal(d.Payload, []byte{81}) {
+					t.Fatal("wrong last DATA")
+				}
+				limitedOK(t, s.Finish(w, nil))
+				w = nextLimited(t, s, 1)
+				if end := w.Record.Terminal; end == nil || end.Offset != 262145 {
+					t.Fatal("wrong final end")
+				}
+				limitedOK(t, s.Finish(w, nil))
+			})
+		})
+	}
+}

@@ -4,6 +4,7 @@ package connection
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -25,7 +26,8 @@ type limitedState struct {
 	reader                      *recordRead
 	writer                      *transfer.LimitedWrite
 	reading, writing, selecting bool
-	detached, stopped           bool
+	detached                    bool
+	stopErr                     error
 	episode                     *transfer.RecoveryEpisode
 	proposal                    *transfer.RecoveryTicket
 }
@@ -35,21 +37,56 @@ func (s *limitedState) signal() {
 	s.changed = make(chan struct{})
 }
 
-func (s *limitedState) live(generation uint64) bool {
-	return !s.detached && !s.stopped && generation == s.flow.Generation()
+// A stale actor never observes the next Attachment. On this Attachment
+// all participants see the same expiry, whichever timer woke first.
+func (s *limitedState) recordError(generation uint64) error {
+	if s.flow == nil || generation != s.flow.Generation() {
+		return transfer.ErrIntegrity
+	}
+	if err := s.recoveryError(); errors.Is(err, transfer.ErrRecoveryExhausted) {
+		return err
+	}
+	if s.detached || s.stopErr != nil {
+		return transfer.ErrIntegrity
+	}
+	return nil
 }
 
 // Watch progress and allocator handoff without polling or parking the
 // record reader. Recheck authority and cancellation under mu on every wake.
 func (s *limitedState) wait(ctx context.Context, grant <-chan struct{}) {
 	changed := s.changed
+	var expired <-chan time.Time
+	if deadline := s.episode.Deadline(); !deadline.IsZero() {
+		timer := time.NewTimer(time.Until(deadline))
+		defer timer.Stop()
+		expired = timer.C
+	}
 	s.mu.Unlock()
 	select {
 	case <-changed:
+	case <-expired:
 	case <-grant:
 	case <-ctx.Done():
 	}
 	s.mu.Lock()
+}
+
+// No ring reference crosses wait. During recovery only the original
+// deadline, caller cancellation or a stream transition can resume us.
+func (s *limitedState) awaitApplication(ctx context.Context) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.recoveryError(); err != nil {
+			return err
+		}
+		if !s.detached && s.episode.Deadline().IsZero() {
+			return nil
+		}
+		s.wait(ctx, nil)
+	}
 }
 
 func (s *limitedState) Read(ctx context.Context, dst []byte) (int, error) {
@@ -61,11 +98,8 @@ func (s *limitedState) Read(ctx context.Context, dst []byte) (int, error) {
 	s.reading = true
 	defer func() { s.reading = false }()
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := s.awaitApplication(ctx); err != nil {
 			return 0, err
-		}
-		if s.detached || s.stopped {
-			return 0, transfer.ErrIntegrity
 		}
 		full := s.flow.ReceiveFull()
 		n, err := s.flow.Read(dst)
@@ -112,11 +146,8 @@ func (s *limitedState) Write(ctx context.Context, body []byte) error {
 		}
 	}()
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := s.awaitApplication(ctx); err != nil {
 			return err
-		}
-		if s.detached || s.stopped {
-			return transfer.ErrIntegrity
 		}
 		err := s.flow.Write(body)
 		if err == nil {
@@ -147,7 +178,7 @@ func (s *limitedState) Write(ctx context.Context, body []byte) error {
 func (s *limitedState) CloseInput() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.detached || s.stopped || s.writing {
+	if s.detached || s.stopErr != nil || s.writing {
 		return transfer.ErrIntegrity
 	}
 	if err := s.flow.CloseInput(); err != nil {
@@ -163,8 +194,11 @@ type recordRead struct{ generation uint64 }
 func (s *limitedState) BeginRecord(generation uint64) (*recordRead, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.live(generation) || s.reader != nil {
+	if s.reader != nil {
 		return nil, transfer.ErrIntegrity
+	}
+	if err := s.recordError(generation); err != nil {
+		return nil, err
 	}
 	s.reader = &recordRead{generation}
 	return s.reader, nil
@@ -180,11 +214,13 @@ func (s *limitedState) EndRecord(t *recordRead, r transfer.LimitedRecord, physic
 	}
 	s.reader = nil
 	if physicalErr != nil {
-		s.detach()
+		if err := s.detach(); err != nil {
+			return errors.Join(physicalErr, err)
+		}
 		return physicalErr
 	}
-	if !s.live(t.generation) {
-		return transfer.ErrIntegrity
+	if err := s.recordError(t.generation); err != nil {
+		return err
 	}
 	before := s.flow.Progress()
 	if err := s.flow.Accept(r); err != nil {
@@ -195,7 +231,7 @@ func (s *limitedState) EndRecord(t *recordRead, r transfer.LimitedRecord, physic
 	}
 	if after := s.flow.Progress(); before != after {
 		// Installation alone must not renew the original progress anchor.
-		if before.Progress != after.Progress {
+		if after.AdvancedFrom(before) {
 			s.episode.Progress(time.Now())
 		}
 		s.signal()
@@ -217,8 +253,8 @@ func (s *limitedState) Admit(ctx context.Context, generation uint64) (*transfer.
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !s.live(generation) {
-			return nil, transfer.ErrIntegrity
+		if err := s.recordError(generation); err != nil {
+			return nil, err
 		}
 		var grant <-chan struct{}
 		if s.receive.request != nil && !s.receive.used {
@@ -249,7 +285,9 @@ func (s *limitedState) Finish(w *transfer.LimitedWrite, physicalErr error) error
 	before := s.flow.Progress()
 	err := s.flow.Finish(w, physicalErr)
 	if err != nil {
-		s.detach()
+		if cause := s.detach(); cause != nil {
+			return errors.Join(err, cause)
+		}
 		return err
 	}
 	if !s.detached && before != s.flow.Progress() {
