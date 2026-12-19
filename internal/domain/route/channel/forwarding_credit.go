@@ -108,6 +108,7 @@ func (s *Session) detachFinishedLaneLocked(l *Lane) {
 	if !l.finished || l.input.size() != 0 || l.input.reading {
 		return
 	}
+	l.relay.retire(s)
 	delete(s.lanes, l.id)
 	if s.forwardingLane != l {
 		return

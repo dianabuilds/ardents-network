@@ -9,25 +9,55 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
 
-// RelayJoinBody takes one verified Forwarding body length and the caller's
-// charged staging. Never infer a boundary from Read, or consume part of the
-// next body. Purpose is the local OPEN purpose, not a path identifier.
-func (l *Lane) RelayJoinBody(source io.Reader, n int, purpose ardp.Purpose, staging []byte) error {
-	limit := joinPiece + joinOverhead - ardp.HeaderSize
-	switch purpose {
-	case ardp.PurposeForwarding:
-		limit += joinOverhead
-	case ardp.PurposeDataJoin:
-	default:
-		return errJoinFrame
+// RelayFrom must not fall back to stream forwarding if either leg
+// requires framed input. Both limits come from the original local OPEN.
+func (l *Lane) relayBodies(source io.Reader) (bool, error) {
+	src, _ := source.(*Lane)
+	if !l.relay.enabled() && (src == nil || !src.relay.enabled()) {
+		return false, nil
 	}
-	if source == nil || n < 1 || n > limit || n > l.RecordWriteLimit() || n > len(staging)-ardp.HeaderSize {
-		return errJoinFrame
+	if src == nil || src == l || src.relay.limit != l.relay.limit {
+		return true, errJoinFrame
 	}
-	raw := staging[:ardp.HeaderSize+n]
+	src.s.mu.Lock()
+	if src.relay.retired || src.relay.claimed {
+		src.s.mu.Unlock()
+		return true, errJoinFrame
+	}
+	src.relay.claimed, src.relay.copying = true, true
+	src.s.mu.Unlock()
+	defer func() {
+		src.s.mu.Lock()
+		src.relay.copying = false
+		if src.relay.retired {
+			src.relay.retire(src.s)
+		}
+		src.s.mu.Unlock()
+	}()
+	buffer := forwardCopyBuffers.Get().(*[]byte)
+	defer forwardCopyBuffers.Put(buffer)
+	staging := *buffer
+	for {
+		n, err := src.read(staging[ardp.HeaderSize:], nil, nil, true)
+		if err == io.EOF {
+			return true, nil
+		}
+		if err != nil {
+			return true, err
+		}
+		if err := l.writeRelayBody(staging[:ardp.HeaderSize+n]); err != nil {
+			return true, err
+		}
+	}
+}
+
+// The sole consumer obtained a complete authenticated body and its exact
+// extent together under the source lock. No caller supplies a wire length.
+func (l *Lane) writeRelayBody(raw []byte) error {
 	body := raw[ardp.HeaderSize:]
-	if _, err := io.ReadFull(source, body); err != nil {
-		return err
+	n := len(body)
+	if n == 0 || n > l.relay.limit || n > l.RecordWriteLimit() {
+		return errJoinFrame
 	}
 	if err := ardp.EncodeBytesInPlace(raw, l.id, false); err != nil {
 		return err

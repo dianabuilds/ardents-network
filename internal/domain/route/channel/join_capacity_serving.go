@@ -2,8 +2,28 @@
 
 package channel
 
+import (
+	"io"
+	"net"
+)
+
 // The serving edition retains its original selected-output accounting.
 type joinCapacity struct{}
 
 func (joinCapacity) reserved() uint64      { return 0 }
 func (joinCapacity) pendingOutput() uint64 { return 0 }
+
+// Serving Forwarders consume a byte stream. They reserve no boundary
+// index and keep the original short-read and credit behavior.
+type relayInput struct{}
+
+type relayProfile struct{}
+
+func prepareRelay(bool, net.Conn) relayProfile                { return relayProfile{} }
+func (*Session) reserveRelayLocked([]byte) (relayInput, bool) { return relayInput{}, true }
+func (relayInput) enabled() bool                              { return false }
+func (relayInput) fits(int) bool                              { return true }
+func (relayInput) publish(int)                                {}
+func (relayInput) take(_ int, width int) int                  { return width }
+func (relayInput) retire(*Session)                            {}
+func (*Lane) relayBodies(io.Reader) (bool, error)             { return false, nil }

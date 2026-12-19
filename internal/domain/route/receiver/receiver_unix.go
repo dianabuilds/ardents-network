@@ -29,9 +29,6 @@ import (
 	roletls "github.com/dianabuilds/ardents-network/internal/domain/route/transport/tls"
 )
 
-// Each forwarding direction borrows one buffer through its last physical write.
-var forwardCopyBuffers = sync.Pool{New: func() any { b := make([]byte, ardp.HeaderSize+ardp.MaximumBodySize); return &b }}
-
 // ReceiverConfig binds one actual new receiving forwarding duty. Admit must
 // call receiving.Owner.Accept with its genuine Hosting capacity callback.
 type ReceiverConfig struct {
@@ -849,7 +846,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		}
 		return r.joins.Serve(ctx, conn, h, grant.Allowance().Bytes(), check, capacity.join, outer.InterruptIO, refill)
 	}
-	handlers := framing.Handlers{Open: func(ctx context.Context, l *framing.Lane, body []byte) error {
+	handlers := framing.Handlers{Relay: true, Open: func(ctx context.Context, l *framing.Lane, body []byte) error {
 		return r.forward(ctx, l, h, body, ardp.OrdinaryChild)
 	}}
 	if refill != nil {
@@ -1016,9 +1013,7 @@ func relayLanes(ctx context.Context, source, target *framing.Lane, beforeReverse
 }
 
 func forwardLane(ctx context.Context, destination *framing.Lane, source io.Reader, beforeEOF func(context.Context) error) error {
-	buffer := forwardCopyBuffers.Get().(*[]byte)
-	defer forwardCopyBuffers.Put(buffer)
-	if err := destination.RelayFrom(source, *buffer); err != nil {
+	if err := destination.RelayFrom(source); err != nil {
 		return err
 	}
 	if beforeEOF != nil {
@@ -1121,7 +1116,7 @@ func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.S
 	if err := check(); err != nil {
 		return nil, nil, nil, err
 	}
-	s := framing.PrepareNodeCarrier(r.ctx, conn, h.Deadline, check, false, r.queues, framing.Handlers{})
+	s := framing.PrepareNodeCarrier(r.ctx, conn, h.Deadline, check, false, r.queues, framing.Handlers{Relay: true})
 	s.Start()
 	return s, closeStarted, control, nil
 }

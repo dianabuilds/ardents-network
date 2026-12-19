@@ -668,12 +668,15 @@ headers rather than restarting at each layer. This projection grants no live
 credit or authority and performs no observation or I/O. Lane writes also apply
 this capacity before framing opaque relay bytes; they do not depend on an inner
 TLS writer at the forwarding peer to account for the enclosing headers.
-The forwarding relay sizes each source read to the destination lane's
+The serving forwarding relay sizes each source read to the destination lane's
 projected frame capacity and forwards a short read immediately.
 The relay reads into the outgoing frame's body area. The destination lane
 fills its header in that buffer and retains it through the physical write.
 If available credit splits the read, the next header reuses space from bytes
 whose write has returned. The scheduling and debit rules apply to every frame.
+For the isolated ADR-0143 profile only, [the Forwarder](successor-route-join.md#isolated-forwarding-boundaries)
+keeps the verified BYTES boundaries of the data JOIN and its enclosing
+Forwarding leg and waits for whole-body CREDIT before taking a turn.
 Complete concurrent writes remain serialized. These mechanisms preserve stream
 bytes, original deadlines and physical retirement;
 they add no lane credit, authority cache or alternative authentication profile.

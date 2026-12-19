@@ -454,14 +454,46 @@ before spend. Tickets convert each validated physical charge once,
 retain packing slack through settlement and keep feedback outside the
 complete-frame counter. The holder accepts a grant only on its original
 generation. The bounded trace keeps feedback slots charged without
-reuse. A separate Forwarding operation copies exactly one already
-verified opaque body into supplied staging and waits for whole-body
-credit before physical output. A short read cannot create a new frame.
+reuse.
+
+## Isolated Forwarding boundaries
+
+In the same profile, the receiving paid Forwarder marks its child
+handler and outgoing Node Carrier as relay legs before starting their
+readers. For ordinary data JOIN and Forwarding OPEN, Channel derives
+the local body limit (16,278 or 16,316 bytes) from that OPEN. It checks
+the original physical projection before exposing the child or sending
+the next OPEN. This applies to the two local legs in either direction.
+It does not select an edition, prove the other peers or inspect TLS.
+
+Under the session lock, reserve one end bit per possible queued byte
+and the existing 16,400-byte copy buffer against the 4 MiB session and
+the shared Node budget. A 64 KiB lane costs 24,592 bytes for these two
+items. A child eligible for the 1.5 MiB window costs 213,008 bytes even
+while a sibling holds that window. Payload, control and scheduled output
+retain their separate accounting. The index follows logical queue order
+through a window transfer, independent of physical ring offsets. Publish
+one end bit only after a complete accepted BYTES body. Only the relay
+consumer can remove it together with the corresponding opaque bytes.
+
+[RelayFrom](../../internal/domain/route/channel/join_relay.go) claims
+one copy per input, waits for a complete body's CREDIT outside the
+writer and emits one frame. It returns the pooled buffer after the
+last physical payload write. The charge lasts until both copy return
+and lane retirement, including early retirement of the pooled Carrier.
+The serving profile retains the stream and short-read behavior.
+
+[The relay tests](../../internal/domain/route/receiver/relay_limits_unix_test.go)
+use multiplexed pipes. For the four JOIN bodies of 65,536, 65,536,
+65,536 and 65,472 bytes they project 262,144 framed JOIN bytes. The
+fixture supplies 20 opaque bodies separately at each depth. The tests
+verify 262,904 Interior or 263,664 Entry framed bytes per direction
+and check the actual local parent balance including separate controls.
 
 These checks do not run an S handshake, authenticate a peer, consume Stock
 or start Service traffic. The holder tests supply charge events and
 authenticated control inputs. The pair's grant selection remains a model.
-Binding the actual readers to frame lengths, nested TLS writers to charges,
+Binding the dedicated JOIN readers and nested TLS writers to charges,
 funding and control reuse to their ordered events, and both RESULTs to
 the paid pair remains open. No end-to-end memory peak, Carrier, performance
 or activation claim follows from this profile.

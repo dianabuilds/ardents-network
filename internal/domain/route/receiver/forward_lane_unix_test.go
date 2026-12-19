@@ -34,6 +34,7 @@ func (c *relayDeadlineGate) SetWriteDeadline(end time.Time) error {
 }
 
 type relayFixture struct {
+	parent, carrier      *framing.Session
 	upstream, downstream net.Conn
 	result               chan error
 	gate                 *relayDeadlineGate
@@ -46,7 +47,7 @@ func newRelayFixture(t *testing.T, run func(context.Context, *framing.Lane, *fra
 	sourceConn, upstream := net.Pipe()
 	targetConn, downstream := net.Pipe()
 	gate := &relayDeadlineGate{targetConn, make(chan chan struct{}, 1)}
-	targetParent := framing.PrepareNodeCarrier(t.Context(), gate, end, nil, false, framing.NewBudget(1<<20), framing.Handlers{})
+	targetParent := framing.PrepareNodeCarrier(t.Context(), gate, end, nil, false, framing.NewBudget(1<<20), framing.Handlers{Relay: true})
 	targetParent.Start()
 	result := make(chan error, 2)
 	open := func(ctx context.Context, source *framing.Lane, body []byte) error {
@@ -58,7 +59,7 @@ func newRelayFixture(t *testing.T, run func(context.Context, *framing.Lane, *fra
 		result <- err
 		return err
 	}
-	sourceParent := framing.Prepare(t.Context(), sourceConn, end, 1<<20, nil, false, framing.NewBudget(1<<20), framing.Handlers{Open: open})
+	sourceParent := framing.Prepare(t.Context(), sourceConn, end, 1<<20, nil, false, framing.NewBudget(1<<20), framing.Handlers{Relay: true, Open: open})
 	sourceParent.Start()
 	t.Cleanup(func() {
 		_ = upstream.Close()
@@ -66,12 +67,17 @@ func newRelayFixture(t *testing.T, run func(context.Context, *framing.Lane, *fra
 		_ = sourceParent.Close()
 		_ = targetParent.Close()
 	})
-	return &relayFixture{upstream, downstream, result, gate, end}
+	return &relayFixture{sourceParent, targetParent, upstream, downstream, result, gate, end}
 }
 
 func (r *relayFixture) open(t *testing.T, id uint32) {
 	t.Helper()
-	body := ardp.EncodeOpen(ardp.Open{RecipientNodeID: [32]byte{1}, RecipientDutyGeneration: 1, Purpose: uint8(ardp.PurposeDataJoin), Deadline: r.end}, false)
+	r.openPurpose(t, id, ardp.PurposeDataJoin)
+}
+
+func (r *relayFixture) openPurpose(t *testing.T, id uint32, purpose ardp.Purpose) {
+	t.Helper()
+	body := ardp.EncodeOpen(ardp.Open{RecipientNodeID: [32]byte{1}, RecipientDutyGeneration: 1, Purpose: uint8(purpose), Deadline: r.end}, false)
 	sendRelayFrame(t, r.upstream, id, ardp.KindOpen, body)
 	wantRelayFrame(t, r.downstream, id, ardp.KindOpen, append(body, byte(ardp.OrdinaryChild)))
 	synctest.Wait()

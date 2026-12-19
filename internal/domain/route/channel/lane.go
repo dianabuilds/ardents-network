@@ -17,6 +17,7 @@ import (
 // Lane fields belong to the session lock; outbound serialization has a separate
 // lock so credit waiters never hold the physical writer or a sibling lane.
 type Lane struct {
+	relay                                 relayInput
 	sendCreditMetric, receiveCreditMetric measurement.Gauge
 	s                                     *Session
 	id                                    uint32
@@ -179,7 +180,7 @@ func waitLaneProgress(changed, funded, paid <-chan struct{}, end time.Time, time
 }
 
 func (l *Lane) Read(p []byte) (int, error) {
-	return l.read(p, nil, nil)
+	return l.read(p, nil, nil, false)
 }
 
 // ReadFunding reports one traffic attempt owned and joined by the original JOIN.
@@ -193,10 +194,13 @@ type ReadFunding interface {
 // stays pending if it needs a refill. An empty read starts or joins funding
 // and waits for either accepted input or funding completion.
 func (l *Lane) ReadFunded(p []byte, trafficReady func() bool, fund func() (ReadFunding, error)) (int, error) {
-	return l.read(p, trafficReady, fund)
+	return l.read(p, trafficReady, fund, false)
 }
 
-func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding, error)) (int, error) {
+func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding, error), whole bool) (int, error) {
+	if l.relay.enabled() != whole {
+		return 0, errors.New("route relay input mode differs")
+	}
 	if len(p) == 0 {
 		return 0, nil
 	}
@@ -229,7 +233,12 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 			l.kickReadCreditLocked(trafficReady, fund)
 		}
 		if l.input.size() > 0 {
-			n := l.input.read(p[:min(len(p), int(Window))])
+			width := l.relay.take(l.input.size(), min(len(p), int(Window)))
+			if width == 0 {
+				l.s.mu.Unlock()
+				return 0, errors.New("route relay boundary unavailable")
+			}
+			n := l.input.read(p[:width])
 			l.releaseQueuedLocked(uint64(n))
 			l.s.detachFinishedLaneLocked(l)
 			// Retained payload is released only by consumption or joined owner
@@ -249,6 +258,11 @@ func (l *Lane) read(p []byte, trafficReady func() bool, fund func() (ReadFunding
 			cause := l.cause
 			if cause == nil {
 				cause = l.creditErr
+			}
+			// A raw transport EOF can follow a complete header without
+			// even the first byte of its body. Only a lane terminal is clean.
+			if whole && cause == io.EOF {
+				cause = io.ErrUnexpectedEOF
 			}
 			l.s.mu.Unlock()
 			if cause == nil {
@@ -344,10 +358,19 @@ func (l *Lane) WriteFunded(p []byte, fund func() (ReadFunding, error)) (int, err
 	return l.writePayload(p, nil, fund)
 }
 
-// RelayFrom copies opaque forwarding bytes through the existing frame writer.
-// The caller owns buffer until this method returns and joins the relay before
-// releasing it. The first bytes of the buffer are reserved for the frame header.
-func (l *Lane) RelayFrom(source io.Reader, buffer []byte) error {
+// Each forwarding direction borrows one buffer through its last physical write.
+var forwardCopyBuffers = sync.Pool{New: func() any { b := make([]byte, ardp.HeaderSize+ardp.MaximumBodySize); return &b }}
+
+// RelayFrom copies opaque bytes through the existing frame writer.
+// A framed relay claims its original staging charge before borrowing.
+// Stream forwarding retains the original credit and short-read behavior.
+func (l *Lane) RelayFrom(source io.Reader) error {
+	if handled, err := l.relayBodies(source); handled {
+		return err
+	}
+	staging := forwardCopyBuffers.Get().(*[]byte)
+	defer forwardCopyBuffers.Put(staging)
+	buffer := *staging
 	width := min(len(buffer)-ardp.HeaderSize, l.RecordWriteLimit())
 	if width <= 0 {
 		return errors.New("forwarding lane record capacity unavailable")

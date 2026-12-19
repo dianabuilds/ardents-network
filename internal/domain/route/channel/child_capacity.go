@@ -31,7 +31,13 @@ func (s *Session) newChildLocked(id uint32, body []byte) (*Lane, error) {
 	if !s.queues.child() {
 		return nil, errSharedChildCapacity
 	}
+	relay, ok := s.reserveRelayLocked(body)
+	if !ok {
+		s.queues.releaseChild()
+		return nil, errSharedChildCapacity
+	}
 	l := s.newLaneLocked(id)
+	l.relay = relay
 	s.prepareForwardingChildLocked(l, body)
 	l.reservedControl = reserved
 	if reserved {

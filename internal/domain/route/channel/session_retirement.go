@@ -80,6 +80,7 @@ func (s *Session) Close() error {
 					l.queueTermination = false
 				}
 			}
+			l.relay.retire(s)
 			l.input = laneInput{}
 			s.finishChildLocked(l)
 			if l.afterFinish != nil {

@@ -13,7 +13,7 @@ import (
 func TestSuccessorRouteChannelRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
 	checkJoinProfiles(t, "channel", "join_capacity_serving.go",
 		"join_capacity.go", "join_capacity_test.go", "join_feedback.go",
-		"join_frame.go", "join_frame_test.go", "join_relay.go", "join_relay_test.go")
+		"join_frame.go", "join_frame_test.go", "join_relay.go", "join_relay_test.go", "relay_input.go")
 }
 
 // All shared sources must be present on every target in both profiles.

@@ -23,6 +23,7 @@ const Window = uint32(64 << 10)
 // owner cancels admission before interrupting I/O; Close waits for the reader
 // and every child handler, retaining physical and protocol cleanup failures.
 type Session struct {
+	relay                   relayProfile
 	joins                   joinCapacity
 	forwardingReceive       *ForwardingReceive
 	forwardingLane          *Lane
@@ -103,6 +104,9 @@ func (s *Session) Start() {
 // Handlers are fixed before the reader is transferred. Composition
 // supplies decisions; the framing owner supplies the accounted input witness.
 type Handlers struct {
+	// Relay identifies a Forwarder's two physical legs. Endpoints and
+	// receiving role TLS consumers retain their ordinary stream inputs.
+	Relay bool
 	// PrepareOpen reserves finite child capacity before the sole reader can
 	// retain pipelined handshake bytes. It runs outside the framing lock and
 	// must not perform transport or wait for the child handler.
@@ -131,6 +135,7 @@ func Prepare(ctx context.Context, conn net.Conn, end time.Time, limit uint64, ch
 		parentControl: handlers.ParentControl,
 		chargeOutput:  handlers.Output,
 	}
+	s.relay = prepareRelay(handlers.Relay, conn)
 	return s
 }
 
@@ -383,7 +388,9 @@ func (s *Session) read() {
 		var deadline *outputDeadline
 		switch f.Kind {
 		case ardp.KindBytes:
-			if l.handshake && l.handshakeBytes+l.handshakeOutput+uint32(len(f.Body)) > 4096 {
+			if !l.relay.fits(len(f.Body)) {
+				l.stopLocked(errors.New("route relay body exceeds OPEN purpose"))
+			} else if l.handshake && l.handshakeBytes+l.handshakeOutput+uint32(len(f.Body)) > 4096 {
 				err = errors.New("route pending TLS allowance exhausted")
 			} else if l.eof || l.pendingCredit+l.queuedCredit > l.receive || uint32(len(f.Body)) > l.receive-l.pendingCredit-l.queuedCredit || l.input.size()+len(f.Body) > int(l.receiveWindow) || s.queued+s.outbound+uint64(len(f.Body)) > 4<<20 {
 				err = errors.New("route receive credit exhausted")
@@ -407,6 +414,7 @@ func (s *Session) read() {
 				} else {
 					l.input.append(f.Body)
 				}
+				l.relay.publish(l.input.size())
 				s.queued += uint64(len(f.Body))
 				l.signalLocked()
 			}
