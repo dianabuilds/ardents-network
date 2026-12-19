@@ -56,8 +56,16 @@ and check the original 262,144 B flight, one demand per required leg,
 the next 131,104 B without reverse data and both final accounts against
 the actual frames. Repeat under race with
 `go test -race -tags join_limits -shuffle=on -count=30 -run '^TestJoinLimitLate' ./internal/domain/route/channel ./internal/domain/route/join/pairing`.
-Check simultaneous waits, partial and crossed reports, residual grants,
-late completion, interruption and joined release. A separate Session
+Check simultaneous waits, partial, crossed and dominated reports, residual
+grants, late completion, interruption and joined release. In
+`TestJoinLimitLateAdmission` hold the second observation and delay
+dispatch of a pump refusal. Compare a seal, caller cancellation, an
+observed refusal and a change visible only after writing.
+`TestJoinLimitLateSelectedBytes` cancels after applying the grant with
+zero, one or all 65,552 B emitted from the selected frame.
+`TestJoinLimitLateUnstartedRelay` expires the lower Lane before BYTES
+or CLOSE starts and holds physical Close through the accounting check.
+A separate Session
 exchange checks intervening debits, matching ACCEPT and unsolicited
 responses without genuine token presentation. See the [isolated transfer
 boundary](../technical/successor-route-join.md#isolated-transfer-after-pairing).

@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
 
 // A wire peer supplies reports independently of the holder. The initial
@@ -22,6 +24,11 @@ import (
 func limitedHolder(t *testing.T, limit uint64) (*LimitedJoin, net.Conn) {
 	t.Helper()
 	local, peer := net.Pipe()
+	return openLimitHolder(t, t.Context(), local, peer, limit, NewBudget(327744)), peer
+}
+
+func openLimitHolder(t *testing.T, ctx context.Context, local, peer net.Conn, limit uint64, q *Budget) *LimitedJoin {
+	t.Helper()
 	t.Cleanup(func() { _ = peer.Close() })
 	req := ardp.JoinRequest{Side: 1, Secret: [32]byte{1}, Nonce: [32]byte{2}, Context: [32]byte{3}, Deadline: time.Now().Add(time.Second).UTC()}
 	end := time.Now().Add(time.Minute)
@@ -30,7 +37,7 @@ func limitedHolder(t *testing.T, limit uint64) (*LimitedJoin, net.Conn) {
 	opened := make(chan struct{})
 	go func() {
 		defer close(opened)
-		h, err = OpenLimitedJoin(t.Context(), local, req, end, limit, func() error { return nil }, NewBudget(327744))
+		h, err = OpenLimitedJoin(ctx, local, req, end, limit, func() error { return nil }, q)
 	}()
 	if f, e := ardp.ReadFrame(peer); e != nil || f.Kind != 10 || f.Lane != 1 || len(f.Body) != 4096 {
 		t.Fatal(e)
@@ -41,7 +48,7 @@ func limitedHolder(t *testing.T, limit uint64) (*LimitedJoin, net.Conn) {
 	<-opened
 	requireCover(t, err)
 	t.Cleanup(func() { _ = h.Close() })
-	return h, peer
+	return h
 }
 
 func limitRead(t *testing.T, c net.Conn, kind byte, n int) []byte {
@@ -259,5 +266,99 @@ func TestJoinLimitLateHeader(t *testing.T) {
 		if _, err := ardp.ReadLimitedJoin(r, make([]byte, 65552), tc.holder, func() uint64 { return 17 }); err == nil || r.Len() != 1 {
 			t.Fatal(tc, err, r.Len())
 		}
+	}
+}
+
+// Hold the fifth selected BYTES on either side of physical emission.
+// In the emitted case the original successful return crosses cancellation.
+type selectedJoinBytes struct {
+	net.Conn
+	frames, emit int
+	release      <-chan struct{}
+}
+
+func (c *selectedJoinBytes) Write(b []byte) (int, error) {
+	if b[6] == ardp.KindBytes {
+		c.frames++
+		if c.frames == 5 {
+			if c.emit == 0 {
+				<-c.release
+				return 0, transport.MarkUnstartedWrite(net.ErrClosed)
+			}
+			n, err := c.Conn.Write(b[:c.emit])
+			<-c.release
+			if n < len(b) && err == nil {
+				err = net.ErrClosed
+			}
+			return n, err
+		}
+	}
+	return c.Conn.Write(b)
+}
+
+func TestJoinLimitLateSelectedBytes(t *testing.T) {
+	for _, emit := range []int{0, 1, 65552} {
+		t.Run(fmt.Sprintf("emitted=%d", emit), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				local, peer := net.Pipe()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				release := make(chan struct{})
+				out := &selectedJoinBytes{Conn: local, emit: emit, release: release}
+				q := NewBudget(327744)
+				h := openLimitHolder(t, ctx, out, peer, 32<<20, q)
+				unblock := sync.OnceFunc(func() { close(release) })
+				defer unblock()
+				done := make(chan error, 1)
+				var written int
+				go func() {
+					var err error
+					written, err = h.Write(make([]byte, 262144-64+65536))
+					done <- err
+				}()
+				for i, n := range []int{65536, 65536, 65536, 65472} {
+					limitRead(t, peer, 6, n)
+					if i == 1 && binary.BigEndian.Uint64(limitRead(t, peer, 14, 16)) != 393248 {
+						t.Fatal("offer")
+					}
+				}
+				limitRead(t, peer, 16, 0)
+				limitGrant(t, peer, 393248)
+				switch emit {
+				case 1:
+					var b [1]byte
+					if _, err := io.ReadFull(peer, b[:]); err != nil || b[0] != 'A' {
+						t.Fatal("missing ARDP prefix", err)
+					}
+				case 65552:
+					limitRead(t, peer, 6, 65536)
+				}
+				const before = 21129 + 262144 + 32 + 16 + 24
+				cancel()
+				synctest.Wait()
+				if h.grant != 393248 || out.frames != 5 || h.cover.Position[0] != 262144+65552 || h.used != before+65552 ||
+					h.pending == nil || h.pending.n != 262144-64 || q.used != 327744 || q.children != 1 {
+					t.Fatal("selected write or reservation lost", h.grant, out.frames, h.cover, h.used, q.used)
+				}
+				select {
+				case <-h.done:
+					t.Fatal("early join")
+				case <-done:
+					t.Fatal("early Write return")
+				default:
+				}
+				unblock()
+				if err := <-done; !errors.Is(err, context.Canceled) || errors.Is(err, net.ErrClosed) != (emit == 1) || written != 262144-64 {
+					t.Fatal("late completion", written, err)
+				}
+				want := uint64(before)
+				if emit > 0 {
+					want += 65552
+				}
+				if used, err := h.Wait(); !errors.Is(err, context.Canceled) || used != want || out.frames != 5 || q.used != 0 || q.children != 0 || h.pending != nil || h.cover != (JoinCover{}) {
+					t.Fatal("settlement", used, err, q.used, q.children)
+				}
+			})
+		})
 	}
 }

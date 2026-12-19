@@ -636,6 +636,23 @@ writer per leg recomputes after each wake and at its output turn.
 A grant must advance and leave at least 17 bytes at selection. A demand
 may cross a usable grant. Regenerate a demand only for a deficient
 receiver, once after forwarding through the blocked position.
+Keep the two maxima on a dominated offer, including one behind the
+current position. Charge the incoming control once without repeating
+an existing grant.
+
+The caller supplies the original lifetime and a fresh observation
+(`check`). In the serving path [Receiver](../../internal/domain/route/receiver/receiver_unix.go)
+uses [Authority.Hello](../../internal/domain/route/role/authority.go)
+for this observation. A change to the next answer alone sends no stop
+signal. In the isolated relay the selected writer observes both sides
+outside the pair lock. A refusal observed by a pump or writer seals
+admission under that lock before returning the error. Output admission
+checks the seal, both original contexts and both HELLO deadlines under
+the same lock as the debit. Caller cancellation therefore fences output
+even before its interruption callback runs. If the first refusal arrives
+on the output side's post-write observation, retain the started charge
+and stop the pair. The sealed terminal tail still checks its own caller
+and deadline before converting protected CLOSE capacity.
 
 The [holder writer](../../internal/domain/route/channel/limited_output.go)
 splits the caller's ciphertext to the applied grant. With an actual

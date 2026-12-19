@@ -83,6 +83,20 @@ func (s *joinSide) limitRemaining() uint64 {
 	return s.transfer.grant - s.transfer.cover.Position[1]
 }
 
+// Observe outside the pair lock. On refusal close admission before
+// returning to a pump or writer. Dispatch of its result may be delayed
+// while another writer is between its two observations and admission.
+func (s *joinSide) checkLimited() error {
+	err := s.current()
+	if err != nil {
+		p := s.pair
+		p.owner.mu.Lock()
+		p.sealLocked(err)
+		p.owner.mu.Unlock()
+	}
+	return err
+}
+
 func (s *joinSide) pumpLimits(peer *joinSide) joinPumpResult {
 	buf := make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes)
 	defer clear(buf)
@@ -92,7 +106,7 @@ func (s *joinSide) pumpLimits(peer *joinSide) joinPumpResult {
 		if err != nil {
 			return joinPumpResult{err: &joinReadFailure{cause: err}}
 		}
-		if err = s.current(); err != nil {
+		if err = s.checkLimited(); err != nil {
 			return joinPumpResult{err: err}
 		}
 		p.owner.mu.Lock()
@@ -226,10 +240,10 @@ func (s *joinSide) feedbackDue(peer *joinSide) (uint8, uint64) {
 func (s *joinSide) outputLimited(peer *joinSide, raw []byte) error {
 	s.outputMu.Lock()
 	defer s.outputMu.Unlock()
-	if err := s.current(); err != nil {
+	if err := s.checkLimited(); err != nil {
 		return err
 	}
-	if err := peer.current(); err != nil {
+	if err := peer.checkLimited(); err != nil {
 		return err
 	}
 	p := s.pair
@@ -306,7 +320,7 @@ func (s *joinSide) outputLimited(peer *joinSide, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	return s.current()
+	return s.checkLimited()
 }
 
 // The pumps and feedback writers have joined. Only this terminal debit
@@ -318,6 +332,10 @@ func (s *joinSide) closeLimited(status byte) error {
 	p := s.pair
 	const size = ardp.HeaderSize + 1
 	p.owner.mu.Lock()
+	if err := s.currentCaller(); err != nil {
+		p.owner.mu.Unlock()
+		return err
+	}
 	err := s.transfer.cover.Control(ardp.KindClose, size, true)
 	if err == nil {
 		s.used += size
