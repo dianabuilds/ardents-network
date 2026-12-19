@@ -25,7 +25,8 @@ type physicalSide struct {
 	q               *Budget
 	entry, interior *Session
 	child, role     *Lane
-	stream          *tls.Conn
+	second          *Lane
+	stream, extra   *tls.Conn
 	r, neighbor     *JoinReservation
 	base            joinAmounts
 	cancel          context.CancelFunc
@@ -37,6 +38,11 @@ func nestedSides(t *testing.T, wrap func(net.Conn) net.Conn) [2]*physicalSide {
 }
 
 func nestedSidesAt(t *testing.T, wrapped int, wrap func(net.Conn) net.Conn) [2]*physicalSide {
+	t.Helper()
+	return nestedFixture(t, wrapped, wrap, false)
+}
+
+func nestedFixture(t *testing.T, wrapped int, wrap func(net.Conn) net.Conn, siblings bool) [2]*physicalSide {
 	t.Helper()
 	end := time.Now().Add(time.Minute)
 	a, b := net.Pipe()
@@ -96,13 +102,23 @@ func nestedSidesAt(t *testing.T, wrapped int, wrap func(net.Conn) net.Conn) [2]*
 		var err error
 		p.r, err = p.interior.ReserveJoin(ctx, ctx, p.entry, p.child, 32<<20, false)
 		requireCover(t, err)
-		p.neighbor, err = p.interior.ReserveJoin(t.Context(), t.Context(), p.entry, p.child, 32<<20, false)
+		p.neighbor, err = p.interior.ReserveJoin(t.Context(), t.Context(), p.entry, p.child, 32<<20, siblings)
 		requireCover(t, err)
+		if siblings {
+			if extra, err := p.interior.ReserveJoin(t.Context(), t.Context(), p.entry, p.child, 32<<20, false); extra != nil || !errors.Is(err, ErrJoinCapacity) || p.interior.live != 0 {
+				t.Fatal("third side before OPEN")
+			}
+		}
 		p.role = lifecycleLane(t, p.interior, 1)
 		p.role.openEmitted = true
 		p.role.forwardingChild = true
 		if !p.interior.borrowForwardingWindowLocked(p.role) {
 			t.Fatal("Interior window")
+		}
+		if siblings {
+			p.second = lifecycleLane(t, p.interior, 3)
+			p.second.openEmitted = true
+			p.second.forwardingChild = true
 		}
 		p.interior.Start()
 	}
@@ -110,12 +126,19 @@ func nestedSidesAt(t *testing.T, wrapped int, wrap func(net.Conn) net.Conn) [2]*
 		requireCover(t, p.interior.announceForwardingCredit(p.role))
 	}
 	sides[0].stream, sides[1].stream = framingTLS(t, sides[0].role, sides[1].role, end)
+	if siblings {
+		sides[0].extra, sides[1].extra = framingTLS(t, sides[0].second, sides[1].second, end)
+	}
 	synctest.Wait()
 	for _, p := range sides {
 		p.base = joinAmounts{p.r.gross, p.interior.used, p.entry.used}
 		// Both admissions just fit, with zero unpromised bytes.
 		for _, s := range p.r.parents() {
 			s.limit = s.used + s.joins.live
+		}
+		if siblings {
+			bindSiblings(t, p)
+			continue
 		}
 		// Leave one byte less than the two input length tables.
 		const competing = (4 << 20) - 3915952 - 61680 + 1

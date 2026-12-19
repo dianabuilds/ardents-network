@@ -195,6 +195,12 @@ func (s *Session) read() {
 			if s.stopped || lane == nil || lane.closed || lane.eof {
 				return nil
 			}
+			// A reserved 64 KiB child uses the parent's charged frame
+			// input before copying. Never lend its queue to a pending
+			// physical read across independent child retirement.
+			if lane.receiveWindow == Window && s.joins.nestedLane(lane) {
+				return nil
+			}
 			body := lane.input.borrowTail(size)
 			if body != nil {
 				borrowed = lane

@@ -36,7 +36,8 @@ var ErrJoinCapacity = errors.New("route JOIN coverage unavailable")
 // One per original physical Session. live includes selected once. Only
 // selected counts against the live refill trigger. Guarded by Session.mu.
 type joinCapacity struct {
-	nested              *nestedAccount
+	nested, second      *nestedAccount
+	dispatch            *nestedDispatch
 	peer                *Session
 	live, selected      uint64
 	users, sides, stock uint32
@@ -275,11 +276,7 @@ func (r *JoinReservation) releaseJoined() {
 	r.released = true
 	b, c, l := r.queueDelta(1)
 	if r.nested != nil {
-		b += nestedReceipts
-		for _, p := range r.parents() {
-			p.joins.nested = nil
-		}
-		r.nested = nil
+		b += r.unbindNested()
 	}
 	for i, p := range r.parents() {
 		a := &p.joins

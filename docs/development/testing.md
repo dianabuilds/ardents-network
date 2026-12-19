@@ -43,6 +43,9 @@ for the isolated cases. The multiplexed Receiver relay tests run on Linux and
 macOS. Channel tests also cover the portable boundary index and queue holds.
 `TestJoinLimitNested` cases drive two real TLS layers over pipes and compare
 the original parent balances with the dedicated data and CREDIT charges.
+`TestJoinLimitNestedSiblings` cases exercise two simultaneous children
+on the same parents, including queue limits, delayed attribution, cancellation
+before and after physical admission and the last shared CREDIT.
 `TestFundedDelayedHolderOffer` in
 `internal/domain/route/join/pairing` is a separate model check.
 The untagged profile keeps the serving handshake.

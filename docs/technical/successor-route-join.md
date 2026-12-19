@@ -496,9 +496,12 @@ and check the actual local parent balance including separate controls.
 exclusive use of an established role TLS stream on the original Interior
 and Entry lanes for one initial flight. Both lanes hold their Forwarding
 windows. A sibling reservation can coexist and select covered work.
-Only one stream may bind to these parents because Entry cannot attribute
-unclassified encrypted input to competing children. The component refuses
-another binding or synthetic charges on the bound side. The holder still
+[BindNestedSiblings](../../internal/domain/route/channel/nested_siblings.go)
+instead binds two quiescent TLS streams together before either sends.
+They share the original Interior and Entry. One child has the Interior
+window. The other uses its own precharged 64 KiB receive allocation
+and batched CREDIT. It cannot borrow another window while bound.
+The component refuses extra bindings or synthetic charges on a bound side. The holder still
 refuses before OPEN. Setup must establish this packing and memory cover
 before dependent work in any future composition.
 
@@ -513,27 +516,53 @@ Cancellation or release seals the dedicated lane and interrupts active
 payload output through the original TLS layers. A watcher remains through
 the binding even when no data ticket is live. It bounds selected CREDIT
 at the earlier of its original deadline and one second from the first
-stop. This covers both an enclosed Interior return and an independent
-Entry return. The latter keeps the shared lane's read deadline unchanged.
+stop of its owner. Each enclosed Interior return belongs to one child.
+An independent Entry return uses the shared lane's protected allocation
+through the last child's stop, without changing its read deadline.
+Each new Interior turn installs its own write deadline. A sibling cannot
+inherit the cleanup deadline of a preceding turn. A local cancellation
+before lower admission leaves the neighbor usable. A partial physical
+frame ends the shared transport with each child's started effects intact.
 Take the exact active writer under the accounting locks and apply its
 deadline outside them. Return holds only after the deadline effects,
 data tickets and pending CREDIT writers have completed. A physical timeout
 retains the original failure and started charges.
 
 The two Session readers debit incoming frames at their actual lengths.
-Each retains up to floor(262,144 / 17) unsigned 16-bit lengths for input
+For one stream each retains up to floor(262,144 / 17) unsigned 16-bit lengths for input
 that can precede dedicated validation. Reserve their combined 61,680 B
 at binding against the same 4 MiB budget. This is additional to the
 admission figures above. The dedicated reader checks the header, whole
 body and both length sequences before advancing C or returning packing
 slack. CREDIT has separate local and enclosed charges.
 
+For two streams Entry first debits the parent once and records the
+opaque frame length in physical order. The single Interior reader
+matches each authenticated frame to that sequence, checks the 38 B
+difference and assigns the debit to the exact child. Enclosed CREDIT
+costs 58 B at Entry. Standalone 20 B Entry returns stay in one pool
+backed by both original allocations, at most 192 per direction.
+Keep unclassified charges covered until classification or physical
+retirement. A late frame for a joined child requires free parent balance.
+
+The shared sequence and two private Interior sequences store costs up to
+127 in one byte and larger costs in two. A single piece needing two
+bytes carries at least 52 JOIN bytes. Each non-final piece carries 16,256
+and covers even a one-byte tail. Thus each child needs at most 15,420 B
+per level. Entry also holds 2 × 78 one-byte lengths for enclosed CREDIT.
+Reserve 30,996 + 2 × 15,420 = 61,836 B atomically. With both JOINs
+and one protected Stock slot this uses 4,182,684 B of 4 MiB, leaving
+11,620 B without subtracting a loan. Release each private sequence after
+its own join and the shared sequence only after the last join.
+
 [Component tests](../../internal/domain/route/channel/nested_join_test.go)
 use local lanes, two actual TLS layers and a pipe at the outer boundary.
 The four bodies above produce 20 records at each depth per direction.
-Session totals include separately observed CREDIT. The tests cover
+The [two-child tests](../../internal/domain/route/channel/nested_siblings_test.go)
+exercise concurrent transfers in both directions, including the 64 KiB
+child. Session totals include separately observed CREDIT. The tests cover
 already reserved parents after setup. They do not run an S handshake,
-consume Stock, drive two physical siblings, or start Service traffic.
+consume Stock or start Service traffic.
 Funding, both RESULTs, late grants and ordered reuse on the paid pair
 remain open. No end-to-end memory peak, Carrier, performance or activation
 claim follows from this profile.

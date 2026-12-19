@@ -16,6 +16,7 @@ import (
 )
 
 type nestedStream struct {
+	accounts                      [2]*nestedAccount
 	conn                          net.Conn
 	lane                          *Lane
 	input, output                 []byte
@@ -25,8 +26,7 @@ type nestedStream struct {
 
 // BindNested takes exclusive use of an established data TLS stream for
 // one initial flight. No OPEN, presentation, RESULT or edition selection.
-// Only one physical stream may own the unclassified Entry input here.
-// Independent sibling reservations remain on both accounts.
+// For two active children use BindNestedSiblings before either sends.
 func (r *JoinReservation) BindNested(secured *tls.Conn) error {
 	if r == nil || r.self != r || !r.side || secured == nil {
 		return ErrJoinCapacity
@@ -45,28 +45,45 @@ func (r *JoinReservation) BindNested(secured *tls.Conn) error {
 	if err := r.current(); err != nil {
 		return err
 	}
-	if r.nested != nil || r.flow[0].active != nil || r.flow[1].active != nil ||
-		r.held[0] != joinMaximum()[0]+paidControlReserve || l.s.lanes[l.id] != l || l.s.live != 1 ||
-		l.closed || l.finished || l.eof || l.outputEOF || l.handshake || !l.openEmitted || l.s.forwardingLane != l ||
-		l.s.joins.nested != nil || r.entry.joins.nested != nil || !r.fits(0) {
+	if !r.freshNested() || l.s.lanes[l.id] != l || l.s.live != 1 || l.handshake || !l.openEmitted || l.s.forwardingLane != l ||
+		!l.nestedIdle() || !r.child.nestedIdle() || l.s.joins.nested != nil || r.entry.joins.nested != nil {
 		return ErrJoinCapacity
-	}
-	for _, leg := range []*Lane{l, r.child} {
-		if leg.input.size() != 0 || leg.paidOutput != nil || leg.s.writing || leg.creditDone != nil || leg.s.chargeOutput != nil || leg.chargeOutput != nil || leg.trafficLimit != 0 {
-			return ErrJoinCapacity
-		}
 	}
 	// The body buffers are in joinQueues. Count the length witnesses
 	// independently against the original aggregate queue before use.
 	if !l.s.queues.reserve(nestedReceipts) {
 		return ErrJoinCapacity
 	}
+	r.bindStream(l, conn, false)
+	return nil
+}
+
+func (r *JoinReservation) freshNested() bool {
+	return r.nested == nil && r.flow[0].active == nil && r.flow[1].active == nil && r.held[0] == joinMaximum()[0]+paidControlReserve && r.fits(0)
+}
+
+func (l *Lane) nestedIdle() bool {
+	return !l.closed && !l.finished && !l.eof && !l.outputEOF && l.input.size() == 0 && !l.input.reading && l.paidOutput == nil && !l.s.writing && l.creditDone == nil && l.s.chargeOutput == nil && l.chargeOutput == nil && l.trafficLimit == 0
+}
+
+func (r *JoinReservation) bindStream(l *Lane, conn net.Conn, shared bool) {
 	r.nested = &nestedStream{conn: conn, lane: l, input: make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes), output: make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes)}
 	for i, leg := range []*Lane{l, r.child} {
-		leg.s.joins.nested = &nestedAccount{lane: leg, owner: r, level: i + 1, incoming: joinPromise(joinWindow)[i+1], receipts: make([]uint16, 0, nestedPieces)}
+		a := &nestedAccount{lane: leg, owner: r, level: i + 1, incoming: joinPromise(joinWindow)[i+1]}
+		if !shared {
+			a.receipts = make([]uint16, 0, nestedPieces)
+		} else if i == 0 {
+			a.lengths = make(nestedLengths, 0, nestedPieces)
+		}
+		r.nested.accounts[i] = a
+		c := &leg.s.joins
+		if c.nested == nil {
+			c.nested = a
+		} else {
+			c.second = a
+		}
 	}
 	go r.watchNested(r.nested)
-	return nil
 }
 
 func (r *JoinReservation) readyNested(input bool) error {
@@ -105,8 +122,8 @@ func (r *JoinReservation) watchNested(n *nestedStream) {
 	// the original TLS stack. Entry can also own an independent CREDIT.
 	inner := n.lane.interruptOutputLocked()
 	var outer *outputDeadline
-	if r.entry.active == r.child && r.entry.activeKind == ardp.KindCredit {
-		outer = r.child.boundSelectedOutputLocked(n.creditEnd)
+	if r.entry.active == r.child && r.entry.activeKind == ardp.KindCredit && !r.entry.joins.controlEnd(r.child).IsZero() {
+		outer = r.child.boundSelectedOutputLocked(r.entry.joins.controlEnd(r.child))
 	}
 	r.unlock()
 
@@ -144,12 +161,30 @@ func (r *JoinReservation) stopNestedLocked(cause error) {
 // An earned CREDIT may be waiting for a turn at the first stop. It must
 // keep the same bound when it becomes active. Called under Session.mu.
 func (c *joinCapacity) creditDeadline(l *Lane) time.Time {
-	if c.nestedLane(l) {
-		if end := c.nested.owner.nested.creditEnd; !end.IsZero() {
-			return MinDeadline(l.end, end)
-		}
+	if end := c.controlEnd(l); !end.IsZero() {
+		return MinDeadline(l.end, end)
 	}
 	return l.end
+}
+
+// A shared Entry CREDIT remains a parent obligation while the other
+// stream is live. Bound it on the last stop, not a sibling's local seal.
+func (c *joinCapacity) controlEnd(l *Lane) time.Time {
+	a := c.account(l)
+	if a == nil {
+		return time.Time{}
+	}
+	end := a.owner.nested.creditEnd
+	if c.dispatch != nil && c.second != nil {
+		other := c.second.owner.nested.creditEnd
+		if end.IsZero() || other.IsZero() {
+			return time.Time{}
+		}
+		if other.After(end) {
+			end = other
+		}
+	}
+	return end
 }
 
 // joiningCredit runs after the last data ticket. CREDIT can still be
@@ -159,6 +194,9 @@ func (r *JoinReservation) joiningCredit() bool {
 		return true
 	}
 	for _, l := range []*Lane{r.nested.lane, r.child} {
+		if l == r.child && r.entry.joins.second != nil {
+			continue
+		}
 		if done := l.creditDone; done != nil {
 			r.nested.awaitingCredit = true
 			go func() {
@@ -171,18 +209,28 @@ func (r *JoinReservation) joiningCredit() bool {
 			return true
 		}
 	}
-	return false
+	return r.waitUnclassified()
 }
 
 // Check Entry again before asking Interior for a turn on every record.
 func (l *Lane) waitEnclosingCredit(width int) error {
 	l.s.mu.Lock()
-	a := l.s.joins.nested
+	a := l.s.joins.account(l)
 	l.s.mu.Unlock()
 	if a == nil || a.lane != l || a.level != 1 || width <= transport.TLS13RecordOverhead {
 		return errJoinFrame
 	}
 	return a.owner.waitNestedCredit(l, uint64(width-transport.TLS13RecordOverhead))
+}
+
+// Under both parent locks. On a shared lane writeEnd belongs to the
+// current or previous Interior turn, possibly a retiring sibling's
+// CREDIT. Each new turn installs its own deadline before physical I/O.
+func (r *JoinReservation) nestedWriteEnd(l *Lane) time.Time {
+	if r.entry.joins.dispatch != nil {
+		return MinDeadline(l.writeEnd, r.child.end)
+	}
+	return MinDeadline(l.writeEnd, r.child.writeEnd)
 }
 
 // Wait outside the writer for the first complete piece at both levels.
@@ -218,7 +266,7 @@ func (r *JoinReservation) waitNestedCredit(l *Lane, size uint64) error {
 			}
 			return nil
 		}
-		end := MinDeadline(l.writeEnd, r.child.writeEnd)
+		end := r.nestedWriteEnd(l)
 		w := blocked.notifyLocked()
 		r.unlock()
 		err := waitLaneOrFunding(w.ch, l.ctx.Done(), end, &timer)
@@ -267,7 +315,7 @@ func (r *JoinReservation) WriteNested(body []byte) error {
 	for i, p := range r.parents() {
 		p.joins.selected -= f.left[i+1]
 	}
-	if err = errors.Join(err, r.current()); err != nil || !time.Now().Before(MinDeadline(stream.lane.writeEnd, r.child.writeEnd)) ||
+	if err = errors.Join(err, r.current()); err != nil || !time.Now().Before(r.nestedWriteEnd(stream.lane)) ||
 		stream.lane.closed || !r.interior.solventNested() || !r.entry.solventNested() {
 		if err == nil {
 			err = ErrJoinCapacity
@@ -300,7 +348,7 @@ func (r *JoinReservation) WriteNested(body []byte) error {
 	stream.lane.paidOutput = nil
 	for i, b := range []*paidFrameBudget{inner, outer} {
 		p := b.lane.s
-		p.joins.nested.data[0] += f.left[i+1] - b.left
+		stream.accounts[i].data[0] += f.left[i+1] - b.left
 		f.left[i+1] = b.left
 		p.paidOutputHeld -= b.left
 		p.joins.live += b.left
@@ -347,10 +395,9 @@ func (r *JoinReservation) ReadNested(dst []byte) (int, error) {
 		f.size = size
 		r.debit(0, size)
 		before, after := joinPromise(remaining), joinPromise(remaining-size)
-		for i, p := range r.parents() {
-			a := p.joins.nested
+		for i, a := range stream.accounts {
 			slack := before[i+1] - after[i+1] - joinWire(size)[i+1]
-			if a.match(size) != nil || slack > a.incoming {
+			if a.match(size) != nil || slack > a.incoming || !a.coversPending(slack) {
 				err = errJoinFrame
 				break
 			}

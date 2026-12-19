@@ -21,6 +21,7 @@ type nestedAccount struct {
 	level    int
 	incoming uint64
 	receipts []uint16
+	lengths  nestedLengths
 	// Actual debits excluding CREDIT. Direction 0 sends, 1 receives.
 	data, control [2]uint64
 	// Keep local and enclosed returns disjoint at Entry.
@@ -28,17 +29,27 @@ type nestedAccount struct {
 }
 
 func (c *joinCapacity) nestedLane(l *Lane) bool {
-	return c.nested != nil && c.nested.lane == l
+	return c.account(l) != nil
 }
 
 // convertNested removes exactly the charge that the ordinary Session
 // will debit. A selected payload already moved to paidOutputHeld, so
 // its lower writer checks the actual amount without taking money twice.
 func (c *joinCapacity) convertNested(l *Lane, kind uint8, cost uint64, input bool) (bool, error) {
-	if !c.nestedLane(l) || kind != ardp.KindBytes && kind != ardp.KindCredit {
+	a := c.account(l)
+	if input && c.nested != nil && c.nested.lengths != nil {
+		// Every shared Entry receipt must terminate in exactly one accepted
+		// Interior frame. A late closed child can only spend free balance.
+		if kind != ardp.KindBytes && kind != ardp.KindCredit {
+			return false, errJoinFrame
+		}
+		if a == nil {
+			return false, c.nested.classify(l, kind, cost)
+		}
+	}
+	if a == nil || kind != ardp.KindBytes && kind != ardp.KindCredit {
 		return false, nil
 	}
-	a := c.nested
 	dir := 0
 	if input {
 		dir = 1
@@ -46,12 +57,40 @@ func (c *joinCapacity) convertNested(l *Lane, kind uint8, cost uint64, input boo
 	if !l.s.solventNested() {
 		return false, ErrJoinCapacity
 	}
+	if m := c.dispatch; m != nil {
+		if kind == ardp.KindCredit {
+			if m.returns[dir]+cost > 2*nestedLocalReturns {
+				return false, ErrJoinCapacity
+			}
+			m.returns[dir] += cost
+			c.live -= cost
+			return true, nil
+		}
+		if input {
+			return true, c.acceptOuter(cost)
+		}
+		if l.paidOutput == nil {
+			a = m.sending
+			if a == nil || cost != 58 || l.controlOutput == 0 {
+				return false, errJoinFrame
+			}
+		}
+	}
 	if !input && kind == ardp.KindBytes && l.paidOutput != nil {
 		p := l.paidOutput
 		if p.lane != l || cost != min(p.left, uint64(joinPiece+a.level*joinOverhead)) {
 			return false, errJoinFrame
 		}
 		return true, nil
+	}
+	if a.lengths != nil {
+		if input {
+			if err := a.classify(l, kind, cost); err != nil {
+				return false, err
+			}
+		} else if kind == ardp.KindCredit {
+			a.selectEnclosed()
+		}
 	}
 	// An Interior CREDIT is 20 bytes, enclosed by a single 58-byte
 	// frame at Entry. Even a final one-byte piece costs 77 there.
@@ -75,10 +114,19 @@ func (c *joinCapacity) convertNested(l *Lane, kind uint8, cost uint64, input boo
 		a.control[dir] += cost
 	} else {
 		overhead := uint64(a.level * joinOverhead)
-		if !input || cost <= overhead || cost > joinPiece+overhead || cost > a.incoming || len(a.receipts) == cap(a.receipts) {
+		if !input || cost <= overhead || cost > joinPiece+overhead || cost > a.incoming {
 			return false, errJoinFrame
 		}
-		a.receipts = append(a.receipts, uint16(cost))
+		if a.lengths != nil {
+			if !a.lengths.push(cost) {
+				return false, errJoinFrame
+			}
+		} else {
+			if len(a.receipts) == cap(a.receipts) {
+				return false, errJoinFrame
+			}
+			a.receipts = append(a.receipts, uint16(cost))
+		}
 		a.incoming -= cost
 		a.data[1] += cost
 	}
@@ -93,7 +141,15 @@ func (s *Session) solventNested() bool {
 
 func (c *joinCapacity) undoNestedControl(l *Lane, cost uint64) {
 	if c.nestedLane(l) {
-		a := c.nested
+		a := c.account(l)
+		if m := c.dispatch; m != nil {
+			if cost == 20 {
+				m.returns[0] -= cost
+				c.live += cost
+				return
+			}
+			a = m.sending
+		}
 		a.control[0] -= cost
 		if cost == ardp.HeaderSize+4+joinOverhead {
 			a.enclosed[0] -= cost
@@ -106,8 +162,20 @@ func (c *joinCapacity) undoNestedControl(l *Lane, cost uint64) {
 // Check the lengths from physical ingress, including the possibly
 // one-byte final piece. No arithmetic projection substitutes for a receipt.
 func (a *nestedAccount) match(size uint64) error {
+	// In shared mode the Interior reader has already matched each
+	// Entry frame to its authenticated Interior frame in wire order.
+	if a.level == 2 && a.lane.s.joins.dispatch != nil {
+		return nil
+	}
 	for size > 0 {
 		n := min(size, joinPiece)
+		if a.lengths != nil {
+			if !a.lengths.take(n + joinOverhead) {
+				return errJoinFrame
+			}
+			size -= n
+			continue
+		}
 		if len(a.receipts) == 0 || uint64(a.receipts[0]) != n+uint64(a.level*joinOverhead) {
 			return errJoinFrame
 		}
