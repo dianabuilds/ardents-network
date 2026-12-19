@@ -70,6 +70,7 @@ type joinPair struct {
 }
 
 type joinSide struct {
+	resultSetup
 	ctx          context.Context
 	conn         net.Conn
 	hello        ardp.Hello
@@ -116,6 +117,13 @@ func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, li
 		return errors.New("route JOIN preparation absent")
 	}
 	s := &joinSide{ctx: ctx, conn: conn, hello: hello, check: check, refill: refill, interruptIO: interruptIO, limit: limit, used: role.AdmissionWireBytes}
+	return o.serve(s, capacity)
+}
+
+// Both profiles enter the same attachment, setup timer and physical join.
+// The caller fixes the edition before reading any request bytes.
+func (o *Pairing) serve(s *joinSide, capacity *Capacity) (result error) {
+	ctx, conn, hello := s.ctx, s.conn, s.hello
 	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(interrupted)
@@ -159,16 +167,23 @@ func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, li
 	if err != nil {
 		return err
 	}
+	if s.limited() {
+		// Account the complete physical frame even if its offer is refused.
+		s.used += uint64(ardp.HeaderSize + len(f.Body))
+	}
 	if f.Kind != ardp.KindOperation || f.Lane != 1 {
+		clear(f.Body)
 		return errors.New("route JOIN requires one local lane")
 	}
-	s.request, err = ardp.DecodeJoinRequest(f.Body)
+	s.request, err = s.decodeRequest(f.Body)
 	clear(f.Body)
 	f.Body = nil
 	if err != nil {
 		return err
 	}
-	s.used += ardp.HeaderSize + 4096
+	if !s.limited() {
+		s.used += ardp.HeaderSize + 4096
+	}
 	if err := s.current(); err != nil {
 		return err
 	}
@@ -190,7 +205,8 @@ func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, li
 	}
 	p := o.entries[s.request.Secret]
 	if p != nil {
-		if p.sealed || p.sides[0] != nil && p.sides[1] != nil || p.context != s.request.Context || p.profile != hello.ProfileDigest || p.sides[s.request.Side-1] != nil || !time.Now().Before(p.setup) {
+		other := p.sides[2-s.request.Side]
+		if p.sealed || other == nil || other.limited() != s.limited() || p.context != s.request.Context || p.profile != hello.ProfileDigest || p.sides[s.request.Side-1] != nil || !time.Now().Before(p.setup) {
 			o.mu.Unlock()
 			return errors.Join(errors.New("route JOIN counterpart unavailable"), s.refuse())
 		}
@@ -303,6 +319,7 @@ func (p *joinPair) run() {
 		physical := p.interruptErr
 		for _, s := range p.sides {
 			if s != nil {
+				s.releaseResults()
 				physical = errors.Join(physical, s.physicalErr, s.closeErr)
 			}
 		}
@@ -332,9 +349,15 @@ func (p *joinPair) run() {
 	}
 	p.owner.mu.Lock()
 	sides, setup := p.sides, p.setup
-	sides[0].credit = sides[1].request.ReceiveCredit
-	sides[1].credit = sides[0].request.ReceiveCredit
+	if !sides[0].limited() {
+		sides[0].credit = sides[1].request.ReceiveCredit
+		sides[1].credit = sides[0].request.ReceiveCredit
+	}
 	p.owner.mu.Unlock()
+	p.runResults(sides, setup, timer)
+}
+
+func (p *joinPair) runCreditResults(sides [2]*joinSide, setup time.Time, timer *time.Timer) {
 	completed := make(chan error, 2)
 	for _, s := range sides {
 		go func() {

@@ -26,7 +26,10 @@ func checkJoinProfiles(t *testing.T, pkg, serving string, isolated ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exclusive := map[string]bool{serving: false}
+	exclusive := make(map[string]bool)
+	if serving != "" {
+		exclusive[serving] = false
+	}
 	for _, name := range isolated {
 		exclusive[name] = true
 	}
@@ -84,6 +87,8 @@ func TestSuccessorRoutePrefixRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
 
 // Receiving pairing/relay opens no durable root and owns no native mechanism.
 func TestSuccessorRouteReceivingJoinRunsOnWindowsAndLinux(t *testing.T) {
+	checkJoinProfiles(t, "ardp", "", "join_initial.go")
+	checkJoinProfiles(t, "join/pairing", "result_serving.go", "result_limits.go", "result_limits_test.go")
 	directory := path.Join(repositoryRoot(t), "internal/domain/route/join/pairing")
 	for _, filename := range []string{"pair.go", "relay.go", "pair_test.go", "relay_test.go", "relay_eof_test.go", "doc.go"} {
 		for _, target := range []string{"windows", "linux"} {

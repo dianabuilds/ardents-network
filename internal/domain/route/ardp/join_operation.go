@@ -33,9 +33,13 @@ type JoinRequest struct {
 }
 
 func validJoinRequest(request JoinRequest) bool {
+	return validJoinIdentity(request) && ValidJoinReceiveCredit(request.ReceiveCredit)
+}
+
+func validJoinIdentity(request JoinRequest) bool {
 	return request.Nonce != [32]byte{} && request.Secret != [32]byte{} && request.Context != [32]byte{} &&
 		(request.Side == 1 || request.Side == 2) && request.Deadline.Unix() > 0 &&
-		request.Deadline == request.Deadline.UTC().Truncate(time.Second) && ValidJoinReceiveCredit(request.ReceiveCredit)
+		request.Deadline == request.Deadline.UTC().Truncate(time.Second)
 }
 
 // EncodeJoinRequest returns exactly one canonical 4096-byte operation 5.
@@ -61,7 +65,21 @@ func DecodeJoinRequest(body []byte) (JoinRequest, error) {
 	if len(body) != 4096 || body[0] != 5 || body[106] != joinCreditVersion {
 		return JoinRequest{}, errors.New("route JOIN operation invalid")
 	}
-	request := JoinRequest{Side: body[65], ReceiveCredit: binary.BigEndian.Uint32(body[107:111])}
+	request, err := decodeJoinIdentity(body)
+	if err != nil {
+		return JoinRequest{}, err
+	}
+	request.ReceiveCredit = binary.BigEndian.Uint32(body[107:111])
+	if !ValidJoinReceiveCredit(request.ReceiveCredit) {
+		return JoinRequest{}, errors.New("route JOIN binding invalid")
+	}
+	return checkJoinPadding(request, body[111:])
+}
+
+// The identity and deadline have the same offsets in both fixed bodies.
+// Each caller validates its own version and exact tail before use.
+func decodeJoinIdentity(body []byte) (JoinRequest, error) {
+	request := JoinRequest{Side: body[65]}
 	copy(request.Nonce[:], body[1:33])
 	copy(request.Secret[:], body[33:65])
 	copy(request.Context[:], body[66:98])
@@ -70,10 +88,14 @@ func DecodeJoinRequest(body []byte) (JoinRequest, error) {
 		return JoinRequest{}, errors.New("route JOIN deadline invalid")
 	}
 	request.Deadline = time.Unix(int64(seconds), 0).UTC()
-	if !validJoinRequest(request) {
+	if !validJoinIdentity(request) {
 		return JoinRequest{}, errors.New("route JOIN binding invalid")
 	}
-	for _, value := range body[111:] {
+	return request, nil
+}
+
+func checkJoinPadding(request JoinRequest, padding []byte) (JoinRequest, error) {
+	for _, value := range padding {
 		if value != 0 {
 			return JoinRequest{}, errors.New("route JOIN padding invalid")
 		}

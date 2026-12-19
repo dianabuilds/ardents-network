@@ -61,7 +61,14 @@ func (s *Session) applyOutputDeadline(deadline *outputDeadline) (performed bool,
 
 // FrameOutput separates an operation failure from its owned physical
 // failure. Its private provenance cannot be fabricated by relay composition.
-type FrameOutput struct{ failure, physical error }
+type FrameOutput struct {
+	failure, physical error
+	unstarted         bool
+}
+
+// Unstarted is positive evidence for the entire failed frame. Neither a
+// bare closed error nor retirement after a prefix proves this.
+func (o FrameOutput) Unstarted() bool { return o.unstarted }
 
 func (o FrameOutput) Err() error             { return o.failure }
 func (o FrameOutput) PhysicalFailure() error { return o.physical }
@@ -119,7 +126,7 @@ func WriteFrame(conn net.Conn, frame ardp.Frame) FrameOutput {
 
 func writeExternalFrameBytes(conn net.Conn, kind uint8, raw []byte) FrameOutput {
 	out := writePhysicalOutput(conn, kind, raw, nil, kind == ardp.KindCredit)
-	result := FrameOutput{failure: out.err}
+	result := FrameOutput{failure: out.err, unstarted: out.err != nil && !out.physical}
 	if out.failure != nil {
 		result.physical = out.failure
 		if !out.nested {

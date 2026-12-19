@@ -568,9 +568,41 @@ exercise concurrent transfers in both directions, including the 64 KiB
 child. Session totals include separately observed CREDIT. The tests cover
 already reserved parents after setup. They do not run an S handshake,
 consume Stock or start Service traffic.
-Funding, both RESULTs, late grants and ordered reuse on the paid pair
-remain open. No end-to-end memory peak, Carrier, performance or activation
-claim follows from this profile.
+No end-to-end memory peak, Carrier, performance or activation claim
+follows from this profile.
+
+## Isolated initial pairing
+
+Under `join_limits`, [ServeInitial](../../internal/domain/route/join/pairing/result_limits.go)
+starts on each already admitted side and retires the pair at the local
+two-write barrier. Receiver still calls `Serve` with the serving grammar.
+Only explicit component entry selects the [version 3 request and RESULT](../../internal/domain/route/ardp/join_initial.go).
+An incoming operation cannot switch editions or authorize earlier spend.
+
+Before admission, `ReserveInitialCapacity` checks the 32 MiB denomination
+and claims 131,104 B on the original queue per side. Each installed limit
+includes the 617 B role setup and 4,112 B JOIN. Under the pair lock both
+remaining balances must independently cover the maximum of 606,208 B
+(two 262,144 B directions, 65,536 B control and a 16,384 B floor).
+At this decision the minimum total is 610,937 B per side. The maximum
+is an admission test. Hold the two ends, 60,791 B remaining protection
+and one selected 16,400 B RESULT per side. Conversion to a debit leaves
+21,129 B charged including setup. A proven unstarted write restores its
+selection through cleanup. A partial or ambiguous write stays charged.
+
+Either shortfall denies both successes. With at least 37,513 B installed,
+each side can still pay setup, a zero-ended refusal and the floor.
+Below that, the component refuses ownership before reading. Each writer
+uses only its own nonce. One successful output cannot start data. On
+failure interrupt both sides and join both writers and physical closes
+before releasing paid holds. Queue return also requires the caller's
+release. [Pipe tests](../../internal/domain/route/join/pairing/result_limits_test.go)
+observe both byte streams and block the second close after partial output.
+
+The component assumes admission and installed limits. Wiring the inner
+ALPN before presentation and spend, actual Admission and Hosting,
+holder exchange, data relay on this pair, funding, late grants and
+ordered reuse remain open. A remains the only serving edition.
 
 ## Isolated accounting model
 

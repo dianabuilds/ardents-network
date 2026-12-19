@@ -109,7 +109,7 @@ func (s *joinSide) deadline(end time.Time, writeOnly bool) error {
 // A canonical unmatched request receives the same fixed-size local outcome;
 // it never joins, mutates or cancels an already retained side.
 func (s *joinSide) refuse() error {
-	body, err := ardp.EncodeJoinResult(s.request.Nonce, ardp.JoinResult{Status: 1})
+	body, err := s.refusalBody()
 	if err != nil {
 		return err
 	}
@@ -227,6 +227,10 @@ func (s *joinSide) write(f ardp.Frame, wire []byte) error {
 		output = framing.WriteFrame(s.conn, f)
 	} else {
 		output = framing.WriteRelayedJoinFrame(s.conn, wire)
+	}
+	if s.pair == nil && s.limited() && output.Unstarted() {
+		// Unmatched initial refusal. This side has no other writer.
+		s.used -= cost
 	}
 	s.physicalErr = errors.Join(s.physicalErr, output.PhysicalFailure())
 	return output.Err()

@@ -35,10 +35,11 @@ The profile exercises decoded records only and grants no serving or
 installed qualification.
 
 `make join-limits-check` runs vet and short tests with `-tags join_limits`
-for Route channel, transport, Prefix, holder JOIN and Receiver in quick-check and check-core.
+for Route ARDP, channel, transport, Prefix, holder JOIN, receiving pairing
+and Receiver in quick-check and check-core.
 The full check-core also runs those packages with the tag and race detector.
 The tag stops the holder before a dependent OPEN even after successful
-local reservation. Run `go test -race -tags join_limits -count=10 -run '^TestJoinLimit' ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/receiver`
+local reservation. Run `go test -race -tags join_limits -count=10 -run '^TestJoinLimit' ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/receiver ./internal/domain/route/join/pairing`
 for the isolated cases. The multiplexed Receiver relay tests run on Linux and
 macOS. Channel tests also cover the portable boundary index and queue holds.
 `TestJoinLimitNested` cases drive two real TLS layers over pipes and compare
@@ -46,6 +47,14 @@ the original parent balances with the dedicated data and CREDIT charges.
 `TestJoinLimitNestedSiblings` cases exercise two simultaneous children
 on the same parents, including queue limits, delayed attribution, cancellation
 before and after physical admission and the last shared CREDIT.
+`TestJoinLimitInitial` cases drive both initial RESULT writers over pipes,
+including a one-byte shortfall on either account, partial success,
+revocation, the two-write barrier and release after both closes.
+On Linux and macOS, Receiver also checks a proven unstarted RESULT
+against an ambiguous zero-byte output error. The shared code for the
+serving profile remains reachable from Linux. The Windows production
+registry lists its exact helpers alongside the existing JOIN codecs and
+receiving operations until Windows has a native receiving consumer.
 `TestFundedDelayedHolderOffer` in
 `internal/domain/route/join/pairing` is a separate model check.
 The untagged profile keeps the serving handshake.

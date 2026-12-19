@@ -51,7 +51,7 @@ func TestNestedPartialOutputSeparatesRetirementFromNativeFailure(t *testing.T) {
 				conn.late = late
 			}
 			out := WriteFrame(conn, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte("original upper frame")})
-			if out.Err() == nil {
+			if out.Err() == nil || out.Unstarted() {
 				t.Fatal("partial upper frame became successful")
 			}
 			// Independently decode the original physical frame. The emitted
@@ -149,7 +149,7 @@ func TestPartialFrameThenNativeRefusalRetainsPhysicalFailure(t *testing.T) {
 	if err := <-observed; err != nil {
 		t.Fatal("actual partial output absent", err)
 	}
-	if out.Err() == nil || !errors.Is(out.Err(), net.ErrClosed) || out.PhysicalFailure() == nil {
+	if out.Err() == nil || out.Unstarted() || !errors.Is(out.Err(), net.ErrClosed) || out.PhysicalFailure() == nil {
 		t.Fatalf("later unstarted refusal erased original partial frame output: %v physical=%v", out.Err(), out.PhysicalFailure())
 	}
 }
@@ -167,7 +167,7 @@ func TestNativeWriteRefusalDoesNotMintPhysicalAttemptOrSuccess(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			out := WriteFrame(nativeRefusalConn{cause: test.cause}, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte("x")})
-			if out.Err() == nil || !errors.Is(out.Err(), test.cause) || (out.PhysicalFailure() != nil) != test.physical {
+			if out.Err() == nil || !errors.Is(out.Err(), test.cause) || (out.PhysicalFailure() != nil) != test.physical || out.Unstarted() == test.physical {
 				t.Fatalf("failed output provenance changed: %v physical=%v", out.Err(), out.PhysicalFailure())
 			}
 		})
