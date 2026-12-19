@@ -431,7 +431,9 @@ before an Endpoint opens a dependent lane. `Acquisition.Join` calls
 `JoinBorrow.OpenChannel`. The original Source or Responder enters
 `Prefix.openJoinChannel` and reserves before `openRoleLane` and
 `presentRoleLane`. The serving build keeps its control hold here and
-its negotiated receive reservation after presentation. Even a successful
+its negotiated receive reservation after presentation. Its preparation
+holds only the original joined Session. The extra side and Stock fields
+exist only in the isolated build. Even a successful
 isolated reservation returns an explicit edition refusal before OPEN.
 There is no fallback to the serving handshake.
 

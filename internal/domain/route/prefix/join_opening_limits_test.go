@@ -132,12 +132,12 @@ func TestJoinLimitBeforeOpen(t *testing.T) {
 		checkFreeQueue(t, p, 3915952)
 		checkFreeQueue(t, source, 3465360)
 		for _, h := range []*JoinChannel{a, b2} {
-			w, err := h.preparation.side.SelectSend(1)
+			w, err := h.side.SelectSend(1)
 			if err != nil || w.Cancel() != nil {
 				t.Fatal("lost original reservation", err)
 			}
 		}
-		w, err := a.preparation.side.SelectSend(3)
+		w, err := a.side.SelectSend(3)
 		if err != nil {
 			t.Fatal(err)
 		}

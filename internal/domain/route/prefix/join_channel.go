@@ -19,8 +19,7 @@ import (
 // Prefix owns opening the authenticated terminal and preparing its framing.
 // A retained acquisition keeps this parent's generation alive until cleanup.
 type JoinChannel struct {
-	preparation                 joinPreparation
-	joined                      *framing.Session // Set before publishing the exact authenticated JOIN.
+	joinPreparation
 	prefix                      *Prefix
 	hello                       ardp.Hello
 	ctx, lifetime               context.Context

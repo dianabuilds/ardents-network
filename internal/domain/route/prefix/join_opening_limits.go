@@ -13,6 +13,7 @@ import (
 )
 
 type joinPreparation struct {
+	joined      *framing.Session
 	side, stock *framing.JoinReservation
 }
 
@@ -40,7 +41,7 @@ func (t *JoinChannel) reserveJoin(ctx, caller context.Context) error {
 		return err
 	}
 	var err error
-	h := &t.preparation
+	h := &t.joinPreparation
 	if p.source != nil {
 		source := p.source
 		if source.bootstrap || source == p || source.entry == p.entry || source.interior == p.interior {

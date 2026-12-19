@@ -8,10 +8,13 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 )
 
-type joinPreparation struct{}
+type joinPreparation struct {
+	joined *framing.Session // Set before publishing the exact authenticated JOIN.
+}
 
 // Even a failed opening returns its exact partial setup for joined retirement.
 // Its caller retains that physical result before completing the acquisition's
