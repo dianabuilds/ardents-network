@@ -606,10 +606,55 @@ Expiry before output leaves 4,729 B charged. Timeout of an already
 started refusal retains 21,129 B. Return that side's queue only after
 physical completion, independently of the original waiting side.
 
-The component assumes admission and installed limits. Wiring the inner
-ALPN before presentation and spend, actual Admission and Hosting,
-holder exchange, data relay on this pair, funding, late grants and
-ordered reuse remain open. A remains the only serving edition.
+## Isolated transfer after pairing
+
+In the same build, [ServeLimited](../../internal/domain/route/join/pairing/result_limits.go)
+selects continued relay before reading the operation. Both sides must
+select the same lifetime. It shares matching, funding and both physical
+RESULT writes with ServeInitial. Only the live pair can continue, under
+the original HELLO deadlines. A completed receipt owns no stream.
+[OpenLimitedJoin](../../internal/domain/route/channel/limited_join.go)
+takes one already admitted local stream and a 327,744 B queue claim,
+sends the version 3 operation and checks the local nonce, status, both
+ends and padding. Only the [dedicated reader](../../internal/domain/route/ardp/join_limits.go)
+accepts lane-1 feedback. The ordinary codecs remain unchanged.
+
+Each holder and each Rendezvous leg keeps its own view of its dedicated
+balance and both obligations. Each complete BYTES costs 16 plus the body
+length. Each direction has a separate position. Validate the header
+against the remaining grant before reading a body. Count output on
+admission, restore only a proven unstarted debit and retain a partial
+write on failure. Convert actual controls outside both positions. The
+finite profile reserves feedback without slot reuse, up to 12 offers,
+12 grants and 24 demands across the two directions per leg.
+
+[Pairing](../../internal/domain/route/join/pairing/relay_limits.go)
+forwards each validated frame synchronously before reading the next
+header on that leg. Under the pair lock take the minimum of the sender
+and receiver offers and the two local covered ends. A separate control
+writer per leg recomputes after each wake and at its output turn.
+A grant must advance and leave at least 17 bytes at selection. A demand
+may cross a usable grant. Regenerate a demand only for a deficient
+receiver, once after forwarding through the blocked position.
+
+The [holder writer](../../internal/domain/route/channel/limited_output.go)
+splits the caller's ciphertext to the applied grant. With an actual
+pending write and less than 17 bytes it emits one empty demand, then
+waits outside physical output. A partial crossing grant leaves the
+request live. One reader drains controls and hands off a single validated
+body to an active local consumer. Neither grant nor consumption is a
+Connection ACK. Directional EOF preserves the opposite direction.
+Explicit CLOSE and cancellation retain original deadlines and join the
+pumps, control writers and physical closes before queue return.
+
+This local boundary starts after admission with a fixed allowance and
+no further rights. Below the full admission bound only blocked work may
+use a final covered partial increase. It assumes active readers and
+does not open Prefix, combine these streams with nested settlement or
+perform a purchase. The separate balance test uses existing Session
+exchanges. Inner ALPN, genuine Admission and Hosting, integrated funding,
+ordered slot reuse and Carrier qualification remain open. Receiver keeps
+serving A and the isolated Prefix still refuses before a dependent OPEN.
 
 ## Isolated accounting model
 

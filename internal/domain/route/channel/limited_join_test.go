@@ -1,0 +1,263 @@
+//go:build join_limits
+
+package channel
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+)
+
+// A wire peer supplies reports independently of the holder. The initial
+// transaction and waiting writer both run on the actual holder stream.
+func limitedHolder(t *testing.T, limit uint64) (*LimitedJoin, net.Conn) {
+	t.Helper()
+	local, peer := net.Pipe()
+	t.Cleanup(func() { _ = peer.Close() })
+	req := ardp.JoinRequest{Side: 1, Secret: [32]byte{1}, Nonce: [32]byte{2}, Context: [32]byte{3}, Deadline: time.Now().Add(time.Second).UTC()}
+	end := time.Now().Add(time.Minute)
+	var h *LimitedJoin
+	var err error
+	opened := make(chan struct{})
+	go func() {
+		defer close(opened)
+		h, err = OpenLimitedJoin(t.Context(), local, req, end, limit, func() error { return nil }, NewBudget(327744))
+	}()
+	if f, e := ardp.ReadFrame(peer); e != nil || f.Kind != 10 || f.Lane != 1 || len(f.Body) != 4096 {
+		t.Fatal(e)
+	}
+	body := make([]byte, 16384)
+	body[0], body[33], body[39], body[47] = 2, 3, 4, 4
+	requireCover(t, ardp.WriteFrame(peer, ardp.Frame{Kind: 11, Lane: 1, Body: body}))
+	<-opened
+	requireCover(t, err)
+	t.Cleanup(func() { _ = h.Close() })
+	return h, peer
+}
+
+func limitRead(t *testing.T, c net.Conn, kind byte, n int) []byte {
+	t.Helper()
+	var header [16]byte
+	_, err := io.ReadFull(c, header[:])
+	requireCover(t, err)
+	if string(header[:6]) != "ARDP\x00\x03" || header[6] != kind || header[7] != 0 || binary.BigEndian.Uint32(header[8:]) != 1 || int(binary.BigEndian.Uint32(header[12:])) != n {
+		t.Fatal("unexpected header", header, kind, n)
+	}
+	b := make([]byte, n)
+	_, err = io.ReadFull(c, b)
+	requireCover(t, err)
+	return b
+}
+
+func limitGrant(t *testing.T, c net.Conn, end uint64) {
+	t.Helper()
+	raw := binary.BigEndian.AppendUint64([]byte("ARDP\x00\x03\x0f\x00\x00\x00\x00\x01\x00\x00\x00\x08"), end)
+	_, err := c.Write(raw)
+	requireCover(t, err)
+	synctest.Wait()
+}
+
+func TestJoinLimitLateRemainders(t *testing.T) {
+	for _, left := range []int{0, 1, 16, 17, 18, 65551, 65552} {
+		t.Run(fmt.Sprint(left), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, c := limitedHolder(t, 32<<20)
+				done := make(chan error, 1)
+				write := func(n int) { go func() { _, err := h.Write(bytes.Repeat([]byte{9}, n)); done <- err }() }
+				// Leave the chosen amount under the original grant.
+				full := 262144 - left
+				for full > 0 {
+					size := min(full, 65552)
+					write(size - 16)
+					limitRead(t, c, 6, size-16)
+					requireCover(t, <-done)
+					full -= size
+					if 262144-left-full == 131104 {
+						if b := limitRead(t, c, 14, 16); binary.BigEndian.Uint64(b) != 393248 {
+							t.Fatal("offer")
+						}
+					}
+				}
+				synctest.Wait()
+				if h.requested || h.cover.Position[0] != uint64(262144-left) {
+					t.Fatal("idle demand")
+				}
+				write(65536)
+				pos := uint64(262144 - left)
+				if left < 17 {
+					limitRead(t, c, 16, 0)
+					before := h.used
+					for _, residual := range []int{left, max(1, left), 16, 16, left} {
+						limitGrant(t, c, pos+uint64(residual))
+						if !h.requested || h.cover.Position[0] != pos {
+							t.Fatal("lost demand")
+						}
+					}
+					if h.used != before+5*24 {
+						t.Fatal("duplicate demand or lost charge", h.used-before)
+					}
+					limitGrant(t, c, pos+17)
+				}
+				n := max(1, left-16)
+				if b := limitRead(t, c, 6, n); !bytes.Equal(b, bytes.Repeat([]byte{9}, n)) {
+					t.Fatal("wrong split")
+				}
+				synctest.Wait()
+				if n < 65536 {
+					limitRead(t, c, 16, 0)
+					limitGrant(t, c, 393248)
+					limitRead(t, c, 6, 65536-n)
+				}
+				requireCover(t, <-done)
+				synctest.Wait()
+				want := pos + 65552
+				if n < 65536 {
+					want += 16
+				}
+				if h.cover.Position[0] != want || h.requested {
+					t.Fatal("completion", h.cover)
+				}
+			})
+		})
+	}
+}
+
+func TestJoinLimitLateInvalidGrant(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, c := limitedHolder(t, 32<<20)
+		limitGrant(t, c, 262145)
+		if n, err := h.Wait(); !errors.Is(err, errJoinFrame) || n != 21129+24 {
+			t.Fatal(n, err)
+		}
+	})
+}
+
+// The separate balance vector drives the existing one-shot exchange on
+// two independent Sessions. The test supplies frame bytes only. No token
+// presentation, durable spend, launch authority or Connection exists here.
+func TestJoinLimitLateBalance(t *testing.T) {
+	for _, unsolicited := range []bool{false, true} {
+		t.Run(fmt.Sprint(unsolicited), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				end := time.Now().Add(time.Minute)
+				account := func() (*Session, net.Conn, *Lane) {
+					a, b := net.Pipe()
+					s := Prepare(t.Context(), a, end, 16777216, nil, false, NewBudget(4<<20), Handlers{})
+					lane := lifecycleLane(t, s, 1)
+					s.Start()
+					t.Cleanup(func() { _ = b.Close(); _ = s.Close() })
+					return s, b, lane
+				}
+				x, c, xLane := account()
+				y, d, yLane := account()
+				done := make(chan error, 1)
+				accept := func() {
+					_, err := c.Write([]byte("ARDP\x00\x03\x05\x00\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x01\x00\x00"))
+					requireCover(t, err)
+					synctest.Wait()
+				}
+				if unsolicited {
+					accept()
+					<-x.readerDone
+					if !x.stopped || x.limit != 16777216 {
+						t.Fatal("unsolicited ACCEPT")
+					}
+					return
+				}
+				go func() {
+					done <- probeParentExchange(x, t.Context(), t.Context(), ardp.Hello{Purpose: ardp.PurposeForwarding, Deadline: end}, func(context.Context, ardp.Hello) ([]byte, error) { return make([]byte, 354), nil })
+				}()
+				if f, err := ardp.ReadFrame(c); err != nil || f.Kind != 2 || len(f.Body) != 355 {
+					t.Fatal(err)
+				}
+				doneTraffic := make(chan error, 1)
+				charge := func(s *Session, l *Lane, c net.Conn, n int) {
+					go func() { doneTraffic <- s.write(l, ardp.Frame{Kind: 6, Lane: 1, Body: make([]byte, n-16)}, false) }()
+					limitRead(t, c, 6, n-16)
+					requireCover(t, <-doneTraffic)
+				}
+				charge(x, xLane, c, 93)
+				charge(y, yLane, d, 55)
+				synctest.Wait()
+				if x.limit-x.used != 16776752 || y.limit-y.used != 16777161 {
+					t.Fatal("old balance")
+				}
+				accept()
+				requireCover(t, <-done)
+				if x.limit-x.used != 50331163 || y.limit-y.used != 16777161 || x.exchange != nil {
+					t.Fatal("carry", x.limit-x.used, y.limit-y.used)
+				}
+				accept()
+				<-x.readerDone
+				if x.limit != 50331648 || !x.stopped || y.stopped {
+					t.Fatal("replay")
+				}
+			})
+		})
+	}
+}
+
+func TestJoinLimitLateExhaustion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// 627337 covers the initial maximum after setup. Spend the
+		// remaining 21129 free bytes on one final partial extension.
+		h, c := limitedHolder(t, 627337)
+		done := make(chan error, 1)
+		go func() { _, err := h.Write(make([]byte, 262144-64+21129-16+1)); done <- err }()
+		for _, n := range []int{65536, 65536, 65536, 65472} {
+			limitRead(t, c, 6, n)
+		}
+		if end := binary.BigEndian.Uint64(limitRead(t, c, 14, 16)); end != 283273 {
+			t.Fatal("final backed offer", end)
+		}
+		limitRead(t, c, 16, 0)
+		limitGrant(t, c, 283273)
+		limitRead(t, c, 6, 21113)
+		limitRead(t, c, 16, 0)
+		if b := limitRead(t, c, 9, 1); b[0] != 2 {
+			t.Fatal("expected exhaustion")
+		}
+		requireCover(t, ardp.WriteFrame(c, ardp.Frame{Kind: 9, Lane: 1, Body: []byte{2}}))
+		if err := <-done; !errors.Is(err, ErrJoinCapacity) {
+			t.Fatal(err)
+		}
+		used, _ := h.Wait()
+		if used != 21129+283273+32+32+24+34 {
+			t.Fatal("terminal cost", used)
+		}
+	})
+}
+
+func TestJoinLimitLateHeader(t *testing.T) {
+	// The ordinary JOIN decoder still rejects all three kinds. A wrong
+	// direction, CREDIT, bad flags, extra bytes or excessive grant use
+	// must fail after the header, without consuming even one body byte.
+	for _, b := range [][]byte{ardp.JoinFeedback(14, 262144, 262144), ardp.JoinFeedback(15, 262144), ardp.JoinFeedback(16)} {
+		if ardp.ValidJoinHeader(b[:16]) {
+			t.Fatal("serving grammar widened")
+		}
+	}
+	for _, tc := range []struct {
+		kind, flags, lane byte
+		length            uint32
+		holder            bool
+	}{{14, 0, 1, 16, true}, {15, 0, 1, 8, false}, {16, 1, 1, 0, true}, {16, 0, 0, 0, false}, {16, 0, 1, 1, false},
+		{14, 0, 1, 15, false}, {15, 0, 1, 9, true}, {7, 0, 1, 4, false}, {6, 0, 1, 0, true}, {6, 0, 1, 65537, false}, {6, 0, 1, 2, true}} {
+		raw := []byte("ARDP\x00\x03\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00x")
+		raw[6], raw[7], raw[11] = tc.kind, tc.flags, tc.lane
+		binary.BigEndian.PutUint32(raw[12:], tc.length)
+		r := bytes.NewReader(raw)
+		if _, err := ardp.ReadLimitedJoin(r, make([]byte, 65552), tc.holder, func() uint64 { return 17 }); err == nil || r.Len() != 1 {
+			t.Fatal(tc, err, r.Len())
+		}
+	}
+}

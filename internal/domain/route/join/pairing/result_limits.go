@@ -97,6 +97,17 @@ type InitialReceipt struct {
 // the initial pair and retires both connections at the local barrier.
 // Receiver.Serve continues to use the serving profile exclusively.
 func (o *Pairing) ServeInitial(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error) (InitialReceipt, error) {
+	return o.serveLimits(ctx, conn, hello, limit, check, capacity, interruptIO, false)
+}
+
+// ServeLimited keeps the original pair alive through data retirement.
+// This entry is confined to already admitted streams, with no Stock source.
+func (o *Pairing) ServeLimited(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error) (uint64, error) {
+	receipt, err := o.serveLimits(ctx, conn, hello, limit, check, capacity, interruptIO, true)
+	return receipt.Charged, err
+}
+
+func (o *Pairing) serveLimits(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error, relay bool) (InitialReceipt, error) {
 	if o == nil || ctx == nil || conn == nil || hello.Purpose != ardp.PurposeDataJoin || hello.ProfileDigest == [32]byte{} ||
 		check == nil || limit < initialSetupCost+initialFloor || limit > 32<<20 || !capacity.take() {
 		return InitialReceipt{}, errInitialCover
@@ -104,6 +115,9 @@ func (o *Pairing) ServeInitial(ctx context.Context, conn net.Conn, hello ardp.He
 	defer capacity.joined()
 	s := &joinSide{ctx: ctx, conn: conn, hello: hello, limit: limit, used: role.AdmissionWireBytes, check: check, interruptIO: interruptIO}
 	s.initial = true
+	if relay {
+		s.transfer = &limitRelay{wake: make(chan struct{}, 1)}
+	}
 	err := o.serve(s, capacity.frames)
 	return InitialReceipt{Charged: s.used, Paired: s.barrier}, err
 }
@@ -112,8 +126,13 @@ func (o *Pairing) ServeInitial(ctx context.Context, conn net.Conn, hello ardp.He
 // an admission check. Only the unspent part of setup remains live.
 type resultSetup struct {
 	initial, barrier    bool
+	transfer            *limitRelay
 	ends                [2]uint64
 	protected, selected uint64
+}
+
+func (r resultSetup) compatible(other resultSetup) bool {
+	return r.initial == other.initial && (r.transfer == nil) == (other.transfer == nil)
 }
 
 func (r resultSetup) limited() bool { return r.initial }
@@ -197,6 +216,11 @@ func (p *joinPair) runResults(sides [2]*joinSide, setup time.Time, timer *time.T
 	p.owner.mu.Unlock()
 	if err != nil {
 		p.stop(err)
+		return
+	}
+	if sides[0].transfer != nil {
+		timer.Stop()
+		p.relayLimits(sides)
 	}
 }
 
@@ -292,6 +316,7 @@ func (p *joinPair) writeInitial(s *joinSide, funded bool) error {
 }
 
 func (r *resultSetup) releaseResults() {
+	r.transfer = nil
 	r.ends = [2]uint64{}
 	r.protected, r.selected = 0, 0
 }

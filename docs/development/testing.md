@@ -50,6 +50,17 @@ before and after physical admission and the last shared CREDIT.
 `TestJoinLimitInitial` cases drive both initial RESULT writers over pipes,
 including a one-byte shortfall on either account, partial success,
 revocation, the two-write barrier and release after both closes.
+`TestJoinLimitLate` cases use local ordered pipes and a virtual clock.
+With both roles exchanged they delay a receive offer, then the grant,
+and check the original 262,144 B flight, one demand per required leg,
+the next 131,104 B without reverse data and both final accounts against
+the actual frames. Repeat under race with
+`go test -race -tags join_limits -shuffle=on -count=30 -run '^TestJoinLimitLate' ./internal/domain/route/channel ./internal/domain/route/join/pairing`.
+Check simultaneous waits, partial and crossed reports, residual grants,
+late completion, interruption and joined release. A separate Session
+exchange checks intervening debits, matching ACCEPT and unsolicited
+responses without genuine token presentation. See the [isolated transfer
+boundary](../technical/successor-route-join.md#isolated-transfer-after-pairing).
 On Linux and macOS, Receiver also checks a proven unstarted RESULT
 against an ambiguous zero-byte output error. The shared code for the
 serving profile remains reachable from Linux. The Windows production

@@ -10,6 +10,8 @@ import (
 
 type resultSetup struct{}
 
+func (resultSetup) compatible(resultSetup) bool { return true }
+
 func (resultSetup) limited() bool   { return false }
 func (resultSetup) releaseResults() {}
 

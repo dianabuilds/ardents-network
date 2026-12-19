@@ -206,7 +206,7 @@ func (o *Pairing) serve(s *joinSide, capacity *Capacity) (result error) {
 	p := o.entries[s.request.Secret]
 	if p != nil {
 		other := p.sides[2-s.request.Side]
-		if p.sealed || other == nil || other.limited() != s.limited() || p.context != s.request.Context || p.profile != hello.ProfileDigest || p.sides[s.request.Side-1] != nil || !time.Now().Before(p.setup) {
+		if p.sealed || other == nil || !other.compatible(s.resultSetup) || p.context != s.request.Context || p.profile != hello.ProfileDigest || p.sides[s.request.Side-1] != nil || !time.Now().Before(p.setup) {
 			o.mu.Unlock()
 			return errors.Join(errors.New("route JOIN counterpart unavailable"), s.refuse(setup))
 		}

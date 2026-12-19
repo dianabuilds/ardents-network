@@ -461,6 +461,12 @@ func (p *joinPair) relay(sides [2]*joinSide) {
 	completed := make(chan joinPumpResult, 2)
 	go func() { completed <- sides[0].pump(sides[1]) }()
 	go func() { completed <- sides[1].pump(sides[0]) }()
+	p.finishRelay(sides, completed, func(s *joinSide, status byte) error {
+		return s.writeFrame(ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{status}})
+	})
+}
+
+func (p *joinPair) finishRelay(sides [2]*joinSide, completed <-chan joinPumpResult, terminal func(*joinSide, byte) error) {
 	var first joinPumpResult
 	select {
 	case first = <-completed:
@@ -524,7 +530,7 @@ func (p *joinPair) relay(sides [2]*joinSide) {
 			p.owner.mu.Lock()
 			s.terminalOut = true
 			p.owner.mu.Unlock()
-			err = s.writeFrame(ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{first.status}})
+			err = terminal(s, first.status)
 		}
 		if err != nil {
 			p.owner.mu.Lock()

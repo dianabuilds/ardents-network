@@ -1,0 +1,146 @@
+//go:build join_limits
+
+package channel
+
+import (
+	"context"
+	"errors"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+)
+
+// No output turn or timer survives an empty selection. The same lock
+// protects demand, grants and the coalesced wakeup from the reader.
+func (h *LimitedJoin) writeLimited() error {
+	for {
+		select {
+		case <-h.ctx.Done():
+			return context.Cause(h.ctx)
+		case <-h.wake:
+		}
+		if err := h.current(); err != nil {
+			return err
+		}
+		h.mu.Lock()
+		raw, err := h.selectLimited()
+		h.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		if raw == nil {
+			continue
+		}
+		out := WriteRelayedJoinFrame(h.conn, raw)
+		kind, n := raw[6], uint64(len(raw))
+		clear(raw)
+		err = errors.Join(out.Err(), h.current())
+		h.mu.Lock()
+		if out.Unstarted() {
+			h.used -= n
+			if kind == ardp.KindBytes {
+				h.cover.Position[0] -= n
+			} else {
+				h.cover.Protected += n
+			}
+		}
+		if out.PhysicalFailure() != nil {
+			h.err = errors.Join(h.err, out.PhysicalFailure())
+		}
+		if err == nil && h.ctx.Err() == nil && !h.exhausted {
+			h.completeLimited(kind, int(n)-ardp.HeaderSize)
+			h.signal()
+		}
+		h.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (h *LimitedJoin) completeLimited(kind uint8, n int) {
+	switch kind {
+	case ardp.KindBytes:
+		h.requested = false
+		h.pending.n += n
+		if h.pending.n < len(h.pending.body) {
+			return
+		}
+	case ardp.KindEOF:
+		h.sendEOF = true
+	case ardp.KindClose:
+		h.closing = true
+	default:
+		return
+	}
+	close(h.pending.done)
+	h.pending = nil
+}
+
+func (h *LimitedJoin) selectLimited() ([]byte, error) {
+	if err := context.Cause(h.ctx); err != nil {
+		return nil, err
+	}
+	if h.closing {
+		return nil, nil
+	}
+	raw, err := h.nextLimited()
+	if errors.Is(err, ErrJoinCapacity) {
+		h.exhausted, h.closing = true, true
+		raw, err = ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{2}})
+	}
+	if err != nil || raw == nil {
+		return nil, err
+	}
+	n := uint64(len(raw))
+	if n > h.limit-h.used {
+		return nil, ErrJoinCapacity
+	}
+	if raw[6] == ardp.KindBytes {
+		h.cover.Position[0] += n
+	} else if err = h.cover.Control(raw[6], n, true); err != nil {
+		return nil, err
+	}
+	h.used += n
+	return raw, nil
+}
+
+func (h *LimitedJoin) nextLimited() ([]byte, error) {
+	w := h.pending
+	left := h.grant - h.cover.Position[0]
+	blocked := w != nil && w.kind == ardp.KindBytes && left < joinMinimum
+	for i, need := range [2]bool{blocked, h.received} {
+		if (i == 0 && h.sendEOF) || (i == 1 && h.receiveEOF) {
+			continue
+		}
+		if err := h.cover.Restore(i, h.limit-h.used, need); err != nil {
+			if blocked && !h.requested {
+				h.requested = true
+				return ardp.JoinFeedback(ardp.KindJoinDemand), nil
+			}
+			return nil, err
+		}
+	}
+	if h.offered != h.cover.End {
+		h.offered = h.cover.End
+		return ardp.JoinFeedback(ardp.KindJoinOffer, h.offered[0], h.offered[1]), nil
+	}
+	if w == nil {
+		return nil, nil
+	}
+	if w.kind != ardp.KindBytes {
+		f := ardp.Frame{Kind: w.kind, Lane: 1}
+		if f.Kind == ardp.KindClose {
+			f.Body = []byte{0}
+		}
+		return ardp.EncodeFrame(f)
+	}
+	if blocked {
+		if h.requested {
+			return nil, nil
+		}
+		h.requested = true
+		return ardp.JoinFeedback(ardp.KindJoinDemand), nil
+	}
+	n := min(len(w.body)-w.n, ardp.MaximumJoinBytes, int(left)-ardp.HeaderSize)
+	return ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: w.body[w.n : w.n+n]})
+}
