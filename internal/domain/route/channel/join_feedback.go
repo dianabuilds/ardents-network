@@ -17,7 +17,7 @@ type joinFeedback struct {
 
 func (r *JoinReservation) chargeFeedback(count *uint8, size uint64) error {
 	cost := joinWire(size)
-	if *count >= 12 || r.feedback.spent[2]+cost[2] > 8<<10 {
+	if r.nested != nil || *count >= 12 || r.feedback.spent[2]+cost[2] > 8<<10 {
 		return ErrJoinCapacity
 	}
 	*count++

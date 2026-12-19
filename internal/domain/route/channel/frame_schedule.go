@@ -103,6 +103,9 @@ func (s *Session) reserveOutputLocked(l *Lane, f ardp.Frame, terminal bool) (*fr
 		}
 		t.bounded = true
 	}
+	// The exclusive nested writer uses the enclosing frame space
+	// already reserved with its JOIN. Keep the local scheduling bound.
+	prepaid := !t.control && s.joins.nestedLane(l)
 	if t.control {
 		if bytes > (16<<10)-s.controlQueued {
 			if t.bounded {
@@ -112,7 +115,7 @@ func (s *Session) reserveOutputLocked(l *Lane, f ardp.Frame, terminal bool) (*fr
 		}
 		s.controlQueued += bytes
 	} else {
-		if bytes > (4<<20)-s.queued-s.outbound || !s.queues.reserve(bytes) {
+		if bytes > (4<<20)-s.queued-s.outbound || !prepaid && !s.queues.reserve(bytes) {
 			if t.bounded {
 				l.queueBound.release(bytes)
 			}
@@ -154,7 +157,7 @@ func (s *Session) reserveOutputLocked(l *Lane, f ardp.Frame, terminal bool) (*fr
 			if t.selected && s.completedJoinOutput != nil {
 				s.queues.finishJoinOutput(s, bytes, s.completedJoinOutput)
 				s.completedJoinOutput = nil
-			} else {
+			} else if !prepaid {
 				s.queues.release(bytes)
 			}
 		}

@@ -320,6 +320,12 @@ retry:
 		available = paid.left
 		lowerPaid = paid.next
 	}
+	nested := s.joins.nestedLane(l) && (data || f.Kind == ardp.KindCredit)
+	if nested && paid == nil {
+		// Only a protected CREDIT (including its enclosing record)
+		// can use this path. Convert its exact hold below.
+		available = charge
+	}
 	var reserve uint64
 	if funded {
 		// An empty read can start another attempt while the writer is
@@ -425,6 +431,12 @@ retry:
 		s.mu.Unlock()
 		return &frameCapacityRefusal{cause: refusal}
 	}
+	if nested {
+		if _, err := s.joins.convertNested(l, f.Kind, charge, false); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+	}
 	if childCharge {
 		l.trafficUsed += cost
 	}
@@ -432,7 +444,7 @@ retry:
 		l.handshakeOutput += payload
 	}
 	carrierSetup := s.nodeCarrier && !l.roleAccounted
-	if data {
+	if data || nested {
 		// Keep the charge unavailable to inbound traffic and refill while
 		// the deadline is installed. It is not yet part of a usage witness.
 		if paid != nil {
@@ -499,8 +511,12 @@ retry:
 		output.err = &frameRetirement{lane: l, kind: f.Kind}
 		refused = true
 	}
-	if data {
-		if expiredBytes {
+	if data || nested {
+		unstarted := nested && (refused || err != nil || !performed)
+		if unstarted && paid == nil {
+			s.joins.undoNestedControl(l, charge)
+		}
+		if expiredBytes || unstarted {
 			// Only this local refusal proves that the live lane's frame
 			// never entered Write. Return its internal reservations alone.
 			if childCharge {
@@ -517,8 +533,10 @@ retry:
 			// A CREDIT received while installing the deadline can only use
 			// the space left by earlier writes. This frame now uses its own
 			// credit before the peer can receive it and return more.
-			l.credit -= payload
-			l.sendCreditMetric.Decrease(uint64(payload))
+			if data {
+				l.credit -= payload
+				l.sendCreditMetric.Decrease(uint64(payload))
+			}
 			// Admission may already have discharged the lane's setup costs.
 			if !carrierSetup || !l.roleAccounted {
 				s.debitLocked(l, charge)

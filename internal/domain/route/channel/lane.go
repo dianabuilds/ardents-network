@@ -433,7 +433,9 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 		}
 		credit, end := l.credit, l.writeEnd
 		width := min(len(p), limit)
-		waitCredit := credit == 0 || (l.paidOutput != nil && int(credit) < width)
+		nested := l.s.joins.nestedLane(l)
+		checkOuter := nested && l.paidOutput != nil && l.paidOutput.next != nil
+		waitCredit := credit == 0 || ((l.paidOutput != nil || nested) && int(credit) < width)
 		if waitCredit && waiter == nil {
 			waiter = l.notifyLocked()
 		}
@@ -455,6 +457,11 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 				return n, err
 			}
 			continue
+		}
+		if checkOuter {
+			if err := l.waitEnclosingCredit(width); err != nil {
+				return n, err
+			}
 		}
 		count := min(width, int(credit))
 		var wire []byte

@@ -54,6 +54,9 @@ func (r *JoinReservation) startFrame(input bool, body int) (*JoinFrame, error) {
 	if err := r.current(); err != nil {
 		return nil, err
 	}
+	if r.nested != nil {
+		return nil, errJoinFrame
+	}
 	d := r.direction(input)
 	size := uint64(body + ardp.HeaderSize)
 	if d.active != nil || d.allowed-d.position < size {
@@ -123,13 +126,18 @@ func (f *JoinFrame) finish(cancel bool, cause error) error {
 	r := f.owner
 	r.lock()
 	defer r.unlock()
+	return f.finishLocked(cancel, cause)
+}
+
+func (f *JoinFrame) finishLocked(cancel bool, cause error) error {
+	r := f.owner
 	d := r.direction(f.input)
 	if d.active != f || cancel && f.left != joinWire(f.size) {
 		return errJoinFrame
 	}
 	d.active = nil
 	for i, p := range r.parents() {
-		if !f.input {
+		if !f.input && r.nested == nil {
 			p.joins.selected -= f.left[i+1]
 		}
 		p.signalPaidOutputLocked()

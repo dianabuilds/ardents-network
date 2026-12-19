@@ -261,7 +261,13 @@ func (s *Session) read() {
 		}
 		l := s.lanes[f.Lane]
 		charge := s.sessionChargeLocked(l, f.Kind, cost)
-		if charge > s.availableLocked() {
+		covered, conversion := s.joins.convertNested(l, f.Kind, charge, true)
+		if conversion != nil {
+			s.mu.Unlock()
+			s.Retire(conversion)
+			return
+		}
+		if !covered && charge > s.availableLocked() {
 			s.mu.Unlock()
 			s.Retire(errors.New("route byte allowance exhausted"))
 			return

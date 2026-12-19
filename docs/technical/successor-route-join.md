@@ -490,13 +490,43 @@ fixture supplies 20 opaque bodies separately at each depth. The tests
 verify 262,904 Interior or 263,664 Entry framed bytes per direction
 and check the actual local parent balance including separate controls.
 
-These checks do not run an S handshake, authenticate a peer, consume Stock
-or start Service traffic. The holder tests supply charge events and
-authenticated control inputs. The pair's grant selection remains a model.
-Binding the dedicated JOIN readers and nested TLS writers to charges,
-funding and control reuse to their ordered events, and both RESULTs to
-the paid pair remains open. No end-to-end memory peak, Carrier, performance
-or activation claim follows from this profile.
+## Isolated nested JOIN settlement
+
+[BindNested](../../internal/domain/route/channel/nested_join.go) takes
+exclusive use of an established role TLS stream on the original Interior
+and Entry lanes for one initial flight. Both lanes hold their Forwarding
+windows. A sibling reservation can coexist and select covered work.
+Only one stream may bind to these parents because Entry cannot attribute
+unclassified encrypted input to competing children. The component refuses
+another binding or synthetic charges on the bound side. The holder still
+refuses before OPEN. Setup must establish this packing and memory cover
+before dependent work in any future composition.
+
+The writer prepares one complete lane-1 BYTES and waits for first-piece
+credit before entering TLS. Each record also checks downstream credit
+before taking the Interior turn. One bounded call splits JOIN plaintext
+at 16,256 bytes. The ordinary writers move each actual charge from the
+original selection to physical admission at its own level. A failed
+record keeps started debits and restores only unstarted amounts. Closing
+waits for data tickets and pending CREDIT writers before returning holds.
+
+The two Session readers debit incoming frames at their actual lengths.
+Each retains up to floor(262,144 / 17) unsigned 16-bit lengths for input
+that can precede dedicated validation. Reserve their combined 61,680 B
+at binding against the same 4 MiB budget. This is additional to the
+admission figures above. The dedicated reader checks the header, whole
+body and both length sequences before advancing C or returning packing
+slack. CREDIT has separate local and enclosed charges.
+
+[Component tests](../../internal/domain/route/channel/nested_join_test.go)
+use local lanes, two actual TLS layers and a pipe at the outer boundary.
+The four bodies above produce 20 records at each depth per direction.
+Session totals include separately observed CREDIT. The tests cover
+already reserved parents after setup. They do not run an S handshake,
+consume Stock, drive two physical siblings, or start Service traffic.
+Funding, both RESULTs, late grants and ordered reuse on the paid pair
+remain open. No end-to-end memory peak, Carrier, performance or activation
+claim follows from this profile.
 
 ## Isolated accounting model
 

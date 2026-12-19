@@ -36,6 +36,7 @@ var ErrJoinCapacity = errors.New("route JOIN coverage unavailable")
 // One per original physical Session. live includes selected once. Only
 // selected counts against the live refill trigger. Guarded by Session.mu.
 type joinCapacity struct {
+	nested              *nestedAccount
 	peer                *Session
 	live, selected      uint64
 	users, sides, stock uint32
@@ -68,6 +69,7 @@ func joinMaximum() joinAmounts {
 // presentation, gross is the checked denomination projection, not a right
 // to spend. The parent ledgers and queue are the actual Prefix owners.
 type JoinReservation struct {
+	nested                                  *nestedStream
 	done                                    chan struct{}
 	mu                                      sync.Mutex
 	self                                    *JoinReservation
@@ -248,6 +250,9 @@ func (r *JoinReservation) Release() {
 	defer r.unlock()
 	r.closed = true
 	r.retiring = true
+	if r.nested != nil && !r.released {
+		r.nested.lane.stopLocked(net.ErrClosed)
+	}
 	r.releaseJoined()
 }
 
@@ -264,8 +269,18 @@ func (r *JoinReservation) releaseJoined() {
 	if !r.retiring || r.released || r.flow[0].active != nil || r.flow[1].active != nil {
 		return
 	}
+	if r.nested != nil && r.joiningCredit() {
+		return
+	}
 	r.released = true
 	b, c, l := r.queueDelta(1)
+	if r.nested != nil {
+		b += nestedReceipts
+		for _, p := range r.parents() {
+			p.joins.nested = nil
+		}
+		r.nested = nil
+	}
 	for i, p := range r.parents() {
 		a := &p.joins
 		a.live -= r.held[i+1]

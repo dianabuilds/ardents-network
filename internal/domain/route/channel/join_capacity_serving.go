@@ -10,8 +10,14 @@ import (
 // The serving edition retains its original selected-output accounting.
 type joinCapacity struct{}
 
+func (*Lane) waitEnclosingCredit(int) error { return nil }
+
 func (joinCapacity) reserved() uint64      { return 0 }
 func (joinCapacity) pendingOutput() uint64 { return 0 }
+
+func (joinCapacity) nestedLane(*Lane) bool                                  { return false }
+func (joinCapacity) undoNestedControl(*Lane, uint64)                        {}
+func (joinCapacity) convertNested(*Lane, uint8, uint64, bool) (bool, error) { return false, nil }
 
 // Serving Forwarders consume a byte stream. They reserve no boundary
 // index and keep the original short-read and credit behavior.

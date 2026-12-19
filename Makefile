@@ -302,8 +302,8 @@ node-join-check:
 
 .PHONY: join-limits-check
 join-limits-check:
-	go vet -tags join_limits ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver
-	go test -short -count=1 -tags join_limits ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver
+	go vet -tags join_limits ./internal/domain/route/channel ./internal/domain/route/transport ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver
+	go test -short -count=1 -tags join_limits ./internal/domain/route/channel ./internal/domain/route/transport ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver
 
 .PHONY: connection-limits-check
 connection-limits-check:
@@ -342,7 +342,7 @@ check: check-core
 
 .PHONY: check-core check-core-static
 check-core: check-core-static
-	go test -race -count=1 -tags join_limits ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver
+	go test -race -count=1 -tags join_limits ./internal/domain/route/channel ./internal/domain/route/transport ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver
 	$(MAKE) --output-sync=target clocked-unit
 	$(MAKE) --output-sync=target e2e
 ifeq ($(HEADLESS_GOOS),linux)
