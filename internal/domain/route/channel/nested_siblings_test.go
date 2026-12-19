@@ -487,3 +487,116 @@ func TestJoinLimitNestedSiblingsEnclosedDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestJoinLimitNestedSiblingsFinishInFlight(t *testing.T) {
+	for sender := range 2 {
+		for child := range 2 {
+			for _, order := range []string{"attached", "released", "finished"} {
+				nestedSynctest(t, fmt.Sprintf("%d/%d/%s", sender, child, order), func(t *testing.T) {
+					c := &nestedPausedReader{blocked: make(chan struct{}), resume: make(chan struct{})}
+					ends := nestedFixture(t, 1-sender, func(peer net.Conn) net.Conn { c.Conn = peer; return c }, true)
+					src, dst := ends[sender], ends[1-sender]
+					old, live := dst.r, dst.neighbor
+					writer, other := src.r, src.neighbor
+					if child == 1 {
+						old, live, writer, other = live, old, other, writer
+					}
+					lane := old.nested.lane
+					held := live.held
+					synctest.Wait()
+					c.pause = true
+					done := make(chan error, 1)
+					go func() { done <- writer.WriteNested([]byte{7}) }()
+					<-c.blocked // Entry header accepted, its body still in flight.
+					synctest.Wait()
+					start := time.Now()
+					if order != "finished" {
+						old.ReleaseJoined()
+					}
+					if order != "attached" {
+						lane.FinishDiscardInput()
+					}
+					synctest.Wait()
+					if (dst.interior.lanes[lane.id] == nil) != (order != "attached") ||
+						src.entry.used-src.base[2] != 93 || src.interior.used-src.base[1] != 55 ||
+						writer.gross != src.base[0]-17 || dst.entry.used != dst.base[2] || dst.interior.used != dst.base[1] {
+						t.Error("unexpected physical admission or lane state")
+					}
+					close(c.resume)
+					requireCover(t, <-done)
+					synctest.Wait()
+					lane.FinishDiscardInput()
+					old.ReleaseJoined()
+					synctest.Wait()
+					if dst.interior.stopped || dst.entry.stopped || dst.interior.used-dst.base[1] != 55 || dst.entry.used-dst.base[2] != 93 ||
+						old.flow[1].position != 0 || old.gross != dst.base[0] || writer.flow[0].position != 17 || live.held != held ||
+						dst.interior.queued != 0 || dst.entry.joins.dispatch.data != 0 || time.Since(start) != 0 {
+						t.Errorf("late input: stopped=%v cause=%v Interior=%d Entry=%d", dst.interior.stopped, dst.interior.failure, dst.interior.used-dst.base[1], dst.entry.used-dst.base[2])
+					}
+					buf := make([]byte, 65536)
+					for _, pair := range [][2]*JoinReservation{{live, other}, {other, live}} {
+						if err := pair[0].WriteNested([]byte{8}); err != nil {
+							t.Fatal("sibling write", err)
+						}
+						if n, err := pair[1].ReadNested(buf); n != 1 || err != nil || buf[0] != 8 {
+							t.Fatal("sibling read", n, err)
+						}
+					}
+					synctest.Wait()
+					for _, p := range ends {
+						if p.interior.used-p.base[1] != 165 || p.entry.used-p.base[2] != 279 {
+							t.Fatal("duplicate or missing parent charges")
+						}
+						verifySiblingsGone(t, p)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestJoinLimitNestedSiblingsDetachedCover(t *testing.T) {
+	for _, short := range []string{"interior", "entry", "neither"} {
+		nestedSynctest(t, short, func(t *testing.T) {
+			ends := nestedFixture(t, 0, nil, true)
+			src, dst := ends[0], ends[1]
+			dst.r.ReleaseJoined()
+			dst.role.FinishDiscardInput()
+			synctest.Wait()
+			held := dst.neighbor.held
+			// Leave only the price of the late record outside the surviving
+			// child's promises, then remove one byte at either level.
+			dst.interior.limit = dst.interior.used + dst.interior.joins.live + 55
+			dst.entry.limit = dst.entry.used + dst.entry.joins.live + 93
+			switch short {
+			case "interior":
+				dst.interior.limit--
+			case "entry":
+				dst.entry.limit--
+			}
+			// Let the sender observe its completed write before the receiver
+			// can close the shared transport on an intentional shortage.
+			dispatch := make(chan struct{})
+			dst.interior.check = func() error {
+				<-dispatch
+				return nil
+			}
+			err := src.r.WriteNested([]byte{42})
+			close(dispatch)
+			requireCover(t, err)
+			synctest.Wait()
+			if dst.neighbor.held != held || dst.interior.queued != 0 || dst.entry.used-dst.base[2] < 93 {
+				t.Fatal("late input borrowed from sibling or lost Entry debit")
+			}
+			if short == "neither" {
+				if dst.interior.stopped || dst.entry.stopped || dst.interior.used-dst.base[1] != 55 ||
+					dst.entry.used-dst.base[2] != 93 || dst.interior.availableLocked() != 0 || dst.entry.availableLocked() != 0 {
+					t.Fatal("exact cover not honored")
+				}
+			} else if !dst.interior.stopped || dst.interior.used != dst.base[1] {
+				t.Fatal("uncovered late frame accepted")
+			}
+			verifySiblingsGone(t, dst)
+		})
+	}
+}

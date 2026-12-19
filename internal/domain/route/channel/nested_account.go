@@ -35,7 +35,7 @@ func (c *joinCapacity) nestedLane(l *Lane) bool {
 // convertNested removes exactly the charge that the ordinary Session
 // will debit. A selected payload already moved to paidOutputHeld, so
 // its lower writer checks the actual amount without taking money twice.
-func (c *joinCapacity) convertNested(l *Lane, kind uint8, cost uint64, input bool) (bool, error) {
+func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64, input bool) (bool, error) {
 	a := c.account(l)
 	if input && c.nested != nil && c.nested.lengths != nil {
 		// Every shared Entry receipt must terminate in exactly one accepted
@@ -43,8 +43,19 @@ func (c *joinCapacity) convertNested(l *Lane, kind uint8, cost uint64, input boo
 		if kind != ardp.KindBytes && kind != ardp.KindCredit {
 			return false, errJoinFrame
 		}
+		// Finish can remove a sealed lane before its reservation joins.
+		// Use that exact account for settlement only. Session.read keeps
+		// its nil lookup for the identifier floor and discards the body.
+		if l == nil {
+			for _, bound := range []*nestedAccount{c.nested, c.second} {
+				if bound != nil && bound.lane.id == id && bound.lane.finished && bound.lane.closed {
+					a, l = bound, bound.lane
+					break
+				}
+			}
+		}
 		if a == nil {
-			return false, c.nested.classify(l, kind, cost)
+			return false, c.nested.classify(l, id, kind, cost)
 		}
 	}
 	if a == nil || kind != ardp.KindBytes && kind != ardp.KindCredit {
@@ -85,7 +96,7 @@ func (c *joinCapacity) convertNested(l *Lane, kind uint8, cost uint64, input boo
 	}
 	if a.lengths != nil {
 		if input {
-			if err := a.classify(l, kind, cost); err != nil {
+			if err := a.classify(l, id, kind, cost); err != nil {
 				return false, err
 			}
 		} else if kind == ardp.KindCredit {

@@ -432,7 +432,7 @@ retry:
 		return &frameCapacityRefusal{cause: refusal}
 	}
 	if nested {
-		if _, err := s.joins.convertNested(l, f.Kind, charge, false); err != nil {
+		if _, err := s.joins.convertNested(l, f.Lane, f.Kind, charge, false); err != nil {
 			s.mu.Unlock()
 			return err
 		}

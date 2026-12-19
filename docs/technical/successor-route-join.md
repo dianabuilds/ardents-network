@@ -543,7 +543,12 @@ difference and assigns the debit to the exact child. Enclosed CREDIT
 costs 58 B at Entry. Standalone 20 B Entry returns stay in one pool
 backed by both original allocations, at most 192 per direction.
 Keep unclassified charges covered until classification or physical
-retirement. A late frame for a joined child requires free parent balance.
+retirement. The authenticated Interior lane ID survives removal from the
+live lane table. If the sealed child's reservation still exists, match
+the late record to that exact account. After its release, only the
+recorded retired ID can settle against free balance at both parents.
+Keep the ordinary identifier checks and discard the body without
+reopening a lane, queuing bytes or advancing the retired JOIN counter.
 
 The shared sequence and two private Interior sequences store costs up to
 127 in one byte and larger costs in two. A single piece needing two

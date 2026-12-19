@@ -267,7 +267,7 @@ func (s *Session) read() {
 		}
 		l := s.lanes[f.Lane]
 		charge := s.sessionChargeLocked(l, f.Kind, cost)
-		covered, conversion := s.joins.convertNested(l, f.Kind, charge, true)
+		covered, conversion := s.joins.convertNested(l, f.Lane, f.Kind, charge, true)
 		if conversion != nil {
 			s.mu.Unlock()
 			s.Retire(conversion)

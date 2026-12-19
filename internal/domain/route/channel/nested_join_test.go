@@ -117,6 +117,8 @@ func nestedFixture(t *testing.T, wrapped int, wrap func(net.Conn) net.Conn, sibl
 		}
 		if siblings {
 			p.second = lifecycleLane(t, p.interior, 3)
+			// Preserve the ordinary opener's identifier floor after Finish.
+			p.interior.next = 5
 			p.second.openEmitted = true
 			p.second.forwardingChild = true
 		}

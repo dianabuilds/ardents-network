@@ -210,7 +210,7 @@ func (c *joinCapacity) acceptOuter(cost uint64) error {
 // Interior.mu is already held. Acquire only the next lock in wire order.
 // Match each encrypted frame to the next actual authenticated frame,
 // including enclosed returns. An ambiguity retires the shared stream.
-func (a *nestedAccount) classify(l *Lane, kind uint8, cost uint64) error {
+func (a *nestedAccount) classify(l *Lane, id uint32, kind uint8, cost uint64) error {
 	e := a.owner.entry
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -234,7 +234,7 @@ func (a *nestedAccount) classify(l *Lane, kind uint8, cost uint64) error {
 		return errJoinFrame
 	}
 	if l != a.lane {
-		if l == nil || !l.closed || l.id != m.retiredID || *free < n {
+		if id == 0 || id != m.retiredID || (l != nil && !l.closed) || *free < n {
 			return errJoinFrame
 		}
 		*free -= n
