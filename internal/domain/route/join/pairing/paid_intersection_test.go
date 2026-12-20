@@ -12,7 +12,9 @@ const (
 	fullCover  = 256 << 10
 	leastFrame = ardp.HeaderSize + 1
 	grantCost  = ardp.HeaderSize + 8
-	grantSlots = 12 // ADR-0143 simultaneous feedback sets per direction.
+	// ADR-0143 allows twelve simultaneous grant obligations per direction;
+	// causal progress past the previous end restores one from remaining funds.
+	grantSlots = 12
 )
 
 type intersection struct {

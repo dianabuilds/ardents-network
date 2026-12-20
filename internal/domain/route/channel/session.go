@@ -268,7 +268,11 @@ func (s *Session) read() {
 		}
 		l := s.lanes[f.Lane]
 		charge := s.sessionChargeLocked(l, f.Kind, cost)
-		covered, conversion := s.joins.convertNested(l, f.Lane, f.Kind, charge, true)
+		var credit uint64
+		if f.Kind == ardp.KindCredit && len(f.Body) == 4 {
+			credit = uint64(binary.BigEndian.Uint32(f.Body))
+		}
+		covered, conversion := s.joins.convertNested(l, f.Lane, f.Kind, charge, true, credit)
 		if conversion != nil {
 			s.mu.Unlock()
 			s.Retire(conversion)

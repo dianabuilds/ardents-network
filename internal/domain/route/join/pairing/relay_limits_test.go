@@ -186,6 +186,69 @@ func gateOffers(c *tracedLeg, kind byte, gates ...chan struct{}) {
 	}
 }
 
+// Sustained transfer must continue past the original twelve control
+// obligations per kind. Both directions carry more than 4 MiB with exact
+// bytes and exact final accounts on the original local pair.
+func TestJoinLimitSustainedDuplex(t *testing.T) {
+	for _, first := range []int{0, 1} {
+		t.Run(fmt.Sprintf("first=%d", first), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p, q, legs := limitPair(t, 32<<20)
+				x, y := legs[0], legs[1]
+				const size = 4<<20 + 131072
+				want := [2][]byte{bytes.Repeat([]byte{0x31}, size), bytes.Repeat([]byte{0x52}, size)}
+				type outcome struct {
+					err  error
+					read bool
+				}
+				done := make(chan outcome, 4)
+				write := func(i int) {
+					go func() {
+						l, peer := legs[i], legs[1-i]
+						n, err := l.stream.Write(want[i])
+						if n != len(want[i]) {
+							err = errors.Join(err, io.ErrShortWrite)
+						}
+						_ = peer
+						done <- outcome{err: err}
+					}()
+				}
+				read := func(i int) {
+					go func() {
+						got := make([]byte, size)
+						_, err := io.ReadFull(legs[i].stream, got)
+						if err == nil && !bytes.Equal(got, want[1-i]) {
+							err = errors.New("delivered bytes differ")
+						}
+						done <- outcome{err: err, read: true}
+					}()
+				}
+				write(first)
+				write(1 - first)
+				read(0)
+				read(1)
+				for range 4 {
+					o := <-done
+					if o.err != nil {
+						t.Fatal("transfer", o.read, o.err)
+					}
+				}
+				synctest.Wait()
+				for i, l := range legs {
+					if len(l.holder.kinds(ardp.KindJoinOffer)) <= 12 || len(l.relay.kinds(ardp.KindJoinGrant)) <= 12 {
+						t.Fatal("expected more than twelve controls", i, len(l.holder.kinds(14)), len(l.relay.kinds(15)))
+					}
+				}
+				if len(x.relay.kinds(15)) <= 12 || len(y.relay.kinds(15)) <= 12 ||
+					len(x.holder.kinds(14)) <= 12 || len(y.holder.kinds(14)) <= 12 {
+					t.Fatal("controls per direction")
+				}
+				finishLimits(t, p, q, legs)
+			})
+		})
+	}
+}
+
 func TestJoinLimitLateGrant(t *testing.T) {
 	for sender := range 2 {
 		t.Run(fmt.Sprint(sender), func(t *testing.T) {

@@ -72,6 +72,8 @@ func (r *JoinReservation) bindStream(l *Lane, conn net.Conn, shared bool) {
 	r.nested = &nestedStream{conn: conn, lane: l, input: make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes), output: make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes)}
 	for i, leg := range []*Lane{l, r.child} {
 		a := &nestedAccount{lane: leg, owner: r, level: i + 1, shared: shared, incoming: joinPromise(joinWindow)[i+1]}
+		a.credits[0].floor = uint64(leg.grantedInputLocked())
+		a.credits[1].floor = uint64(leg.credit)
 		if r.opening != nil {
 			o := r.opening
 			if i == 0 {
@@ -352,6 +354,9 @@ func (r *JoinReservation) WriteNested(body []byte) error {
 
 	r.lock()
 	defer r.unlock()
+	if err == nil && n == len(raw) {
+		r.observeNestedOutput(joinWire(size), size)
+	}
 	r.returnNestedBudget(inner, &f.left, false)
 	return f.finishLocked(false, errors.Join(err, r.ctx.Err(), r.caller.Err()))
 }

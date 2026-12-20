@@ -14,6 +14,7 @@ func (resultSetup) compatible(resultSetup) bool { return true }
 
 func (resultSetup) limited() bool   { return false }
 func (resultSetup) releaseResults() {}
+func (resultSetup) sealLimits()     {}
 
 func (resultSetup) decodeRequest(body []byte) (ardp.JoinRequest, error) {
 	return ardp.DecodeJoinRequest(body)

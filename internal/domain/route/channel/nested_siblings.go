@@ -104,6 +104,10 @@ type nestedDispatch struct {
 	sending                *nestedAccount
 	drained                chan struct{}
 	failed                 bool
+	// Causal reuse of the shared Entry lane's own CREDIT frames.
+	payload  [2]uint64
+	credits  [2]nestedCreditRing
+	restored uint64
 }
 
 // BindNestedSiblings requires two already established, quiescent TLS
@@ -167,7 +171,10 @@ func (r *JoinReservation) BindNestedSiblings(first *tls.Conn, other *JoinReserva
 		}
 		lengths = make([]byte, nestedPendingBytes)
 	}
-	r.entry.joins.dispatch = &nestedDispatch{lengths: nestedLengths{buf: lengths}}
+	m := &nestedDispatch{lengths: nestedLengths{buf: lengths}}
+	m.credits[0].floor = uint64(r.child.grantedInputLocked())
+	m.credits[1].floor = uint64(r.child.credit)
+	r.entry.joins.dispatch = m
 	if r.opening != nil {
 		r.entry.joins.dispatch.lengths.minimum = joinMinimum + 2*joinOverhead
 	}
@@ -183,6 +190,34 @@ func (r *JoinReservation) BindNestedSiblings(first *tls.Conn, other *JoinReserva
 		side.held[2] -= 2 * nestedLocalReturns
 	}
 	return nil
+}
+
+// retireCredits reclaims one shared Entry own-CREDIT slot once ordered
+// Entry payload consumed the grant and free balance restores its coverage.
+// Caller holds Entry.mu.
+func (m *nestedDispatch) retireCredits(entry *Session) {
+	for dir := range 2 {
+		for m.credits[dir].count > 0 {
+			grant := m.credits[dir].front()
+			witness := m.payload[1-dir]
+			if witness < m.credits[dir].floor || witness-m.credits[dir].floor < grant {
+				break
+			}
+			cost := uint64(nestedCreditWire)
+			if entry.stopped || entry.finishingRole || entry.ctx.Err() != nil || entry.availableLocked() < cost {
+				break
+			}
+			entry.joins.live += cost
+			m.restored += cost
+			m.credits[dir].popFront()
+		}
+	}
+}
+
+func (m *nestedDispatch) undoCredit(dir int) {
+	if m.credits[dir].count != 0 {
+		m.credits[dir].popBack()
+	}
 }
 
 func (c *joinCapacity) account(l *Lane) *nestedAccount {
@@ -227,9 +262,9 @@ func (c *joinCapacity) acceptOuter(cost uint64) error {
 		free = min(cost, c.nested.lane.s.availableLocked())
 	}
 	if cost == 55 || cost == 58 {
-		available := uint64(nestedEnclosedReturns+55) + c.nested.pendingWindow() - c.nested.enclosed[1] - c.nested.terminal[1]
+		available := uint64(nestedEnclosedReturns+55) + c.nested.pendingWindow() - c.nested.enc[1] - c.nested.terminal[1]
 		if c.second != nil {
-			available += nestedEnclosedReturns + 55 + c.second.pendingWindow() - c.second.enclosed[1] - c.second.terminal[1]
+			available += nestedEnclosedReturns + 55 + c.second.pendingWindow() - c.second.enc[1] - c.second.terminal[1]
 		}
 		if m.enclosed-m.freeEnclosed+cost-free > available {
 			return ErrJoinCapacity
@@ -303,9 +338,10 @@ func (a *nestedAccount) classify(l *Lane, id uint32, kind uint8, cost uint64) er
 			o.control += n
 			e.joins.setupSpent += n
 		} else if kind == ardp.KindCredit {
-			if b.enclosed[1]+n > nestedEnclosedReturns {
+			if b.enc[1]+n > nestedEnclosedReturns {
 				return errJoinFrame
 			}
+			b.enc[1] += n
 			b.enclosed[1] += n
 			b.control[1] += n
 		} else {
@@ -348,7 +384,7 @@ func (r *JoinReservation) waitUnclassified() bool {
 		m.enclosed -= m.freeEnclosed
 		m.freeData, m.freeEnclosed = 0, 0
 		data := min(a.incoming, m.data)
-		enclosed := min(nestedEnclosedReturns+55-a.enclosed[1]-a.terminal[1], m.enclosed)
+		enclosed := min(nestedEnclosedReturns+55-a.enc[1]-a.terminal[1], m.enclosed)
 		r.held[2] -= data + enclosed
 		m.data -= data
 		m.enclosed -= enclosed
@@ -407,7 +443,7 @@ func (r *JoinReservation) unbindNested() uint64 {
 		m.retiredID = n.lane.id
 		return nestedPieces
 	}
-	c.live -= 4*nestedLocalReturns - m.returns[0] - m.returns[1]
+	c.live -= 4*nestedLocalReturns - m.returns[0] - m.returns[1] + m.restored
 	c.dispatch = nil
 	return nestedPieces + nestedPendingBytes
 }

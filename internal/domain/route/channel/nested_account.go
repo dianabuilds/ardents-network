@@ -12,6 +12,45 @@ import (
 const nestedPieces = joinWindow / joinMinimum
 const nestedReceipts = 2 * 2 * nestedPieces
 
+// Returned CREDIT coverage is reusable only after ordered data proves the
+// peer consumed the grant. At H=256 KiB rI=78 and rE=96; both fit below.
+const nestedCreditSlots = 96
+const nestedCreditWire = ardp.HeaderSize + 4
+
+type nestedCreditRing struct {
+	amount      [nestedCreditSlots]uint64
+	head, count uint8
+	floor       uint64 // witness already spent by retired grants
+}
+
+func (q *nestedCreditRing) push(amount uint64) bool {
+	if q.count == nestedCreditSlots {
+		return false
+	}
+	q.amount[(int(q.head)+int(q.count))%nestedCreditSlots] = amount
+	q.count++
+	return true
+}
+
+func (q *nestedCreditRing) popBack() {
+	if q.count == 0 {
+		return
+	}
+	q.count--
+	q.amount[(int(q.head)+int(q.count))%nestedCreditSlots] = 0
+}
+
+func (q *nestedCreditRing) front() uint64 {
+	return q.amount[q.head]
+}
+
+func (q *nestedCreditRing) popFront() {
+	q.floor += q.front()
+	q.amount[q.head] = 0
+	q.head = uint8((int(q.head) + 1) % nestedCreditSlots)
+	q.count--
+}
+
 // One account under that parent's Session.mu. No call back up the
 // nesting from a reader or writer holding the lower lock. The holder
 // takes both locks in wire order to validate and settle a whole frame.
@@ -23,10 +62,15 @@ type nestedAccount struct {
 	incoming uint64
 	shared   bool
 	lengths  nestedLengths
-	// Actual debits excluding CREDIT. Direction 0 sends, 1 receives.
+	// Actual debits including CREDIT. Direction 0 sends, 1 receives.
 	data, control, roleControl [2]uint64
 	// Keep local and enclosed returns disjoint at Entry.
 	enclosed, terminal [2]uint64
+	// Causal CREDIT reuse. payload counts complete data bodies consumed or
+	// emitted since binding; credits holds returned grants in order.
+	payload [2]uint64
+	credits [2]nestedCreditRing
+	enc     [2]uint64 // Entry enclosed Interior CREDIT still covered
 }
 
 func (c *joinCapacity) nestedLane(l *Lane) bool {
@@ -36,7 +80,7 @@ func (c *joinCapacity) nestedLane(l *Lane) bool {
 // convertNested removes exactly the charge that the ordinary Session
 // will debit. A selected payload already moved to paidOutputHeld, so
 // its lower writer checks the actual amount without taking money twice.
-func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64, input bool) (bool, error) {
+func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64, input bool, credit uint64) (bool, error) {
 	if input && l == nil && c.opening != nil && c.nested == nil {
 		return c.lateSetup(id, kind, cost)
 	}
@@ -88,7 +132,8 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 	}
 	if m := c.dispatch; m != nil {
 		if kind == ardp.KindCredit {
-			if m.returns[dir]+cost > 2*nestedLocalReturns {
+			m.retireCredits(l.s)
+			if uint64(m.credits[dir].count+1)*nestedCreditWire > 2*nestedLocalReturns || !m.credits[dir].push(credit) {
 				return false, ErrJoinCapacity
 			}
 			m.returns[dir] += cost
@@ -96,7 +141,14 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 			return true, nil
 		}
 		if input {
-			return true, c.acceptOuter(cost)
+			if err := c.acceptOuter(cost); err != nil {
+				return true, err
+			}
+			if kind == ardp.KindBytes && cost > ardp.HeaderSize {
+				m.payload[1] += cost - ardp.HeaderSize
+				m.retireCredits(l.s)
+			}
+			return true, nil
 		}
 		if l.paidOutput == nil {
 			a = m.sending
@@ -123,27 +175,31 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 	}
 	// An Interior CREDIT is 20 bytes, enclosed by a single 58-byte
 	// frame at Entry. Even a final one-byte piece costs 77 there.
-	const credit = ardp.HeaderSize + 4
 	if kind == ardp.KindClose || a.level == 2 && cost == 55 && (input || l.controlOutput != 0) {
 		if cost != 17+uint64(a.level-1)*joinOverhead || a.terminal[dir] != 0 {
 			return false, errJoinFrame
 		}
 		a.terminal[dir] = cost
-	} else if kind == ardp.KindCredit || a.level == 2 && cost == credit+joinOverhead && (input || l.controlOutput != 0) {
+	} else if kind == ardp.KindCredit || a.level == 2 && cost == nestedCreditWire+joinOverhead && (input || l.controlOutput != 0) {
+		a.retireNestedCredits(false)
 		budget := (joinMaximum()[a.level] - 2*joinPromise(joinWindow)[a.level] - joinControl) / 2
-		if a.level == 2 {
-			inner := (joinMaximum()[1] - 2*joinPromise(joinWindow)[1] - joinControl) / (2 * credit)
-			envelope := inner * (credit + joinOverhead)
-			if kind == ardp.KindBytes {
-				if a.enclosed[dir]+cost > envelope {
-					return false, ErrJoinCapacity
-				}
-				a.enclosed[dir] += cost
-			} else if a.control[dir]-a.enclosed[dir]+cost > budget-envelope {
+		if kind == ardp.KindCredit {
+			own := budget
+			if a.level == 2 {
+				inner := (joinMaximum()[1] - 2*joinPromise(joinWindow)[1] - joinControl) / (2 * nestedCreditWire)
+				own -= inner * (nestedCreditWire + joinOverhead)
+			}
+			if uint64(a.credits[dir].count+1)*nestedCreditWire > own || !a.credits[dir].push(credit) {
 				return false, ErrJoinCapacity
 			}
-		} else if a.control[dir]+cost > budget {
-			return false, ErrJoinCapacity
+		} else {
+			inner := (joinMaximum()[1] - 2*joinPromise(joinWindow)[1] - joinControl) / (2 * nestedCreditWire)
+			envelope := inner * (nestedCreditWire + joinOverhead)
+			if a.enc[dir]+cost > envelope {
+				return false, ErrJoinCapacity
+			}
+			a.enc[dir] += cost
+			a.enclosed[dir] += cost
 		}
 		a.control[dir] += cost
 	} else {
@@ -157,9 +213,81 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 		a.incoming -= cost
 		a.data[1] += cost
 	}
+	if kind == ardp.KindBytes && cost > ardp.HeaderSize {
+		a.payload[dir] += cost - ardp.HeaderSize
+		a.retireNestedCredits(false)
+		if c.dispatch != nil && !input {
+			c.dispatch.payload[0] += cost - ardp.HeaderSize
+			c.dispatch.retireCredits(l.s)
+		}
+	}
 	a.owner.held[a.level] -= cost
 	c.live -= cost
 	return true, nil
+}
+
+// retireNestedCredits reclaims credit slots only when ordered payload has
+// fully consumed the granted bytes and both affected parents can restore
+// their coverage from remaining free balance. No spent byte is refunded.
+func (a *nestedAccount) retireNestedCredits(bothLocked bool) {
+	for dir := range 2 {
+		for a.credits[dir].count > 0 {
+			grant := a.credits[dir].front()
+			witness := a.payload[1-dir]
+			if witness < a.credits[dir].floor || witness-a.credits[dir].floor < grant {
+				break
+			}
+			if !a.restoreCreditCoverage(dir, bothLocked) {
+				break
+			}
+			a.credits[dir].popFront()
+		}
+	}
+}
+
+// restoreCreditCoverage reserves one reused CREDIT slot from each affected
+// parent's current free remainder. Caller holds this account's Session lock.
+func (a *nestedAccount) restoreCreditCoverage(dir int, bothLocked bool) bool {
+	r := a.owner
+	if r.closed || r.retiring || r.released || r.ctx.Err() != nil || r.caller.Err() != nil || r.nested == nil {
+		return false
+	}
+	s := a.lane.s
+	if s.stopped || s.finishingRole || s.ctx.Err() != nil || a.lane.closed || a.lane.finished {
+		return false
+	}
+	const own = uint64(nestedCreditWire)
+	const enc = nestedCreditWire + joinOverhead
+	if a.level == 1 {
+		if !bothLocked {
+			r.entry.mu.Lock()
+			defer r.entry.mu.Unlock()
+		}
+		mirror := r.nested.accounts[1]
+		if s.availableLocked() < own || r.entry.stopped || r.entry.finishingRole || r.entry.ctx.Err() != nil ||
+			r.entry.availableLocked() < enc || mirror == nil || mirror.enc[dir] < enc {
+			return false
+		}
+		r.held[1] += own
+		s.joins.live += own
+		r.held[2] += enc
+		r.entry.joins.live += enc
+		mirror.enc[dir] -= enc
+		return true
+	}
+	if s.availableLocked() < own {
+		return false
+	}
+	r.held[2] += own
+	s.joins.live += own
+	return true
+}
+
+func (a *nestedAccount) undoNestedCredit(dir int) {
+	if a.credits[dir].count == 0 {
+		return
+	}
+	a.credits[dir].popBack()
 }
 
 func (s *Session) solventNested() bool {
@@ -173,7 +301,8 @@ func (c *joinCapacity) undoNestedControl(l *Lane, kind uint8, cost uint64) {
 	if c.nestedLane(l) {
 		a := c.account(l)
 		if m := c.dispatch; m != nil {
-			if cost == 20 {
+			if cost == 20 && kind == ardp.KindCredit {
+				m.undoCredit(0)
 				m.returns[0] -= cost
 				c.live += cost
 				return
@@ -184,9 +313,15 @@ func (c *joinCapacity) undoNestedControl(l *Lane, kind uint8, cost uint64) {
 			a.terminal[0] -= cost
 		} else {
 			a.control[0] -= cost
+			if cost == nestedCreditWire && kind == ardp.KindCredit {
+				a.undoNestedCredit(0)
+			}
 		}
-		if cost == ardp.HeaderSize+4+joinOverhead {
+		if cost == nestedCreditWire+joinOverhead && kind == ardp.KindBytes {
 			a.enclosed[0] -= cost
+			if a.enc[0] >= cost {
+				a.enc[0] -= cost
+			}
 		}
 		a.owner.held[a.level] += cost
 		c.live += cost

@@ -35,6 +35,8 @@ type LimitedJoin struct {
 	workers             sync.WaitGroup
 	refill              limitedRefill
 	cover               JoinCover
+	control             JoinControlToken
+	offerFrom           [2]uint64
 	limit, used, grant  uint64
 	offered             [2]uint64
 	requested, received bool
@@ -77,7 +79,7 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 		return nil, err
 	}
 	h.reader, h.delivery = io.Pipe()
-	h.cover = JoinCover{End: h.offered, Protected: paidControlReserve + joinControl - limitedSetup}
+	h.cover = JoinCover{End: h.offered, Protected: paidControlReserve + joinControl - limitedSetup, nested: h.parents}
 	h.workers.Add(1)
 	go func() {
 		<-h.ctx.Done()
@@ -100,6 +102,8 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 		h.mu.Lock()
 		clear(h.refill.ready)
 		h.refill = limitedRefill{}
+		h.cover.Seal()
+		h.control = JoinControlToken{}
 		h.cover = JoinCover{}
 		h.pending = nil
 		h.mu.Unlock()
@@ -325,8 +329,18 @@ func (h *LimitedJoin) accept(raw []byte) error {
 			return err
 		}
 	}
+	var tok JoinControlToken
+	var err error
 	if raw[6] != ardp.KindBytes {
-		if err := h.cover.Control(raw[6], n, false); err != nil {
+		switch raw[6] {
+		case ardp.KindJoinGrant:
+			tok, err = h.cover.Control(raw[6], n, false, binary.BigEndian.Uint64(raw[ardp.HeaderSize:]))
+		case ardp.KindJoinDemand:
+			tok, err = h.cover.Control(raw[6], n, false, h.cover.Position[1])
+		default:
+			_, err = h.cover.Control(raw[6], n, false)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -336,6 +350,9 @@ func (h *LimitedJoin) accept(raw []byte) error {
 		h.cover.Position[1] += n
 		h.received = false
 		h.prepareRefill()
+		// A complete validated ingress frame passes previous offered
+		// receive ends and ends the current relayed demand round.
+		h.cover.ObserveInputBytes(h.limit - h.used)
 	case ardp.KindAccept:
 		return h.acceptRefill(raw)
 	case ardp.KindJoinGrant:
@@ -343,12 +360,16 @@ func (h *LimitedJoin) accept(raw []byte) error {
 		if end < joinWindow || end > h.offered[0] {
 			return errJoinFrame
 		}
+		old := h.grant
 		h.grant = max(h.grant, end)
+		h.cover.AcceptGrantInput(tok, old, end, h.limit-h.used)
 	case ardp.KindJoinDemand:
 		if h.receiveEOF {
 			return errJoinFrame
 		}
+		newRound := !h.received
 		h.received = true
+		h.cover.ObserveDemandInput(tok, newRound, h.limit-h.used)
 	case ardp.KindClose:
 		h.acceptClose(raw[ardp.HeaderSize])
 		return nil

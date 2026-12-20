@@ -347,3 +347,30 @@ func TestFundedWriterAndPendingGrant(t *testing.T) {
 		t.Fatal("second pending")
 	}
 }
+
+// Twelve simultaneous grant obligations fill the fixed model slots. A
+// thirteenth is refused; causal progress passing the previous end releases
+// one slot before another obligation is admitted.
+func TestFundedGrantSlotLimit(t *testing.T) {
+	p := newFundedPair(32<<20, 32<<20)
+	d := &p.flow[0]
+	d.ingress = 1
+	d.sendOffer, d.receiveOffer, d.incoming, d.outgoing = 2*fullCover, 2*fullCover, 2*fullCover, 2*fullCover
+	for i := range grantSlots {
+		d.sent[i] = grantExposure{previous: uint64(i + 1), end: uint64(i + 2)}
+	}
+	d.outstanding = grantSlots
+	d.grant, d.applied = 0, 0
+	if _, _, g := p.progress(0); g != 0 || !p.sealed {
+		t.Fatal("thirteenth simultaneous grant accepted")
+	}
+	p.sealed = false
+	d.ingress = 2
+	p.observeUse(0)
+	if d.outstanding != grantSlots-1 {
+		t.Fatal("causal progress did not release one slot", d.outstanding)
+	}
+	if _, _, g := p.progress(0); g == 0 {
+		t.Fatal("released slot not reusable")
+	}
+}

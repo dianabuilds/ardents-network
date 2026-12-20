@@ -443,7 +443,11 @@ retry:
 			s.mu.Unlock()
 			return err
 		}
-		if _, err := s.joins.convertNested(l, f.Lane, f.Kind, charge, false); err != nil {
+		var credit uint64
+		if f.Kind == ardp.KindCredit && len(f.Body) == 4 {
+			credit = uint64(binary.BigEndian.Uint32(f.Body))
+		}
+		if _, err := s.joins.convertNested(l, f.Lane, f.Kind, charge, false, credit); err != nil {
 			s.mu.Unlock()
 			return err
 		}

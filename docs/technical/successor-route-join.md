@@ -453,8 +453,13 @@ At the component boundary, the dedicated denomination is a projection
 before spend. Tickets convert each validated physical charge once,
 retain packing slack through settlement and keep feedback outside the
 complete-frame counter. The holder accepts a grant only on its original
-generation. The bounded trace keeps feedback slots charged without
-reuse.
+generation. Kinds 14-16 use a fixed trace of twelve obligations per kind
+and direction and an Entry-priced 8 KiB control budget for both directions
+together. A combined offer is charged to both directions. A slot is reused
+only after ordered-stream causal consumption or a proven unstarted refusal;
+the restored coverage comes only from the remaining free remainder without
+refunding debited bytes or crossing the 16 KiB floor. Once sealed, late
+completion, causal progress, abort and repeated reports release nothing.
 
 ### Transfer from a reservation to its first OPEN
 
@@ -676,8 +681,19 @@ length. Each direction has a separate position. Validate the header
 against the remaining grant before reading a body. Count output on
 admission, restore only a proven unstarted debit and retain a partial
 write on failure. Convert actual controls outside both positions. The
-finite profile reserves feedback without slot reuse, up to 12 offers,
-12 grants and 24 demands across the two directions per leg.
+finite profile bounds simultaneous obligations to twelve of each kind in
+each direction and an Entry-priced 8 KiB control budget total on both
+directions per leg. Slots are reused only from ordered causal evidence:
+a validated grant passes the previous end, a strictly advancing offer
+subsumes the earlier offer it dominates at the receiver, and a new demand
+round starts only after another complete frame is consumed. Repeated,
+dominated or crossing reports retire only their own obligation and never
+free another slot twice. Output obligations stay charged until physical
+completion or a proven unstarted refusal; cancellation, deadline, EOF,
+held or partial output and every sealed path retain the original slots.
+A restored slot takes coverage only from remaining free balance. On nested
+TLS, Interior and Entry returned-CREDIT coverage follows the same ordered
+payload witness and fixed-size bound without returning spent debits.
 
 [Pairing](../../internal/domain/route/join/pairing/relay_limits.go)
 forwards each validated frame synchronously before reading the next
@@ -724,6 +740,12 @@ order the four bodies of 65,536, 65,536, 65,536 and 65,472 B occupy
 while the writer waits at 262,144, then apply 393,248 on the same pair.
 They separate the resulting 131,104 B from feedback and lower CREDIT and
 exercise reciprocal waiting, cancellation and a live neighboring child.
+The sustained cases exchange 4,194,304 B plus 131,072 B in each direction
+on raw pipes in both starting orders and on both nested TLS levels with
+and without a sibling. They pass more than twelve offers and grants per
+direction, match every JOIN, Interior and Entry debit to the actual frames,
+preserve a live sibling, and return all installed reservations, queue
+capacity and shared slots.
 
 ### One isolated refill on the original side
 
@@ -776,8 +798,8 @@ marking, verification, provider reservation, spend and Grant custody stay
 with their original owners. These cases establish framing and accounting
 on pipes and nested TLS only. The tagged Prefix still refuses before a
 dependent OPEN and Receiver serves A. No S launch evidence, live Stock,
-slot reuse, full connection, installed memory or Carrier qualification
-follows from this exchange.
+full connection, installed memory or Carrier qualification follows from
+this exchange.
 
 ## Isolated accounting model
 

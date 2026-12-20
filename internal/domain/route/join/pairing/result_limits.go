@@ -138,6 +138,14 @@ func (r resultSetup) compatible(other resultSetup) bool {
 
 func (r resultSetup) limited() bool { return r.initial }
 
+// Sealing the pair stops causal slot reuse. A late physical return cannot
+// release an obligation admitted before the seal.
+func (r resultSetup) sealLimits() {
+	if r.transfer != nil {
+		r.transfer.cover.Seal()
+	}
+}
+
 func (r resultSetup) decodeRequest(body []byte) (ardp.JoinRequest, error) {
 	if r.initial {
 		return ardp.DecodeInitialJoinRequest(body)

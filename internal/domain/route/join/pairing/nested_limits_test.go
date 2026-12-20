@@ -91,6 +91,9 @@ type nestedLeg struct {
 	cancel        context.CancelFunc
 	checkNeighbor func()
 	done          chan error
+	queue         *channel.Budget
+	shared        *channel.Budget
+	capacity      *InitialCapacity
 }
 
 func startNestedPair(t *testing.T, allowance uint64, siblings bool) [2]*nestedLeg {
@@ -109,12 +112,14 @@ func openNestedPair(t *testing.T, limits [2]uint64, siblings bool, funding [2]re
 		local, budget, conn, totals, receipts, neighbor := nestedHolderPath(t, limits[i], siblings)
 		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
-		l := &nestedLeg{cancel: cancel, checkNeighbor: neighbor, wire: &observedLeg{Conn: conn}, done: make(chan error, 1), totals: totals, receipts: receipts}
+		l := &nestedLeg{cancel: cancel, checkNeighbor: neighbor, wire: &observedLeg{Conn: conn}, done: make(chan error, 1), totals: totals, receipts: receipts, queue: budget}
 		legs[i] = l
 		capacity, err := ReserveInitialCapacity(q, 32<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
+		l.capacity = capacity
+		l.shared = q
 		t.Cleanup(capacity.Release)
 		req := ardp.JoinRequest{Side: byte(i + 1), Secret: [32]byte{4}, Context: [32]byte{5}, Nonce: [32]byte{byte(90 + i)}, Deadline: time.Now().Add(10 * time.Second).UTC().Truncate(time.Second)}
 		hello := ardp.Hello{Purpose: ardp.PurposeDataJoin, ProfileDigest: [32]byte{3}, Deadline: end}
@@ -372,6 +377,8 @@ func nestedHolderPath(t *testing.T, allowance uint64, siblings bool) (net.Conn, 
 			if err := <-read; err != nil {
 				t.Fatal("neighbor read", err)
 			}
+			synctest.Wait()
+			neighbor.ReleaseJoined()
 		}
 	} else if err = res.BindNested(a); err != nil {
 		t.Fatal("bind", err)

@@ -9,6 +9,8 @@ import (
 	"io"
 	"testing"
 	"testing/synctest"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
 
 func TestJoinLimitNestedPairLateGrant(t *testing.T) {
@@ -124,6 +126,97 @@ func TestJoinLimitNestedPairLateGrant(t *testing.T) {
 						}
 					}
 				}
+			})
+		})
+	}
+}
+
+// Sustained nested TLS exchange beyond twelve control obligations per kind
+// and direction. Both real levels carry exact bytes and report exact parent
+// debits, queue return and a preserved sibling.
+func TestJoinLimitNestedSustainedDuplex(t *testing.T) {
+	for _, siblings := range []bool{false, true} {
+		t.Run(fmt.Sprintf("siblings=%t", siblings), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				legs := startNestedPair(t, 32<<20, siblings)
+				const size = 4<<20 + 131072
+				want := [2][]byte{bytes.Repeat([]byte{0x5a}, size), bytes.Repeat([]byte{0xa5}, size)}
+				type outcome struct {
+					err  error
+					read bool
+				}
+				done := make(chan outcome, 4)
+				for i := range 2 {
+					go func() {
+						n, err := legs[i].h.Write(want[i])
+						if n != len(want[i]) {
+							err = errors.Join(err, io.ErrShortWrite)
+						}
+						done <- outcome{err: err}
+					}()
+					go func() {
+						got := make([]byte, size)
+						_, err := io.ReadFull(legs[i].h, got)
+						if err == nil && !bytes.Equal(got, want[1-i]) {
+							err = errors.New("delivered bytes differ")
+						}
+						done <- outcome{err: err, read: true}
+					}()
+				}
+				for range 4 {
+					if o := <-done; o.err != nil {
+						t.Fatal("transfer", o.read, o.err)
+					}
+				}
+				synctest.Wait()
+				for i, l := range legs {
+					if l.wire.in[ardp.KindJoinOffer] <= 12 || l.wire.out[ardp.KindJoinGrant] <= 12 {
+						t.Fatal("more than twelve controls expected", i, l.wire.in[14], l.wire.out[15])
+					}
+				}
+				for _, l := range legs {
+					if err := l.h.CloseWrite(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for _, l := range legs {
+					if _, err := l.h.Read(make([]byte, 1)); err != io.EOF {
+						t.Fatal("EOF", err)
+					}
+				}
+				if err := legs[0].h.Finish(); err != nil && !errors.Is(err, io.EOF) {
+					t.Fatal("finish", err)
+				}
+				for _, l := range legs {
+					if err := <-l.done; err != nil {
+						t.Fatal("relay", err)
+					}
+					used, herr := l.h.Wait()
+					if !errors.Is(herr, io.EOF) || used != 617+l.wire.sent+l.wire.received || used != l.used {
+						t.Fatal("joined", herr, used, l.used)
+					}
+				}
+				synctest.Wait()
+				for i, l := range legs {
+					for level, observed := range l.receipts() {
+						projected := l.wire.sent + l.wire.received + uint64((l.wire.recordsIn+l.wire.recordsOut)*(level+1)*38)
+						controls := observed.Credit[0] + observed.Credit[1] + observed.Terminal[0] + observed.Terminal[1]
+						actual := observed.Data[0] + observed.Data[1] + observed.Other[0] + observed.Other[1]
+						if actual != projected || l.totals()[level] != projected+controls {
+							t.Fatal("whole path including controls", i, level, l.totals(), observed, projected)
+						}
+					}
+				}
+				if siblings {
+					for _, l := range legs {
+						l.checkNeighbor()
+					}
+				}
+				for _, l := range legs {
+					l.capacity.Release()
+					assertInitialBudget(t, l.queue, 1015808)
+				}
+				assertInitialBudget(t, legs[0].shared, 262208)
 			})
 		})
 	}

@@ -29,7 +29,7 @@ func (joinCapacity) pendingOutput() uint64 { return 0 }
 
 func (joinCapacity) nestedLane(*Lane) bool                  { return false }
 func (joinCapacity) undoNestedControl(*Lane, uint8, uint64) {}
-func (joinCapacity) convertNested(*Lane, uint32, uint8, uint64, bool) (bool, error) {
+func (joinCapacity) convertNested(*Lane, uint32, uint8, uint64, bool, uint64) (bool, error) {
 	return false, nil
 }
 

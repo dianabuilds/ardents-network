@@ -22,6 +22,7 @@ var errLimitedInput = errors.New("invalid JOIN transfer")
 type limitRelay struct {
 	cover                          framing.JoinCover
 	sendOffer, receiveOffer, grant uint64
+	outputToken                    framing.JoinControlToken
 	requested, relayed             bool
 	accepting                      bool
 	wake                           chan struct{}
@@ -157,9 +158,27 @@ func (s *joinSide) takeLimited(peer *joinSide, raw []byte) error {
 		s.used += n
 		c.Position[1] += n
 		d.requested, d.relayed = false, false
-		return c.Restore(1, s.limit-s.used, false)
+		if err := c.Restore(1, s.limit-s.used, false); err != nil {
+			return err
+		}
+		// Passing the previous granted end and consuming another complete
+		// frame witness their causal retirement. The peer's relayed demand
+		// round belongs to this same direction and ends here too.
+		c.ObserveInputBytes(s.limit - s.used)
+		peer.transfer.cover.RetireDemandOutBefore(c.Position[1], peer.limit-peer.used)
+		return nil
 	}
-	if err := c.Control(raw[6], n, false); err != nil {
+	var tok framing.JoinControlToken
+	var err error
+	switch raw[6] {
+	case ardp.KindJoinOffer:
+		tok, err = c.Control(raw[6], n, false, binary.BigEndian.Uint64(raw[16:]), binary.BigEndian.Uint64(raw[24:]))
+	case ardp.KindJoinDemand:
+		tok, err = c.Control(raw[6], n, false, c.Position[1])
+	default:
+		_, err = c.Control(raw[6], n, false)
+	}
+	if err != nil {
 		return err
 	}
 	s.used += n
@@ -173,16 +192,20 @@ func (s *joinSide) takeLimited(peer *joinSide, raw []byte) error {
 			send < d.sendOffer && receive > d.receiveOffer || send > d.sendOffer && receive < d.receiveOffer {
 			return errLimitedInput
 		}
+		oldSend, oldRecv := d.sendOffer, d.receiveOffer
 		d.sendOffer, d.receiveOffer = max(send, d.sendOffer), max(receive, d.receiveOffer)
+		c.ReceiveOffer(tok, send, receive, oldSend, oldRecv, s.limit-s.used)
 		return errors.Join(s.restoreDemand(peer), peer.restoreDemand(s))
 	case ardp.KindJoinDemand:
 		if s.eof || c.Position[1] > math.MaxUint64-minimumJoinFrame {
 			return errLimitedInput
 		}
 		if d.requested || d.grant-c.Position[1] >= minimumJoinFrame {
+			c.ObserveDemandInput(tok, false, s.limit-s.used)
 			return nil
 		}
 		d.requested = true
+		c.ObserveDemandInput(tok, true, s.limit-s.used)
 		return s.restoreDemand(peer)
 	case ardp.KindEOF:
 		if s.eof {
@@ -285,6 +308,7 @@ func (s *joinSide) outputLimited(peer *joinSide, raw []byte) error {
 	}
 	c := &s.transfer.cover
 	n, kind := uint64(len(raw)), raw[6]
+	var tok framing.JoinControlToken
 	if kind == ardp.KindBytes {
 		if n > c.Remaining(0) || n > s.transfer.receiveOffer-c.Position[0] {
 			p.owner.mu.Unlock()
@@ -298,29 +322,54 @@ func (s *joinSide) outputLimited(peer *joinSide, raw []byte) error {
 			p.owner.mu.Unlock()
 			return err
 		}
-	} else if err := c.Control(kind, n, true); err != nil {
-		p.owner.mu.Unlock()
-		return err
+	} else {
+		switch kind {
+		case ardp.KindJoinGrant:
+			end := binary.BigEndian.Uint64(raw[16:])
+			var err error
+			tok, err = c.Control(kind, n, true, s.transfer.grant, end)
+			if err != nil {
+				p.owner.mu.Unlock()
+				return err
+			}
+			s.transfer.grant = end
+		case ardp.KindJoinDemand:
+			var err error
+			tok, err = c.Control(kind, n, true, c.Position[0])
+			if err != nil {
+				p.owner.mu.Unlock()
+				return err
+			}
+			peer.transfer.relayed = true
+		default:
+			var err error
+			if _, err = c.Control(kind, n, true); err != nil {
+				p.owner.mu.Unlock()
+				return err
+			}
+		}
 	}
-	switch kind {
-	case ardp.KindJoinGrant:
-		s.transfer.grant = binary.BigEndian.Uint64(raw[16:])
-	case ardp.KindJoinDemand:
-		peer.transfer.relayed = true
-	}
+	s.transfer.outputToken = tok
 	s.used += n
 	s.activeKind = kind
 	p.owner.mu.Unlock()
 	out := framing.WriteRelayedJoinFrame(s.conn, raw)
 	p.owner.mu.Lock()
 	s.activeKind = 0
+	tok = s.transfer.outputToken
+	s.transfer.outputToken = framing.JoinControlToken{}
 	if out.Unstarted() {
 		s.used -= n
 		if kind == ardp.KindBytes {
 			c.Position[0] -= n
 		} else {
 			c.Protected += n
+			c.Abort(tok)
 		}
+	} else if out.Err() == nil && !p.sealed {
+		// Physical completion alone exposes this obligation to ordered
+		// causal retirement; a late return after seal releases nothing.
+		c.Complete(tok, s.limit-s.used)
 	}
 	s.physicalErr = errors.Join(s.physicalErr, out.PhysicalFailure())
 	err := out.Err()
@@ -351,7 +400,7 @@ func (s *joinSide) closeLimited(status byte) error {
 		p.owner.mu.Unlock()
 		return err
 	}
-	err := s.transfer.cover.Control(ardp.KindClose, size, true)
+	_, err := s.transfer.cover.Control(ardp.KindClose, size, true)
 	if err == nil {
 		s.used += size
 	}

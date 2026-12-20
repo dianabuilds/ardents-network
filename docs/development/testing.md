@@ -51,6 +51,16 @@ checks the queue and slot returns with each order of caller Finish and
 parent close. `TestJoinLimitNestedPair` opens both real
 parent layers, then checks the delayed grant, both role orders, simultaneous
 waiting and cancellation on the same ServeLimited pair.
+`TestJoinLimitSustainedDuplex` and `TestJoinLimitNestedSustainedDuplex`
+exchange more than 4 MiB per direction past twelve offers and grants with
+both starting orders on pipes and both nested TLS levels with and without
+a sibling. They match every JOIN, Interior and Entry debit and return
+reservations, queue capacity and shared slots.
+`TestJoinLimitFeedbackSlotsAndSeal` fills twelve simultaneous obligations
+of one kind and direction, rejects the thirteenth, reuses a slot only after
+ordered causal release and retains every slot and covered byte after seal.
+`TestJoinLimitFeedbackReuse` checks the JoinReservation model's causal
+offer and grant release while keeping cumulative spent bytes.
 `TestJoinLimitNestedSiblings` cases exercise two simultaneous children
 on the same parents, including queue limits, delayed attribution, cancellation
 before and after physical admission and the last shared CREDIT.

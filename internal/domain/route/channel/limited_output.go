@@ -4,6 +4,7 @@ package channel
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -35,13 +36,20 @@ func (h *LimitedJoin) writeLimited() error {
 		clear(raw)
 		err = errors.Join(out.Err(), h.current())
 		h.mu.Lock()
+		tok := h.control
+		h.control = JoinControlToken{}
 		if out.Unstarted() {
 			h.used -= n
 			if kind == ardp.KindBytes {
 				h.cover.Position[0] -= n
 			} else {
 				h.cover.Protected += n
+				h.cover.Abort(tok)
 			}
+		} else if out.Err() == nil && err == nil {
+			// Only physical completion exposes the obligation to causal
+			// retirement. A started failure or later result keeps it.
+			h.cover.Complete(tok, h.limit-h.used)
 		}
 		if out.PhysicalFailure() != nil {
 			h.err = errors.Join(h.err, out.PhysicalFailure())
@@ -52,6 +60,11 @@ func (h *LimitedJoin) writeLimited() error {
 		if err == nil && h.ctx.Err() == nil && !h.exhausted {
 			h.completeLimited(kind, int(n)-ardp.HeaderSize)
 			h.signal()
+		} else {
+			h.cover.Seal()
+		}
+		if out.Err() != nil || out.PhysicalFailure() != nil || h.ctx.Err() != nil {
+			h.cover.Seal()
 		}
 		h.mu.Unlock()
 		if err != nil {
@@ -74,6 +87,8 @@ func (h *LimitedJoin) completeLimited(kind uint8, n int) {
 		return
 	case ardp.KindBytes:
 		h.requested = false
+		// Another complete emitted frame ends this demand round.
+		h.cover.ObserveOutputBytes(h.limit - h.used)
 		h.pending.n += n
 		if h.pending.n < len(h.pending.body) {
 			return
@@ -108,11 +123,27 @@ func (h *LimitedJoin) selectLimited() ([]byte, error) {
 	if n > h.limit-h.used {
 		return nil, ErrJoinCapacity
 	}
+	var tok JoinControlToken
 	if raw[6] == ardp.KindBytes {
 		h.cover.Position[0] += n
-	} else if err = h.cover.Control(raw[6], n, true); err != nil {
-		return nil, err
+	} else {
+		switch raw[6] {
+		case ardp.KindJoinOffer:
+			send, receive := binary.BigEndian.Uint64(raw[16:]), binary.BigEndian.Uint64(raw[24:])
+			tok, err = h.cover.Control(raw[6], n, true, h.offerFrom[0], h.offerFrom[1], send, receive)
+		case ardp.KindJoinDemand:
+			tok, err = h.cover.Control(raw[6], n, true, h.cover.Position[0])
+		case ardp.KindJoinGrant:
+			end := binary.BigEndian.Uint64(raw[16:])
+			tok, err = h.cover.Control(raw[6], n, true, h.grant, end)
+		default:
+			_, err = h.cover.Control(raw[6], n, true)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
+	h.control = tok
 	h.used += n
 	if raw[6] == ardp.KindBytes {
 		h.prepareRefill()
@@ -143,6 +174,7 @@ func (h *LimitedJoin) nextLimited() ([]byte, error) {
 		}
 	}
 	if h.offered != h.cover.End {
+		h.offerFrom = h.offered
 		h.offered = h.cover.End
 		return ardp.JoinFeedback(ardp.KindJoinOffer, h.offered[0], h.offered[1]), nil
 	}

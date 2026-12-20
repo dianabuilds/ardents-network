@@ -305,8 +305,11 @@ func (p *joinPair) sealLocked(cause error) {
 	p.sealed = true
 	p.err = cause
 	for _, side := range p.sides {
-		if side != nil && side.cancelRefill != nil {
-			side.cancelRefill()
+		if side != nil {
+			side.sealLimits()
+			if side.cancelRefill != nil {
+				side.cancelRefill()
+			}
 		}
 	}
 	close(p.stopped)

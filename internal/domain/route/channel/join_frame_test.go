@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"testing"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
 
 // Derive charges by counting pieces, independently of the production total.
@@ -184,6 +186,88 @@ func TestJoinLimitRestoration(t *testing.T) {
 	}
 	requireCover(t, r.ApplyGrant(262161))
 	finishJoinBody(t, r, false, 1)
+	r.Release()
+	p.check(t, 3178496, 0, 0)
+}
+
+// Twelve simultaneous obligations of one kind and direction fill the fixed
+// slots; a thirteenth is refused until ordered evidence retires a slot.
+// After seal no late completion or abort returns anything.
+func TestJoinLimitFeedbackSlotsAndSeal(t *testing.T) {
+	const gross = 4 << 20
+	cover := JoinCover{End: [2]uint64{joinWindow, joinWindow}, Protected: 1 << 20}
+	var tokens [12]JoinControlToken
+	for i := range tokens {
+		tok, err := cover.Control(ardp.KindJoinOffer, 32, true,
+			uint64(10+i), uint64(20+i), uint64(30+i), uint64(40+i))
+		requireCover(t, err)
+		tokens[i] = tok
+	}
+	if _, err := cover.Control(ardp.KindJoinOffer, 32, true, 100, 101, 102, 103); !errors.Is(err, ErrJoinCapacity) {
+		t.Fatal("thirteenth simultaneous obligation", err)
+	}
+	for _, tok := range tokens {
+		cover.Complete(tok, gross)
+	}
+	if cover.ledger.offers[1][0].active == false {
+		t.Fatal("local completion retired an in-flight report")
+	}
+	cover.Position[1] = 500
+	cover.ObserveInputBytes(gross)
+	for i := range tokens {
+		if cover.ledger.offers[1][i].active {
+			t.Fatal("validated advance did not retire dominated offer", i)
+		}
+	}
+	if tok, err := cover.Control(ardp.KindJoinOffer, 32, true, 500, 501, 502, 503); err != nil || !tok.valid {
+		t.Fatal("slot not reusable after causal release", err)
+	}
+	// A sealed device releases nothing on late abort, completion or causal
+	// progress, and admits no successor obligation.
+	tok, err := cover.Control(ardp.KindJoinDemand, 16, true, 500)
+	requireCover(t, err)
+	cover.Seal()
+	busy := cover.ledger.busy
+	cover.Abort(tok)
+	cover.Complete(tok, gross)
+	cover.Position[0] = 600
+	cover.ObserveOutputBytes(gross)
+	if cover.ledger.busy != busy || !cover.ledger.demands[1][0].active {
+		t.Fatal("sealed device released coverage")
+	}
+	if _, err := cover.Control(ardp.KindJoinDemand, 16, true, 501); !errors.Is(err, ErrJoinCapacity) {
+		t.Fatal("sealed device reused a slot", err)
+	}
+}
+
+// The JoinReservation feedback model follows causal release: an advancing
+// grant retires the earlier combined offer and output progress retires a
+// grant, without refunding the spent bytes.
+func TestJoinLimitFeedbackReuse(t *testing.T) {
+	p := prepareJoinFixture(t)
+	r := p.open(t)
+	for range 2 {
+		finishJoinBody(t, r, false, 65536)
+	}
+	if u, v, err := r.AdmitOffer(); err != nil || u == 0 || v == 0 || r.feedback.offers != 1 || r.feedback.busy == 0 {
+		t.Fatal("offer", u, v, err, r.feedback)
+	}
+	spent := r.feedback.spent
+	requireCover(t, r.ApplyGrant(393248))
+	if r.feedback.offers != 0 || r.feedback.spent == spent {
+		t.Fatal("offer was not causally retired", r.feedback)
+	}
+	if r.feedback.grants != 1 {
+		t.Fatal("grant slot", r.feedback)
+	}
+	finishJoinBody(t, r, false, 65536)
+	if r.feedback.grants != 1 {
+		t.Fatal("premature grant release", r.feedback)
+	}
+	finishJoinBody(t, r, false, 65536)
+	if r.feedback.grants != 0 {
+		t.Fatal("grant not released by passed end", r.feedback)
+	}
 	r.Release()
 	p.check(t, 3178496, 0, 0)
 }

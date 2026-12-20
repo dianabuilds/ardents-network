@@ -168,5 +168,6 @@ func (f *JoinFrame) finishLocked(cancel bool, cause error) error {
 		}
 	}
 	d.demand = false
+	r.feedbackProgress(!f.input)
 	return nil
 }

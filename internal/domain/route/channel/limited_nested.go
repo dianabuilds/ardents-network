@@ -122,6 +122,9 @@ func (h *LimitedJoin) output(raw []byte) FrameOutput {
 	if budget.left != cost[1] || budget.next.left != cost[2] {
 		out.unstarted = false
 	}
+	if out.Err() == nil && !out.Unstarted() && context.Cause(h.ctx) == nil {
+		r.observeNestedOutput(joinWire(size), size)
+	}
 	r.returnNestedBudget(budget, &cost, raw[6] != ardp.KindBytes)
 	if out.Err() == nil && (cost[1] != 0 || cost[2] != 0) {
 		out.failure = errJoinFrame
@@ -136,6 +139,71 @@ func (h *LimitedJoin) output(raw []byte) FrameOutput {
 		h.mu.Unlock()
 	}
 	return out
+}
+
+// observeNestedOutput records a physically completed nested output frame.
+// Parent lane payloads consumed the peer's returned CREDIT in ordered form.
+// Called with the reservation and both parent locks held.
+func (r *JoinReservation) observeNestedOutput(cost joinAmounts, size uint64) {
+	if r.closed || r.retiring || r.released || r.ctx.Err() != nil || r.caller.Err() != nil {
+		return
+	}
+	pieces := (size + joinPiece - 1) / joinPiece
+	for i, a := range r.nested.accounts {
+		if cost[i+1] > pieces*uint64(ardp.HeaderSize) {
+			a.payload[0] += cost[i+1] - pieces*uint64(ardp.HeaderSize)
+		}
+	}
+	for _, a := range r.nested.accounts {
+		a.retireNestedCredits(true)
+	}
+	if m := r.entry.joins.dispatch; m != nil {
+		if cost[2] > pieces*uint64(ardp.HeaderSize) {
+			m.payload[0] += cost[2] - pieces*uint64(ardp.HeaderSize)
+		}
+		m.retireCredits(r.entry)
+	}
+}
+
+// releaseNestedControl reclaims the enclosing parent coverage of one
+// causally retired JOIN control obligation only from remaining free
+// balance. Actual enclosing bytes and debits stay intact. Input obligations
+// also return the classified role-control and input admission allowance.
+func (r *JoinReservation) releaseNestedControl(size uint64, input bool) {
+	if r == nil || r.nested == nil {
+		return
+	}
+	r.lock()
+	defer r.unlock()
+	if r.nested == nil || r.closed || r.retiring || r.released || r.ctx.Err() != nil || r.caller.Err() != nil {
+		return
+	}
+	wire := joinWire(size)
+	for _, p := range r.parents() {
+		if p.stopped || p.finishingRole || p.ctx.Err() != nil {
+			return
+		}
+	}
+	var costs [2]uint64
+	for i := range r.nested.accounts {
+		costs[i] = wire[i+1]
+		if r.parents()[i].availableLocked() < costs[i] {
+			return
+		}
+	}
+	for i, p := range r.parents() {
+		r.held[i+1] += costs[i]
+		p.joins.live += costs[i]
+		if input {
+			a := r.nested.accounts[i]
+			a.incoming += costs[i]
+			if a.roleControl[1] >= costs[i] {
+				a.roleControl[1] -= costs[i]
+			} else {
+				a.roleControl[1] = 0
+			}
+		}
+	}
 }
 
 func (r *JoinReservation) settleLimitedInput(kind uint8, size, remaining uint64) error {
