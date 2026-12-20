@@ -515,8 +515,11 @@ func runWirePeer(p *wirePeer) {
 				p.err = errors.New("unexpected DEMAND shape")
 				return
 			}
-			if err := p.grant(p.offered); err != nil {
-				p.err = err
+			// A demand asks only for credit inside the last offer, which this
+			// peer already granted up to that offered end. No answer can
+			// advance the grant before a new OFFER arrives.
+			if p.offered > p.granted {
+				p.err = errors.New("unexpected ungranted offer")
 				return
 			}
 		case ardp.KindAdmit:
@@ -740,7 +743,11 @@ func TestJoinLimitRefillRearm(t *testing.T) {
 				}
 				if gated {
 					if !released {
-						<-presented2
+						select {
+						case <-presented2:
+						case <-p.done:
+							t.Fatalf("holder ended before second presentation: writeErr=%v marks=%d", writeErr, marks)
+						}
 					}
 					// Let outstanding offers and grants settle while the second
 					// presentation is still held, so only the selected ADMIT and
@@ -774,7 +781,7 @@ func TestJoinLimitRefillRearm(t *testing.T) {
 					beforeFinish := h.limit
 					h.mu.Unlock()
 					if phase != refillIdle || beforeFinish != secondLimit {
-						t.Fatal("before finish", phase, beforeFinish)
+						t.Fatalf("before finish phase=%d limit=%d writeErr=%v marks=%d tokens=%d admits=%d peerErr=%v", phase, beforeFinish, writeErr, marks, len(tokens), len(p.admits), p.err)
 					}
 					var b [1]byte
 					if err := p.eofFrame(); err != nil {

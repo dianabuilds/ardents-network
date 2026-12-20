@@ -324,8 +324,16 @@ func TestJoinLimitRefillSecondExchangeFailures(t *testing.T) {
 				var spendGate, failGate chan struct{}
 				hookEvent := make(chan struct{})
 				releaseHook := make(chan struct{})
-				var releaseOnce, spendOnce, failOnce sync.Once
+				var releaseOnce, spendOnce, failOnce, partialOnce sync.Once
 				release := func() { releaseOnce.Do(func() { close(releaseHook) }) }
+				var partialPresent, partialRelease chan struct{}
+				releasePartial := func() {
+					partialOnce.Do(func() {
+						if partialRelease != nil {
+							close(partialRelease)
+						}
+					})
+				}
 				releaseSpend := func() {
 					spendOnce.Do(func() {
 						if spendGate != nil {
@@ -343,6 +351,7 @@ func TestJoinLimitRefillSecondExchangeFailures(t *testing.T) {
 				defer release()
 				defer releaseSpend()
 				defer releaseFail()
+				defer releasePartial()
 				switch scenario {
 				case "owner", "wrong-high", "wrong-low":
 					failGate = make(chan struct{})
@@ -370,6 +379,16 @@ func TestJoinLimitRefillSecondExchangeFailures(t *testing.T) {
 						}
 						<-ctx.Done()
 						return nil, ctx.Err()
+					}
+				case "partial-write":
+					partialPresent = make(chan struct{})
+					partialRelease = make(chan struct{})
+					cycles[0].presentHook = func(_ context.Context, n int) ([]byte, error) {
+						if n == 2 {
+							close(partialPresent)
+							<-partialRelease
+						}
+						return cycleToken(0, n), nil
 					}
 				case "close-awaiting-0", "close-awaiting-2":
 					spendGate = make(chan struct{})
@@ -450,7 +469,14 @@ func TestJoinLimitRefillSecondExchangeFailures(t *testing.T) {
 						return cycles[0].marks >= 2
 					case "owner", "wrong-high", "wrong-low", "close-awaiting-0", "close-awaiting-2":
 						return cycles[0].spends >= 2
-					case "crossed-close", "partial-write", "held-write":
+					case "partial-write":
+						select {
+						case <-partialPresent:
+							return true
+						default:
+							return false
+						}
+					case "crossed-close", "held-write":
 						select {
 						case <-hookEvent:
 							return true
@@ -766,11 +792,23 @@ func TestJoinLimitRefillSecondExchangeFailures(t *testing.T) {
 					writeChunks(400, until)
 					synctest.Wait()
 					if cycles[0].marks != 2 || cycles[0].spends != 1 ||
+						len(legs[0].holder.kinds(2)) != 1 || len(legs[0].relay.kinds(5)) != 1 {
+						t.Fatal("partial before release", cycles[0].marks, cycles[0].spends, len(legs[0].holder.kinds(2)), len(legs[0].relay.kinds(5)))
+					}
+					if limit, _, _, ok := state(); !ok || limit != first {
+						t.Fatal("partial relay increment", limit, ok)
+					}
+					// Let every offer and grant for delivered bytes settle while
+					// the second presentation is held, so the partial ADMIT write
+					// alone crosses the seal.
+					releasePartial()
+					synctest.Wait()
+					if cycles[0].marks != 2 || cycles[0].spends != 1 ||
 						len(legs[0].holder.kinds(2)) != 2 || len(legs[0].relay.kinds(5)) != 1 {
 						t.Fatal("partial setup", cycles[0].marks, cycles[0].spends, len(legs[0].holder.kinds(2)), len(legs[0].relay.kinds(5)))
 					}
 					if limit, _, _, ok := state(); !ok || limit != first {
-						t.Fatal("partial relay increment", limit, ok)
+						t.Fatal("partial relay retained increment", limit, ok)
 					}
 					if got := holderBalance(); got != first-uint64(617+legs[0].holder.cost()+legs[0].relay.cost()) {
 						t.Fatal("partial holder view", got)
