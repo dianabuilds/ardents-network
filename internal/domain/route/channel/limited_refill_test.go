@@ -155,7 +155,7 @@ func TestJoinLimitRefillThreshold(t *testing.T) {
 }
 
 func TestJoinLimitRefillFinish(t *testing.T) {
-	for _, stage := range []string{"preparing", "selected", "missing"} {
+	for _, stage := range []string{"preparing", "selected", "missing", "remote-before-accept"} {
 		t.Run(stage, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a, b := net.Pipe()
@@ -187,6 +187,14 @@ func TestJoinLimitRefillFinish(t *testing.T) {
 				requireCover(t, ardp.WriteFrame(b, ardp.Frame{Kind: 8, Lane: 1}))
 				if _, err := h.Read(make([]byte, 1)); err != io.EOF {
 					t.Fatal("EOF", err)
+				}
+				if stage == "remote-before-accept" {
+					requireCover(t, ardp.WriteFrame(b, ardp.Frame{Kind: 9, Lane: 1, Body: []byte{0}}))
+					used, err := h.Wait()
+					if !errors.Is(err, errJoinFrame) || h.limit != 627337 || used != 21129+17+371+32+17 || q.used != 0 {
+						t.Fatal("CLOSE cannot replace ACCEPT", used, err)
+					}
+					return
 				}
 				go func() { done <- h.Finish() }()
 				synctest.Wait()

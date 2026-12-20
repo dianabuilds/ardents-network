@@ -347,6 +347,10 @@ func (h *LimitedJoin) accept(raw []byte) error {
 		}
 		h.received = true
 	case ardp.KindClose:
+		h.closing = true
+		if raw[ardp.HeaderSize] == 0 {
+			h.stopPreparation()
+		}
 		if h.refill.phase != refillIdle {
 			return errJoinFrame
 		}

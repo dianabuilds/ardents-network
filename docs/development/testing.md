@@ -78,6 +78,12 @@ Delay the original ACCEPT and then the grant with each role and each low
 side, on pipes and nested TLS. Include traffic in both directions during
 preparation, demand crossing the reply, shortage, duplicate frames, wrong
 balances, expiry, cancellation and held physical completion.
+`TestJoinLimitRefillPaidFinish` crosses both low sides with both Finish
+initiators after one paid byte and both EOFs. Check clean completion for
+shortage before, during and after Finish, retention of independent errors
+and the queue reservation while the preparation owner is held.
+`TestJoinLimitRefillFinish` checks that peer CLOSE cannot replace a selected
+ADMIT's ACCEPT and that the original acknowledgement deadline still binds.
 A separate Session exchange checks intervening debits, matching ACCEPT and unsolicited
 responses without genuine token presentation. See the [isolated transfer
 boundary](../technical/successor-route-join.md#isolated-transfer-after-pairing).

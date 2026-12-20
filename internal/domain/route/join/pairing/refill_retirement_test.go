@@ -98,6 +98,138 @@ func TestJoinLimitRefillShortage(t *testing.T) {
 	})
 }
 
+// One covered byte and two EOFs need no purchase. Finish from either holder
+// must retire the same preparation, even if its owner returns after CLOSE.
+func TestJoinLimitRefillPaidFinish(t *testing.T) {
+	for low := range 2 {
+		for first := range 2 {
+			for _, outcome := range []string{
+				"short-before", "short-at", "short-late", "cancel", "unused",
+				"owner", "mixed", "token", "deadline",
+			} {
+				t.Run(fmt.Sprintf("low%d/first%d/%s", low, first, outcome), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						paidFinish(t, low, first, outcome)
+					})
+				})
+			}
+		}
+	}
+}
+
+func paidFinish(t *testing.T, low, first int, outcome string) {
+	t.Helper()
+	limits, funding, f := localFunding(low)
+	short := &framing.RefillShortage{Cause: errors.New("no stock before presentation")}
+	owner := errors.New("owner failed")
+	interrupted, release := make(chan struct{}), make(chan struct{})
+	var wantErr error
+	switch outcome {
+	case "owner", "mixed":
+		wantErr = owner
+	case "token":
+		wantErr = short
+	case "deadline":
+		wantErr = context.DeadlineExceeded
+	}
+	funding[low].present = func(ctx context.Context) ([]byte, error) {
+		f.marks++
+		if outcome == "short-before" {
+			return nil, short
+		}
+		<-ctx.Done()
+		close(interrupted)
+		if outcome == "short-at" {
+			return nil, short
+		}
+		<-release
+		switch outcome {
+		case "short-late":
+			return nil, short
+		case "unused":
+			return make([]byte, 354), nil
+		case "owner":
+			return nil, owner
+		case "mixed":
+			return nil, errors.Join(ctx.Err(), short, owner)
+		case "token":
+			return make([]byte, 354), short
+		case "deadline":
+			return nil, context.DeadlineExceeded
+		default:
+			return nil, ctx.Err()
+		}
+	}
+	p, q, legs := openLimitPair(t, limits, funding)
+	transferBody(t, legs[0], legs[1], 1)
+	if f.marks != 1 || f.spends != 0 {
+		t.Fatal("preparation did not start exactly once")
+	}
+	for _, leg := range legs {
+		if err := leg.stream.CloseWrite(); err != nil {
+			t.Fatal("EOF", err)
+		}
+	}
+	for _, leg := range legs {
+		if _, err := leg.stream.Read(make([]byte, 1)); err != io.EOF {
+			t.Fatal("missing EOF", err)
+		}
+	}
+	synctest.Wait()
+	finished := make(chan error, 1)
+	go func() { finished <- legs[first].stream.Finish() }()
+	waited := make(chan struct{})
+	go func() { legs[low].stream.Wait(); close(waited) }()
+	synctest.Wait()
+	if outcome != "short-before" {
+		select {
+		case <-interrupted:
+		default:
+			t.Error("preparation still active")
+		}
+		if outcome != "short-at" {
+			select {
+			case <-waited:
+				t.Error("Wait returned before the owner")
+			default:
+			}
+			assertInitialBudget(t, legs[low].queue, 0)
+		}
+	}
+	close(release)
+	<-waited
+	if err := <-finished; err != nil && !framing.OnlyCancellation(err, io.EOF) {
+		if first != low || wantErr == nil || !errors.Is(err, wantErr) {
+			t.Fatal("Finish", err)
+		}
+	}
+	for i, leg := range legs {
+		<-leg.joined
+		used, err := leg.stream.Wait()
+		if i == low && wantErr != nil {
+			if !errors.Is(err, wantErr) {
+				t.Fatal("lost owner error", err)
+			}
+		} else if !framing.OnlyCancellation(err, io.EOF) {
+			t.Fatal("expected clean EOF", err)
+		}
+		want := uint64(21129 + 17 + 2*16 + 17)
+		if i == first {
+			want += 17
+		}
+		if leg.err != nil || used != want || leg.charged != want || 617+leg.holder.cost()+leg.relay.cost() != want ||
+			len(leg.holder.kinds(2)) != 0 || len(leg.relay.kinds(5)) != 0 {
+			t.Fatal("terminal charges", used, leg.charged, want, leg.err)
+		}
+		leg.cap.Release()
+		assertInitialBudget(t, leg.queue, 327744)
+	}
+	if f.marks != 1 || f.spends != 0 || len(p.entries) != 0 {
+		t.Fatal("unexpected purchase or retained pair")
+	}
+	assertInitialBudget(t, q, 262208)
+}
+
 func TestJoinLimitRefillStop(t *testing.T) {
 	for _, stage := range []string{"owner", "selected", "deadline", "wrong-balance", "duplicate"} {
 		t.Run(stage, func(t *testing.T) {

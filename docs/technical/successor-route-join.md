@@ -743,9 +743,15 @@ converts protected control once. At Interior and Entry the exchange costs
 468 and 544 B respectively, before separate CREDIT. No position advances.
 The holder requires both successful physical output and its matching live
 reply, in either completion order. A missing, unsolicited or invalid reply
-retires the channel. Voluntary Finish seals preparation and bounds an already
-selected exchange to one second within the original deadline. Cancellation
-and expiry interrupt work. Physical join precedes reservation return.
+retires the channel. Local Finish and verified peer CLOSE(0) both cancel
+unselected preparation and discard any unsent token. On fully paid work,
+only the preparation's own cancellation or a definitive local shortage
+without a token can finish cleanly, whether the owner returns before or
+after CLOSE. Independent and mixed failures remain in the joined result.
+Once the writer selects ADMIT, peer CLOSE cannot replace ACCEPT. Local
+Finish waits at most one second within the original deadline for that
+reply. Cancellation and expiry interrupt work. The holder keeps its
+reservation until the preparation owner and the physical I/O have joined.
 
 The [local pair cases](../../internal/domain/route/join/pairing/refill_limits_test.go)
 start one leg at 627,337 B including 21,129 B setup, leaving the full 606,208 B

@@ -90,24 +90,28 @@ func (h *LimitedJoin) prepareAdmit(ctx context.Context, present LimitedPresentat
 	}
 	token, err := present(ctx)
 	defer clear(token)
-	if live := h.current(); live != nil {
-		return errors.Join(err, live)
-	}
+	live := h.current()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if live := context.Cause(h.ctx); live != nil {
+	if live == nil {
+		live = context.Cause(h.ctx)
+	}
+	short, _ := err.(*RefillShortage)
+	shortage := short != nil && short.Cause != nil && len(token) == 0
+	if h.refill.phase == refillIdle {
+		// Finish or peer CLOSE sealed this preparation. The owner may
+		// outlive the reader. Classify its result separately from the
+		// channel's terminal cause, even when that cause is already EOF.
+		if shortage || len(token) == 0 && OnlyCancellation(err, ctx.Err()) {
+			return live
+		}
 		return errors.Join(err, live)
 	}
-	if ctx.Err() != nil {
-		// Voluntary Finish sealed this unselected attempt. Retain
-		// independent owner errors but never publish the token.
-		if OnlyCancellation(err, ctx.Err()) {
-			return nil
-		}
-		return err
+	if live != nil {
+		return errors.Join(err, live)
 	}
 	if err != nil {
-		if short, ok := err.(*RefillShortage); !ok || short.Cause == nil || len(token) != 0 {
+		if !shortage {
 			return err
 		}
 		h.refill.shortage, h.refill.phase = err, refillIdle
@@ -186,17 +190,22 @@ func (h *LimitedJoin) installRefill() {
 	h.signal()
 }
 
-// Finish seals unselected work. A selected ADMIT keeps only its original
-// acknowledgement tail, bounded even if timer delivery is delayed.
-func (h *LimitedJoin) sealRefill() time.Time {
+// Both terminal paths can discard preparation up to writer selection.
+// The original worker stays in the physical join even after cancellation.
+func (h *LimitedJoin) stopPreparation() {
 	r := &h.refill
-	switch r.phase {
-	case refillPreparing:
+	if r.phase == refillPreparing {
 		r.stop()
 		clear(r.ready)
 		r.ready, r.phase = nil, refillIdle
-	case refillIdle:
-	default:
+	}
+}
+
+// Only local Finish can wait for a selected ADMIT's acknowledgement.
+func (h *LimitedJoin) sealRefill() time.Time {
+	h.stopPreparation()
+	r := &h.refill
+	if r.phase != refillIdle {
 		r.tail = time.Now().Add(time.Second)
 	}
 	return r.tail
