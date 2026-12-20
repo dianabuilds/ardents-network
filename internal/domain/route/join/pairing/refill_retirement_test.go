@@ -1,0 +1,186 @@
+//go:build join_limits
+
+package pairing
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
+)
+
+// Send the demand before preparation completes, or deliver the grant
+// while its writer is still inside the one request at that position.
+func TestJoinLimitRefillDemand(t *testing.T) {
+	for _, cross := range []bool{false, true} {
+		t.Run(fmt.Sprint(cross), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				limits, funding, f := localFunding(1)
+				p, q, legs := openLimitPair(t, limits, funding)
+				x, y := legs[0], legs[1]
+				for range 4 {
+					transferBody(t, x, y, 65520)
+				}
+				gate := make(chan struct{})
+				if cross {
+					gateOffers(x.holder, 16, gate)
+				}
+				done := make(chan error, 1)
+				go func() { _, err := x.stream.Write([]byte{7}); done <- err }()
+				synctest.Wait()
+				if len(x.holder.kinds(16)) != 1 || len(y.holder.kinds(2)) != 0 || len(done) != 0 {
+					t.Fatal("expected one pending demand")
+				}
+				close(f.mark)
+				close(f.spend)
+				synctest.Wait()
+				if len(x.relay.kinds(15)) != 1 || len(y.relay.kinds(5)) != 1 || f.marks != 1 || f.spends != 1 {
+					t.Fatal("missing response")
+				}
+				if cross && (len(done) != 0 || len(x.holder.kinds(6)) != 4) {
+					t.Fatal("crossing request did not retain its turn")
+				}
+				close(gate)
+				var b [1]byte
+				if _, err := io.ReadFull(y.stream, b[:]); err != nil || b[0] != 7 {
+					t.Fatal(err)
+				}
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if len(x.holder.kinds(16)) != 1 || len(x.relay.kinds(15)) != 1 {
+					t.Fatal("duplicate wake")
+				}
+				finishLimits(t, p, q, legs)
+			})
+		})
+	}
+}
+
+func TestJoinLimitRefillShortage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limits, funding, f := localFunding(0)
+		short := &framing.RefillShortage{Cause: errors.New("no local fixture")}
+		funding[0].present = func(context.Context) ([]byte, error) { f.marks++; return nil, short }
+		_, q, legs := openLimitPair(t, limits, funding)
+		x, y := legs[0], legs[1]
+		for range 4 {
+			transferBody(t, x, y, 65520)
+		}
+		// The live protection has already paid setup. After the original
+		// window, exactly 21,129 free bytes remain for a final frame.
+		transferBody(t, x, y, 21113)
+		grants := x.relay.kinds(15)
+		if len(grants) != 1 || binary.BigEndian.Uint64(grants[0][16:]) != 262144+21129 {
+			t.Fatal("smaller extension")
+		}
+		if n, err := x.stream.Write([]byte{9}); n != 0 || !errors.Is(err, short) {
+			t.Fatal("retained shortage", n, err)
+		}
+		if f.marks != 1 || f.spends != 0 || len(x.holder.kinds(2)) != 0 || len(x.holder.kinds(9)) != 1 || x.holder.kinds(9)[0][16] != 2 {
+			t.Fatal("retried or missing exhaustion")
+		}
+		for _, l := range legs {
+			<-l.joined
+			l.cap.Release()
+			if _, err := l.stream.Wait(); err == nil {
+				t.Fatal("clean success on exhaustion")
+			}
+		}
+		assertInitialBudget(t, q, 262208)
+	})
+}
+
+func TestJoinLimitRefillStop(t *testing.T) {
+	for _, stage := range []string{"owner", "selected", "deadline", "wrong-balance", "duplicate"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				limits, funding, f := localFunding(0)
+				release := make(chan struct{})
+				if stage == "owner" || stage == "wrong-balance" {
+					funding[0].receive = func(ctx context.Context, remaining uint64, token []byte) (uint64, error) {
+						f.spends++
+						<-release
+						if stage == "wrong-balance" {
+							return 32 << 20, nil
+						}
+						return remaining + (32 << 20), nil
+					}
+				}
+				p, q, legs := openLimitPair(t, limits, funding)
+				x, y := legs[0], legs[1]
+				for range 4 {
+					transferBody(t, x, y, 65520)
+				}
+				close(f.mark)
+				synctest.Wait()
+				done := make(chan error, 1)
+				go func() { _, err := x.stream.Write([]byte{7}); done <- err }()
+				synctest.Wait()
+				s := p.entries[[32]byte{4}].sides[0]
+				if f.spends != 1 || len(x.holder.kinds(16)) != 1 || s.limit != smallSide || len(done) != 0 {
+					t.Fatal("missing wait")
+				}
+				for _, l := range legs {
+					l.cap.Release()
+				}
+				switch stage {
+				case "duplicate":
+					// A second ADMIT header on the live leg cannot acquire
+					// another callback, even while the first is outstanding.
+					_, err := x.holder.Conn.Write(x.holder.kinds(2)[0][:16])
+					if err != nil {
+						t.Fatal(err)
+					}
+				case "wrong-balance":
+					close(release)
+				default:
+					if stage != "owner" {
+						gateOffers(x.relay, 5, release)
+						close(f.spend)
+						synctest.Wait()
+						if len(x.relay.kinds(5)) != 1 || s.limit != smallSide+(32<<20) {
+							t.Fatal("ACCEPT not selected")
+						}
+					}
+					if stage == "deadline" {
+						time.Sleep(time.Minute)
+					} else {
+						x.cancel()
+					}
+					synctest.Wait()
+					assertInitialBudget(t, q, 0)
+					if !s.pair.sealed || s.transfer == nil || s.transfer.cover.Protected == 0 || len(x.holder.kinds(6)) != 4 {
+						t.Fatal("released or resumed before physical join")
+					}
+					close(release)
+				}
+				if err := <-done; err == nil {
+					t.Fatal("resumed after stop")
+				}
+				for _, l := range legs {
+					<-l.joined
+					if l.err == nil {
+						t.Fatal("clean pair after failure")
+					}
+					if _, err := l.stream.Wait(); err == nil {
+						t.Fatal("clean holder after failure")
+					}
+					assertInitialBudget(t, l.queue, 327744)
+				}
+				assertInitialBudget(t, q, 262208)
+				if f.spends != 1 || f.marks != 1 || len(x.holder.kinds(6)) != 4 || len(x.relay.kinds(15)) != 0 ||
+					(stage != "selected" && stage != "deadline" && (s.limit != smallSide || len(x.relay.kinds(5)) != 0)) {
+					t.Fatal("late effect", s.limit)
+				}
+			})
+		})
+	}
+}

@@ -97,23 +97,24 @@ type InitialReceipt struct {
 // the initial pair and retires both connections at the local barrier.
 // Receiver.Serve continues to use the serving profile exclusively.
 func (o *Pairing) ServeInitial(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error) (InitialReceipt, error) {
-	return o.serveLimits(ctx, conn, hello, limit, check, capacity, interruptIO, false)
+	return o.serveLimits(ctx, conn, hello, limit, check, capacity, interruptIO, false, nil)
 }
 
 // ServeLimited keeps the original pair alive through data retirement.
-// This entry is confined to already admitted streams, with no Stock source.
-func (o *Pairing) ServeLimited(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error) (uint64, error) {
-	receipt, err := o.serveLimits(ctx, conn, hello, limit, check, capacity, interruptIO, true)
+// Its optional single Refill is bound by the receiving owner to this exact
+// admitted stream. That owner retains reservations through physical return.
+func (o *Pairing) ServeLimited(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error, refill Refill) (uint64, error) {
+	receipt, err := o.serveLimits(ctx, conn, hello, limit, check, capacity, interruptIO, true, refill)
 	return receipt.Charged, err
 }
 
-func (o *Pairing) serveLimits(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error, relay bool) (InitialReceipt, error) {
+func (o *Pairing) serveLimits(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error, relay bool, refill Refill) (InitialReceipt, error) {
 	if o == nil || ctx == nil || conn == nil || hello.Purpose != ardp.PurposeDataJoin || hello.ProfileDigest == [32]byte{} ||
 		check == nil || limit < initialSetupCost+initialFloor || limit > 32<<20 || !capacity.take() {
 		return InitialReceipt{}, errInitialCover
 	}
 	defer capacity.joined()
-	s := &joinSide{ctx: ctx, conn: conn, hello: hello, limit: limit, used: role.AdmissionWireBytes, check: check, interruptIO: interruptIO}
+	s := &joinSide{ctx: ctx, conn: conn, hello: hello, limit: limit, used: role.AdmissionWireBytes, check: check, interruptIO: interruptIO, refill: refill}
 	s.initial = true
 	if relay {
 		s.transfer = &limitRelay{wake: make(chan struct{}, 1)}

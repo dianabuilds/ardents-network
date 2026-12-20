@@ -14,6 +14,7 @@ func TestSuccessorRouteChannelRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
 	checkJoinProfiles(t, "channel", "join_capacity_serving.go",
 		"classified_open.go", "classified_setup.go", "join_capacity.go", "join_capacity_test.go", "join_feedback.go",
 		"join_limits.go", "limited_join.go", "limited_join_test.go", "limited_output.go", "limited_nested.go", "limited_nested_test.go",
+		"limited_refill.go", "limited_refill_test.go",
 		"join_frame.go", "join_frame_test.go", "join_relay.go", "join_relay_test.go", "relay_input.go",
 		"nested_account.go", "nested_join.go", "nested_join_test.go", "nested_siblings.go", "nested_siblings_test.go")
 }
@@ -89,7 +90,9 @@ func TestSuccessorRoutePrefixRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
 // Receiving pairing/relay opens no durable root and owns no native mechanism.
 func TestSuccessorRouteReceivingJoinRunsOnWindowsAndLinux(t *testing.T) {
 	checkJoinProfiles(t, "ardp", "", "join_initial.go", "join_limits.go")
-	checkJoinProfiles(t, "join/pairing", "result_serving.go", "result_limits.go", "result_limits_test.go", "nested_limits_test.go", "relay_limits.go", "relay_limits_test.go")
+	checkJoinProfiles(t, "join/pairing", "result_serving.go", "result_limits.go", "result_limits_test.go", "nested_limits_test.go",
+		"nested_pair_transfer_test.go", "relay_limits.go", "relay_limits_test.go", "relay_limits_retirement_test.go",
+		"refill_limits.go", "refill_limits_test.go", "refill_retirement_test.go")
 	directory := path.Join(repositoryRoot(t), "internal/domain/route/join/pairing")
 	for _, filename := range []string{"pair.go", "relay.go", "pair_test.go", "relay_test.go", "relay_eof_test.go", "doc.go"} {
 		for _, target := range []string{"windows", "linux"} {

@@ -46,6 +46,9 @@ func (h *LimitedJoin) writeLimited() error {
 		if out.PhysicalFailure() != nil {
 			h.err = errors.Join(h.err, out.PhysicalFailure())
 		}
+		if kind == ardp.KindAdmit && err == nil {
+			err = h.refillLive()
+		}
 		if err == nil && h.ctx.Err() == nil && !h.exhausted {
 			h.completeLimited(kind, int(n)-ardp.HeaderSize)
 			h.signal()
@@ -59,6 +62,13 @@ func (h *LimitedJoin) writeLimited() error {
 
 func (h *LimitedJoin) completeLimited(kind uint8, n int) {
 	switch kind {
+	case ardp.KindAdmit:
+		if h.refill.phase == refillCrossed {
+			h.installRefill()
+		} else {
+			h.refill.phase = refillAwaiting
+		}
+		return
 	case ardp.KindBytes:
 		h.requested = false
 		h.pending.n += n
@@ -101,18 +111,27 @@ func (h *LimitedJoin) selectLimited() ([]byte, error) {
 		return nil, err
 	}
 	h.used += n
+	if raw[6] == ardp.KindBytes {
+		h.prepareRefill()
+	}
 	return raw, nil
 }
 
 func (h *LimitedJoin) nextLimited() ([]byte, error) {
 	w := h.pending
+	if w != nil && w.kind == ardp.KindBytes {
+		h.prepareRefill()
+	}
+	if h.refill.ready != nil {
+		return h.selectRefill()
+	}
 	left := h.grant - h.cover.Position[0]
 	blocked := w != nil && w.kind == ardp.KindBytes && left < joinMinimum
 	for i, need := range [2]bool{blocked, h.received} {
 		if (i == 0 && h.sendEOF) || (i == 1 && h.receiveEOF) {
 			continue
 		}
-		if err := h.restore(i, need); err != nil {
+		if err := h.restore(i, need && h.refill.phase == refillIdle); err != nil {
 			if blocked && !h.requested {
 				h.requested = true
 				return ardp.JoinFeedback(ardp.KindJoinDemand), nil
@@ -125,6 +144,9 @@ func (h *LimitedJoin) nextLimited() ([]byte, error) {
 		return ardp.JoinFeedback(ardp.KindJoinOffer, h.offered[0], h.offered[1]), nil
 	}
 	if w == nil {
+		return nil, nil
+	}
+	if w.kind == ardp.KindClose && h.refill.phase != refillIdle {
 		return nil, nil
 	}
 	if w.kind != ardp.KindBytes {

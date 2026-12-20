@@ -715,7 +715,7 @@ Connection ACK. Directional EOF preserves the opposite direction.
 Explicit CLOSE and cancellation retain original deadlines and join the
 pumps, control writers and physical closes before queue return.
 
-The [nested pairing tests](../../internal/domain/route/join/pairing/nested_limits_test.go)
+The [nested pairing tests](../../internal/domain/route/join/pairing/nested_pair_transfer_test.go)
 prepare both holders over the original Channel OPENs, role TLS readers
 and parent Sessions. They independently decode the wire at Entry and
 Interior and compare physical debits with each Session. In either role
@@ -725,10 +725,45 @@ while the writer waits at 262,144, then apply 393,248 on the same pair.
 They separate the resulting 131,104 B from feedback and lower CREDIT and
 exercise reciprocal waiting, cancellation and a live neighboring child.
 
-The experiment begins with a fixed admitted allowance and active readers.
-The serving Prefix still refuses before a dependent OPEN and Receiver
-serves A. Peer support for S, presentation and ACCEPT, Stock funding,
-slot reuse, installed memory and Carrier qualification remain separate.
+### One isolated refill on the original side
+
+After pairing, the [holder](../../internal/domain/route/channel/limited_refill.go)
+and [Rendezvous](../../internal/domain/route/join/pairing/refill_limits.go)
+can each receive one operation bound to that same admitted stream. A small
+installed balance alone supplies no purchase permission. The holder starts
+preparation only for actual work below 16 MiB, counting selected output once.
+A definitive local shortage before presentation leaves the covered range
+usable and permits a smaller answer on demand. Neither outcome permits retry.
+
+Lane zero uses the existing class-2 ADMIT and successful ACCEPT with the
+original 65,536 value. The 371 B request leaves a positive old remainder of
+at most 32 MiB. The receiving owner must return that exact remainder plus
+32 MiB. Both views retain intervening charges and promises. The 21 B reply
+converts protected control once. At Interior and Entry the exchange costs
+468 and 544 B respectively, before separate CREDIT. No position advances.
+The holder requires both successful physical output and its matching live
+reply, in either completion order. A missing, unsolicited or invalid reply
+retires the channel. Voluntary Finish seals preparation and bounds an already
+selected exchange to one second within the original deadline. Cancellation
+and expiry interrupt work. Physical join precedes reservation return.
+
+The [local pair cases](../../internal/domain/route/join/pairing/refill_limits_test.go)
+start one leg at 627,337 B including 21,129 B setup, leaving the full 606,208 B
+admission bound. They supply the admitted remainder directly at the existing
+component boundary. They do not simulate spending the preceding part of a
+right. The other side and both parents have full initial coverage. Four
+65,536 B frames reach the original end exactly. The funded holder can
+restore after each two. The low holder must wait for ACCEPT. Its new offer
+and the two restored local ends permit the intersection at 524,288 B.
+Only the lane-1 grant releases the writer. No Connection ACK participates.
+
+The inputs to presentation and receiving are local test data. Durable
+marking, verification, provider reservation, spend and Grant custody stay
+with their original owners. These cases establish framing and accounting
+on pipes and nested TLS only. The tagged Prefix still refuses before a
+dependent OPEN and Receiver serves A. No S launch evidence, live Stock,
+slot reuse, full connection, installed memory or Carrier qualification
+follows from this exchange.
 
 ## Isolated accounting model
 

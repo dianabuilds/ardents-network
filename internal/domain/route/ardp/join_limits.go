@@ -61,7 +61,7 @@ func JoinFeedback(kind uint8, ends ...uint64) []byte {
 // ReadLimitedJoin reads into the pump's sole scratch frame. Only this
 // dedicated reader admits feedback. The ordinary ARDP grammar stays closed.
 // Check the remaining BYTES grant at the header, before reading the body.
-func ReadLimitedJoin(r io.Reader, buf []byte, holder bool, remaining func() uint64) ([]byte, error) {
+func ReadLimitedJoin(r io.Reader, buf []byte, holder bool, remaining func() uint64, refill func() bool) ([]byte, error) {
 	if r == nil || remaining == nil || len(buf) < HeaderSize {
 		return nil, errJoinLimits
 	}
@@ -69,11 +69,29 @@ func ReadLimitedJoin(r io.Reader, buf []byte, holder bool, remaining func() uint
 	if _, err := io.ReadFull(r, h); err != nil {
 		return nil, err
 	}
-	if string(h[:4]) != closedLaneMagic || binary.BigEndian.Uint16(h[4:]) != closedLaneGeneration || h[7] != 0 || binary.BigEndian.Uint32(h[8:]) != 1 {
+	if string(h[:4]) != closedLaneMagic || binary.BigEndian.Uint16(h[4:]) != closedLaneGeneration || h[7] != 0 {
 		return nil, errJoinLimits
 	}
 	n := int(binary.BigEndian.Uint32(h[12:]))
 	if n < 0 || n > len(buf)-HeaderSize {
+		return nil, errJoinLimits
+	}
+	lane := binary.BigEndian.Uint32(h[8:])
+	if lane == 0 {
+		if !(holder && h[6] == KindAccept || !holder && h[6] == KindAdmit) ||
+			!validShape(h[6], lane, n, true) || refill == nil || !refill() {
+			return nil, errJoinLimits
+		}
+		raw := buf[:HeaderSize+n]
+		if _, err := io.ReadFull(r, raw[HeaderSize:]); err != nil {
+			return nil, err
+		}
+		if !holder && raw[HeaderSize] != 2 {
+			return nil, errJoinLimits
+		}
+		return raw, nil
+	}
+	if lane != 1 {
 		return nil, errJoinLimits
 	}
 	switch h[6] {

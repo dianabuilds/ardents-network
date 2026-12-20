@@ -21,9 +21,8 @@ type JoinCover struct {
 // Remaining is the unconsumed promise for one direction.
 func (a *JoinCover) Remaining(i int) uint64 { return a.End[i] - a.Position[i] }
 
-// Restore keeps covered work usable below the full admission bound. This
-// finite profile has no further rights. Only a blocked frontier permits
-// using the last free bytes after the definitive local shortage.
+// Restore keeps covered work usable below the full admission bound. Only
+// pass blocked after definitive shortage at a real blocked frontier.
 func (a *JoinCover) Restore(i int, gross uint64, blocked bool) error {
 	left := a.Remaining(i)
 	if left > joinRefresh {

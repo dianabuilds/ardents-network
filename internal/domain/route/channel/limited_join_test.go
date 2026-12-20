@@ -29,6 +29,11 @@ func limitedHolder(t *testing.T, limit uint64) (*LimitedJoin, net.Conn) {
 
 func openLimitHolder(t *testing.T, ctx context.Context, local, peer net.Conn, limit uint64, q *Budget) *LimitedJoin {
 	t.Helper()
+	return openHolderFunding(t, ctx, local, peer, limit, q, nil)
+}
+
+func openHolderFunding(t *testing.T, ctx context.Context, local, peer net.Conn, limit uint64, q *Budget, present LimitedPresentation) *LimitedJoin {
+	t.Helper()
 	t.Cleanup(func() { _ = peer.Close() })
 	req := ardp.JoinRequest{Side: 1, Secret: [32]byte{1}, Nonce: [32]byte{2}, Context: [32]byte{3}, Deadline: time.Now().Add(time.Second).UTC()}
 	end := time.Now().Add(time.Minute)
@@ -37,7 +42,7 @@ func openLimitHolder(t *testing.T, ctx context.Context, local, peer net.Conn, li
 	opened := make(chan struct{})
 	go func() {
 		defer close(opened)
-		h, err = OpenLimitedJoin(ctx, local, req, end, limit, func() error { return nil }, q)
+		h, err = OpenLimitedJoin(ctx, local, req, end, limit, func() error { return nil }, q, present)
 	}()
 	if f, e := ardp.ReadFrame(peer); e != nil || f.Kind != 10 || f.Lane != 1 || len(f.Body) != 4096 {
 		t.Fatal(e)
@@ -263,7 +268,7 @@ func TestJoinLimitLateHeader(t *testing.T) {
 		raw[6], raw[7], raw[11] = tc.kind, tc.flags, tc.lane
 		binary.BigEndian.PutUint32(raw[12:], tc.length)
 		r := bytes.NewReader(raw)
-		if _, err := ardp.ReadLimitedJoin(r, make([]byte, 65552), tc.holder, func() uint64 { return 17 }); err == nil || r.Len() != 1 {
+		if _, err := ardp.ReadLimitedJoin(r, make([]byte, 65552), tc.holder, func() uint64 { return 17 }, nil); err == nil || r.Len() != 1 {
 			t.Fatal(tc, err, r.Len())
 		}
 	}

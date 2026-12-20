@@ -23,6 +23,7 @@ type limitRelay struct {
 	cover                          framing.JoinCover
 	sendOffer, receiveOffer, grant uint64
 	requested, relayed             bool
+	accepting                      bool
 	wake                           chan struct{}
 }
 
@@ -102,7 +103,7 @@ func (s *joinSide) pumpLimits(peer *joinSide) joinPumpResult {
 	defer clear(buf)
 	p := s.pair
 	for {
-		raw, err := ardp.ReadLimitedJoin(s.conn, buf, false, s.limitRemaining)
+		raw, err := ardp.ReadLimitedJoin(s.conn, buf, false, s.limitRemaining, s.canRefill)
 		if err != nil {
 			return joinPumpResult{err: &joinReadFailure{cause: err}}
 		}
@@ -163,6 +164,9 @@ func (s *joinSide) takeLimited(peer *joinSide, raw []byte) error {
 	}
 	s.used += n
 	switch raw[6] {
+	case ardp.KindAdmit:
+		defer clear(raw[ardp.HeaderSize:])
+		return s.beginLimitedRefill(peer, raw[ardp.HeaderSize+1:])
 	case ardp.KindJoinOffer:
 		send, receive := binary.BigEndian.Uint64(raw[16:]), binary.BigEndian.Uint64(raw[24:])
 		if !validEnd(send, c.Position[1]) || !validEnd(receive, c.Position[0]) ||
@@ -170,6 +174,7 @@ func (s *joinSide) takeLimited(peer *joinSide, raw []byte) error {
 			return errLimitedInput
 		}
 		d.sendOffer, d.receiveOffer = max(send, d.sendOffer), max(receive, d.receiveOffer)
+		return errors.Join(s.restoreDemand(peer), peer.restoreDemand(s))
 	case ardp.KindJoinDemand:
 		if s.eof || c.Position[1] > math.MaxUint64-minimumJoinFrame {
 			return errLimitedInput
@@ -178,10 +183,7 @@ func (s *joinSide) takeLimited(peer *joinSide, raw []byte) error {
 			return nil
 		}
 		d.requested = true
-		// Check both local accounts even when a remote offer is lower.
-		in := c.Restore(1, s.limit-s.used, true)
-		out := peer.transfer.cover.Restore(0, peer.limit-peer.used, true)
-		return errors.Join(in, out)
+		return s.restoreDemand(peer)
 	case ardp.KindEOF:
 		if s.eof {
 			return errLimitedInput
@@ -223,6 +225,9 @@ func (s *joinSide) feedbackDue(peer *joinSide) (uint8, uint64) {
 		return 0, 0
 	}
 	d, opposite := s.transfer, peer.transfer
+	if d.accepting {
+		return ardp.KindAccept, 0
+	}
 	if opposite.requested && !opposite.relayed && !peer.eof &&
 		opposite.cover.Position[1] == d.cover.Position[0] && d.receiveOffer-d.cover.Position[0] < minimumJoinFrame {
 		return ardp.KindJoinDemand, 0
@@ -259,6 +264,16 @@ func (s *joinSide) outputLimited(peer *joinSide, raw []byte) error {
 	if raw == nil {
 		kind, end := s.feedbackDue(peer)
 		switch kind {
+		case ardp.KindAccept:
+			f, err := ardp.AcceptFrame(0, framing.Window)
+			if err == nil {
+				raw, err = ardp.EncodeFrame(f)
+			}
+			if err != nil {
+				p.owner.mu.Unlock()
+				return err
+			}
+			s.transfer.accepting = false
 		case ardp.KindJoinDemand:
 			raw = ardp.JoinFeedback(kind)
 		case ardp.KindJoinGrant:

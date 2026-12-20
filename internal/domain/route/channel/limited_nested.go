@@ -14,9 +14,9 @@ import (
 
 // Reserve disjoint possible incoming control alongside incoming data until
 // the authenticated reader identifies the actual enclosing pieces. RESULT
-// has two pieces. Grant, demand, EOF and CLOSE each have one.
+// has two pieces. ACCEPT, grant, demand, EOF and CLOSE each have one.
 func limitedIncoming(level int) uint64 {
-	return joinWire(16400)[level] + 12*(joinWire(24)[level]+joinWire(16)[level]) + joinWire(16)[level] + joinWire(17)[level]
+	return joinWire(16400)[level] + joinWire(21)[level] + 12*(joinWire(24)[level]+joinWire(16)[level]) + joinWire(16)[level] + joinWire(17)[level]
 }
 
 // For an admitted role TLS stream claim only its original binding. A
@@ -85,7 +85,7 @@ func (h *LimitedJoin) takeStream(q *Budget, end time.Time) (func(), error) {
 func (h *LimitedJoin) output(raw []byte) FrameOutput {
 	r := h.parents
 	if r == nil {
-		return WriteRelayedJoinFrame(h.conn, raw)
+		return h.writeSelected(raw)
 	}
 	n := r.nested
 	size := uint64(len(raw))
@@ -117,7 +117,7 @@ func (h *LimitedJoin) output(raw []byte) FrameOutput {
 	}
 	budget := r.takeNestedBudget(cost)
 	r.unlock()
-	out := WriteRelayedJoinFrame(h.conn, raw)
+	out := h.writeSelected(raw)
 	r.lock()
 	if budget.left != cost[1] || budget.next.left != cost[2] {
 		out.unstarted = false

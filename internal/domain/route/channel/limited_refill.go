@@ -1,0 +1,214 @@
+//go:build join_limits
+
+package channel
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+)
+
+// LimitedPresentation belongs to one already admitted stream. Its owner
+// retains the original binding, obtains any required holds and marks before
+// returning the token. Only an empty pre-presentation RefillShortage is
+// definitive. No Stock, authority or provider adapter is selected here.
+type LimitedPresentation func(context.Context) ([]byte, error)
+
+const (
+	limitedIncrement = 32 << 20
+	limitedAdmit     = ardp.HeaderSize + 355
+	limitedAccept    = ardp.HeaderSize + 5
+)
+
+type refillPhase uint8
+
+const (
+	refillIdle refillPhase = iota
+	refillPreparing
+	refillSelected
+	refillWriting
+	refillAwaiting
+	refillCrossed
+)
+
+// One prepaid exchange, never rearmed. All transitions use LimitedJoin.mu.
+// Consume present once. Idle with no callback cannot start another attempt.
+type limitedRefill struct {
+	present  LimitedPresentation
+	stop     context.CancelFunc
+	tail     time.Time
+	phase    refillPhase
+	ready    []byte
+	shortage error
+}
+
+// Only actual ciphertext work can enter here. The writer charges at
+// selection, so gross already excludes the selected frame exactly once.
+func (h *LimitedJoin) prepareRefill() {
+	r := &h.refill
+	if r.present == nil || h.limit-h.used >= joinWatermark || h.closing || h.ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(h.ctx)
+	r.stop = cancel
+	present := r.present
+	r.present, r.phase = nil, refillPreparing
+	h.workers.Go(func() {
+		defer cancel()
+		if err := h.prepareAdmit(ctx, present); err != nil {
+			h.cancel(err)
+			h.mu.Lock()
+			h.err = errors.Join(h.err, err)
+			h.mu.Unlock()
+		}
+	})
+}
+
+// Both frames are already inside the original protected allocation. They
+// cannot consume the floor, either end or another account's reservation.
+func (h *LimitedJoin) refillCovered() bool {
+	gross := h.limit - h.used
+	return gross > limitedAdmit && gross-limitedAdmit <= limitedIncrement &&
+		h.cover.Protected >= paidControlReserve+limitedAdmit+limitedAccept &&
+		h.cover.Remaining(0)+h.cover.Remaining(1)+h.cover.Protected <= gross
+}
+
+func (h *LimitedJoin) prepareAdmit(ctx context.Context, present LimitedPresentation) error {
+	if err := h.current(); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	covered := h.refillCovered()
+	h.mu.Unlock()
+	if !covered {
+		return ErrJoinCapacity
+	}
+	if ctx.Err() != nil {
+		return context.Cause(h.ctx)
+	}
+	token, err := present(ctx)
+	defer clear(token)
+	if live := h.current(); live != nil {
+		return errors.Join(err, live)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if live := context.Cause(h.ctx); live != nil {
+		return errors.Join(err, live)
+	}
+	if ctx.Err() != nil {
+		// Voluntary Finish sealed this unselected attempt. Retain
+		// independent owner errors but never publish the token.
+		if OnlyCancellation(err, ctx.Err()) {
+			return nil
+		}
+		return err
+	}
+	if err != nil {
+		if short, ok := err.(*RefillShortage); !ok || short.Cause == nil || len(token) != 0 {
+			return err
+		}
+		h.refill.shortage, h.refill.phase = err, refillIdle
+	} else {
+		if len(token) != 354 {
+			return errJoinFrame
+		}
+		body := append([]byte{2}, token...)
+		defer clear(body)
+		h.refill.ready, err = ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindAdmit, Body: body})
+		if err != nil {
+			return err
+		}
+	}
+	h.signal()
+	return nil
+}
+
+func (h *LimitedJoin) selectRefill() ([]byte, error) {
+	if !h.refillCovered() {
+		return nil, ErrJoinCapacity
+	}
+	h.refill.phase = refillSelected
+	raw := h.refill.ready
+	h.refill.ready = nil
+	return raw, nil
+}
+
+// A prepared frame or a wait for lower credit cannot authorize an ACCEPT.
+// The single physical writer cannot act on any crossing reply until its
+// ADMIT has returned successfully.
+func (h *LimitedJoin) writeSelected(raw []byte) FrameOutput {
+	if raw[6] == ardp.KindAdmit {
+		h.mu.Lock()
+		if err := h.refillLive(); err != nil {
+			h.mu.Unlock()
+			return FrameOutput{failure: err, unstarted: true}
+		}
+		h.refill.phase = refillWriting
+		h.mu.Unlock()
+	}
+	return WriteRelayedJoinFrame(h.conn, raw)
+}
+
+func (h *LimitedJoin) awaitingAccept() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return (h.refill.phase == refillWriting || h.refill.phase == refillAwaiting) && h.ctx.Err() == nil
+}
+
+func (h *LimitedJoin) acceptRefill(raw []byte) error {
+	status, window, err := ardp.DecodeAcceptFrame(ardp.Frame{Kind: ardp.KindAccept, Body: raw[ardp.HeaderSize:]})
+	if err != nil || status != 0 || window != Window || h.limit > limitedIncrement || h.closing {
+		return errJoinFrame
+	}
+	if err := h.refillLive(); err != nil {
+		return err
+	}
+	switch h.refill.phase {
+	case refillWriting:
+		// The peer can read and answer before Write returns. A late
+		// physical failure must still prevent installation.
+		h.refill.phase = refillCrossed
+	case refillAwaiting:
+		h.installRefill()
+	default:
+		return errJoinFrame
+	}
+	return nil
+}
+
+func (h *LimitedJoin) installRefill() {
+	// Keep cumulative charges, including the response, and every promise.
+	h.limit += limitedIncrement
+	h.refill.phase = refillIdle
+	h.signal()
+}
+
+// Finish seals unselected work. A selected ADMIT keeps only its original
+// acknowledgement tail, bounded even if timer delivery is delayed.
+func (h *LimitedJoin) sealRefill() time.Time {
+	r := &h.refill
+	switch r.phase {
+	case refillPreparing:
+		r.stop()
+		clear(r.ready)
+		r.ready, r.phase = nil, refillIdle
+	case refillIdle:
+	default:
+		r.tail = time.Now().Add(time.Second)
+	}
+	return r.tail
+}
+
+func (h *LimitedJoin) refillLive() error {
+	if err := context.Cause(h.ctx); err != nil {
+		return err
+	}
+	now := time.Now()
+	if end, ok := h.ctx.Deadline(); ok && !now.Before(end) || !h.refill.tail.IsZero() && !now.Before(h.refill.tail) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}

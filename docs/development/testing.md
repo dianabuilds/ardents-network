@@ -72,8 +72,13 @@ observed refusal and a change visible only after writing.
 zero, one or all 65,552 B emitted from the selected frame.
 `TestJoinLimitLateUnstartedRelay` expires the lower Lane before BYTES
 or CLOSE starts and holds physical Close through the accounting check.
-A separate Session
-exchange checks intervening debits, matching ACCEPT and unsolicited
+Run `go test -race -tags join_limits -shuffle=on -count=30 -run '^TestJoinLimitRefill' ./internal/domain/route/channel ./internal/domain/route/join/pairing`
+for the [single paid exchange](../technical/successor-route-join.md#one-isolated-refill-on-the-original-side).
+Delay the original ACCEPT and then the grant with each role and each low
+side, on pipes and nested TLS. Include traffic in both directions during
+preparation, demand crossing the reply, shortage, duplicate frames, wrong
+balances, expiry, cancellation and held physical completion.
+A separate Session exchange checks intervening debits, matching ACCEPT and unsolicited
 responses without genuine token presentation. See the [isolated transfer
 boundary](../technical/successor-route-join.md#isolated-transfer-after-pairing).
 On Linux and macOS, Receiver also checks a proven unstarted RESULT
