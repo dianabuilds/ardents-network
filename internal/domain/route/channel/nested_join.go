@@ -16,6 +16,8 @@ import (
 )
 
 type nestedStream struct {
+	stopHolder                    context.CancelCauseFunc
+	holder                        bool
 	accounts                      [2]*nestedAccount
 	conn                          net.Conn
 	lane                          *Lane
@@ -51,7 +53,7 @@ func (r *JoinReservation) BindNested(secured *tls.Conn) error {
 	}
 	// The body buffers are in joinQueues. Count the length witnesses
 	// independently against the original aggregate queue before use.
-	if !l.s.queues.reserve(nestedReceipts) {
+	if !r.bindingMatches(l, false) || r.opening != nil && !r.opening.peerWindow || r.opening == nil && !l.s.queues.reserve(nestedReceipts) {
 		return ErrJoinCapacity
 	}
 	r.bindStream(l, conn, false)
@@ -69,11 +71,21 @@ func (l *Lane) nestedIdle() bool {
 func (r *JoinReservation) bindStream(l *Lane, conn net.Conn, shared bool) {
 	r.nested = &nestedStream{conn: conn, lane: l, input: make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes), output: make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes)}
 	for i, leg := range []*Lane{l, r.child} {
-		a := &nestedAccount{lane: leg, owner: r, level: i + 1, incoming: joinPromise(joinWindow)[i+1]}
-		if !shared {
-			a.receipts = make([]uint16, 0, nestedPieces)
+		a := &nestedAccount{lane: leg, owner: r, level: i + 1, shared: shared, incoming: joinPromise(joinWindow)[i+1]}
+		if r.opening != nil {
+			o := r.opening
+			if i == 0 {
+				a.lengths.buf = o.group.private[o.index]
+				if shared {
+					a.lengths.minimum = joinMinimum + joinOverhead
+				}
+			} else if !shared {
+				a.lengths.buf = o.group.outer.buf
+			}
+		} else if !shared {
+			a.lengths.buf = make([]byte, 2*nestedPieces)
 		} else if i == 0 {
-			a.lengths = make(nestedLengths, 0, nestedPieces)
+			a.lengths.buf = make([]byte, nestedPieces)
 		}
 		r.nested.accounts[i] = a
 		c := &leg.s.joins
@@ -90,7 +102,7 @@ func (r *JoinReservation) readyNested(input bool) error {
 	if err := r.current(); err != nil {
 		return err
 	}
-	if r.nested == nil || r.direction(input).active != nil {
+	if r.nested == nil || r.nested.holder || r.direction(input).active != nil {
 		return errJoinFrame
 	}
 	l := r.nested.lane
@@ -117,6 +129,9 @@ func (r *JoinReservation) watchNested(n *nestedStream) {
 	}
 
 	r.lock()
+	if n.stopHolder != nil && (r.ctx.Err() != nil || r.caller.Err() != nil) {
+		n.stopHolder(cause)
+	}
 	r.stopNestedLocked(cause)
 	// Interior propagates its own active DATA or enclosed CREDIT down
 	// the original TLS stack. Entry can also own an independent CREDIT.
@@ -324,15 +339,7 @@ func (r *JoinReservation) WriteNested(body []byte) error {
 		clear(raw)
 		return errors.Join(err, r.ctx.Err(), r.caller.Err(), f.Cancel())
 	}
-	outer := &paidFrameBudget{lane: r.child, left: f.left[2]}
-	inner := &paidFrameBudget{lane: stream.lane, next: outer, left: f.left[1]}
-	stream.lane.paidOutput = inner
-	for i, p := range r.parents() {
-		n := f.left[i+1]
-		r.held[i+1] -= n
-		p.joins.live -= n
-		p.paidOutputHeld += n
-	}
+	inner := r.takeNestedBudget(f.left)
 	r.debit(0, size)
 	f.left[0] = 0
 	r.unlock()
@@ -345,16 +352,41 @@ func (r *JoinReservation) WriteNested(body []byte) error {
 
 	r.lock()
 	defer r.unlock()
-	stream.lane.paidOutput = nil
-	for i, b := range []*paidFrameBudget{inner, outer} {
+	r.returnNestedBudget(inner, &f.left, false)
+	return f.finishLocked(false, errors.Join(err, r.ctx.Err(), r.caller.Err()))
+}
+
+// Transfer exact physical output to the existing writers while both parents
+// are locked. A return restores only the pieces those writers did not debit.
+func (r *JoinReservation) takeNestedBudget(cost joinAmounts) *paidFrameBudget {
+	outer := &paidFrameBudget{lane: r.child, left: cost[2]}
+	inner := &paidFrameBudget{lane: r.nested.lane, next: outer, left: cost[1]}
+	r.nested.lane.paidOutput = inner
+	r.nested.accounts[0].output, r.nested.accounts[1].output = inner, outer
+	for i, p := range r.parents() {
+		n := cost[i+1]
+		r.held[i+1] -= n
+		p.joins.live -= n
+		p.paidOutputHeld += n
+	}
+	return inner
+}
+
+func (r *JoinReservation) returnNestedBudget(inner *paidFrameBudget, left *joinAmounts, control bool) {
+	r.nested.lane.paidOutput = nil
+	for i, b := range []*paidFrameBudget{inner, inner.next} {
 		p := b.lane.s
-		stream.accounts[i].data[0] += f.left[i+1] - b.left
-		f.left[i+1] = b.left
+		r.nested.accounts[i].output = nil
+		if control {
+			r.nested.accounts[i].roleControl[0] += left[i+1] - b.left
+		} else {
+			r.nested.accounts[i].data[0] += left[i+1] - b.left
+		}
+		left[i+1] = b.left
 		p.paidOutputHeld -= b.left
 		p.joins.live += b.left
 		r.held[i+1] += b.left
 	}
-	return f.finishLocked(false, errors.Join(err, r.ctx.Err(), r.caller.Err()))
 }
 
 // ReadNested verifies one dedicated header before body consumption.

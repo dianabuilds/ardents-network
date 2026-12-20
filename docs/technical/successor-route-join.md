@@ -456,6 +456,48 @@ complete-frame counter. The holder accepts a grant only on its original
 generation. The bounded trace keeps feedback slots charged without
 reuse.
 
+### Transfer from a reservation to its first OPEN
+
+In the isolated `join_limits` profile, [ReserveJoinTarget](../../internal/domain/route/channel/classified_open.go)
+fixes the canonical Endpoint data JOIN target, duty generation and absolute end
+on the original Interior, Entry, Forwarding child and caller. For two dependent
+children the holder reserves both sides before opening either. OpenTarget has
+one attempt and takes no replacement arguments. The shared OPEN turn preserves
+the ordinary ID floor, physical OPEN and credit announcement. Under both parent
+locks Channel attaches one prepaid slot to the actual child before exposing its
+implicit credit. Both slots, including the unused dedicated slot, remain charged
+until the attempt's physical borrowers finish. A failed preallocation check
+consumes no ID. The serving Prefix still owns recipient selection, original
+authority, peer edition evidence and presentation. This local transfer does
+not enable that path.
+
+Admission and final handoff check the new maximum on each account against
+both 16 MiB and gross remaining allowance, alongside live obligations and
+the queue. One side needs at least 606,208 B dedicated, 3,878,418 B Interior
+and 5,060,124 B Entry before other load. The ordinary physical writers and
+readers [charge setup](../../internal/domain/route/channel/classified_setup.go)
+at the observed level. The 49 B OPEN body costs 65 B at Interior and 103 B
+at Entry. The setup allowance covers at most 8 KiB of additional ciphertext
+in 32 pieces per direction and 4 KiB of fully nested controls. Lower CREDIT
+has a separate shared allowance. The peer may lend its window to the second
+child after its first borrower finishes. Its single delayed announcement uses the
+original setup reservation (20 B Interior, 58 B Entry). The Interior reader
+identifies the frame after the opaque Entry debit. The child keeps its local
+64 KiB receive allocation. None of these debits advances the JOIN
+data position. The ordinary pending TLS limit is 4,096 B across both directions. The holder
+calls BeginRole after handshake. After OPEN succeeds its caller owns the Lane and joins setup
+before Finish or transfers the original TLS stream into the binding.
+
+The length witnesses use 61,680 B for one child (two 30,840 B buffers), or
+61,836 B for two (15,420 B each at Interior and 30,996 B shared at Entry).
+The binding takes those exact buffers. Two sides and Stock reserve
+3,260,464 + 2 × 327,744 + 204,896 + 61,836 = 4,182,684 B. The 11,620 B
+remaining in the 4 MiB queue cannot fund another 16,400 B copy.
+[Channel tests](../../internal/domain/route/channel/limited_nested_test.go)
+hold both complete outputs and their enclosing physical frames, exercise
+refusal before OPEN, finish racing parent close, generation expiry and
+return of the last slot. These bounds concern Route queue storage.
+
 ## Isolated Forwarding boundaries
 
 In the same profile, the receiving paid Forwarder marks its child
@@ -501,9 +543,7 @@ instead binds two quiescent TLS streams together before either sends.
 They share the original Interior and Entry. One child has the Interior
 window. The other uses its own precharged 64 KiB receive allocation
 and batched CREDIT. It cannot borrow another window while bound.
-The component refuses extra bindings or synthetic charges on a bound side. The holder still
-refuses before OPEN. Setup must establish this packing and memory cover
-before dependent work in any future composition.
+The component refuses extra bindings or synthetic charges on a bound side. The classified holder reserves this packing and memory before its first OPEN.
 
 The writer prepares one complete lane-1 BYTES and waits for first-piece
 credit before entering TLS. Each record also checks downstream credit
@@ -529,7 +569,7 @@ data tickets and pending CREDIT writers have completed. A physical timeout
 retains the original failure and started charges.
 
 The two Session readers debit incoming frames at their actual lengths.
-For one stream each retains up to floor(262,144 / 17) unsigned 16-bit lengths for input
+For one stream each retains an ordered ring of one- and two-byte lengths for input
 that can precede dedicated validation. Reserve their combined 61,680 B
 at binding against the same 4 MiB budget. This is additional to the
 admission figures above. The dedicated reader checks the header, whole
@@ -555,6 +595,10 @@ The shared sequence and two private Interior sequences store costs up to
 bytes carries at least 52 JOIN bytes. Each non-final piece carries 16,256
 and covers even a one-byte tail. Thus each child needs at most 15,420 B
 per level. Entry also holds 2 × 78 one-byte lengths for enclosed CREDIT.
+At classified binding, two adjacent minimum-sized pieces use one byte;
+the same ring covers feedback and the late window announcement. For example,
+alternating complete 17 B and 18 B frames consumes two length bytes per
+35 B of data. Each separate control can interrupt one such run.
 Reserve 30,996 + 2 × 15,420 = 61,836 B atomically. With both JOINs
 and one protected Stock slot this uses 4,182,684 B of 4 MiB, leaving
 11,620 B without subtracting a loan. Release each private sequence after
@@ -614,9 +658,11 @@ select the same lifetime. It shares matching, funding and both physical
 RESULT writes with ServeInitial. Only the live pair can continue, under
 the original HELLO deadlines. A completed receipt owns no stream.
 [OpenLimitedJoin](../../internal/domain/route/channel/limited_join.go)
-takes one already admitted local stream and a 327,744 B queue claim,
-sends the version 3 operation and checks the local nonce, status, both
-ends and padding. Only the [dedicated reader](../../internal/domain/route/ardp/join_limits.go)
+takes an already admitted local stream. On a raw leg it reserves 327,744 B.
+On a nested role stream it requires the original TLS binding and Prefix budget.
+The holder takes over that binding's frame buffers and dedicated account.
+The two Session writers debit their own enclosing records. The holder sends
+the version 3 operation and checks the local nonce, status, both ends and padding. Only the [dedicated reader](../../internal/domain/route/ardp/join_limits.go)
 accepts lane-1 feedback. The ordinary codecs remain unchanged.
 
 Each holder and each Rendezvous leg keeps its own view of its dedicated
@@ -664,14 +710,20 @@ Connection ACK. Directional EOF preserves the opposite direction.
 Explicit CLOSE and cancellation retain original deadlines and join the
 pumps, control writers and physical closes before queue return.
 
-This local boundary starts after admission with a fixed allowance and
-no further rights. Below the full admission bound only blocked work may
-use a final covered partial increase. It assumes active readers and
-does not open Prefix, combine these streams with nested settlement or
-perform a purchase. The separate balance test uses existing Session
-exchanges. Inner ALPN, genuine Admission and Hosting, integrated funding,
-ordered slot reuse and Carrier qualification remain open. Receiver keeps
-serving A and the isolated Prefix still refuses before a dependent OPEN.
+The [nested pairing tests](../../internal/domain/route/join/pairing/nested_limits_test.go)
+prepare both holders over the original Channel OPENs, role TLS readers
+and parent Sessions. They independently decode the wire at Entry and
+Interior and compare physical debits with each Session. In either role
+order the four bodies of 65,536, 65,536, 65,536 and 65,472 B occupy
+20 pieces and cost 262,144 / 262,904 / 263,664 B. The tests hold the grant
+while the writer waits at 262,144, then apply 393,248 on the same pair.
+They separate the resulting 131,104 B from feedback and lower CREDIT and
+exercise reciprocal waiting, cancellation and a live neighboring child.
+
+The experiment begins with a fixed admitted allowance and active readers.
+The serving Prefix still refuses before a dependent OPEN and Receiver
+serves A. Peer support for S, presentation and ACCEPT, Stock funding,
+slot reuse, installed memory and Carrier qualification remain separate.
 
 ## Isolated accounting model
 

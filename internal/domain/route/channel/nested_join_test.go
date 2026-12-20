@@ -188,8 +188,8 @@ func TestJoinLimitNestedTLSFlight(t *testing.T) {
 		for i, p := range sides {
 			for j, parent := range p.r.parents() {
 				a, peer := parent.joins.nested, sides[1-i].r.parents()[j].joins.nested
-				if cap(a.receipts) != 15420-20 || a.data[1] != peer.data[0] || a.control[1] != peer.control[0] {
-					t.Fatal("record count or unmatched physical charge", j, cap(a.receipts), a.control, peer.control)
+				if len(a.lengths.buf) != 30840 || a.lengths.head != 2*20 || a.data[1] != peer.data[0] || a.control[1] != peer.control[0] {
+					t.Fatal("record count or unmatched physical charge", j, a.lengths.head, a.control, peer.control)
 				}
 			}
 		}
@@ -201,7 +201,7 @@ func TestJoinLimitNestedTLSFlight(t *testing.T) {
 				a := s.joins.nested
 				want := []uint64{262904, 263664}[i]
 				if a.data != ([2]uint64{want, want}) || s.used-p.base[i+1] != 2*want+a.control[0]+a.control[1] ||
-					a.control[0] == 0 || a.control[1] == 0 || len(a.receipts) != 0 || a.incoming != 0 ||
+					a.control[0] == 0 || a.control[1] == 0 || a.lengths.used != 0 || a.incoming != 0 ||
 					s.outputHeldLocked() != 0 || s.joins.selected != 0 || !s.solventNested() {
 					t.Fatalf("level %d data %v controls %v actual %d incoming %d", i, a.data, a.control, s.used-p.base[i+1], a.incoming)
 				}

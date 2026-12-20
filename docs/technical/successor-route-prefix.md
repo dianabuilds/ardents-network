@@ -538,6 +538,10 @@ only after verifying RESULT does it request framing preparation under the same
 parent budget and original lifetime. Failed setup returns its partial physical
 owner for joined retirement, whose result is retained before the acquisition
 opening completes. No spent right is refunded and no replacement parent is used.
+The [classified child transfer](successor-route-join.md#transfer-from-a-reservation-to-its-first-open)
+lets the isolated Channel consume the original local side reservation
+before the first child credit. Prefix retains the duty observation, TLS and
+presentation. Its isolated build still returns the edition refusal before OPEN.
 Stopping and joining its setup interruption is one retained transition. A false
 second AfterFunc stop result cannot be interpreted as a running callback after
 the first stop already prevented it; a genuinely running callback still joins

@@ -30,7 +30,7 @@ func (h *LimitedJoin) writeLimited() error {
 		if raw == nil {
 			continue
 		}
-		out := WriteRelayedJoinFrame(h.conn, raw)
+		out := h.output(raw)
 		kind, n := raw[6], uint64(len(raw))
 		clear(raw)
 		err = errors.Join(out.Err(), h.current())
@@ -112,7 +112,7 @@ func (h *LimitedJoin) nextLimited() ([]byte, error) {
 		if (i == 0 && h.sendEOF) || (i == 1 && h.receiveEOF) {
 			continue
 		}
-		if err := h.cover.Restore(i, h.limit-h.used, need); err != nil {
+		if err := h.restore(i, need); err != nil {
 			if blocked && !h.requested {
 				h.requested = true
 				return ardp.JoinFeedback(ardp.KindJoinDemand), nil
@@ -142,5 +142,11 @@ func (h *LimitedJoin) nextLimited() ([]byte, error) {
 		return ardp.JoinFeedback(ardp.KindJoinDemand), nil
 	}
 	n := min(len(w.body)-w.n, ardp.MaximumJoinBytes, int(left)-ardp.HeaderSize)
-	return ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: w.body[w.n : w.n+n]})
+	body := w.body[w.n : w.n+n]
+	if h.parents == nil {
+		return ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: body})
+	}
+	raw := h.parents.nested.output[:ardp.HeaderSize+n]
+	copy(raw[ardp.HeaderSize:], body)
+	return raw, ardp.EncodeBytesInPlace(raw, 1, true)
 }

@@ -71,7 +71,7 @@ func (s *Session) prepareForwardingChildLocked(l *Lane, body []byte) {
 // borrowForwardingWindowLocked lends the original reservation to one child.
 // An already open child may have bytes charged individually to the queue.
 func (s *Session) borrowForwardingWindowLocked(l *Lane) bool {
-	if !l.forwardingChild || l.closed || l.eof || l.finished || l.receiveWindow != Window || (l.input.storage != nil && s.joins.nestedLane(l)) ||
+	if !l.forwardingChild || l.closed || l.eof || l.finished || l.receiveWindow != Window || (l.input.storage != nil && (s.joins.nestedLane(l) || s.joins.setupLane(l))) ||
 		s.forwardingReceive == nil || s.forwardingLane != nil || s.stopped || s.finishingRole || s.ctx.Err() != nil {
 		return false
 	}

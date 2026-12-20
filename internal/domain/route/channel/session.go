@@ -171,6 +171,7 @@ func (s *Session) HoldControl() (func(), error) { return s.queues.HoldControl() 
 func (s *Session) finishInputBorrowLocked(l *Lane) {
 	if l != nil {
 		l.input.reading = false
+		s.joins.openingFinished(l, true)
 		s.detachFinishedLaneLocked(l)
 	}
 }
@@ -198,7 +199,7 @@ func (s *Session) read() {
 			// A reserved 64 KiB child uses the parent's charged frame
 			// input before copying. Never lend its queue to a pending
 			// physical read across independent child retirement.
-			if lane.receiveWindow == Window && s.joins.nestedLane(lane) {
+			if lane.receiveWindow == Window && (s.joins.nestedLane(lane) || s.joins.setupLane(lane)) {
 				return nil
 			}
 			body := lane.input.borrowTail(size)
@@ -279,6 +280,13 @@ func (s *Session) read() {
 			return
 		}
 		s.debitLocked(l, charge)
+		if err := s.joins.currentSetup(l, f.Kind); err != nil {
+			// The physical input is spent. Seal only this setup attempt
+			// before publishing its body or adding new credit.
+			l.stopLocked(err)
+			s.mu.Unlock()
+			continue
+		}
 		if s.dedicated && f.Lane != 1 && !refillAccepted {
 			s.mu.Unlock()
 			s.Retire(errors.New("unexpected dedicated JOIN lane"))
@@ -370,7 +378,7 @@ func (s *Session) read() {
 			continue
 		}
 		if l == nil {
-			if f.Lane%2 == 1 && ((s.open != nil && f.Lane <= s.last) || (s.open == nil && f.Lane < s.next)) {
+			if f.Lane%2 == 1 && ((s.open != nil && f.Lane <= s.last) || (s.open == nil && (s.next == 0 || f.Lane < s.next))) {
 				s.mu.Unlock()
 				continue
 			}

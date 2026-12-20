@@ -74,7 +74,7 @@ func TestJoinLimitNestedSiblingsFlight(t *testing.T) {
 				}
 				for k, a := range r.nested.accounts {
 					want := []uint64{262904, 263664}[k]
-					if a.data != [2]uint64{want, want} || a.incoming != 0 || len(a.lengths) != 0 || a.control[0] == 0 || a.control[1] == 0 {
+					if a.data != [2]uint64{want, want} || a.incoming != 0 || a.lengths.used != 0 || a.control[0] == 0 || a.control[1] == 0 {
 						t.Fatal("child charges", i, j, k, a.data, a.control, a.incoming)
 					}
 					peer := []*JoinReservation{ends[1-i].r, ends[1-i].neighbor}[j].nested.accounts[k]
@@ -85,7 +85,7 @@ func TestJoinLimitNestedSiblingsFlight(t *testing.T) {
 				}
 			}
 			m := p.entry.joins.dispatch
-			if m.data != 0 || m.enclosed != 0 || len(m.lengths) != 0 || m.returns[0] == 0 || m.returns[1] == 0 || m.returns[0] != ends[1-i].entry.joins.dispatch.returns[1] {
+			if m.data != 0 || m.enclosed != 0 || m.lengths.used != 0 || m.returns[0] == 0 || m.returns[1] == 0 || m.returns[0] != ends[1-i].entry.joins.dispatch.returns[1] {
 				t.Fatal("unmatched Entry")
 			}
 			controls[1] += m.returns[0] + m.returns[1]
@@ -299,7 +299,7 @@ func TestJoinLimitNestedSiblingsLateInput(t *testing.T) {
 func TestJoinLimitNestedSiblingsLengthBounds(t *testing.T) {
 	// Independently measure the storage limit for both worst-case streams
 	// and every possible split in one maximum JOIN frame.
-	q := make(nestedLengths, 0, 30996)
+	q := nestedLengths{buf: make([]byte, 30996)}
 	for range 2 {
 		for range 15420 {
 			if !q.push(93) {
@@ -312,7 +312,7 @@ func TestJoinLimitNestedSiblingsLengthBounds(t *testing.T) {
 			}
 		}
 	}
-	if len(q) != 30996 || q.push(58) {
+	if q.used != 30996 || q.push(58) {
 		t.Fatal("queue bound")
 	}
 	for range 2 {
@@ -330,13 +330,13 @@ func TestJoinLimitNestedSiblingsLengthBounds(t *testing.T) {
 	for size := 17; size <= 65552; size++ {
 		var raw [10]byte
 		for _, overhead := range []int{38, 76} {
-			lengths := nestedLengths(raw[:0])
+			lengths := nestedLengths{buf: raw[:]}
 			for left := size; left > 0; left -= 16256 {
 				if !lengths.push(uint64(min(left, 16256) + overhead)) {
 					t.Fatal("encode", size)
 				}
 			}
-			if len(lengths) > size/17 {
+			if lengths.used > size/17 {
 				t.Fatal("projection", size)
 			}
 			for left := size; left > 0; left -= 16256 {

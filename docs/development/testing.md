@@ -38,12 +38,16 @@ installed qualification.
 for Route ARDP, channel, transport, Prefix, holder JOIN, receiving pairing
 and Receiver in quick-check and check-core.
 The full check-core also runs those packages with the tag and race detector.
-The tag stops the holder before a dependent OPEN even after successful
+The tagged serving Prefix stops before a dependent OPEN even after successful
 local reservation. Run `go test -race -tags join_limits -count=10 -run '^TestJoinLimit' ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/receiver ./internal/domain/route/join/pairing`
 for the isolated cases. The multiplexed Receiver relay tests run on Linux and
 macOS. Channel tests also cover the portable boundary index and queue holds.
 `TestJoinLimitNested` cases drive two real TLS layers over pipes and compare
 the original parent balances with the dedicated data and CREDIT charges.
+`TestJoinLimitNestedClassified` covers prepaid OPEN, parent debits and the
+two-child queue peak with Stock. `TestJoinLimitNestedPair` opens both real
+parent layers, then checks the delayed grant, both role orders, simultaneous
+waiting and cancellation on the same ServeLimited pair.
 `TestJoinLimitNestedSiblings` cases exercise two simultaneous children
 on the same parents, including queue limits, delayed attribution, cancellation
 before and after physical admission and the last shared CREDIT.

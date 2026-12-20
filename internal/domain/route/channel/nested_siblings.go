@@ -23,43 +23,71 @@ const (
 	nestedSiblingBytes    = 2*nestedPieces + nestedPendingBytes
 )
 
-type nestedLengths []byte
+// An ordered ring. In the holder profile two successive minimum data
+// pieces use the otherwise invalid zero code. This leaves room for the
+// bounded role controls even when a full window consists of tiny frames.
+type nestedLengths struct {
+	buf         []byte
+	head, used  int
+	minimum     byte
+	lastMinimum bool
+}
+
+func (q *nestedLengths) index(offset int) int { return (q.head + offset) % len(q.buf) }
 
 func (q *nestedLengths) push(cost uint64) bool {
 	if cost == 0 || cost > 16332 {
 		return false
 	}
-	if cost < 128 {
-		if len(*q) == cap(*q) {
-			return false
-		}
-		*q = append(*q, byte(cost))
-	} else {
-		if cap(*q)-len(*q) < 2 {
-			return false
-		}
-		*q = append(*q, 128|byte(cost>>8), byte(cost))
+	small := cost == uint64(q.minimum)
+	if small && q.lastMinimum && q.used > 0 {
+		q.buf[q.index(q.used-1)] = 0
+		q.lastMinimum = false
+		return true
 	}
+	width := 1
+	if cost >= 128 {
+		width = 2
+	}
+	if width > len(q.buf)-q.used {
+		return false
+	}
+	at := q.index(q.used)
+	if width == 2 {
+		q.buf[at] = 128 | byte(cost>>8)
+		at = q.index(q.used + 1)
+	}
+	q.buf[at] = byte(cost)
+	q.used += width
+	q.lastMinimum = small
 	return true
 }
 
 func (q *nestedLengths) take(cost uint64) bool {
-	if len(*q) == 0 {
+	if q.used == 0 {
 		return false
 	}
-	n := uint64((*q)[0])
-	width := 1
-	if n >= 128 {
-		if len(*q) < 2 {
+	n := uint64(q.buf[q.head])
+	if n == 0 {
+		if q.minimum == 0 || cost != uint64(q.minimum) {
 			return false
 		}
-		n = (n-128)<<8 | uint64((*q)[1])
+		q.buf[q.head] = q.minimum
+		return true
+	}
+	width := 1
+	if n >= 128 {
+		if q.used < 2 {
+			return false
+		}
+		n = (n-128)<<8 | uint64(q.buf[q.index(1)])
 		width = 2
 	}
 	if n != cost {
 		return false
 	}
-	*q = (*q)[width:]
+	q.head = q.index(width)
+	q.used -= width
 	return true
 }
 
@@ -122,18 +150,30 @@ func (r *JoinReservation) BindNestedSiblings(first *tls.Conn, other *JoinReserva
 		if err := side.current(); err != nil {
 			return err
 		}
-		if !side.freshNested() || !l.nestedIdle() || !l.forwardingChild || l.s.lanes[l.id] != l || !l.openEmitted || l.handshake ||
-			(l.s.forwardingLane != l && (l.receiveWindow != Window || l.input.storage != nil)) {
+		if !side.bindingMatches(l, true) || !side.freshNested() || !l.nestedIdle() || !l.forwardingChild || l.s.lanes[l.id] != l || !l.openEmitted || l.handshake ||
+			(l.s.forwardingLane != l && (l.receiveWindow != Window || l.input.storage != nil && side.opening == nil)) {
 			return ErrJoinCapacity
 		}
 	}
-	if !r.interior.queues.reserve(nestedSiblingBytes) {
-		return ErrJoinCapacity
+	var lengths []byte
+	if r.opening != nil {
+		if other.opening == nil || r.opening.group != other.opening.group {
+			return ErrJoinCapacity
+		}
+		lengths = r.opening.group.outer.buf
+	} else {
+		if other.opening != nil || !r.interior.queues.reserve(nestedSiblingBytes) {
+			return ErrJoinCapacity
+		}
+		lengths = make([]byte, nestedPendingBytes)
 	}
-	r.entry.joins.dispatch = &nestedDispatch{lengths: make(nestedLengths, 0, nestedPendingBytes)}
+	r.entry.joins.dispatch = &nestedDispatch{lengths: nestedLengths{buf: lengths}}
+	if r.opening != nil {
+		r.entry.joins.dispatch.lengths.minimum = joinMinimum + 2*joinOverhead
+	}
 	for i, side := range sides {
 		l := lanes[i]
-		if l.s.forwardingLane != l {
+		if l.s.forwardingLane != l && side.opening == nil {
 			// The non-borrower's own 64 KiB are already in joinQueues.
 			l.input.reserve(make([]byte, Window))
 		}
@@ -164,6 +204,16 @@ func (a *nestedAccount) selectEnclosed() {
 	e.joins.dispatch.sending = a.owner.nested.accounts[1]
 }
 
+// The original setup envelope retains one 58-byte window announcement
+// for a classified child whose peer has not yet lent its window. Access
+// under Entry.mu. Its opaque length equals an enclosed ordinary CREDIT.
+func (a *nestedAccount) pendingWindow() uint64 {
+	if o := a.owner.opening; o != nil && !o.peerWindow {
+		return 58
+	}
+	return 0
+}
+
 func (c *joinCapacity) acceptOuter(cost uint64) error {
 	m := c.dispatch
 	if m.failed {
@@ -176,10 +226,10 @@ func (c *joinCapacity) acceptOuter(cost uint64) error {
 	if m.retiredID != 0 {
 		free = min(cost, c.nested.lane.s.availableLocked())
 	}
-	if cost == 58 {
-		available := uint64(nestedEnclosedReturns) - c.nested.enclosed[1]
+	if cost == 55 || cost == 58 {
+		available := uint64(nestedEnclosedReturns+55) + c.nested.pendingWindow() - c.nested.enclosed[1] - c.nested.terminal[1]
 		if c.second != nil {
-			available += nestedEnclosedReturns - c.second.enclosed[1]
+			available += nestedEnclosedReturns + 55 + c.second.pendingWindow() - c.second.enclosed[1] - c.second.terminal[1]
 		}
 		if m.enclosed-m.freeEnclosed+cost-free > available {
 			return ErrJoinCapacity
@@ -196,7 +246,7 @@ func (c *joinCapacity) acceptOuter(cost uint64) error {
 	if !m.lengths.push(cost) {
 		return errJoinFrame
 	}
-	if cost == 58 {
+	if cost == 55 || cost == 58 {
 		m.enclosed += cost
 		m.freeEnclosed += free
 	} else {
@@ -224,8 +274,8 @@ func (a *nestedAccount) classify(l *Lane, id uint32, kind uint8, cost uint64) er
 		return errJoinFrame
 	}
 	pending, free := &m.data, &m.freeData
-	if kind == ardp.KindCredit {
-		if n != 58 {
+	if kind == ardp.KindCredit || kind == ardp.KindForwardingCredit || kind == ardp.KindClose {
+		if kind != ardp.KindClose && n != 58 || kind == ardp.KindClose && n != 55 {
 			return errJoinFrame
 		}
 		pending, free = &m.enclosed, &m.freeEnclosed
@@ -239,7 +289,20 @@ func (a *nestedAccount) classify(l *Lane, id uint32, kind uint8, cost uint64) er
 		}
 		*free -= n
 	} else {
-		if kind == ardp.KindCredit {
+		if kind == ardp.KindClose {
+			if b.terminal[1] != 0 {
+				return errJoinFrame
+			}
+			b.terminal[1] = n
+		} else if kind == ardp.KindForwardingCredit {
+			o := b.owner.opening
+			if b.pendingWindow() != n || l.sendWindow != Window || o.control+n > setupControl {
+				return errJoinFrame
+			}
+			o.peerWindow = true
+			o.control += n
+			e.joins.setupSpent += n
+		} else if kind == ardp.KindCredit {
 			if b.enclosed[1]+n > nestedEnclosedReturns {
 				return errJoinFrame
 			}
@@ -257,7 +320,9 @@ func (a *nestedAccount) classify(l *Lane, id uint32, kind uint8, cost uint64) er
 		restore := n - min(n, *pending-*free)
 		e.joins.live -= restore
 		*free -= restore
-		b.owner.held[2] -= n
+		if kind != ardp.KindForwardingCredit {
+			b.owner.held[2] -= n
+		}
 	}
 	*pending -= n
 	if m.data+m.enclosed == 0 && m.drained != nil {
@@ -283,10 +348,17 @@ func (r *JoinReservation) waitUnclassified() bool {
 		m.enclosed -= m.freeEnclosed
 		m.freeData, m.freeEnclosed = 0, 0
 		data := min(a.incoming, m.data)
-		enclosed := min(nestedEnclosedReturns-a.enclosed[1], m.enclosed)
+		enclosed := min(nestedEnclosedReturns+55-a.enclosed[1]-a.terminal[1], m.enclosed)
 		r.held[2] -= data + enclosed
 		m.data -= data
 		m.enclosed -= enclosed
+		// A stopped decoder cannot attribute this last prepaid announcement.
+		// The physical debit survives even if its original child never sees it.
+		if n := min(a.pendingWindow(), m.enclosed); n != 0 {
+			m.enclosed -= n
+			a.owner.opening.peerWindow = true
+			r.entry.joins.setupSpent += n
+		}
 		return false
 	}
 	if m.drained == nil {

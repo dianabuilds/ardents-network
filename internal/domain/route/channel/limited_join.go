@@ -24,6 +24,7 @@ const (
 // caller ciphertext only until Write returns. Neither stores a replay copy.
 type LimitedJoin struct {
 	conn                net.Conn
+	parents             *JoinReservation
 	ctx                 context.Context
 	cancel              context.CancelCauseFunc
 	check               func() error
@@ -50,7 +51,7 @@ type limitWrite struct {
 
 // OpenLimitedJoin performs the initial exchange on this same admitted
 // stream. After the local checks it owns conn through physical termination.
-// The isolated component has no parent, issuance or presentation authority.
+// A nested stream transfers its original covered parent binding to this holder.
 func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, end time.Time, limit uint64, check func() error, q *Budget) (*LimitedJoin, error) {
 	if ctx == nil || conn == nil || check == nil || req.Deadline.After(end) || limit > 32<<20 ||
 		limit < limitedSetup+2*joinWindow+joinControl+paidControlReserve {
@@ -61,15 +62,17 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 		return nil, err
 	}
 	defer clear(body)
-	release, err := q.HoldChild(joinQueues)
-	if err != nil {
-		return nil, err
-	}
 	setup := MinDeadline(req.Deadline, time.Now().Add(30*time.Second))
 	life, stop := context.WithDeadline(ctx, end)
 	h := &LimitedJoin{conn: conn, limit: limit, used: limitedAdmission, check: check, grant: joinWindow,
 		done: make(chan struct{}), wake: make(chan struct{}, 1), offered: [2]uint64{joinWindow, joinWindow}}
 	h.ctx, h.cancel = context.WithCancelCause(life)
+	release, err := h.takeStream(q, end)
+	if err != nil {
+		h.cancel(err)
+		stop()
+		return nil, err
+	}
 	h.reader, h.delivery = io.Pipe()
 	h.cover = JoinCover{End: h.offered, Protected: paidControlReserve + joinControl - limitedSetup}
 	var workers sync.WaitGroup
@@ -78,7 +81,10 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 		<-h.ctx.Done()
 		cause := context.Cause(h.ctx)
 		_ = h.delivery.CloseWithError(cause)
-		physical := conn.Close()
+		if h.parents != nil {
+			h.parents.Release()
+		}
+		physical := h.conn.Close()
 		workers.Wait()
 		h.err = errors.Join(h.err, cause, physical)
 		if h.exhausted {
@@ -128,7 +134,12 @@ func (h *LimitedJoin) exchange(body []byte, nonce [32]byte, setup, end time.Time
 	if !time.Now().Before(setup) {
 		return context.DeadlineExceeded
 	}
-	out := WriteFrame(h.conn, ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: body})
+	raw, err := ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: body})
+	if err != nil {
+		return err
+	}
+	out := h.output(raw)
+	clear(raw)
 	if !out.Unstarted() {
 		h.used += uint64(ardp.HeaderSize + len(body))
 	}
@@ -141,6 +152,11 @@ func (h *LimitedJoin) exchange(body []byte, nonce [32]byte, setup, end time.Time
 	f, err := ardp.ReadFrame(h.conn)
 	if err != nil {
 		return err
+	}
+	if h.parents != nil {
+		if err := h.parents.settleLimitedInput(f.Kind, uint64(ardp.HeaderSize+len(f.Body)), 0); err != nil {
+			return err
+		}
 	}
 	h.used += uint64(ardp.HeaderSize + len(f.Body))
 	if err := ardp.CheckInitialJoinResult(f, nonce); err != nil {
@@ -226,7 +242,12 @@ func (h *LimitedJoin) remaining() uint64 {
 }
 
 func (h *LimitedJoin) readLimited() error {
-	buf := make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes)
+	var buf []byte
+	if h.parents != nil {
+		buf = h.parents.nested.input
+	} else {
+		buf = make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes)
+	}
 	defer clear(buf)
 	for {
 		raw, err := ardp.ReadLimitedJoin(h.conn, buf, true, h.remaining)
@@ -271,6 +292,11 @@ func (h *LimitedJoin) accept(raw []byte) error {
 	n := uint64(len(raw))
 	if n > h.limit-h.used {
 		return ErrJoinCapacity
+	}
+	if h.parents != nil {
+		if err := h.parents.settleLimitedInput(raw[6], n, h.cover.Remaining(1)); err != nil {
+			return err
+		}
 	}
 	if raw[6] != ardp.KindBytes {
 		if err := h.cover.Control(raw[6], n, false); err != nil {

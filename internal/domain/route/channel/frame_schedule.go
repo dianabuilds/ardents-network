@@ -105,7 +105,7 @@ func (s *Session) reserveOutputLocked(l *Lane, f ardp.Frame, terminal bool) (*fr
 	}
 	// The exclusive nested writer uses the enclosing frame space
 	// already reserved with its JOIN. Keep the local scheduling bound.
-	prepaid := !t.control && s.joins.nestedLane(l)
+	prepaid := !t.control && (s.joins.nestedLane(l) || s.joins.setupLane(l))
 	if t.control {
 		if bytes > (16<<10)-s.controlQueued {
 			if t.bounded {

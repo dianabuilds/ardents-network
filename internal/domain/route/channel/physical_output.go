@@ -327,7 +327,7 @@ retry:
 		available = paid.left
 		lowerPaid = paid.next
 	}
-	nested := s.joins.nestedLane(l) && (data || f.Kind == ardp.KindCredit)
+	nested := s.joins.ownsOutput(l, f.Kind)
 	if nested && paid == nil {
 		// Only a protected CREDIT (including its enclosing record)
 		// can use this path. Convert its exact hold below.
@@ -439,6 +439,10 @@ retry:
 		return &frameCapacityRefusal{cause: refusal}
 	}
 	if nested {
+		if err := s.joins.currentSetup(l, f.Kind); err != nil {
+			s.mu.Unlock()
+			return err
+		}
 		if _, err := s.joins.convertNested(l, f.Lane, f.Kind, charge, false); err != nil {
 			s.mu.Unlock()
 			return err
@@ -472,7 +476,7 @@ retry:
 	// expiring it inside TLS can poison a healthy multiplexed parent.
 	joinRequest := data && l.joinRequestOutput
 	creditGrant := f.Kind == ardp.KindCredit || f.Kind == ardp.KindForwardingCredit
-	control := creditGrant || f.Kind == ardp.KindEOF || l.controlOutput != 0 || joinRequest
+	control := s.joins.setupLane(l) || creditGrant || f.Kind == ardp.KindEOF || l.controlOutput != 0 || joinRequest || nested && f.Kind == ardp.KindClose
 	s.activeControl = control
 	s.activeEnd = end
 	s.activeDeadline = &outputDeadline{lane: l, end: end, cutoff: end}
@@ -487,8 +491,9 @@ retry:
 		// seals. Refuse before entering TLS/Carrier Write: even an unemitted
 		// TLS failure can make that shared writer permanently unusable.
 		// Already selected control retains only its original cleanup bound.
+		setupErr := s.joins.currentSetup(l, f.Kind)
 		requestCanceled := joinRequest && l.caller != nil && l.caller.Err() != nil
-		if s.activeDeadline != deadline || s.stopped || s.finishingRole || s.ctx.Err() != nil || requestCanceled ||
+		if s.activeDeadline != deadline || s.stopped || s.finishingRole || s.ctx.Err() != nil || requestCanceled || setupErr != nil ||
 			(terminal && l.peerClosed) || (!terminal && l.closed && (!control || f.Kind == ardp.KindEOF || joinRequest)) {
 			output.err = &frameRetirement{lane: l, kind: f.Kind}
 			refused = true
@@ -521,7 +526,7 @@ retry:
 	if data || nested {
 		unstarted := nested && (refused || err != nil || !performed)
 		if unstarted && paid == nil {
-			s.joins.undoNestedControl(l, charge)
+			s.joins.undoNestedControl(l, f.Kind, charge)
 		}
 		if expiredBytes || unstarted {
 			// Only this local refusal proves that the live lane's frame
@@ -608,6 +613,7 @@ retry:
 			s.writeErr = errors.Join(s.writeErr, physical)
 		}
 	}
+	s.joins.finishSetupOutput(l)
 	s.active = nil
 	s.activeDeadline = nil
 	s.activeControl = false

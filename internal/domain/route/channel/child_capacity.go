@@ -108,5 +108,7 @@ func (s *Session) finishChildLocked(l *Lane) {
 	if l.reservedControl {
 		s.reservedControls--
 	}
-	s.queues.releaseChild()
+	if !s.joins.ownsChild(l) {
+		s.queues.releaseChild()
+	}
 }

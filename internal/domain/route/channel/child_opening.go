@@ -34,31 +34,12 @@ func (s *Session) Open(ctx, caller context.Context, body []byte) (*Lane, error) 
 	// peer enforces monotonically increasing IDs, so a later allocation must
 	// not enter physical scheduling ahead of an earlier caller.
 	openEnd := MinDeadline(MinDeadline(opened.Deadline, s.end), time.Now().Add(10*time.Second))
-	timer := time.NewTimer(time.Until(openEnd))
-	defer timer.Stop()
-	select {
-	case s.opening <- struct{}{}:
-		defer func() { <-s.opening }()
-	case <-s.ctx.Done():
-		return nil, s.ctx.Err()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-caller.Done():
-		return nil, caller.Err()
-	case <-timer.C:
-		return nil, os.ErrDeadlineExceeded
-	}
-	if err := s.ctx.Err(); err != nil {
+	if err := s.waitOpening(ctx, caller, openEnd); err != nil {
 		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
+	defer func() { <-s.opening }()
+	if err := s.openingCurrent(ctx, caller, openEnd); err != nil {
 		return nil, err
-	}
-	if err := caller.Err(); err != nil {
-		return nil, err
-	}
-	if !time.Now().Before(openEnd) {
-		return nil, os.ErrDeadlineExceeded
 	}
 	s.mu.Lock()
 	if s.stopped || s.finishingRole || s.next == 0 {
@@ -77,6 +58,43 @@ func (s *Session) Open(ctx, caller context.Context, body []byte) (*Lane, error) 
 	l.caller = caller
 	l.openEnd = openEnd
 	s.mu.Unlock()
+	return s.emitOpen(ctx, caller, l, body, opened.Deadline)
+}
+
+func (s *Session) waitOpening(ctx, caller context.Context, openEnd time.Time) error {
+	timer := time.NewTimer(time.Until(openEnd))
+	defer timer.Stop()
+	select {
+	case s.opening <- struct{}{}:
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-caller.Done():
+		return caller.Err()
+	case <-timer.C:
+		return os.ErrDeadlineExceeded
+	}
+	return nil
+}
+
+func (s *Session) openingCurrent(ctx, caller context.Context, openEnd time.Time) error {
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := caller.Err(); err != nil {
+		return err
+	}
+	if !time.Now().Before(openEnd) {
+		return os.ErrDeadlineExceeded
+	}
+	return nil
+}
+
+func (s *Session) emitOpen(ctx, caller context.Context, l *Lane, body []byte, end time.Time) (*Lane, error) {
 	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() { defer close(interrupted); _ = l.Close() })
 	defer func() {
@@ -84,13 +102,13 @@ func (s *Session) Open(ctx, caller context.Context, body []byte) (*Lane, error) 
 			<-interrupted
 		}
 	}()
-	if err := l.Bound(opened.Deadline); err != nil {
+	if err := l.Bound(end); err != nil {
 		_ = l.Close()
 		l.FinishDiscardInput()
 		return nil, err
 	}
 	l.writeMu.Lock()
-	err = s.write(l, ardp.Frame{Kind: ardp.KindOpen, Lane: id, Body: body}, false)
+	err := s.write(l, ardp.Frame{Kind: ardp.KindOpen, Lane: l.id, Body: body}, false)
 	l.writeMu.Unlock()
 	if err == nil {
 		err = s.announceForwardingCredit(l)

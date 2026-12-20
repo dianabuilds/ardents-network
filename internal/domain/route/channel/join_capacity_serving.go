@@ -15,11 +15,20 @@ func (joinCapacity) creditDeadline(l *Lane) time.Time { return l.end }
 
 func (*Lane) waitEnclosingCredit(int) error { return nil }
 
+func (joinCapacity) setupLane(*Lane) bool            { return false }
+func (joinCapacity) ownsOutput(*Lane, uint8) bool    { return false }
+func (joinCapacity) currentSetup(*Lane, uint8) error { return nil }
+func (joinCapacity) finishSetupOutput(*Lane)         {}
+
+func (joinCapacity) openingFinished(*Lane, bool) {}
+
+func (joinCapacity) ownsChild(*Lane) bool { return false }
+
 func (joinCapacity) reserved() uint64      { return 0 }
 func (joinCapacity) pendingOutput() uint64 { return 0 }
 
-func (joinCapacity) nestedLane(*Lane) bool           { return false }
-func (joinCapacity) undoNestedControl(*Lane, uint64) {}
+func (joinCapacity) nestedLane(*Lane) bool                  { return false }
+func (joinCapacity) undoNestedControl(*Lane, uint8, uint64) {}
 func (joinCapacity) convertNested(*Lane, uint32, uint8, uint64, bool) (bool, error) {
 	return false, nil
 }

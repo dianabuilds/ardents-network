@@ -36,6 +36,8 @@ var ErrJoinCapacity = errors.New("route JOIN coverage unavailable")
 // One per original physical Session. live includes selected once. Only
 // selected counts against the live refill trigger. Guarded by Session.mu.
 type joinCapacity struct {
+	opening             *joinOpeningGroup
+	setupSpent          uint64
 	nested, second      *nestedAccount
 	dispatch            *nestedDispatch
 	peer                *Session
@@ -70,6 +72,7 @@ func joinMaximum() joinAmounts {
 // presentation, gross is the checked denomination projection, not a right
 // to spend. The parent ledgers and queue are the actual Prefix owners.
 type JoinReservation struct {
+	opening                                 *joinOpening
 	nested                                  *nestedStream
 	done                                    chan struct{}
 	mu                                      sync.Mutex
@@ -126,14 +129,30 @@ func (r *JoinReservation) fits(extra uint32) bool {
 	if r.side && (r.gross < paidControlReserve+m[0] || r.gross > 64<<20) {
 		return false
 	}
+	return r.parentsFit(extra)
+}
+
+func (r *JoinReservation) parentsFit(extra uint32) bool {
+	m := joinMaximum()
 	for i, s := range r.parents() {
 		n := s.joins.sides + extra
 		if n > 3 {
 			return false
 		}
 		bound := uint64(parentProtection) + uint64(n)*m[i+1]
-		if s.used > s.limit || s.limit-s.used > 64<<20 || bound > joinWatermark || s.outputHeldLocked() > joinWatermark-bound ||
-			s.limit-s.used < bound+s.outputHeldLocked() {
+		// Each active nested ticket belongs to a side already in M.
+		// Inspect the physical budgets themselves under this Session lock.
+		uncovered := s.outputHeldLocked()
+		for _, a := range []*nestedAccount{s.joins.nested, s.joins.second} {
+			if a != nil && a.output != nil {
+				uncovered -= a.output.left
+			}
+		}
+		if s.joins.nestedLane(s.active) || s.joins.setupLane(s.active) {
+			uncovered -= s.selectedOutputCharge
+		}
+		if s.used > s.limit || s.limit-s.used > 64<<20 || bound > joinWatermark || uncovered > joinWatermark-bound ||
+			s.limit-s.used < bound+uncovered {
 			return false
 		}
 	}
@@ -143,16 +162,16 @@ func (r *JoinReservation) fits(extra uint32) bool {
 // ReserveJoin holds both directions. An issuing Source also needs its
 // protected Stock terminal, even with no current purchase pending.
 func (s *Session) ReserveJoin(ctx, caller context.Context, entry *Session, child *Lane, allowance uint64, issuing bool) (*JoinReservation, error) {
-	return s.reserveJoinPath(ctx, caller, entry, child, allowance, true, issuing)
+	return s.reserveJoinPath(ctx, caller, entry, child, allowance, true, issuing, nil)
 }
 
 // ReserveJoinStock protects only the actual issuing Source. A Responder
 // never charges its payload there, even during replacement.
 func (s *Session) ReserveJoinStock(ctx, caller context.Context, entry *Session, child *Lane) (*JoinReservation, error) {
-	return s.reserveJoinPath(ctx, caller, entry, child, 0, false, true)
+	return s.reserveJoinPath(ctx, caller, entry, child, 0, false, true, nil)
 }
 
-func (s *Session) reserveJoinPath(ctx, caller context.Context, entry *Session, child *Lane, allowance uint64, side, stock bool) (*JoinReservation, error) {
+func (s *Session) reserveJoinPath(ctx, caller context.Context, entry *Session, child *Lane, allowance uint64, side, stock bool, opening *joinOpening) (*JoinReservation, error) {
 	if ctx == nil || caller == nil || s == nil || entry == nil || s == entry || child == nil || child.s != entry ||
 		s.queues == nil || s.queues != entry.queues || lowerFramingLane(s.conn) != child || lowerFramingLane(entry.conn) != nil {
 		return nil, ErrJoinCapacity
@@ -163,7 +182,7 @@ func (s *Session) reserveJoinPath(ctx, caller context.Context, entry *Session, c
 		transport.TLSWriteLimit(s.conn) < joinPiece+joinOverhead {
 		return nil, ErrJoinCapacity
 	}
-	r := &JoinReservation{ctx: ctx, caller: caller, entry: entry, interior: s, child: child, stock: stock, side: side, gross: allowance}
+	r := &JoinReservation{opening: opening, ctx: ctx, caller: caller, entry: entry, interior: s, child: child, stock: stock, side: side, gross: allowance}
 	r.self = r
 	r.done = make(chan struct{})
 	r.lock()
@@ -186,7 +205,19 @@ func (s *Session) reserveJoinPath(ctx, caller context.Context, entry *Session, c
 			r.flow[i].allowed = joinWindow
 		}
 	}
-	if !r.fits(extra) || !r.claimQueues() {
+	var witnessBytes uint64
+	if opening != nil {
+		if !r.canClassify() {
+			return nil, ErrJoinCapacity
+		}
+		witnessBytes = nestedReceipts
+		if s.joins.opening != nil {
+			witnessBytes = nestedSiblingBytes - nestedReceipts
+		}
+	} else if side && s.joins.opening != nil {
+		return nil, ErrJoinCapacity
+	}
+	if !r.fits(extra) || !r.claimQueues(witnessBytes) {
 		return nil, ErrJoinCapacity
 	}
 	for i, p := range r.parents() {
@@ -201,6 +232,9 @@ func (s *Session) reserveJoinPath(ctx, caller context.Context, entry *Session, c
 			a.stock++
 		}
 		a.live += r.held[i+1]
+	}
+	if opening != nil {
+		r.registerOpening(witnessBytes)
 	}
 	return r, nil
 }
@@ -224,11 +258,12 @@ func (r *JoinReservation) queueDelta(last uint32) (bytes uint64, channels, child
 	return
 }
 
-func (r *JoinReservation) claimQueues() bool {
+func (r *JoinReservation) claimQueues(witnessBytes uint64) bool {
 	q := r.interior.queues
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	b, c, l := r.queueDelta(0)
+	b += witnessBytes
 	if q.maximum != 4<<20 || q.channels < 2 || q.channels+c > 1024 || q.children+l > 1024 || !q.fitsLocked(b, 0) {
 		return false
 	}
@@ -251,7 +286,11 @@ func (r *JoinReservation) Release() {
 	defer r.unlock()
 	r.closed = true
 	r.retiring = true
+	r.retireOpening()
 	if r.nested != nil && !r.released {
+		if stop := r.nested.stopHolder; stop != nil {
+			stop(net.ErrClosed)
+		}
 		r.stopNestedLocked(net.ErrClosed)
 	}
 	r.releaseJoined()
@@ -270,13 +309,22 @@ func (r *JoinReservation) releaseJoined() {
 	if !r.retiring || r.released || r.flow[0].active != nil || r.flow[1].active != nil {
 		return
 	}
-	if r.nested != nil && (!r.nested.interruptDone || r.joiningCredit()) {
+	if r.opening != nil && (r.opening.busy || r.opening.joining || r.opening.watching) {
+		return
+	}
+	if r.nested != nil && (r.nested.holder || !r.nested.interruptDone || r.joiningCredit()) {
 		return
 	}
 	r.released = true
 	b, c, l := r.queueDelta(1)
 	if r.nested != nil {
-		b += r.unbindNested()
+		witness := r.unbindNested()
+		if r.opening == nil {
+			b += witness
+		}
+	}
+	if r.opening != nil {
+		b += r.releaseOpening()
 	}
 	for i, p := range r.parents() {
 		a := &p.joins
@@ -289,7 +337,8 @@ func (r *JoinReservation) releaseJoined() {
 			a.stock--
 		}
 		if a.users == 0 {
-			a.live -= parentProtection
+			a.live -= parentProtection - a.setupSpent
+			a.setupSpent = 0
 			a.peer = nil
 		}
 		p.signalPaidOutputLocked()
