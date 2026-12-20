@@ -88,6 +88,10 @@ ADMIT's ACCEPT and that the original acknowledgement deadline still binds.
 and physical ADMIT return after ACCEPT on the original pair, with each low
 side. `TestJoinLimitRefillCrossedClose` checks the holder's one increment,
 late write failure, cancellation, refusal and both deadline bounds.
+`TestJoinLimitRefillPeerExhaustion` checks both sending roles and preserves
+the peer's CLOSE(2) outcome before ADMIT selection, including a delayed
+local shortage or independent owner failure. After selection the missing
+ACCEPT remains a failure even with CLOSE(2).
 A separate Session exchange checks intervening debits, matching ACCEPT and unsolicited
 responses without genuine token presentation. See the [isolated transfer
 boundary](../technical/successor-route-join.md#isolated-transfer-after-pairing).

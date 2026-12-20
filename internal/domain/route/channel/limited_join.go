@@ -269,8 +269,8 @@ func (h *LimitedJoin) remaining() uint64 {
 	return h.offered[1] - h.cover.Position[1]
 }
 
-// A nil result hands the verified terminal to the outstanding ADMIT writer.
-// The reader must neither read past CLOSE nor cancel that physical result.
+// A nil result means acceptClose already handled the verified terminal.
+// The reader must neither read past CLOSE nor cancel a pending writer.
 func (h *LimitedJoin) readLimited() error {
 	var buf []byte
 	if h.parents != nil {
@@ -345,7 +345,8 @@ func (h *LimitedJoin) accept(raw []byte) error {
 		}
 		h.received = true
 	case ardp.KindClose:
-		return h.acceptClose(raw[ardp.HeaderSize])
+		h.acceptClose(raw[ardp.HeaderSize])
+		return nil
 	case ardp.KindEOF:
 		if h.receiveEOF {
 			return errJoinFrame
@@ -356,26 +357,22 @@ func (h *LimitedJoin) accept(raw []byte) error {
 	return nil
 }
 
-func (h *LimitedJoin) acceptClose(status byte) error {
+// Seal unselected preparation for every verified CLOSE. Record the peer
+// outcome under the same lock before a returning owner can cancel the
+// channel with its own error. The worker still retains that error for Wait.
+func (h *LimitedJoin) acceptClose(status byte) {
 	h.closing = true
-	if status == 0 {
-		h.stopPreparation()
-		if h.refill.phase == refillCrossed {
-			// ACCEPT is already verified. Only this original writer can
-			// commit the increment and complete the clean terminal.
-			h.refill.phase = refillClosing
-			return nil
-		}
-	}
-	if h.refill.phase != refillIdle {
-		return errJoinFrame
-	}
-	switch status {
-	case 0:
-		return io.EOF
-	case 2:
-		return ErrJoinCapacity
+	h.stopPreparation()
+	switch {
+	case status == 0 && h.refill.phase == refillCrossed:
+		// ACCEPT is already verified. Only the original writer can
+		// commit the increment and complete the clean terminal.
+		h.refill.phase = refillClosing
+	case status == 0 && h.refill.phase == refillIdle:
+		h.cancel(io.EOF)
+	case status == 2 && h.refill.phase == refillIdle:
+		h.cancel(ErrJoinCapacity)
 	default:
-		return errJoinFrame
+		h.cancel(errJoinFrame)
 	}
 }

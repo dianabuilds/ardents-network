@@ -743,19 +743,21 @@ converts protected control once. At Interior and Entry the exchange costs
 468 and 544 B respectively, before separate CREDIT. No position advances.
 The holder requires both successful physical output and its matching live
 reply, in either completion order. A missing, unsolicited or invalid reply
-retires the channel. Local Finish and verified peer CLOSE(0) both cancel
-unselected preparation and discard any unsent token. On fully paid work,
-only the preparation's own cancellation or a definitive local shortage
-without a token can finish cleanly, whether the owner returns before or
-after CLOSE. Independent and mixed failures remain in the joined result.
+retires the channel. Local Finish and every verified peer CLOSE cancel
+unselected preparation and discard any unsent token. Before ADMIT selection,
+peer CLOSE(2) retains the coarse coverage exhaustion outcome even when the
+local preparation owner returns later. On fully paid work, the preparation's
+own cancellation or a definitive local shortage without a token permits a
+clean Finish whether the owner returns before or after CLOSE. Independent
+and mixed failures remain in the joined result alongside the peer outcome.
 Once the writer selects ADMIT, peer CLOSE cannot replace ACCEPT. Local
 Finish waits at most one second within the original deadline for that
 reply. If verified ACCEPT and then CLOSE(0) arrive before the original
 ADMIT write returns, the reader stops and leaves completion to that
 writer. Only a successful, still current return installs the increment
 once and completes cleanly. No further output is selected. A failed
-write remains a failure. Cancellation and expiry interrupt work. The holder keeps its
-reservation until the preparation owner and the physical I/O have joined.
+write remains a failure. Cancellation and expiry interrupt work. The holder
+keeps its reservation until the preparation owner and physical I/O have joined.
 
 The [local pair cases](../../internal/domain/route/join/pairing/refill_limits_test.go)
 start one leg at 627,337 B including 21,129 B setup, leaving the full 606,208 B

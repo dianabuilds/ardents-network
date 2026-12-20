@@ -98,6 +98,98 @@ func TestJoinLimitRefillShortage(t *testing.T) {
 	})
 }
 
+// The sender has one final partial extension and no purchase permission.
+// The receiving holder can prepare but has not selected ADMIT at CLOSE(2).
+func TestJoinLimitRefillPeerExhaustion(t *testing.T) {
+	for sender := range 2 {
+		for _, outcome := range []string{"before", "interrupted", "held", "owner", "late-owner"} {
+			t.Run(fmt.Sprintf("sender%d/%s", sender, outcome), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					peerExhaustion(t, sender, outcome)
+				})
+			})
+		}
+	}
+}
+
+func peerExhaustion(t *testing.T, sender int, outcome string) {
+	t.Helper()
+	receiver := 1 - sender
+	var limits [2]uint64
+	limits[sender], limits[receiver] = smallSide, (16<<20)+21129
+	var funding [2]refillLeg
+	short := &framing.RefillShortage{Cause: errors.New("no local purchase")}
+	owner := errors.New("preparation failed")
+	interrupted, release := make(chan struct{}), make(chan struct{})
+	held := outcome == "held" || outcome == "late-owner"
+	failed := outcome == "owner" || outcome == "late-owner"
+	calls := 0
+	funding[receiver].present = func(ctx context.Context) ([]byte, error) {
+		calls++
+		if outcome != "before" {
+			<-ctx.Done()
+			close(interrupted)
+			if held {
+				<-release
+			}
+		}
+		if failed {
+			return nil, owner
+		}
+		return nil, short
+	}
+	p, q, legs := openLimitPair(t, limits, funding)
+	x, y := legs[sender], legs[receiver]
+	for range 4 {
+		transferBody(t, x, y, 65520)
+	}
+	transferBody(t, x, y, 21113)
+	if n, err := x.stream.Write([]byte{1}); n != 0 || !errors.Is(err, framing.ErrJoinCapacity) {
+		t.Fatal("sender exhaustion", n, err)
+	}
+	synctest.Wait()
+	if outcome != "before" {
+		select {
+		case <-interrupted:
+		default:
+			t.Error("active preparation after CLOSE")
+		}
+	}
+	if held {
+		assertInitialBudget(t, y.queue, 0)
+		close(release)
+	}
+	for _, l := range legs {
+		<-l.joined
+		l.stream.Wait()
+	}
+	if calls != 1 || len(p.entries) != 0 {
+		t.Fatal("preparation count or retained pair", calls)
+	}
+	for i, l := range legs {
+		used, err := l.stream.Wait()
+		want := uint64(304524)
+		if i == receiver {
+			want = 304483
+		}
+		if i == receiver && failed {
+			if !errors.Is(err, framing.ErrJoinCapacity) || !errors.Is(err, owner) {
+				t.Fatal("lost peer or owner error", err)
+			}
+		} else if !framing.OnlyCancellation(err, framing.ErrJoinCapacity) {
+			t.Fatal("expected only peer exhaustion", i, err)
+		}
+		terminal := l.relay.kinds(9)
+		if len(terminal) != 1 || terminal[0][16] != 2 || len(l.holder.kinds(2)) != 0 || len(l.relay.kinds(5)) != 0 ||
+			used != want || l.charged != want || 617+l.holder.cost()+l.relay.cost() != want {
+			t.Fatal("unexpected exchange or terminal charge", i, used, l.charged, want)
+		}
+		l.cap.Release()
+		assertInitialBudget(t, l.queue, 327744)
+	}
+	assertInitialBudget(t, q, 262208)
+}
+
 // One covered byte and two EOFs need no purchase. Finish from either holder
 // must retire the same preparation, even if its owner returns after CLOSE.
 func TestJoinLimitRefillPaidFinish(t *testing.T) {
