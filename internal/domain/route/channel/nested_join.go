@@ -131,9 +131,15 @@ func (r *JoinReservation) watchNested(n *nestedStream) {
 	}
 
 	r.lock()
+	var stop context.CancelCauseFunc
 	if n.stopHolder != nil && (r.ctx.Err() != nil || r.caller.Err() != nil) {
-		n.stopHolder(cause)
+		stop = n.stopHolder
 	}
+	r.unlock()
+	if stop != nil {
+		stop(cause)
+	}
+	r.lock()
 	r.stopNestedLocked(cause)
 	// Interior propagates its own active DATA or enclosed CREDIT down
 	// the original TLS stack. Entry can also own an independent CREDIT.

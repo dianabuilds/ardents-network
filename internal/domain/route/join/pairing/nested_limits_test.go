@@ -36,12 +36,28 @@ type observedLeg struct {
 	firstGrant            uint64
 	recordsIn, recordsOut int
 	holdWrite             func([]byte)
+	sample                func()
 }
 
 func (l *observedLeg) gate(f func([]byte)) {
 	l.gateMu.Lock()
 	defer l.gateMu.Unlock()
 	l.holdWrite = f
+}
+
+func (l *observedLeg) onSample(f func()) {
+	l.gateMu.Lock()
+	defer l.gateMu.Unlock()
+	l.sample = f
+}
+
+func (l *observedLeg) sampleNow() {
+	l.gateMu.Lock()
+	f := l.sample
+	l.gateMu.Unlock()
+	if f != nil {
+		f()
+	}
 }
 
 func (l *observedLeg) Read(b []byte) (int, error) {
@@ -59,6 +75,7 @@ func (l *observedLeg) Read(b []byte) (int, error) {
 			}
 		}
 	}
+	l.sampleNow()
 	return n, err
 }
 func (l *observedLeg) Write(b []byte) (int, error) {
@@ -79,11 +96,14 @@ func (l *observedLeg) Write(b []byte) (int, error) {
 	}
 	n, err := l.Conn.Write(b)
 	l.sent += uint64(n)
+	l.sampleNow()
 	return n, err
 }
 
 type nestedLeg struct {
 	wire          *observedLeg
+	pair          *Pairing
+	side          int
 	h             *channel.LimitedJoin
 	totals        func() [2]uint64
 	receipts      func() [2]parentFrames
@@ -112,7 +132,7 @@ func openNestedPair(t *testing.T, limits [2]uint64, siblings bool, funding [2]re
 		local, budget, conn, totals, receipts, neighbor := nestedHolderPath(t, limits[i], siblings)
 		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
-		l := &nestedLeg{cancel: cancel, checkNeighbor: neighbor, wire: &observedLeg{Conn: conn}, done: make(chan error, 1), totals: totals, receipts: receipts, queue: budget}
+		l := &nestedLeg{pair: pair, side: i, cancel: cancel, checkNeighbor: neighbor, wire: &observedLeg{Conn: conn}, done: make(chan error, 1), totals: totals, receipts: receipts, queue: budget}
 		legs[i] = l
 		capacity, err := ReserveInitialCapacity(q, 32<<20)
 		if err != nil {

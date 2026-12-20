@@ -123,6 +123,9 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 	if a == nil || kind != ardp.KindBytes && kind != ardp.KindCredit && kind != ardp.KindClose {
 		return false, nil
 	}
+	if !input {
+		c.pendingNestedOutput = nestedOutputPending{}
+	}
 	dir := 0
 	if input {
 		dir = 1
@@ -132,12 +135,17 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 	}
 	if m := c.dispatch; m != nil {
 		if kind == ardp.KindCredit {
-			m.retireCredits(l.s)
+			if input {
+				m.retireCredits(l.s)
+			}
 			if uint64(m.credits[dir].count+1)*nestedCreditWire > 2*nestedLocalReturns || !m.credits[dir].push(credit) {
 				return false, ErrJoinCapacity
 			}
 			m.returns[dir] += cost
 			c.live -= cost
+			if !input {
+				c.pendingNestedOutput = nestedOutputPending{valid: true, dispatch: m, owner: a.owner, retire: true}
+			}
 			return true, nil
 		}
 		if input {
@@ -181,7 +189,9 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 		}
 		a.terminal[dir] = cost
 	} else if kind == ardp.KindCredit || a.level == 2 && cost == nestedCreditWire+joinOverhead && (input || l.controlOutput != 0) {
-		a.retireNestedCredits(false)
+		if input {
+			a.retireNestedCredits(false)
+		}
 		budget := (joinMaximum()[a.level] - 2*joinPromise(joinWindow)[a.level] - joinControl) / 2
 		if kind == ardp.KindCredit {
 			own := budget
@@ -202,6 +212,9 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 			a.enclosed[dir] += cost
 		}
 		a.control[dir] += cost
+		if !input {
+			c.pendingNestedOutput = nestedOutputPending{valid: true, account: a, dispatch: c.dispatch, owner: a.owner, retire: true}
+		}
 	} else {
 		overhead := uint64(a.level * joinOverhead)
 		if !input || cost <= overhead || cost > joinPiece+overhead || cost > a.incoming {
@@ -214,11 +227,19 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 		a.data[1] += cost
 	}
 	if kind == ardp.KindBytes && cost > ardp.HeaderSize {
-		a.payload[dir] += cost - ardp.HeaderSize
-		a.retireNestedCredits(false)
-		if c.dispatch != nil && !input {
-			c.dispatch.payload[0] += cost - ardp.HeaderSize
-			c.dispatch.retireCredits(l.s)
+		amount := cost - ardp.HeaderSize
+		if input {
+			a.payload[1] += amount
+			a.retireNestedCredits(false)
+		} else {
+			if !c.pendingNestedOutput.valid {
+				c.pendingNestedOutput = nestedOutputPending{valid: true, account: a, dispatch: c.dispatch, owner: a.owner, retire: true}
+			}
+			c.pendingNestedOutput.account = a
+			c.pendingNestedOutput.amount += amount
+			if c.dispatch != nil {
+				c.pendingNestedOutput.dispatch = c.dispatch
+			}
 		}
 	}
 	a.owner.held[a.level] -= cost

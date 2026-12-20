@@ -56,7 +56,7 @@ func (h *LimitedJoin) takeStream(q *Budget, end time.Time) (func(), error) {
 	// Transfer the dedicated account. Only the holder can now debit it or
 	// expose an end. The parent's paid writer still owns every lower debit.
 	h.parents, h.conn = r, n.conn
-	n.stopHolder = h.cancel
+	n.stopHolder = h.stop
 	r.gross, r.held[0] = 0, 0
 	r.flow = [2]joinDirection{}
 	n.holder = true

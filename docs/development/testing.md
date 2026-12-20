@@ -51,16 +51,37 @@ checks the queue and slot returns with each order of caller Finish and
 parent close. `TestJoinLimitNestedPair` opens both real
 parent layers, then checks the delayed grant, both role orders, simultaneous
 waiting and cancellation on the same ServeLimited pair.
-`TestJoinLimitSustainedDuplex` and `TestJoinLimitNestedSustainedDuplex`
-exchange more than 4 MiB per direction past twelve offers and grants with
-both starting orders on pipes and both nested TLS levels with and without
-a sibling. They match every JOIN, Interior and Entry debit and return
-reservations, queue capacity and shared slots.
+`TestJoinLimitSustainedDuplex` exchanges more than 4 MiB per direction on
+raw pipes in both starting orders. `TestJoinLimitNestedSustainedDuplex` does
+so on both nested TLS levels with and without a sibling, again in both
+starting orders. Both match their final accounts and return reservations,
+queue capacity and shared slots; the nested transfer also matches every JOIN,
+Interior and Entry debit to the actual frames and naturally carries more than
+twelve holder offers and demands and relay grants.
+During that nested transfer, holder and relay views are sampled live: an
+observed simultaneous offer, grant and demand peak, exact busy coverage at
+most 8 KiB and the protected 16 KiB floor. Each direction and class remains
+within twelve active slots.
+`TestJoinLimitNestedOutputCommit` holds a non-paid nested output before its
+lower write for single and shared sibling bindings. Refusal, error, partial
+output and cancellation publish no payload witness or returned-CREDIT
+retirement; a successful write publishes both only after completion.
+`TestJoinLimitCancelSealsSelectedControl` cancels while one counted offer is
+selected and physical Close is held. The account seals under its lock, and an
+unstarted, partial or successful late result leaves busy coverage and every
+slot count unchanged.
 `TestJoinLimitFeedbackSlotsAndSeal` fills twelve simultaneous obligations
-of one kind and direction, rejects the thirteenth, reuses a slot only after
-ordered causal release and retains every slot and covered byte after seal.
-`TestJoinLimitFeedbackReuse` checks the JoinReservation model's causal
-offer and grant release while keeping cumulative spent bytes.
+for each of offers, grants and demands in each direction, rejects the
+thirteenth, records exact busy coverage including all six classes at their
+7200 B maximum, reuses a slot only after ordered causal release, rejects a
+stale token generation and retains every slot and covered byte after seal.
+`TestJoinLimitFeedbackFloorAndFreeRemainder` checks that JoinCover restoration
+refuses below the 16 KiB floor or without remaining free gross over held
+promises, keeping the active obligation and busy coverage in place.
+`TestJoinLimitFeedbackReuse`, `TestJoinLimitFeedbackModelRequests` and
+`TestJoinLimitFeedbackFreeRemainder` check the JoinReservation model's causal
+offer, grant, demand and relay release while keeping cumulative spent bytes;
+restoration refuses without free remainder or below the protected floor.
 `TestJoinLimitNestedSiblings` cases exercise two simultaneous children
 on the same parents, including queue limits, delayed attribution, cancellation
 before and after physical admission and the last shared CREDIT.

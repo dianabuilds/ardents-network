@@ -367,3 +367,117 @@ func TestJoinLimitLateSelectedBytes(t *testing.T) {
 		})
 	}
 }
+
+// Hold one selected counted control frame at physical output, then cancel
+// the original context. The account seals under its lock, and an unstarted,
+// partial or successful late result neither releases nor charges it again.
+type limitedSealConn struct {
+	net.Conn
+	mu                      sync.Mutex
+	target                  byte
+	mode                    string
+	armed                   bool
+	entered, resume         chan struct{}
+	closeEntered, closeGo   chan struct{}
+	closeOnce, writeEntered sync.Once
+}
+
+func (c *limitedSealConn) Write(b []byte) (int, error) {
+	c.mu.Lock()
+	hold := c.armed && len(b) >= ardp.HeaderSize && b[6] == c.target
+	if hold {
+		c.armed = false
+	}
+	mode := c.mode
+	c.mu.Unlock()
+	if !hold {
+		return c.Conn.Write(b)
+	}
+	c.writeEntered.Do(func() { close(c.entered) })
+	<-c.resume
+	switch mode {
+	case "unstarted":
+		return 0, transport.MarkUnstartedWrite(net.ErrClosed)
+	case "partial":
+		n, err := c.Conn.Write(b[:8])
+		if err == nil && n == 8 {
+			err = io.ErrShortWrite
+		}
+		return n, err
+	default:
+		return c.Conn.Write(b)
+	}
+}
+
+func (c *limitedSealConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closeEntered) })
+	<-c.closeGo
+	return c.Conn.Close()
+}
+
+func TestJoinLimitCancelSealsSelectedControl(t *testing.T) {
+	for _, mode := range []string{"unstarted", "partial", "success"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				local, peer := net.Pipe()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				c := &limitedSealConn{Conn: local, target: ardp.KindJoinOffer, mode: mode, armed: true,
+					entered: make(chan struct{}), resume: make(chan struct{}),
+					closeEntered: make(chan struct{}), closeGo: make(chan struct{})}
+				unblock := sync.OnceFunc(func() { close(c.resume) })
+				unblockClose := sync.OnceFunc(func() { close(c.closeGo) })
+				defer unblock()
+				defer unblockClose()
+				q := NewBudget(327744)
+				h := openLimitHolder(t, ctx, c, peer, 32<<20, q)
+				done := make(chan error, 1)
+				go func() {
+					_, err := h.Write(make([]byte, 131104))
+					done <- err
+				}()
+				for range 2 {
+					limitRead(t, peer, ardp.KindBytes, 65536)
+				}
+				<-c.entered
+				synctest.Wait()
+				before := h.FeedbackSnapshot()
+				if before.Sealed || before.Busy == 0 || before.Offers[1] != 1 {
+					t.Fatalf("selected offer not charged: %+v", before)
+				}
+				cancel()
+				<-c.closeEntered
+				synctest.Wait()
+				sealed := h.FeedbackSnapshot()
+				if !sealed.Sealed || sealed.Busy != before.Busy || sealed.Offers != before.Offers ||
+					sealed.Grants != before.Grants || sealed.Demands != before.Demands {
+					t.Fatalf("cancellation did not seal synchronously: before %+v sealed %+v", before, sealed)
+				}
+				unblock()
+				switch mode {
+				case "success":
+					limitRead(t, peer, ardp.KindJoinOffer, 16)
+				case "partial":
+					var raw [8]byte
+					if _, err := io.ReadFull(peer, raw[:]); err != nil {
+						t.Fatal("partial prefix", err)
+					}
+				}
+				synctest.Wait()
+				late := h.FeedbackSnapshot()
+				if !late.Sealed || late.Busy != before.Busy || late.Offers != before.Offers ||
+					late.Grants != before.Grants || late.Demands != before.Demands {
+					t.Fatalf("late %s result changed sealed account: before %+v late %+v", mode, before, late)
+				}
+				unblockClose()
+				if err := <-done; !errors.Is(err, context.Canceled) {
+					t.Fatal("write result", err)
+				}
+				used, err := h.Wait()
+				if !errors.Is(err, context.Canceled) || used == 0 || q.used != 0 || q.children != 0 {
+					t.Fatal("settlement", used, err, q.used, q.children)
+				}
+			})
+		})
+	}
+}

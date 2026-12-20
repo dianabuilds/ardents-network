@@ -18,7 +18,7 @@ func (*Lane) waitEnclosingCredit(int) error { return nil }
 func (joinCapacity) setupLane(*Lane) bool            { return false }
 func (joinCapacity) ownsOutput(*Lane, uint8) bool    { return false }
 func (joinCapacity) currentSetup(*Lane, uint8) error { return nil }
-func (joinCapacity) finishSetupOutput(*Lane)         {}
+func (joinCapacity) finishSetupOutput(*Lane, bool)   {}
 
 func (joinCapacity) openingFinished(*Lane, bool) {}
 

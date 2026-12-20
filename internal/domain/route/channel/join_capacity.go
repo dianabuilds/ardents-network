@@ -33,6 +33,18 @@ const (
 
 var ErrJoinCapacity = errors.New("route JOIN coverage unavailable")
 
+// nestedOutputPending records causal payload and credit retirement for one
+// non-paid nested output frame. It is fixed on the owning Session's
+// joinCapacity and committed only after the physical write succeeds.
+type nestedOutputPending struct {
+	valid    bool
+	account  *nestedAccount
+	dispatch *nestedDispatch
+	owner    *JoinReservation
+	amount   uint64
+	retire   bool
+}
+
 // One per original physical Session. live includes selected once. Only
 // selected counts against the live refill trigger. Guarded by Session.mu.
 type joinCapacity struct {
@@ -43,6 +55,7 @@ type joinCapacity struct {
 	peer                *Session
 	live, selected      uint64
 	users, sides, stock uint32
+	pendingNestedOutput nestedOutputPending
 }
 
 func (c *joinCapacity) reserved() uint64      { return c.live }
@@ -283,14 +296,20 @@ func (r *JoinReservation) Release() {
 		return
 	}
 	r.lock()
-	defer r.unlock()
 	r.closed = true
 	r.retiring = true
 	r.retireOpening()
+	var stop context.CancelCauseFunc
 	if r.nested != nil && !r.released {
-		if stop := r.nested.stopHolder; stop != nil {
-			stop(net.ErrClosed)
-		}
+		stop = r.nested.stopHolder
+	}
+	r.unlock()
+	if stop != nil {
+		stop(net.ErrClosed)
+	}
+	r.lock()
+	defer r.unlock()
+	if r.nested != nil && !r.released {
 		r.stopNestedLocked(net.ErrClosed)
 	}
 	r.releaseJoined()

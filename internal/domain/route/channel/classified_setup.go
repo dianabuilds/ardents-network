@@ -47,8 +47,33 @@ func (c *joinCapacity) ownsOutput(l *Lane, kind uint8) bool {
 }
 
 // Interior's writer has the sole turn while TLS encloses this frame.
-// Keep the association until its last lower write returns.
-func (c *joinCapacity) finishSetupOutput(l *Lane) {
+// Keep the association until its last lower write returns. A completed
+// non-paid nested output publishes its causal payload witness only here.
+func (c *joinCapacity) finishSetupOutput(l *Lane, success bool) {
+	if p := c.pendingNestedOutput; p.valid {
+		c.pendingNestedOutput = nestedOutputPending{}
+		if success && p.owner != nil && p.owner.nested != nil && l.s != nil &&
+			!p.owner.closed && !p.owner.retiring && !p.owner.released &&
+			p.owner.ctx.Err() == nil && p.owner.caller.Err() == nil &&
+			!l.s.stopped && !l.s.finishingRole && l.s.ctx.Err() == nil {
+			if p.account != nil {
+				if p.amount != 0 {
+					p.account.payload[0] += p.amount
+				}
+				if p.retire {
+					p.account.retireNestedCredits(false)
+				}
+			}
+			if p.dispatch != nil {
+				if p.amount != 0 {
+					p.dispatch.payload[0] += p.amount
+				}
+				if p.retire {
+					p.dispatch.retireCredits(l.s)
+				}
+			}
+		}
+	}
 	o, outer := c.opening.preparation(l)
 	if o == nil || outer {
 		return

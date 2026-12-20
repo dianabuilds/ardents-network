@@ -71,19 +71,24 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 	h := &LimitedJoin{conn: conn, limit: limit, used: limitedAdmission, check: check, grant: joinWindow,
 		done: make(chan struct{}), wake: make(chan struct{}, 1), offered: [2]uint64{joinWindow, joinWindow}}
 	h.refill.present = present
+	h.cover = JoinCover{End: h.offered, Protected: paidControlReserve + joinControl - limitedSetup}
 	h.ctx, h.cancel = context.WithCancelCause(life)
 	release, err := h.takeStream(q, end)
 	if err != nil {
-		h.cancel(err)
+		h.stop(err)
 		stop()
 		return nil, err
 	}
+	h.mu.Lock()
+	h.cover.nested = h.parents
+	h.mu.Unlock()
 	h.reader, h.delivery = io.Pipe()
-	h.cover = JoinCover{End: h.offered, Protected: paidControlReserve + joinControl - limitedSetup, nested: h.parents}
+	context.AfterFunc(h.ctx, h.seal)
 	h.workers.Add(1)
 	go func() {
 		<-h.ctx.Done()
 		cause := context.Cause(h.ctx)
+		h.seal()
 		_ = h.delivery.CloseWithError(cause)
 		if h.parents != nil {
 			h.parents.Release()
@@ -113,17 +118,17 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 	}()
 	err = h.exchange(body, req.Nonce, setup, end)
 	if err != nil {
-		h.cancel(err)
+		h.stop(err)
 		h.workers.Done()
 		<-h.done
 		return nil, h.err
 	}
 	h.workers.Go(func() {
 		if err := h.readLimited(); err != nil {
-			h.cancel(err)
+			h.stop(err)
 		}
 	})
-	h.workers.Go(func() { h.cancel(h.writeLimited()) })
+	h.workers.Go(func() { h.stop(h.writeLimited()) })
 	h.workers.Done()
 	return h, nil
 }
@@ -191,11 +196,36 @@ func (h *LimitedJoin) exchange(body []byte, nonce [32]byte, setup, end time.Time
 // Wait returns the cumulative debit only after all workers and Close join.
 func (h *LimitedJoin) Wait() (uint64, error) { <-h.done; return h.used, h.err }
 
+// FeedbackSnapshot returns this holder's current bounded control state.
+func (h *LimitedJoin) FeedbackSnapshot() JoinFeedbackSnapshot {
+	if h == nil {
+		return JoinFeedbackSnapshot{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cover.FeedbackSnapshot(h.limit - h.used)
+}
+
 // Close cancels both halves and joins their original resources.
 func (h *LimitedJoin) Close() error {
-	h.cancel(net.ErrClosed)
+	h.stop(net.ErrClosed)
 	_, err := h.Wait()
 	return err
+}
+
+// seal synchronously closes causal reuse under the account lock.
+func (h *LimitedJoin) seal() {
+	h.mu.Lock()
+	h.cover.Seal()
+	h.mu.Unlock()
+}
+
+// stop seals before cancellation, so no late completion can release work.
+func (h *LimitedJoin) stop(cause error) {
+	h.mu.Lock()
+	h.cover.Seal()
+	h.cancel(cause)
+	h.mu.Unlock()
 }
 
 func (h *LimitedJoin) Read(b []byte) (int, error) { return h.reader.Read(b) }
@@ -245,6 +275,7 @@ func (h *LimitedJoin) submit(kind uint8, b []byte) (int, error) {
 		case <-timer.C:
 			h.mu.Lock()
 			if h.refill.phase != refillIdle {
+				h.cover.Seal()
 				h.cancel(context.DeadlineExceeded)
 			}
 			h.mu.Unlock()
@@ -318,6 +349,7 @@ func (h *LimitedJoin) readLimited() error {
 
 func (h *LimitedJoin) accept(raw []byte) error {
 	if err := context.Cause(h.ctx); err != nil {
+		h.cover.Seal()
 		return err
 	}
 	n := uint64(len(raw))
@@ -396,17 +428,20 @@ func (h *LimitedJoin) acceptClose(status byte) {
 	case 2:
 		cause = ErrJoinCapacity
 	default:
+		h.cover.Seal()
 		h.cancel(errJoinFrame)
 		return
 	}
 	switch h.refill.phase {
 	case refillIdle:
+		h.cover.Seal()
 		h.cancel(cause)
 	case refillCrossed:
 		// ACCEPT is verified. Only the original writer can commit
 		// the increment before reporting this peer outcome.
 		h.refill.terminal = cause
 	default:
+		h.cover.Seal()
 		h.cancel(errJoinFrame)
 	}
 }

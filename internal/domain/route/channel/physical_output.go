@@ -617,7 +617,7 @@ retry:
 			s.writeErr = errors.Join(s.writeErr, physical)
 		}
 	}
-	s.joins.finishSetupOutput(l)
+	s.joins.finishSetupOutput(l, err == nil)
 	s.active = nil
 	s.activeDeadline = nil
 	s.activeControl = false

@@ -693,7 +693,10 @@ completion or a proven unstarted refusal; cancellation, deadline, EOF,
 held or partial output and every sealed path retain the original slots.
 A restored slot takes coverage only from remaining free balance. On nested
 TLS, Interior and Entry returned-CREDIT coverage follows the same ordered
-payload witness and fixed-size bound without returning spent debits.
+payload witness and fixed-size bound without returning spent debits. A
+non-paid nested output keeps its payload witness and returned-CREDIT
+retirement pending on the owning Session until its lower write completes;
+refusal, error, partial output and cancellation publish neither.
 
 [Pairing](../../internal/domain/route/join/pairing/relay_limits.go)
 forwards each validated frame synchronously before reading the next
@@ -729,7 +732,10 @@ request live. One reader drains controls and hands off a single validated
 body to an active local consumer. Neither grant nor consumption is a
 Connection ACK. Directional EOF preserves the opposite direction.
 Explicit CLOSE and cancellation retain original deadlines and join the
-pumps, control writers and physical closes before queue return.
+pumps, control writers and physical closes before queue return. Cancellation
+seals the holder's account synchronously under its accounting lock before
+any pending writer observes a late result; that result neither releases nor
+adds busy coverage or slots.
 
 The [nested pairing tests](../../internal/domain/route/join/pairing/nested_pair_transfer_test.go)
 prepare both holders over the original Channel OPENs, role TLS readers
@@ -742,10 +748,13 @@ They separate the resulting 131,104 B from feedback and lower CREDIT and
 exercise reciprocal waiting, cancellation and a live neighboring child.
 The sustained cases exchange 4,194,304 B plus 131,072 B in each direction
 on raw pipes in both starting orders and on both nested TLS levels with
-and without a sibling. They pass more than twelve offers and grants per
-direction, match every JOIN, Interior and Entry debit to the actual frames,
-preserve a live sibling, and return all installed reservations, queue
-capacity and shared slots.
+and without a sibling. The nested transfer naturally passes more than twelve
+holder offers and demands and relay grants; controlled account cases prove
+reuse for each class and direction. Live holder and relay samples observe a
+simultaneous offer, grant and demand peak bounded by twelve slots, busy
+coverage at most 8 KiB and the protected 16 KiB floor. The cases match every
+JOIN, Interior and Entry debit to the actual frames, preserve a live sibling,
+and return all installed reservations, queue capacity and shared slots.
 
 ### One isolated refill on the original side
 

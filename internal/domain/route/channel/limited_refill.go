@@ -59,7 +59,7 @@ func (h *LimitedJoin) prepareRefill() {
 	h.workers.Go(func() {
 		defer cancel()
 		if err := h.prepareAdmit(ctx, present); err != nil {
-			h.cancel(err)
+			h.stop(err)
 			h.mu.Lock()
 			h.err = errors.Join(h.err, err)
 			h.mu.Unlock()

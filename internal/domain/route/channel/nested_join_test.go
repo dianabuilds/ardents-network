@@ -6,15 +6,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
 
@@ -685,4 +688,192 @@ func TestJoinLimitNestedDuplex(t *testing.T) {
 			synctest.Wait()
 		}
 	})
+}
+
+// Hold a non-paid nested output before physical completion. Causal payload
+// and returned-CREDIT retirement become visible only after the lower write
+// succeeds; refusal, error, partial output and cancellation retain them.
+type nestedOutputWire struct {
+	net.Conn
+	mu              sync.Mutex
+	mode            string
+	armed           bool
+	entered, resume chan struct{}
+}
+
+func (w *nestedOutputWire) arm(mode string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.mode, w.armed = mode, true
+}
+
+func (w *nestedOutputWire) SetWriteDeadline(end time.Time) error {
+	w.mu.Lock()
+	if w.armed && w.mode == "refused" {
+		w.armed = false
+		w.mu.Unlock()
+		close(w.entered)
+		<-w.resume
+		return errors.New("deadline refused before nested output")
+	}
+	w.mu.Unlock()
+	return w.Conn.SetWriteDeadline(end)
+}
+
+func (w *nestedOutputWire) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	hold := w.armed && w.mode != "refused" && len(b) == nestedCreditWire+joinOverhead && b[6] == ardp.KindBytes
+	if hold {
+		w.armed = false
+	}
+	mode := w.mode
+	w.mu.Unlock()
+	if !hold {
+		return w.Conn.Write(b)
+	}
+	close(w.entered)
+	<-w.resume
+	switch mode {
+	case "error":
+		return 0, errors.New("nested output error")
+	case "partial":
+		n, err := w.Conn.Write(b[:10])
+		if err == nil && n == 10 {
+			err = io.ErrShortWrite
+		}
+		return n, err
+	case "success":
+		return w.Conn.Write(b)
+	case "canceled-success":
+		return len(b), nil
+	}
+	return 0, errors.New("unknown nested output mode")
+}
+
+type nestedOutputState struct {
+	live, held2               uint64
+	payload2, payloadDispatch uint64
+	credits2, creditsDispatch uint8
+	control2, enclosed2, enc2 uint64
+	pending                   bool
+}
+
+func nestedAccountStateLocked(p *physicalSide) nestedOutputState {
+	s := nestedOutputState{live: p.entry.joins.live, pending: p.entry.joins.pendingNestedOutput.valid}
+	if a := p.entry.joins.nested; a != nil {
+		s.held2, s.payload2, s.credits2 = a.owner.held[2], a.payload[0], a.credits[1].count
+		s.control2, s.enclosed2, s.enc2 = a.control[0], a.enclosed[0], a.enc[0]
+	}
+	if m := p.entry.joins.dispatch; m != nil {
+		s.payloadDispatch, s.creditsDispatch = m.payload[0], m.credits[1].count
+	}
+	return s
+}
+
+func nestedOutputStateOf(p *physicalSide) nestedOutputState {
+	p.entry.mu.Lock()
+	defer p.entry.mu.Unlock()
+	return nestedAccountStateLocked(p)
+}
+
+func seedNestedOutput(t *testing.T, p *physicalSide, siblings bool) nestedOutputState {
+	t.Helper()
+	p.interior.mu.Lock()
+	p.interior.limit += 1 << 16
+	p.interior.mu.Unlock()
+	p.entry.mu.Lock()
+	defer p.entry.mu.Unlock()
+	p.entry.limit += 1 << 16
+	if a := p.entry.joins.nested; a == nil || !a.credits[1].push(20) {
+		t.Fatal("nested credit seed")
+	} else {
+		a.credits[1].floor = 0
+	}
+	if siblings {
+		m := p.entry.joins.dispatch
+		if m == nil || !m.credits[1].push(20) {
+			t.Fatal("dispatch credit seed")
+		} else {
+			m.credits[1].floor = 0
+		}
+	}
+	return nestedAccountStateLocked(p)
+}
+
+func TestJoinLimitNestedOutputCommit(t *testing.T) {
+	for _, siblings := range []bool{false, true} {
+		for _, mode := range []string{"refused", "error", "partial", "success", "canceled-success"} {
+			nestedSynctest(t, fmt.Sprintf("siblings=%t/%s", siblings, mode), func(t *testing.T) {
+				w := &nestedOutputWire{entered: make(chan struct{}), resume: make(chan struct{})}
+				unblock := sync.OnceFunc(func() { close(w.resume) })
+				defer unblock()
+				ends := nestedFixture(t, 0, func(c net.Conn) net.Conn { w.Conn = c; return w }, siblings)
+				p := ends[0]
+				base := seedNestedOutput(t, p, siblings)
+				w.arm(mode)
+				written := make(chan error, 1)
+				go func() {
+					written <- writeConsumedCredit(p.interior, p.role, ardp.Frame{Kind: ardp.KindCredit, Lane: p.role.id, Body: binary.BigEndian.AppendUint32(nil, 1)}, false)
+				}()
+				<-w.entered
+				synctest.Wait()
+				during := nestedOutputStateOf(p)
+				if !during.pending || during.payload2 != 0 || during.payloadDispatch != 0 ||
+					during.credits2 != 1 || siblings && during.creditsDispatch != 1 ||
+					during.control2 != nestedCreditWire+joinOverhead || during.enclosed2 != nestedCreditWire+joinOverhead ||
+					during.enc2 != nestedCreditWire+joinOverhead || during.live != base.live-(nestedCreditWire+joinOverhead) {
+					t.Fatalf("pending causal state %+v base %+v", during, base)
+				}
+				if mode == "canceled-success" {
+					p.cancel()
+				}
+				unblock()
+				err := <-written
+				synctest.Wait()
+				after := nestedOutputStateOf(p)
+				if after.pending {
+					t.Fatal("pending nested output survived its physical return")
+				}
+				if mode == "success" {
+					if err != nil {
+						t.Fatal("successful nested output", err)
+					}
+					wantLive := base.live - (nestedCreditWire + joinOverhead) + 20
+					wantDispatch := uint64(0)
+					if siblings {
+						wantLive += 20
+						wantDispatch = 42
+					}
+					if after.payload2 != 42 || after.payloadDispatch != wantDispatch || after.credits2 != 0 ||
+						siblings && after.creditsDispatch != 0 || after.live != wantLive ||
+						after.held2 != base.held2-(nestedCreditWire+joinOverhead)+20 {
+						t.Fatalf("successful causal commit %+v base %+v", after, base)
+					}
+					return
+				}
+				if mode != "canceled-success" && err == nil {
+					t.Fatal("failed nested output returned no error")
+				}
+				if mode == "canceled-success" && err != nil {
+					t.Fatalf("canceled successful nested output returned %v", err)
+				}
+				if after.payload2 != 0 || after.payloadDispatch != 0 || after.credits2 != 1 || siblings && after.creditsDispatch != 1 {
+					t.Fatalf("%s released causal state %+v base %+v", mode, after, base)
+				}
+				wantLive := base.live - (nestedCreditWire + joinOverhead)
+				wantHeld := base.held2 - (nestedCreditWire + joinOverhead)
+				if mode == "refused" {
+					wantLive, wantHeld = base.live, base.held2
+				} else if mode == "canceled-success" && after.live == base.live {
+					t.Fatal("canceled nested output restored coverage")
+				}
+				if after.live != wantLive || after.held2 != wantHeld {
+					t.Fatalf("%s live/held %d/%d want %d/%d", mode, after.live, after.held2, wantLive, wantHeld)
+				}
+				if mode == "refused" && (after.control2 != 0 || after.enclosed2 != 0 || after.enc2 != 0) {
+					t.Fatalf("refused nested output did not roll back charges %+v", after)
+				}
+			})
+		}
+	}
 }

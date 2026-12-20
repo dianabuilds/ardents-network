@@ -127,6 +127,43 @@ type JoinCover struct {
 	nested        *JoinReservation
 }
 
+// JoinFeedbackSnapshot is a read-only bounded-account observation for the
+// isolated profile's verification. It holds no authority or resource.
+type JoinFeedbackSnapshot struct {
+	Offers, Grants, Demands [2]uint8
+	Busy, Protected         uint64
+	Held, Gross             uint64
+	Sealed                  bool
+}
+
+// FeedbackSnapshot returns the current cover state under its owner lock.
+func (a *JoinCover) FeedbackSnapshot(gross uint64) JoinFeedbackSnapshot {
+	var s JoinFeedbackSnapshot
+	if a == nil {
+		return s
+	}
+	s.Busy, s.Protected, s.Gross, s.Sealed = a.ledger.busy, a.Protected, gross, a.ledger.sealed
+	s.Held = a.Remaining(0) + a.Remaining(1) + a.Protected
+	for dir := range 2 {
+		for i := range a.ledger.offers[dir] {
+			if a.ledger.offers[dir][i].active {
+				s.Offers[dir]++
+			}
+		}
+		for i := range a.ledger.grants[dir] {
+			if a.ledger.grants[dir][i].active {
+				s.Grants[dir]++
+			}
+		}
+		for i := range a.ledger.demands[dir] {
+			if a.ledger.demands[dir][i].active {
+				s.Demands[dir]++
+			}
+		}
+	}
+	return s
+}
+
 // Remaining is the unconsumed promise for one direction.
 func (a *JoinCover) Remaining(i int) uint64 { return a.End[i] - a.Position[i] }
 
@@ -375,16 +412,18 @@ func (a *JoinCover) releaseBusy(size uint64) {
 // restoreCoverage returns the slot's budget coverage only from the
 // remaining free account remainder. Already debited bytes and Protected
 // stay untouched; the protected 16 KiB floor remains included in held.
-func (a *JoinCover) restoreCoverage(size, gross uint64) {
+// A refusal keeps the obligation active for a later causal retry.
+func (a *JoinCover) restoreCoverage(size, gross uint64) bool {
 	if a.ledger.sealed {
-		return
+		return false
 	}
 	cost := joinWire(size)[2]
 	held := a.Remaining(0) + a.Remaining(1) + a.Protected
 	if gross < held || gross-held < cost {
-		return
+		return false
 	}
 	a.releaseBusy(size)
+	return true
 }
 
 func (a *JoinCover) retireOfferIn(i int, gross uint64) {
@@ -393,8 +432,10 @@ func (a *JoinCover) retireOfferIn(i int, gross uint64) {
 		return
 	}
 	size := rec.size
+	if !a.restoreCoverage(size, gross) {
+		return
+	}
 	rec.active = false
-	a.restoreCoverage(size, gross)
 	if a.nested != nil {
 		a.nested.releaseNestedControl(size, true)
 	}
@@ -406,8 +447,10 @@ func (a *JoinCover) retireOfferOut(i int, gross uint64) {
 		return
 	}
 	size := rec.size
+	if !a.restoreCoverage(size, gross) {
+		return
+	}
 	rec.active = false
-	a.restoreCoverage(size, gross)
 	if a.nested != nil {
 		a.nested.releaseNestedControl(size, false)
 	}
@@ -419,8 +462,10 @@ func (a *JoinCover) retireGrantIn(i int, gross uint64) {
 		return
 	}
 	size := rec.size
+	if !a.restoreCoverage(size, gross) {
+		return
+	}
 	rec.active = false
-	a.restoreCoverage(size, gross)
 	if a.nested != nil {
 		a.nested.releaseNestedControl(size, true)
 	}
@@ -432,8 +477,10 @@ func (a *JoinCover) retireGrantOut(i int, gross uint64) {
 		return
 	}
 	size := rec.size
+	if !a.restoreCoverage(size, gross) {
+		return
+	}
 	rec.active = false
-	a.restoreCoverage(size, gross)
 	if a.nested != nil {
 		a.nested.releaseNestedControl(size, false)
 	}
@@ -445,8 +492,10 @@ func (a *JoinCover) retireDemandIn(i int, gross uint64) {
 		return
 	}
 	size := rec.size
+	if !a.restoreCoverage(size, gross) {
+		return
+	}
 	rec.active = false
-	a.restoreCoverage(size, gross)
 	if a.nested != nil {
 		a.nested.releaseNestedControl(size, true)
 	}
@@ -458,8 +507,10 @@ func (a *JoinCover) retireDemandOut(i int, gross uint64) {
 		return
 	}
 	size := rec.size
+	if !a.restoreCoverage(size, gross) {
+		return
+	}
 	rec.active = false
-	a.restoreCoverage(size, gross)
 	if a.nested != nil {
 		a.nested.releaseNestedControl(size, false)
 	}

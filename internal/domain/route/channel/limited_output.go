@@ -36,6 +36,10 @@ func (h *LimitedJoin) writeLimited() error {
 		clear(raw)
 		err = errors.Join(out.Err(), h.current())
 		h.mu.Lock()
+		if context.Cause(h.ctx) != nil {
+			h.cover.Seal()
+		}
+		sealed := h.cover.ledger.sealed
 		tok := h.control
 		h.control = JoinControlToken{}
 		if out.Unstarted() {
@@ -44,9 +48,11 @@ func (h *LimitedJoin) writeLimited() error {
 				h.cover.Position[0] -= n
 			} else {
 				h.cover.Protected += n
-				h.cover.Abort(tok)
+				if !sealed {
+					h.cover.Abort(tok)
+				}
 			}
-		} else if out.Err() == nil && err == nil {
+		} else if out.Err() == nil && err == nil && !sealed {
 			// Only physical completion exposes the obligation to causal
 			// retirement. A started failure or later result keeps it.
 			h.cover.Complete(tok, h.limit-h.used)
@@ -57,7 +63,7 @@ func (h *LimitedJoin) writeLimited() error {
 		if kind == ardp.KindAdmit && err == nil {
 			err = h.refillLive()
 		}
-		if err == nil && h.ctx.Err() == nil && !h.exhausted {
+		if err == nil && h.ctx.Err() == nil && !h.exhausted && !sealed {
 			h.completeLimited(kind, int(n)-ardp.HeaderSize)
 			h.signal()
 		} else {
@@ -79,6 +85,7 @@ func (h *LimitedJoin) completeLimited(kind uint8, n int) {
 		if h.refill.phase == refillCrossed {
 			h.installRefill()
 			if h.refill.terminal != nil {
+				h.cover.Seal()
 				h.cancel(h.refill.terminal)
 			}
 		} else {
@@ -106,6 +113,7 @@ func (h *LimitedJoin) completeLimited(kind uint8, n int) {
 
 func (h *LimitedJoin) selectLimited() ([]byte, error) {
 	if err := context.Cause(h.ctx); err != nil {
+		h.cover.Seal()
 		return nil, err
 	}
 	if h.closing {

@@ -60,19 +60,21 @@ func (r *JoinReservation) chargeFeedback(count *uint8, slots interface {
 	return nil
 }
 
-func (r *JoinReservation) retireFeedback(size uint64) {
+func (r *JoinReservation) retireFeedback(size uint64) bool {
 	cost := joinWire(size)
-	if !(r.gross >= uint64(paidControlReserve)+cost[0]) {
-		return
+	if !(r.gross >= uint64(paidControlReserve)+cost[0]) ||
+		r.gross < r.held[0] || r.gross-r.held[0] < cost[0] {
+		return false
 	}
 	for i, p := range r.parents() {
 		if p.availableLocked() < cost[i+1] {
-			return
+			return false
 		}
 	}
 	if r.feedback.busy >= cost[2] {
 		r.feedback.busy -= cost[2]
 	}
+	return true
 }
 
 func (r *JoinReservation) sealedFeedback() bool {
@@ -92,36 +94,32 @@ func (r *JoinReservation) feedbackProgress(output bool) {
 		if !s.active {
 			continue
 		}
-		if f.grantSeen > s.sendPrev || r.flow[1].position > s.recvPrev {
+		if (f.grantSeen > s.sendPrev || r.flow[1].position > s.recvPrev) && r.retireFeedback(32) {
 			s.active = false
 			f.offers--
-			r.retireFeedback(32)
 		}
 	}
 	for i := range f.grantSlots {
 		s := &f.grantSlots[i]
-		if s.active && r.flow[0].position > s.previous {
+		if s.active && r.flow[0].position > s.previous && r.retireFeedback(24) {
 			s.active = false
 			f.grants--
-			r.retireFeedback(24)
 		}
 	}
 	if output {
 		for i := range f.requestSlots {
 			s := &f.requestSlots[i]
-			if s.active && r.flow[0].position > s.position {
+			if s.active && r.flow[0].position > s.position && r.retireFeedback(16) {
 				s.active = false
 				f.requests--
-				r.retireFeedback(16)
 			}
 		}
 	} else {
 		for i := range f.relaySlots {
 			s := &f.relaySlots[i]
-			if s.active && r.flow[1].position > s.position {
+			if s.active && r.flow[1].position > s.position && r.retireFeedback(16) {
 				s.active = false
 				f.relays--
-				r.retireFeedback(16)
 			}
 		}
 	}
@@ -286,19 +284,17 @@ func (r *JoinReservation) ApplyGrant(end uint64) error {
 		d.allowed = end
 		for i := range r.feedback.grantSlots {
 			s := &r.feedback.grantSlots[i]
-			if s.active && s.end < end {
+			if s.active && s.end < end && r.retireFeedback(24) {
 				s.active = false
 				r.feedback.grants--
-				r.retireFeedback(24)
 			}
 		}
 	} else {
 		for i := range r.feedback.grantSlots {
 			s := &r.feedback.grantSlots[i]
-			if s.active && s.end == end && s.previous == old {
+			if s.active && s.end == end && s.previous == old && r.retireFeedback(24) {
 				s.active = false
 				r.feedback.grants--
-				r.retireFeedback(24)
 				break
 			}
 		}
