@@ -487,6 +487,11 @@ identifies the frame after the opaque Entry debit. The child keeps its local
 data position. The ordinary pending TLS limit is 4,096 B across both directions. The holder
 calls BeginRole after handshake. After OPEN succeeds its caller owns the Lane and joins setup
 before Finish or transfers the original TLS stream into the binding.
+Ordinary Finish preserves unread input. When the unbound setup caller and
+physical reader have both returned, retirement of a child's prepaid 64 KiB
+buffer removes its remaining bytes from the Interior queue and detaches the
+child. A child borrowing the parent's window can keep readable bytes in that
+window until consumption or joined parent close.
 
 The length witnesses use 61,680 B for one child (two 30,840 B buffers), or
 61,836 B for two (15,420 B each at Interior and 30,996 B shared at Entry).

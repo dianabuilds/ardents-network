@@ -446,6 +446,123 @@ func TestJoinLimitNestedClassifiedRetirement(t *testing.T) {
 	}
 }
 
+func TestJoinLimitNestedClassifiedFinishWithUnreadInput(t *testing.T) {
+	for _, parentFirst := range []bool{false, true} {
+		name := "children-first"
+		if parentFirst {
+			name = "parent-first"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := targetFixture(t)
+				const window = uint64(ardp.ForwardingWindow)
+				const baseline = 2 * (window + 16384)
+				const both = baseline + 81968 + 2*327744 + 61836
+				checkBudget := func(bytes uint64, children, channels uint32) {
+					t.Helper()
+					if p.q.used != bytes || p.q.children != children || p.q.channels != channels {
+						t.Fatalf("budget (bytes, children, channels) = (%d, %d, %d), want (%d, %d, %d)",
+							p.q.used, p.q.children, p.q.channels, bytes, children, channels)
+					}
+				}
+				checkBudget(baseline, 1, 2)
+				a, err := p.target(t.Context(), 2, false)
+				requireCover(t, err)
+				t.Cleanup(a.ReleaseJoined)
+				b, err := p.target(t.Context(), 3, false)
+				requireCover(t, err)
+				t.Cleanup(b.ReleaseJoined)
+				checkBudget(both, 5, 4)
+				first, err := a.OpenTarget()
+				requireCover(t, err)
+				t.Cleanup(first.Finish)
+				peerA := <-p.accepted
+				second, err := b.OpenTarget()
+				requireCover(t, err)
+				t.Cleanup(second.Finish)
+				peerB := <-p.accepted
+				const bodyA, bodyB = "window", "private base"
+				if _, err := peerA.Write([]byte(bodyA)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := peerB.Write([]byte(bodyB)); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				checkBudget(both, 5, 4)
+				if p.interior.forwardingLane != first || len(second.input.storage) != 65536 ||
+					first.input.size() != len(bodyA) || second.input.size() != len(bodyB) || p.interior.queued != uint64(len(bodyA)+len(bodyB)) {
+					t.Fatalf("unread input before Finish: first %d, second %d, queued %d", first.input.size(), second.input.size(), p.interior.queued)
+				}
+
+				var returnedWindow uint64
+				if parentFirst {
+					a.Release()
+					b.Release()
+					_ = p.interior.Close()
+					synctest.Wait()
+					returnedWindow = window
+					// Both setup callers still own their Lane even though the
+					// physical parent has joined and cleared its receive queue.
+					checkBudget(both-returnedWindow, 5, 4)
+					if p.interior.queued != 0 || p.interior.live != 0 {
+						t.Fatal("parent close", p.interior.queued, p.interior.live)
+					}
+				}
+				second.Finish()
+				if !parentFirst {
+					checkBudget(both, 5, 4)
+					if second.input.size() != len(bodyB) || p.interior.queued != uint64(len(bodyA)+len(bodyB)) || p.interior.live != 1 {
+						t.Fatal("Finish lost retained input", second.input.size(), p.interior.queued, p.interior.live)
+					}
+				}
+				b.ReleaseJoined()
+				synctest.Wait()
+				checkBudget(both-returnedWindow-327744-15420, 3, 3)
+				if second.input.size() != 0 || p.interior.queued != uint64(first.input.size()) {
+					t.Fatal("retired private base", second.input.size(), p.interior.queued, first.input.size())
+				}
+				if p.interior.lanes[second.id] != nil {
+					t.Fatal("retired child still attached to parent")
+				}
+				first.Finish()
+				if !parentFirst {
+					if first.input.size() != len(bodyA) || p.interior.queued != uint64(len(bodyA)) {
+						t.Fatal("Finish lost parent-funded input", first.input.size(), p.interior.queued)
+					}
+					checkBudget(both-327744-15420, 3, 3)
+				}
+				a.ReleaseJoined()
+				checkBudget(baseline-returnedWindow, 1, 2)
+				if !parentFirst {
+					var one [1]byte
+					n, err := first.Read(one[:])
+					if n != 1 || err != nil || one[0] != bodyA[0] || p.interior.queued != uint64(len(bodyA)-1) {
+						t.Fatal("read from retained parent window", n, err, one, p.interior.queued)
+					}
+				}
+				_ = p.interior.Close()
+				synctest.Wait()
+				checkBudget(baseline-window, 1, 2)
+				if p.interior.queued != 0 || p.interior.live != 0 {
+					t.Fatal("final parent", p.interior.queued, p.interior.live)
+				}
+				spent := [2]uint64{p.interior.used, p.entry.used}
+				first.Finish()
+				second.Finish()
+				a.ReleaseJoined()
+				b.ReleaseJoined()
+				_ = p.interior.Close()
+				synctest.Wait()
+				checkBudget(baseline-window, 1, 2)
+				if [2]uint64{p.interior.used, p.entry.used} != spent {
+					t.Fatal("repeated retirement spent parent allowance")
+				}
+			})
+		})
+	}
+}
+
 func TestJoinLimitNestedClassifiedLastID(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := targetFixture(t)

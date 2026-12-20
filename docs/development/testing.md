@@ -45,7 +45,10 @@ macOS. Channel tests also cover the portable boundary index and queue holds.
 `TestJoinLimitNested` cases drive two real TLS layers over pipes and compare
 the original parent balances with the dedicated data and CREDIT charges.
 `TestJoinLimitNestedClassified` covers prepaid OPEN, parent debits and the
-two-child queue peak with Stock. `TestJoinLimitNestedPair` opens both real
+two-child queue peak with Stock. `TestJoinLimitNestedClassifiedFinishWithUnreadInput`
+leaves bytes in both the parent window and the prepaid child buffer, then
+checks the queue and slot returns with each order of caller Finish and
+parent close. `TestJoinLimitNestedPair` opens both real
 parent layers, then checks the delayed grant, both role orders, simultaneous
 waiting and cancellation on the same ServeLimited pair.
 `TestJoinLimitNestedSiblings` cases exercise two simultaneous children

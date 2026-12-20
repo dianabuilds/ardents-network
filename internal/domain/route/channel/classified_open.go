@@ -286,7 +286,12 @@ func (r *JoinReservation) retireOpening() {
 		}
 		o.closeErr = err
 		if r.nested == nil && o.lane.receiveWindow == Window {
-			o.lane.input = laneInput{}
+			// Ordinary Finish can leave unread bytes in this prepaid base.
+			// Return their queue charge before dropping the joined storage.
+			l := o.lane
+			l.releaseQueuedLocked(uint64(l.input.size()))
+			l.input = laneInput{}
+			r.interior.detachFinishedLaneLocked(l)
 		}
 		o.joined, o.joining = true, false
 		r.releaseJoined()
