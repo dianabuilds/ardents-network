@@ -752,12 +752,14 @@ clean Finish whether the owner returns before or after CLOSE. Independent
 and mixed failures remain in the joined result alongside the peer outcome.
 Once the writer selects ADMIT, peer CLOSE cannot replace ACCEPT. Local
 Finish waits at most one second within the original deadline for that
-reply. If verified ACCEPT and then CLOSE(0) arrive before the original
-ADMIT write returns, the reader stops and leaves completion to that
-writer. Only a successful, still current return installs the increment
-once and completes cleanly. No further output is selected. A failed
-write remains a failure. Cancellation and expiry interrupt work. The holder
-keeps its reservation until the preparation owner and physical I/O have joined.
+reply. If verified ACCEPT and then CLOSE(0) or CLOSE(2) arrive before
+the original ADMIT write returns, the reader stops and leaves the peer
+outcome with that writer. No further output is selected. A successful,
+still current return installs the increment once and reports the same
+EOF or coverage exhaustion as a return before CLOSE. Failure, cancellation
+or expiry prevents installation. Peer exhaustion remains visible alongside
+any such error. The holder keeps its reservation until the preparation
+owner and physical I/O have joined.
 
 The [local pair cases](../../internal/domain/route/join/pairing/refill_limits_test.go)
 start one leg at 627,337 B including 21,129 B setup, leaving the full 606,208 B

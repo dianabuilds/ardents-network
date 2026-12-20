@@ -92,6 +92,11 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 		if h.exhausted {
 			h.err = errors.Join(h.err, ErrJoinCapacity, h.refill.shortage)
 		}
+		// An interrupted ADMIT cannot commit, but its physical failure
+		// or cancellation does not erase verified peer exhaustion.
+		if h.refill.terminal == ErrJoinCapacity && !errors.Is(h.err, ErrJoinCapacity) {
+			h.err = errors.Join(h.err, ErrJoinCapacity)
+		}
 		h.mu.Lock()
 		clear(h.refill.ready)
 		h.refill = limitedRefill{}
@@ -363,15 +368,23 @@ func (h *LimitedJoin) accept(raw []byte) error {
 func (h *LimitedJoin) acceptClose(status byte) {
 	h.closing = true
 	h.stopPreparation()
-	switch {
-	case status == 0 && h.refill.phase == refillCrossed:
-		// ACCEPT is already verified. Only the original writer can
-		// commit the increment and complete the clean terminal.
-		h.refill.phase = refillClosing
-	case status == 0 && h.refill.phase == refillIdle:
-		h.cancel(io.EOF)
-	case status == 2 && h.refill.phase == refillIdle:
-		h.cancel(ErrJoinCapacity)
+	var cause error
+	switch status {
+	case 0:
+		cause = io.EOF
+	case 2:
+		cause = ErrJoinCapacity
+	default:
+		h.cancel(errJoinFrame)
+		return
+	}
+	switch h.refill.phase {
+	case refillIdle:
+		h.cancel(cause)
+	case refillCrossed:
+		// ACCEPT is verified. Only the original writer can commit
+		// the increment before reporting this peer outcome.
+		h.refill.terminal = cause
 	default:
 		h.cancel(errJoinFrame)
 	}

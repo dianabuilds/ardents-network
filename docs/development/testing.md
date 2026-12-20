@@ -92,6 +92,12 @@ late write failure, cancellation, refusal and both deadline bounds.
 the peer's CLOSE(2) outcome before ADMIT selection, including a delayed
 local shortage or independent owner failure. After selection the missing
 ACCEPT remains a failure even with CLOSE(2).
+`TestJoinLimitRefillAcceptedAtExhaustion` exhausts the sender's final
+partial grant after the receiver has processed ACCEPT. For both roles,
+return the receiver's ADMIT write before and after CLOSE(2). Check for
+the same exhaustion, charges of 304,524 and 304,875 B and joined release.
+`TestJoinLimitRefillCrossedClose` also checks that cancellation, expiry
+and write failure preserve exhaustion while preventing late credit.
 A separate Session exchange checks intervening debits, matching ACCEPT and unsolicited
 responses without genuine token presentation. See the [isolated transfer
 boundary](../technical/successor-route-join.md#isolated-transfer-after-pairing).

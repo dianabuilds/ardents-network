@@ -5,7 +5,6 @@ package channel
 import (
 	"context"
 	"errors"
-	"io"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
@@ -64,13 +63,12 @@ func (h *LimitedJoin) writeLimited() error {
 func (h *LimitedJoin) completeLimited(kind uint8, n int) {
 	switch kind {
 	case ardp.KindAdmit:
-		switch h.refill.phase {
-		case refillClosing:
+		if h.refill.phase == refillCrossed {
 			h.installRefill()
-			h.cancel(io.EOF)
-		case refillCrossed:
-			h.installRefill()
-		default:
+			if h.refill.terminal != nil {
+				h.cancel(h.refill.terminal)
+			}
+		} else {
 			h.refill.phase = refillAwaiting
 		}
 		return

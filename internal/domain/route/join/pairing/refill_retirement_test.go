@@ -140,10 +140,7 @@ func peerExhaustion(t *testing.T, sender int, outcome string) {
 	}
 	p, q, legs := openLimitPair(t, limits, funding)
 	x, y := legs[sender], legs[receiver]
-	for range 4 {
-		transferBody(t, x, y, 65520)
-	}
-	transferBody(t, x, y, 21113)
+	transferCoveredRange(t, x, y)
 	if n, err := x.stream.Write([]byte{1}); n != 0 || !errors.Is(err, framing.ErrJoinCapacity) {
 		t.Fatal("sender exhaustion", n, err)
 	}
@@ -188,6 +185,75 @@ func peerExhaustion(t *testing.T, sender int, outcome string) {
 		assertInitialBudget(t, l.queue, 327744)
 	}
 	assertInitialBudget(t, q, 262208)
+}
+
+func transferCoveredRange(t *testing.T, x, y *limitLeg) {
+	t.Helper()
+	for range 4 {
+		transferBody(t, x, y, 65520)
+	}
+	transferBody(t, x, y, 21113)
+}
+
+// The receiver has seen ACCEPT on its own account. The sender has no
+// purchase permission and exhausts the last partial grant on its side.
+func TestJoinLimitRefillAcceptedAtExhaustion(t *testing.T) {
+	for sender := range 2 {
+		for _, early := range []bool{true, false} {
+			t.Run(fmt.Sprintf("sender%d/returnFirst=%t", sender, early), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					receiver := 1 - sender
+					limits, funding, f := localFunding(receiver)
+					limits[sender], limits[receiver] = smallSide, (16<<20)+21129
+					p, q, legs := openLimitPair(t, limits, funding)
+					x, y := legs[sender], legs[receiver]
+					side := p.entries[[32]byte{4}].sides[receiver]
+					transferCoveredRange(t, x, y)
+					release := make(chan struct{})
+					y.holder.returnAdmit = release
+					close(f.mark)
+					close(f.spend)
+					synctest.Wait()
+					if len(y.holder.kinds(2)) != 1 || len(y.relay.kinds(5)) != 1 || side.limit != limits[receiver]+(32<<20) {
+						t.Fatal("missing receiver exchange")
+					}
+					if early {
+						close(release)
+						synctest.Wait()
+					}
+					if n, err := x.stream.Write([]byte{1}); n != 0 || !errors.Is(err, framing.ErrJoinCapacity) {
+						t.Fatal("sender exhaustion", n, err)
+					}
+					synctest.Wait()
+					if got := y.relay.kinds(9); len(got) != 1 || got[0][16] != 2 {
+						t.Fatal("missing CLOSE(2)")
+					}
+					if !early {
+						assertInitialBudget(t, y.queue, 0)
+						close(release)
+					}
+					for i, l := range legs {
+						<-l.joined
+						used, err := l.stream.Wait()
+						want := uint64(304524)
+						if i == receiver {
+							want = 304483 + 371 + 21
+						}
+						if !framing.OnlyCancellation(err, framing.ErrJoinCapacity) ||
+							used != want || l.charged != want || 617+l.holder.cost()+l.relay.cost() != want {
+							t.Fatal("terminal", i, err, used, l.charged, want)
+						}
+						l.cap.Release()
+						assertInitialBudget(t, l.queue, 327744)
+					}
+					if f.marks != 1 || f.spends != 1 || len(p.entries) != 0 {
+						t.Fatal("repeated exchange or retained pair")
+					}
+					assertInitialBudget(t, q, 262208)
+				})
+			})
+		}
+	}
 }
 
 // One covered byte and two EOFs need no purchase. Finish from either holder

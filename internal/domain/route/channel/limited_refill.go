@@ -31,7 +31,6 @@ const (
 	refillWriting
 	refillAwaiting
 	refillCrossed
-	refillClosing
 )
 
 // One prepaid exchange, never rearmed. All transitions use LimitedJoin.mu.
@@ -43,6 +42,7 @@ type limitedRefill struct {
 	phase    refillPhase
 	ready    []byte
 	shortage error
+	terminal error // verified CLOSE after ACCEPT, before ADMIT returns
 }
 
 // Only actual ciphertext work can enter here. The writer charges at
@@ -216,7 +216,7 @@ func (h *LimitedJoin) refillLive() error {
 	if err := context.Cause(h.ctx); err != nil {
 		return err
 	}
-	if h.closing && h.refill.phase != refillClosing {
+	if h.closing && h.refill.terminal == nil {
 		return errJoinFrame
 	}
 	now := time.Now()

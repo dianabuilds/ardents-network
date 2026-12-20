@@ -154,10 +154,21 @@ func TestJoinLimitRefillThreshold(t *testing.T) {
 	})
 }
 
-// The reader has verified ACCEPT and then CLOSE(0). Only the writer can
+// The reader has verified ACCEPT and then CLOSE. Only the writer can
 // still prove successful output. Its original lifetime and failures apply.
 func TestJoinLimitRefillCrossedClose(t *testing.T) {
-	for _, outcome := range []string{"early", "late", "failure", "cancel", "deadline", "tail", "refused"} {
+	checkCrossedClose(t, 0, io.EOF)
+	t.Run("exhausted", func(t *testing.T) {
+		checkCrossedClose(t, 2, ErrJoinCapacity)
+	})
+}
+
+func checkCrossedClose(t *testing.T, terminal byte, cause error) {
+	outcomes := []string{"early", "late", "failure", "cancel", "deadline", "tail"}
+	if terminal == 0 {
+		outcomes = append(outcomes, "refused")
+	}
+	for _, outcome := range outcomes {
 		t.Run(outcome, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a, b := net.Pipe()
@@ -195,7 +206,7 @@ func TestJoinLimitRefillCrossedClose(t *testing.T) {
 				if h.limit != initial || h.refill.phase != refillCrossed {
 					t.Fatal("premature credit")
 				}
-				status := byte(0)
+				status := terminal
 				switch outcome {
 				case "early":
 					close(w.release)
@@ -243,11 +254,14 @@ func TestJoinLimitRefillCrossedClose(t *testing.T) {
 					t.Fatal("verified CLOSE rejected", err)
 				}
 				if wantErr == nil {
-					if !OnlyCancellation(err, io.EOF) || h.limit != initial+(32<<20) {
+					if !OnlyCancellation(err, cause) || h.limit != initial+(32<<20) {
 						t.Fatal("lost settled exchange", err, h.limit)
 					}
 				} else if !errors.Is(err, wantErr) || errors.Is(err, io.EOF) || h.limit != initial {
 					t.Fatal("lost failure or late credit", err, h.limit)
+				}
+				if status == 2 && !errors.Is(err, ErrJoinCapacity) {
+					t.Fatal("lost peer exhaustion", err)
 				}
 				if outcome == "tail" && !errors.Is(<-done, wantErr) {
 					t.Fatal("Finish lost deadline")
