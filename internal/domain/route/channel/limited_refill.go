@@ -5,6 +5,7 @@ package channel
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -33,8 +34,10 @@ const (
 	refillCrossed
 )
 
-// One prepaid exchange, never rearmed. All transitions use LimitedJoin.mu.
-// Consume present once. Idle with no callback cannot start another attempt.
+// One live prepaid exchange per account, rearmed after a successful
+// exchange for future actual work. All transitions use LimitedJoin.mu.
+// present supplies a fresh token for each attempt; a definitive shortage
+// halts further preparation without retry.
 type limitedRefill struct {
 	present  LimitedPresentation
 	stop     context.CancelFunc
@@ -43,19 +46,21 @@ type limitedRefill struct {
 	ready    []byte
 	shortage error
 	terminal error // verified CLOSE after ACCEPT, before ADMIT returns
+	halted   bool  // terminal seal or definitive shortage: never rearm
 }
 
 // Only actual ciphertext work can enter here. The writer charges at
 // selection, so gross already excludes the selected frame exactly once.
 func (h *LimitedJoin) prepareRefill() {
 	r := &h.refill
-	if r.present == nil || h.limit-h.used >= joinWatermark || h.closing || h.ctx.Err() != nil {
+	if r.present == nil || r.phase != refillIdle || r.halted ||
+		h.limit-h.used >= joinWatermark || h.closing || h.ctx.Err() != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
 	r.stop = cancel
 	present := r.present
-	r.present, r.phase = nil, refillPreparing
+	r.phase = refillPreparing
 	h.workers.Go(func() {
 		defer cancel()
 		if err := h.prepareAdmit(ctx, present); err != nil {
@@ -115,7 +120,7 @@ func (h *LimitedJoin) prepareAdmit(ctx context.Context, present LimitedPresentat
 		if !shortage {
 			return err
 		}
-		h.refill.shortage, h.refill.phase = err, refillIdle
+		h.refill.shortage, h.refill.phase, h.refill.halted = err, refillIdle, true
 	} else {
 		if len(token) != 354 {
 			return errJoinFrame
@@ -165,7 +170,14 @@ func (h *LimitedJoin) awaitingAccept() bool {
 
 func (h *LimitedJoin) acceptRefill(raw []byte) error {
 	status, window, err := ardp.DecodeAcceptFrame(ardp.Frame{Kind: ardp.KindAccept, Body: raw[ardp.HeaderSize:]})
-	if err != nil || status != 0 || window != Window || h.limit > limitedIncrement || h.closing {
+	if err != nil || status != 0 || window != Window || h.closing {
+		return errJoinFrame
+	}
+	// At the ADMIT position the old balance was a positive remainder of at
+	// most 32 MiB. Intervening debits only reduce it; the matching ACCEPT
+	// installs one increment only while the resulting balance is at most
+	// 64 MiB.
+	if h.used > h.limit || h.limit-h.used > limitedIncrement || h.limit > math.MaxUint64-limitedIncrement {
 		return errJoinFrame
 	}
 	if err := h.refillLive(); err != nil {
@@ -193,8 +205,10 @@ func (h *LimitedJoin) installRefill() {
 
 // Both terminal paths can discard preparation up to writer selection.
 // The original worker stays in the physical join even after cancellation.
+// No new preparation is rearmed after either terminal path.
 func (h *LimitedJoin) stopPreparation() {
 	r := &h.refill
+	r.halted = true
 	if r.phase == refillPreparing {
 		r.stop()
 		clear(r.ready)

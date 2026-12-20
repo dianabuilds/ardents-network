@@ -171,20 +171,30 @@ func (p *nestedTransferPeak) observe(s channel.JoinFeedbackSnapshot) {
 	}
 }
 
-func (p *nestedTransferPeak) check(t *testing.T, leg, kind int) {
+func (p *nestedTransferPeak) checkBounds(t *testing.T, leg, kind int) {
 	t.Helper()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.samples == 0 {
 		t.Fatal("no live samples", leg, kind)
 	}
-	if p.busy > 8<<10 || p.protected < 16<<10 || !p.allKinds {
-		t.Fatalf("leg %d view %d busy/floor/all %d/%d/%t", leg, kind, p.busy, p.protected, p.allKinds)
+	if p.busy > 8<<10 || p.protected < 16<<10 {
+		t.Fatalf("leg %d view %d busy/floor %d/%d", leg, kind, p.busy, p.protected)
 	}
 	for d := range 2 {
 		if p.offers[d] > 12 || p.grants[d] > 12 || p.demands[d] > 12 {
 			t.Fatalf("leg %d view %d peak slots %v/%v/%v", leg, kind, p.offers, p.grants, p.demands)
 		}
+	}
+}
+
+func (p *nestedTransferPeak) check(t *testing.T, leg, kind int) {
+	t.Helper()
+	p.checkBounds(t, leg, kind)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.allKinds {
+		t.Fatalf("leg %d view %d missing control classes", leg, kind)
 	}
 }
 

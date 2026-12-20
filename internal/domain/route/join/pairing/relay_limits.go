@@ -25,6 +25,8 @@ type limitRelay struct {
 	outputToken                    framing.JoinControlToken
 	requested, relayed             bool
 	accepting                      bool
+	refillTokens                   [refillTokenHistory][32]byte
+	refillNext, refillCount        uint8
 	wake                           chan struct{}
 }
 
@@ -356,6 +358,11 @@ func (s *joinSide) outputLimited(peer *joinSide, raw []byte) error {
 	out := framing.WriteRelayedJoinFrame(s.conn, raw)
 	p.owner.mu.Lock()
 	s.activeKind = 0
+	if kind == ardp.KindAccept {
+		// The serialized response has returned from physical output; only
+		// now can this side admit another lane-zero refill.
+		s.cancelRefill = nil
+	}
 	tok = s.transfer.outputToken
 	s.transfer.outputToken = framing.JoinControlToken{}
 	if out.Unstarted() {

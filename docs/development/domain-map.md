@@ -525,7 +525,8 @@ framing budget with its existing staging and room for maximum nested output.
 For live paid output, JOIN starts its original funding attempt at the
 low-water threshold. The framing writer holds paid wire charges on the exact
 nested Forwarding lanes before emitting a JOIN frame. Rendezvous retains and
-joins one refill worker per side, while the physical pumps forward paid bytes.
+joins refill workers, with at most one live exchange per side, while the physical
+pumps forward paid bytes.
 
 ## Node composition: original lifetime boundary
 

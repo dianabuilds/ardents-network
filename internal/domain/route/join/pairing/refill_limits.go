@@ -4,33 +4,47 @@ package pairing
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"math"
 
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
 
-const refillIncrement = 32 << 20
+const (
+	refillIncrement    = 32 << 20
+	refillTokenHistory = 16
+)
+
+var errRefillTokenReplay = errors.New("route JOIN refill token replay")
 
 func (s *joinSide) canRefill() bool {
 	p := s.pair
 	p.owner.mu.Lock()
 	defer p.owner.mu.Unlock()
-	return !p.sealed && s.refill != nil && s.currentCaller() == nil
+	return !p.sealed && s.refill != nil && s.cancelRefill == nil && s.currentCaller() == nil
 }
 
-// Under the pair lock, immediately after charging the whole ADMIT. Consume
-// the only callback before allowing another header. The pump stays free to
-// process paid traffic while the receiving owner reserves and spends.
+// Under the pair lock, immediately after charging the whole ADMIT. One live
+// attempt owns cancelRefill until its ACCEPT physically completes. The pump
+// stays free to process paid traffic while the receiving owner spends.
 func (s *joinSide) beginLimitedRefill(peer *joinSide, token []byte) error {
 	p := s.pair
-	remaining := s.limit - s.used
-	if s.refill == nil || remaining == 0 || remaining > refillIncrement ||
+	if s.refill == nil || s.cancelRefill != nil || s.limit < s.used ||
 		s.transfer.cover.Protected < initialFloor+21 {
 		return errInitialCover
 	}
+	remaining := s.limit - s.used
+	if remaining == 0 || remaining > refillIncrement {
+		return errInitialCover
+	}
+	if s.transfer.seenRefillToken(token) {
+		return errRefillTokenReplay
+	}
 	ctx, cancel := context.WithDeadline(s.ctx, s.hello.Deadline)
 	refill := s.refill
-	s.refill, s.cancelRefill = nil, cancel
+	s.cancelRefill = cancel
+	s.transfer.rememberRefillToken(token)
 	copyToken := append([]byte(nil), token...)
 	p.refills.Go(func() {
 		defer cancel()
@@ -38,13 +52,37 @@ func (s *joinSide) beginLimitedRefill(peer *joinSide, token []byte) error {
 		err := s.completeLimitedRefill(ctx, peer, refill, remaining, copyToken)
 		p.owner.mu.Lock()
 		defer p.owner.mu.Unlock()
-		s.cancelRefill = nil
+		if err != nil || p.sealed {
+			s.cancelRefill = nil
+		}
 		if err != nil && !(p.sealed && framing.OnlyCancellation(err, ctx.Err())) {
 			p.refillErr = errors.Join(p.refillErr, err)
 			p.sealLocked(err)
 		}
 	})
 	return nil
+}
+
+// Keep a fixed-size token-digest history under the pair lock. Durable
+// single-use presentation remains with the receiving Admission owner; this
+// local profile refuses an exact replay before another spend attempt.
+func (d *limitRelay) seenRefillToken(token []byte) bool {
+	digest := sha256.Sum256(token)
+	for i := range int(d.refillCount) {
+		if d.refillTokens[i] == digest {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *limitRelay) rememberRefillToken(token []byte) {
+	digest := sha256.Sum256(token)
+	d.refillTokens[d.refillNext] = digest
+	d.refillNext = (d.refillNext + 1) % refillTokenHistory
+	if d.refillCount < refillTokenHistory {
+		d.refillCount++
+	}
 }
 
 func (s *joinSide) completeLimitedRefill(ctx context.Context, peer *joinSide, refill Refill, remaining uint64, token []byte) error {
@@ -66,15 +104,21 @@ func (s *joinSide) completeLimitedRefill(ctx context.Context, peer *joinSide, re
 	}
 	// The returned balance belongs to the ADMIT position, never today's
 	// debit counter. Preserve intervening input, output and all holds.
-	if allowance != remaining+refillIncrement || s.limit > refillIncrement {
+	// The old remainder is positive and at most 32 MiB; one increment
+	// leaves a resulting balance of at most 64 MiB.
+	if allowance != remaining+refillIncrement || s.limit < s.used ||
+		s.limit > math.MaxUint64-refillIncrement || s.limit-s.used > refillIncrement {
 		return errInitialCover
 	}
-	s.limit += refillIncrement
+	newLimit := s.limit + refillIncrement
+	oldEnd := s.transfer.cover.End
 	for i := range 2 {
-		if err := s.transfer.cover.Restore(i, s.limit-s.used, false); err != nil {
-			return err
+		if err := s.transfer.cover.Restore(i, newLimit-s.used, false); err != nil {
+			s.transfer.cover.End = oldEnd
+			return errInitialCover
 		}
 	}
+	s.limit = newLimit
 	s.transfer.accepting = true
 	s.signalLimits()
 	peer.signalLimits()

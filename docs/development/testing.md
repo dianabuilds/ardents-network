@@ -104,11 +104,36 @@ zero, one or all 65,552 B emitted from the selected frame.
 `TestJoinLimitLateUnstartedRelay` expires the lower Lane before BYTES
 or CLOSE starts and holds physical Close through the accounting check.
 Run `go test -race -tags join_limits -shuffle=on -count=30 -run '^TestJoinLimitRefill' ./internal/domain/route/channel ./internal/domain/route/join/pairing`
-for the [single paid exchange](../technical/successor-route-join.md#one-isolated-refill-on-the-original-side).
+for the [repeatable refill cycle](../technical/successor-route-join.md#repeatable-isolated-refill-on-the-original-side).
 Delay the original ACCEPT and then the grant with each role and each low
 side, on pipes and nested TLS. Include traffic in both directions during
 preparation, demand crossing the reply, shortage, duplicate frames, wrong
 balances, expiry, cancellation and held physical completion.
+`TestJoinLimitRefillCycle` and `TestJoinLimitRefillCycleNested` drive at
+least two sequential successful exchanges per side in both directions and
+both starting orders, on pipes and both nested TLS levels, with fresh tokens
+and exact per-frame debits, balances, `Wait` and returned reservations. The
+cycle checks also live sample holder and relay views for more than twelve
+offer/grant control cycles, reused slots bounded by twelve per class and
+direction, busy coverage at most 8 KiB and the protected 16 KiB floor.
+`TestJoinLimitRefillSimultaneous` and its nested variant keep both sides and
+directions short at once while independently holding presentation, spend,
+ACCEPT and grant, with intervening traffic and a delayed grant.
+`TestJoinLimitRefillExhaustionAfterSuccess` proves a definitive shortage
+after one successful refill is retained without retry, allows the smaller
+reduced extension, retires with CLOSE(2) and its original cause and returns
+every reservation for both low sides.
+`TestJoinLimitRefillSecondExchangeFailures` covers owner refusal, wrong and
+insufficient returned balances, replayed token after rearm, duplicate or
+invalid replies, peer CLOSE while awaiting ACCEPT, cancellation, deadline,
+Finish, crossing ACCEPT with late write failure and partial or held physical
+writes; the first increment and already charged bytes stay intact, each side
+keeps independent errors and all resources return.
+`TestJoinLimitRefillRearm` checks the holder's rearm after a successful
+exchange: a second exchange with a fresh token, crossing ACCEPT with late
+write failure, partial and held second ADMIT writes, wrong ACCEPT status and
+window, peer CLOSE(0/1/2) while awaiting ACCEPT and duplicate ACCEPT while
+idle. Each case compares both views' exact charges and returns the queue.
 `TestJoinLimitRefillPaidFinish` crosses both low sides with both Finish
 initiators after one paid byte and both EOFs. Check clean completion for
 shortage before, during and after Finish, retention of independent errors

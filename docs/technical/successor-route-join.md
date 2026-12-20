@@ -756,41 +756,59 @@ coverage at most 8 KiB and the protected 16 KiB floor. The cases match every
 JOIN, Interior and Entry debit to the actual frames, preserve a live sibling,
 and return all installed reservations, queue capacity and shared slots.
 
-### One isolated refill on the original side
+### Repeatable isolated refill on the original side
 
 After pairing, the [holder](../../internal/domain/route/channel/limited_refill.go)
 and [Rendezvous](../../internal/domain/route/join/pairing/refill_limits.go)
-can each receive one operation bound to that same admitted stream. A small
-installed balance alone supplies no purchase permission. The holder starts
-preparation only for actual work below 16 MiB, counting selected output once.
-A definitive local shortage before presentation leaves the covered range
-usable and permits a smaller answer on demand. Neither outcome permits retry.
+can each receive one live operation at a time, bound to that same admitted
+stream and rearmed after each successful exchange for future actual work. A
+small installed balance alone supplies no purchase permission. The holder
+starts preparation only for actual work below 16 MiB, counting selected output
+once. A definitive local shortage before presentation leaves the covered range
+usable and permits a smaller answer on demand; it halts further preparation
+without retry. Local Finish and every verified peer CLOSE also halt new
+preparation. `present` remains the owner's callback and must supply a fresh
+token for each attempt. At Rendezvous the pair lock remembers a fixed
+16-entry SHA-256 history of used refill tokens and rejects an exact replay
+before calling the spend callback; durable single-use presentation remains
+with the receiving Admission owner.
 
 Lane zero uses the existing class-2 ADMIT and successful ACCEPT with the
 original 65,536 value. The 371 B request leaves a positive old remainder of
-at most 32 MiB. The receiving owner must return that exact remainder plus
-32 MiB. Both views retain intervening charges and promises. The 21 B reply
-converts protected control once. At Interior and Entry the exchange costs
-468 and 544 B respectively, before separate CREDIT. No position advances.
-The holder requires both successful physical output and its matching live
-reply, in either completion order. A missing, unsolicited or invalid reply
-retires the channel. Local Finish and every verified peer CLOSE cancel
-unselected preparation and discard any unsent token. Before ADMIT selection,
-peer CLOSE(2) retains the coarse coverage exhaustion outcome even when the
-local preparation owner returns later. On fully paid work, the preparation's
-own cancellation or a definitive local shortage without a token permits a
-clean Finish whether the owner returns before or after CLOSE. Independent
-and mixed failures remain in the joined result alongside the peer outcome.
-Once the writer selects ADMIT, peer CLOSE cannot replace ACCEPT. Local
-Finish waits at most one second within the original deadline for that
-reply. If verified ACCEPT and then CLOSE(0) or CLOSE(2) arrive before
-the original ADMIT write returns, the reader stops and leaves the peer
-outcome with that writer. No further output is selected. A successful,
-still current return installs the increment once and reports the same
-EOF or coverage exhaustion as a return before CLOSE. Failure, cancellation
-or expiry prevents installation. Peer exhaustion remains visible alongside
-any such error. The holder keeps its reservation until the preparation
-owner and physical I/O have joined.
+at most 32 MiB at its accounting position; the receiving owner must return
+that exact remainder plus 32 MiB, and the resulting balance is at most
+64 MiB. Both views retain intervening charges, positions and promises; no
+spent or held byte is returned. The 21 B reply converts protected control
+once. At Interior and Entry the exchange costs 468 and 544 B respectively,
+before separate CREDIT. No position advances. Only one exchange may be live
+per account: the holder requires `refillIdle` before preparation and returns
+there only after installing the increment; Rendezvous keeps `cancelRefill`
+until the ACCEPT physically completes, so the next ADMIT is possible only
+after that output returns. The holder requires both successful physical
+output and its matching live reply, in either completion order. A missing,
+unsolicited or invalid reply retires the channel.
+
+Every accepted exchange adds exactly 32 MiB and leaves the account ready for
+the next preparation after real work again falls below the 16 MiB watermark.
+Peer CLOSE(0/1/2) or a reply arriving before a selected ADMIT's ACCEPT cannot
+replace that ACCEPT. Before ADMIT selection, peer CLOSE(2) retains the coarse
+coverage exhaustion outcome even when the local preparation owner returns
+later. On fully paid work, the preparation's own cancellation or a definitive
+local shortage without a token permits a clean Finish whether the owner
+returns before or after CLOSE. Independent and mixed failures remain in the
+joined result alongside the peer outcome. Once the writer selects ADMIT, peer
+CLOSE cannot replace ACCEPT. Local Finish waits at most one second within the
+original deadline for that reply. If verified ACCEPT and then CLOSE(0) or
+CLOSE(2) arrive before the original ADMIT write returns, the reader stops and
+leaves the peer outcome with that writer. No further output is selected. A
+successful, still current return installs the increment once and reports the
+same EOF or coverage exhaustion as a return before CLOSE. Failure, wrong or
+insufficient balance, token replay, duplicate reply while no exchange is
+awaiting, cancellation, expiry or an unstarted, partial, held or ambiguous
+write prevents installation; the first increment and all already charged
+bytes stay intact. Peer exhaustion remains visible alongside any such error.
+The holder keeps its reservation until the preparation owner and physical I/O
+have joined.
 
 The [local pair cases](../../internal/domain/route/join/pairing/refill_limits_test.go)
 start one leg at 627,337 B including 21,129 B setup, leaving the full 606,208 B
@@ -801,6 +819,28 @@ right. The other side and both parents have full initial coverage. Four
 restore after each two. The low holder must wait for ACCEPT. Its new offer
 and the two restored local ends permit the intersection at 524,288 B.
 Only the lane-1 grant releases the writer. No Connection ACK participates.
+`TestJoinLimitRefillCycle` and `TestJoinLimitRefillCycleNested` carry 9 MiB
+in each direction on pipes and both nested TLS levels in both starting
+orders, reach at least two sequential successful exchanges per side and
+check every balance, remainder, debit, `Wait` and returned reservation.
+`TestJoinLimitRefillSimultaneous` and its nested variant hold presentation,
+spend, ACCEPT and grant independently while both sides and directions run
+short and cross traffic during preparation and exchange. After the first
+success, `TestJoinLimitRefillExhaustionAfterSuccess` proves retained
+definitive shortage without retry, the smaller reduced extension,
+CLOSE(2), the preserved cause and exact returned resources.
+`TestJoinLimitRefillSecondExchangeFailures` and
+`TestJoinLimitRefillRearm` cover, after a successful exchange, owner refusal,
+wrong or insufficient balance, token replay, duplicate or invalid replies,
+peer CLOSE(0/1/2) while awaiting ACCEPT, cancellation, deadline, Finish,
+crossing ACCEPT with late write failure, and partial or held physical writes
+on both holder and Rendezvous views; no case installs an extra increment,
+each view delta is exact for injected or unreceived bytes and independent
+errors stay joined. The same cycle tests extend the T4.5 interaction: more
+than twelve offer and grant cycles reuse slots with live holder and relay
+peaks bounded by twelve slots, busy coverage at most 8 KiB and the protected
+16 KiB floor, while every JOIN, Interior and Entry debit and returned
+reservation matches the actual frames.
 
 The inputs to presentation and receiving are local test data. Durable
 marking, verification, provider reservation, spend and Grant custody stay

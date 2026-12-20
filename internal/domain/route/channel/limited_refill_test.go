@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -350,6 +352,535 @@ func TestJoinLimitRefillFinish(t *testing.T) {
 				}
 				if !errors.Is(err, io.EOF) || used != want || q.used != 0 {
 					t.Fatal("finish", err, used)
+				}
+			})
+		})
+	}
+}
+
+type holderAdmitGate struct {
+	net.Conn
+	mu     sync.Mutex
+	admits int
+	hook   func(net.Conn, []byte, int) (int, error)
+}
+
+func (c *holderAdmitGate) Write(b []byte) (int, error) {
+	if len(b) >= 7 && b[6] == ardp.KindAdmit {
+		c.mu.Lock()
+		c.admits++
+		n := c.admits
+		c.mu.Unlock()
+		if c.hook != nil {
+			return c.hook(c.Conn, b, n)
+		}
+	}
+	return c.Conn.Write(b)
+}
+
+// wirePeer owns the opposite end of a holder's local pipe. It answers offered
+// coverage with grants and admits with ACCEPT unless a scenario replaces the
+// second response. Every frame byte read and successfully written is counted
+// so holder and peer accounting views can be compared exactly.
+type wirePeer struct {
+	conn      net.Conn
+	writeMu   sync.Mutex
+	offered   uint64
+	granted   uint64
+	received  int
+	recvBytes uint64
+	sentBytes uint64
+	admits    [][]byte
+	accepts   int
+	eofs      int
+	closes    []byte
+	bad       bool
+	err       error
+	done      chan struct{}
+	onAdmit   func(*wirePeer, int, []byte) error
+}
+
+func (p *wirePeer) readFrame() (byte, uint32, []byte, error) {
+	var header [16]byte
+	n, err := io.ReadFull(p.conn, header[:])
+	p.recvBytes += uint64(n)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	if string(header[:4]) != "ARDP" || binary.BigEndian.Uint16(header[4:6]) != 3 || header[7] != 0 {
+		return 0, 0, nil, errors.New("unexpected wire header")
+	}
+	length := binary.BigEndian.Uint32(header[12:16])
+	if length > 65536 {
+		return 0, 0, nil, errors.New("oversized wire frame")
+	}
+	body := make([]byte, length)
+	n, err = io.ReadFull(p.conn, body)
+	p.recvBytes += uint64(n)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	return header[6], binary.BigEndian.Uint32(header[8:12]), body, nil
+}
+
+func (p *wirePeer) write(raw []byte) error {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	n, err := p.conn.Write(raw)
+	if err == nil && n == len(raw) {
+		p.sentBytes += uint64(n)
+	}
+	if err == nil && n != len(raw) {
+		err = io.ErrShortWrite
+	}
+	return err
+}
+
+func (p *wirePeer) grant(end uint64) error {
+	raw := binary.BigEndian.AppendUint64([]byte("ARDP\x00\x03\x0f\x00\x00\x00\x00\x01\x00\x00\x00\x08"), end)
+	return p.write(raw)
+}
+
+func (p *wirePeer) accept(status byte, window uint32) error {
+	body := make([]byte, 5)
+	body[0] = status
+	if status == 0 {
+		binary.BigEndian.PutUint32(body[1:], window)
+	}
+	raw, err := ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindAccept, Lane: 0, Body: body})
+	if err != nil {
+		return err
+	}
+	if err := p.write(raw); err != nil {
+		return err
+	}
+	p.accepts++
+	return nil
+}
+
+func (p *wirePeer) closeFrame(status byte) error {
+	raw, err := ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{status}})
+	if err != nil {
+		return err
+	}
+	return p.write(raw)
+}
+
+func (p *wirePeer) eofFrame() error {
+	raw, err := ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindEOF, Lane: 1})
+	if err != nil {
+		return err
+	}
+	return p.write(raw)
+}
+
+func runWirePeer(p *wirePeer) {
+	defer close(p.done)
+	for {
+		kind, lane, body, err := p.readFrame()
+		if err != nil {
+			p.err = err
+			return
+		}
+		switch kind {
+		case ardp.KindBytes:
+			if lane != 1 || len(body) == 0 {
+				p.err = errors.New("unexpected BYTES shape")
+				return
+			}
+			for _, c := range body {
+				if c != byte(p.received/65520+1) {
+					p.bad = true
+				}
+				p.received++
+			}
+		case 14:
+			if lane != 1 || len(body) != 16 {
+				p.err = errors.New("unexpected OFFER shape")
+				return
+			}
+			send := binary.BigEndian.Uint64(body[:8])
+			if send > p.offered {
+				p.offered = send
+			}
+			if send > p.granted {
+				p.granted = send
+				if err := p.grant(send); err != nil {
+					p.err = err
+					return
+				}
+			}
+		case 16:
+			if lane != 1 || len(body) != 0 {
+				p.err = errors.New("unexpected DEMAND shape")
+				return
+			}
+			if err := p.grant(p.offered); err != nil {
+				p.err = err
+				return
+			}
+		case ardp.KindAdmit:
+			if lane != 0 || len(body) != 355 || body[0] != 2 {
+				p.err = errors.New("unexpected ADMIT shape")
+				return
+			}
+			p.admits = append(p.admits, bytes.Clone(body))
+			if p.onAdmit != nil {
+				if err := p.onAdmit(p, len(p.admits), body); err != nil {
+					p.err = err
+					return
+				}
+			} else if err := p.accept(0, Window); err != nil {
+				p.err = err
+				return
+			}
+		case ardp.KindEOF:
+			if lane != 1 || len(body) != 0 {
+				p.err = errors.New("unexpected EOF shape")
+				return
+			}
+			p.eofs++
+		case ardp.KindClose:
+			if lane != 1 || len(body) != 1 {
+				p.err = errors.New("unexpected CLOSE shape")
+				return
+			}
+			p.closes = append(p.closes, body[0])
+			if err := p.closeFrame(body[0]); err != nil {
+				p.err = err
+				return
+			}
+		default:
+			p.err = errors.New("unexpected wire frame")
+			return
+		}
+	}
+}
+
+// After one successful exchange the holder rearms. A second sequential
+// exchange installs exactly one more 32 MiB increment with fresh tokens and
+// full accounting. Failures of the second exchange never install a second
+// increment and preserve every already charged byte and the returned queue.
+func TestJoinLimitRefillRearm(t *testing.T) {
+	for _, scenario := range []string{
+		"success", "crossing-failure", "partial", "held",
+		"wrong-status", "wrong-window", "close-0", "close-1", "close-2",
+		"duplicate-accept",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const initial = uint64(21129 + 606208)
+				const firstLimit = initial + (32 << 20)
+				const secondLimit = firstLimit + (32 << 20)
+				local, peerConn := net.Pipe()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				budget := NewBudget(327744)
+				var gate *holderAdmitGate
+				var written, releaseCh chan struct{}
+				var releaseOnce sync.Once
+				release := func() {
+					releaseOnce.Do(func() {
+						if releaseCh != nil {
+							close(releaseCh)
+						}
+					})
+				}
+				if scenario == "crossing-failure" || scenario == "partial" || scenario == "held" {
+					gate = &holderAdmitGate{Conn: local}
+					local = gate
+					releaseCh = make(chan struct{})
+					switch scenario {
+					case "crossing-failure":
+						written = make(chan struct{})
+						gate.hook = func(conn net.Conn, b []byte, n int) (int, error) {
+							if n != 2 {
+								return conn.Write(b)
+							}
+							m, err := conn.Write(b)
+							close(written)
+							<-releaseCh
+							if err != nil {
+								return m, err
+							}
+							return m, io.ErrShortWrite
+						}
+					case "partial":
+						gate.hook = func(conn net.Conn, b []byte, n int) (int, error) {
+							if n != 2 {
+								return conn.Write(b)
+							}
+							half := len(b) / 2
+							m, err := conn.Write(b[:half])
+							if err != nil {
+								return m, err
+							}
+							return m, io.ErrShortWrite
+						}
+					case "held":
+						gate.hook = func(conn net.Conn, b []byte, n int) (int, error) {
+							if n != 2 {
+								return conn.Write(b)
+							}
+							return 0, io.ErrClosedPipe
+						}
+					}
+				}
+				presented2 := make(chan struct{}, 1)
+				presentGate := make(chan struct{})
+				var presentOnce sync.Once
+				releasePresent := func() { presentOnce.Do(func() { close(presentGate) }) }
+				defer releasePresent()
+				var tokens [][]byte
+				marks := 0
+				gated := scenario != "success" && scenario != "duplicate-accept"
+				present := func(ctx context.Context) ([]byte, error) {
+					marks++
+					token := make([]byte, 354)
+					token[0] = byte(marks)
+					token[353] = byte(marks)
+					tokens = append(tokens, bytes.Clone(token))
+					if gated && marks == 2 {
+						presented2 <- struct{}{}
+						select {
+						case <-presentGate:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					}
+					return token, nil
+				}
+				h := openHolderFunding(t, ctx, local, peerConn, initial, budget, present)
+				p := &wirePeer{conn: peerConn, done: make(chan struct{})}
+				if scenario == "wrong-status" || scenario == "wrong-window" ||
+					scenario == "close-0" || scenario == "close-1" || scenario == "close-2" {
+					p.onAdmit = func(p *wirePeer, n int, body []byte) error {
+						if n == 1 {
+							return p.accept(0, Window)
+						}
+						switch scenario {
+						case "wrong-status":
+							return p.accept(1, 0)
+						case "wrong-window":
+							return p.accept(0, Window+1)
+						case "close-0":
+							return p.closeFrame(0)
+						case "close-1":
+							return p.closeFrame(1)
+						default:
+							return p.closeFrame(2)
+						}
+					}
+				}
+				go runWirePeer(p)
+				defer func() { <-p.done }()
+				defer release()
+				defer func() { _ = peerConn.Close() }()
+				var crossedErr chan error
+				abort := make(chan struct{})
+				defer close(abort)
+				if scenario == "crossing-failure" {
+					crossedErr = make(chan error, 1)
+					go func() {
+						select {
+						case <-written:
+						case <-abort:
+							return
+						}
+						synctest.Wait()
+						h.mu.Lock()
+						phase, limit, used := h.refill.phase, h.limit, h.used
+						h.mu.Unlock()
+						var err error
+						if phase != refillCrossed || limit != firstLimit {
+							err = fmt.Errorf("crossed state phase %d limit %d used %d", phase, limit, used)
+						}
+						budget.mu.Lock()
+						held := budget.used
+						budget.mu.Unlock()
+						if err == nil && held != 327744 {
+							err = fmt.Errorf("queue released before return %d", held)
+						}
+						crossedErr <- err
+						release()
+					}()
+				}
+				chunks := 400
+				if scenario == "success" {
+					chunks = 320
+				}
+				if scenario == "duplicate-accept" {
+					chunks = 3
+				}
+				sent := 0
+				var writeErr error
+				released := false
+				for i := 0; i < chunks; i++ {
+					want := bytes.Repeat([]byte{byte(i + 1)}, 65520)
+					n, err := h.Write(want)
+					sent += n
+					if err != nil {
+						writeErr = err
+						break
+					}
+					if n != len(want) {
+						writeErr = io.ErrShortWrite
+						break
+					}
+					if gated {
+						select {
+						case <-presented2:
+							released = true
+						default:
+						}
+						if released {
+							break
+						}
+					}
+				}
+				if gated {
+					if !released {
+						<-presented2
+					}
+					// Let outstanding offers and grants settle while the second
+					// presentation is still held, so only the selected ADMIT and
+					// its response are in flight after release.
+					synctest.Wait()
+					releasePresent()
+				}
+				var usedBefore uint64
+				if scenario == "duplicate-accept" {
+					synctest.Wait()
+					h.mu.Lock()
+					usedBefore = h.used
+					phase := h.refill.phase
+					limit := h.limit
+					h.mu.Unlock()
+					if phase != refillIdle || limit != firstLimit {
+						t.Fatal("before duplicate", phase, limit)
+					}
+					raw, err := ardp.EncodeFrame(ardp.Frame{
+						Kind: ardp.KindAccept, Lane: 0, Body: []byte{0, 0, 1, 0, 0},
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					_ = p.write(raw)
+				}
+				if scenario == "success" {
+					synctest.Wait()
+					h.mu.Lock()
+					phase := h.refill.phase
+					beforeFinish := h.limit
+					h.mu.Unlock()
+					if phase != refillIdle || beforeFinish != secondLimit {
+						t.Fatal("before finish", phase, beforeFinish)
+					}
+					var b [1]byte
+					if err := p.eofFrame(); err != nil {
+						t.Fatal("peer EOF", err)
+					}
+					if err := h.CloseWrite(); err != nil {
+						t.Fatal("holder EOF", err)
+					}
+					if _, err := h.Read(b[:]); err != io.EOF {
+						t.Fatal("holder EOF read", err)
+					}
+					if err := h.Finish(); err != nil && !errors.Is(err, io.EOF) {
+						t.Fatal("finish", err)
+					}
+				}
+				used, waitErr := h.Wait()
+				if scenario == "crossing-failure" {
+					if err := <-crossedErr; err != nil {
+						t.Fatal(err)
+					}
+				}
+				<-p.done
+				budget.mu.Lock()
+				held := budget.used
+				budget.mu.Unlock()
+				if held != 0 {
+					t.Fatal("queue or capacity not returned", scenario, held)
+				}
+				h.mu.Lock()
+				limit := h.limit
+				h.mu.Unlock()
+				base := uint64(21129) + p.recvBytes + p.sentBytes
+				if p.bad || p.received != sent {
+					t.Fatal("delivered stream", scenario, p.received, sent, p.bad)
+				}
+				if scenario == "success" {
+					if writeErr != nil || !errors.Is(waitErr, io.EOF) {
+						t.Fatal("clean outcome", writeErr, waitErr)
+					}
+					if limit != secondLimit || used != base {
+						t.Fatal("success accounting", limit, used, base)
+					}
+					if balance := limit - used; balance == 0 || balance > 64<<20 {
+						t.Fatal("success balance", balance)
+					}
+					if marks != 2 || len(tokens) != 2 || len(p.admits) != 2 || p.accepts != 2 ||
+						p.eofs != 1 || len(p.closes) != 1 || p.closes[0] != 0 {
+						t.Fatal("success exchanges", marks, len(tokens), len(p.admits), p.accepts, p.eofs, p.closes)
+					}
+					seen := map[byte]bool{}
+					for i, body := range p.admits {
+						if len(body) != 355 || body[0] != 2 || !bytes.Equal(body[1:], tokens[i]) ||
+							seen[tokens[i][0]] {
+							t.Fatal("admit token", i)
+						}
+						seen[tokens[i][0]] = true
+					}
+				} else if scenario == "duplicate-accept" {
+					if writeErr != nil || waitErr == nil || errors.Is(waitErr, io.EOF) || errors.Is(waitErr, ErrJoinCapacity) {
+						t.Fatal("duplicate outcome", writeErr, waitErr)
+					}
+					if limit != firstLimit || used != usedBefore || used != base || marks != 1 || len(p.admits) != 1 ||
+						p.accepts != 1 {
+						t.Fatal("duplicate accounting", limit, used, usedBefore, base, marks, len(p.admits), p.accepts)
+					}
+				} else {
+					wantErr := error(io.ErrShortWrite)
+					extra := uint64(0)
+					switch scenario {
+					case "held":
+						wantErr = io.ErrClosedPipe
+						extra = 371
+					case "partial":
+						extra = uint64(371 - (ardp.HeaderSize+355)/2)
+					case "crossing-failure":
+						wantErr = io.ErrShortWrite
+					default:
+						wantErr = nil
+					}
+					if scenario == "wrong-status" || scenario == "wrong-window" ||
+						scenario == "close-0" || scenario == "close-1" || scenario == "close-2" {
+						if writeErr != nil || waitErr == nil || waitErr.Error() != "route JOIN frame outside reservation" {
+							t.Fatal("response refusal", writeErr, waitErr)
+						}
+					} else if writeErr != nil || !errors.Is(waitErr, wantErr) {
+						t.Fatal("write failure", scenario, writeErr, waitErr)
+					}
+					if limit != firstLimit || used != base+extra || marks != 2 || len(tokens) != 2 ||
+						bytes.Equal(tokens[0], tokens[1]) {
+						t.Fatal("failure accounting", limit, used, base, extra, marks, len(tokens))
+					}
+					admits, accepts := 2, 2
+					if scenario == "partial" || scenario == "held" {
+						admits, accepts = 1, 1
+					}
+					if scenario == "close-0" || scenario == "close-1" || scenario == "close-2" {
+						accepts = 1
+					}
+					if len(p.admits) != admits || p.accepts != accepts {
+						t.Fatal("failure exchanges", scenario, len(p.admits), p.accepts, admits, accepts)
+					}
+					for i, body := range p.admits {
+						if len(body) != 355 || body[0] != 2 || !bytes.Equal(body[1:], tokens[i]) {
+							t.Fatal("failure admit token", scenario, i)
+						}
+					}
 				}
 			})
 		})
