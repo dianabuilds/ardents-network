@@ -750,7 +750,11 @@ without a token can finish cleanly, whether the owner returns before or
 after CLOSE. Independent and mixed failures remain in the joined result.
 Once the writer selects ADMIT, peer CLOSE cannot replace ACCEPT. Local
 Finish waits at most one second within the original deadline for that
-reply. Cancellation and expiry interrupt work. The holder keeps its
+reply. If verified ACCEPT and then CLOSE(0) arrive before the original
+ADMIT write returns, the reader stops and leaves completion to that
+writer. Only a successful, still current return installs the increment
+once and completes cleanly. No further output is selected. A failed
+write remains a failure. Cancellation and expiry interrupt work. The holder keeps its
 reservation until the preparation owner and the physical I/O have joined.
 
 The [local pair cases](../../internal/domain/route/join/pairing/refill_limits_test.go)

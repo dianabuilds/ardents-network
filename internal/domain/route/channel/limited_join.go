@@ -109,7 +109,11 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 		<-h.done
 		return nil, h.err
 	}
-	h.workers.Go(func() { h.cancel(h.readLimited()) })
+	h.workers.Go(func() {
+		if err := h.readLimited(); err != nil {
+			h.cancel(err)
+		}
+	})
 	h.workers.Go(func() { h.cancel(h.writeLimited()) })
 	h.workers.Done()
 	return h, nil
@@ -265,6 +269,8 @@ func (h *LimitedJoin) remaining() uint64 {
 	return h.offered[1] - h.cover.Position[1]
 }
 
+// A nil result hands the verified terminal to the outstanding ADMIT writer.
+// The reader must neither read past CLOSE nor cancel that physical result.
 func (h *LimitedJoin) readLimited() error {
 	var buf []byte
 	if h.parents != nil {
@@ -287,7 +293,7 @@ func (h *LimitedJoin) readLimited() error {
 		h.mu.Lock()
 		err = h.accept(raw)
 		h.mu.Unlock()
-		if err != nil {
+		if err != nil || raw[6] == ardp.KindClose {
 			return err
 		}
 		switch raw[6] {
@@ -297,14 +303,6 @@ func (h *LimitedJoin) readLimited() error {
 			}
 		case ardp.KindEOF:
 			_ = h.delivery.Close()
-		case ardp.KindClose:
-			if raw[ardp.HeaderSize] == 2 {
-				return ErrJoinCapacity
-			}
-			if raw[ardp.HeaderSize] != 0 {
-				return errJoinFrame
-			}
-			return io.EOF
 		}
 	}
 }
@@ -347,13 +345,7 @@ func (h *LimitedJoin) accept(raw []byte) error {
 		}
 		h.received = true
 	case ardp.KindClose:
-		h.closing = true
-		if raw[ardp.HeaderSize] == 0 {
-			h.stopPreparation()
-		}
-		if h.refill.phase != refillIdle {
-			return errJoinFrame
-		}
+		return h.acceptClose(raw[ardp.HeaderSize])
 	case ardp.KindEOF:
 		if h.receiveEOF {
 			return errJoinFrame
@@ -362,4 +354,28 @@ func (h *LimitedJoin) accept(raw []byte) error {
 	}
 	h.signal()
 	return nil
+}
+
+func (h *LimitedJoin) acceptClose(status byte) error {
+	h.closing = true
+	if status == 0 {
+		h.stopPreparation()
+		if h.refill.phase == refillCrossed {
+			// ACCEPT is already verified. Only this original writer can
+			// commit the increment and complete the clean terminal.
+			h.refill.phase = refillClosing
+			return nil
+		}
+	}
+	if h.refill.phase != refillIdle {
+		return errJoinFrame
+	}
+	switch status {
+	case 0:
+		return io.EOF
+	case 2:
+		return ErrJoinCapacity
+	default:
+		return errJoinFrame
+	}
 }

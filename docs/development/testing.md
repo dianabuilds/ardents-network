@@ -84,6 +84,10 @@ shortage before, during and after Finish, retention of independent errors
 and the queue reservation while the preparation owner is held.
 `TestJoinLimitRefillFinish` checks that peer CLOSE cannot replace a selected
 ADMIT's ACCEPT and that the original acknowledgement deadline still binds.
+`TestJoinLimitRefillAcceptedAtFinish` compares both orders of peer Finish
+and physical ADMIT return after ACCEPT on the original pair, with each low
+side. `TestJoinLimitRefillCrossedClose` checks the holder's one increment,
+late write failure, cancellation, refusal and both deadline bounds.
 A separate Session exchange checks intervening debits, matching ACCEPT and unsolicited
 responses without genuine token presentation. See the [isolated transfer
 boundary](../technical/successor-route-join.md#isolated-transfer-after-pairing).

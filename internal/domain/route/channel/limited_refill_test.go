@@ -154,6 +154,109 @@ func TestJoinLimitRefillThreshold(t *testing.T) {
 	})
 }
 
+// The reader has verified ACCEPT and then CLOSE(0). Only the writer can
+// still prove successful output. Its original lifetime and failures apply.
+func TestJoinLimitRefillCrossedClose(t *testing.T) {
+	for _, outcome := range []string{"early", "late", "failure", "cancel", "deadline", "tail", "refused"} {
+		t.Run(outcome, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a, b := net.Pipe()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				w := &heldAdmit{Conn: a, release: make(chan struct{})}
+				if outcome == "failure" {
+					w.failure = io.ErrShortWrite
+				}
+				q := NewBudget(327744)
+				const initial = 627337
+				h := openHolderFunding(t, ctx, w, b, initial, q, func(context.Context) ([]byte, error) {
+					return make([]byte, 354), nil
+				})
+				done := make(chan error, 1)
+				go func() { done <- h.CloseWrite() }()
+				limitRead(t, b, 8, 0)
+				requireCover(t, <-done)
+				requireCover(t, ardp.WriteFrame(b, ardp.Frame{Kind: 6, Lane: 1, Body: []byte{7}}))
+				var data [1]byte
+				if _, err := io.ReadFull(h, data[:]); err != nil || data[0] != 7 {
+					t.Fatal("delivery", err)
+				}
+				if f, err := ardp.ReadFrame(b); err != nil || f.Kind != 2 || f.Lane != 0 {
+					t.Fatal("ADMIT", err)
+				}
+				reply, err := ardp.AcceptFrame(0, Window)
+				requireCover(t, err)
+				requireCover(t, ardp.WriteFrame(b, reply))
+				requireCover(t, ardp.WriteFrame(b, ardp.Frame{Kind: 8, Lane: 1}))
+				if _, err := h.Read(data[:]); err != io.EOF {
+					t.Fatal("missing EOF", err)
+				}
+				synctest.Wait()
+				if h.limit != initial || h.refill.phase != refillCrossed {
+					t.Fatal("premature credit")
+				}
+				status := byte(0)
+				switch outcome {
+				case "early":
+					close(w.release)
+				case "tail":
+					go func() { done <- h.Finish() }()
+				case "refused":
+					status = 1
+				}
+				synctest.Wait()
+				requireCover(t, ardp.WriteFrame(b, ardp.Frame{Kind: 9, Lane: 1, Body: []byte{status}}))
+				synctest.Wait()
+				var wantErr error
+				switch outcome {
+				case "failure":
+					wantErr = io.ErrShortWrite
+				case "cancel":
+					cancel()
+					wantErr = context.Canceled
+				case "deadline", "tail":
+					end, _ := h.ctx.Deadline()
+					if outcome == "tail" {
+						end = time.Now().Add(time.Second)
+					}
+					time.Sleep(time.Until(end) - time.Nanosecond)
+					if h.ctx.Err() != nil {
+						t.Error("early termination", context.Cause(h.ctx))
+					}
+					time.Sleep(time.Nanosecond)
+					wantErr = context.DeadlineExceeded
+				case "refused":
+					wantErr = errJoinFrame
+				}
+				if outcome != "early" {
+					synctest.Wait()
+					if h.limit != initial || q.used != 327744 || len(done) != 0 {
+						t.Error("early accounting or release")
+					}
+					close(w.release)
+				}
+				used, err := h.Wait()
+				if used != 21587 || q.used != 0 || h.grant != 262144 || h.offered != [2]uint64{262144, 262144} {
+					t.Fatal("final accounting", used, q.used, h.grant)
+				}
+				if outcome != "refused" && errors.Is(err, errJoinFrame) {
+					t.Fatal("verified CLOSE rejected", err)
+				}
+				if wantErr == nil {
+					if !OnlyCancellation(err, io.EOF) || h.limit != initial+(32<<20) {
+						t.Fatal("lost settled exchange", err, h.limit)
+					}
+				} else if !errors.Is(err, wantErr) || errors.Is(err, io.EOF) || h.limit != initial {
+					t.Fatal("lost failure or late credit", err, h.limit)
+				}
+				if outcome == "tail" && !errors.Is(<-done, wantErr) {
+					t.Fatal("Finish lost deadline")
+				}
+			})
+		})
+	}
+}
+
 func TestJoinLimitRefillFinish(t *testing.T) {
 	for _, stage := range []string{"preparing", "selected", "missing", "remote-before-accept"} {
 		t.Run(stage, func(t *testing.T) {

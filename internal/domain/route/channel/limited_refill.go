@@ -31,6 +31,7 @@ const (
 	refillWriting
 	refillAwaiting
 	refillCrossed
+	refillClosing
 )
 
 // One prepaid exchange, never rearmed. All transitions use LimitedJoin.mu.
@@ -214,6 +215,9 @@ func (h *LimitedJoin) sealRefill() time.Time {
 func (h *LimitedJoin) refillLive() error {
 	if err := context.Cause(h.ctx); err != nil {
 		return err
+	}
+	if h.closing && h.refill.phase != refillClosing {
+		return errJoinFrame
 	}
 	now := time.Now()
 	if end, ok := h.ctx.Deadline(); ok && !now.Before(end) || !h.refill.tail.IsZero() && !now.Before(h.refill.tail) {

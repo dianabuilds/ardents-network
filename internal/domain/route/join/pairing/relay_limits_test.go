@@ -24,9 +24,10 @@ import (
 // position. They never inject credit, acknowledge data or run the pump.
 type tracedLeg struct {
 	net.Conn
-	mu     sync.Mutex
-	frames [][]byte
-	hold   func([]byte)
+	mu          sync.Mutex
+	frames      [][]byte
+	hold        func([]byte)
+	returnAdmit <-chan struct{}
 }
 
 func (c *tracedLeg) Write(b []byte) (int, error) {
@@ -37,7 +38,11 @@ func (c *tracedLeg) Write(b []byte) (int, error) {
 	if hold != nil {
 		hold(b)
 	}
-	return c.Conn.Write(b)
+	n, err := c.Conn.Write(b)
+	if b[6] == ardp.KindAdmit && c.returnAdmit != nil && n == len(b) && err == nil {
+		<-c.returnAdmit
+	}
+	return n, err
 }
 
 func (c *tracedLeg) kinds(kind byte) [][]byte {
@@ -411,5 +416,73 @@ func TestJoinLimitLateCancel(t *testing.T) {
 	}
 }
 
-// Keep the receiving owners and their actual streams. Tests may supply
-// the exact lower connection or delay consumption of either RESULT.
+// The ADMIT is already on the wire. Change only the ordering of its
+// successful return relative to the other side's Finish.
+func TestJoinLimitRefillAcceptedAtFinish(t *testing.T) {
+	for low := range 2 {
+		for _, early := range []bool{true, false} {
+			t.Run(fmt.Sprintf("low%d/returnFirst=%t", low, early), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					limits, funding, f := localFunding(low)
+					p, q, legs := openLimitPair(t, limits, funding)
+					lo, hi := legs[low], legs[1-low]
+					side := p.entries[[32]byte{4}].sides[low]
+					halfClose := func(x, y *limitLeg) {
+						t.Helper()
+						if err := x.stream.CloseWrite(); err != nil {
+							t.Fatal(err)
+						}
+						if _, err := y.stream.Read(make([]byte, 1)); err != io.EOF {
+							t.Fatal("missing EOF", err)
+						}
+						synctest.Wait()
+					}
+					halfClose(lo, hi)
+					transferBody(t, hi, lo, 1)
+					release := make(chan struct{})
+					lo.holder.returnAdmit = release
+					close(f.mark)
+					close(f.spend)
+					synctest.Wait()
+					if len(lo.holder.kinds(2)) != 1 || len(lo.relay.kinds(5)) != 1 || side.limit != smallSide+(32<<20) {
+						t.Fatal("missing exchange")
+					}
+					halfClose(hi, lo)
+					if early {
+						close(release)
+						synctest.Wait()
+					}
+					if err := hi.stream.Finish(); err != nil && !framing.OnlyCancellation(err, io.EOF) {
+						t.Fatal("Finish", err)
+					}
+					synctest.Wait()
+					if got := lo.relay.kinds(9); len(got) != 1 || got[0][16] != 0 {
+						t.Fatal("missing clean CLOSE")
+					}
+					if !early {
+						assertInitialBudget(t, lo.queue, 0)
+						close(release)
+					}
+					for i, l := range legs {
+						<-l.joined
+						used, err := l.stream.Wait()
+						want := uint64(21212)
+						if i == low {
+							want = 21587
+						}
+						if l.err != nil || !framing.OnlyCancellation(err, io.EOF) ||
+							used != want || l.charged != want || 617+l.holder.cost()+l.relay.cost() != want {
+							t.Fatal("terminal", i, l.err, err, used, l.charged, want)
+						}
+						l.cap.Release()
+						assertInitialBudget(t, l.queue, 327744)
+					}
+					if f.marks != 1 || f.spends != 1 || len(p.entries) != 0 {
+						t.Fatal("repeated exchange or retained pair")
+					}
+					assertInitialBudget(t, q, 262208)
+				})
+			})
+		}
+	}
+}
