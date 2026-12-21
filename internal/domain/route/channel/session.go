@@ -413,36 +413,37 @@ func (s *Session) read() {
 		var deadline *outputDeadline
 		switch f.Kind {
 		case ardp.KindBytes:
-			if err = l.operationAdmitLocked(true, len(f.Body)); err != nil {
-			} else if !l.relay.fits(len(f.Body)) {
-				l.stopLocked(errors.New("route relay body exceeds OPEN purpose"))
-			} else if l.handshake && l.handshakeBytes+l.handshakeOutput+uint32(len(f.Body)) > 4096 {
-				err = errors.New("route pending TLS allowance exhausted")
-			} else if l.eof || l.pendingCredit+l.queuedCredit > l.receive || uint32(len(f.Body)) > l.receive-l.pendingCredit-l.queuedCredit || l.input.size()+len(f.Body) > int(l.receiveWindow) || s.queued+s.outbound+uint64(len(f.Body)) > 4<<20 {
-				err = errors.New("route receive credit exhausted")
-			} else if l.queueBound != nil && !l.queueBound.reserve(uint64(len(f.Body))) {
-				// Exhausting this child group's smaller queue denies only this
-				// child. Its reserved terminal capacity still permits CLOSE.
-				l.stopLocked(errors.New("route child queue exhausted"))
-			} else if l.input.storage == nil && !s.queues.reserve(uint64(len(f.Body))) {
-				if l.queueBound != nil {
-					l.queueBound.release(uint64(len(f.Body)))
-				}
-				err = errors.New("route receive credit exhausted")
-			} else {
-				l.receive -= uint32(len(f.Body))
-				l.receiveCreditMetric.Decrease(uint64(len(f.Body)))
-				if l.handshake {
-					l.handshakeBytes += uint32(len(f.Body))
-				}
-				if direct == l {
-					l.input.count += len(f.Body)
+			if err = l.operationAdmitLocked(true, len(f.Body)); err == nil {
+				if !l.relay.fits(len(f.Body)) {
+					l.stopLocked(errors.New("route relay body exceeds OPEN purpose"))
+				} else if l.handshake && l.handshakeBytes+l.handshakeOutput+uint32(len(f.Body)) > 4096 {
+					err = errors.New("route pending TLS allowance exhausted")
+				} else if l.eof || l.pendingCredit+l.queuedCredit > l.receive || uint32(len(f.Body)) > l.receive-l.pendingCredit-l.queuedCredit || l.input.size()+len(f.Body) > int(l.receiveWindow) || s.queued+s.outbound+uint64(len(f.Body)) > 4<<20 {
+					err = errors.New("route receive credit exhausted")
+				} else if l.queueBound != nil && !l.queueBound.reserve(uint64(len(f.Body))) {
+					// Exhausting this child group's smaller queue denies only this
+					// child. Its reserved terminal capacity still permits CLOSE.
+					l.stopLocked(errors.New("route child queue exhausted"))
+				} else if l.input.storage == nil && !s.queues.reserve(uint64(len(f.Body))) {
+					if l.queueBound != nil {
+						l.queueBound.release(uint64(len(f.Body)))
+					}
+					err = errors.New("route receive credit exhausted")
 				} else {
-					l.input.append(f.Body)
+					l.receive -= uint32(len(f.Body))
+					l.receiveCreditMetric.Decrease(uint64(len(f.Body)))
+					if l.handshake {
+						l.handshakeBytes += uint32(len(f.Body))
+					}
+					if direct == l {
+						l.input.count += len(f.Body)
+					} else {
+						l.input.append(f.Body)
+					}
+					l.relay.publish(l.input.size())
+					s.queued += uint64(len(f.Body))
+					l.signalLocked()
 				}
-				l.relay.publish(l.input.size())
-				s.queued += uint64(len(f.Body))
-				l.signalLocked()
 			}
 		case ardp.KindCredit:
 			n := binary.BigEndian.Uint32(f.Body)
