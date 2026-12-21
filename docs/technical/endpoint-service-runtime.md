@@ -71,10 +71,11 @@ both roles and directions. Initial and replacement reports are bound to the
 current TLS transcript and generation; the replacement installation ACK uses
 the ordinary 24-byte shape with `R` equal to the Continuity `ReceiveNext`.
 Component tests exercise pipes, TLS and nested TLS, ordinary byte-stream and
-fixed-record framing, initial and replacement installation, expansion to
-4 MiB, dominated, crossed and foreign pairs, final-end Terminal settlement and
-an ambiguous physical write. No serving consumer, Route payment, command or
-installed consumer enables the tag; S remains disabled.
+fixed-record framing, initial and replacement installation including
+replacement after an incoming Terminal, expansion to 4 MiB, dominated, crossed
+and foreign pairs, final-end Terminal settlement and an ambiguous physical
+write. No serving consumer, Route payment, command or installed consumer
+enables the tag; S remains disabled.
 
 ## Selected protected installation handoff
 

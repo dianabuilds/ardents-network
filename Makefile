@@ -307,8 +307,8 @@ join-limits-check:
 
 .PHONY: connection-limits-check
 connection-limits-check:
-	go vet -tags connection_limits ./internal/domain/connection ./internal/domain/connection/transfer
-	go test -short -count=1 -tags connection_limits ./internal/domain/connection ./internal/domain/connection/transfer
+	go vet -tags connection_limits ./internal/domain/connection ./internal/domain/connection/transfer ./internal/domain/connection/wire ./internal/domain/connection/recordio
+	go test -short -count=1 -tags connection_limits ./internal/domain/connection ./internal/domain/connection/transfer ./internal/domain/connection/wire ./internal/domain/connection/recordio
 
 quick-check:
 	$(MAKE) --output-sync=target -j 4 $(QUICK_CHECK_TARGETS)

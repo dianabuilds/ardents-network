@@ -148,14 +148,8 @@ func (f *LimitedFlow) Read(dst []byte) (int, error) {
 
 func (f *LimitedFlow) nextReport() (LimitReport, error) {
 	r := f.state.receive
-	if r.readAt > r.next || r.next > r.limit {
+	if r.readAt > r.next || r.next > r.limit || r.next-r.readAt > uint64(len(r.data)) {
 		return LimitReport{}, ErrIntegrity
-	}
-	if r.terminal {
-		if f.published.Generation != r.generation || r.next > f.published.Limit || f.published.Limit > r.limit {
-			return LimitReport{}, ErrIntegrity
-		}
-		return LimitReport{r.generation, r.next, f.published.Limit}, nil
 	}
 	remain, err := checkedSubLimit(r.limit, r.readAt)
 	if err != nil {
@@ -163,7 +157,19 @@ func (f *LimitedFlow) nextReport() (LimitReport, error) {
 	}
 	backed := min(remain, uint64(len(r.data)))
 	end, err := checkedAddLimit(r.readAt, backed)
-	if err != nil || end > r.limit {
+	if err != nil || end > r.limit || end < r.next {
+		return LimitReport{}, ErrIntegrity
+	}
+	if r.terminal {
+		// A known final end suppresses new exposure. The last published
+		// limit remains backed after replacement and is reissued with the
+		// retained final end on the new Attachment generation.
+		if f.published.Generation == 0 || f.published.Limit < r.next || f.published.Limit > end {
+			return LimitReport{}, ErrIntegrity
+		}
+		return LimitReport{r.generation, r.next, f.published.Limit}, nil
+	}
+	if f.published.Limit > end {
 		return LimitReport{}, ErrIntegrity
 	}
 	return LimitReport{r.generation, r.next, end}, nil

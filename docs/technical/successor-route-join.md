@@ -902,8 +902,9 @@ current TLS/exporter Continuity and generation, and the replacement
 installation ACK uses the ordinary shape with `R` equal to Continuity
 `ReceiveNext`. Component tests cover both roles and directions over pipes, TLS
 and nested TLS, ordinary stream and fixed-record framing, initial and
-replacement installation, growth to 4 MiB, dominated, crossed and foreign
-reports, final-end Terminal settlement and an ambiguous physical write. It has
+replacement installation including replacement after an incoming Terminal,
+growth to 4 MiB, dominated, crossed and foreign reports, final-end Terminal
+settlement and an ambiguous physical write. It has
 no serving consumer, Route payment, command or installed qualification; A
 remains the only serving edition and S is disabled.
 
