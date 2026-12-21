@@ -18,7 +18,10 @@ func (f *LimitedFlow) Admit() (*LimitedWrite, error) {
 		return nil, ErrIntegrity
 	}
 	s := f.state
-	report := f.nextReport()
+	report, err := f.nextReport()
+	if err != nil {
+		return nil, err
+	}
 	initial := f.published.Generation != s.Generation()
 	if !initial && (f.confirmation != nil || f.peer.Generation != s.Generation()) {
 		return nil, nil

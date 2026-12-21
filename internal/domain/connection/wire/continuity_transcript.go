@@ -9,7 +9,7 @@ import (
 
 func continuityNonce(key [32]byte, role Role, generation uint64, exporter [32]byte) [32]byte {
 	mac := hmac.New(sha256.New, key[:])
-	_, _ = mac.Write([]byte("ardents-service-connection-nonce-v3\x00"))
+	_, _ = mac.Write([]byte(continuityNonceDomain))
 	_, _ = mac.Write([]byte{byte(role)})
 	var raw [8]byte
 	binary.BigEndian.PutUint64(raw[:], generation)
@@ -22,7 +22,7 @@ func continuityNonce(key [32]byte, role Role, generation uint64, exporter [32]by
 
 func continuityMAC(key [32]byte, value Continuity) [32]byte {
 	mac := hmac.New(sha256.New, key[:])
-	_, _ = mac.Write([]byte("ardents-service-connection-continuity-v3\x00"))
+	_, _ = mac.Write([]byte(continuityMACDomain))
 	_, _ = mac.Write(continuityTranscript(value))
 	var result [32]byte
 	copy(result[:], mac.Sum(nil))

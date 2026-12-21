@@ -25,7 +25,7 @@ func Contexts(identity LogicalIdentity, plaintext [32]byte, generation uint64) (
 	if identity.InstanceGeneration == 0 || generation == 0 || identity.WorkSafetyNotAfter <= 0 || identity.WorkSafetyMaximum < identity.WorkSafetyNotAfter || identity.NoNewRecoveryAfter <= 0 || identity.NoNewRecoveryAfter > identity.WorkSafetyNotAfter {
 		return logical, attachment, errors.New("service identity bounds differ")
 	}
-	transcript := []byte("ardents-service-context-v3\x00")
+	transcript := []byte(serviceContextDomain)
 	for _, field := range [][32]byte{identity.Network, identity.Target, identity.Instance} {
 		transcript = append(transcript, field[:]...)
 	}
@@ -38,7 +38,7 @@ func Contexts(identity LogicalIdentity, plaintext [32]byte, generation uint64) (
 	}
 	transcript = append(transcript, "ardents-application-byte-stream-v1\x00"...)
 	logical = sha256.Sum256(transcript)
-	transcript = append([]byte("ardents-attachment-context-v3\x00"), logical[:]...)
+	transcript = append([]byte(attachmentContextDomain), logical[:]...)
 	transcript = append(transcript, plaintext[:]...)
 	transcript = binary.BigEndian.AppendUint64(transcript, generation)
 	return logical, sha256.Sum256(transcript), nil

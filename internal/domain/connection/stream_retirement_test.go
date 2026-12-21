@@ -207,7 +207,7 @@ func TestSettledDeliveryCannotPublishCleanWithoutJoinedPeerClose(t *testing.T) {
 }
 
 func TestTailReaderDistinguishesPartialServiceRecordFromEmptyTLSTail(t *testing.T) {
-	prefix := []byte("ardents-service-connection-v3\x00")
+	prefix := []byte(testConnectionPrefix)
 	for size := range prefix {
 		read := recordio.NewStreamReader(bytes.NewReader(prefix[:size]))
 		_, received, err := read.ReadRecord()

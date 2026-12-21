@@ -106,11 +106,11 @@ func TestExporterIndependentKeyAndCommitmentDomains(t *testing.T) {
 		material[i] = byte(i)
 	}
 	mac := hmac.New(sha256.New, material)
-	mac.Write([]byte("ardents-service-connection-continuity-key-v3\x00"))
+	mac.Write([]byte(testContinuityKeyDomain))
 	var wantKey [32]byte
 	copy(wantKey[:], mac.Sum(nil))
-	wantExporter := sha256.Sum256(append([]byte("ardents-service-connection-exporter-v3\x00"), wantKey[:]...))
-	wantContinuity := sha256.Sum256(append([]byte("ardents-service-connection-continuity-commitment-v3\x00"), wantKey[:]...))
+	wantExporter := sha256.Sum256(append([]byte(testContinuityExporterDomain), wantKey[:]...))
+	wantContinuity := sha256.Sum256(append([]byte(testContinuityCommitmentDomain), wantKey[:]...))
 	key, exporter, err := wire.DeriveExporterSecrets(material)
 	if err != nil || key != wantKey || exporter != wantExporter || wire.ContinuityCommitment(key) != wantContinuity {
 		t.Fatal("accepted key/commitment transcript differs")
@@ -196,7 +196,7 @@ func TestRealTLSExporterBindsExactAttachmentContext(t *testing.T) {
 	if err != nil || foreignKey == clientKey || foreignCommitment == clientCommitment {
 		t.Fatal("foreign Attachment context reused exporter")
 	}
-	if wire.ExporterLabel != "EXPORTER-ardents-service-connection-v3" {
+	if wire.ExporterLabel != testExporterLabel {
 		t.Fatal("accepted TLS exporter label differs")
 	}
 	// Genuine TLS, isolated from Route/Publication/local permission. Receipt

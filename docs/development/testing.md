@@ -31,8 +31,19 @@ for those checks. CI keeps its explicit merge parents and separate full gate.
 ledgers with `-tags connection_limits`. Both `quick-check` and the full gate
 run this isolated component profile. For concurrent handoff and replacement
 use `go test -race -tags connection_limits -run '^TestLimited' -count=10 ./internal/domain/connection`.
-The profile exercises decoded records only and grants no serving or
-installed qualification.
+The profile includes the isolated Service Connection v4 wire edition and its
+bounded record actors: `TestLimitedEditionV4CanonicalOracle` in `connection/wire`
+checks every ADR-0143 D7 v4 literal, NUL placement, record version 4 and the
+canonical bytes of all record kinds, including the exact 24-byte ordinary ACK
+and 17-byte Terminal receipt and confirmation. The `TestLimitedV4*` component
+tests in `connection` exercise both roles and directions on pipes, TLS and
+nested TLS with ordinary stream and fixed-record framing, the initial and
+replacement installation ACKs, current TLS/exporter Continuity, growth to
+4 MiB, dominated/crossed/foreign reports, final-end Terminal settlement and an
+ambiguous physical write through the real codec and actors. The earlier
+named `TestLimited*` ledger, memory and recovery tests remain in place; the A
+build, v3 bytes and serving composition remain unchanged. The tag is still
+confined to component checks and grants no serving or installed qualification.
 
 `make join-limits-check` runs vet and short tests with `-tags join_limits`
 for Route ARDP, channel, transport, Prefix, holder JOIN, receiving pairing,

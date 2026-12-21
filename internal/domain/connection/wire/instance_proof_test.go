@@ -22,9 +22,11 @@ func TestInstanceProofBindsIndependentCanonicalChallenge(t *testing.T) {
 	payload = append(payload, challenge.Context[:]...)
 	payload = append(payload, challenge.Nonce[:]...)
 	// This oracle spells the fixed Challenge envelope independently of the codec.
-	body := append([]byte{0, 3, 1, 37}, "ardents-service-connection-profile-v3"...)
+	body := binary.BigEndian.AppendUint16(nil, testVersion)
+	body = append(body, 1, byte(len(testProfile)))
+	body = append(body, testProfile...)
 	body = append(body, payload...)
-	envelope := binary.BigEndian.AppendUint16([]byte("ardents-service-connection-v3\x00"), uint16(len(body)))
+	envelope := binary.BigEndian.AppendUint16([]byte(testConnectionPrefix), uint16(len(body)))
 	digest := sha256.Sum256(append(envelope, body...))
 	proof := Proof{ChallengeDigest: digest}
 	copy(proof.Signature[:], ed25519.Sign(private, digest[:]))

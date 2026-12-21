@@ -52,9 +52,29 @@ Terminal immediately. The serving writer keeps its original DATA gate.
 
 This boundary starts with decoded, authenticated records and assumes the
 Attachment owner checks authority and interrupts physical I/O. It supplies
-no authentication, wire encoding, Route payment, command or installed
-consumer. The tag is confined to [component checks](../development/testing.md#local-change-selection).
+no authentication, Route payment, command or installed consumer. The tag is
+confined to [component checks](../development/testing.md#local-change-selection).
 The existing A build, codec and serving composition remain unchanged.
+
+Under `connection_limits`, the isolated profile also owns its closed Service
+Connection v4 wire edition and real bounded record actors.
+[`wire/edition_connection_limits.go`](../../internal/domain/connection/wire/edition_connection_limits.go)
+provides the ADR-0143 D7 Connection literals for v4, record version 4, the
+24-byte ordinary kind-5 acknowledgement carrying the three big-endian u64
+`AttachmentGeneration`, `R` and `L`, and the 17-byte Terminal receipt and
+confirmation forms with markers 1 and 2 and no limit or grant.
+[`limited_codec.go`](../../internal/domain/connection/limited_codec.go) maps
+authenticated v4 Stream records to the limited ledgers, and
+[`limited_actor.go`](../../internal/domain/connection/limited_actor.go) drives
+the two serialized record actors over the original bounded record framing for
+both roles and directions. Initial and replacement reports are bound to the
+current TLS transcript and generation; the replacement installation ACK uses
+the ordinary 24-byte shape with `R` equal to the Continuity `ReceiveNext`.
+Component tests exercise pipes, TLS and nested TLS, ordinary byte-stream and
+fixed-record framing, initial and replacement installation, expansion to
+4 MiB, dominated, crossed and foreign pairs, final-end Terminal settlement and
+an ambiguous physical write. No serving consumer, Route payment, command or
+installed consumer enables the tag; S remains disabled.
 
 ## Selected protected installation handoff
 
@@ -203,10 +223,13 @@ or a complete Route/Node qualification.
 
 ADR-0117 selects and implements a coordinated fresh-root Service v3 format
 reset. Historical v1/v2 Service bytes authorize no compatibility reader or
-mixed-version deployment. The Connection record profile is
-`ardents-service-connection-profile-v3`, independent of `ardents-route-v3`.
-Changing the Target derivation changes the Target and Link even for a reused
-Authority key. Old bytes are refused without automatic mutation.
+mixed-version deployment. For the serving A edition, the Connection record
+profile is `ardents-service-connection-profile-v3`, independent of
+`ardents-route-v3`. The isolated `connection_limits` profile uses its own v4
+Connection profile, exporter and transcripts under ADR-0143 D7 with no
+cross-edition fallback. Changing the Target derivation changes the Target and
+Link even for a reused Authority key. Old bytes are refused without automatic
+mutation.
 
 Although its directory is under `internal/application`, the Broker is
 Network-owned because the maintained headless Endpoint uses it for local-grant
@@ -669,6 +692,15 @@ batch. The fixed qualification stream uses the 16 KiB Data parser and limits
 each write to the available single-frame space after Service framing and TLS
 overhead. Receive limits, replay offsets and accounting apply to the actual
 bytes in each record.
+
+A remains the only serving edition and keeps these v3 Connection bytes. The
+isolated S development profile `connection_limits` uses the v4 edition
+specified by ADR-0143 D7: record version 4, its own Connection profile and
+exporter/transcript literals, a 24-byte ordinary ACK carrying
+`AttachmentGeneration`, `R` and `L`, and 17-byte Terminal receipt and
+confirmation forms. It has no serving consumer, mixed-edition fallback or
+root reset; see the isolated development boundary at the top of this document
+and [testing](../development/testing.md#local-change-selection).
 
 In the maintained product path, the Reader passes its retained Source and
 qualified contract to `InitiatorSource.OpenStream`. Publication runtime enters

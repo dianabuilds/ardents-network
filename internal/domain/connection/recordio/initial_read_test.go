@@ -109,7 +109,7 @@ func TestSingleRecordRetainsOriginalReadFailureAndFollowingBytes(t *testing.T) {
 	}{
 		{"Reader peer Continuity", wire.Record{Continuity: &readerPeer}, 1 + 8*4 + 32*4},
 		{"Publisher peer Continuity", wire.Record{Continuity: &publisherPeer}, 1 + 8*4 + 32*4},
-		{"Publisher installation ACK", wire.Record{Acknowledgement: &wire.Acknowledgement{AttachmentGeneration: 2, Offset: 5}}, 16},
+		{"Publisher installation ACK", wire.Record{Acknowledgement: &wire.Acknowledgement{AttachmentGeneration: 2, Offset: 5}}, testOrdinaryAckPayload},
 	} {
 		var encoded bytes.Buffer
 		if err := wire.Write(&encoded, site.record); err != nil {

@@ -17,10 +17,11 @@ import (
 // independentEnvelope spells the accepted wire contract without the encoder's
 // constants or payload builders. These fixtures confer no stream authority.
 func independentEnvelope(kind byte, payload []byte) []byte {
-	body := []byte{0, 3, kind, 37}
-	body = append(body, "ardents-service-connection-profile-v3"...)
+	body := binary.BigEndian.AppendUint16(nil, testVersion)
+	body = append(body, kind, byte(len(testProfile)))
+	body = append(body, testProfile...)
 	body = append(body, payload...)
-	wire := []byte("ardents-service-connection-v3\x00")
+	wire := []byte(testConnectionPrefix)
 	wire = binary.BigEndian.AppendUint16(wire, uint16(len(body)))
 	return append(wire, body...)
 }
@@ -36,10 +37,13 @@ func TestOffsetRecordsDistinguishZeroGenerationFromWrongLength(t *testing.T) {
 		name string
 	}{{5, "Acknowledgement"}, {6, "Terminal"}} {
 		payload := independentOffsets(0, 5)
+		if record.kind == 5 {
+			payload = testAcknowledgementPayload(0, 5, 0, false, false)
+		}
 		for _, test := range []struct {
 			payload []byte
 			field   string
-		}{{payload, "attachment generation"}, {payload[:15], "length"}} {
+		}{{payload, "attachment generation"}, {payload[:len(payload)-1], "length"}} {
 			decoded, err := Read(bytes.NewReader(independentEnvelope(record.kind, test.payload)))
 			want := "native " + record.name + " " + test.field + " is invalid"
 			if decoded != (Record{}) || !errors.Is(err, ErrInvalidRecord) || !strings.HasSuffix(err.Error(), "\n"+want) {
@@ -68,9 +72,9 @@ func TestRecordIndependentEncodings(t *testing.T) {
 		{"challenge", Record{Challenge: &challenge}, independentEnvelope(1, challengeBytes)},
 		{"proof", Record{Proof: &proof}, independentEnvelope(2, proofBytes)},
 		{"data", Record{Data: &Data{7, 8, []byte{9, 10}}}, independentEnvelope(4, dataBytes)},
-		{"ack", Record{Acknowledgement: &Acknowledgement{7, 10, false, false}}, independentEnvelope(5, independentOffsets(7, 10))},
-		{"receipt", Record{Acknowledgement: &Acknowledgement{7, 10, true, false}}, independentEnvelope(5, append(independentOffsets(7, 10), 1))},
-		{"confirmation", Record{Acknowledgement: &Acknowledgement{7, 10, true, true}}, independentEnvelope(5, append(independentOffsets(7, 10), 2))},
+		{"ack", Record{Acknowledgement: testAcknowledgement(7, 10, 20, false, false)}, independentEnvelope(5, testAcknowledgementPayload(7, 10, 20, false, false))},
+		{"receipt", Record{Acknowledgement: testAcknowledgement(7, 10, 0, true, false)}, independentEnvelope(5, testAcknowledgementPayload(7, 10, 0, true, false))},
+		{"confirmation", Record{Acknowledgement: testAcknowledgement(7, 10, 0, true, true)}, independentEnvelope(5, testAcknowledgementPayload(7, 10, 0, true, true))},
 		{"terminal", Record{Terminal: &Terminal{7, 10}}, independentEnvelope(6, independentOffsets(7, 10))},
 	}
 	for _, tc := range cases {
@@ -98,7 +102,7 @@ func TestContinuityIndependentTranscript(t *testing.T) {
 	t.Parallel()
 	key, context, exporter := [32]byte{1}, [32]byte{2}, [32]byte{3}
 	nonceMAC := hmac.New(sha256.New, key[:])
-	nonceMAC.Write([]byte("ardents-service-connection-nonce-v3\x00"))
+	nonceMAC.Write([]byte(testContinuityNonceDomain))
 	nonceMAC.Write([]byte{1})
 	nonceMAC.Write(binary.BigEndian.AppendUint64(nil, 4))
 	nonceMAC.Write(exporter[:])
@@ -110,7 +114,7 @@ func TestContinuityIndependentTranscript(t *testing.T) {
 	transcript = append(transcript, context[:]...)
 	transcript = append(transcript, exporter[:]...)
 	mac := hmac.New(sha256.New, key[:])
-	mac.Write([]byte("ardents-service-connection-continuity-v3\x00"))
+	mac.Write([]byte(testContinuityMACDomain))
 	mac.Write(transcript)
 	independent := independentEnvelope(3, append(transcript, mac.Sum(nil)...))
 	c, err := NewContinuity(key, RoleInitiator, 4, 5, 6, 7, context, exporter)
@@ -155,7 +159,7 @@ func TestRecordRefusesMalformedAndTruncatedInputs(t *testing.T) {
 			t.Fatalf("truncation at %d was accepted or classified as a complete contradiction: %v", end, err)
 		}
 	}
-	bodyAt := len("ardents-service-connection-v3\x00") + 2
+	bodyAt := len(testConnectionPrefix) + 2
 	for _, at := range []int{0, bodyAt, bodyAt + 1, bodyAt + 2, bodyAt + 3, bodyAt + 4, len(valid) - 2} {
 		changed := append([]byte(nil), valid...)
 		changed[at] ^= 127
@@ -250,7 +254,7 @@ func TestRecordWriteRefusesBeforeEffectsAndRetainsShortWrite(t *testing.T) {
 	for _, r := range []Record{
 		{}, {Terminal: &Terminal{1, 0}, Data: &Data{1, 0, []byte{1}}},
 		{Data: &Data{1, math.MaxUint64, []byte{1}}},
-		{Acknowledgement: &Acknowledgement{1, 0, false, true}},
+		{Acknowledgement: testAcknowledgement(1, 0, 0, false, true)},
 	} {
 		if err := Write(w, r); err == nil {
 			t.Fatal("invalid record accepted")
@@ -321,9 +325,9 @@ func TestRecordSingleAllocationEnvelopeIsByteExact(t *testing.T) {
 		{"challenge", Record{Challenge: &challenge}, 1, challengePayload},
 		{"proof", Record{Proof: &proof}, 2, proofPayload},
 		{"continuity", Record{Continuity: &continuity}, 3, continuityPayload},
-		{"ack", Record{Acknowledgement: &Acknowledgement{7, 10, false, false}}, 5, independentOffsets(7, 10)},
-		{"receipt", Record{Acknowledgement: &Acknowledgement{7, 10, true, false}}, 5, append(independentOffsets(7, 10), 1)},
-		{"confirmation", Record{Acknowledgement: &Acknowledgement{7, 10, true, true}}, 5, append(independentOffsets(7, 10), 2)},
+		{"ack", Record{Acknowledgement: testAcknowledgement(7, 10, 20, false, false)}, 5, testAcknowledgementPayload(7, 10, 20, false, false)},
+		{"receipt", Record{Acknowledgement: testAcknowledgement(7, 10, 0, true, false)}, 5, testAcknowledgementPayload(7, 10, 0, true, false)},
+		{"confirmation", Record{Acknowledgement: testAcknowledgement(7, 10, 0, true, true)}, 5, testAcknowledgementPayload(7, 10, 0, true, true)},
 		{"terminal", Record{Terminal: &Terminal{7, 10}}, 6, independentOffsets(7, 10)},
 	}
 	// Data at every allocation boundary, including the maximum body whose length
@@ -553,7 +557,7 @@ func TestBorrowedStreamBodyBounds(t *testing.T) {
 		}
 		var scratch []byte
 		got, err := ReadBorrowedStream(bytes.NewReader(encoded.Bytes()), &scratch, continuous)
-		if err != nil || got.Acknowledgement == nil || *got.Acknowledgement != *ack || cap(scratch) != 57 {
+		if err != nil || got.Acknowledgement == nil || *got.Acknowledgement != *ack || cap(scratch) != commonHeaderSize+testOrdinaryAckPayloadSize {
 			t.Fatal("unexpected ACK or scratch", limit, err, cap(scratch))
 		}
 		frame := encoded.Bytes()

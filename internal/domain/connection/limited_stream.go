@@ -12,14 +12,17 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 )
 
-// This boundary takes authenticated records from one Attachment. It has
-// no codec or transport. The caller retains the original authority fences.
-// Copies of a handle still share the same retirement and actor fences.
+// This ledger boundary takes authenticated records from one Attachment and
+// retains the caller's original authority fences. Under this build tag
+// limited_codec.go and limited_actor.go supply the isolated v4 codec and
+// bounded record actors; the serving A Stream remains separate. Copies of a
+// handle still share the same retirement and actor fences.
 type limitedStream struct{ *limitedState }
 
 type limitedState struct {
 	mu                          sync.Mutex
 	role                        wire.Role
+	continuous                  bool
 	flow                        *transfer.LimitedFlow
 	send, receive               limitedWindow
 	changed                     chan struct{}
@@ -240,6 +243,34 @@ func (s *limitedState) EndRecord(t *recordRead, r transfer.LimitedRecord, physic
 		s.signal()
 	}
 	return nil
+}
+
+// FailRecord retires one read ticket after a complete logical contradiction.
+// It is distinct from a physical read failure, which permits recovery.
+func (s *limitedState) FailRecord(t *recordRead, cause error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t == nil || s.reader != t {
+		return transfer.ErrIntegrity
+	}
+	s.reader = nil
+	if s.flow == nil {
+		return transfer.ErrIntegrity
+	}
+	return s.stop(errors.Join(transfer.ErrIntegrity, cause))
+}
+
+// Fail latches a complete logical failure after a ticket has returned.
+func (s *limitedState) Fail(cause error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flow == nil {
+		return transfer.ErrIntegrity
+	}
+	if cause == nil {
+		cause = transfer.ErrIntegrity
+	}
+	return s.stop(cause)
 }
 
 // Admit borrows a single physical write until Finish. A local read alone

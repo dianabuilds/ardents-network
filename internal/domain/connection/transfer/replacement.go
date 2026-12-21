@@ -10,7 +10,8 @@ import (
 // ConfirmsInstallation checks the first post-commit record against the exact
 // generation and offset the peer authenticated during Continuity.
 func ConfirmsInstallation(ack *wire.Acknowledgement, generation, receiveNext uint64) bool {
-	return ack != nil && *ack == (wire.Acknowledgement{AttachmentGeneration: generation, Offset: receiveNext})
+	return ack != nil && ack.AttachmentGeneration == generation && ack.Offset == receiveNext &&
+		!ack.Terminal && !ack.TerminalConfirmation
 }
 
 // InstallReplacement commits the ticket and both byte ledgers under the

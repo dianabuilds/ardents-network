@@ -38,6 +38,16 @@ type InitiatorBinding struct {
 	source                        *InitiatorSource
 }
 
+// deriveInitiatorBinding uses only the current edition domain and the local
+// salt/context. The salt never becomes a capsule field or peer input.
+func deriveInitiatorBinding(salt, localContext [32]byte) [32]byte {
+	transcript := append([]byte(initiatorBindingDomain), salt[:]...)
+	transcript = append(transcript, localContext[:]...)
+	binding := sha256.Sum256(transcript)
+	clear(transcript)
+	return binding
+}
+
 // prepareInitiator fills only fresh logical fields under the already claimed
 // original Source. It cannot claim a second operation or accept raw copied
 // request facts as Source/JOIN authority.
@@ -61,10 +71,7 @@ func prepareInitiator(ctx context.Context, source *InitiatorSource, proof public
 	if _, err := rand.Read(request.ConnectionNonce[:]); err != nil || request.ConnectionNonce == [32]byte{} {
 		return nil, capsule.Request{}, errors.New("logical Connection nonce is unavailable")
 	}
-	transcript := append([]byte("ardents-initiator-binding-v3\x00"), salt[:]...)
-	transcript = append(transcript, localContext[:]...)
-	request.InitiatorBinding = sha256.Sum256(transcript)
-	clear(transcript)
+	request.InitiatorBinding = deriveInitiatorBinding(salt, localContext)
 	digest, err := request.Digest()
 	if err != nil {
 		return nil, capsule.Request{}, err

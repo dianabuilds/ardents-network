@@ -1,8 +1,6 @@
 package wire
 
 const (
-	// Profile is fixed independently of the Route profile; peers cannot select it.
-	Profile = "ardents-service-connection-profile-v3"
 	// MaximumDataBytes bounds one record allocation, not the logical stream.
 	MaximumDataBytes = 16 << 10
 	// MaximumContinuousDataBytes bounds one ordinary byte-stream Data record.
@@ -49,14 +47,6 @@ type Data struct {
 	AttachmentGeneration uint64
 	Offset               uint64
 	Payload              []byte
-}
-
-// Acknowledgement carries a data ACK, Terminal receipt (marker 1), or receipt
-// confirmation (marker 2). Confirmation always implies Terminal.
-type Acknowledgement struct {
-	AttachmentGeneration           uint64
-	Offset                         uint64
-	Terminal, TerminalConfirmation bool
 }
 
 // Terminal closes one logical direction at its exact final offset.

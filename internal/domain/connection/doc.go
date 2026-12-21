@@ -41,4 +41,10 @@
 // Reader setup, Publisher replacement and Stream retirement tests exercise
 // separate refusal and join boundaries. Endpoint's tagged TCP/TLS Connection
 // and document-command profiles exercise the genuine Reader and Publisher.
+//
+// Isolated profile. Only the connection_limits build tag selects the v4 wire
+// edition and its limited codec/actors (edition_connection_limits.go,
+// limited_codec.go, limited_actor.go) with the limited memory, stream and
+// recovery owners. A remains the only serving edition; no serving consumer
+// enables the tag.
 package connection

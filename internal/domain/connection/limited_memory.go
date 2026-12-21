@@ -82,7 +82,7 @@ func (c *limitedClaim) Install(role wire.Role, sendBound, receiveBound uint64, c
 	if err != nil {
 		return nil, err
 	}
-	s := &limitedStream{&limitedState{role: role, flow: flow, episode: episode, changed: make(chan struct{})}}
+	s := &limitedStream{&limitedState{role: role, flow: flow, continuous: continuous, episode: episode, changed: make(chan struct{})}}
 	s.send = limitedWindow{pool: &limitedProcess.send, owner: &c.owner.send}
 	s.receive = limitedWindow{pool: &limitedProcess.receive, owner: &c.owner.receive}
 	c.owner = nil

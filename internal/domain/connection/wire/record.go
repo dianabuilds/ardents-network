@@ -13,9 +13,6 @@ import (
 var ErrInvalidRecord = errors.New("service Connection record is invalid")
 
 const (
-	connectionPrefix = "ardents-service-connection-v3\x00"
-	version          = uint16(3)
-
 	kindChallenge       = byte(1)
 	kindProof           = byte(2)
 	kindContinuity      = byte(3)
@@ -243,17 +240,11 @@ func recordKindSize(record Record, dataLimit int) (byte, int, error) {
 		}
 		return kindData, 18 + len(value.Payload), nil
 	case record.Acknowledgement != nil:
-		value := record.Acknowledgement
-		if value.AttachmentGeneration == 0 {
-			return 0, 0, errors.New("native Acknowledgement is invalid")
+		size, err := acknowledgementEncodeSize(record.Acknowledgement)
+		if err != nil {
+			return 0, 0, err
 		}
-		if value.Terminal {
-			return kindAcknowledgement, 17, nil
-		}
-		if value.TerminalConfirmation {
-			return 0, 0, errors.New("native Terminal Acknowledgement confirmation is invalid")
-		}
-		return kindAcknowledgement, 16, nil
+		return kindAcknowledgement, size, nil
 	case record.Terminal != nil:
 		value := record.Terminal
 		if value.AttachmentGeneration == 0 {
@@ -297,16 +288,7 @@ func appendRecordPayload(record Record, kind byte, dst []byte) {
 		binary.BigEndian.PutUint16(dst[16:18], uint16(len(value.Payload)))
 		copy(dst[18:], value.Payload)
 	case kindAcknowledgement:
-		value := record.Acknowledgement
-		binary.BigEndian.PutUint64(dst[0:8], value.AttachmentGeneration)
-		binary.BigEndian.PutUint64(dst[8:16], value.Offset)
-		if value.Terminal {
-			marker := byte(1)
-			if value.TerminalConfirmation {
-				marker = 2
-			}
-			dst[16] = marker
-		}
+		appendAcknowledgementPayload(dst, record.Acknowledgement)
 	case kindTerminal:
 		value := record.Terminal
 		binary.BigEndian.PutUint64(dst[0:8], value.AttachmentGeneration)
@@ -383,23 +365,11 @@ func decodeRecord(body []byte, dataLimit int) (Record, error) {
 		}
 		return Record{Data: value}, nil
 	case kindAcknowledgement:
-		terminal, confirmation := false, false
-		if len(payload) == 17 {
-			switch payload[16] {
-			case 1:
-				terminal = true
-			case 2:
-				terminal, confirmation = true, true
-			default:
-				return Record{}, errors.New("native Terminal Acknowledgement marker is invalid")
-			}
-			payload = payload[:16]
-		}
-		value, err := decodeOffset(payload, "Acknowledgement")
+		value, err := decodeAcknowledgement(payload)
 		if err != nil {
 			return Record{}, err
 		}
-		return Record{Acknowledgement: &Acknowledgement{AttachmentGeneration: value[0], Offset: value[1], Terminal: terminal, TerminalConfirmation: confirmation}}, nil
+		return Record{Acknowledgement: value}, nil
 	case kindTerminal:
 		value, err := decodeOffset(payload, "Terminal")
 		if err != nil {

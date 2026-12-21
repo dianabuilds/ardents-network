@@ -892,6 +892,21 @@ tagged Prefix still refuses before a dependent OPEN and Receiver serves A.
 Neither establishes S launch evidence, a live installed Stock, a full
 connection, installed memory or Carrier qualification.
 
+The isolated Connection component under `connection_limits` separately owns
+the ADR-0143 Connection v4 wire edition and bounded record actors
+(`internal/domain/connection/edition_connection_limits.go`, `limited_codec.go`,
+`limited_actor.go`). Its ordinary kind-5 ACK is exactly 24 bytes carrying
+`AttachmentGeneration`, `R` and `L`; Terminal receipt and confirmation remain
+17 bytes with markers 1 and 2; initial and replacement reports bind to the
+current TLS/exporter Continuity and generation, and the replacement
+installation ACK uses the ordinary shape with `R` equal to Continuity
+`ReceiveNext`. Component tests cover both roles and directions over pipes, TLS
+and nested TLS, ordinary stream and fixed-record framing, initial and
+replacement installation, growth to 4 MiB, dominated, crossed and foreign
+reports, final-end Terminal settlement and an ambiguous physical write. It has
+no serving consumer, Route payment, command or installed qualification; A
+remains the only serving edition and S is disabled.
+
 ## Isolated accounting model
 
 [ADR-0143](../adr/0143-separate-receive-limits-replay-and-paid-join.md)
@@ -907,9 +922,10 @@ events represent ordered, validated inputs and physical charges.
 Run `go test -race ./internal/domain/route/channel ./internal/domain/route/join/pairing -run 'Test(Paid|Funded)' -count=1`.
 These test-only models assume the specified packing, prepaid envelopes,
 original authority and joined events. They exercise finite schedules.
-They do not implement the wire change or establish actual queue peaks,
-control reuse, Stock availability, proof of launch exclusion or either
-Carrier's progress. A remains the only serving edition.
+They do not by themselves implement the remaining Route/JOIN wire changes or
+establish actual queue peaks, control reuse, Stock availability, proof of
+launch exclusion or either Carrier's progress. A remains the only serving
+edition.
 
 ## Reproducing evidence
 

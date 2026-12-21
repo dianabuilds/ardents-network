@@ -9,6 +9,22 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
 )
 
+// Checked arithmetic keeps every absolute end an ordered identity until a
+// counter would wrap or overflow. No limit calculation folds or wraps.
+func checkedAddLimit(a, b uint64) (uint64, error) {
+	if b > ^uint64(0)-a {
+		return 0, ErrIntegrity
+	}
+	return a + b, nil
+}
+
+func checkedSubLimit(a, b uint64) (uint64, error) {
+	if b > a {
+		return 0, ErrIntegrity
+	}
+	return a - b, nil
+}
+
 // LimitReport describes one authenticated direction. It has no v3 encoding.
 type LimitReport struct {
 	Generation, Retained, Limit uint64
@@ -71,29 +87,39 @@ func NewLimitedFlow(sendBound, receiveBound uint64, continuous bool) (*LimitedFl
 
 func (f *LimitedFlow) Offsets() ReplayOffsets     { return f.state.ReplayOffsets() }
 func (f *LimitedFlow) Generation() uint64         { return f.state.Generation() }
+func (f *LimitedFlow) TerminalComplete() bool     { return f.state.TerminalComplete() }
+func (f *LimitedFlow) DeliveryComplete() bool     { return f.state.DeliveryComplete() }
 func (f *LimitedFlow) Write(payload []byte) error { return f.state.Write(payload) }
 func (f *LimitedFlow) CloseInput() error          { return f.state.CloseInput() }
 func (f *LimitedFlow) CanGrowSend(n int) bool     { return f.state.CanExpandSendReplay(n) }
 func (f *LimitedFlow) GrowSend(n int) bool        { return f.state.ExpandSendReplay(n) }
 func (f *LimitedFlow) ReceiveFull() bool {
 	r := f.state.receive
-	return !r.terminal && r.next-r.readAt == logicalQueueLimit && len(r.data) == logicalQueueLimit && r.limit > logicalQueueLimit
+	return !r.terminal && r.readAt <= r.next && r.next-r.readAt == logicalQueueLimit && len(r.data) == logicalQueueLimit && r.limit > logicalQueueLimit
 }
 
 func (f *LimitedFlow) CanGrowReceive() bool {
 	r := f.state.receive
-	return !r.terminal && len(r.data) == logicalQueueLimit && r.limit-r.readAt > logicalQueueLimit
+	if r.terminal || len(r.data) != logicalQueueLimit || r.readAt > r.limit {
+		return false
+	}
+	backed, err := checkedSubLimit(r.limit, r.readAt)
+	return err == nil && backed > logicalQueueLimit
 }
 
 // GrowReceive consumes a full expansion reservation. Copy valid history
 // too, preserving its absolute offsets across a wrapped base ring.
 func (f *LimitedFlow) GrowReceive() bool {
 	r := f.state.receive
-	if !f.CanGrowReceive() {
+	if !f.CanGrowReceive() || r.base > r.next {
+		return false
+	}
+	retained, err := checkedSubLimit(r.next, r.base)
+	if err != nil || retained > uint64(len(r.data)) {
 		return false
 	}
 	next := make([]byte, expandedReplayBytes)
-	a, b := windowSpans(r.data, r.base, int(r.next-r.base))
+	a, b := windowSpans(r.data, r.base, int(retained))
 	putWindow(next, r.base, a)
 	putWindow(next, r.base+uint64(len(a)), b)
 	clear(r.data)
@@ -103,8 +129,14 @@ func (f *LimitedFlow) GrowReceive() bool {
 
 func (f *LimitedFlow) Read(dst []byte) (int, error) {
 	r := f.state.receive
+	if r.readAt > r.next || r.next > r.limit {
+		return 0, ErrIntegrity
+	}
 	n, err := r.readSize(min(len(dst), r.dataLimit))
 	if n != 0 {
+		if uint64(n) > r.next-r.readAt {
+			return 0, ErrIntegrity
+		}
 		a, b := windowSpans(r.data, r.readAt, n)
 		copy(dst, a)
 		copy(dst[len(a):], b)
@@ -114,22 +146,52 @@ func (f *LimitedFlow) Read(dst []byte) (int, error) {
 	return n, err
 }
 
-func (f *LimitedFlow) nextReport() LimitReport {
+func (f *LimitedFlow) nextReport() (LimitReport, error) {
 	r := f.state.receive
-	end := r.readAt + min(r.limit-r.readAt, uint64(len(r.data)))
-	if r.terminal {
-		end = f.published.Limit
+	if r.readAt > r.next || r.next > r.limit {
+		return LimitReport{}, ErrIntegrity
 	}
-	return LimitReport{r.generation, r.next, end}
+	if r.terminal {
+		if f.published.Generation != r.generation || r.next > f.published.Limit || f.published.Limit > r.limit {
+			return LimitReport{}, ErrIntegrity
+		}
+		return LimitReport{r.generation, r.next, f.published.Limit}, nil
+	}
+	remain, err := checkedSubLimit(r.limit, r.readAt)
+	if err != nil {
+		return LimitReport{}, err
+	}
+	backed := min(remain, uint64(len(r.data)))
+	end, err := checkedAddLimit(r.readAt, backed)
+	if err != nil || end > r.limit {
+		return LimitReport{}, ErrIntegrity
+	}
+	return LimitReport{r.generation, r.next, end}, nil
 }
 
 // No read-ahead range. Check the entire record, including any duplicate
 // prefix, before committing its fresh suffix. Only history can be evicted.
 func (f *LimitedFlow) acceptData(d *wire.Data) error {
 	r := f.state.receive
-	if d.AttachmentGeneration != r.generation || len(d.Payload) == 0 || len(d.Payload) > r.dataLimit ||
-		d.Offset < r.base || d.Offset > r.next || d.Offset > f.published.Limit ||
+	if r.readAt > r.next || r.next > r.limit || f.published.Generation != r.generation ||
+		f.published.Retained > f.published.Limit || f.published.Limit > r.limit || f.published.Limit < r.readAt {
+		return ErrIntegrity
+	}
+	unread, err := checkedSubLimit(r.next, r.readAt)
+	if err != nil || unread > uint64(len(r.data)) {
+		return ErrIntegrity
+	}
+	promised, err := checkedSubLimit(f.published.Limit, r.readAt)
+	if err != nil || promised > uint64(len(r.data)) {
+		return ErrIntegrity
+	}
+	if r.next > f.published.Limit || d.AttachmentGeneration != r.generation || len(d.Payload) == 0 ||
+		len(d.Payload) > r.dataLimit || d.Offset < r.base || d.Offset > r.next || d.Offset > f.published.Limit ||
 		uint64(len(d.Payload)) > f.published.Limit-d.Offset {
+		return ErrIntegrity
+	}
+	end := d.Offset + uint64(len(d.Payload))
+	if r.peerClosed && (d.Offset > r.peerOffset || end > r.peerOffset) {
 		return ErrIntegrity
 	}
 	overlap := int(min(r.next-d.Offset, uint64(len(d.Payload))))
@@ -141,11 +203,11 @@ func (f *LimitedFlow) acceptData(d *wire.Data) error {
 	if len(fresh) == 0 {
 		return nil
 	}
-	if r.terminal || uint64(len(fresh)) > uint64(len(r.data))-(r.next-r.readAt) {
+	if r.terminal || end <= r.next || end > f.published.Limit || uint64(len(fresh)) > uint64(len(r.data))-unread {
 		return ErrIntegrity
 	}
 	putWindow(r.data, r.next, fresh)
-	r.next += uint64(len(fresh))
+	r.next = end
 	if r.next > uint64(len(r.data)) {
 		r.base = max(r.base, r.next-uint64(len(r.data)))
 	}
@@ -154,11 +216,17 @@ func (f *LimitedFlow) acceptData(d *wire.Data) error {
 }
 
 func validReport(v LimitReport, generation, exposed, bound uint64) bool {
-	return v.Generation == generation && v.Retained <= exposed && v.Retained <= v.Limit &&
-		v.Limit <= bound && v.Limit-v.Retained <= expandedReplayBytes
+	if v.Generation == 0 || v.Generation != generation || v.Retained > exposed || v.Retained > v.Limit || v.Limit > bound {
+		return false
+	}
+	gap, err := checkedSubLimit(v.Limit, v.Retained)
+	return err == nil && gap <= expandedReplayBytes
 }
 
 func (f *LimitedFlow) acceptReport(v LimitReport) error {
+	if !f.state.SameGeneration() {
+		return ErrIntegrity
+	}
 	s := f.state.send
 	if !validReport(v, s.generation, s.exposedEnd, s.limit) {
 		return ErrIntegrity

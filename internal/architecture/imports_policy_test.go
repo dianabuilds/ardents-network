@@ -301,6 +301,8 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 			"internal/domain/connection/limited_memory.go", "internal/domain/connection/limited_memory_test.go",
 			"internal/domain/connection/limited_stream.go", "internal/domain/connection/limited_stream_test.go",
 			"internal/domain/connection/limited_recovery.go", "internal/domain/connection/limited_recovery_test.go",
+			"internal/domain/connection/limited_codec.go", "internal/domain/connection/limited_actor.go",
+			"internal/domain/connection/limited_actor_test.go", "internal/domain/connection/limited_replacement_wire_test.go",
 			"internal/domain/connection/replay_budget.go",
 			"internal/domain/connection/stream.go", "internal/domain/connection/stream_retirement.go",
 			"internal/domain/connection/stream_io.go", "internal/domain/connection/stream_records.go",
