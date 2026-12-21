@@ -53,9 +53,9 @@ composition remain unchanged. The tag is still confined to component checks
 and grants no serving or installed qualification.
 
 `make join-limits-check` runs vet and short tests with `-tags join_limits`
-for Route ARDP, channel, transport, Prefix, holder JOIN, receiving pairing,
-Receiver and the `internal/domain/node/admission` genuine owner composition
-in quick-check and check-core.
+for Route ARDP, channel, transport, transport/tls, role, Prefix, holder JOIN,
+receiving pairing, Receiver and the `internal/domain/node/admission` genuine
+owner composition in quick-check and check-core.
 The full check-core also runs those packages with the tag and race detector.
 The genuine composition tests run on Linux and macOS and are excluded by their
 file build tag on Windows.
@@ -63,6 +63,31 @@ The tagged serving Prefix stops before a dependent OPEN even after successful
 local reservation. Run `go test -race -tags join_limits -count=10 -run '^TestJoinLimit' ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/receiver ./internal/domain/route/join/pairing`
 for the isolated cases. The multiplexed Receiver relay tests run on Linux and
 macOS. Channel tests also cover the portable boundary index and queue holds.
+
+T4.9 covers the isolated Route/Admission edition under the same tag. ALPN
+`ardents-route-v3-data-join-3` is required on both roles and both sides by
+`TestJoinLimitDataJoinALPNPinsBothSides`,
+`TestJoinLimitDataJoinClientOffersOnlyIsolatedALPN` and
+`TestJoinLimitDataJoinALPNPrecedesAdmissionSpend`; the serving `-2` oracle
+remains in the untagged A tests. `TestJoinLimitParentWindowCanonicalBytes`
+pins kind 17 `00 18 00 00` plus the kind 13 child-only and bad-form refusals,
+while the untagged `TestParentWindowServingOracle` keeps A kind 13.
+`TestJoinLimitPresentForwarding*`, `TestJoinLimitForwardingWindow*` and
+`TestJoinLimitDirectBootstrapKeepsBootstrapExchangeOnly` cover reservation
+before offer/echo, echo before presentation, exchange before spend, bad order
+or form refusals and direct restricted Bootstrap without a paid window.
+`TestJoinLimitReceiverOuter*`, `TestJoinLimitNodeCarrierEditionExchangeHelper`,
+`TestJoinLimitNodeCarrierSetupChargeAndOutgoingEnvelopes`,
+`TestJoinLimitNodeCarrierIncomingOpenEnvelopes`,
+`TestJoinLimitNodeCarrierPipelinedInitialFlight` and
+`TestJoinLimitRestrictedNodeOpenBindsBeforeTLS` cover the mandatory Node
+Carrier kind 17 exchange after ACCEPT and before any OPEN, its 40-byte setup
+charge, preserved deadlines, early OPEN refusal, pipelining only after echo and
+the 49/50-byte OPEN envelopes. `TestJoinLimitCarrierPool*` and
+`TestJoinLimitForward*` cover exact-fact pool reuse, shared ordinary and
+restricted pools without shared authority, restriction-byte derivation and
+refusals before dial, reuse or relay. All untagged A tests, bytes, ALPN `-2`,
+kind 13 and pipelining remain unchanged.
 `TestJoinLimitNested` cases drive two real TLS layers over pipes and compare
 the original parent balances with the dedicated data and CREDIT charges.
 `TestJoinLimitNestedClassified` covers prepaid OPEN, parent debits and the

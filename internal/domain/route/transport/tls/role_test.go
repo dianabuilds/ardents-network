@@ -85,7 +85,7 @@ func TestDataJoinRolePinsItsALPN(t *testing.T) {
 			}
 			var exported [2][]byte
 			for i, conn := range []*stdtls.Conn{client, server.connection} {
-				if conn.ConnectionState().NegotiatedProtocol != "ardents-route-v3-data-join-2" {
+				if conn.ConnectionState().NegotiatedProtocol != transport.ClosedJoinRoleALPN {
 					t.Fatal("wrong negotiated JOIN ALPN")
 				}
 				exporter, err := transport.ClosedRoleTLSExporter(transport.Retain(conn))

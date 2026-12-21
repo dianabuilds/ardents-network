@@ -23,6 +23,9 @@ func (s *Session) Open(ctx, caller context.Context, body []byte) (*Lane, error) 
 	if ctx == nil || caller == nil || len(body) != 49 && len(body) != 50 {
 		return nil, errors.New("route OPEN shape invalid")
 	}
+	if err := validateChildOpenShape(s.nodeCarrier, body); err != nil {
+		return nil, err
+	}
 	opened, err := decodeChildOpen(body)
 	if err != nil {
 		return nil, err

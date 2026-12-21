@@ -91,11 +91,11 @@ func present(ctx, caller context.Context, conn net.Conn, a Authority, h ardp.Hel
 		return err
 	}
 	if receive != nil {
-		if err := ardp.WriteFrame(conn, ardp.ForwardingCredit(0)); err != nil {
+		if err := ardp.WriteFrame(conn, ardp.ParentWindowFrame()); err != nil {
 			return err
 		}
 		answer, err := ardp.ReadFrame(conn)
-		if err != nil || answer.Kind != ardp.KindForwardingCredit || answer.Lane != 0 {
+		if err != nil || ardp.CheckParentWindow(answer) != nil {
 			return errors.Join(errors.New("route forwarding window refused"), err)
 		}
 		if err := check(); err != nil {

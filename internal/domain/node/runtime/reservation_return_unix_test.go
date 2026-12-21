@@ -204,10 +204,10 @@ func sendReservationRequest(t *testing.T, ctx context.Context, authority role.Au
 	if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindHello, Body: hello}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ardp.WriteFrame(conn, ardp.ForwardingCredit(0)); err != nil {
+	if err := ardp.WriteFrame(conn, ardp.ParentWindowFrame()); err != nil {
 		t.Fatal(err)
 	}
-	if credit, err := ardp.ReadFrame(conn); err != nil || credit.Kind != ardp.KindForwardingCredit {
+	if credit, err := ardp.ReadFrame(conn); err != nil || ardp.CheckParentWindow(credit) != nil {
 		t.Fatal("receive capacity", credit.Kind, err)
 	}
 	body := make([]byte, 355)

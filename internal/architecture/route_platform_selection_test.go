@@ -11,8 +11,9 @@ import (
 // The shared channel has no native mechanism. Check actual Go file selection,
 // including tests: a passing suite must not silently omit an inherited OS file.
 func TestSuccessorRouteChannelRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
-	checkJoinProfiles(t, "channel", "join_capacity_serving.go",
-		"classified_open.go", "classified_setup.go", "join_capacity.go", "join_capacity_test.go", "join_feedback.go",
+	checkJoinProfiles(t, "channel", []string{"join_capacity_serving.go", "edition_serving.go"},
+		"classified_open.go", "classified_setup.go", "edition_limits.go", "edition_limits_test.go",
+		"join_capacity.go", "join_capacity_test.go", "join_feedback.go",
 		"join_limits.go", "limited_join.go", "limited_join_test.go", "limited_output.go", "limited_nested.go", "limited_nested_test.go",
 		"limited_refill.go", "limited_refill_test.go",
 		"join_frame.go", "join_frame_test.go", "join_relay.go", "join_relay_test.go", "relay_input.go",
@@ -20,8 +21,8 @@ func TestSuccessorRouteChannelRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
 }
 
 // All shared sources must be present on every target in both profiles.
-// Only the exact isolated files and their serving counterpart can differ.
-func checkJoinProfiles(t *testing.T, pkg, serving string, isolated ...string) {
+// Only the exact isolated files and their serving counterparts can differ.
+func checkJoinProfiles(t *testing.T, pkg string, servings []string, isolated ...string) {
 	t.Helper()
 	directory := path.Join(repositoryRoot(t), "internal/domain/route", pkg)
 	entries, err := os.ReadDir(directory)
@@ -29,8 +30,8 @@ func checkJoinProfiles(t *testing.T, pkg, serving string, isolated ...string) {
 		t.Fatal(err)
 	}
 	exclusive := make(map[string]bool)
-	if serving != "" {
-		exclusive[serving] = false
+	for _, name := range servings {
+		exclusive[name] = false
 	}
 	for _, name := range isolated {
 		exclusive[name] = true
@@ -84,13 +85,14 @@ func TestSuccessorRouteRoleRulesRunOnWindowsAndLinux(t *testing.T) {
 // Prefix consumes retained facts and actual portable adapters. Durable roots
 // belong to selection/Admission, not to its physical generation or borrowers.
 func TestSuccessorRoutePrefixRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
-	checkJoinProfiles(t, "prefix", "join_opening_serving.go", "join_opening_limits.go", "join_opening_limits_test.go")
+	checkJoinProfiles(t, "prefix", []string{"join_opening_serving.go"}, "join_opening_limits.go", "join_opening_limits_test.go", "edition_limits_test.go")
 }
 
 // Receiving pairing/relay opens no durable root and owns no native mechanism.
 func TestSuccessorRouteReceivingJoinRunsOnWindowsAndLinux(t *testing.T) {
-	checkJoinProfiles(t, "ardp", "", "join_initial.go", "join_limits.go")
-	checkJoinProfiles(t, "join/pairing", "result_serving.go", "result_limits.go", "result_limits_test.go", "nested_limits_test.go",
+	checkJoinProfiles(t, "ardp", []string{"window_serving.go", "window_serving_test.go"}, "join_initial.go", "join_limits.go",
+		"window_limits.go", "window_limits_test.go")
+	checkJoinProfiles(t, "join/pairing", []string{"result_serving.go"}, "result_limits.go", "result_limits_test.go", "nested_limits_test.go",
 		"nested_pair_transfer_test.go", "relay_limits.go", "relay_limits_test.go", "relay_limits_retirement_test.go",
 		"refill_limits.go", "refill_limits_test.go", "refill_retirement_test.go")
 	directory := path.Join(repositoryRoot(t), "internal/domain/route/join/pairing")

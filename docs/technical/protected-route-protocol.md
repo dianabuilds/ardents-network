@@ -42,6 +42,9 @@ frames. The Carrier and ordinary inner role TLS use ALPN
 `ardents-route-v3-data-join-2` only for the inner TLS channel on an authenticated
 data JOIN OPEN. The holder and Rendezvous pin that ALPN before the role's
 HELLO and ADMIT. A peer of an incompatible JOIN edition fails this handshake.
+For the isolated `join_limits` profile only, that inner ALPN is
+`ardents-route-v3-data-join-3` with no downgrade; see
+[the isolated S amendment](#isolated-s-route-and-admission-amendment).
 Both Carriers carry the same protected lane and inner TLS
 composition. The old v1 identifiers retain their generation-2 meaning; a new
 ALPN/binding must not silently change that signed identity. Retain the QUIC
@@ -486,7 +489,8 @@ ID or nonce is copied into a different hop's identifier namespace.
 | 10 OPERATION | For Authorization use the Permission envelope below. Otherwise terminal-operation u8, request-nonce[32], payload. Total body exactly 4,096 or 16,384 bytes as selected below. Allowed only at the exact current recipient role; private payload sizes are fixed as below. |
 | 11 RESULT | For Authorization use the Permission envelope below. Otherwise matching request-nonce[32], status u8, result-length u32, result bytes and zero padding to the operation's fixed bound. |
 | 12 KEEPALIVE | Empty body, lane zero; answered once with the same kind only on a role-designated initiator/responder direction to prevent echo loops. |
-| 13 FORWARDING_CREDIT | Exactly u32 = 1,572,864. On lane zero the holder offers and the receiver echoes it after each reserves its receiving memory, before initial paid Forwarding ADMIT. On an eligible child of that admitted parent it raises one direction's window from 64 KiB once after that child claims the original reservation. Other roles and Node Carrier lanes refuse it. |
+| 13 FORWARDING_CREDIT | Exactly u32 = 1,572,864. On lane zero the holder offers and the receiver echoes it after each reserves its receiving memory, before initial paid Forwarding ADMIT. On an eligible child of that admitted parent it raises one direction's window from 64 KiB once after that child claims the original reservation. Other roles and Node Carrier lanes refuse it. Under the isolated `join_limits` profile only, kind 13 is confined to that eligible child grant and lane-zero paid exchange uses kind 17. |
+| 17 PARENT_WINDOW | Exactly u32 = 1,572,864, big-endian bytes `00 18 00 00`, lane zero only. Under `join_limits` only, it replaces lane-zero kind 13 for the paid Forwarding parent exchange and is the Node Carrier edition exchange before the first OPEN. Serving A rejects it. |
 
 Purposes are issuer=1, Name=2, reachability=3, Introduction registration=4,
 Introduction submission=5, data join=6, forwarding=7 and Permission authorization=8. Unknown purposes
@@ -573,6 +577,10 @@ Its nonce/IDs are local; its initial bytes use the same 4,096-byte handshake
 allowance and whole-Node caps, with a deadline no later than ten seconds or
 the earlier parent/authority deadline. HELLO, OPEN and initial handshake bytes
 may be pipelined after mutual TLS; all receiver checks still precede effects.
+Under the isolated `join_limits` profile only, a lane-zero kind 17 offer and
+matching echo complete after ACCEPT before the first OPEN; OPEN and initial
+handshake bytes may pipeline only after that echo. See
+[the isolated S amendment](#isolated-s-route-and-admission-amendment).
 A fresh inner role channel must independently pass HELLO and ADMIT or bounded
 BOOTSTRAP before it receives further credit or authorizes any forwarding.
 
@@ -1064,3 +1072,50 @@ Before an accepted outer Carrier enters framing, Receiver owns the physical
 result of installing its deadlines. Joined Close retains that result alongside
 any independent socket-close failure. Ordinary request refusals stay local to
 their connection.
+
+## Isolated S Route and Admission amendment
+
+Under the existing `join_limits` profile only, Route and Admission implement
+the ADR-0143 S edition while A remains the only serving edition and S stays
+disabled. No serving path enables the tag, and Service ALPN is unchanged.
+
+- Inner data JOIN TLS pins exactly `ardents-route-v3-data-join-3` before HELLO,
+  presentation or spend on that side. The holder client offers only that
+  single protocol; the Rendezvous server requires a client offer list of
+  exactly that one protocol. Missing, empty, old, ordinary, mixed or
+  incompatible selections are refused before role HELLO, token presentation
+  or receiver spend. A later version-3 RESULT cannot protect bytes already
+  spent. There is no downgrade or fallback to `-2`.
+- The paid Forwarding parent replaces lane-zero kind 13 with kind 17 carrying
+  exactly big-endian u32 `1,572,864`. Each side reserves its paid receive
+  window before offering or echoing; the holder requires the matching echo
+  before presenting Stock; the receiver checks the exchange before its
+  `Admit` spend. Kind 13 remains valid only for an eligible child grant on a
+  non-zero lane. Wrong kind, value, lane, role, direction or order is refused
+  before effect and without spend. A direct restricted Bootstrap keeps HELLO
+  plus its one-byte BOOTSTRAP exchange, receives no paid window or kind 17,
+  and a BOOTSTRAP after a paid window exchange is refused.
+- Every fresh Node Carrier, including Bootstrap, completes mutual TLS, outer
+  HELLO and successful ACCEPT, then the dialer sends lane-zero kind 17 and the
+  receiver echoes the same value before any OPEN. On this Carrier kind 17
+  checks only the edition and grants zero credit. An early OPEN is refused
+  before child allocation. Only after the echo may OPEN carry the bounded
+  initial handshake in the same flight. Both sides charge the two 20-byte
+  frames (40 bytes) to the Carrier setup reserve; that charge remains after
+  ordinary `Admit`. Both waits use the existing original setup deadlines and
+  stay within the two additional round trips of ADR-0121; no new deadline is
+  invented and the HELLO deadline is restored afterward. Missing, wrong,
+  reordered or unexpected forms are refused in both directions.
+- Pool reuse is limited to the checked directed pair whose current original
+  peer, duty, profile, selected Carrier and Epoch activation all match and
+  whose current authority revalidates. Ordinary and restricted children may
+  share that pool inside S without sharing Admission authority. On an
+  authenticated Node Carrier only the 50-byte Node OPEN envelope is accepted;
+  Endpoint-role OPEN stays exactly 49 bytes and rejects an injected
+  restriction byte. The forwarding owner derives the last Node byte from the
+  actual admission: 0 grants nothing, while 1 binds before TLS allocation and
+  propagates only along the restricted path to the current Issuer or the
+  pinned Authorization duty of the delegated profile. There is no private
+  ADMIT, no relabel after issuance and no derived absence of the byte. A wrong
+  Node, duty, digest, purpose or restricted destination is refused before
+  dial, reuse of a ready Carrier or forwarding any bytes.

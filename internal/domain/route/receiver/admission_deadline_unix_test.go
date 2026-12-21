@@ -78,7 +78,7 @@ func pendingRole(t *testing.T, purpose ardp.Purpose, roleEnd time.Time) (*Receiv
 	}
 	frames := []ardp.Frame{{Kind: ardp.KindHello, Body: body}}
 	if purpose == ardp.PurposeForwarding {
-		frames = append(frames, ardp.ForwardingCredit(0))
+		frames = append(frames, ardp.ParentWindowFrame())
 	}
 	class, err := role.AdmissionClass(purpose)
 	if err != nil {

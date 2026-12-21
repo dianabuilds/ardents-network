@@ -30,7 +30,7 @@ func openRole(ctx context.Context, raw net.Conn, expectedServer [32]byte, deadli
 		return nil, errors.New("closed role TLS request is invalid")
 	}
 	config := transport.RoleClientTLS(expectedServer)
-	config.NextProtos[0] = protocol
+	config.NextProtos = []string{protocol}
 	secured := tls.Client(newRoleInput(raw), config)
 	if err := secured.SetDeadline(deadline); err != nil {
 		return nil, err

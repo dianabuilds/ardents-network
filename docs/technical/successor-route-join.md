@@ -888,7 +888,8 @@ tokens. An uncertain Hosting write retains its original coverage and reference
 without installing its increment or returning its presentation. The isolated
 model cases below supply local inputs at component boundaries; these genuine
 T4.7 cases compose original owners in the `join_limits` profile only. The
-tagged Prefix still refuses before a dependent OPEN and Receiver serves A.
+tagged Prefix still refuses before a dependent OPEN; the tagged Receiver
+implements the isolated join editions and Node Carrier exchange below.
 Neither establishes S launch evidence, a live installed Stock, a full
 connection, installed memory or Carrier qualification.
 
@@ -907,6 +908,91 @@ growth to 4 MiB, dominated, crossed and foreign reports, final-end Terminal
 settlement and an ambiguous physical write. It has
 no serving consumer, Route payment, command or installed qualification; A
 remains the only serving edition and S is disabled.
+
+## Isolated Route and Admission edition
+
+Under `join_limits` only, Route and Admission implement the ADR-0143 S edition
+without enabling it on any serving path. A keeps ALPN
+`ardents-route-v3-data-join-2`, lane-zero kind 13 and pipelined Node OPEN.
+S uses `ardents-route-v3-data-join-3`, lane-zero kind 17 and the mandatory
+Node Carrier exchange. Service ALPN and `go.mod` are unchanged.
+
+The inner data JOIN TLS pins exactly `ardents-route-v3-data-join-3` before
+HELLO, presentation or spend on that side. The holder offers only that one
+protocol (`internal/domain/route/transport/join_alpn_limits.go`), and the
+Rendezvous server requires a client offer list containing exactly that one
+protocol (`internal/domain/route/transport/tls/join_role_limits.go`). Missing,
+empty, old (`-2`), ordinary, mixed or incompatible choices fail the TLS
+handshake before role HELLO, token presentation or receiver spend; a later
+version-3 RESULT cannot protect spent bytes and there is no downgrade retry.
+`TestJoinLimitDataJoinALPNPinsBothSides`,
+`TestJoinLimitDataJoinClientOffersOnlyIsolatedALPN` and
+`TestJoinLimitDataJoinALPNPrecedesAdmissionSpend` cover both roles and both
+sides of the selection.
+
+A paid Forwarding parent uses lane-zero kind 17 with exactly big-endian u32
+`1,572,864` (`00 18 00 00`; `ardp.ParentWindowFrame`, `ardp.CheckParentWindow`,
+`window_limits.go`). Kind 13 remains only for an eligible child grant on a
+non-zero lane; serving A retains kind 13 on lane zero and rejects kind 17.
+Both sides reserve their paid receive window before offering or echoing, the
+holder requires the matching echo before Stock presentation, and the receiver
+checks the exchange before its `Admit` spend. Wrong kind, value, lane, role,
+direction or order is refused before effect and without spend. Direct
+restricted Bootstrap keeps HELLO plus its one-byte BOOTSTRAP exchange, gets
+neither the paid window nor kind 17, and BOOTSTRAP after a paid window is
+refused. The S ARDP oracle is `TestJoinLimitParentWindowCanonicalBytes`; the
+role, receiver and prefix cases are
+`TestJoinLimitPresentForwardingRequiresReservedWindowBeforeIO`,
+`TestJoinLimitPresentForwardingRefusesInvalidWindowBeforePresentation`,
+`TestJoinLimitPresentForwardingEchoPrecedesPresentation`,
+`TestJoinLimitForwardingWindowReserveBeforeEchoAndSpend`,
+`TestJoinLimitForwardingWindowRefusesBadOfferBeforeEffect`,
+`TestJoinLimitForwardingWindowOrderAndRelease` and
+`TestJoinLimitDirectBootstrapKeepsBootstrapExchangeOnly`.
+
+Every fresh Node Carrier, including Bootstrap, completes mutual TLS, outer
+HELLO and successful ACCEPT, then the dialer sends lane-zero kind 17 and the
+receiver echoes the same value before any OPEN
+(`receiver/node_carrier_edition_limits.go`). On this Carrier kind 17 checks
+only the edition and grants zero credit. An early OPEN is refused before child
+allocation; only after the echo may OPEN carry the bounded initial handshake
+in the same flight. Both sides charge the two 20-byte frames (40 bytes total)
+to the Carrier setup reserve, and that charge remains after ordinary `Admit`.
+Both waits use the existing original setup deadlines within the two extra
+round trips of ADR-0121: the receiver bounds the exchange by the earlier of
+its ten-second setup end and the HELLO deadline, then restores the HELLO
+deadline; the dialer bounds it by its existing setup end before restoring the
+HELLO deadline. Missing, wrong, reordered or unexpected forms are refused in
+both directions. `TestJoinLimitReceiverOuterExchangeDeadline`,
+`TestJoinLimitNodeCarrierEditionExchangeHelper`,
+`TestJoinLimitReceiverOuterEditionAndOpenOrdering`,
+`TestJoinLimitNodeCarrierSetupChargeAndOutgoingEnvelopes`,
+`TestJoinLimitNodeCarrierIncomingOpenEnvelopes` and
+`TestJoinLimitNodeCarrierPipelinedInitialFlight` cover these cases.
+
+Pool reuse is limited to the checked directed pair whose current original
+peer, duty, profile, selected Carrier and Epoch activation all match and
+whose current authority revalidates; a changed fact retires the ready Carrier
+and opens a fresh one after the previous borrower joins
+(`TestJoinLimitCarrierPoolReuseRequiresExactOriginalFacts`,
+`TestJoinLimitCarrierPoolValidationFailureDoesNotTouchReadyCarrier`).
+Ordinary and restricted children may share that pool inside S without sharing
+Admission authority (`TestJoinLimitOrdinaryAndRestrictedSharePooledCarrierLanes`).
+On an authenticated Node Carrier only the 50-byte Node OPEN envelope is
+accepted; Endpoint-role OPEN stays exactly 49 bytes and rejects an injected
+restriction byte. The forwarding owner derives the last Node byte from the
+actual admission: 0 grants nothing, while 1 binds before TLS allocation and
+propagates only along the restricted path to the current Issuer or the pinned
+Authorization duty of the delegated profile. There is no private ADMIT, no
+relabel after issuance and no derived absence of the byte. A wrong Node,
+duty, digest, purpose or restricted destination is refused before dial, reuse
+of a ready Carrier or forwarding any bytes. These cases are
+`TestJoinLimitForwardOpenAcceptedOnlyAfterExactFacts`,
+`TestJoinLimitForwardDerivesRestrictionByteFromAdmission` and
+`TestJoinLimitRestrictedNodeOpenBindsBeforeTLS`.
+
+This S edition still has no serving consumer, installed Stock, full connection,
+installed memory or Carrier qualification; A remains the only serving edition.
 
 ## Isolated accounting model
 

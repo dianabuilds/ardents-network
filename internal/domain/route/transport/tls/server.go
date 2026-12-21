@@ -30,7 +30,8 @@ func acceptRole(ctx context.Context, raw net.Conn, certificate tls.Certificate, 
 		return nil, errors.New("closed role TLS acceptance is invalid")
 	}
 	config := transport.RoleServerTLS(certificate)
-	config.NextProtos[0] = protocol
+	config.NextProtos = []string{protocol}
+	configureJoinRoleServer(config, protocol)
 	secured := tls.Server(newRoleInput(raw), config)
 	if err := secured.SetDeadline(deadline); err != nil {
 		return nil, err

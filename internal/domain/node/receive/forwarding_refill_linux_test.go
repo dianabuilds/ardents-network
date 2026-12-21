@@ -172,11 +172,11 @@ func TestRouteReceivingRefillFailureAndReopenBothCarriers(t *testing.T) {
 					if err := ardp.WriteFrame(conn, ardp.Frame{Kind: ardp.KindHello, Body: body}); err != nil {
 						t.Fatal(err)
 					}
-					if err := ardp.WriteFrame(conn, ardp.ForwardingCredit(0)); err != nil {
+					if err := ardp.WriteFrame(conn, ardp.ParentWindowFrame()); err != nil {
 						t.Fatal(err)
 					}
 					window, err := ardp.ReadFrame(conn)
-					if err != nil || window.Kind != ardp.KindForwardingCredit || window.Lane != 0 {
+					if err != nil || ardp.CheckParentWindow(window) != nil {
 						t.Fatal("original receive reservation was not confirmed", err)
 					}
 					presentation := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration, StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID, RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}

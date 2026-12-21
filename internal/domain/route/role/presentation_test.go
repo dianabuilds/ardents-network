@@ -50,11 +50,11 @@ func TestPresentationOriginalCallerCancellationPreventsAdmit(t *testing.T) {
 			return
 		}
 		frame, err := ardp.ReadFrame(server)
-		if err != nil || frame.Kind != ardp.KindForwardingCredit || frame.Lane != 0 {
+		if err != nil || ardp.CheckParentWindow(frame) != nil {
 			peer <- errors.Join(errors.New("missing funded offer"), err)
 			return
 		}
-		if err := ardp.WriteFrame(server, ardp.ForwardingCredit(0)); err != nil {
+		if err := ardp.WriteFrame(server, ardp.ParentWindowFrame()); err != nil {
 			peer <- err
 			return
 		}

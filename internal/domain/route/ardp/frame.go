@@ -27,6 +27,9 @@ const (
 	KindResult           = uint8(11)
 	KindKeepalive        = uint8(12)
 	KindForwardingCredit = uint8(13)
+	// KindParentWindow is the isolated S lane-zero edition/paid-window frame.
+	// Serving A rejects it; under join_limits it replaces lane-zero kind 13.
+	KindParentWindow = uint8(17)
 
 	// ForwardingWindow is the funded receive window of a bulk forwarding child.
 	ForwardingWindow = uint32(1536 << 10)
@@ -74,7 +77,9 @@ func validShape(kind uint8, lane uint32, size int, joined bool) bool {
 	case KindKeepalive:
 		return lane == 0 && size == 0
 	case KindForwardingCredit:
-		return size == 4
+		return validForwardingCreditShape(lane, size)
+	case KindParentWindow:
+		return validParentWindowShape(lane, size)
 	}
 	return false
 }
@@ -297,7 +302,7 @@ func validBody(frame Frame) bool {
 	case KindCredit:
 		credit := binary.BigEndian.Uint32(frame.Body)
 		return credit != 0 && credit <= 65536
-	case KindForwardingCredit:
+	case KindForwardingCredit, KindParentWindow:
 		return binary.BigEndian.Uint32(frame.Body) == ForwardingWindow
 	case KindClose:
 		return frame.Body[0] <= 6

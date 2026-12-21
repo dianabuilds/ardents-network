@@ -352,7 +352,8 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 	}
 	defer releaseControl()
 	conn := accepted.Connection
-	if err := r.setOuterDeadline(conn, time.Now().Add(10*time.Second)); err != nil {
+	setupEnd := time.Now().Add(10 * time.Second)
+	if err := r.setOuterDeadline(conn, setupEnd); err != nil {
 		return err
 	}
 	h, err := framing.ReadHello(conn)
@@ -374,6 +375,12 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 		return err
 	}
 	check := func() error { return r.checkOuterPeer(h, peer, accepted.NodeKey) }
+	if err := exchangeNodeCarrierEdition(ctx, conn, framing.MinDeadline(setupEnd, h.Deadline), false, check); err != nil {
+		return err
+	}
+	if err := restoreNodeCarrierDeadline(r, conn, h.Deadline); err != nil {
+		return err
+	}
 	adjacency := r.bootstrap.Adjacency()
 	defer adjacency.Seal()
 	// Preparation is synchronous; Open owns the later physical work. A
@@ -508,6 +515,7 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 		}
 		return r.serveRole(ctx, transport.Retain(secured), l, &opened, bootstrapClaim)
 	}})
+	s.ChargeCarrierSetup(nodeCarrierSetupBytes())
 	defer r.trackAcceptedSession(s)()
 	s.Start()
 	<-s.Done()
@@ -731,7 +739,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 			return err
 		}
 	}
-	first, err := readAdmissionFrame(wait, conn, r.config.Authority, start, bootstrapClaim != nil)
+	first, paidWindow, err := readAdmissionFrame(wait, conn, r.config.Authority, start, bootstrapClaim != nil)
 	if err != nil {
 		return err
 	}
@@ -755,6 +763,9 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 	}
 	if first.Kind == ardp.KindBootstrap {
 		defer clear(first.Body)
+		if err := bootstrapAfterPaidWindow(paidWindow); err != nil {
+			return err
+		}
 		if first.Body[0] != 2 {
 			return errors.New("public evidence bootstrap unavailable")
 		}
@@ -1086,7 +1097,8 @@ func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.S
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err := conn.SetDeadline(framing.MinDeadline(h.Deadline, time.Now().Add(10*time.Second))); err != nil {
+	setupEnd := framing.MinDeadline(h.Deadline, time.Now().Add(10*time.Second))
+	if err := conn.SetDeadline(setupEnd); err != nil {
 		return nil, nil, nil, err
 	}
 	if err := framing.SendHello(conn, h); err != nil {
@@ -1096,6 +1108,12 @@ func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.S
 		return nil, nil, nil, err
 	}
 	if _, err := a.Member(); err != nil {
+		return nil, nil, nil, err
+	}
+	check := func() error {
+		return r.config.Authority.CheckPeerDuty(a.Duty, a.Profile)
+	}
+	if err := exchangeNodeCarrierEdition(ctx, conn, setupEnd, true, check); err != nil {
 		return nil, nil, nil, err
 	}
 	if err := conn.SetDeadline(h.Deadline); err != nil {
@@ -1110,13 +1128,11 @@ func (r *Receiver) openNode(ctx context.Context, a role.Authority) (_ *framing.S
 		return nil, nil, nil, ctx.Err()
 	}
 	sealed = true
-	check := func() error {
-		return r.config.Authority.CheckPeerDuty(a.Duty, a.Profile)
-	}
 	if err := check(); err != nil {
 		return nil, nil, nil, err
 	}
 	s := framing.PrepareNodeCarrier(r.ctx, conn, h.Deadline, check, false, r.queues, framing.Handlers{Relay: true})
+	s.ChargeCarrierSetup(nodeCarrierSetupBytes())
 	s.Start()
 	return s, closeStarted, control, nil
 }

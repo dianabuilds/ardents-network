@@ -85,34 +85,35 @@ func readPendingFrame(ctx context.Context, conn net.Conn) (ardp.Frame, error) {
 	return f, nil
 }
 
-func readAdmissionFrame(ctx context.Context, conn net.Conn, a role.Authority, binding Channel, restricted bool) (ardp.Frame, error) {
+func readAdmissionFrame(ctx context.Context, conn net.Conn, a role.Authority, binding Channel, restricted bool) (ardp.Frame, bool, error) {
 	f, err := readPendingFrame(ctx, conn)
 	if err != nil {
-		return ardp.Frame{}, err
+		return ardp.Frame{}, false, err
 	}
 	h := binding.Hello
 	if h.Purpose == ardp.PurposeForwarding && f.Kind != ardp.KindBootstrap {
-		if restricted || f.Kind != ardp.KindForwardingCredit || f.Lane != 0 {
+		if restricted || ardp.CheckParentWindow(f) != nil {
 			clear(f.Body)
-			return ardp.Frame{}, errors.New("route forwarding window offer required")
+			return ardp.Frame{}, false, errors.New("route forwarding window offer required")
 		}
 		if err := observeAdmissionHello(ctx, a, h); err != nil {
-			return ardp.Frame{}, err
+			return ardp.Frame{}, false, err
 		}
 		capacity := binding.capacity
 		capacity.forwarding, err = capacity.joinQueues.ReserveForwardingReceive()
 		if err != nil {
-			return ardp.Frame{}, err
+			return ardp.Frame{}, false, err
 		}
 		if err := observeAdmissionHello(ctx, a, h); err != nil {
-			return ardp.Frame{}, err
+			return ardp.Frame{}, false, err
 		}
-		if err := ardp.WriteFrame(conn, ardp.ForwardingCredit(0)); err != nil {
-			return ardp.Frame{}, err
+		if err := ardp.WriteFrame(conn, ardp.ParentWindowFrame()); err != nil {
+			return ardp.Frame{}, false, err
 		}
-		return readPendingFrame(ctx, conn)
+		next, err := readPendingFrame(ctx, conn)
+		return next, true, err
 	}
-	return f, nil
+	return f, false, nil
 }
 
 func receiveAdmission(ctx context.Context, a role.Authority, admit Admit, binding Channel, f ardp.Frame) (receiving.Grant, error) {
