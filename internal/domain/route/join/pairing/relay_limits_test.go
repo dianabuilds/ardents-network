@@ -31,8 +31,8 @@ type tracedLeg struct {
 }
 
 func (c *tracedLeg) Write(b []byte) (int, error) {
-	c.frames = append(c.frames, bytes.Clone(b))
 	c.mu.Lock()
+	c.frames = append(c.frames, bytes.Clone(b))
 	hold := c.hold
 	c.mu.Unlock()
 	if hold != nil {
@@ -45,9 +45,15 @@ func (c *tracedLeg) Write(b []byte) (int, error) {
 	return n, err
 }
 
+func (c *tracedLeg) observed() [][]byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([][]byte(nil), c.frames...)
+}
+
 func (c *tracedLeg) kinds(kind byte) [][]byte {
 	var out [][]byte
-	for _, b := range c.frames {
+	for _, b := range c.observed() {
 		if b[6] == kind {
 			out = append(out, b)
 		}
@@ -57,7 +63,7 @@ func (c *tracedLeg) kinds(kind byte) [][]byte {
 
 func (c *tracedLeg) cost() uint64 {
 	var sum uint64
-	for _, b := range c.frames {
+	for _, b := range c.observed() {
 		sum += uint64(len(b))
 	}
 	return sum
@@ -120,7 +126,7 @@ func openLimitPair(t *testing.T, limits [2]uint64, funding [2]refillLeg) (*Pairi
 		if l.openErr != nil {
 			t.Fatal(l.openErr)
 		}
-		if !bytes.Equal(l.holder.frames[0][16:], initialRequest(i)) {
+		if !bytes.Equal(l.holder.observed()[0][16:], initialRequest(i)) {
 			t.Fatal("operation")
 		}
 	}
@@ -130,7 +136,7 @@ func openLimitPair(t *testing.T, limits [2]uint64, funding [2]refillLeg) (*Pairi
 
 func transferBody(t *testing.T, x, y *limitLeg, n int) {
 	t.Helper()
-	want := bytes.Repeat([]byte{byte(n + len(x.holder.frames))}, n)
+	want := bytes.Repeat([]byte{byte(n + len(x.holder.observed()))}, n)
 	if m, err := x.stream.Write(want); m != n || err != nil {
 		t.Fatal(m, err)
 	}

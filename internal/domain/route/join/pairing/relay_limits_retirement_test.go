@@ -241,8 +241,8 @@ func TestJoinLimitLateAdmission(t *testing.T) {
 					}
 					return
 				}
-				if len(trace.frames) != 0 || len(b) != 0 || s.used != 21129 || s.transfer.cover.Position[0] != 0 {
-					t.Fatal("output after stop", len(trace.frames), len(b), s.used, err)
+				if len(trace.observed()) != 0 || len(b) != 0 || s.used != 21129 || s.transfer.cover.Position[0] != 0 {
+					t.Fatal("output after stop", len(trace.observed()), len(b), s.used, err)
 				}
 				if event == "cancel" && !errors.Is(err, context.Canceled) || event == "refused" && !errors.Is(err, refusal) {
 					t.Fatal("lost refusal", err)
