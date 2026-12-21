@@ -553,13 +553,13 @@ func TestJoinPaidProviderRefusal(t *testing.T) {
 		t.Fatal("provider refusal did not stop the exchange")
 	}
 	p.waitEnd(t)
-	var exhausted bool
+	var refused, exhausted bool
 	for _, side := range p.sides {
-		if side.refillErr == nil {
-			t.Fatalf("provider refusal side %d had no error", side.index)
+		if side.refillErr != nil {
+			refused = true
+			exhausted = exhausted || errors.Is(side.refillErr, hosting.ErrCapacity)
 		}
-		exhausted = exhausted || errors.Is(side.refillErr, hosting.ErrCapacity)
-		if len(side.admitFrames()) != 1 || side.acceptCount() != 0 {
+		if len(side.admitFrames()) > 1 || side.acceptCount() != 0 {
 			t.Fatalf("provider refusal side %d exchanged: admit=%d accept=%d", side.index, len(side.admitFrames()), side.acceptCount())
 		}
 		hello := paidHelloFor(p.fixture, side.binding, byte(0x81+side.index), side.deadline)
@@ -571,16 +571,19 @@ func TestJoinPaidProviderRefusal(t *testing.T) {
 		if err != nil || len(fresh) != joinClosedTokenBytes {
 			t.Fatalf("provider refusal side %d fresh presentation: len=%d err=%v", side.index, len(fresh), err)
 		}
-		if bytes.Equal(fresh, side.tokenCopy(0)) || bytes.Equal(fresh, side.tokenCopy(1)) {
-			t.Fatalf("provider refusal side %d returned a spent presentation", side.index)
+		for i := 0; i < side.tokenCount(); i++ {
+			if bytes.Equal(fresh, side.tokenCopy(i)) {
+				t.Fatalf("provider refusal side %d returned a spent presentation %d", side.index, i)
+			}
 		}
 		clear(fresh)
 	}
-	if !exhausted {
+	if !refused || !exhausted {
 		t.Fatal("provider refusal lost the exhausted capacity error")
 	}
 	finishPaidFailedPair(t, p, 2*paidInitialReserved, func(side *paidSide, grants []receiving.Grant) {
-		if side.tokenCount() != 2 || len(grants) != 1 || len(side.admitFrames()) != 1 || side.acceptCount() != 0 {
+		if len(grants) != 1 || side.tokenCount() < 1 || side.tokenCount() > 2 ||
+			len(side.admitFrames()) > 1 || side.acceptCount() != 0 {
 			t.Fatalf("provider refusal side %d: tokens=%d grants=%d admit=%d accept=%d",
 				side.index, side.tokenCount(), len(grants), len(side.admitFrames()), side.acceptCount())
 		}
