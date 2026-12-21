@@ -168,16 +168,23 @@ peaks, 8 KiB busy coverage and the 16 KiB floor.
 `TestJoinPaidPresentationControls` and `TestJoinPaidOwnerCustody` check the
 bound presentation controls, durable Stock marking, rejection of a replay,
 wrong token or invalid balance before reserve, exactly one spend, one grant
-increment and one return. `TestJoinPaidStockReopen` and
-`TestJoinPaidDurableRootsReopen` verify that reopening durable roots preserves
-spent tokens, Hosting reservations and their references.
+increment and one return. `TestJoinPaidReceiverBoundControls` rejects an
+invalid recipient, binding, class, purpose or deadline before reserve or
+spend and confirms Hosting received no reservation. `TestJoinPaidStockReopen`
+and `TestJoinPaidDurableRootsReopen` verify that reopening durable roots
+preserves spent tokens, Hosting reservations and their references.
 `TestJoinPaidProviderRefusal`, `TestJoinPaidTokenAndBalanceRejections`,
 `TestJoinPaidAuthorityChangeStopsExchange`, `TestJoinPaidHeldAndPartialAdmit`
 and `TestJoinPaidHostingUncertainWrite` cover provider capacity refusal,
-wrong, replayed and malformed refill replies, authority change during I/O,
-held or partial physical ADMIT writes and an uncertain Hosting write; each
-keeps already charged bytes, the first increment and the independent error,
-spends each presentation at most once and returns every reservation.
+wrong, replayed and malformed refill replies, authority change while
+`ReserveRefill` I/O is paused, held or partial physical ADMIT writes and an
+uncertain `JoinRefill` provider write; each keeps already charged bytes, the
+first increment and the independent error, spends each presentation at most
+once and returns every reservation. Failure cases compare accounted bytes to
+the actual holder and relay writes: a selected or started frame stays charged,
+only Unstarted returns, and at most one complete maximum frame is unaccepted on
+wire. Repeat the paid failure, authority and uncertain scenarios with
+`-cpu=1` for the single-processor ordering.
 `TestJoinPaidEarlyGrantAndCapacityRelease` holds Grant and capacity release
 until join, and `TestJoinPaidExhaustionAfterSuccess` retains definitive
 shortage without retry, CLOSE(2) and the reduced extension after successful

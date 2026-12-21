@@ -7,8 +7,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/join/pairing"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	epochfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 )
 
@@ -142,6 +145,151 @@ func TestJoinPaidPresentationControls(t *testing.T) {
 		}
 	}
 	clear(tokens[0])
+}
+
+func TestJoinPaidReceiverBoundControls(t *testing.T) {
+	fixture := openPaidFixture(t)
+	holder, _, binding := openPaidStockOwner(t, fixture, 0, 4)
+	deadline := fixture.Now.Add(5 * time.Minute).Truncate(time.Second)
+	hello := paidHelloFor(fixture, binding, 0x71, deadline)
+	receiver, err := receiving.Open(t.TempDir(), binding, func() (receiving.Observation, error) {
+		return paidObservation(fixture.Signed, binding)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := receiver.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	shared := channel.NewBudget(paidSharedBudget)
+	capacity, err := pairing.ReserveInitialCapacity(shared, paidInitialLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	present, err := JoinPresentation(holder, hello, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := present(t.Context())
+	if err != nil || len(token) != joinClosedTokenBytes {
+		t.Fatalf("bound control token: len=%d err=%v", len(token), err)
+	}
+	valid := JoinAdmission{
+		Owner: receiver, Receiver: binding, Hello: hello, Budget: fixture.Budget, Capacity: capacity,
+		Work:        hosting.Traffic{Tx: paidWorkTraffic, Rx: paidWorkTraffic},
+		Termination: hosting.Traffic{Tx: paidTerminationTraffic, Rx: paidTerminationTraffic},
+	}
+	base := paidReserved(t, fixture.Budget)
+	if base != 0 {
+		t.Fatalf("bound control initial coverage: %d", base)
+	}
+	acceptInvalid := []struct {
+		name   string
+		mutate func(*JoinAdmission)
+	}{
+		{"owner", func(c *JoinAdmission) { c.Owner = nil }},
+		{"budget", func(c *JoinAdmission) { c.Budget = nil }},
+		{"capacity", func(c *JoinAdmission) { c.Capacity = nil }},
+		{"receiver-network", func(c *JoinAdmission) { c.Receiver.NetworkID = [32]byte{} }},
+		{"receiver-generation", func(c *JoinAdmission) { c.Receiver.StateGeneration = [32]byte{} }},
+		{"receiver-state", func(c *JoinAdmission) { c.Receiver.StateDigest = [32]byte{} }},
+		{"receiver-profile", func(c *JoinAdmission) { c.Receiver.ProfileDigest = [32]byte{} }},
+		{"receiver-node", func(c *JoinAdmission) { c.Receiver.NodeID = [32]byte{} }},
+		{"receiver-duty", func(c *JoinAdmission) { c.Receiver.DutyGeneration = 0 }},
+		{"hello-network", func(c *JoinAdmission) { c.Hello.NetworkID = [32]byte{} }},
+		{"hello-generation", func(c *JoinAdmission) { c.Hello.StateGeneration = [32]byte{} }},
+		{"hello-state", func(c *JoinAdmission) { c.Hello.StateDigest = [32]byte{} }},
+		{"hello-profile", func(c *JoinAdmission) { c.Hello.ProfileDigest = [32]byte{} }},
+		{"hello-recipient", func(c *JoinAdmission) { c.Hello.RecipientNodeID = [32]byte{} }},
+		{"hello-duty", func(c *JoinAdmission) { c.Hello.RecipientDutyGeneration = 0 }},
+		{"hello-nonce", func(c *JoinAdmission) { c.Hello.ChannelNonce = [32]byte{} }},
+		{"hello-purpose", func(c *JoinAdmission) { c.Hello.Purpose = ardp.PurposeForwarding }},
+		{"hello-purpose-unknown", func(c *JoinAdmission) { c.Hello.Purpose = ardp.Purpose(0xff) }},
+		{"hello-deadline-zero", func(c *JoinAdmission) { c.Hello.Deadline = time.Time{} }},
+		{"hello-deadline-past", func(c *JoinAdmission) { c.Hello.Deadline = fixture.Now.Add(-time.Minute) }},
+		{"hello-deadline-long", func(c *JoinAdmission) { c.Hello.Deadline = fixture.Now.Add(2 * time.Hour) }},
+		{"work", func(c *JoinAdmission) { c.Work = hosting.Traffic{} }},
+		{"termination", func(c *JoinAdmission) { c.Termination = hosting.Traffic{} }},
+	}
+	for _, test := range acceptInvalid {
+		cfg := valid
+		test.mutate(&cfg)
+		grant, custody, err := AcceptJoin(t.Context(), cfg, token)
+		if err == nil || grant.HoldsReservation() || grant.Allowance().Bytes() != 0 || custody != nil {
+			t.Fatalf("invalid AcceptJoin %s accepted: err=%v holds=%v custody=%v",
+				test.name, err, grant.HoldsReservation(), custody)
+		}
+		if got := paidReserved(t, fixture.Budget); got != base {
+			t.Fatalf("invalid AcceptJoin %s reserved Hosting: got=%d want=%d", test.name, got, base)
+		}
+	}
+	grant, custody, err := AcceptJoin(t.Context(), valid, token)
+	clear(token)
+	if err != nil {
+		t.Fatalf("valid AcceptJoin after refusals: %v", err)
+	}
+	if !grant.HoldsReservation() || grant.Allowance().Bytes() != paidInitialLimit ||
+		grant.Allowance().Deadline() != deadline || custody == nil {
+		t.Fatalf("valid AcceptJoin allowance: holds=%v bytes=%d deadline=%v custody=%v",
+			grant.HoldsReservation(), grant.Allowance().Bytes(), grant.Allowance().Deadline(), custody)
+	}
+	if got := paidReserved(t, fixture.Budget); got != paidInitialReserved {
+		t.Fatalf("valid AcceptJoin reservation: got=%d want=%d", got, paidInitialReserved)
+	}
+	refillValid := JoinRefillConfig{
+		Owner: receiver, Receiver: binding, Hello: hello, Budget: fixture.Budget,
+		Custody: custody, Prior: grant,
+	}
+	refillInvalid := []struct {
+		name   string
+		mutate func(*JoinRefillConfig)
+	}{
+		{"owner", func(c *JoinRefillConfig) { c.Owner = nil }},
+		{"budget", func(c *JoinRefillConfig) { c.Budget = nil }},
+		{"custody", func(c *JoinRefillConfig) { c.Custody = nil }},
+		{"custody-zero", func(c *JoinRefillConfig) { c.Custody = &JoinCustody{} }},
+		{"prior-zero", func(c *JoinRefillConfig) { c.Prior = receiving.Grant{} }},
+		{"receiver-network", func(c *JoinRefillConfig) { c.Receiver.NetworkID = [32]byte{} }},
+		{"receiver-node", func(c *JoinRefillConfig) { c.Receiver.NodeID = [32]byte{} }},
+		{"hello-network", func(c *JoinRefillConfig) { c.Hello.NetworkID = [32]byte{} }},
+		{"hello-nonce", func(c *JoinRefillConfig) { c.Hello.ChannelNonce = [32]byte{} }},
+		{"hello-purpose", func(c *JoinRefillConfig) { c.Hello.Purpose = ardp.PurposeForwarding }},
+		{"hello-deadline-zero", func(c *JoinRefillConfig) { c.Hello.Deadline = time.Time{} }},
+		{"hello-deadline-diff", func(c *JoinRefillConfig) { c.Hello.Deadline = deadline.Add(time.Minute) }},
+	}
+	for _, test := range refillInvalid {
+		cfg := refillValid
+		test.mutate(&cfg)
+		refill, err := NewJoinRefill(cfg)
+		if err == nil || refill != nil {
+			t.Fatalf("invalid NewJoinRefill %s accepted: err=%v", test.name, err)
+		}
+		if got := paidReserved(t, fixture.Budget); got != paidInitialReserved {
+			t.Fatalf("invalid NewJoinRefill %s changed Hosting: got=%d want=%d", test.name, got, paidInitialReserved)
+		}
+	}
+	refill, err := NewJoinRefill(refillValid)
+	if err != nil {
+		t.Fatalf("valid NewJoinRefill after refusals: %v", err)
+	}
+	if got := refill.Current().Allowance().Bytes(); got != paidInitialLimit {
+		t.Fatalf("valid NewJoinRefill balance: got=%d want=%d", got, paidInitialLimit)
+	}
+	if got := paidReserved(t, fixture.Budget); got != paidInitialReserved {
+		t.Fatalf("valid NewJoinRefill changed Hosting: got=%d want=%d", got, paidInitialReserved)
+	}
+	if err := grant.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := capacity.ReleaseJoined(); err != nil {
+		t.Fatal(err)
+	}
+	if got := paidReserved(t, fixture.Budget); got != 0 {
+		t.Fatalf("bound controls retained Hosting: %d", got)
+	}
+	assertPaidBudgetFree(t, shared, paidSharedBudget)
 }
 
 func TestJoinPaidStockReopen(t *testing.T) {
@@ -439,58 +587,147 @@ func TestJoinPaidOwnerCustody(t *testing.T) {
 	}
 }
 
-func TestJoinPaidAuthorityChangeStopsExchange(t *testing.T) {
-	p := openPaidPair(t, 4)
-	p.transferOne(t, 0, 256<<10)
-	if got := paidReserved(t, p.fixture.Budget); got != 2*paidInitialReserved {
-		t.Fatalf("initial coverage before authority change: %d", got)
+type paidReservePause struct {
+	fixture *paidFixture
+	target  uint64
+	armed   atomic.Bool
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (p *paidReservePause) observer(index int, binding receiving.Receiver) func() (receiving.Observation, error) {
+	if index != 0 {
+		return func() (receiving.Observation, error) {
+			return paidObservation(p.fixture.Signed, binding)
+		}
 	}
-	next := p.fixture.Signed.Spec
+	return func() (receiving.Observation, error) {
+		if p.armed.Load() {
+			view, err := p.fixture.Budget.Observe(context.Background())
+			if err == nil && view.ReservedBytes >= p.target && p.armed.CompareAndSwap(true, false) {
+				close(p.reached)
+				<-p.release
+			}
+		}
+		return paidObservation(p.fixture.Signed, binding)
+	}
+}
+
+func TestJoinPaidAuthorityChangeStopsExchange(t *testing.T) {
+	fixture := openPaidFixture(t)
+	pause := &paidReservePause{
+		fixture: fixture, target: 2*paidInitialReserved + paidRefillReserved,
+		reached: make(chan struct{}), release: make(chan struct{}),
+	}
+	var pauseOnce sync.Once
+	releasePause := func() { pauseOnce.Do(func() { close(pause.release) }) }
+	defer releasePause()
+	fixture.observe = pause.observer
+	gate := make(chan struct{})
+	var gateOnce sync.Once
+	releaseGate := func() { gateOnce.Do(func() { close(gate) }) }
+	defer releaseGate()
+	p := openPaidPairFixture(t, fixture, [2]uint32{4, 4}, paidQueueBudget, func(t *testing.T, _ *paidPair, side *paidSide) (net.Conn, net.Conn, bool) {
+		if side.index == 1 {
+			original := side.refillFn
+			side.refillFn = func(ctx context.Context, remaining uint64, raw []byte) (uint64, error) {
+				select {
+				case <-gate:
+				case <-ctx.Done():
+					return 0, ctx.Err()
+				}
+				return original(ctx, remaining, raw)
+			}
+		}
+		holderEnd, relayEnd := net.Pipe()
+		return holderEnd, relayEnd, true
+	})
+	pause.armed.Store(true)
+	done := make(chan error, 1)
+	go func() { done <- p.transferOneErr(0, 24<<20) }()
+	timer := time.NewTimer(20 * time.Second)
+	defer timer.Stop()
+	transferDone := false
+	var transferErr error
+waitPause:
+	for {
+		select {
+		case <-pause.reached:
+			break waitPause
+		case err := <-done:
+			if err != nil {
+				p.cancel()
+				t.Fatalf("transfer stopped before refill reserve pause: %v", err)
+			}
+			transferDone, transferErr = true, nil
+			done = nil
+		case <-p.ctx.Done():
+			t.Fatal("paid pair retired before refill reserve pause", p.ctx.Err())
+		case <-timer.C:
+			p.cancel()
+			t.Fatal("refill reserve did not reach authority pause")
+		}
+	}
+	if got := paidReserved(t, fixture.Budget); got != 2*paidInitialReserved+paidRefillReserved {
+		t.Fatalf("authority pause before refill reservation: got=%d want=%d", got, 2*paidInitialReserved+paidRefillReserved)
+	}
+	next := fixture.Signed.Spec
 	next.Number++
-	next.Previous = p.fixture.Bindings[0].StateDigest
+	next.Previous = fixture.Bindings[0].StateDigest
 	next.Seed[0]++
 	successor, err := epochfixture.BuildClosed(next)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.fixture.Signed.State.AcceptEpoch(t.Context(), successor.Epoch.Raw, successor.Epoch.Inputs, successor.Epoch.Materials); err != nil {
+	if _, err := fixture.Signed.State.AcceptEpoch(t.Context(), successor.Epoch.Raw, successor.Epoch.Inputs, successor.Epoch.Materials); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.fixture.Signed.State.AcceptClosedProfile(successor.Profile); err != nil {
+	if _, err := fixture.Signed.State.AcceptClosedProfile(successor.Profile); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.transferOneErr(1, 256<<10); err == nil {
-		t.Fatal("authority change did not stop the exchange")
+	releasePause()
+	releaseGate()
+	if !transferDone {
+		select {
+		case transferErr = <-done:
+		case <-time.After(20 * time.Second):
+			p.cancel()
+			t.Fatal("authority change during reserve did not stop the transfer")
+		}
+	}
+	if transferErr == nil {
+		t.Fatal("authority change during reserve did not stop the exchange")
 	}
 	p.waitEnd(t)
 	for _, side := range p.sides {
-		used, waitErr := side.stream.Wait()
-		wire := uint64(617) + side.wireBytes()
-		if waitErr == nil || side.serveErr == nil || used != wire || side.charged != wire {
+		used, waitErr, wire := paidFailedAccounting(t, side)
+		if waitErr == nil || side.serveErr == nil {
 			t.Fatalf("authority change side %d: wait=%v serve=%v used=%d charged=%d wire=%d",
 				side.index, waitErr, side.serveErr, used, side.charged, wire)
 		}
 		grants := side.grantsCopy()
-		if len(grants) != 1 || side.tokenCount() != 1 || len(side.admitFrames()) != 0 || side.acceptCount() != 0 {
-			t.Fatalf("authority change side %d installed refill: grants=%d tokens=%d", side.index, len(grants), side.tokenCount())
+		if len(grants) != 1 || side.acceptCount() != 0 || len(side.admitFrames()) > 1 ||
+			side.tokenCount() < 1 || side.tokenCount() > 2 {
+			t.Fatalf("authority change side %d installed refill: grants=%d tokens=%d admit=%d accept=%d",
+				side.index, len(grants), side.tokenCount(), len(side.admitFrames()), side.acceptCount())
+		}
+		if got := side.refill.Current().Allowance().Bytes(); got != paidInitialLimit {
+			t.Fatalf("authority change side %d exposed increment: %d", side.index, got)
 		}
 	}
-	if got := paidReserved(t, p.fixture.Budget); got != 2*paidInitialReserved {
-		t.Fatalf("authority change returned coverage early: %d", got)
+	if p.sides[0].refillErr == nil {
+		t.Fatal("authority change during reserve did not reach the receiving owner")
 	}
-	if err := p.releaseGrants(); err != nil {
-		t.Fatal(err)
+	if got := paidReserved(t, fixture.Budget); got != 2*paidInitialReserved {
+		t.Fatalf("authority change retained unspent refill coverage: got=%d want=%d", got, 2*paidInitialReserved)
 	}
-	if err := p.releaseCapacity(); err != nil {
-		t.Fatal(err)
-	}
-	if got := paidReserved(t, p.fixture.Budget); got != 0 {
-		t.Fatalf("authority change retained coverage: %d", got)
-	}
-	for _, side := range p.sides {
-		assertPaidBudgetFree(t, side.queue, paidQueueBudget)
-	}
-	assertPaidBudgetFree(t, p.shared, paidSharedBudget)
+	finishPaidFailedPair(t, p, 2*paidInitialReserved, func(side *paidSide, grants []receiving.Grant) {
+		if len(grants) != 1 || side.acceptCount() != 0 || len(side.admitFrames()) > 1 ||
+			side.tokenCount() < 1 || side.tokenCount() > 2 {
+			t.Fatalf("authority change side %d: grants=%d tokens=%d admit=%d accept=%d",
+				side.index, len(grants), side.tokenCount(), len(side.admitFrames()), side.acceptCount())
+		}
+	})
 }
 
 func drivePaidRefillFailure(t *testing.T, p *paidPair) error {
@@ -503,20 +740,40 @@ func drivePaidRefillFailure(t *testing.T, p *paidPair) error {
 	return nil
 }
 
-func paidAbsDiff(a, b uint64) uint64 {
-	if a > b {
-		return a - b
+// paidFailedAccounting checks the failed-pair contract from observed writes.
+// Every selected/started output frame is charged fully even when its physical
+// write failed; only Unstarted rolls back. A complete peer frame may meanwhile
+// be delivered on wire without being accepted after the reader's currentness
+// check, so the accounted bytes can trail attempted output by at most that one
+// maximum frame. This is tighter and causal for any scheduler.
+func paidFailedAccounting(t *testing.T, side *paidSide) (uint64, error, uint64) {
+	t.Helper()
+	if side.holderWire == nil || side.relayWire == nil {
+		t.Fatal("paid failed accounting requires plain wires")
 	}
-	return b - a
+	used, waitErr := side.stream.Wait()
+	wire := uint64(role.AdmissionWireBytes) + side.wireBytes()
+	maxFrame := uint64(ardp.HeaderSize + ardp.MaximumJoinBytes)
+	check := func(owner string, accounted, extra uint64) {
+		if accounted > wire+extra {
+			t.Fatalf("failed pair side %d %s accounted beyond attempted output: accounted=%d base=%d extra=%d",
+				side.index, owner, accounted, wire, extra)
+		}
+		if wire+extra-accounted > maxFrame {
+			t.Fatalf("failed pair side %d %s missing more than one unaccepted frame: accounted=%d base=%d extra=%d",
+				side.index, owner, accounted, wire, extra)
+		}
+	}
+	check("holder", used, side.holderWire.writeExtra())
+	check("relay", side.charged, side.relayWire.writeExtra())
+	return used, waitErr, wire
 }
 
 func finishPaidFailedPair(t *testing.T, p *paidPair, wantReserved uint64, check func(*paidSide, []receiving.Grant)) {
 	t.Helper()
 	for _, side := range p.sides {
-		used, waitErr := side.stream.Wait()
-		wire := uint64(617) + side.wireBytes()
-		if waitErr == nil || side.serveErr == nil || used < 617 || wire < 617 ||
-			paidAbsDiff(used, wire) > 65600 || paidAbsDiff(used, side.charged) > 65600 || paidAbsDiff(wire, side.charged) > 65600 {
+		used, waitErr, wire := paidFailedAccounting(t, side)
+		if waitErr == nil || side.serveErr == nil {
 			t.Fatalf("failed pair side %d: wait=%v serve=%v used=%d charged=%d wire=%d",
 				side.index, waitErr, side.serveErr, used, side.charged, wire)
 		}
@@ -662,10 +919,8 @@ func TestJoinPaidTokenAndBalanceRejections(t *testing.T) {
 				var refills uint64
 				tokens, admits := 0, 0
 				for _, side := range p.sides {
-					used, waitErr := side.stream.Wait()
-					wire := uint64(617) + side.wireBytes()
-					if waitErr == nil || side.serveErr == nil || used < 617 || wire < 617 ||
-						paidAbsDiff(used, wire) > 65600 || paidAbsDiff(used, side.charged) > 65600 || paidAbsDiff(wire, side.charged) > 65600 {
+					used, waitErr, wire := paidFailedAccounting(t, side)
+					if waitErr == nil || side.serveErr == nil {
 						t.Fatalf("wrong-balance side %d accounting: wait=%v serve=%v used=%d charged=%d wire=%d",
 							side.index, waitErr, side.serveErr, used, side.charged, wire)
 					}
@@ -922,10 +1177,8 @@ func TestJoinPaidExhaustionAfterSuccess(t *testing.T) {
 	p.waitEnd(t)
 	var refills uint64
 	for _, side := range p.sides {
-		used, waitErr := side.stream.Wait()
-		wire := uint64(617) + side.wireBytes()
-		if waitErr == nil || side.serveErr == nil || used < 617 || wire < 617 ||
-			paidAbsDiff(used, wire) > 65600 || paidAbsDiff(used, side.charged) > 65600 || paidAbsDiff(wire, side.charged) > 65600 {
+		used, waitErr, wire := paidFailedAccounting(t, side)
+		if waitErr == nil || side.serveErr == nil {
 			t.Fatalf("exhaustion side %d accounting: wait=%v serve=%v used=%d charged=%d wire=%d",
 				side.index, waitErr, side.serveErr, used, side.charged, wire)
 		}
@@ -1067,86 +1320,56 @@ func TestJoinPaidDurableRootsReopen(t *testing.T) {
 }
 
 func TestJoinPaidHostingUncertainWrite(t *testing.T) {
-	fixture := openPaidFixture(t)
-	holder, _, binding := openPaidStockOwner(t, fixture, 0, 2)
-	deadline := time.Now().UTC().Add(2 * time.Minute).Truncate(time.Second)
-	hello := paidHelloFor(fixture, binding, 0xb1, deadline)
-	receiver, err := receiving.Open(t.TempDir(), binding, func() (receiving.Observation, error) {
-		return paidObservation(fixture.Signed, binding)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer receiver.Close()
-	present, err := JoinPresentation(holder, hello, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	token1, err := present(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var original *hosting.Reservation
-	grant, err := receiver.Accept(t.Context(), admission.ForwardClass, token1, hello.Deadline, func() (func() error, error) {
-		return paidInitialReserve(t.Context(), fixture.Budget, hello, &original)
-	})
-	clear(token1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := paidReserved(t, fixture.Budget); got != paidInitialReserved {
+	p := openPaidPair(t, 2)
+	if got := paidReserved(t, p.fixture.Budget); got != 2*paidInitialReserved {
 		t.Fatalf("uncertain fixture initial coverage: %d", got)
 	}
-	hello2 := paidHelloFor(fixture, binding, 0xb2, deadline)
-	present2, err := JoinPresentation(holder, hello2, nil)
+	side := p.sides[0]
+	hello := paidHelloFor(p.fixture, side.binding, 0xb2, side.deadline)
+	present, err := JoinPresentation(side.holder, hello, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	token2, err := present2(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	token, err := present(t.Context())
+	if err != nil || len(token) != joinClosedTokenBytes {
+		t.Fatalf("uncertain fixture refill token: len=%d err=%v", len(token), err)
 	}
-	pending := fixture.BudgetRoot + string(os.PathSeparator) + "budget.pending"
+	pending := p.fixture.BudgetRoot + string(os.PathSeparator) + "budget.pending"
 	if err := os.WriteFile(pending, []byte("interrupted"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	first := &paidRefillReserve{budget: fixture.Budget, original: original}
-	if _, err := receiver.Refill(t.Context(), grant, 1<<20, token2, first.reserve(t.Context())); err == nil ||
-		!errors.Is(err, hosting.ErrUncertain) {
-		t.Fatalf("uncertain refill: %v", err)
+	if _, err := side.refill.Refill(p.ctx, 1<<20, token); err == nil || !errors.Is(err, hosting.ErrUncertain) {
+		t.Fatalf("uncertain JoinRefill: %v", err)
 	}
-	if err := first.resolve(false); err != nil {
-		t.Fatal(err)
+	clear(token)
+	if got := side.refill.Current().Allowance().Bytes(); got != paidInitialLimit {
+		t.Fatalf("uncertain JoinRefill installed increment: %d", got)
 	}
-	if err := os.Remove(pending); err != nil {
-		t.Fatal(err)
+	if len(side.grantsCopy()) != 1 || len(side.admitFrames()) != 0 || side.acceptCount() != 0 {
+		t.Fatalf("uncertain JoinRefill changed stream: grants=%d admit=%d accept=%d",
+			len(side.grantsCopy()), len(side.admitFrames()), side.acceptCount())
 	}
-	second := &paidRefillReserve{budget: fixture.Budget, original: original}
-	if _, err := receiver.Refill(t.Context(), grant, 1<<20, token2, second.reserve(t.Context())); err == nil ||
-		!errors.Is(err, hosting.ErrUncertain) {
-		t.Fatalf("uncertain retry standard: %v", err)
-	}
-	if err := second.resolve(false); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := hosting.Open(fixture.BudgetRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	view, err := reopened.Observe(t.Context())
-	if err != nil || view.ReservedBytes != paidInitialReserved {
-		t.Fatalf("uncertain reopen observation: view=%+v err=%v", view, err)
-	}
-	if err := reopened.Close(); err != nil {
-		t.Fatal(err)
-	}
-	hello3 := paidHelloFor(fixture, binding, 0xb3, deadline)
-	present3, err := JoinPresentation(holder, hello3, nil)
+	hello3 := paidHelloFor(p.fixture, side.binding, 0xb3, side.deadline)
+	present3, err := JoinPresentation(side.holder, hello3, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var shortage *channel.RefillShortage
 	if raw, err := present3(t.Context()); err == nil || len(raw) != 0 || !errors.As(err, &shortage) {
 		t.Fatalf("uncertain presentation returned: raw=%d err=%v", len(raw), err)
+	}
+	if err := os.Remove(pending); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := hosting.Open(p.fixture.BudgetRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := reopened.Observe(t.Context())
+	if err != nil || view.ReservedBytes != 2*paidInitialReserved {
+		t.Fatalf("uncertain reopen observation: view=%+v err=%v want=%d", view, err, 2*paidInitialReserved)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

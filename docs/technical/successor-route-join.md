@@ -848,14 +848,19 @@ to the original Stock owner, receiving Admission and Hosting budget.
 `JoinPresentation` binds one original Stock presentation to the exact data
 JOIN hello and lets the holder mark it durably before returning a token; only
 a definitive local empty shortage before consumption becomes
-`channel.RefillShortage`. `AcceptJoin` reserves initial Hosting work and
-termination before the receiving owner spends the class-2 right, and holds the
-original Hosting reservation on Route capacity until physical join.
-`JoinRefill` reserves the full additional provider work against that original
-reservation, verifies and spends once through the receiving owner and keeps the
+`channel.RefillShortage`. `AcceptJoin` checks the receiving owner's exact
+recipient, binding, class and possible deadline through
+`receiving.Owner.JoinLimitDeadline` before any reservation or spend, reserves
+initial Hosting work and termination before the receiving owner spends the
+class-2 right, and retains the original Hosting reservation inside an opaque
+`JoinCustody` on Route capacity until physical join. The raw reservation never
+leaves that composition; returns occur only through Route capacity and Grant
+release. `JoinRefill` reserves the full additional provider work against that
+custody, verifies and spends once through the receiving owner and keeps the
 added coverage until the pair physically joins. A refused attempt returns its
 unused addition once; an exposed addition returns once through Route capacity
-after joined release.
+after joined release. An uncertain Hosting write keeps the original coverage
+without installing the increment or returning the Stock presentation.
 
 `TestJoinPaidRefillCycle` and `TestJoinPaidRefillNestedTLS` drive two
 sequential paid replenishments per side in both directions, on pipes and both
@@ -863,18 +868,24 @@ nested TLS layers, with genuine durable receiving and Stock roots, Hosting
 reservations, exact ADMIT tokens, `Wait`, charged and wire bytes, at most one
 live presentation per account, twelve-slot peaks, 8 KiB busy coverage, the
 16 KiB floor and more than twelve control cycles.
-`TestJoinPaidPresentationControls`, `TestJoinPaidOwnerCustody`,
-`TestJoinPaidStockReopen`, `TestJoinPaidAuthorityChangeStopsExchange`,
-`TestJoinPaidProviderRefusal`, `TestJoinPaidTokenAndBalanceRejections`,
+`TestJoinPaidPresentationControls`, `TestJoinPaidReceiverBoundControls`,
+`TestJoinPaidOwnerCustody`, `TestJoinPaidStockReopen`,
+`TestJoinPaidAuthorityChangeStopsExchange`, `TestJoinPaidProviderRefusal`,
+`TestJoinPaidTokenAndBalanceRejections`,
 `TestJoinPaidEarlyGrantAndCapacityRelease`, `TestJoinPaidHeldAndPartialAdmit`,
 `TestJoinPaidExhaustionAfterSuccess`, `TestJoinPaidDurableRootsReopen` and
-`TestJoinPaidHostingUncertainWrite` cover bound-right controls, durable
-marking and reopen, owner custody and single return, authority change during
-I/O, provider refusal, wrong or replayed tokens and balances, early Grant or
-capacity release, held and partial ADMIT writes, retained shortage after
-success, reopened durable roots and an uncertain provider write. Stock reopen
-does not restore a spent permission or its tokens. An uncertain Hosting write
-retains its original coverage and reference without returning it. The isolated
+`TestJoinPaidHostingUncertainWrite` cover bound-right controls, rejected
+recipient, binding, class and deadline before reserve or spend, durable
+marking and reopen, owner custody and single return, authority change after a
+paused `ReserveRefill` I/O, provider refusal, wrong or replayed tokens and
+balances, early Grant or capacity release, held and partial ADMIT writes,
+retained shortage after success, reopened durable roots and an uncertain
+`JoinRefill` provider write. Failed pairs compare accounted bytes with the
+actual holder and relay writes: a selected or started frame is charged, only
+Unstarted rolls back, and at most one complete maximum frame remains
+unaccepted on wire. Stock reopen does not restore a spent permission or its
+tokens. An uncertain Hosting write retains its original coverage and reference
+without installing its increment or returning its presentation. The isolated
 model cases below supply local inputs at component boundaries; these genuine
 T4.7 cases compose original owners in the `join_limits` profile only. The
 tagged Prefix still refuses before a dependent OPEN and Receiver serves A.

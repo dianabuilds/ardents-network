@@ -60,6 +60,7 @@ type paidFixture struct {
 	BudgetRoot string
 	Budget     *hosting.Budget
 	Bindings   [2]receiving.Receiver
+	observe    func(int, receiving.Receiver) func() (receiving.Observation, error)
 }
 
 func openPaidFixture(t *testing.T) *paidFixture {
@@ -197,15 +198,16 @@ func issuePaidStock(t *testing.T, fixture *paidFixture, holder *stock.Owner, sid
 
 type paidWire struct {
 	net.Conn
-	mu         sync.Mutex
-	writes     [256]int
-	writeBytes uint64
-	readBytes  uint64
-	frames     map[byte][][]byte
-	sample     func()
-	progress   func()
-	hold       func(byte)
-	writeHook  func([]byte) (int, error, bool)
+	mu             sync.Mutex
+	writes         [256]int
+	attemptedBytes uint64
+	writeBytes     uint64
+	readBytes      uint64
+	frames         map[byte][][]byte
+	sample         func()
+	progress       func()
+	hold           func(byte)
+	writeHook      func([]byte) (int, error, bool)
 }
 
 func newPaidWire(conn net.Conn) *paidWire {
@@ -255,6 +257,7 @@ func (w *paidWire) Write(b []byte) (int, error) {
 func (w *paidWire) recordWrite(kind byte, b []byte, n int) {
 	w.mu.Lock()
 	w.writes[kind]++
+	w.attemptedBytes += uint64(len(b))
 	w.writeBytes += uint64(n)
 	switch kind {
 	case ardp.KindAdmit, ardp.KindAccept, ardp.KindClose,
@@ -317,6 +320,15 @@ func (w *paidWire) bytesWritten() uint64 {
 	return w.writeBytes
 }
 
+func (w *paidWire) writeExtra() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.attemptedBytes <= w.writeBytes {
+		return 0
+	}
+	return w.attemptedBytes - w.writeBytes
+}
+
 type paidSide struct {
 	index    int
 	fixture  *paidFixture
@@ -333,7 +345,7 @@ type paidSide struct {
 	capacity *pairing.InitialCapacity
 	queue    *channel.Budget
 	initial  receiving.Grant
-	original *hosting.Reservation
+	custody  *JoinCustody
 	refill   *JoinRefill
 
 	progress   func()
@@ -447,9 +459,13 @@ func preparePaidSide(t *testing.T, p *paidPair, index int, tokensPerSide uint32,
 		openDone: make(chan struct{}), serveDone: make(chan struct{})}
 	side.progress = p.signalProgress
 	side.receiverRoot = t.TempDir()
-	receiver, err := receiving.Open(side.receiverRoot, side.binding, func() (receiving.Observation, error) {
+	observer := func() (receiving.Observation, error) {
 		return paidObservation(fixture.Signed, side.binding)
-	})
+	}
+	if fixture.observe != nil {
+		observer = fixture.observe(index, side.binding)
+	}
+	receiver, err := receiving.Open(side.receiverRoot, side.binding, observer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +527,7 @@ func preparePaidSide(t *testing.T, p *paidPair, index int, tokensPerSide uint32,
 	if err != nil {
 		t.Fatal(err)
 	}
-	grant, original, err := AcceptJoin(p.ctx, JoinAdmission{
+	grant, custody, err := AcceptJoin(p.ctx, JoinAdmission{
 		Owner: receiver, Receiver: side.binding, Hello: side.hello, Budget: fixture.Budget, Capacity: capacity,
 		Work:        hosting.Traffic{Tx: paidWorkTraffic, Rx: paidWorkTraffic},
 		Termination: hosting.Traffic{Tx: paidTerminationTraffic, Rx: paidTerminationTraffic},
@@ -520,11 +536,11 @@ func preparePaidSide(t *testing.T, p *paidPair, index int, tokensPerSide uint32,
 	if err != nil {
 		t.Fatal(err)
 	}
-	side.initial, side.original = grant, original
+	side.initial, side.custody = grant, custody
 	side.recordGrant(grant)
 	refill, err := NewJoinRefill(JoinRefillConfig{
 		Owner: receiver, Receiver: side.binding, Hello: side.hello, Budget: fixture.Budget,
-		Original: original, Capacity: capacity, Prior: grant,
+		Custody: custody, Prior: grant,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -541,6 +557,11 @@ func preparePaidSide(t *testing.T, p *paidPair, index int, tokensPerSide uint32,
 func openPaidPairAdvanced(t *testing.T, tokens [2]uint32, queueBudget, units uint64, connect func(*testing.T, *paidPair, *paidSide) (net.Conn, net.Conn, bool)) *paidPair {
 	t.Helper()
 	fixture := openPaidFixtureUnits(t, units)
+	return openPaidPairFixture(t, fixture, tokens, queueBudget, connect)
+}
+
+func openPaidPairFixture(t *testing.T, fixture *paidFixture, tokens [2]uint32, queueBudget uint64, connect func(*testing.T, *paidPair, *paidSide) (net.Conn, net.Conn, bool)) *paidPair {
+	t.Helper()
 	p := &paidPair{t: t, fixture: fixture, pair: pairing.NewPairing(nil), shared: channel.NewBudget(paidSharedBudget), progress: make(chan struct{}, 1)}
 	p.ctx, p.cancel = context.WithTimeout(t.Context(), 90*time.Second)
 	for i := range p.sides {

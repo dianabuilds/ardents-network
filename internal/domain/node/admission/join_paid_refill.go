@@ -106,14 +106,26 @@ func validateJoinReceiver(hello ardp.Hello, receiver receiving.Receiver) error {
 	return nil
 }
 
+// JoinCustody keeps the original Hosting reservation private to the JOIN
+// composition. Only the original Grant and the Route InitialCapacity lifetime
+// can request its joined return; no raw provider reservation leaves this owner.
+type JoinCustody struct {
+	capacity *pairing.InitialCapacity
+	original *hosting.Reservation
+}
+
 // AcceptJoin verifies and spends the initial class-2 right through the genuine
 // receiving owner after reserving the original provider work and termination.
-// The original Hosting reservation accompanies its Grant for later refills.
-func AcceptJoin(ctx context.Context, config JoinAdmission, raw []byte) (receiving.Grant, *hosting.Reservation, error) {
+// The opaque custody retains the original Hosting reservation for later
+// refills and joined return through Route capacity.
+func AcceptJoin(ctx context.Context, config JoinAdmission, raw []byte) (receiving.Grant, *JoinCustody, error) {
 	if config.Owner == nil || config.Budget == nil || config.Capacity == nil {
 		return receiving.Grant{}, nil, errors.New("original JOIN admission owner unavailable")
 	}
 	if err := validateJoinReceiver(config.Hello, config.Receiver); err != nil {
+		return receiving.Grant{}, nil, err
+	}
+	if err := config.Owner.JoinLimitDeadline(admission.ForwardClass, config.Hello.Deadline); err != nil {
 		return receiving.Grant{}, nil, err
 	}
 	if (config.Work == hosting.Traffic{}) || (config.Termination == hosting.Traffic{}) {
@@ -121,6 +133,7 @@ func AcceptJoin(ctx context.Context, config JoinAdmission, raw []byte) (receivin
 	}
 	limit := admission.ForwardClass.ByteLimit()
 	var held *hosting.Reservation
+	var holdRequest func() error
 	grant, err := config.Owner.Accept(ctx, admission.ForwardClass, raw, config.Hello.Deadline, func() (func() error, error) {
 		if err := config.Capacity.CheckAdmission(); err != nil {
 			return nil, err
@@ -137,33 +150,34 @@ func AcceptJoin(ctx context.Context, config JoinAdmission, raw []byte) (receivin
 		if holdErr != nil {
 			return nil, errors.Join(holdErr, reserved.ReleaseJoined())
 		}
-		held = reserved
+		held, holdRequest = reserved, release
 		return release, nil
 	})
 	if err != nil {
 		if held != nil {
-			// The pair never started; release completes any deferred return
-			// synchronously and the second call reports the same reservation.
-			err = errors.Join(err, config.Capacity.ReleaseJoined(), held.ReleaseJoined())
+			// The pair never started; request the deferred return and let the
+			// original capacity owner complete it synchronously.
+			err = errors.Join(err, holdRequest())
+			err = errors.Join(err, config.Capacity.ReleaseJoined())
 		}
 		return receiving.Grant{}, nil, err
 	}
 	if grant.Allowance().Deadline() != config.Hello.Deadline {
-		released := errors.Join(grant.Release(), config.Capacity.ReleaseJoined(), held.ReleaseJoined())
+		released := grant.Release()
+		released = errors.Join(released, config.Capacity.ReleaseJoined())
 		return receiving.Grant{}, nil, errors.Join(errors.New("original JOIN admitted horizon differs"), released)
 	}
-	return grant, held, nil
+	return grant, &JoinCustody{capacity: config.Capacity, original: held}, nil
 }
 
 // JoinRefillConfig binds one receiving owner to the live data JOIN stream,
-// its original Hosting reservation and the Route capacity lifetime.
+// its opaque original Hosting custody and the Route capacity lifetime.
 type JoinRefillConfig struct {
 	Owner    *receiving.Owner
 	Receiver receiving.Receiver
 	Hello    ardp.Hello
 	Budget   *hosting.Budget
-	Original *hosting.Reservation
-	Capacity *pairing.InitialCapacity
+	Custody  *JoinCustody
 	Prior    receiving.Grant
 }
 
@@ -175,14 +189,14 @@ type JoinRefill struct {
 	receiver receiving.Receiver
 	hello    ardp.Hello
 	budget   *hosting.Budget
-	original *hosting.Reservation
-	capacity *pairing.InitialCapacity
+	custody  *JoinCustody
 	prior    receiving.Grant
 	current  receiving.Grant
 }
 
 func NewJoinRefill(config JoinRefillConfig) (*JoinRefill, error) {
-	if config.Owner == nil || config.Budget == nil || config.Original == nil || config.Capacity == nil {
+	if config.Owner == nil || config.Budget == nil || config.Custody == nil ||
+		config.Custody.capacity == nil || config.Custody.original == nil {
 		return nil, errors.New("original JOIN refill owner unavailable")
 	}
 	if err := validateJoinReceiver(config.Hello, config.Receiver); err != nil {
@@ -196,7 +210,7 @@ func NewJoinRefill(config JoinRefillConfig) (*JoinRefill, error) {
 	}
 	return &JoinRefill{
 		owner: config.Owner, receiver: config.Receiver, hello: config.Hello,
-		budget: config.Budget, original: config.Original, capacity: config.Capacity,
+		budget: config.Budget, custody: config.Custody,
 		prior: config.Prior, current: config.Prior,
 	}, nil
 }
@@ -308,10 +322,10 @@ func (r *JoinRefill) Refill(ctx context.Context, remaining uint64, raw []byte) (
 	attempt := &joinRefillAttempt{}
 	var finish func(bool) (func() error, error)
 	next, err := r.owner.Refill(ctx, r.prior, remaining, raw, func() (func() error, error) {
-		if err := r.capacity.CheckRefill(); err != nil {
+		if err := r.custody.capacity.CheckRefill(); err != nil {
 			return nil, err
 		}
-		reserve, reserveErr := r.budget.ReserveRefill(ctx, r.original, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit})
+		reserve, reserveErr := r.budget.ReserveRefill(ctx, r.custody.original, hosting.JointTraffic{Tx: limit, Rx: limit, Total: limit})
 		if reserveErr != nil {
 			return nil, reserveErr
 		}
@@ -323,7 +337,7 @@ func (r *JoinRefill) Refill(ctx context.Context, remaining uint64, raw []byte) (
 	})
 	var settled error
 	if finish != nil {
-		settled = errors.Join(settled, attempt.resolve(err == nil, r.capacity))
+		settled = errors.Join(settled, attempt.resolve(err == nil, r.custody.capacity))
 	}
 	if err != nil {
 		return 0, errors.Join(err, settled)
