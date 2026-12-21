@@ -21,6 +21,13 @@ const (
 // isolated S relay finish its remaining direction after caller cancellation.
 func (*Lane) OrderlyRelayCancellation() bool { return true }
 
+// paidOperationState carries the isolated paid one-operation counters. Serving
+// A embeds an empty state so no unused fields enter its Lane.
+type paidOperationState struct {
+	paidOperation                   bool      // isolated S paid one-operation child
+	operationBytes, operationFrames [2]uint64 // paid ciphertext bytes/fragments per direction
+}
+
 func paidOperationPurpose(purpose ardp.Purpose) bool {
 	switch purpose {
 	case ardp.PurposeIssuer, ardp.PurposeReachability, ardp.PurposeSubmission, ardp.PurposeAuthorization:

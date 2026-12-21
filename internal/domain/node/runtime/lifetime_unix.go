@@ -29,8 +29,8 @@ import (
 // observation, the failed-observation notice policy and the role-owner cleanup
 // remain with each role and must not be homogenized.
 type nodeLifetime struct {
-	refillReservations       map[receiver.Channel]*hosting.Reservation // mu; original paired or forwarding channels only.
-	joinRefills              joinRefillTable
+	refillReservations map[receiver.Channel]*hosting.Reservation // mu; original paired or forwarding channels only.
+	joinRefillState
 	failure                  failureRecord
 	mu                       sync.Mutex
 	caller, ctx              context.Context

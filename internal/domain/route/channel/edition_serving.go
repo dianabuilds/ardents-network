@@ -10,8 +10,23 @@ func validateChildOpenShape(bool, []byte) error { return nil }
 
 func (*Session) editionOpenBound(*Lane, []byte) {}
 
-func (*Session) RestrictBootstrap() {}
+func (s *Session) RestrictBootstrap() {
+	if s != nil {
+		s.restrictedBootstrap = true
+	}
+}
 
-func (*Lane) operationAdmitLocked(bool, int) error { return nil }
+func (l *Lane) operationAdmitLocked(input bool, n int) error {
+	if l == nil {
+		return nil
+	}
+	return l.paidOperationState.admit(input, n)
+}
 
 func (*Lane) OrderlyRelayCancellation() bool { return false }
+
+// paidOperationState keeps paid-operation state out of serving A Lane; its
+// admit method records no isolated operation.
+type paidOperationState struct{}
+
+func (paidOperationState) admit(bool, int) error { return nil }

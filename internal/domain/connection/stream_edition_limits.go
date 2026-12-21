@@ -25,6 +25,18 @@ type streamEdition struct {
 	service *limitedService
 }
 
+// attachmentEditionState embeds the isolated Attachment edition into the
+// original AuthenticatedAttachment without adding state to serving A.
+type attachmentEditionState struct {
+	edition attachmentEdition
+}
+
+// streamEditionState embeds the isolated Stream edition into the original
+// Stream without adding state to serving A.
+type streamEditionState struct {
+	edition streamEdition
+}
+
 func (owner *AuthenticatedAttachment) reserveEditionMemory(memory *MemoryOwner) error {
 	if memory == nil {
 		return endpointstream.Refuse(endpointstream.Outcome{Class: endpointstream.CapacityUnavailable})

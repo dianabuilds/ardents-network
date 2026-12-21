@@ -57,7 +57,7 @@ type Stream struct {
 	initiatorRoute    *InitiatorSource
 	recipientRevision uint64
 	recoveryUsers     sync.WaitGroup
-	edition           streamEdition
+	streamEditionState
 	joined            chan struct{}
 	settledDone       chan struct{}
 	watcherDone       chan struct{}

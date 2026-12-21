@@ -14,15 +14,19 @@ import (
 // keeps its process-wide endpointMemory claim; the value carries no state here.
 type MemoryOwner struct{}
 
-// attachmentEdition carries profile-only Attachment state. A reserves through
-// endpointMemory, so this value stays empty.
-type attachmentEdition struct{}
+// attachmentEditionState carries profile-only Attachment state. A reserves
+// through endpointMemory, so this value stays empty.
+type attachmentEditionState struct{}
 
-// streamEdition carries profile-only Stream state. Serving A keeps its original
-// transfer.State and record actors, so this value stays empty.
-type streamEdition struct{}
+// streamEditionState carries profile-only Stream state. Serving A keeps its
+// original transfer.State and record actors, so this value stays empty.
+type streamEditionState struct{}
 
 func (owner *AuthenticatedAttachment) reserveEditionMemory(*MemoryOwner) error {
+	return owner.attachmentEditionState.reserve(owner)
+}
+
+func (attachmentEditionState) reserve(owner *AuthenticatedAttachment) error {
 	return processMemory.reserveInitial(owner)
 }
 
@@ -47,7 +51,11 @@ func (stream *Stream) closeInputLimitedEdition() (error, bool) {
 }
 
 func (stream *Stream) editionDeliveryComplete() bool {
-	return stream.transfer.DeliveryComplete()
+	return stream.streamEditionState.deliveryComplete(stream.transfer)
+}
+
+func (streamEditionState) deliveryComplete(state *transfer.State) bool {
+	return state.DeliveryComplete()
 }
 
 func (stream *Stream) editionTerminalComplete() bool {

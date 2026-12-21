@@ -17,10 +17,9 @@ import (
 // Lane fields belong to the session lock; outbound serialization has a separate
 // lock so credit waiters never hold the physical writer or a sibling lane.
 type Lane struct {
-	relay                                 relayInput
-	editionLimit                          int       // isolated S forwarding relay body bound
-	paidOperation                         bool      // isolated S paid one-operation child
-	operationBytes, operationFrames       [2]uint64 // paid ciphertext bytes/fragments per direction
+	relay        relayInput
+	editionLimit int // isolated S forwarding relay body bound
+	paidOperationState
 	sendCreditMetric, receiveCreditMetric measurement.Gauge
 	s                                     *Session
 	id                                    uint32

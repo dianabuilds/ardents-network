@@ -21,6 +21,12 @@ type joinRefillTable struct {
 	m  map[receiver.Channel]*nodeadmission.JoinRefill
 }
 
+// joinRefillState embeds the isolated per-channel refill table into the
+// original nodeLifetime without adding state to serving A.
+type joinRefillState struct {
+	joinRefills joinRefillTable
+}
+
 func (t *joinRefillTable) store(c receiver.Channel, refill *nodeadmission.JoinRefill) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
