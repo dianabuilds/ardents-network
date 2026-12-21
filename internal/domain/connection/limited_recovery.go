@@ -48,8 +48,10 @@ func (s *limitedState) detach() error {
 		if err := s.episode.Start(s.flow.Generation(), time.Now()); err != nil {
 			return s.stop(err)
 		}
-		if !s.episode.CanRetry(time.Now()) {
-			return s.stop(transfer.ErrRecoveryExhausted)
+		if s.proposal == nil || !s.episode.Owns(s.proposal) {
+			if !s.episode.CanRetry(time.Now()) {
+				return s.stop(transfer.ErrRecoveryExhausted)
+			}
 		}
 		s.signal()
 	}
@@ -175,4 +177,140 @@ func (s *limitedState) Retire() bool {
 	s.send.release()
 	releaseLimitedBase()
 	return true
+}
+
+func (s *limitedState) generation() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flow == nil {
+		return 0
+	}
+	return s.flow.Generation()
+}
+
+func (s *limitedState) offsets() transfer.ReplayOffsets {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flow == nil {
+		return transfer.ReplayOffsets{}
+	}
+	return s.flow.Offsets()
+}
+
+func (s *limitedState) sameGeneration() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flow != nil && s.flow.SameGeneration()
+}
+
+func (s *limitedState) canReplace() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flow != nil && s.writer == nil && !s.selecting && s.flow.CanReplace()
+}
+
+// ensureRecovery starts the original recovery episode before any old actor is
+// joined. An already detached loss keeps its first episode and cause.
+func (s *limitedState) ensureRecovery(generation uint64, cause error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flow == nil || s.flow.Generation() != generation {
+		return transfer.ErrIntegrity
+	}
+	if s.stopErr != nil {
+		return s.recoveryError()
+	}
+	if cause != nil && s.loss == nil {
+		s.loss = cause
+	}
+	if !s.detached {
+		if err := s.detach(); err != nil {
+			return err
+		}
+	}
+	return s.recoveryError()
+}
+
+func (s *limitedState) lostState() (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flow == nil {
+		return false, transfer.ErrIntegrity
+	}
+	return s.detached, s.stopErr
+}
+
+func (s *limitedState) lossCause() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loss
+}
+
+func (s *limitedState) canRetry(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.episode != nil && s.episode.CanRetry(now) && s.proposal == nil
+}
+
+func (s *limitedState) episodeDeadline() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.episode == nil {
+		return time.Time{}
+	}
+	return s.episode.Deadline()
+}
+
+func (s *limitedState) ownsProposal(t *transfer.RecoveryTicket) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.episode != nil && s.proposal == t && s.episode.Owns(t)
+}
+
+// reservePublisherProposal reserves the offered generation before the new
+// physical Attachment is acquired. The old Attachment remains usable until the
+// authenticated proposal reaches installation and the original actors join.
+func (s *limitedState) reservePublisherProposal(offered uint64, now time.Time) (*transfer.RecoveryTicket, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flow == nil || s.role != wire.RolePublisher || s.proposal != nil || offered == 0 {
+		return nil, transfer.ErrIntegrity
+	}
+	if err := s.recoveryError(); err != nil {
+		return nil, err
+	}
+	ticket, err := s.episode.BeginOffered(s.flow.Generation(), offered, now)
+	if err != nil {
+		if errors.Is(err, transfer.ErrRecoveryExhausted) {
+			s.stop(err)
+		}
+		return nil, err
+	}
+	s.proposal = ticket
+	return ticket, nil
+}
+
+func (s *limitedState) installReplacementAck(ticket *transfer.RecoveryTicket, peer wire.Continuity, ack *wire.Acknowledgement) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var reader *transfer.LimitReport
+	if ack != nil {
+		if ack.Terminal || ack.TerminalConfirmation {
+			return transfer.ErrIntegrity
+		}
+		reader = &transfer.LimitReport{Generation: ack.AttachmentGeneration, Retained: ack.Offset, Limit: ack.Limit}
+	}
+	if err := s.check(ticket, peer); err != nil {
+		return err
+	}
+	if err := s.flow.Install(s.episode, ticket, peer, reader); err != nil {
+		if errors.Is(err, transfer.ErrRecoveryExhausted) {
+			s.stop(err)
+		}
+		return err
+	}
+	s.detached = false
+	s.proposal = nil
+	s.signal()
+	return nil
 }

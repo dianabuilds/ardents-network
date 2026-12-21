@@ -121,6 +121,14 @@ func installedQualificationImport(source, dependency, local string, localImport 
 			case "internal/domain/reachability", "internal/domain/route/transport", "tests/e2e/endpoint":
 				return importAllowed
 			}
+		case "internal/domain/endpoint/s_endpoint_installed_linux_test.go":
+			switch local {
+			case "internal/application/endpointstream", "internal/domain/admission", "internal/domain/endpoint/funding",
+				"internal/domain/endpoint/publisher", "internal/domain/endpoint/reader", "internal/domain/execution",
+				"internal/domain/execution/runtime", "internal/domain/route/receiver", "internal/domain/route/selection",
+				"internal/domain/route/transport":
+				return importAllowed
+			}
 		case "internal/domain/endpoint/network_admission_fixture_linux_test.go":
 			switch local {
 			case "internal/domain/admission", "internal/domain/admission/issuer", "internal/domain/admission/quota", "internal/domain/admission/receiving",

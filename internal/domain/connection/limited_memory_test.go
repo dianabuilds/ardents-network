@@ -155,3 +155,29 @@ func TestLimitedPartitionsAndLateGrant(t *testing.T) {
 		checkLimitedMemory(t, 0, 0, 0)
 	})
 }
+
+// The isolated Attachment takes its one claim from the per-Reader or
+// per-Publication owner and returns it when the failed setup closes.
+func TestAttachmentLimitedClaimFollowsOwnerAndClose(t *testing.T) {
+	owner := new(LimitedOwner)
+	attachment := &AuthenticatedAttachment{}
+	attachment.self = attachment
+	if err := attachment.reserveEditionMemory(owner); err != nil {
+		t.Fatal(err)
+	}
+	if attachment.edition.claim == nil {
+		t.Fatal("missing limited claim")
+	}
+	checkLimitedMemory(t, 1, 0, 0)
+	if err := attachment.Close(); !errors.Is(err, transfer.ErrIntegrity) {
+		t.Fatal(err)
+	}
+	if attachment.edition.claim != nil {
+		t.Fatal("closed Attachment retained its claim")
+	}
+	checkLimitedMemory(t, 0, 0, 0)
+	if err := attachment.Close(); !errors.Is(err, transfer.ErrIntegrity) {
+		t.Fatal(err)
+	}
+	checkLimitedMemory(t, 0, 0, 0)
+}

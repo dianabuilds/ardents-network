@@ -33,6 +33,7 @@ type limitedState struct {
 	stopErr                     error
 	episode                     *transfer.RecoveryEpisode
 	proposal                    *transfer.RecoveryTicket
+	loss                        error
 }
 
 func (s *limitedState) signal() {
@@ -220,6 +221,9 @@ func (s *limitedState) EndRecord(t *recordRead, r transfer.LimitedRecord, physic
 	}
 	s.reader = nil
 	if physicalErr != nil {
+		if s.loss == nil {
+			s.loss = physicalErr
+		}
 		if err := s.detach(); err != nil {
 			return errors.Join(physicalErr, err)
 		}
@@ -316,6 +320,9 @@ func (s *limitedState) Finish(w *transfer.LimitedWrite, physicalErr error) error
 		return transfer.ErrIntegrity
 	}
 	s.writer = nil
+	if physicalErr != nil && s.loss == nil {
+		s.loss = physicalErr
+	}
 	// A late physical success must return its ticket and clear the
 	// snapshot without advancing a cursor or completing a control.
 	if physicalErr == nil && (s.recoveryExpired() || errors.Is(s.stopErr, transfer.ErrRecoveryExhausted)) {

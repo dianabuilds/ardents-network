@@ -43,15 +43,14 @@ func (s *Session) reserveRelayLocked(body []byte) (relayInput, bool) {
 		return relayInput{}, true
 	}
 	var opened ardp.Open
+	restricted := false
 	if s.nodeCarrier {
 		envelope, err := ardp.DecodeNodeOpen(body)
 		if err != nil {
 			return relayInput{}, false
 		}
-		if envelope.Restriction != ardp.OrdinaryChild {
-			return relayInput{}, true
-		}
 		opened = envelope.Recipient
+		restricted = envelope.Restriction != ardp.OrdinaryChild
 	} else {
 		var err error
 		opened, err = ardp.DecodeOpen(body)
@@ -59,11 +58,16 @@ func (s *Session) reserveRelayLocked(body []byte) (relayInput, bool) {
 			return relayInput{}, false
 		}
 	}
+	if restricted || s.restrictedBootstrap {
+		return relayInput{}, true
+	}
 	limit := joinPiece + joinOverhead - ardp.HeaderSize
 	switch ardp.Purpose(opened.Purpose) {
 	case ardp.PurposeForwarding:
 		limit += joinOverhead
 	case ardp.PurposeDataJoin:
+	case ardp.PurposeIssuer, ardp.PurposeReachability,
+		ardp.PurposeSubmission, ardp.PurposeAuthorization:
 	default:
 		return relayInput{}, true
 	}

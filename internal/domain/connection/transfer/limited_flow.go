@@ -85,14 +85,18 @@ func NewLimitedFlow(sendBound, receiveBound uint64, continuous bool) (*LimitedFl
 	return &LimitedFlow{state: s}, nil
 }
 
-func (f *LimitedFlow) Offsets() ReplayOffsets     { return f.state.ReplayOffsets() }
-func (f *LimitedFlow) Generation() uint64         { return f.state.Generation() }
-func (f *LimitedFlow) TerminalComplete() bool     { return f.state.TerminalComplete() }
-func (f *LimitedFlow) DeliveryComplete() bool     { return f.state.DeliveryComplete() }
-func (f *LimitedFlow) Write(payload []byte) error { return f.state.Write(payload) }
-func (f *LimitedFlow) CloseInput() error          { return f.state.CloseInput() }
-func (f *LimitedFlow) CanGrowSend(n int) bool     { return f.state.CanExpandSendReplay(n) }
-func (f *LimitedFlow) GrowSend(n int) bool        { return f.state.ExpandSendReplay(n) }
+func (f *LimitedFlow) Offsets() ReplayOffsets      { return f.state.ReplayOffsets() }
+func (f *LimitedFlow) Generation() uint64          { return f.state.Generation() }
+func (f *LimitedFlow) TerminalComplete() bool      { return f.state.TerminalComplete() }
+func (f *LimitedFlow) PeerConfirmedTerminal() bool { return f.state.PeerConfirmedTerminal() }
+func (f *LimitedFlow) DeliveryComplete() bool      { return f.state.DeliveryComplete() }
+func (f *LimitedFlow) InputClosed() bool           { return f.state.send.closed }
+func (f *LimitedFlow) CanReplace() bool            { return f.state.CanReplace() }
+func (f *LimitedFlow) SameGeneration() bool        { return f.state.SameGeneration() }
+func (f *LimitedFlow) Write(payload []byte) error  { return f.state.Write(payload) }
+func (f *LimitedFlow) CloseInput() error           { return f.state.CloseInput() }
+func (f *LimitedFlow) CanGrowSend(n int) bool      { return f.state.CanExpandSendReplay(n) }
+func (f *LimitedFlow) GrowSend(n int) bool         { return f.state.ExpandSendReplay(n) }
 func (f *LimitedFlow) ReceiveFull() bool {
 	r := f.state.receive
 	return !r.terminal && r.readAt <= r.next && r.next-r.readAt == logicalQueueLimit && len(r.data) == logicalQueueLimit && r.limit > logicalQueueLimit

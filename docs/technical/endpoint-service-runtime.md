@@ -50,10 +50,18 @@ When a queued byte exceeds L, its local Terminal waits behind that byte.
 The isolated writer can still issue the receipt for a retained peer
 Terminal immediately. The serving writer keeps its original DATA gate.
 
-This boundary starts with decoded, authenticated records and assumes the
-Attachment owner checks authority and interrupts physical I/O. It supplies
-no authentication, Route payment, command or installed consumer. The tag is
-confined to [component checks](../development/testing.md#local-change-selection).
+`stream_limits.go`, `limited_steps.go`, `stream_edition_limits.go` and
+`stream_edition_serving.go` connect one `limitedClaim` from the per-Reader or
+per-Publication `LimitedOwner` to the original Stream and its serialized
+read/write actors. Application read, write and close steps park outside the
+authority fences and recheck the original queue, offsets and recovery deadline
+before copying; actor loss latches the first cause and either detaches the
+original ledger for bounded recovery or seals retirement. `reader_setup_limits.go`
+orders the Reader's isolated Submission Control exchange before its classified
+JOIN reservation while `reader_setup_serving.go` keeps A's concurrent setup
+unchanged. This boundary supplies no authentication, Route payment, command or
+serving consumer. The tag is confined to
+[component checks and the isolated installed Endpoint tests](../development/testing.md#local-change-selection).
 The existing A build, codec and serving composition remain unchanged.
 
 Under `connection_limits`, the isolated profile also owns its closed Service
@@ -74,8 +82,12 @@ Component tests exercise pipes, TLS and nested TLS, ordinary byte-stream and
 fixed-record framing, initial and replacement installation including
 replacement after an incoming Terminal, expansion to 4 MiB, dominated, crossed
 and foreign pairs, final-end Terminal settlement and an ambiguous physical
-write. No serving consumer, Route payment, command or installed consumer
-enables the tag; S remains disabled.
+write. The isolated Reader and Publication compositions consume the bounded
+actors and per-owner memory through the installed S Endpoint tests
+(`s_endpoint_installed_linux_test.go`) under `document_worker_installed`,
+`join_limits` and `connection_limits`; those tests exercise the real installed
+applications only as isolated test composition. No serving consumer, Route
+payment or command enables the tag; S remains disabled outside those tests.
 
 ## Selected protected installation handoff
 
@@ -699,9 +711,11 @@ isolated S development profile `connection_limits` uses the v4 edition
 specified by ADR-0143 D7: record version 4, its own Connection profile and
 exporter/transcript literals, a 24-byte ordinary ACK carrying
 `AttachmentGeneration`, `R` and `L`, and 17-byte Terminal receipt and
-confirmation forms. It has no serving consumer, mixed-edition fallback or
-root reset; see the isolated development boundary at the top of this document
-and [testing](../development/testing.md#local-change-selection).
+confirmation forms. The installed Reader and Publication compositions consume
+it under the isolated installed Endpoint tests only; there is no serving
+consumer, mixed-edition fallback or root reset. See the isolated development
+boundary at the top of this document and
+[testing](../development/testing.md#local-change-selection).
 
 In the maintained product path, the Reader passes its retained Source and
 qualified contract to `InitiatorSource.OpenStream`. Publication runtime enters

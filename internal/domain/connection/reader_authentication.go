@@ -154,7 +154,7 @@ func AuthenticateInitiator(ctx context.Context, binding *InitiatorBinding, physi
 			result = errors.Join(result, owner.Close())
 		}
 	}()
-	if err := processMemory.reserveInitial(owner); err != nil {
+	if err := owner.reserveEditionMemory(binding.source.config.Memory); err != nil {
 		return nil, err
 	}
 	callerDone := make(chan struct{})

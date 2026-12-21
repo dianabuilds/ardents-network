@@ -35,6 +35,7 @@ type Reader struct {
 	check     func() error
 	route     *funding.Parents
 	replay    connection.ReplayBudget
+	memory    connection.MemoryOwner
 	line      connection.TerminalBarrier
 	finish    func(error)
 	claimed   atomic.Bool
@@ -103,7 +104,7 @@ func (owner *Reader) Open(ctx context.Context, request endpointstream.Request) (
 		return view, errors.Join(err, ctx.Err(), read.check())
 	}
 	authority = funding.Observe(current, authority.Witness, authority.Presentation)
-	pending, err := read.prepare(plan, authority, owner.holder, request.Value, owner.route, route, &owner.replay, owner.line)
+	pending, err := read.prepare(plan, authority, owner.holder, request.Value, owner.route, route, &owner.replay, &owner.memory, owner.line)
 	if err != nil {
 		switch {
 		case errors.Is(err, funding.ErrSourceBootstrapUnavailable):

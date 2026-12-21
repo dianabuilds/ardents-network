@@ -1014,15 +1014,31 @@ func relayLanes(ctx context.Context, source, target *framing.Lane, beforeReverse
 
 	remaining := 2
 	var err error
+	ctxDone := false
 	for remaining > 0 && err == nil {
+		if ctxDone {
+			err = <-results
+			remaining--
+			continue
+		}
 		select {
 		case err = <-results:
 			remaining--
 		case <-ctx.Done():
-			err = context.Cause(ctx)
+			cause := context.Cause(ctx)
+			if cause == context.Canceled && source.OrderlyRelayCancellation() && source.CleanPeerClose() {
+				// The upstream authenticated a clean lane terminal. Relay the
+				// remaining direction to its own terminal instead of refusing.
+				ctxDone = true
+				continue
+			}
+			err = cause
 		}
 	}
-	if err = errors.Join(err, context.Cause(ctx)); err == nil {
+	if !(ctxDone || source.OrderlyRelayCancellation() && context.Cause(ctx) == context.Canceled && source.CleanPeerClose()) {
+		err = errors.Join(err, context.Cause(ctx))
+	}
+	if err == nil {
 		return target.Close()
 	}
 	if remaining > 0 {

@@ -23,7 +23,7 @@ func (h *LimitedJoin) writeLimited() error {
 			return err
 		}
 		h.mu.Lock()
-		raw, err := h.selectLimited()
+		raw, selected, err := h.selectLimited()
 		h.mu.Unlock()
 		if err != nil {
 			return err
@@ -65,7 +65,7 @@ func (h *LimitedJoin) writeLimited() error {
 			err = h.refillLive()
 		}
 		if err == nil && h.ctx.Err() == nil && !h.exhausted && !sealed {
-			h.completeLimited(kind, int(n)-ardp.HeaderSize)
+			h.completeLimited(kind, int(n)-ardp.HeaderSize, selected)
 			h.signal()
 		} else {
 			h.cover.Seal()
@@ -80,7 +80,7 @@ func (h *LimitedJoin) writeLimited() error {
 	}
 }
 
-func (h *LimitedJoin) completeLimited(kind uint8, n int) {
+func (h *LimitedJoin) completeLimited(kind uint8, n int, w *limitWrite) {
 	switch kind {
 	case ardp.KindAdmit:
 		if h.refill.phase == refillCrossed {
@@ -97,43 +97,58 @@ func (h *LimitedJoin) completeLimited(kind uint8, n int) {
 		h.requested = false
 		// Another complete emitted frame ends this demand round.
 		h.cover.ObserveOutputBytes(h.limit - h.used)
-		h.pending.n += n
-		if h.pending.n < len(h.pending.body) {
+		if w == nil || h.pending != w || w.aborted {
+			return
+		}
+		w.n += n
+		if w.n < len(w.body) {
 			return
 		}
 	case ardp.KindEOF:
+		if w == nil || h.pending != w || w.aborted {
+			return
+		}
 		h.sendEOF = true
 		h.changedLocked()
 	case ardp.KindClose:
+		if w == nil || h.pending != w || w.aborted {
+			return
+		}
 		h.closing = true
 		h.changedLocked()
 	default:
 		return
 	}
-	close(h.pending.done)
+	w.finish()
 	h.pending = nil
 }
 
-func (h *LimitedJoin) selectLimited() ([]byte, error) {
+func (h *LimitedJoin) selectLimited() ([]byte, *limitWrite, error) {
 	if err := context.Cause(h.ctx); err != nil {
 		h.cover.Seal()
-		return nil, err
+		return nil, nil, err
 	}
 	if h.closing {
-		return nil, nil
+		return nil, nil, nil
 	}
-	raw, err := h.nextLimited()
+	raw, selected, err := h.nextLimited()
 	if errors.Is(err, ErrJoinCapacity) {
 		h.exhausted, h.closing = true, true
+		if w := h.pending; w != nil {
+			w.aborted, w.err = true, errors.Join(ErrJoinCapacity, h.refill.shortage)
+			w.finish()
+			h.pending = nil
+		}
 		h.changedLocked()
 		raw, err = ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{2}})
+		selected = nil
 	}
 	if err != nil || raw == nil {
-		return nil, err
+		return nil, nil, err
 	}
 	n := uint64(len(raw))
 	if n > h.limit-h.used {
-		return nil, ErrJoinCapacity
+		return nil, nil, ErrJoinCapacity
 	}
 	var tok JoinControlToken
 	if raw[6] == ardp.KindBytes {
@@ -152,7 +167,7 @@ func (h *LimitedJoin) selectLimited() ([]byte, error) {
 			_, err = h.cover.Control(raw[6], n, true)
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	h.control = tok
@@ -160,16 +175,20 @@ func (h *LimitedJoin) selectLimited() ([]byte, error) {
 	if raw[6] == ardp.KindBytes {
 		h.prepareRefill()
 	}
-	return raw, nil
+	return raw, selected, nil
 }
 
-func (h *LimitedJoin) nextLimited() ([]byte, error) {
+func (h *LimitedJoin) nextLimited() ([]byte, *limitWrite, error) {
 	w := h.pending
+	if w != nil && w.aborted {
+		return nil, nil, nil
+	}
 	if w != nil && w.kind == ardp.KindBytes {
 		h.prepareRefill()
 	}
 	if h.refill.ready != nil {
-		return h.selectRefill()
+		raw, err := h.selectRefill()
+		return raw, nil, err
 	}
 	left := h.grant - h.cover.Position[0]
 	blocked := w != nil && w.kind == ardp.KindBytes && left < joinMinimum
@@ -180,42 +199,44 @@ func (h *LimitedJoin) nextLimited() ([]byte, error) {
 		if err := h.restore(i, need && h.refill.phase == refillIdle); err != nil {
 			if blocked && !h.requested {
 				h.requested = true
-				return ardp.JoinFeedback(ardp.KindJoinDemand), nil
+				return ardp.JoinFeedback(ardp.KindJoinDemand), nil, nil
 			}
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if h.offered != h.cover.End {
 		h.offerFrom = h.offered
 		h.offered = h.cover.End
-		return ardp.JoinFeedback(ardp.KindJoinOffer, h.offered[0], h.offered[1]), nil
+		return ardp.JoinFeedback(ardp.KindJoinOffer, h.offered[0], h.offered[1]), nil, nil
 	}
 	if w == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if w.kind == ardp.KindClose && h.refill.phase != refillIdle {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if w.kind != ardp.KindBytes {
 		f := ardp.Frame{Kind: w.kind, Lane: 1}
 		if f.Kind == ardp.KindClose {
 			f.Body = []byte{0}
 		}
-		return ardp.EncodeFrame(f)
+		raw, err := ardp.EncodeFrame(f)
+		return raw, w, err
 	}
 	if blocked {
 		if h.requested {
-			return nil, nil
+			return nil, nil, nil
 		}
 		h.requested = true
-		return ardp.JoinFeedback(ardp.KindJoinDemand), nil
+		return ardp.JoinFeedback(ardp.KindJoinDemand), nil, nil
 	}
 	n := min(len(w.body)-w.n, ardp.MaximumJoinBytes, int(left)-ardp.HeaderSize)
 	body := w.body[w.n : w.n+n]
 	if h.parents == nil {
-		return ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: body})
+		raw, err := ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: body})
+		return raw, w, err
 	}
 	raw := h.parents.nested.output[:ardp.HeaderSize+n]
 	copy(raw[ardp.HeaderSize:], body)
-	return raw, ardp.EncodeBytesInPlace(raw, 1, true)
+	return raw, w, ardp.EncodeBytesInPlace(raw, 1, true)
 }

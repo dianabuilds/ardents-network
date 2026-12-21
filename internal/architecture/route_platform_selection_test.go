@@ -17,7 +17,8 @@ func TestSuccessorRouteChannelRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
 		"join_limits.go", "limited_join.go", "limited_join_test.go", "limited_output.go", "limited_nested.go", "limited_nested_test.go",
 		"limited_refill.go", "limited_refill_test.go",
 		"join_frame.go", "join_frame_test.go", "join_relay.go", "join_relay_test.go", "relay_input.go",
-		"nested_account.go", "nested_join.go", "nested_join_test.go", "nested_siblings.go", "nested_siblings_test.go")
+		"nested_account.go", "nested_join.go", "nested_join_test.go", "nested_siblings.go", "nested_siblings_test.go",
+		"nested_stock_sibling_test.go", "paid_operation_limits_test.go")
 }
 
 // All shared sources must be present on every target in both profiles.

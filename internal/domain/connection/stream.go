@@ -57,6 +57,7 @@ type Stream struct {
 	initiatorRoute    *InitiatorSource
 	recipientRevision uint64
 	recoveryUsers     sync.WaitGroup
+	edition           streamEdition
 	joined            chan struct{}
 	settledDone       chan struct{}
 	watcherDone       chan struct{}
@@ -80,6 +81,9 @@ func (owner *AuthenticatedAttachment) OpenStream(contract executionruntime.Strea
 }
 
 func (owner *AuthenticatedAttachment) openStream(contract executionruntime.StreamContract, publisherRoute *publisherRecoveryRoute, initiatorRoute *InitiatorSource, replay *ReplayBudget, line transfer.TerminalBarrier) (*Stream, error) {
+	if limited, handled, err := openLimitedStreamEdition(owner, contract, publisherRoute, initiatorRoute, replay, line); handled {
+		return limited, err
+	}
 	if owner == nil || owner.self != owner {
 		return nil, errIntegrity
 	}

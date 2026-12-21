@@ -35,6 +35,7 @@ type AuthenticatedAttachment struct {
 	cancelLogical                      context.CancelFunc
 	recipientRevision                  uint64
 	publisherJoin                      *join.Joined // Read-only original Route provenance; Service owns cleanup.
+	edition                            attachmentEdition
 }
 
 // Logical authority survives retirement of an individual TLS Attachment. The
@@ -260,7 +261,7 @@ func (owner *AuthenticatedAttachment) Close() error {
 			owner.cleanupErr = errIntegrity
 		}
 		owner.mu.Lock()
-		owner.releaseInitialLocked()
+		owner.releaseEditionMemoryLocked()
 		clear(owner.key[:])
 		owner.mu.Unlock()
 		if owner.operation != nil {

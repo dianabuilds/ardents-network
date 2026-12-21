@@ -21,6 +21,10 @@ const (
 	nestedEnclosedReturns = 78 * 58
 	nestedPendingBytes    = 2 * (nestedPieces + 78)
 	nestedSiblingBytes    = 2*nestedPieces + nestedPendingBytes
+	// nestedEnclosingMaximum is the largest enclosing Entry BYTES frame an
+	// ordinary sibling terminal can produce through the outer role TLS record
+	// and the Entry header. It stays within the two-byte length encoding.
+	nestedEnclosingMaximum = (16 << 10) - transport.TLS13RecordOverhead
 )
 
 // An ordered ring. In the holder profile two successive minimum data
@@ -36,7 +40,7 @@ type nestedLengths struct {
 func (q *nestedLengths) index(offset int) int { return (q.head + offset) % len(q.buf) }
 
 func (q *nestedLengths) push(cost uint64) bool {
-	if cost == 0 || cost > 16332 {
+	if cost == 0 || cost > nestedEnclosingMaximum {
 		return false
 	}
 	small := cost == uint64(q.minimum)
@@ -108,6 +112,11 @@ type nestedDispatch struct {
 	payload  [2]uint64
 	credits  [2]nestedCreditRing
 	restored uint64
+	// single marks the one-side issuing Source dispatch. It classifies every
+	// enclosing Entry record at the sole Interior reader, permits the
+	// protected Stock sibling outside the JOIN accounts and keeps the
+	// account's own CREDIT envelope instead of the shared two-side pool.
+	single bool
 }
 
 // BindNestedSiblings requires two already established, quiescent TLS
@@ -274,7 +283,13 @@ func (c *joinCapacity) acceptOuter(cost uint64) error {
 		if c.second != nil {
 			available += c.second.incoming
 		}
-		if cost <= 2*joinOverhead || cost > joinPiece+2*joinOverhead || m.data-m.freeData+cost-free > available {
+		minimum, maximum := uint64(2*joinOverhead+1), uint64(joinPiece+2*joinOverhead)
+		if m.single {
+			// One-side dispatch also carries the enclosing records of the
+			// protected Stock sibling and Interior's own lane-zero controls.
+			minimum, maximum = ardp.HeaderSize+joinOverhead, nestedEnclosingMaximum
+		}
+		if cost < minimum || cost > maximum || m.data-m.freeData+cost-free > available {
 			return errJoinFrame
 		}
 	}
@@ -368,6 +383,46 @@ func (a *nestedAccount) classify(l *Lane, id uint32, kind uint8, cost uint64) er
 	return nil
 }
 
+// classifyOrdinary matches one enclosing Entry record to an authenticated
+// Interior frame that does not belong to the JOIN reservation. The coverage
+// consumed at receipt returns only from remaining free balance; the actual
+// Entry and Interior debits remain ordinary traffic on those parents.
+func (a *nestedAccount) classifyOrdinary(kind uint8, cost uint64) error {
+	e := a.owner.entry
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c := &e.joins
+	m := c.dispatch
+	if m == nil || m.failed || m.retiredID != 0 {
+		return errJoinFrame
+	}
+	n := cost + joinOverhead
+	if n < ardp.HeaderSize+joinOverhead || n > nestedEnclosingMaximum {
+		return errJoinFrame
+	}
+	pending := &m.data
+	if n == 55 || n == 58 {
+		pending = &m.enclosed
+	}
+	if n > *pending {
+		return errJoinFrame
+	}
+	if e.stopped || e.finishingRole || e.ctx.Err() != nil || e.availableLocked() < n {
+		m.failed = true
+		return ErrJoinCapacity
+	}
+	if !m.lengths.take(n) {
+		return errJoinFrame
+	}
+	c.live += n
+	*pending -= n
+	if m.data+m.enclosed == 0 && m.drained != nil {
+		close(m.drained)
+		m.drained = nil
+	}
+	return nil
+}
+
 // No particular side can relinquish coverage while already charged
 // records are awaiting classification. Never wait under accounting locks.
 func (r *JoinReservation) waitUnclassified() bool {
@@ -442,6 +497,12 @@ func (r *JoinReservation) unbindNested() uint64 {
 	if c.nested != nil {
 		m.retiredID = n.lane.id
 		return nestedPieces
+	}
+	if m.single {
+		// One-side dispatch keeps the account's own CREDIT envelope and its
+		// existing opening receipt accounting; no shared pool is returned.
+		c.dispatch = nil
+		return 0
 	}
 	c.live -= 4*nestedLocalReturns - m.returns[0] - m.returns[1] + m.restored
 	c.dispatch = nil

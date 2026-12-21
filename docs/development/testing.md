@@ -49,8 +49,14 @@ v3 and v4 initiator-binding labels are checked by
 `TestInitiatorBindingDomainV3Oracle` and
 `TestLimitedV4InitiatorBindingOracle`. The earlier named `TestLimited*` ledger,
 memory and recovery tests remain in place; the A build, v3 bytes and serving
-composition remain unchanged. The tag is still confined to component checks
-and grants no serving or installed qualification.
+composition remain unchanged. `stream_limits.go` and `limited_steps.go` connect
+the per-Reader/per-Publication memory claim to the original Stream and its
+serialized read/write actors; `limited_recovery.go` and
+`reader_setup_limits.go` cover detach, replacement, recovery expiry and the
+ordered Submission-before-JOIN Reader setup (`TestLimitedRecovery*`,
+`TestLimitedRetirement*`, `TestLimited` cases). The tag is still confined to
+component checks and the isolated installed Endpoint tests below; it grants no
+serving edition or T5 qualification.
 
 `make join-limits-check` runs vet and short tests with `-tags join_limits`
 for Route ARDP, channel, transport, transport/tls, role, Prefix, holder JOIN,
@@ -88,6 +94,39 @@ the 49/50-byte OPEN envelopes. `TestJoinLimitCarrierPool*` and
 restricted pools without shared authority, restriction-byte derivation and
 refusals before dial, reuse or relay. All untagged A tests, bytes, ALPN `-2`,
 kind 13 and pipelining remain unchanged.
+Under `join_limits`, `TestJoinLimitPaidOperationPurposes`,
+`TestJoinLimitPaidOperationWriterBoundaries`,
+`TestJoinLimitPaidOperationFragmentBoundaries` and
+`TestJoinLimitPaidOperationInputBoundaries` in
+`channel/paid_operation_limits_test.go` cover the paid one-operation limit:
+each direction of a paid Control child allows at most 32,768 ciphertext bytes
+in at most 64 Interior BYTES of at most 16,278 B, never resets on CREDIT,
+refuses before physical output and retires the receiving session on excess;
+registration, JOIN, Forwarding and restricted Bootstrap keep their own bounds,
+including restricted Node Carrier children and `RestrictBootstrap` role
+sessions. `TestJoinLimitForwardingBoundaries` covers the framed relay body
+bounds (16,278 B paid, 16,316 B ordinary Forwarding).
+`TestJoinLimitNestedStockSibling` covers the issuing Source's protected Stock
+sibling and single-side dispatch while the JOIN reservation is live, including
+control terminal OPEN admission under Stock, ordinary EOF classification and
+the enclosing Entry record bound `nestedEnclosingMaximum`.
+
+The isolated installed S Endpoint tests in
+`internal/domain/endpoint/s_endpoint_installed_linux_test.go` run the real
+installed Reader and Publisher applications with `connection_limits` and
+`join_limits` together in the Ubuntu VM under
+`document_worker_installed join_limits connection_limits`. Build the driver
+with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -trimpath -buildvcs=false -tags "document_worker_installed join_limits connection_limits" ./internal/domain/endpoint` and run
+`TestSInstalledEndpointByteStreamTCP`, `TestSInstalledEndpointSustainedTCP`
+and `TestSInstalledEndpointRecoveryTCP` as the unprivileged service user in
+the disposable guest from `scripts/test-ubuntu-vm.py` (the payload contains the
+installed worker binary, manifest and `run.sh`). ByteStream carries 64 KiB each
+way, Sustained crosses several 16 MiB watermarks with two original JOIN
+admissions and multiple accepted JOIN refills on both sides, and Recovery
+restarts the same-duty Rendezvous listener after the first bytes and continues
+the same streams over at least four JOIN admissions on the replacement path.
+These are isolated test-only compositions, not a serving S edition, T5/T6
+qualification or Carrier qualification.
 `TestJoinLimitNested` cases drive two real TLS layers over pipes and compare
 the original parent balances with the dedicated data and CREDIT charges.
 `TestJoinLimitNestedClassified` covers prepaid OPEN, parent debits and the

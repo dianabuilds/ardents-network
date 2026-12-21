@@ -1583,7 +1583,8 @@ func installedConnectionInitiatorObserved(t *testing.T, f *networkAdmissionFixtu
 			t.Error(err)
 		}
 	})
-	source, err := connection.NewInitiatorSource(connection.InitiatorSourceConfig{Operation: operation, Source: physical,
+	var memory connection.MemoryOwner
+	source, err := connection.NewInitiatorSource(connection.InitiatorSourceConfig{Operation: operation, Source: physical, Memory: &memory,
 		PrepareSource: func(caller context.Context) (prefix.Config, error) {
 			config, err := funding.PrepareSelectedPrefix(caller, routePlan.Plan(), leg, budget, fundingAuthority(authority), holder)
 			if err == nil {

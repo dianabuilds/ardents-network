@@ -69,11 +69,16 @@ func TestLimitedReplacement(t *testing.T) {
 		if reader != nil {
 			limitedRefusal(t, s.InstallReplacement(ticket, peer, limitedPair(2, 3, 262144).Report))
 			limitedRefusal(t, s.InstallReplacement(ticket, peer, limitedPair(2, 2, 262146).Report))
+			limitedRefusal(t, s.installReplacementAck(ticket, peer, &wire.Acknowledgement{AttachmentGeneration: 2, Offset: 3, Limit: 262146, Terminal: true}))
 		}
 		if offsets != s.flow.Offsets() {
 			t.Fatal("failed proposal advanced replay")
 		}
-		limitedOK(t, s.InstallReplacement(ticket, peer, reader))
+		if role == wire.RolePublisher {
+			limitedOK(t, s.installReplacementAck(ticket, peer, &wire.Acknowledgement{AttachmentGeneration: 2, Offset: 3, Limit: 262146}))
+		} else {
+			limitedOK(t, s.installReplacementAck(ticket, peer, nil))
+		}
 		limitedRefusal(t, s.InstallReplacement(ticket, peer, reader))
 		_, err = s.BeginRecord(1)
 		limitedRefusal(t, err)
@@ -716,5 +721,33 @@ func TestLimitedLateRecordSuccess(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// The Publisher reserves the offered generation before the old Attachment is
+// interrupted. Its active proposal permits the third allowed generation even
+// when no further proposal could be admitted afterwards.
+func TestLimitedPublisherProposalReservesBeforeLoss(t *testing.T) {
+	s := openLimited(t, new(LimitedOwner), wire.RolePublisher, 1<<20, true)
+	ticket, err := s.reservePublisherProposal(4, time.Now())
+	limitedOK(t, err)
+	if ticket.Generation() != 4 || !s.ownsProposal(ticket) {
+		t.Fatal("publisher proposal not retained")
+	}
+	limitedOK(t, s.ensureRecovery(1, nil))
+	if !s.detached || s.episode.Deadline().IsZero() {
+		t.Fatal("loss did not start the original episode")
+	}
+	if err := s.Reject(ticket, io.EOF); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	if s.ownsProposal(ticket) {
+		t.Fatal("rejected proposal remained active")
+	}
+	if s.canRetry(time.Now()) {
+		t.Fatal("exhausted proposal budget allowed another attempt")
+	}
+	if !s.Retire() {
+		t.Fatal("retirement")
 	}
 }

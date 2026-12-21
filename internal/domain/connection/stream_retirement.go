@@ -30,7 +30,7 @@ func (stream *Stream) Context() context.Context {
 }
 
 func (stream *Stream) settleLocked() {
-	if stream.closing || !stream.transfer.DeliveryComplete() {
+	if stream.closing || !stream.editionDeliveryComplete() {
 		return
 	}
 	if err := stream.checkLocked(); err != nil {
@@ -44,7 +44,7 @@ func (stream *Stream) settleLocked() {
 	}
 	// One peer initiates ordered Route closure. Waiting on both sides for the
 	// other's CLOSE keeps an otherwise completed transfer until its deadline.
-	if stream.owner.role == wire.RoleInitiator && stream.readEOF && !stream.records.retiring {
+	if stream.owner.role == wire.RoleInitiator && stream.readEOF && !stream.editionRetiring() {
 		stream.sealRetirementLocked(nil)
 	}
 }
@@ -74,15 +74,12 @@ func (stream *Stream) sealRetirementLocked(cause error) {
 		return
 	}
 	stream.closing = true
-	stream.withdrawReplayLocked()
+	stream.withdrawEditionLocked()
 	if stream.failure == nil {
 		stream.failure = cause
 		if original := context.Cause(stream.ctx); original != nil {
 			stream.failure = original
 		}
-	}
-	if stream.recovery != nil {
-		stream.recovery.Stop()
 	}
 	stream.cancel()
 	stream.signalLocked()
@@ -93,7 +90,7 @@ func (stream *Stream) retire() {
 		stream.mu.Lock()
 		stream.sealRetirementLocked(context.Canceled)
 		orderly := stream.failure == nil
-		records := stream.records
+		physical := stream.retirePhysical()
 		proposal := stream.publisherProposal
 		initiatorProposal := stream.initiatorProposal
 		stream.mu.Unlock()
@@ -103,10 +100,11 @@ func (stream *Stream) retire() {
 		if initiatorProposal != nil {
 			_ = initiatorProposal.close()
 		}
+		stream.retireEditionProposals()
 		// Finish this JOIN while its caller remains live. Closing the logical
 		// owner first would also cancel the framing reader that observes CLOSE.
 		var terminalWork, replacementCleanup error
-		if attachment := records.physical.initiator; attachment != nil {
+		if attachment := physical.initiator; attachment != nil {
 			if orderly {
 				terminalWork = attachment.close(finishInitiatorTerminal)
 			} else {
@@ -115,7 +113,7 @@ func (stream *Stream) retire() {
 			if attachment != stream.owner.initiator {
 				replacementCleanup = attachment.cleanupErr
 			}
-		} else if attachment := records.physical.service; attachment != nil {
+		} else if attachment := physical.service; attachment != nil {
 			if orderly {
 				terminalWork = attachment.Close()
 			} else {
@@ -123,7 +121,7 @@ func (stream *Stream) retire() {
 			}
 		}
 		if orderly {
-			if err := records.physical.decodedPeerClose(); err != nil {
+			if err := physical.decodedPeerClose(); err != nil {
 				terminalWork = errors.Join(errTerminalCloseMissing, err, terminalWork)
 			}
 		}
@@ -134,14 +132,13 @@ func (stream *Stream) retire() {
 		// Intentional interruption may return a socket error as well as caller
 		// cancellation; it is not a second logical or physical cleanup failure.
 		// Physical failures are retained by the exact lower cleanup owners.
-		_ = records.join()
+		_ = stream.joinEditionActors()
 		stream.mu.Lock()
-		stream.transfer.Retire()
-		stream.releaseMemoryLocked()
+		ledgerErr := stream.retireEditionLedgerLocked()
 		if orderly {
 			stream.failure = terminalWork
 		}
-		stream.cleanupErr = errors.Join(stream.owner.cleanupErr, replacementCleanup, stream.recoveryCleanup)
+		stream.cleanupErr = errors.Join(stream.owner.cleanupErr, replacementCleanup, stream.recoveryCleanup, ledgerErr)
 		stream.closeErr = errors.Join(stream.failure, stream.cleanupErr)
 		clear(stream.key[:])
 		outcome := endpointstream.Outcome{Class: endpointstream.CleanClose}
@@ -214,7 +211,7 @@ func (stream *Stream) Stop() {
 // renew every Terminal proof before its clean Route close can retire the tail.
 // The caller separately checks live authority and that exact child's witness.
 func (stream *Stream) terminalTailCompleteLocked() bool {
-	return stream.settled && stream.transfer.TerminalComplete()
+	return stream.settled && stream.editionTerminalComplete()
 }
 
 // A clean Route terminal permits only TLS truncation after the authenticated

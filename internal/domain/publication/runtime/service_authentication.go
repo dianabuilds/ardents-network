@@ -123,7 +123,7 @@ func (p *Publisher) NextAuthentication(ctx context.Context) (_ *connection.Authe
 	if err := errors.Join(ctx.Err(), setup.Err(), state.observe()); err != nil {
 		return nil, err
 	}
-	owner, err := connection.AuthenticatePublisher(setup, p.config.Operation, state.opening.binding, p.lifetime, state.opening.private, physical)
+	owner, err := connection.AuthenticatePublisher(setup, p.config.Operation, state.opening.binding, p.lifetime, state.opening.private, physical, &p.memory)
 	if err != nil {
 		return nil, err
 	}

@@ -51,12 +51,26 @@ func (r *JoinReservation) BindNested(secured *tls.Conn) error {
 		!l.nestedIdle() || !r.child.nestedIdle() || l.s.joins.nested != nil || r.entry.joins.nested != nil {
 		return ErrJoinCapacity
 	}
+	// The issuing Source reserves one protected Stock terminal sibling on
+	// these parents. Its enclosing Entry records are dispatched at the sole
+	// Interior reader instead of being counted against the JOIN accounts.
+	shared := r.stock && r.opening != nil
+	if shared && (r.opening.group == nil || r.opening.group.paired || r.opening.group.outer.buf == nil) {
+		return ErrJoinCapacity
+	}
 	// The body buffers are in joinQueues. Count the length witnesses
 	// independently against the original aggregate queue before use.
 	if !r.bindingMatches(l, false) || r.opening != nil && !r.opening.peerWindow || r.opening == nil && !l.s.queues.reserve(nestedReceipts) {
 		return ErrJoinCapacity
 	}
-	r.bindStream(l, conn, false)
+	r.bindStream(l, conn, shared)
+	if shared {
+		g := r.opening.group
+		m := &nestedDispatch{lengths: nestedLengths{buf: g.outer.buf}, single: true}
+		m.credits[0].floor = uint64(r.child.grantedInputLocked())
+		m.credits[1].floor = uint64(r.child.credit)
+		r.entry.joins.dispatch = m
+	}
 	return nil
 }
 

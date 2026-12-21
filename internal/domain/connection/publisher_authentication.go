@@ -18,7 +18,7 @@ import (
 // JOIN and non-exporting original Instance. Setup cancellation is joined and
 // detached at accepted transfer; the original operation and bounds remain.
 func AuthenticatePublisher(ctx context.Context, operation *executionruntime.Operation, binding *RecipientBinding,
-	lifetime *instance.PublicationLifetime, opening *instance.Opening, physical *join.Joined) (_ *AuthenticatedAttachment, result error) {
+	lifetime *instance.PublicationLifetime, opening *instance.Opening, physical *join.Joined, memory *MemoryOwner) (_ *AuthenticatedAttachment, result error) {
 	defer measurement.Begin(runtimeevent.ConnectionAuthenticate).End()
 
 	if binding == nil || ctx == nil || operation == nil {
@@ -40,7 +40,7 @@ func AuthenticatePublisher(ctx context.Context, operation *executionruntime.Oper
 			result = errors.Join(result, owner.Close())
 		}
 	}()
-	if err := processMemory.reserveInitial(owner); err != nil {
+	if err := owner.reserveEditionMemory(memory); err != nil {
 		return nil, err
 	}
 	callerDone := make(chan struct{})

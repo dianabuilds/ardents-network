@@ -87,26 +87,62 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 	if c.setupLane(l) {
 		return c.consumeSetup(l, kind, cost, input)
 	}
+	if input && c.nested != nil && c.nested.level == 2 && c.dispatch != nil && cost == joinOverhead+2 {
+		// An enclosing outer TLS alert record has no Interior frame
+		// counterpart and is ordinary Entry traffic.
+		return false, nil
+	}
+	if !input && c.nested != nil && c.nested.level == 2 && c.dispatch != nil && l != nil {
+		if l.siblingOutput != 0 {
+			return false, nil
+		}
+		if l.controlOutput != 0 && (cost == ardp.HeaderSize+joinOverhead ||
+			cost == ardp.HeaderSize+5+joinOverhead || cost == ardp.HeaderSize+355+joinOverhead) {
+			// Interior's own lane-zero EOF, ACCEPT and ADMIT records and the
+			// JOIN lane's clean EOF remain ordinary enclosing traffic.
+			return false, nil
+		}
+	}
 	a := c.account(l)
 	if input && c.nested != nil && c.nested.shared && c.nested.level == 1 {
-		// Every shared Entry receipt must terminate in exactly one accepted
-		// Interior frame. A late closed child can only spend free balance.
-		if kind != ardp.KindBytes && kind != ardp.KindCredit && kind != ardp.KindClose && !(kind == ardp.KindForwardingCredit && c.opening != nil) {
-			return false, errJoinFrame
+		// Every shared Entry receipt terminates in exactly one accepted
+		// Interior frame. Frames of the protected Stock sibling and other
+		// ordinary children use ordinary accounting on both parents.
+		// A lower-lane EOF is ordinary Session control even on a bound JOIN
+		// lane: the JOIN stream never carries EOF as its own protocol frame.
+		if kind == ardp.KindEOF {
+			if err := c.nested.classifyOrdinary(kind, cost); err != nil {
+				return false, err
+			}
+			return false, nil
 		}
-		// Finish can remove a sealed lane before its reservation joins.
-		// Use that exact account for settlement only. Session.read keeps
-		// its nil lookup for the identifier floor and discards the body.
-		if l == nil {
+		join := a != nil
+		if !join && l == nil {
 			for _, bound := range []*nestedAccount{c.nested, c.second} {
 				if bound != nil && bound.lane.id == id && bound.lane.finished && bound.lane.closed {
-					a, l = bound, bound.lane
+					a, l, join = bound, bound.lane, true
 					break
 				}
 			}
 		}
-		if a == nil {
+		if !join {
+			retired := uint32(0)
+			if d := c.nested.owner.entry.joins.dispatch; d != nil {
+				retired = d.retiredID
+			}
+			if kind == ardp.KindEOF || id == 0 || retired == 0 || id != retired {
+				if err := c.nested.classifyOrdinary(kind, cost); err != nil {
+					return false, err
+				}
+				return false, nil
+			}
+			// A detached JOIN child keeps its late record for ordinary
+			// classification under the surviving bound.
 			return false, c.nested.classify(l, id, kind, cost)
+		}
+		// A late closed child can only spend free balance.
+		if kind != ardp.KindBytes && kind != ardp.KindCredit && kind != ardp.KindClose && !(kind == ardp.KindForwardingCredit && c.opening != nil) {
+			return false, errJoinFrame
 		}
 		if kind == ardp.KindForwardingCredit {
 			if !l.s.solventNested() || cost != 20 || a.owner.opening == nil {
@@ -133,7 +169,7 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 	if !l.s.solventNested() {
 		return false, ErrJoinCapacity
 	}
-	if m := c.dispatch; m != nil {
+	if m := c.dispatch; m != nil && !(m.single && kind == ardp.KindCredit) {
 		if kind == ardp.KindCredit {
 			if input {
 				m.retireCredits(l.s)
@@ -153,8 +189,15 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 				return true, err
 			}
 			if kind == ardp.KindBytes && cost > ardp.HeaderSize {
-				m.payload[1] += cost - ardp.HeaderSize
-				m.retireCredits(l.s)
+				if m.single && a != nil {
+					// The one-side dispatch keeps the account's own CREDIT
+					// envelope, so ordered payload retires it here.
+					a.payload[1] += cost - ardp.HeaderSize
+					a.retireNestedCredits(false)
+				} else {
+					m.payload[1] += cost - ardp.HeaderSize
+					m.retireCredits(l.s)
+				}
 			}
 			return true, nil
 		}
@@ -213,7 +256,11 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 		}
 		a.control[dir] += cost
 		if !input {
-			c.pendingNestedOutput = nestedOutputPending{valid: true, account: a, dispatch: c.dispatch, owner: a.owner, retire: true}
+			pending := nestedOutputPending{valid: true, account: a, owner: a.owner, retire: true}
+			if c.dispatch != nil && !c.dispatch.single {
+				pending.dispatch = c.dispatch
+			}
+			c.pendingNestedOutput = pending
 		}
 	} else if a.level == 2 && cost == ardp.HeaderSize+joinOverhead && (input || l.controlOutput != 0) {
 		// The enclosing Interior session ends a clean relay with its own

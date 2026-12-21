@@ -62,6 +62,7 @@ type joinCapacity struct {
 }
 
 func (c *joinCapacity) reserved() uint64      { return c.live }
+func (c *joinCapacity) stockCount() uint32    { return c.stock }
 func (c *joinCapacity) pendingOutput() uint64 { return c.selected }
 
 // Index 0 is the dedicated side, 1 Interior and 2 Entry. Products are
@@ -153,10 +154,22 @@ func (l *Lane) PreserveWholeWrites() {
 }
 
 // parentControlOutput marks the enclosing Interior parent's lane-zero refill
-// ADMIT as control so its wrapped Entry record is classified without counting
-// against the JOIN reservation.
+// ADMIT and ACCEPT as control so their wrapped Entry records are classified
+// without counting against the JOIN reservation.
 func (c *joinCapacity) parentControlOutput(l *Lane, f ardp.Frame) bool {
-	return l != nil && l.refill != nil && f.Kind == ardp.KindAdmit && f.Lane == 0
+	if l == nil || f.Lane != 0 {
+		return false
+	}
+	return f.Kind == ardp.KindAccept || f.Kind == ardp.KindAdmit && l.refill != nil
+}
+
+// siblingOutput reports whether l is an ordinary sibling terminal on the
+// enclosing Interior session whose Entry records use ordinary accounting
+// outside the JOIN reservation. Only the reserved Stock slot may open such a
+// child while the reservation is live.
+func (c *joinCapacity) siblingOutput(l *Lane, kind uint8) bool {
+	return c != nil && c.nested != nil && c.stock != 0 && l != nil && l.id != 0 &&
+		!c.nestedLane(l) && !c.setupLane(l)
 }
 
 func (r *JoinReservation) fits(extra uint32) bool {

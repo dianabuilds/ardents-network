@@ -309,7 +309,9 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 			"internal/domain/connection/stream_read_ahead.go", "internal/domain/connection/stream_read_ahead_test.go",
 			"internal/domain/connection/attachment_records_test.go", "internal/domain/connection/stream_retirement_test.go",
 			"internal/domain/connection/reader_replacement.go", "internal/domain/connection/publisher_replacement.go",
-			"internal/domain/connection/stream_replacement.go", "internal/domain/connection/publisher_replacement_test.go":
+			"internal/domain/connection/stream_replacement.go", "internal/domain/connection/publisher_replacement_test.go",
+			"internal/domain/connection/stream_edition_serving.go", "internal/domain/connection/stream_edition_limits.go",
+			"internal/domain/connection/limited_steps.go", "internal/domain/connection/stream_limits.go":
 			return true
 		default:
 			return false
@@ -572,7 +574,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 			return dependency == modulePath+"/internal/host/console"
 		}
 	}
-	if source == "internal/domain/endpoint/endpoint_journey_native_linux_test.go" || source == "internal/domain/endpoint/document_command_installed_linux_test.go" {
+	if source == "internal/domain/endpoint/endpoint_journey_native_linux_test.go" || source == "internal/domain/endpoint/document_command_installed_linux_test.go" || source == "internal/domain/endpoint/s_endpoint_installed_linux_test.go" {
 		switch dependency {
 		case modulePath + "/internal/application/administration", modulePath + "/internal/application/endpointstream", modulePath + "/internal/application/filetransfer":
 			return true
@@ -610,7 +612,8 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 		return true
 	}
 	if (source == "internal/domain/connection/endpoint_memory.go" || source == "internal/domain/connection/endpoint_memory_test.go" ||
-		source == "internal/domain/connection/stream.go" || source == "internal/domain/connection/stream_retirement.go" || source == "internal/domain/connection/stream_handoff_test.go" || source == "internal/domain/connection/stream_retirement_test.go" || source == "internal/domain/connection/stream_read_ahead_test.go") && dependency == modulePath+"/internal/application/endpointstream" {
+		source == "internal/domain/connection/stream.go" || source == "internal/domain/connection/stream_retirement.go" || source == "internal/domain/connection/stream_handoff_test.go" || source == "internal/domain/connection/stream_retirement_test.go" || source == "internal/domain/connection/stream_read_ahead_test.go" ||
+		source == "internal/domain/connection/stream_limits.go" || source == "internal/domain/connection/stream_edition_limits.go") && dependency == modulePath+"/internal/application/endpointstream" {
 		return true
 	}
 	if (source == "internal/domain/endpoint/connection_response_loss_linux_test.go" || source == "internal/domain/endpoint/connection_authority_linux_test.go") && dependency == modulePath+"/internal/application/endpointstream" {

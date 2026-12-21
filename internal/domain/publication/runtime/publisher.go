@@ -79,6 +79,7 @@ type Publisher struct {
 	connections                   map[[32]byte]*connection.Stream
 	connectionUsers               sync.WaitGroup
 	replay                        connection.ReplayBudget
+	memory                        connection.MemoryOwner
 }
 
 func New(ctx context.Context, config Config) (*Publisher, error) {

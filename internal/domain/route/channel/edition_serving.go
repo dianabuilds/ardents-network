@@ -7,3 +7,11 @@ package channel
 func (s *Session) ChargeCarrierSetup(uint64) {}
 
 func validateChildOpenShape(bool, []byte) error { return nil }
+
+func (*Session) editionOpenBound(*Lane, []byte) {}
+
+func (*Session) RestrictBootstrap() {}
+
+func (*Lane) operationAdmitLocked(bool, int) error { return nil }
+
+func (*Lane) OrderlyRelayCancellation() bool { return false }

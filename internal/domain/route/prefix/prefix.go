@@ -327,6 +327,9 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 		return nil, err
 	}
 	p.entry = framing.Prepare(childContext, conn, config.Deadline, allowance, check, false, queues, framing.Handlers{})
+	if bootstrapMode {
+		p.entry.RestrictBootstrap()
+	}
 	if entryReceive != nil {
 		if err := p.entry.UseForwardingReceive(entryReceive); err != nil {
 			return nil, err
@@ -366,6 +369,9 @@ func openPrefix(ctx, setup context.Context, config Config, source *Prefix, boots
 		return nil, err
 	}
 	p.interior = framing.Prepare(childContext, transport.Retain(secured), config.Deadline, allowance, check, false, queues, framing.Handlers{})
+	if bootstrapMode {
+		p.interior.RestrictBootstrap()
+	}
 	if interiorReceive != nil {
 		if err := p.interior.UseForwardingReceive(interiorReceive); err != nil {
 			return nil, err

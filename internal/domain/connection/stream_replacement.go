@@ -10,7 +10,7 @@ import (
 // Stream.mu admits one original interruption/join and clock for both physical
 // actors, including simultaneous losses and peer proposals before local loss.
 func (stream *Stream) startRecoveryLocked(records *attachmentRecords, cause error) error {
-	if stream.records != records || records.generation != stream.transfer.Generation() || (stream.publisherRoute == nil && stream.initiatorRoute == nil) {
+	if stream.records != records || records.generation != stream.editionGenerationLocked() || (stream.publisherRoute == nil && stream.initiatorRoute == nil) {
 		return errIntegrity
 	}
 	if err := stream.checkLocked(); err != nil {
@@ -19,15 +19,15 @@ func (stream *Stream) startRecoveryLocked(records *attachmentRecords, cause erro
 	if records.retiring {
 		return nil
 	}
-	if err := stream.beginRecoveryEpisodeLocked(records.generation, cause); err != nil {
+	if err := stream.editionBeginRecoveryLocked(records.generation, cause); err != nil {
 		return err
 	}
 	records.recoveryCause = cause
 	records.retiring = true
 	// Deferred bytes were never acknowledged. The peer replays them, so the
 	// retiring Attachment's undelivered range must not enter the ledgers.
-	stream.transfer.DropReceivePending()
-	deadline := stream.recovery.Deadline()
+	stream.editionDropReceivePendingLocked()
+	deadline := stream.editionRecoveryDeadlineLocked()
 	stream.recoveryUsers.Add(1)
 	stream.signalLocked()
 	go stream.joinFailedAttachment(records, deadline)
@@ -121,9 +121,9 @@ func (proposal *initiatorReplacement) commit() (result error) {
 		source.mu.Lock()
 		defer source.mu.Unlock()
 		if proposal.closed || proposal.transferred || proposal.failure != nil || stream.initiatorProposal != proposal ||
-			stream.records != proposal.previous || stream.recovery == nil || !stream.recovery.Owns(proposal.ticket) ||
+			stream.records != proposal.previous || !stream.editionRecoveryOwnsLocked(proposal.ticket) ||
 			stream.closing || stream.ctx.Err() != nil || source.owner != stream.owner || source.stream != stream ||
-			proposal.attachment.binding.revision < stream.recipientRevision || !stream.transfer.CanReplace() {
+			proposal.attachment.binding.revision < stream.recipientRevision || !stream.editionCanReplaceLocked() {
 			return errIntegrity
 		}
 		select {
@@ -147,7 +147,7 @@ func (proposal *initiatorReplacement) commit() (result error) {
 		if attachmentErr != nil {
 			return attachmentErr
 		}
-		if err := stream.transfer.InstallReplacement(stream.recovery, proposal.ticket, proposal.peer, nil); err != nil {
+		if err := stream.editionInstallReplacementLocked(proposal.ticket, proposal.peer, nil); err != nil {
 			return err
 		}
 		stream.recipientRevision = proposal.attachment.binding.revision
@@ -162,8 +162,7 @@ func (proposal *initiatorReplacement) commit() (result error) {
 		close(proposal.previous.replaced)
 		proposal.cancel()
 		stream.signalLocked()
-		go stream.readRecords(next, recordSource(stream.continuous, next.physical), stream.commitHandoff)
-		go stream.writeRecords(next)
+		stream.editionStartRecordsLocked(next)
 		return nil
 	})
 }
@@ -223,7 +222,7 @@ func (proposal *PublisherReplacement) Commit() (result error) {
 		}
 		// Prepare all next state without trimming the live replay allocation.
 		// None of the three ledger transitions can leave a partial generation.
-		if err := stream.transfer.InstallReplacement(stream.recovery, proposal.ticket, proposal.peer, proposal.readerACK); err != nil {
+		if err := stream.editionInstallReplacementLocked(proposal.ticket, proposal.peer, proposal.readerACK); err != nil {
 			return err
 		}
 		stream.recipientRevision = proposal.revision
@@ -236,8 +235,7 @@ func (proposal *PublisherReplacement) Commit() (result error) {
 		close(proposal.previous.replaced)
 		proposal.cancel() // Joined callbacks no longer interrupt the accepted TLS.
 		stream.signalLocked()
-		go stream.readRecords(next, recordSource(stream.continuous, next.physical), stream.commitHandoff)
-		go stream.writeRecords(next)
+		stream.editionStartRecordsLocked(next)
 		return nil
 	})
 }
@@ -256,8 +254,8 @@ func (proposal *PublisherReplacement) checkCommitStateLocked() error {
 	stream := proposal.stream
 	if proposal.closed || proposal.transferred || proposal.failure != nil || proposal.service == nil || proposal.previous == nil ||
 		proposal.revision < stream.recipientRevision || proposal.revision == 0 ||
-		stream.publisherProposal != proposal || stream.records != proposal.previous || stream.recovery == nil || !stream.recovery.Owns(proposal.ticket) ||
-		proposal.opening == nil || !stream.transfer.CanReplace() || !time.Now().Before(proposal.ticket.Deadline()) {
+		stream.publisherProposal != proposal || stream.records != proposal.previous || !stream.editionRecoveryOwnsLocked(proposal.ticket) ||
+		proposal.opening == nil || !stream.editionCanReplaceLocked() || !time.Now().Before(proposal.ticket.Deadline()) {
 		return errIntegrity
 	}
 	select {
@@ -272,5 +270,5 @@ func (proposal *PublisherReplacement) checkCommitStateLocked() error {
 		return err
 	}
 	return errors.Join(proposal.ctx.Err(), stream.owner.context().Err(),
-		stream.transfer.CheckReplacement(proposal.ticket.Generation(), proposal.peer))
+		stream.editionCheckReplacementLocked(proposal.ticket, proposal.peer))
 }

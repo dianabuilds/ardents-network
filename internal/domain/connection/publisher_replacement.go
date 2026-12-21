@@ -68,20 +68,13 @@ func (stream *Stream) PreparePublisherReplacement(ctx context.Context, opening *
 	var proposal *PublisherReplacement
 	var key [32]byte
 	err = stream.commit(func() error {
-		if stream.key == [32]byte{} || stream.publisherProposal != nil || !stream.transfer.SameGeneration() || request.Revision < stream.recipientRevision {
+		if stream.key == [32]byte{} || stream.publisherProposal != nil || !stream.editionSameGenerationLocked() || request.Revision < stream.recipientRevision {
 			return errIntegrity
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if stream.recovery == nil {
-			var err error
-			stream.recovery, err = transfer.NewRecoveryEpisode(stream.transfer.Generation(), stream.lastProgress, time.Unix(stream.owner.identity.NoNewRecoveryAfter, 0))
-			if err != nil {
-				return err
-			}
-		}
-		ticket, err := stream.recovery.BeginOffered(stream.transfer.Generation(), request.AttachmentGeneration, time.Now())
+		ticket, err := stream.editionBeginPublisherProposalLocked(request.AttachmentGeneration, time.Now())
 		if err != nil {
 			return err
 		}
@@ -115,7 +108,7 @@ func (stream *Stream) PreparePublisherReplacement(ctx context.Context, opening *
 	}
 	check := func() error {
 		return stream.commit(func() error {
-			if proposal.closed || stream.publisherProposal != proposal || !stream.recovery.Owns(ticket) || !time.Now().Before(ticket.Deadline()) {
+			if proposal.closed || stream.publisherProposal != proposal || !stream.editionRecoveryOwnsLocked(ticket) || !time.Now().Before(ticket.Deadline()) {
 				return errRecoveryExhausted
 			}
 			return errors.Join(ctx.Err(), child.Err())
@@ -240,10 +233,10 @@ func (stream *Stream) PreparePublisherReplacement(ctx context.Context, opening *
 	}
 	var sendBase, sendEnd, receiveNext uint64
 	err = stream.commit(func() error {
-		if err := stream.transfer.CheckReplacement(ticket.Generation(), peer); err != nil {
+		if err := stream.editionCheckReplacementLocked(ticket, peer); err != nil {
 			return err
 		}
-		offsets := stream.transfer.ReplayOffsets()
+		offsets := stream.editionReplayOffsetsLocked()
 		sendBase, sendEnd, receiveNext = offsets.SendBase, offsets.SendEnd, offsets.ReceiveNext
 		return nil
 	})
@@ -342,7 +335,7 @@ func (proposal *PublisherReplacement) Close() error {
 		}
 		stream.mu.Lock()
 		failure := errors.Join(proposal.failure, proposal.ctx.Err(), proposal.interruptErr, retirement, physical)
-		proposal.closeErr = stream.recovery.Reject(proposal.ticket, failure)
+		proposal.closeErr = stream.editionRecoveryRejectLocked(proposal.ticket, failure)
 		stream.recoveryCleanup = errors.Join(stream.recoveryCleanup, physical)
 		if stream.publisherProposal == proposal {
 			stream.publisherProposal = nil
@@ -364,7 +357,7 @@ func (stream *Stream) BindPublisherRecipient(ctx context.Context, operation *exe
 	var binding *RecipientBinding
 	err := stream.commit(func() error {
 		if stream.owner.operation != operation || stream.owner.role != wire.RolePublisher || stream.publisherRoute == nil ||
-			!transfer.ReplacementGenerationAllowed(stream.transfer.Generation(), request.AttachmentGeneration) ||
+			!transfer.ReplacementGenerationAllowed(stream.editionGenerationLocked(), request.AttachmentGeneration) ||
 			request.Revision < stream.recipientRevision || !time.Now().Before(time.Unix(stream.owner.identity.NoNewRecoveryAfter, 0)) {
 			return errIntegrity
 		}

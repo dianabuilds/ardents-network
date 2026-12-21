@@ -30,7 +30,10 @@ func relayLeg(t *testing.T, budget *Budget, conn net.Conn, purpose ardp.Purpose)
 }
 
 func TestJoinLimitForwardingBoundaries(t *testing.T) {
-	for purpose, maximum := range map[ardp.Purpose]int{ardp.PurposeDataJoin: 16278, ardp.PurposeForwarding: 16316} {
+	for purpose, maximum := range map[ardp.Purpose]int{
+		ardp.PurposeDataJoin: 16278, ardp.PurposeForwarding: 16316,
+		ardp.PurposeIssuer: 16278, ardp.PurposeAuthorization: 16278,
+	} {
 		synctest.Test(t, func(t *testing.T) {
 			q := NewBudget(4 << 20)
 			local, peer := net.Pipe()

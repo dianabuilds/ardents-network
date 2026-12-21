@@ -74,7 +74,7 @@ func (route *readerRoute) close() error {
 
 // Each Source owns its history and physical work. Preparing another Source
 // shares the already retained selection instead of opening the same root twice.
-func (route *readerRoute) openSource(ctx context.Context, operation *executionruntime.Operation, plan funding.Plan, authority funding.Authority, holder *stock.Owner, target string, replay *connection.ReplayBudget) (_ *connection.InitiatorSource, closeSource func() error, result error) {
+func (route *readerRoute) openSource(ctx context.Context, operation *executionruntime.Operation, plan funding.Plan, authority funding.Authority, holder *stock.Owner, target string, replay *connection.ReplayBudget, memory *connection.MemoryOwner) (_ *connection.InitiatorSource, closeSource func() error, result error) {
 	if ctx == nil || ctx.Err() != nil || operation == nil || operation.CheckReader() != nil || plan.Domain != 1 || !authority.Available() || holder == nil {
 		return nil, nil, errors.New("original document Reader composition is unavailable")
 	}
@@ -130,6 +130,7 @@ func (route *readerRoute) openSource(ctx context.Context, operation *executionru
 		Network: opening.Leg.Profile.Network, Profile: opening.Leg.Profile.Digest, Exclusions: plan.Exclusions,
 		PrepareRoute:       opening.Flow.PrepareRoute,
 		ReplayBudget:       replay,
+		Memory:             memory,
 		PrepareSource:      opening.PrepareSource,
 		WorkSafetyNotAfter: opening.WorkUntil, WorkSafetyMaximum: opening.WorkUntil, NoNewRecoveryAfter: opening.NoNewRecoveryAfter,
 	}

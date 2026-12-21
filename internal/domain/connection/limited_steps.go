@@ -1,0 +1,312 @@
+//go:build connection_limits
+
+package connection
+
+import (
+	"context"
+	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/transfer"
+)
+
+// limitedPark names every wakeup source for one parked limited operation.
+// The channels are captured under the ledger lock; a later signal closes or
+// grants them, so a wakeup between the failed step and the wait is retained.
+type limitedPark struct {
+	changed  <-chan struct{}
+	grant    <-chan struct{}
+	deadline time.Time
+}
+
+func (s *limitedState) blockedWait(grant <-chan struct{}) limitedPark {
+	var deadline time.Time
+	if s.episode != nil {
+		deadline = s.episode.Deadline()
+	}
+	return limitedPark{changed: s.changed, grant: grant, deadline: deadline}
+}
+
+// waitLimited parks an Application call or record actor outside every original
+// authority barrier. It owns no ring span while parked.
+func parkLimited(ctx context.Context, wait limitedPark) {
+	var timer *time.Timer
+	var expired <-chan time.Time
+	if !wait.deadline.IsZero() {
+		timer = time.NewTimer(time.Until(wait.deadline))
+		expired = timer.C
+	}
+	select {
+	case <-wait.changed:
+	case <-wait.grant:
+	case <-expired:
+	case <-ctx.Done():
+	}
+	if timer != nil {
+		timer.Stop()
+	}
+}
+
+// waitReadyLocked mirrors awaitApplication without blocking. The caller holds s.mu.
+func (s *limitedState) waitReadyLocked(ctx context.Context) (bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+	}
+	if err := s.recoveryError(); err != nil {
+		return false, err
+	}
+	return !s.detached, nil
+}
+
+// closeStep attempts to fix the local final offset under the ledger lock. A
+// recovery gap parks the Application close until the replacement is installed,
+// the caller cancels or the stream stops, mirroring readStep and writeStep.
+func (s *limitedState) closeStep(ctx context.Context) (done bool, err error, wait limitedPark) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ready, err := s.waitReadyLocked(ctx)
+	if err != nil {
+		return false, err, limitedPark{}
+	}
+	if !ready {
+		return false, nil, s.blockedWait(nil)
+	}
+	if s.writing {
+		return false, transfer.ErrIntegrity, limitedPark{}
+	}
+	if err := s.flow.CloseInput(); err != nil {
+		return false, err, limitedPark{}
+	}
+	s.signal()
+	return true, nil, limitedPark{}
+}
+
+// readStep attempts one Application read under the ledger lock. When blocked
+// it returns a wakeup and no error; the caller waits outside the handoff fence.
+func (s *limitedState) readStep(ctx context.Context, dst []byte) (int, error, limitedPark) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flow == nil || s.reading {
+		return 0, transfer.ErrIntegrity, limitedPark{}
+	}
+	ready, err := s.waitReadyLocked(ctx)
+	if err != nil {
+		return 0, err, limitedPark{}
+	}
+	if !ready {
+		return 0, nil, s.blockedWait(nil)
+	}
+	s.reading = true
+	defer func() { s.reading = false }()
+	full := s.flow.ReceiveFull()
+	n, err := s.flow.Read(dst)
+	if n > 0 {
+		if full || s.receive.request != nil && !s.receive.used {
+			s.growReceive()
+		}
+		s.signal()
+	}
+	if n != 0 || err != nil || len(dst) == 0 {
+		return n, err, limitedPark{}
+	}
+	return 0, nil, s.blockedWait(s.receiveGrowthWakeLocked())
+}
+
+// receiveGrowthWakeLocked finishes an already granted expansion or returns
+// the grant queue channel a parked read must also observe. The caller holds s.mu.
+func (s *limitedState) receiveGrowthWakeLocked() <-chan struct{} {
+	if s.receive.request == nil || s.receive.used {
+		return nil
+	}
+	if !s.flow.CanGrowReceive() {
+		s.receive.release()
+		return nil
+	}
+	if wake := s.receive.wait(); wake != nil {
+		return wake
+	}
+	if s.flow.GrowReceive() {
+		s.receive.used = true
+		s.signal()
+	} else {
+		s.receive.release()
+	}
+	return nil
+}
+
+// writeStep attempts one accepted send chunk under the ledger lock. ok reports
+// that the chunk entered the replay ledger. A blocked result carries a wakeup.
+func (s *limitedState) writeStep(ctx context.Context, body []byte) (ok bool, err error, wait limitedPark) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flow == nil || s.writing {
+		return false, transfer.ErrIntegrity, limitedPark{}
+	}
+	ready, err := s.waitReadyLocked(ctx)
+	if err != nil {
+		return false, err, limitedPark{}
+	}
+	if !ready {
+		return false, nil, s.blockedWait(nil)
+	}
+	s.writing = true
+	defer func() { s.writing = false }()
+	for {
+		err := s.flow.Write(body)
+		if err == nil {
+			s.signal()
+			return true, nil, limitedPark{}
+		}
+		if err != transfer.ErrBackpressure {
+			return false, err, limitedPark{}
+		}
+		var grant <-chan struct{}
+		if s.flow.CanGrowSend(len(body)) {
+			grant = s.send.wait()
+			if grant == nil {
+				if ctx != nil {
+					if cerr := ctx.Err(); cerr != nil {
+						return false, cerr, limitedPark{}
+					}
+				}
+				if !s.flow.GrowSend(len(body)) {
+					return false, transfer.ErrIntegrity, limitedPark{}
+				}
+				s.send.used = true
+				continue
+			}
+		}
+		return false, nil, s.blockedWait(grant)
+	}
+}
+
+// admitStep attempts one writer selection under the ledger lock. The physical
+// write happens outside; Finish completes the retained ticket.
+func (s *limitedState) admitStep(ctx context.Context, generation uint64) (*transfer.LimitedWrite, limitedPark, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.writer != nil || s.selecting {
+		return nil, limitedPark{}, transfer.ErrIntegrity
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, limitedPark{}, err
+		}
+	}
+	if err := s.recordError(generation); err != nil {
+		return nil, limitedPark{}, err
+	}
+	s.selecting = true
+	defer func() { s.selecting = false }()
+	var grant <-chan struct{}
+	if s.receive.request != nil && !s.receive.used {
+		grant = s.receiveGrowthWakeLocked()
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, limitedPark{}, err
+		}
+	}
+	w, err := s.flow.Admit()
+	if err != nil {
+		return nil, limitedPark{}, err
+	}
+	if w != nil {
+		s.writer = w
+		return w, limitedPark{}, nil
+	}
+	return nil, s.blockedWait(grant), nil
+}
+
+// abandonSendWindow returns an unused expansion request after the Application
+// write ends. A used expansion stays charged until Stream retirement.
+func (s *limitedState) abandonSendWindow() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flow != nil && !s.send.used {
+		s.send.release()
+	}
+}
+
+// abandonRecord clears one read ticket when its final commit could not run
+// after retirement sealed the stream.
+func (s *limitedState) abandonRecord(t *recordRead) {
+	if t == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reader == t {
+		s.reader = nil
+	}
+}
+
+// abandonWrite clears one writer ticket when its final commit could not run
+// after retirement sealed the stream.
+func (s *limitedState) abandonWrite(w *transfer.LimitedWrite, writeErr error) {
+	if w == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.writer == w && s.flow != nil {
+		s.writer = nil
+		_ = s.flow.Finish(w, writeErr)
+	}
+}
+
+// releaseRecord clears a read ticket whose physical stream ended cleanly.
+func (s *limitedState) releaseRecord(t *recordRead) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t == nil || s.reader != t {
+		return transfer.ErrIntegrity
+	}
+	s.reader = nil
+	return nil
+}
+
+// seal latches the first stream-level cause and wakes every parked operation.
+// It performs no physical work and leaves buffer release to Retire.
+func (s *limitedState) seal(cause error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flow == nil {
+		return
+	}
+	if s.stopErr == nil {
+		if cause == nil {
+			cause = context.Canceled
+		}
+		s.stopErr = cause
+		if s.episode != nil {
+			s.episode.Stop()
+		}
+	}
+	s.signal()
+}
+
+func (s *limitedState) deliveryComplete() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flow != nil && s.flow.DeliveryComplete()
+}
+
+func (s *limitedState) terminalComplete() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flow != nil && s.flow.TerminalComplete()
+}
+
+func (s *limitedState) peerConfirmedTerminal() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flow != nil && s.flow.PeerConfirmedTerminal()
+}
+
+func (s *limitedState) inputClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flow == nil || s.flow.InputClosed()
+}

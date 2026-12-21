@@ -27,6 +27,7 @@ func (joinCapacity) openingFinished(*Lane, bool) {}
 func (joinCapacity) ownsChild(*Lane) bool { return false }
 
 func (joinCapacity) reserved() uint64      { return 0 }
+func (joinCapacity) stockCount() uint32    { return 0 }
 func (joinCapacity) pendingOutput() uint64 { return 0 }
 
 func (joinCapacity) nestedLane(*Lane) bool                  { return false }
@@ -53,3 +54,4 @@ func (*Lane) relayBodies(io.Reader) (bool, error)             { return false, ni
 func (*Lane) PreserveWholeWrites() {}
 
 func (joinCapacity) parentControlOutput(*Lane, ardp.Frame) bool { return false }
+func (joinCapacity) siblingOutput(*Lane, uint8) bool            { return false }

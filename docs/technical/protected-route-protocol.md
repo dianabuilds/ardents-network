@@ -1119,3 +1119,25 @@ disabled. No serving path enables the tag, and Service ALPN is unchanged.
   ADMIT, no relabel after issuance and no derived absence of the byte. A wrong
   Node, duty, digest, purpose or restricted destination is refused before
   dial, reuse of a ready Carrier or forwarding any bytes.
+- Under `join_limits`, the paid Control purposes are Issuer (1), reachability
+  (3, covering Descriptor lookup and publish), Introduction submission (5)
+  and Permission authorization (8). Each paid one-operation child limits
+  each direction over the whole exchange to at most 32,768 ciphertext bytes
+  and at most 64 Interior BYTES of at most 16,278 B each, including TLS
+  handshake, admission, operation, reply, alerts and shutdown. CREDIT never
+  resets either lifetime total. The originating output lane and the receiving
+  input lane enforce the same count before output or received processing;
+  an excess is refused before emission and retires the receiving session
+  without spending further credit. Registration (4), JOIN, Forwarding and
+  restricted Bootstrap retain their own bounds. Restricted Bootstrap is
+  exempt on restricted Node Carrier children and on dedicated Bootstrap role
+  sessions for both peers (`RestrictBootstrap`), including the ordinary
+  Forwarding envelope price. A relay leg for an ordinary paid child keeps
+  one-to-one opaque Interior bodies within 16,278 B; ordinary Forwarding and
+  data JOIN keep 16,316 B and 16,278 B. The channel cases are
+  `TestJoinLimitPaidOperationPurposes`,
+  `TestJoinLimitPaidOperationWriterBoundaries`,
+  `TestJoinLimitPaidOperationFragmentBoundaries`,
+  `TestJoinLimitPaidOperationInputBoundaries` and
+  `TestJoinLimitForwardingBoundaries` in `paid_operation_limits_test.go`
+  and `join_relay_test.go`.

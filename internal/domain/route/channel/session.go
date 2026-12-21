@@ -57,6 +57,7 @@ type Session struct {
 	activeEnd               time.Time
 	activeDeadline          *outputDeadline
 	nodeCarrier             bool
+	restrictedBootstrap     bool
 	pending                 bool
 	dedicated               bool
 	joinReceiveLane         *Lane
@@ -412,7 +413,8 @@ func (s *Session) read() {
 		var deadline *outputDeadline
 		switch f.Kind {
 		case ardp.KindBytes:
-			if !l.relay.fits(len(f.Body)) {
+			if err = l.operationAdmitLocked(true, len(f.Body)); err != nil {
+			} else if !l.relay.fits(len(f.Body)) {
 				l.stopLocked(errors.New("route relay body exceeds OPEN purpose"))
 			} else if l.handshake && l.handshakeBytes+l.handshakeOutput+uint32(len(f.Body)) > 4096 {
 				err = errors.New("route pending TLS allowance exhausted")

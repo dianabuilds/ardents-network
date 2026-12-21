@@ -29,6 +29,9 @@ type InitiatorSourceConfig struct {
 	Source        *prefix.Prefix
 	PrepareSource func(context.Context) (prefix.Config, error)
 	ReplayBudget  *ReplayBudget
+	// Memory is the per-Reader storage owner used by the isolated profile.
+	// Serving A keeps its process-wide endpointMemory claim.
+	Memory *MemoryOwner
 	// PrepareRoute funds the already selected Introduction and Rendezvous
 	// through this exact retained Source before the short capsule setup starts.
 	// Nil means Stock is provisioned independently; actual HELLO presentation
@@ -454,7 +457,7 @@ func (source *InitiatorSource) AuthenticateInitial() (_ *AuthenticatedAttachment
 		return nil, err
 	}
 	var physical *join.Joined
-	err = runInitiatorSetupFlights(setup, func() error {
+	err = runInitiatorRouteSetup(setup, func() error {
 		// The flight already owns the JOIN work result. Retain the
 		// Acquisition's separate physical receipt after the original join.
 		_ = acquisition.Close()

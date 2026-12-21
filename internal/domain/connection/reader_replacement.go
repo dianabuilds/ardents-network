@@ -62,7 +62,7 @@ func (stream *Stream) recoverInitiator(records *attachmentRecords) {
 			if stream.records != records {
 				return errIntegrity
 			}
-			if stream.recovery == nil || !stream.recovery.CanRetry(time.Now()) {
+			if !stream.editionRecoveryCanRetryLocked(time.Now()) {
 				return errors.Join(errRecoveryExhausted, last)
 			}
 			return nil
@@ -82,10 +82,10 @@ func (stream *Stream) prepareInitiatorReplacement(records *attachmentRecords) (_
 	var proposal *initiatorReplacement
 	var key [32]byte
 	err := stream.commit(func() error {
-		if stream.initiatorRoute == nil || stream.records != records || !records.retiring || stream.initiatorProposal != nil || stream.key == [32]byte{} || stream.recovery == nil {
+		if stream.initiatorRoute == nil || stream.records != records || !records.retiring || stream.initiatorProposal != nil || stream.key == [32]byte{} {
 			return errIntegrity
 		}
-		ticket, err := stream.recovery.Begin(records.generation, time.Now())
+		ticket, err := stream.editionBeginInitiatorProposalLocked(records.generation, time.Now())
 		if err != nil {
 			return err
 		}
@@ -146,7 +146,7 @@ func (stream *Stream) prepareInitiatorReplacement(records *attachmentRecords) (_
 	attachment.evidence = evidence
 	_, exporter := evidence.Secrets() // Retain the original logical key.
 	stream.mu.Lock()
-	offsets := stream.transfer.ReplayOffsets()
+	offsets := stream.editionReplayOffsetsLocked()
 	sendBase, sendEnd, receiveNext := offsets.SendBase, offsets.SendEnd, offsets.ReceiveNext
 	stream.mu.Unlock()
 	local, err := wire.NewContinuity(key, wire.RoleInitiator, ticket.Generation(), sendBase, sendEnd, receiveNext, stream.owner.logical, exporter)
@@ -178,7 +178,7 @@ func (stream *Stream) prepareInitiatorReplacement(records *attachmentRecords) (_
 		return nil, proposal.failIntegrity(err)
 	}
 	stream.mu.Lock()
-	err = stream.transfer.CheckReplacement(ticket.Generation(), peer)
+	err = stream.editionCheckReplacementLocked(ticket, peer)
 	stream.mu.Unlock()
 	if err != nil {
 		return nil, proposal.failIntegrity(err)
@@ -199,7 +199,7 @@ func (stream *Stream) prepareInitiatorReplacement(records *attachmentRecords) (_
 func (proposal *initiatorReplacement) check() error {
 	stream := proposal.stream
 	return stream.commit(func() error {
-		if proposal.closed || stream.initiatorProposal != proposal || stream.recovery == nil || !stream.recovery.Owns(proposal.ticket) || !time.Now().Before(proposal.ticket.Deadline()) {
+		if proposal.closed || stream.initiatorProposal != proposal || !stream.editionRecoveryOwnsLocked(proposal.ticket) || !time.Now().Before(proposal.ticket.Deadline()) {
 			return errRecoveryExhausted
 		}
 		return proposal.ctx.Err()
@@ -255,7 +255,7 @@ func (proposal *initiatorReplacement) close() error {
 		if rejection == nil {
 			rejection = errRecoveryExhausted
 		}
-		proposal.closeErr = stream.recovery.Reject(proposal.ticket, rejection)
+		proposal.closeErr = stream.editionRecoveryRejectLocked(proposal.ticket, rejection)
 		stream.recoveryCleanup = errors.Join(stream.recoveryCleanup, physical)
 		if stream.initiatorProposal == proposal {
 			stream.initiatorProposal = nil
@@ -371,7 +371,7 @@ func (source *InitiatorSource) openReplacement(proposal *initiatorReplacement) (
 	setup, cancel := context.WithDeadline(proposal.ctx, setupEnd)
 	defer cancel()
 	var physical *join.Joined
-	err = runInitiatorSetupFlights(setup, func() error {
+	err = runInitiatorRouteSetup(setup, func() error {
 		_ = acquisition.Close()
 		cleanup, joined := acquisition.CleanupResult()
 		if !joined {

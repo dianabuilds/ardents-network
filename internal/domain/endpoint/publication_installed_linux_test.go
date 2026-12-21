@@ -583,6 +583,8 @@ type installedReceiverEvidence struct {
 	afterJoin         []func() int
 	cohort            *readerGroup
 	sharedLoopbackMiB uint64
+	observe           func([32]byte, receiver.ReceiverConfig, *receiver.Receiver)
+	retirement        func(error) bool
 }
 
 func installedPublisherReceivers(t *testing.T, f *networkAdmissionFixture, reservations map[[32]byte]func(), certificates map[[32]byte]tls.Certificate, store *descriptorstore.Store, descriptorCurrent ...func() (network.RuntimeView, error)) []*receiver.Receiver {
@@ -594,6 +596,14 @@ func installedPublisherReceiversChecked(t *testing.T, f *networkAdmissionFixture
 }
 
 func installedPublisherReceiversObserved(t *testing.T, f *networkAdmissionFixture, reservations map[[32]byte]func(), certificates map[[32]byte]tls.Certificate, store *descriptorstore.Store, evidence *installedReceiverEvidence, checkRetirement func(error) bool, observe func([32]byte, receiver.ReceiverConfig, *receiver.Receiver), descriptorCurrent ...func() (network.RuntimeView, error)) []*receiver.Receiver {
+	if evidence != nil {
+		if checkRetirement == nil {
+			checkRetirement = evidence.retirement
+		}
+		if observe == nil {
+			observe = evidence.observe
+		}
+	}
 	var servers []*receiver.Receiver
 	ids := [][32]byte{{12}, {13}, {14}, {15}, {17}, {21}, {22}, {23}, {24}, {25}, {31}, {32}, {33}, {34}, {41}}
 	if certificates[[32]byte{18}].Certificate != nil {

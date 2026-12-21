@@ -328,6 +328,11 @@ retry:
 		lowerPaid = paid.next
 	}
 	nested := s.joins.ownsOutput(l, f.Kind)
+	if l != nil && l.siblingOutput != 0 {
+		// An ordinary sibling terminal's enclosing Entry record is charged as
+		// ordinary traffic, never converted into the JOIN reservation.
+		nested = false
+	}
 	if nested && paid == nil {
 		// Only a protected CREDIT (including its enclosing record)
 		// can use this path. Convert its exact hold below.
@@ -437,6 +442,12 @@ retry:
 		l.stopLocked(refusal)
 		s.mu.Unlock()
 		return &frameCapacityRefusal{cause: refusal}
+	}
+	if data && l != nil {
+		if err := l.operationAdmitLocked(false, len(f.Body)); err != nil {
+			s.mu.Unlock()
+			return err
+		}
 	}
 	if nested {
 		if err := s.joins.currentSetup(l, f.Kind); err != nil {
@@ -579,7 +590,19 @@ retry:
 			lowerPaid.lane.paidOutput = lowerPaid
 			lowerPaid.lane.s.mu.Unlock()
 		}
+		var siblingLower *Lane
+		if lower := lowerFramingLane(s.conn); lower != nil && s.joins.siblingOutput(l, f.Kind) {
+			siblingLower = lower
+			siblingLower.s.mu.Lock()
+			siblingLower.siblingOutput++
+			siblingLower.s.mu.Unlock()
+		}
 		output = writePhysicalOutput(s.conn, f.Kind, raw, err, control)
+		if siblingLower != nil {
+			siblingLower.s.mu.Lock()
+			siblingLower.siblingOutput--
+			siblingLower.s.mu.Unlock()
+		}
 		if encodeOnWrite {
 			clear(raw)
 		}

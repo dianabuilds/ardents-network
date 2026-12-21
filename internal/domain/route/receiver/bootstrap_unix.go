@@ -128,6 +128,7 @@ func (r *Receiver) serveBootstrap(ctx, wait context.Context, conn net.Conn, oute
 		handlers.Output = claim.ChargeOutput
 	}
 	s = framing.Prepare(ctx, conn, h.Deadline, BootstrapWorkBytes-setupBytes, check, false, r.bootstrap.Queues(), handlers)
+	s.RestrictBootstrap()
 	if outer == nil {
 		untrackAccepted = r.trackAcceptedSession(s)
 	}

@@ -23,8 +23,11 @@ func (s *Session) newChildLocked(id uint32, body []byte) (*Lane, error) {
 	if err := validateChildOpenShape(s.nodeCarrier, body); err != nil {
 		return nil, err
 	}
-	// Unclassified siblings cannot borrow a protected JOIN envelope.
-	if s.joins.reserved() != 0 {
+	// Unclassified siblings cannot borrow a protected JOIN envelope. An
+	// issuing Source reserves its Stock slot so serialized control terminals
+	// (Stock copies, descriptor lookup, replacement submission) may still open
+	// on the same Interior while its own JOIN holds that envelope.
+	if s.joins.reserved() != 0 && (s.joins.stockCount() == 0 || !reservedControlOpen(body)) {
 		return nil, errSharedChildCapacity
 	}
 	reserved := s.live-s.reservedControls >= workChildren
@@ -41,6 +44,7 @@ func (s *Session) newChildLocked(id uint32, body []byte) (*Lane, error) {
 	}
 	l := s.newLaneLocked(id)
 	l.relay = relay
+	s.editionOpenBound(l, body)
 	s.prepareForwardingChildLocked(l, body)
 	l.reservedControl = reserved
 	if reserved {

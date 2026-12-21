@@ -22,6 +22,10 @@ func replenishParent(s *framing.Session, ctx, caller context.Context, hello ardp
 }
 
 func exchangeRefill(s *framing.Session, ctx, caller context.Context, hello ardp.Hello, present role.Presentation, holds ...func(context.Context, uint64) (func(bool) error, error)) error {
+	return exchangeRefillInner(s, ctx, caller, hello, present, holds...)
+}
+
+func exchangeRefillInner(s *framing.Session, ctx, caller context.Context, hello ardp.Hello, present role.Presentation, holds ...func(context.Context, uint64) (func(bool) error, error)) error {
 	if s == nil || ctx == nil || caller == nil || present == nil || (hello.Purpose != ardp.PurposeForwarding && hello.Purpose != ardp.PurposeDataJoin) {
 		return errors.New("route replenishment composition unavailable")
 	}

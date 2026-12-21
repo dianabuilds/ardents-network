@@ -543,7 +543,11 @@ one copy per input, waits for a complete body's CREDIT outside the
 writer and emits one frame. It returns the pooled buffer after the
 last physical payload write. The charge lasts until both copy return
 and lane retirement, including early retirement of the pooled Carrier.
-The serving profile retains the stream and short-read behavior.
+The serving profile retains the stream and short-read behavior. Under
+`join_limits`, an upstream authenticated clean CLOSE lets `relayLanes` finish
+the remaining direction after caller cancellation
+(`OrderlyRelayCancellation`); A keeps its original immediate cancellation
+and join behavior.
 
 [The relay tests](../../internal/domain/route/receiver/relay_limits_unix_test.go)
 use multiplexed pipes. For the four JOIN bodies of 65,536, 65,536,
@@ -903,9 +907,11 @@ tagged Receiver reserves the initial JOIN capacity before any token read and
 serves the bounded role stream, and the tagged Node runtime admits the
 initial pair through `AcceptJoin` and retains its `JoinRefill` until the
 channel lifecycle cleanup. The loopback scenario below exercises that whole
-chain, including the Node Carrier exchange. It still establishes no serving
-or installed consumer, full Service Connection, installed memory or Carrier
-qualification.
+chain, including the Node Carrier exchange. The loopback scenario itself uses
+test-host compositions; the isolated installed Endpoint exchange below adds
+real installed Reader and Publisher applications and Service Connection under
+test-only tags. Neither establishes a serving or qualified installed consumer,
+installed memory or Carrier qualification.
 
 The isolated Connection component under `connection_limits` separately owns
 the ADR-0143 Connection v4 wire edition and bounded record actors
@@ -919,9 +925,23 @@ installation ACK uses the ordinary shape with `R` equal to Continuity
 and nested TLS, ordinary stream and fixed-record framing, initial and
 replacement installation including replacement after an incoming Terminal,
 growth to 4 MiB, dominated, crossed and foreign reports, final-end Terminal
-settlement and an ambiguous physical write. It has
-no serving consumer, Route payment, command or installed qualification; A
-remains the only serving edition and S is disabled.
+settlement and an ambiguous physical write.
+
+Under the same tag `stream_limits.go`, `limited_steps.go`,
+`stream_edition_limits.go` and `stream_edition_serving.go` bind one
+per-Reader or per-Publication memory claim to the original Stream and run its
+serialized read/write actors. Application read, write and close steps park
+outside authority fences and recheck the original queue, offsets and recovery
+deadline before copying; `limited_recovery.go` retains the first loss cause,
+proposal ownership, replacement installation and joined retirement while
+`stream_retirement.go` joins the original actors before releasing memory.
+`reader_setup_limits.go` orders the isolated Reader's Submission Control
+exchange before the classified JOIN reservation because that reservation
+refuses a live sibling child while it is held; `reader_setup_serving.go`
+keeps A's concurrent setup unchanged. The installed Reader and Publication
+compositions consume this owner under the isolated tags described below. It
+has no serving consumer, Route payment, command or T5 qualification; A remains
+the only serving edition and S is disabled.
 
 ## Isolated Route and Admission edition
 
@@ -1007,9 +1027,10 @@ of a ready Carrier or forwarding any bytes. These cases are
 
 The isolated S loopback composition below carries real protected traffic
 through the local development roles with genuine Stock, Admission and Hosting.
-This S edition still has no serving or installed consumer, installed
-qualification, full Service Connection, installed memory measurement or
-Carrier qualification; A remains the only serving edition.
+The isolated installed S Endpoint exchange below additionally composes the
+installed Reader and Publisher applications and Service Connection under the
+test-only tags. S still has no serving edition, command, installed or Carrier
+qualification, and no T5/T6 acceptance; A remains the only serving edition.
 
 ### First isolated S loopback exchange
 
@@ -1034,7 +1055,7 @@ S Entry/Interior BYTES limits. At Entry level, the enclosing Interior
 session's own service frames pass as ordinary session traffic rather than
 JOIN data: the wrapped zero-body EOF (54 B), a two-byte TLS alert record
 (40 B), the interior's lane-zero refill ADMIT (409 B) and its matching ACCEPT
-(59 B). The profile hook `parentControlOutput` marks that parent ADMIT as
+(59 B). The profile hook `parentControlOutput` marks that parent ADMIT and ACCEPT as
 control for output classification and returns false in the serving build.
 
 Graceful isolated termination uses `Seal` to deny new external writes and
@@ -1053,6 +1074,69 @@ refill is treated as temporary by the parent funding path. The receiving
 composition reserves `pairing.InitialCapacity` before reading or spending any
 token, serves `ServeLimited`, and drains cleanup registered for the exact
 channel after the pair and its original join.
+
+### Paid one-operation limit
+
+Under `join_limits`, `edition_limits.go` applies the ADR-0143 paid
+one-operation limit to exactly the paid Control purposes: Issuer (1),
+reachability (3, Descriptor lookup and publish), Introduction submission (5)
+and Permission authorization (8). Each direction of one paid operation child
+admits at most 32,768 ciphertext bytes in at most 64 Interior BYTES of at
+most 16,278 B each over the whole exchange, including TLS handshake,
+admission, operation, reply, alerts and shutdown. `CREDIT` never resets
+either lifetime total. The originating lane counts output before physical
+emission and the receiving lane counts input before delivery; an excess is
+refused without output or retires the receiving session with the paid limit
+error. Registration (4), JOIN, Forwarding and restricted Bootstrap retain
+their own bounds: restricted Node Carrier children and dedicated Bootstrap
+role sessions marked by `RestrictBootstrap` on both peers skip the paid and
+ordinary Forwarding envelope prices. Eligible relay legs keep framed
+one-to-one opaque bodies within 16,278 B (16,316 B for ordinary Forwarding
+and 16,278 B for data JOIN). `paid_operation_limits_test.go` covers the
+purpose map, writer and input boundaries, fragment counts and the restricted
+exemptions; `TestJoinLimitForwardingBoundaries` in `join_relay_test.go` covers
+the relay body bounds.
+
+### Isolated Stock sibling and single dispatch
+
+In the isolated issuing Source, one protected Stock sibling may coexist with
+the admitted JOIN reservation on the same Interior session. `stockCount`
+lets only reserved serialized control terminal OPENs pass while the JOIN
+envelope is held. The one-side dispatch (`nestedDispatch.single`) classifies
+every enclosing Entry record at the sole Interior reader, keeps the account's
+own CREDIT envelope, allows the Stock sibling outside the JOIN accounts and
+bounds an ordinary enclosing record by `nestedEnclosingMaximum` (16 KiB minus
+the TLS record overhead). `classifyOrdinary` matches an ordinary Interior
+frame or EOF to its enclosing Entry record, consumes only free coverage and
+preserves the real ordinary debits on both parents. `siblingOutput` routes
+an ordinary sibling terminal's enclosing Entry record outside the JOIN
+reservation; `parentControlOutput` also marks the parent ACCEPT beside ADMIT.
+`nested_account.go`, `nested_siblings.go`, `join_capacity.go` and
+`physical_output.go` own these rules; `nested_stock_sibling_test.go` covers
+the Stock sibling while JOIN is live, the single dispatch and ordinary EOF
+classification.
+
+### Isolated installed S Endpoint exchange
+
+`TestSInstalledEndpointByteStreamTCP`,
+`TestSInstalledEndpointSustainedTCP` and
+`TestSInstalledEndpointRecoveryTCP` in
+[`internal/domain/endpoint/s_endpoint_installed_linux_test.go`](../../internal/domain/endpoint/s_endpoint_installed_linux_test.go)
+run in the Ubuntu VM as an unprivileged system service with the installed
+worker binary and all three isolated tags (`document_worker_installed`,
+`join_limits`, `connection_limits`). They compose the real installed Reader
+and Publisher applications, Funding Source and selection roots, Connection
+v4 stream ledger and actors, Prefix, Forwarding, JOIN, Rendezvous, Admission,
+Stock and Hosting. `TestSInstalledEndpointByteStreamTCP` carries 64 KiB in
+each direction. `TestSInstalledEndpointSustainedTCP` carries 26 MiB per
+direction across several 16 MiB watermarks, requiring the original JOIN
+admission once per side and multiple accepted lane-zero JOIN refills on both
+sides. `TestSInstalledEndpointRecoveryTCP` exchanges bytes, closes the
+original same-duty Rendezvous receiver, starts a replacement listener on the
+same configuration and continues the same Endpoint byte streams over fresh
+JOIN admissions on the replacement physical path (at least four admissions).
+These tests are test-only evidence in the isolated profile; they establish no
+serving S edition, installed qualification or T5 acceptance.
 
 ## Isolated accounting model
 

@@ -43,6 +43,7 @@ type LimitedJoin struct {
 	requested, received bool
 	sendEOF, receiveEOF bool
 	closing, sealed     bool
+	interrupted         bool
 	exhausted           bool
 	pending             *limitWrite
 	peerClosed          bool
@@ -54,10 +55,24 @@ type LimitedJoin struct {
 }
 
 type limitWrite struct {
-	kind uint8
-	body []byte
-	n    int
-	done chan struct{}
+	kind     uint8
+	body     []byte
+	n        int
+	err      error
+	aborted  bool
+	finished bool
+	internal bool
+	once     sync.Once
+	done     chan struct{}
+}
+
+// finish closes the waiter exactly once. The caller owns h.mu so the waiter's
+// result read is ordered with the final progress.
+func (w *limitWrite) finish() {
+	w.once.Do(func() {
+		w.finished = true
+		close(w.done)
+	})
 }
 
 // OpenLimitedJoin performs the initial exchange on this same admitted
@@ -237,7 +252,15 @@ func (h *LimitedJoin) stop(cause error) {
 	h.mu.Unlock()
 }
 
-func (h *LimitedJoin) Read(b []byte) (int, error) { return h.reader.Read(b) }
+func (h *LimitedJoin) Read(b []byte) (int, error) {
+	h.mu.Lock()
+	interrupted := h.interrupted
+	h.mu.Unlock()
+	if interrupted {
+		return 0, os.ErrDeadlineExceeded
+	}
+	return h.reader.Read(b)
+}
 func (h *LimitedJoin) Write(b []byte) (int, error) {
 	if len(b) == 0 {
 		return 0, nil
@@ -269,11 +292,15 @@ func (h *LimitedJoin) submitWrite(kind uint8, b []byte, internal bool) (int, err
 		h.mu.Unlock()
 		return 0, err
 	}
+	if !internal && h.interrupted {
+		h.mu.Unlock()
+		return 0, os.ErrDeadlineExceeded
+	}
 	if h.closing || !internal && h.sealed || (kind == ardp.KindClose && !internal && !(h.sendEOF && h.receiveEOF)) || (kind != ardp.KindClose && h.sendEOF) {
 		h.mu.Unlock()
 		return 0, net.ErrClosed
 	}
-	w := &limitWrite{kind: kind, body: b, done: make(chan struct{})}
+	w := &limitWrite{kind: kind, body: b, internal: internal, done: make(chan struct{})}
 	h.pending = w
 	var tail time.Time
 	if kind == ardp.KindClose {
@@ -281,6 +308,17 @@ func (h *LimitedJoin) submitWrite(kind uint8, b []byte, internal bool) (int, err
 	}
 	h.signal()
 	h.mu.Unlock()
+	result := func() (int, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if w.finished {
+			return w.n, w.err
+		}
+		if w.err != nil {
+			return w.n, w.err
+		}
+		return w.n, h.err
+	}
 	if !tail.IsZero() {
 		timer := time.NewTimer(time.Until(tail))
 		defer timer.Stop()
@@ -293,16 +331,22 @@ func (h *LimitedJoin) submitWrite(kind uint8, b []byte, internal bool) (int, err
 			}
 			h.mu.Unlock()
 		case <-w.done:
-			return w.n, nil
+			h.mu.Lock()
+			n, err := w.n, w.err
+			h.mu.Unlock()
+			return n, err
 		case <-h.done:
-			return w.n, h.err
+			return result()
 		}
 	}
 	select {
 	case <-w.done:
-		return w.n, nil
+		h.mu.Lock()
+		n, err := w.n, w.err
+		h.mu.Unlock()
+		return n, err
 	case <-h.done:
-		return w.n, h.err
+		return result()
 	}
 }
 
@@ -374,13 +418,33 @@ func (h *LimitedJoin) CloseGraceful(bound time.Time) error {
 	return err
 }
 
-// InterruptIO interrupts this exact child's active physical I/O.
+// InterruptIO denies new external work and wakes this holder's user-facing
+// I/O without cancelling the holder context. Like Lane.InterruptIO, the
+// protocol reader and writer remain live so the original owner can still
+// exchange the orderly JOIN terminal before physical retirement.
 func (h *LimitedJoin) InterruptIO() error {
 	if h == nil || h.conn == nil {
 		return net.ErrClosed
 	}
-	h.stop(os.ErrDeadlineExceeded)
-	return h.conn.SetDeadline(time.Now())
+	h.mu.Lock()
+	first := !h.interrupted
+	h.interrupted = true
+	h.cover.Seal()
+	h.stopPreparation()
+	h.sealed = true
+	if w := h.pending; w != nil && !w.internal {
+		w.aborted = true
+		w.err = os.ErrDeadlineExceeded
+		h.pending = nil
+		w.finish()
+	}
+	if first {
+		_ = h.delivery.CloseWithError(os.ErrDeadlineExceeded)
+	}
+	h.changedLocked()
+	h.mu.Unlock()
+	h.signal()
+	return nil
 }
 
 // CleanupResult reports only actual owned physical failures after Wait joined.
@@ -501,11 +565,28 @@ func (h *LimitedJoin) readLimited() error {
 		}
 		switch raw[6] {
 		case ardp.KindBytes:
+			h.mu.Lock()
+			interrupted := h.interrupted
+			h.mu.Unlock()
+			if interrupted {
+				continue
+			}
 			if _, err = h.delivery.Write(raw[ardp.HeaderSize:]); err != nil {
+				h.mu.Lock()
+				interrupted = h.interrupted
+				h.mu.Unlock()
+				if interrupted {
+					continue
+				}
 				return err
 			}
 		case ardp.KindEOF:
-			_ = h.delivery.Close()
+			h.mu.Lock()
+			interrupted := h.interrupted
+			h.mu.Unlock()
+			if !interrupted {
+				_ = h.delivery.Close()
+			}
 		}
 	}
 }

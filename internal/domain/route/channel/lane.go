@@ -18,6 +18,9 @@ import (
 // lock so credit waiters never hold the physical writer or a sibling lane.
 type Lane struct {
 	relay                                 relayInput
+	editionLimit                          int       // isolated S forwarding relay body bound
+	paidOperation                         bool      // isolated S paid one-operation child
+	operationBytes, operationFrames       [2]uint64 // paid ciphertext bytes/fragments per direction
 	sendCreditMetric, receiveCreditMetric measurement.Gauge
 	s                                     *Session
 	id                                    uint32
@@ -65,6 +68,7 @@ type Lane struct {
 	physicalErr                       error
 	cleanupJoined                     bool
 	controlOutput                     uint32 // original selected nested control writers; guarded by s.mu
+	siblingOutput                     uint32 // enclosing Entry records of an ordinary sibling terminal; guarded by s.mu
 	joinRequestOutput                 bool   // one unpublished holder JOIN request; guarded by s.mu
 	wholeWrites                       bool   // isolated JOIN role records stay one frame; guarded by s.mu
 	deadlines                         sync.WaitGroup
@@ -338,7 +342,11 @@ func (l *Lane) RecordWriteLimit() int {
 	if l.s.joinReceiveLane == l {
 		return ardp.MaximumJoinBytes
 	}
-	return min(ardp.MaximumBodySize, transport.TLSWriteLimit(l.s.conn)-ardp.HeaderSize)
+	limit := min(ardp.MaximumBodySize, transport.TLSWriteLimit(l.s.conn)-ardp.HeaderSize)
+	if l.editionLimit > 0 && l.editionLimit < limit {
+		limit = l.editionLimit
+	}
+	return limit
 }
 
 func (l *Lane) Write(p []byte) (int, error) {
@@ -361,6 +369,17 @@ func (l *Lane) WriteFunded(p []byte, fund func() (ReadFunding, error)) (int, err
 
 // Each forwarding direction borrows one buffer through its last physical write.
 var forwardCopyBuffers = sync.Pool{New: func() any { b := make([]byte, ardp.HeaderSize+ardp.MaximumBodySize); return &b }}
+
+// CleanPeerClose reports an authenticated clean CLOSE already decoded for
+// this lane. It authorizes no output and does not replace joined retirement.
+func (l *Lane) CleanPeerClose() bool {
+	if l == nil || l.s == nil {
+		return false
+	}
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	return l.peerClosed && !l.peerRefused
+}
 
 // RelayFrom copies opaque bytes through the existing frame writer.
 // A framed relay claims its original staging charge before borrowing.
