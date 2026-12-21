@@ -30,6 +30,7 @@ import (
 // remain with each role and must not be homogenized.
 type nodeLifetime struct {
 	refillReservations       map[receiver.Channel]*hosting.Reservation // mu; original paired or forwarding channels only.
+	joinRefills              joinRefillTable
 	failure                  failureRecord
 	mu                       sync.Mutex
 	caller, ctx              context.Context
@@ -478,6 +479,9 @@ func (l *nodeLifetime) holdChannelReservation(c receiver.Channel, held *hosting.
 }
 
 func (l *nodeLifetime) refill(ctx context.Context, c receiver.Channel, original receiving.Grant, remaining uint64, raw []byte) (receiving.Grant, error) {
+	if next, ok, err := l.refillJoinProfile(ctx, c, original, remaining, raw); ok {
+		return next, err
+	}
 	l.mu.Lock()
 	held, exists := l.refillReservations[c]
 	l.mu.Unlock()

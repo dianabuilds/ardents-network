@@ -215,6 +215,25 @@ func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64
 		if !input {
 			c.pendingNestedOutput = nestedOutputPending{valid: true, account: a, dispatch: c.dispatch, owner: a.owner, retire: true}
 		}
+	} else if a.level == 2 && cost == ardp.HeaderSize+joinOverhead && (input || l.controlOutput != 0) {
+		// The enclosing Interior session ends a clean relay with its own
+		// zero-body EOF frame. One TLS record carries it unchanged as a
+		// 54-byte Entry BYTES frame; it is not part of the JOIN reservation.
+		return false, nil
+	} else if a.level == 2 && cost == joinOverhead+2 {
+		// A TLS alert record carries two plaintext bytes (close_notify or a
+		// fatal alert): 24 bytes of record plus the Entry header, framed as
+		// one 40-byte BYTES record. The enclosing TLS reader classifies it.
+		return false, nil
+	} else if a.level == 2 && cost == ardp.HeaderSize+355+joinOverhead && !input && l.controlOutput != 0 {
+		// The enclosing Interior parent replenishes itself with its own
+		// lane-zero 371-byte ADMIT. Its Entry record is ordinary traffic of
+		// that parent, never a JOIN frame enclosure.
+		return false, nil
+	} else if a.level == 2 && cost == ardp.HeaderSize+5+joinOverhead && (input || l.controlOutput != 0) {
+		// The matching lane-zero 21-byte ACCEPT returns from the Interior
+		// receiver inside one enclosing record and is likewise not JOIN data.
+		return false, nil
 	} else {
 		overhead := uint64(a.level * joinOverhead)
 		if !input || cost <= overhead || cost > joinPiece+overhead || cost > a.incoming {

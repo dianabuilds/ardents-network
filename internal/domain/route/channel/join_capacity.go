@@ -14,9 +14,12 @@ import (
 )
 
 const (
-	joinWindow       = 256 << 10
-	joinRefresh      = joinWindow / 2
-	joinPiece        = 16256
+	joinWindow  = 256 << 10
+	joinRefresh = joinWindow / 2
+	joinPiece   = 16256
+	// JoinPieceBytes is the largest JOIN plaintext piece carried by one
+	// bounded role TLS record on an isolated nested stream.
+	JoinPieceBytes   = joinPiece
 	joinOverhead     = ardp.HeaderSize + transport.TLS13RecordOverhead
 	joinMinimum      = ardp.HeaderSize + 1
 	joinWatermark    = 16 << 20
@@ -137,6 +140,25 @@ func (r *JoinReservation) current() error {
 // Externally selected work has no claim on this envelope. Include it at
 // both admission tests. Gross can subsequently drop below the maximum
 // without revoking already covered work.
+// PreserveWholeWrites makes each subsequent write wait for enough current
+// credit to emit its complete bounded record in one frame. Only the isolated
+// JOIN profile calls it, for the accepted outer lane under a role TLS stream.
+func (l *Lane) PreserveWholeWrites() {
+	if l == nil || l.s == nil {
+		return
+	}
+	l.s.mu.Lock()
+	l.wholeWrites = true
+	l.s.mu.Unlock()
+}
+
+// parentControlOutput marks the enclosing Interior parent's lane-zero refill
+// ADMIT as control so its wrapped Entry record is classified without counting
+// against the JOIN reservation.
+func (c *joinCapacity) parentControlOutput(l *Lane, f ardp.Frame) bool {
+	return l != nil && l.refill != nil && f.Kind == ardp.KindAdmit && f.Lane == 0
+}
+
 func (r *JoinReservation) fits(extra uint32) bool {
 	m := joinMaximum()
 	if r.side && (r.gross < paidControlReserve+m[0] || r.gross > 64<<20) {

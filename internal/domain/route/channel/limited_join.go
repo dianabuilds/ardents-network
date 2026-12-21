@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -30,7 +31,7 @@ type LimitedJoin struct {
 	check               func() error
 	reader              *io.PipeReader
 	delivery            *io.PipeWriter
-	done, wake          chan struct{}
+	done, wake, change  chan struct{}
 	writeMu, mu         sync.Mutex
 	workers             sync.WaitGroup
 	refill              limitedRefill
@@ -41,8 +42,14 @@ type LimitedJoin struct {
 	offered             [2]uint64
 	requested, received bool
 	sendEOF, receiveEOF bool
-	closing, exhausted  bool
+	closing, sealed     bool
+	exhausted           bool
 	pending             *limitWrite
+	peerClosed          bool
+	peerStatus          byte
+	batch               []byte
+	batchActive         bool
+	physicalErr         error
 	err                 error
 }
 
@@ -69,7 +76,7 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 	setup := MinDeadline(req.Deadline, time.Now().Add(30*time.Second))
 	life, stop := context.WithDeadline(ctx, end)
 	h := &LimitedJoin{conn: conn, limit: limit, used: limitedAdmission, check: check, grant: joinWindow,
-		done: make(chan struct{}), wake: make(chan struct{}, 1), offered: [2]uint64{joinWindow, joinWindow}}
+		done: make(chan struct{}), wake: make(chan struct{}, 1), change: make(chan struct{}), offered: [2]uint64{joinWindow, joinWindow}}
 	h.refill.present = present
 	h.cover = JoinCover{End: h.offered, Protected: paidControlReserve + joinControl - limitedSetup}
 	h.ctx, h.cancel = context.WithCancelCause(life)
@@ -111,6 +118,8 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 		h.control = JoinControlToken{}
 		h.cover = JoinCover{}
 		h.pending = nil
+		h.physicalErr = errors.Join(h.physicalErr, physical)
+		h.changedLocked()
 		h.mu.Unlock()
 		stop()
 		release()
@@ -249,6 +258,10 @@ func (h *LimitedJoin) Finish() error {
 }
 
 func (h *LimitedJoin) submit(kind uint8, b []byte) (int, error) {
+	return h.submitWrite(kind, b, false)
+}
+
+func (h *LimitedJoin) submitWrite(kind uint8, b []byte, internal bool) (int, error) {
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
 	h.mu.Lock()
@@ -256,7 +269,7 @@ func (h *LimitedJoin) submit(kind uint8, b []byte) (int, error) {
 		h.mu.Unlock()
 		return 0, err
 	}
-	if h.closing || (kind == ardp.KindClose && !(h.sendEOF && h.receiveEOF)) || (kind != ardp.KindClose && h.sendEOF) {
+	if h.closing || !internal && h.sealed || (kind == ardp.KindClose && !internal && !(h.sendEOF && h.receiveEOF)) || (kind != ardp.KindClose && h.sendEOF) {
 		h.mu.Unlock()
 		return 0, net.ErrClosed
 	}
@@ -298,6 +311,156 @@ func (h *LimitedJoin) signal() {
 	case h.wake <- struct{}{}:
 	default:
 	}
+}
+
+// Seal synchronously denies new external writes and refill preparation
+// without performing I/O. Graceful terminal output remains possible until
+// the original owner joins.
+func (h *LimitedJoin) Seal() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.cover.Seal()
+	h.stopPreparation()
+	h.sealed = true
+	h.changedLocked()
+	h.mu.Unlock()
+}
+
+// CloseGraceful emits the selected CLOSE(0) after preceding writes without
+// requiring both directional EOFs, then waits within bound for the pair's
+// terminal reply. Any physical failure or expiry remains in Wait.
+func (h *LimitedJoin) CloseGraceful(bound time.Time) error {
+	if h == nil {
+		return net.ErrClosed
+	}
+	h.mu.Lock()
+	cause := context.Cause(h.ctx)
+	closing := h.closing
+	h.mu.Unlock()
+	if cause != nil {
+		_, err := h.Wait()
+		return err
+	}
+	if !closing {
+		if _, err := h.submitWrite(ardp.KindClose, nil, true); err != nil {
+			_, waitErr := h.Wait()
+			return errors.Join(err, waitErr)
+		}
+	}
+	select {
+	case <-h.done:
+	default:
+		if bound.IsZero() {
+			<-h.done
+			break
+		}
+		if left := time.Until(bound); left > 0 {
+			timer := time.NewTimer(left)
+			select {
+			case <-h.done:
+				timer.Stop()
+			case <-timer.C:
+				h.stop(context.DeadlineExceeded)
+				<-h.done
+			}
+		} else {
+			h.stop(context.DeadlineExceeded)
+			<-h.done
+		}
+	}
+	_, err := h.Wait()
+	return err
+}
+
+// InterruptIO interrupts this exact child's active physical I/O.
+func (h *LimitedJoin) InterruptIO() error {
+	if h == nil || h.conn == nil {
+		return net.ErrClosed
+	}
+	h.stop(os.ErrDeadlineExceeded)
+	return h.conn.SetDeadline(time.Now())
+}
+
+// CleanupResult reports only actual owned physical failures after Wait joined.
+func (h *LimitedJoin) CleanupResult() error {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.physicalErr
+}
+
+// DecodedPeerClose projects only a validated peer CLOSE(0) decoded by the
+// sole reader. Local closure, EOF and refusal cannot mint evidence.
+func (h *LimitedJoin) DecodedPeerClose() (PeerClose, error) {
+	if h == nil {
+		return PeerClose{}, errors.New("route peer CLOSE evidence absent")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.peerClosed || h.peerStatus != 0 {
+		return PeerClose{}, errors.New("route peer CLOSE evidence absent")
+	}
+	return PeerClose{source: h}, nil
+}
+
+// RecordWriteLimit projects the dedicated lane's maximum single BYTES body.
+func (h *LimitedJoin) RecordWriteLimit() int { return ardp.MaximumJoinBytes }
+
+// RetainTLSBatch lends the reserved 64 KiB outgoing Service TLS buffer to
+// one outer batch writer until release, as in the serving Session.
+func (h *LimitedJoin) RetainTLSBatch() ([]byte, func(), error) {
+	if h == nil || h.conn == nil {
+		return nil, nil, net.ErrClosed
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.batchActive || h.closing || h.ctx.Err() != nil || h.sealed {
+		return nil, nil, net.ErrClosed
+	}
+	if h.batch == nil {
+		h.batch = make([]byte, ardp.MaximumJoinBytes)
+	}
+	h.batchActive = true
+	return h.batch, sync.OnceFunc(func() {
+		h.mu.Lock()
+		h.batchActive = false
+		h.mu.Unlock()
+	}), nil
+}
+
+func (h *LimitedJoin) LocalAddr() net.Addr {
+	if h == nil || h.conn == nil {
+		return nil
+	}
+	return h.conn.LocalAddr()
+}
+func (h *LimitedJoin) RemoteAddr() net.Addr {
+	if h == nil || h.conn == nil {
+		return nil
+	}
+	return h.conn.RemoteAddr()
+}
+func (h *LimitedJoin) SetDeadline(t time.Time) error {
+	if h == nil || h.conn == nil {
+		return net.ErrClosed
+	}
+	return h.conn.SetDeadline(t)
+}
+func (h *LimitedJoin) SetReadDeadline(t time.Time) error {
+	if h == nil || h.conn == nil {
+		return net.ErrClosed
+	}
+	return h.conn.SetReadDeadline(t)
+}
+func (h *LimitedJoin) SetWriteDeadline(t time.Time) error {
+	if h == nil || h.conn == nil {
+		return net.ErrClosed
+	}
+	return h.conn.SetWriteDeadline(t)
 }
 
 func (h *LimitedJoin) remaining() uint64 {
@@ -410,9 +573,15 @@ func (h *LimitedJoin) accept(raw []byte) error {
 			return errJoinFrame
 		}
 		h.receiveEOF = true
+		h.changedLocked()
 	}
 	h.signal()
 	return nil
+}
+
+func (h *LimitedJoin) changedLocked() {
+	close(h.change)
+	h.change = make(chan struct{})
 }
 
 // Seal unselected preparation for every verified CLOSE. Record the peer
@@ -421,6 +590,10 @@ func (h *LimitedJoin) accept(raw []byte) error {
 func (h *LimitedJoin) acceptClose(status byte) {
 	h.closing = true
 	h.stopPreparation()
+	if status <= 2 {
+		h.peerClosed, h.peerStatus = true, status
+	}
+	h.changedLocked()
 	var cause error
 	switch status {
 	case 0:

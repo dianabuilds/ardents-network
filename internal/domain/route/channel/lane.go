@@ -66,6 +66,7 @@ type Lane struct {
 	cleanupJoined                     bool
 	controlOutput                     uint32 // original selected nested control writers; guarded by s.mu
 	joinRequestOutput                 bool   // one unpublished holder JOIN request; guarded by s.mu
+	wholeWrites                       bool   // isolated JOIN role records stay one frame; guarded by s.mu
 	deadlines                         sync.WaitGroup
 	refill                            *parentExchange
 	joinFunding                       <-chan struct{}  // original attempt identity, guarded by s.mu
@@ -435,7 +436,7 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 		width := min(len(p), limit)
 		nested := l.s.joins.nestedLane(l)
 		checkOuter := nested && l.paidOutput != nil && l.paidOutput.next != nil
-		waitCredit := credit == 0 || ((l.paidOutput != nil || nested || l.s.joins.setupLane(l)) && int(credit) < width)
+		waitCredit := credit == 0 || ((l.paidOutput != nil || nested || l.s.joins.setupLane(l) || l.wholeWrites) && int(credit) < width)
 		if waitCredit && waiter == nil {
 			waiter = l.notifyLocked()
 		}

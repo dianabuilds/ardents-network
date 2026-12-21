@@ -48,7 +48,9 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 	}
 	request, cancel := framing.NewTrafficRefill(a.ctx, j.end)
 	attempt := &trafficFunding{request: request, done: make(chan struct{})}
-	j.lane.SetJoinFunding(attempt.done)
+	if j.limited == nil {
+		j.lane.SetJoinFunding(attempt.done)
+	}
 	j.funding = attempt
 	go func() {
 		err := j.fund(request)
@@ -62,12 +64,41 @@ func (j *Joined) prepareTraffic() (framing.ReadFunding, error) {
 		attempt.err = err
 		attempt.stop = stop
 		if err == nil {
-			j.lane.SetJoinFunding(nil)
+			if j.limited == nil {
+				j.lane.SetJoinFunding(nil)
+			}
 			j.funding = nil
 		}
 		close(attempt.done)
 	}()
 	return attempt, nil
+}
+
+// startLimitedFunding begins at most one parent replenishment for the
+// isolated JOIN without delaying already accepted reads.
+func (j *Joined) startLimitedFunding() error {
+	if j.fund == nil || j.trafficReady == nil || j.trafficReady() {
+		return nil
+	}
+	_, err := j.prepareTraffic()
+	return err
+}
+
+// fundLimited joins the current parent replenishment before an isolated JOIN
+// write consumes the remaining allowance. A local shortage is temporary.
+func (j *Joined) fundLimited() error {
+	if j.fund == nil || j.trafficReady == nil || j.trafficReady() {
+		return nil
+	}
+	funding, err := j.prepareTraffic()
+	if err != nil || funding == nil {
+		return err
+	}
+	<-funding.Done()
+	if _, local := funding.Err().(*framing.RefillShortage); local {
+		return nil
+	}
+	return funding.Err()
 }
 
 // Acquisition.Close has already sealed and canceled this owner before joining

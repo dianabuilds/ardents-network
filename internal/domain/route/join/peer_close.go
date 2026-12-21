@@ -14,7 +14,7 @@ type PeerClose struct {
 }
 
 func (j *Joined) DecodedPeerClose() (PeerClose, error) {
-	if j == nil || j.acquisition == nil || j.session == nil || j.lane == nil {
+	if j == nil || j.acquisition == nil || !j.profilePresent() {
 		return PeerClose{}, errors.New("original JOIN peer CLOSE evidence absent")
 	}
 	j.acquisition.mu.Lock()
@@ -23,7 +23,13 @@ func (j *Joined) DecodedPeerClose() (PeerClose, error) {
 	if !original {
 		return PeerClose{}, errors.New("original JOIN peer CLOSE evidence absent")
 	}
-	child, err := j.lane.DecodedPeerClose()
+	var child framing.PeerClose
+	var err error
+	if j.limited != nil {
+		child, err = j.limited.DecodedPeerClose()
+	} else {
+		child, err = j.lane.DecodedPeerClose()
+	}
 	if err != nil {
 		return PeerClose{}, err
 	}
@@ -31,8 +37,12 @@ func (j *Joined) DecodedPeerClose() (PeerClose, error) {
 }
 
 func (proof PeerClose) CheckOriginal(joined *Joined) error {
-	if joined == nil || proof.stream != joined {
+	if joined == nil || proof.stream != joined || !joined.profilePresent() {
 		return errors.New("JOIN peer CLOSE evidence belongs to another stream")
 	}
-	return proof.child.CheckChild(joined.lane)
+	var owner any = joined.lane
+	if joined.limited != nil {
+		owner = joined.limited
+	}
+	return proof.child.CheckOwner(owner)
 }

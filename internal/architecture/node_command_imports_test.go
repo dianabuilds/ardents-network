@@ -22,7 +22,8 @@ func nodeAndSourceCommandImport(source, dependency, local string, localImport bo
 		case "internal/domain/node/admission":
 			switch source {
 			case "internal/domain/node/runtime/lifetime_unix.go", "internal/domain/node/runtime/forwarding_unix.go",
-				"internal/domain/node/runtime/issuer_unix.go", "internal/domain/node/receive/authority_linux.go", "internal/domain/node/receive/command_linux.go":
+				"internal/domain/node/runtime/issuer_unix.go", "internal/domain/node/runtime/join_profile_limits_unix.go",
+				"internal/domain/node/receive/authority_linux.go", "internal/domain/node/receive/command_linux.go":
 				return importAllowed
 			default:
 				return importDenied

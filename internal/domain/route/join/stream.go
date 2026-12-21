@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,23 @@ import (
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 )
+
+// limitedStream is the isolated holder's admitted JOIN stream. Its methods
+// are supplied only by the join_limits profile; serving Joined values leave
+// it nil and use the framing Session/Lane directly.
+type limitedStream interface {
+	net.Conn
+	CloseWrite() error
+	Finish() error
+	CloseGraceful(time.Time) error
+	Wait() (uint64, error)
+	Seal()
+	InterruptIO() error
+	RecordWriteLimit() int
+	RetainTLSBatch() ([]byte, func(), error)
+	DecodedPeerClose() (framing.PeerClose, error)
+	CleanupResult() error
+}
 
 // Joined is one protected physical stream, not an authenticated Service
 // Connection. The original acquisition remains held until Close joins all
@@ -24,6 +42,7 @@ type Joined struct {
 	acquisition   *Acquisition
 	session       *framing.Session
 	lane          *framing.Lane
+	limited       limitedStream
 	parent        interface {
 		CloseParent() error
 		ParentCleanupResult() (error, bool)
@@ -68,7 +87,7 @@ func (j *Joined) CheckResponderScope(scope *prefix.ResponderScope) error {
 // both sides. Only the TLS borrower uses the local match alone, paired with
 // Read/Write, which observe that acquisition before and after physical I/O.
 func (j *Joined) CheckSourceCaller(scope *prefix.SourceScope, caller context.Context, network, profile [32]byte, end time.Time, observe bool) error {
-	if j == nil || j.acquisition == nil || j.session == nil || j.lane == nil {
+	if j == nil || j.acquisition == nil || !j.profilePresent() {
 		return errors.New("route JOIN original stream unavailable")
 	}
 	borrow, ok := j.acquisition.borrows.(*prefix.SourceJoinBorrow)
@@ -99,8 +118,12 @@ func (j *Joined) CheckOriginal() error {
 	return j.acquisition.current()
 }
 
+func (j *Joined) profilePresent() bool {
+	return j.session != nil || j.lane != nil || j.limited != nil
+}
+
 func (j *Joined) checkPublished() error {
-	if j == nil || j.acquisition == nil || j.session == nil || j.lane == nil {
+	if j == nil || j.acquisition == nil || !j.profilePresent() {
 		return errors.New("route JOIN original stream unavailable")
 	}
 	j.acquisition.mu.Lock()
@@ -176,7 +199,7 @@ func (j *Joined) CheckLifetime(end time.Time) error {
 }
 
 func (j *Joined) Read(body []byte) (int, error) {
-	if j == nil || j.acquisition == nil || j.lane == nil {
+	if j == nil || j.acquisition == nil || !j.profilePresent() {
 		return 0, errors.New("route JOIN original stream unavailable")
 	}
 	if err := j.acquisition.current(); err != nil {
@@ -184,7 +207,12 @@ func (j *Joined) Read(body []byte) (int, error) {
 	}
 	var n int
 	var err error
-	if j.fund == nil {
+	if j.limited != nil {
+		if ferr := j.startLimitedFunding(); ferr != nil {
+			return 0, errors.Join(ferr, j.acquisition.current())
+		}
+		n, err = j.limited.Read(body)
+	} else if j.fund == nil {
 		n, err = j.lane.Read(body)
 	} else {
 		n, err = j.lane.ReadFunded(body, j.creditFundingReady, j.prepareTraffic)
@@ -196,7 +224,7 @@ func (j *Joined) Read(body []byte) (int, error) {
 }
 
 func (j *Joined) Write(body []byte) (int, error) {
-	if j == nil || j.acquisition == nil || j.lane == nil {
+	if j == nil || j.acquisition == nil || !j.profilePresent() {
 		return 0, errors.New("route JOIN original stream unavailable")
 	}
 	if err := j.acquisition.current(); err != nil {
@@ -204,7 +232,12 @@ func (j *Joined) Write(body []byte) (int, error) {
 	}
 	var n int
 	var err error
-	if j.fund == nil {
+	if j.limited != nil {
+		if ferr := j.fundLimited(); ferr != nil {
+			return 0, errors.Join(ferr, j.acquisition.current())
+		}
+		n, err = j.limited.Write(body)
+	} else if j.fund == nil {
 		n, err = j.lane.Write(body)
 	} else {
 		n, err = j.lane.WriteFunded(body, j.prepareTraffic)
@@ -218,6 +251,9 @@ func (j *Joined) RecordWriteLimit() int {
 	if j == nil {
 		return 0
 	}
+	if j.limited != nil {
+		return j.limited.RecordWriteLimit()
+	}
 	return j.lane.RecordWriteLimit()
 }
 
@@ -226,15 +262,21 @@ func (j *Joined) RetainTLSBatch() ([]byte, func(), error) {
 	if j == nil {
 		return nil, nil, net.ErrClosed
 	}
+	if j.limited != nil {
+		return j.limited.RetainTLSBatch()
+	}
 	return j.lane.RetainJoinBatch()
 }
 
 func (j *Joined) CloseWrite() error {
-	if j == nil || j.acquisition == nil || j.lane == nil {
+	if j == nil || j.acquisition == nil || !j.profilePresent() {
 		return errors.New("route JOIN original stream unavailable")
 	}
 	if err := j.acquisition.current(); err != nil {
 		return err
+	}
+	if j.limited != nil {
+		return errors.Join(j.limited.CloseWrite(), j.acquisition.current())
 	}
 	return errors.Join(j.lane.CloseWrite(), j.acquisition.current())
 }
@@ -279,18 +321,46 @@ func (j *Joined) MarkFailedRetirement() error {
 	}
 	return errors.New("route JOIN terminal disposition already selected")
 }
-func (j *Joined) LocalAddr() net.Addr                { return j.lane.LocalAddr() }
-func (j *Joined) RemoteAddr() net.Addr               { return j.lane.RemoteAddr() }
-func (j *Joined) SetDeadline(t time.Time) error      { return j.lane.SetDeadline(t) }
-func (j *Joined) SetReadDeadline(t time.Time) error  { return j.lane.SetReadDeadline(t) }
-func (j *Joined) SetWriteDeadline(t time.Time) error { return j.lane.SetWriteDeadline(t) }
+func (j *Joined) LocalAddr() net.Addr {
+	if j.limited != nil {
+		return j.limited.LocalAddr()
+	}
+	return j.lane.LocalAddr()
+}
+func (j *Joined) RemoteAddr() net.Addr {
+	if j.limited != nil {
+		return j.limited.RemoteAddr()
+	}
+	return j.lane.RemoteAddr()
+}
+func (j *Joined) SetDeadline(t time.Time) error {
+	if j.limited != nil {
+		return j.limited.SetDeadline(t)
+	}
+	return j.lane.SetDeadline(t)
+}
+func (j *Joined) SetReadDeadline(t time.Time) error {
+	if j.limited != nil {
+		return j.limited.SetReadDeadline(t)
+	}
+	return j.lane.SetReadDeadline(t)
+}
+func (j *Joined) SetWriteDeadline(t time.Time) error {
+	if j.limited != nil {
+		return j.limited.SetWriteDeadline(t)
+	}
+	return j.lane.SetWriteDeadline(t)
+}
 
 // InterruptIO interrupts only this original child. Already stopped framing
 // requires no new physical deadline operation; its retained failures still
 // belong to the subsequent joined cleanup result.
 func (j *Joined) InterruptIO() error {
-	if j == nil || j.acquisition == nil || j.lane == nil {
+	if j == nil || j.acquisition == nil || !j.profilePresent() {
 		return errors.New("route JOIN original stream unavailable")
+	}
+	if j.limited != nil {
+		return j.limited.InterruptIO()
 	}
 	return j.lane.InterruptIO()
 }
@@ -317,6 +387,10 @@ func (j *Joined) CleanupResult() (error, bool) {
 // Synchronous effect seal contains no I/O or waits. The watcher then interrupts
 // and joins the already selected writer; scheduling it is not revocation.
 func (j *Joined) seal() {
+	if j.limited != nil {
+		j.limited.Seal()
+		return
+	}
 	j.lane.Seal()
 }
 
@@ -325,6 +399,26 @@ func (j *Joined) closePhysical() error {
 		j.stopOnce.Do(func() { close(j.retiring) })
 		<-j.watcherDone
 		funding := j.joinFunding()
+		if j.limited != nil {
+			terminal := j.terminal
+			if terminal == nil || onlyEOF(terminal) {
+				terminal = nil
+			}
+			parent := j.parent.CloseParent()
+			parentCleanup, complete := j.parent.ParentCleanupResult()
+			if !complete {
+				parentCleanup = errors.Join(parentCleanup, errors.New("original JOIN parent cleanup did not join"))
+			}
+			j.cleanup = errors.Join(j.limited.CleanupResult(), parentCleanup)
+			if terminal != nil {
+				terminal = fmt.Errorf("JOIN terminal retirement: %w", terminal)
+			}
+			if parent != nil {
+				parent = fmt.Errorf("JOIN parent retirement: %w", parent)
+			}
+			j.result = errors.Join(terminal, parent, funding)
+			return
+		}
 		if j.terminal == nil {
 			// Sending local CLOSE does not prove the pair's opposite writer
 			// joined. Read its authenticated terminal before retiring the lower
@@ -351,6 +445,29 @@ func (j *Joined) closePhysical() error {
 	return j.result
 }
 
+func onlyEOF(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() []error }:
+		children := e.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !onlyEOF(child) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return onlyEOF(e.Unwrap())
+	default:
+		return err == io.EOF
+	}
+}
+
 func (j *Joined) watch(caller context.Context) {
 	defer close(j.watcherDone)
 	select {
@@ -361,6 +478,14 @@ func (j *Joined) watch(caller context.Context) {
 	// Seal writes and interrupt/join any selected writer before terminal output.
 	// Selection and a failed-retirement marker have one atomic ordering.
 	// A later marker cannot claim to change a terminal already being written.
+	if j.limited != nil {
+		if j.retirementDisposition.Swap(retirementSelected) == retirementFailed {
+			j.terminal = j.limited.Close()
+		} else {
+			j.terminal = j.limited.CloseGraceful(framing.MinDeadline(j.end, time.Now().Add(time.Second)))
+		}
+		return
+	}
 	if j.retirementDisposition.Swap(retirementSelected) == retirementFailed {
 		j.terminal = j.lane.CloseRefused()
 	} else {

@@ -83,6 +83,7 @@ type joinInvocation struct {
 	nodeLifetime
 	config     JoinConfig
 	credential *joinCredential
+	binding    receiving.Receiver
 }
 
 // ListenJoin joins every rejected original startup. It cannot adopt a
@@ -146,6 +147,7 @@ func listenJoin(ctx context.Context, config JoinConfig, retained bool) (_ *Join,
 		return nil, err
 	}
 	binding := receivingBinding(view, m)
+	f.binding = binding
 	if err := f.openReceiving(retained, binding); err != nil {
 		return nil, err
 	}
@@ -208,7 +210,7 @@ func (f *joinInvocation) admit(ctx context.Context, c receiver.Channel, raw []by
 	if err != nil || !(class == admission.ForwardClass && c.Hello.Purpose == ardp.PurposeDataJoin) {
 		return receiving.Grant{}, errors.New("original Join purpose differs")
 	}
-	return f.acceptWithReservation(ctx, class, raw, c, f.config.Work, f.config.Termination)
+	return f.admitJoin(ctx, class, c, raw)
 }
 
 func startJoin(ctx context.Context, authority role.Authority, plan nodeplan.JoinPlan, retained bool) (RuntimeInvocation, error) {

@@ -113,6 +113,7 @@ func networkFixtureImport(source, dependency, local string, localImport bool) im
 			"internal/domain/node/runtime/forwarding_refill_native_linux_test.go",
 			"internal/domain/node/receive/descriptor_retirement_linux_test.go",
 			"internal/domain/node/receive/join_fixture_linux_test.go",
+			"internal/domain/node/receive/join_s_unix_test.go",
 			"internal/domain/node/receive/issuer_control_linux_test.go",
 			"internal/domain/node/receive/receiver_fixture_linux_test.go",
 			"tests/e2e/endpoint/launch_sources_linux.go",

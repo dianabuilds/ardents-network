@@ -59,6 +59,7 @@ func (h *LimitedJoin) writeLimited() error {
 		}
 		if out.PhysicalFailure() != nil {
 			h.err = errors.Join(h.err, out.PhysicalFailure())
+			h.physicalErr = errors.Join(h.physicalErr, out.PhysicalFailure())
 		}
 		if kind == ardp.KindAdmit && err == nil {
 			err = h.refillLive()
@@ -102,8 +103,10 @@ func (h *LimitedJoin) completeLimited(kind uint8, n int) {
 		}
 	case ardp.KindEOF:
 		h.sendEOF = true
+		h.changedLocked()
 	case ardp.KindClose:
 		h.closing = true
+		h.changedLocked()
 	default:
 		return
 	}
@@ -122,6 +125,7 @@ func (h *LimitedJoin) selectLimited() ([]byte, error) {
 	raw, err := h.nextLimited()
 	if errors.Is(err, ErrJoinCapacity) {
 		h.exhausted, h.closing = true, true
+		h.changedLocked()
 		raw, err = ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{2}})
 	}
 	if err != nil || raw == nil {

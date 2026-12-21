@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
 
 // The serving edition retains its original selected-output accounting.
@@ -47,3 +49,7 @@ func (relayInput) publish(int)                                {}
 func (relayInput) take(_ int, width int) int                  { return width }
 func (relayInput) retire(*Session)                            {}
 func (*Lane) relayBodies(io.Reader) (bool, error)             { return false, nil }
+
+func (*Lane) PreserveWholeWrites() {}
+
+func (joinCapacity) parentControlOutput(*Lane, ardp.Frame) bool { return false }

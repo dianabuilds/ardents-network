@@ -24,6 +24,7 @@ type admissionRetirement struct {
 	registration   *introduction.Capacity
 	joinQueues     *framing.Budget
 	join           *pairing.Capacity
+	joinProfile    joinProfile
 	forwarding     *framing.ForwardingReceive
 	issuerTerminal func() error
 }
@@ -182,10 +183,14 @@ func (o *admissionRetirement) finish() error {
 			pending = append(pending, r)
 		}
 	}
+	cleanup := o.joinProfile.drain()
 	o.mu.Unlock()
 	var err error
 	for _, r := range pending {
 		err = errors.Join(err, r.request())
+	}
+	for _, run := range cleanup {
+		err = errors.Join(err, run())
 	}
 	return err
 }

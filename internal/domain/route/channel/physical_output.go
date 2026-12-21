@@ -480,7 +480,7 @@ retry:
 	// expiring it inside TLS can poison a healthy multiplexed parent.
 	joinRequest := data && l.joinRequestOutput
 	creditGrant := f.Kind == ardp.KindCredit || f.Kind == ardp.KindForwardingCredit
-	control := s.joins.setupLane(l) || creditGrant || f.Kind == ardp.KindEOF || l.controlOutput != 0 || joinRequest || nested && f.Kind == ardp.KindClose
+	control := s.joins.setupLane(l) || creditGrant || f.Kind == ardp.KindEOF || l.controlOutput != 0 || joinRequest || s.joins.parentControlOutput(l, f) || nested && f.Kind == ardp.KindClose
 	s.activeControl = control
 	s.activeEnd = end
 	s.activeDeadline = &outputDeadline{lane: l, end: end, cutoff: end}

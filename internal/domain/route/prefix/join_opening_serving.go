@@ -16,6 +16,8 @@ type joinPreparation struct {
 	joined *framing.Session // Set before publishing the exact authenticated JOIN.
 }
 
+func (*JoinChannel) limitedJoin() bool { return false }
+
 // Even a failed opening returns its exact partial setup for joined retirement.
 // Its caller retains that physical result before completing the acquisition's
 // opening, so concurrent Close cannot lose a late setup failure.

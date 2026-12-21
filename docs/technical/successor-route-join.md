@@ -433,9 +433,16 @@ before an Endpoint opens a dependent lane. `Acquisition.Join` calls
 `presentRoleLane`. The serving build keeps its control hold here and
 its negotiated receive reservation after presentation. Its preparation
 holds only the original joined Session. The extra side and Stock fields
-exist only in the isolated build. Even a successful
-isolated reservation returns an explicit edition refusal before OPEN.
-There is no fallback to the serving handshake.
+exist only in the isolated build. After the classified reservation the
+isolated Prefix opens the dependent lane with `ReserveJoinTarget` and
+`OpenTarget`, completes the pinned data-JOIN role TLS (`OpenJoinRole`),
+presents the role through `presentPrefixRole`, and binds the secured stream
+to its dedicated reservation (`BindNested`). `PrepareLimitedJoin` then hands
+that already admitted stream to `OpenLimitedJoin` for the initial paid
+exchange. The JOIN and Stock reservations follow the original Source/Prefix
+generation, not the one-shot setup context, so later setup and replenishment
+remain covered until physical join. There is no fallback to the serving
+handshake.
 
 Each reservation binds the actual Interior Session to the Entry child
 that carries it. Under the side, Interior and Entry locks, reserve both
@@ -472,9 +479,12 @@ the ordinary ID floor, physical OPEN and credit announcement. Under both parent
 locks Channel attaches one prepaid slot to the actual child before exposing its
 implicit credit. Both slots, including the unused dedicated slot, remain charged
 until the attempt's physical borrowers finish. A failed preallocation check
-consumes no ID. The serving Prefix still owns recipient selection, original
-authority, peer edition evidence and presentation. This local transfer does
-not enable that path.
+consumes no ID. The isolated Prefix performs recipient selection, role
+authority observation, pinned data-JOIN TLS and presentation through
+`OpenTarget`, `OpenJoinRole` and `presentPrefixRole`, then binds the secured
+stream. The serving Prefix keeps its separate recipient selection, peer
+edition evidence and presentation. The profile split does not enable the
+serving path to use the isolated reservation.
 
 Admission and final handoff check the new maximum on each account against
 both 16 MiB and gross remaining allowance, alongside live obligations and
@@ -888,10 +898,14 @@ tokens. An uncertain Hosting write retains its original coverage and reference
 without installing its increment or returning its presentation. The isolated
 model cases below supply local inputs at component boundaries; these genuine
 T4.7 cases compose original owners in the `join_limits` profile only. The
-tagged Prefix still refuses before a dependent OPEN; the tagged Receiver
-implements the isolated join editions and Node Carrier exchange below.
-Neither establishes S launch evidence, a live installed Stock, a full
-connection, installed memory or Carrier qualification.
+tagged Prefix now completes the dependent OPEN and role presentation, the
+tagged Receiver reserves the initial JOIN capacity before any token read and
+serves the bounded role stream, and the tagged Node runtime admits the
+initial pair through `AcceptJoin` and retains its `JoinRefill` until the
+channel lifecycle cleanup. The loopback scenario below exercises that whole
+chain, including the Node Carrier exchange. It still establishes no serving
+or installed consumer, full Service Connection, installed memory or Carrier
+qualification.
 
 The isolated Connection component under `connection_limits` separately owns
 the ADR-0143 Connection v4 wire edition and bounded record actors
@@ -991,8 +1005,54 @@ of a ready Carrier or forwarding any bytes. These cases are
 `TestJoinLimitForwardDerivesRestrictionByteFromAdmission` and
 `TestJoinLimitRestrictedNodeOpenBindsBeforeTLS`.
 
-This S edition still has no serving consumer, installed Stock, full connection,
-installed memory or Carrier qualification; A remains the only serving edition.
+The isolated S loopback composition below carries real protected traffic
+through the local development roles with genuine Stock, Admission and Hosting.
+This S edition still has no serving or installed consumer, installed
+qualification, full Service Connection, installed memory measurement or
+Carrier qualification; A remains the only serving edition.
+
+### First isolated S loopback exchange
+
+`TestSJoinLoopbackTransfer` and `TestSJoinSustainedRefill` in
+[`internal/domain/node/receive/join_s_unix_test.go`](../../internal/domain/node/receive/join_s_unix_test.go)
+start the genuine Node compositions for eight Forwarding duties and two
+Rendezvous JOIN duties on loopback TCP/TLS, open two original holders through
+`session.OpenJoinContext` with real Stock, Admission, Hosting and selection
+roots, pair both sides at the rendezvous, check each original
+source/responder binding, and exchange protected bytes in both directions.
+The first test carries 96 KiB per direction; the sustained one carries 26 MiB
+per direction (more than 48 MiB combined on each side, with 64 MiB provider
+work), crossing several 16 MiB watermarks and completing multiple paid
+ADMIT/ACCEPT refills on the dedicated JOIN account and both enclosing
+Forwarding parents before closing streams, Prefixes, contexts and nodes.
+
+The local chain preserves each enclosing role TLS record as one ARDP frame:
+the receiving node-carrier lane enables `PreserveWholeWrites` for Forwarding
+and data-JOIN roles, and the accepted JOIN role stream and holder side bound
+TLS writes to `JoinPieceBytes` (16,256 B), so each record fits the enclosing
+S Entry/Interior BYTES limits. At Entry level, the enclosing Interior
+session's own service frames pass as ordinary session traffic rather than
+JOIN data: the wrapped zero-body EOF (54 B), a two-byte TLS alert record
+(40 B), the interior's lane-zero refill ADMIT (409 B) and its matching ACCEPT
+(59 B). The profile hook `parentControlOutput` marks that parent ADMIT as
+control for output classification and returns false in the serving build.
+
+Graceful isolated termination uses `Seal` to deny new external writes and
+refill preparation without I/O, `CloseGraceful` to emit CLOSE(0) after
+preceding writes without waiting for opposite EOFs and wait within a bound for
+the pair reply, and `CleanupResult` to retain only actual owned physical
+failures after `Wait` joins. EOF-only terminal errors are filtered from the
+joined close result, while peer CLOSE(0) evidence remains bound to the
+original stream by `CheckOwner`. Replenishment of the enclosing Forwarding
+parents runs from `Joined.startLimitedFunding` on Read and is awaited by
+`fundLimited` before Write; `JoinChannel.TrafficReady` observes both parents'
+16 MiB watermark (and the joined account when present), and `FundTraffic`
+replenishes the parents while the dedicated JOIN level refills itself through
+its lane-zero ADMIT/ACCEPT. A local `RefillShortage` from that JOIN-level
+refill is treated as temporary by the parent funding path. The receiving
+composition reserves `pairing.InitialCapacity` before reading or spending any
+token, serves `ServeLimited`, and drains cleanup registered for the exact
+channel after the pair and its original join.
 
 ## Isolated accounting model
 

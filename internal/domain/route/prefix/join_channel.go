@@ -137,21 +137,26 @@ const joinRefillThreshold = 16 << 20
 // without starting funding. Read uses this same policy for CREDIT. Payload
 // admission belongs to the writer and checks the wire charge at every level.
 func (t *JoinChannel) TrafficReady() bool {
-	if t == nil || t.prefix == nil || t.joined == nil || t.hello.Purpose != ardp.PurposeDataJoin {
+	if t == nil || t.prefix == nil || (t.joined == nil && !t.limitedJoin()) || t.hello.Purpose != ardp.PurposeDataJoin {
 		return false
 	}
 	p := t.prefix
-	return p.config.HoldRefill == nil || (p.entry.HasRemaining(joinRefillThreshold) &&
-		p.interior.HasRemaining(joinRefillThreshold) && t.joined.HasRemaining(joinRefillThreshold))
+	ready := p.entry.HasRemaining(joinRefillThreshold) && p.interior.HasRemaining(joinRefillThreshold)
+	if t.joined != nil {
+		ready = ready && t.joined.HasRemaining(joinRefillThreshold)
+	}
+	return p.config.HoldRefill == nil || ready
 }
 
 // FundTraffic replenishes only the original active JOIN or its forwarding
 // parents after actual use. The outer parent covers the local interface bytes
 // for the nested channels. The receiving roles each admit their own resource.
+// The isolated limited JOIN replenishes its own dedicated account internally;
+// this path keeps its enclosing Entry and Interior parents funded.
 func (t *JoinChannel) FundTraffic(ctx context.Context) error {
 	joined := t.joined
 	p := t.prefix
-	if p == nil || joined == nil || ctx == nil || t.hello.Purpose != ardp.PurposeDataJoin {
+	if p == nil || joined == nil && !t.limitedJoin() || ctx == nil || t.hello.Purpose != ardp.PurposeDataJoin {
 		return errors.New("original JOIN funding unavailable")
 	}
 	if t.TrafficReady() {
@@ -167,7 +172,7 @@ func (t *JoinChannel) FundTraffic(ctx context.Context) error {
 			return err
 		}
 	}
-	if joined.HasRemaining(joinRefillThreshold) {
+	if joined == nil || joined.HasRemaining(joinRefillThreshold) {
 		return nil
 	}
 	if err := p.originalCurrent(nil); err != nil {

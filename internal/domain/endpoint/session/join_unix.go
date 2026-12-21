@@ -11,7 +11,6 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/admission/stock"
 	"github.com/dianabuilds/ardents-network/internal/domain/endpoint/funding"
-	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	routejoin "github.com/dianabuilds/ardents-network/internal/domain/route/join"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/selection"
 )
@@ -82,13 +81,7 @@ func OpenJoinContext(ctx context.Context, plan funding.Plan, authority funding.A
 			}
 			return reservation.ReleaseJoined, reservation.HoldRefill, nil
 		},
-		Present: func(caller context.Context, hello ardp.Hello) ([]byte, error) {
-			presentation := stock.Presentation{NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration, StateDigest: hello.StateDigest, ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID, RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline}
-			if err := authority.Presentation(presentation); err != nil {
-				return nil, err
-			}
-			return holder.Take(caller, presentation, 2)
-		},
+		Present: joinPresenter(authority, holder),
 	})
 	if err != nil {
 		return JoinContext{}, err

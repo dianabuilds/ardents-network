@@ -4,6 +4,7 @@ package prefix
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
 
 type openingRecorder struct {
@@ -25,6 +27,8 @@ func (c *openingRecorder) Write(b []byte) (int, error) {
 	c.writes.Add(1)
 	return len(b), nil
 }
+
+var errPreOpenObservation = errors.New("pre-OPEN authority observation")
 
 // Use real Session.Open to create the existing Forwarding child. No
 // opening below can obtain role authority or present a private token.
@@ -63,7 +67,7 @@ func limitedPrefix(t *testing.T, source *Prefix) *Prefix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.interior = setup(p.child)
+	p.interior = setup(retainedTLSInterior(t, p.child, end))
 	before := rec.writes.Load()
 	t.Cleanup(func() {
 		if rec.writes.Load() != before {
@@ -71,11 +75,58 @@ func limitedPrefix(t *testing.T, source *Prefix) *Prefix {
 		}
 	})
 	p.config.Current = func() (network.RuntimeView, error) {
-		t.Error("passed the pre-OPEN boundary")
-		return network.RuntimeView{}, net.ErrClosed
+		return network.RuntimeView{}, errPreOpenObservation
 	}
 	p.config.Present = func(context.Context, ardp.Hello) ([]byte, error) { t.Error("presented"); return nil, net.ErrClosed }
 	return p
+}
+
+// laneTLSConn supplies the authentic established TLS record capacity to the
+// interior Session while keeping the original framing Lane as its lower chain.
+// It carries only the test handshake and grants no observation or authority.
+type laneTLSConn struct {
+	net.Conn
+	lane *framing.Lane
+}
+
+func (c *laneTLSConn) NetConn() net.Conn { return c.lane }
+
+func retainedTLSInterior(t *testing.T, lane *framing.Lane, end time.Time) net.Conn {
+	t.Helper()
+	certificate, pinned := roleLaneCertificate(t)
+	local, remote := net.Pipe()
+	server := tls.Server(remote, transport.RoleServerTLS(certificate))
+	accepted := make(chan error, 1)
+	go func() {
+		err := server.SetDeadline(end)
+		if err == nil {
+			err = server.Handshake()
+		}
+		if err == nil {
+			err = server.SetDeadline(time.Time{})
+		}
+		accepted <- err
+	}()
+	client := tls.Client(&laneTLSConn{Conn: local, lane: lane}, transport.RoleClientTLS(pinned))
+	if err := client.SetDeadline(end); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Handshake(); err != nil {
+		t.Fatal("interior TLS handshake", err)
+	}
+	if err := client.SetDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-accepted; err != nil {
+		t.Fatal("interior TLS peer handshake", err)
+	}
+	t.Cleanup(func() {
+		_ = client.Close()
+		_ = server.Close()
+		_ = local.Close()
+		_ = remote.Close()
+	})
+	return transport.Retain(client)
 }
 
 func checkFreeQueue(t *testing.T, p *Prefix, used uint64) {
@@ -90,16 +141,20 @@ func checkFreeQueue(t *testing.T, p *Prefix, used uint64) {
 	release()
 }
 
+// Refusals before the first dependent OPEN return every original resource.
+// After a successful reserve the isolated profile observes role authority
+// before emitting anything; this fixture refuses that observation, so no OPEN
+// or presentation may escape and CloseSetup releases the original reservation.
 func TestJoinLimitBeforeOpen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		source := limitedPrefix(t, nil)
 		p := limitedPrefix(t, source)
 		b := &JoinBorrow{source: source, responder: p}
 		ctx := t.Context()
-		end := time.Now().Add(time.Second * 20)
+		end := time.Now().Add(time.Second * 20).UTC().Truncate(time.Second)
 		attempt := func(caller context.Context, want error) *JoinChannel {
 			t.Helper()
-			terminal, side, err := b.OpenChannel(ctx, caller, network.RetainedDuty{}, end, end)
+			terminal, side, err := b.OpenChannel(ctx, caller, network.RetainedDuty{NodeID: [32]byte{9}, RecordGeneration: 1}, end, end)
 			if !errors.Is(err, want) || terminal == nil || terminal.parent != nil || side != 2 {
 				t.Fatal("pre-OPEN", side, err)
 			}
@@ -122,14 +177,15 @@ func TestJoinLimitBeforeOpen(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Hold two successful resource preparations at the edition barrier.
+		// Hold two successful classified reservations. Authority observation
+		// still refuses before OpenTarget emits the dependent OPEN.
 		// The third must fail earlier and return no lane or presentation.
-		a := attempt(ctx, errJoinEditionUnavailable)
-		b2 := attempt(ctx, errJoinEditionUnavailable)
+		a := attempt(ctx, errPreOpenObservation)
+		b2 := attempt(ctx, errPreOpenObservation)
 		if err := attempt(ctx, framing.ErrJoinCapacity).CloseSetup(); err != nil {
 			t.Fatal(err)
 		}
-		checkFreeQueue(t, p, 3915952)
+		checkFreeQueue(t, p, 3977788)
 		checkFreeQueue(t, source, 3465360)
 		for _, h := range []*JoinChannel{a, b2} {
 			w, err := h.side.SelectSend(1)
@@ -156,12 +212,16 @@ func TestJoinLimitBeforeOpen(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		replacement := attempt(ctx, errJoinEditionUnavailable)
 		if err := a.CloseSetup(); err != nil {
 			t.Fatal(err)
 		}
-		checkFreeQueue(t, p, 3915952)
-		if err := errors.Join(b2.CloseSetup(), replacement.CloseSetup()); err != nil {
+		if err := b2.CloseSetup(); err != nil {
+			t.Fatal(err)
+		}
+		checkFreeQueue(t, p, 3178496)
+		checkFreeQueue(t, source, 3178496)
+		replacement := attempt(ctx, errPreOpenObservation)
+		if err := replacement.CloseSetup(); err != nil {
 			t.Fatal(err)
 		}
 		checkFreeQueue(t, p, 3178496)

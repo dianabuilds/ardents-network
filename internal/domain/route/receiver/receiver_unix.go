@@ -502,6 +502,11 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 				return err
 			}
 		}
+		if opened.Purpose == uint8(ardp.PurposeForwarding) || opened.Purpose == uint8(ardp.PurposeDataJoin) {
+			// An isolated JOIN path observes each enclosing role TLS record as
+			// one frame; preserve that boundary across the node carrier lane.
+			l.PreserveWholeWrites()
+		}
 		accept := roletls.AcceptRole
 		if opened.Purpose == uint8(ardp.PurposeDataJoin) {
 			accept = roletls.AcceptJoinRole
@@ -513,7 +518,14 @@ func (r *Receiver) serveOuter(ctx context.Context, accepted transport.ClosedShar
 		if err := l.BeginRole(); err != nil {
 			return errors.Join(err, secured.Close())
 		}
-		return r.serveRole(ctx, transport.Retain(secured), l, &opened, bootstrapClaim)
+		stream := transport.Retain(secured)
+		if opened.Purpose == uint8(ardp.PurposeDataJoin) {
+			stream, err = retainJoinRoleStream(secured)
+			if err != nil {
+				return errors.Join(err, secured.Close())
+			}
+		}
+		return r.serveRole(ctx, stream, l, &opened, bootstrapClaim)
 	}})
 	s.ChargeCarrierSetup(nodeCarrierSetupBytes())
 	defer r.trackAcceptedSession(s)()
@@ -718,7 +730,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		for i := len(additions) - 1; i >= 0; i-- {
 			additionalErr = errors.Join(additionalErr, additions[i].Release())
 		}
-		releaseErr := errors.Join(additionalErr, capacity.finish(), grant.Release())
+		releaseErr := errors.Join(additionalErr, capacity.finish(), grant.Release(), releaseJoinAdmission(capacity))
 		r.record(releaseErr)
 		result = errors.Join(result, releaseErr)
 		if releaseIssuer != nil {
@@ -738,6 +750,9 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		if err := conn.SetDeadline(h.Deadline); err != nil {
 			return err
 		}
+	}
+	if err := prepareJoinAdmission(wait, h, capacity); err != nil {
+		return err
 	}
 	first, paidWindow, err := readAdmissionFrame(wait, conn, r.config.Authority, start, bootstrapClaim != nil)
 	if err != nil {
@@ -855,7 +870,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		if outer == nil {
 			return errors.New("route JOIN original lane unavailable")
 		}
-		return r.joins.Serve(ctx, conn, h, grant.Allowance().Bytes(), check, capacity.join, outer.InterruptIO, refill)
+		return r.serveJoin(ctx, conn, h, grant.Allowance().Bytes(), check, capacity, outer.InterruptIO, refill)
 	}
 	handlers := framing.Handlers{Relay: true, Open: func(ctx context.Context, l *framing.Lane, body []byte) error {
 		return r.forward(ctx, l, h, body, ardp.OrdinaryChild)
