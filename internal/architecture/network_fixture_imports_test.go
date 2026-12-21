@@ -17,6 +17,14 @@ func networkFixtureImport(source, dependency, local string, localImport bool) im
 			return importDenied
 		}
 	}
+	if localImport && source == "internal/domain/node/admission/join_paid_fixture_test.go" {
+		if local == "tests/networkfixture" || local == "tests/epochfixture/network" {
+			return importAllowed
+		}
+	}
+	if localImport && source == "internal/domain/node/admission/join_paid_negative_test.go" && local == "tests/epochfixture/network" {
+		return importAllowed
+	}
 	if localImport && source == "internal/domain/node/runtime/reservation_return_unix_test.go" {
 		switch local {
 		case "internal/domain/admission", "internal/domain/admission/receiving", "internal/domain/hosting",

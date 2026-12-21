@@ -35,9 +35,12 @@ The profile exercises decoded records only and grants no serving or
 installed qualification.
 
 `make join-limits-check` runs vet and short tests with `-tags join_limits`
-for Route ARDP, channel, transport, Prefix, holder JOIN, receiving pairing
-and Receiver in quick-check and check-core.
+for Route ARDP, channel, transport, Prefix, holder JOIN, receiving pairing,
+Receiver and the `internal/domain/node/admission` genuine owner composition
+in quick-check and check-core.
 The full check-core also runs those packages with the tag and race detector.
+The genuine composition tests run on Linux and macOS and are excluded by their
+file build tag on Windows.
 The tagged serving Prefix stops before a dependent OPEN even after successful
 local reservation. Run `go test -race -tags join_limits -count=10 -run '^TestJoinLimit' ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/receiver ./internal/domain/route/join/pairing`
 for the isolated cases. The multiplexed Receiver relay tests run on Linux and
@@ -154,6 +157,31 @@ return the receiver's ADMIT write before and after CLOSE(2). Check for
 the same exhaustion, charges of 304,524 and 304,875 B and joined release.
 `TestJoinLimitRefillCrossedClose` also checks that cancellation, expiry
 and write failure preserve exhaustion while preventing late credit.
+The `internal/domain/node/admission` genuine composition runs the same Route
+pair with the original durable Stock owner, receiving Admission and Hosting
+budget. `TestJoinPaidRefillCycle` and `TestJoinPaidRefillNestedTLS` check two
+sequential paid replenishments per side and direction on pipes and both nested
+TLS levels, with exact tokens, ADMIT and ACCEPT frames, Hosting reservations,
+debited bytes and returned queue capacity. The nested case also checks every
+Interior and Entry debit, more than twelve holder control cycles, twelve-slot
+peaks, 8 KiB busy coverage and the 16 KiB floor.
+`TestJoinPaidPresentationControls` and `TestJoinPaidOwnerCustody` check the
+bound presentation controls, durable Stock marking, rejection of a replay,
+wrong token or invalid balance before reserve, exactly one spend, one grant
+increment and one return. `TestJoinPaidStockReopen` and
+`TestJoinPaidDurableRootsReopen` verify that reopening durable roots preserves
+spent tokens, Hosting reservations and their references.
+`TestJoinPaidProviderRefusal`, `TestJoinPaidTokenAndBalanceRejections`,
+`TestJoinPaidAuthorityChangeStopsExchange`, `TestJoinPaidHeldAndPartialAdmit`
+and `TestJoinPaidHostingUncertainWrite` cover provider capacity refusal,
+wrong, replayed and malformed refill replies, authority change during I/O,
+held or partial physical ADMIT writes and an uncertain Hosting write; each
+keeps already charged bytes, the first increment and the independent error,
+spends each presentation at most once and returns every reservation.
+`TestJoinPaidEarlyGrantAndCapacityRelease` holds Grant and capacity release
+until join, and `TestJoinPaidExhaustionAfterSuccess` retains definitive
+shortage without retry, CLOSE(2) and the reduced extension after successful
+refills.
 A separate Session exchange checks intervening debits, matching ACCEPT and unsolicited
 responses without genuine token presentation. See the [isolated transfer
 boundary](../technical/successor-route-join.md#isolated-transfer-after-pairing).

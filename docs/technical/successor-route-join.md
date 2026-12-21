@@ -842,13 +842,44 @@ peaks bounded by twelve slots, busy coverage at most 8 KiB and the protected
 16 KiB floor, while every JOIN, Interior and Entry debit and returned
 reservation matches the actual frames.
 
-The inputs to presentation and receiving are local test data. Durable
-marking, verification, provider reservation, spend and Grant custody stay
-with their original owners. These cases establish framing and accounting
-on pipes and nested TLS only. The tagged Prefix still refuses before a
-dependent OPEN and Receiver serves A. No S launch evidence, live Stock,
-full connection, installed memory or Carrier qualification follows from
-this exchange.
+The `join_limits` genuine composition in
+`internal/domain/node/admission/join_paid_refill.go` connects that Route pair
+to the original Stock owner, receiving Admission and Hosting budget.
+`JoinPresentation` binds one original Stock presentation to the exact data
+JOIN hello and lets the holder mark it durably before returning a token; only
+a definitive local empty shortage before consumption becomes
+`channel.RefillShortage`. `AcceptJoin` reserves initial Hosting work and
+termination before the receiving owner spends the class-2 right, and holds the
+original Hosting reservation on Route capacity until physical join.
+`JoinRefill` reserves the full additional provider work against that original
+reservation, verifies and spends once through the receiving owner and keeps the
+added coverage until the pair physically joins. A refused attempt returns its
+unused addition once; an exposed addition returns once through Route capacity
+after joined release.
+
+`TestJoinPaidRefillCycle` and `TestJoinPaidRefillNestedTLS` drive two
+sequential paid replenishments per side in both directions, on pipes and both
+nested TLS layers, with genuine durable receiving and Stock roots, Hosting
+reservations, exact ADMIT tokens, `Wait`, charged and wire bytes, at most one
+live presentation per account, twelve-slot peaks, 8 KiB busy coverage, the
+16 KiB floor and more than twelve control cycles.
+`TestJoinPaidPresentationControls`, `TestJoinPaidOwnerCustody`,
+`TestJoinPaidStockReopen`, `TestJoinPaidAuthorityChangeStopsExchange`,
+`TestJoinPaidProviderRefusal`, `TestJoinPaidTokenAndBalanceRejections`,
+`TestJoinPaidEarlyGrantAndCapacityRelease`, `TestJoinPaidHeldAndPartialAdmit`,
+`TestJoinPaidExhaustionAfterSuccess`, `TestJoinPaidDurableRootsReopen` and
+`TestJoinPaidHostingUncertainWrite` cover bound-right controls, durable
+marking and reopen, owner custody and single return, authority change during
+I/O, provider refusal, wrong or replayed tokens and balances, early Grant or
+capacity release, held and partial ADMIT writes, retained shortage after
+success, reopened durable roots and an uncertain provider write. Stock reopen
+does not restore a spent permission or its tokens. An uncertain Hosting write
+retains its original coverage and reference without returning it. The isolated
+model cases below supply local inputs at component boundaries; these genuine
+T4.7 cases compose original owners in the `join_limits` profile only. The
+tagged Prefix still refuses before a dependent OPEN and Receiver serves A.
+Neither establishes S launch evidence, a live installed Stock, a full
+connection, installed memory or Carrier qualification.
 
 ## Isolated accounting model
 

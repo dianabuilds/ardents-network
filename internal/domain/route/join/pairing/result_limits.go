@@ -26,11 +26,134 @@ var errInitialCover = errors.New("initial JOIN pair coverage unavailable")
 
 // InitialCapacity owns one original frame reservation through physical join.
 // A premature return request cannot free an active reader or writer.
+// Additional Hosting returns are fixed-size entries requested by their
+// original owner and executed exactly once only after physical join.
 type InitialCapacity struct {
-	self                     *InitialCapacity
-	mu                       sync.Mutex
-	frames                   *Capacity
-	active, taken, returning bool
+	self           *InitialCapacity
+	mu             sync.Mutex
+	releaseMu      sync.Mutex
+	frames         *Capacity
+	active, taken  bool
+	returning      bool
+	admitted       bool
+	joinedDone     bool
+	framesReleased bool
+	holds          [4]*capacityReturn
+	holdCount      uint8
+}
+
+type capacityReturn struct {
+	owner     *InitialCapacity
+	release   func() error
+	requested bool
+	once      sync.Once
+	err       error
+}
+
+func (r *capacityReturn) request() error {
+	r.owner.mu.Lock()
+	r.requested = true
+	joined := r.owner.joinedDone
+	r.owner.mu.Unlock()
+	if !joined {
+		return nil
+	}
+	return r.run()
+}
+
+func (r *capacityReturn) run() error {
+	r.owner.releaseMu.Lock()
+	defer r.owner.releaseMu.Unlock()
+	r.once.Do(func() { r.err = r.release() })
+	return r.err
+}
+
+func (c *InitialCapacity) hold(release func() error, refill bool) (func() error, error) {
+	if c == nil || c.self != c || release == nil {
+		return release, errors.New("route JOIN capacity lifetime absent")
+	}
+	c.mu.Lock()
+	if refill {
+		if !c.active || c.joinedDone {
+			c.mu.Unlock()
+			return release, errors.New("route JOIN refill requires original admission")
+		}
+	} else if c.taken || c.returning || c.admitted || c.joinedDone {
+		c.mu.Unlock()
+		return release, errors.New("route JOIN admission capacity unavailable")
+	}
+	if c.holdCount == uint8(len(c.holds)) {
+		c.mu.Unlock()
+		return release, errors.New("route JOIN hold capacity unavailable")
+	}
+	r := &capacityReturn{owner: c, release: release}
+	c.holds[c.holdCount] = r
+	c.holdCount++
+	if !refill {
+		c.admitted = true
+	}
+	c.mu.Unlock()
+	return r.request, nil
+}
+
+// CheckAdmission requires the original unused capacity before a receiver
+// reserves provider work for its initial admission spend. One exact original
+// capacity cannot authorize a second initial admission.
+func (c *InitialCapacity) CheckAdmission() error {
+	if c == nil || c.self != c {
+		return errors.New("route JOIN admission capacity unavailable")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.taken || c.returning || c.admitted || c.joinedDone {
+		return errors.New("route JOIN admission capacity unavailable")
+	}
+	return nil
+}
+
+// CheckRefill requires the live admitted pair before provider reservation
+// and before any refill spend. A pending return request does not free it.
+func (c *InitialCapacity) CheckRefill() error {
+	if c == nil || c.self != c {
+		return errors.New("route JOIN refill capacity unavailable")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.active || c.joinedDone {
+		return errors.New("route JOIN refill requires original admission")
+	}
+	return nil
+}
+
+// HoldReservation keeps the original Hosting return until physical join.
+func (c *InitialCapacity) HoldReservation(release func() error) (func() error, error) {
+	return c.hold(release, false)
+}
+
+// HoldRefill keeps an additional Hosting return until the live pair joins.
+func (c *InitialCapacity) HoldRefill(release func() error) (func() error, error) {
+	return c.hold(release, true)
+}
+
+func (c *InitialCapacity) requestedReturns() []*capacityReturn {
+	var pending []*capacityReturn
+	for i := int(c.holdCount) - 1; i >= 0; i-- {
+		if r := c.holds[i]; r != nil && r.requested {
+			pending = append(pending, r)
+		}
+	}
+	return pending
+}
+
+func (c *InitialCapacity) finishReturns(pending []*capacityReturn) error {
+	c.releaseMu.Lock()
+	defer c.releaseMu.Unlock()
+	var err error
+	for _, r := range pending {
+		r.once.Do(func() { r.err = r.release() })
+		err = errors.Join(err, r.err)
+	}
+	return err
 }
 
 // ReserveInitialCapacity is the local pre-spend test for a class-2 right.
@@ -54,7 +177,7 @@ func (c *InitialCapacity) take() bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.taken || c.returning {
+	if c.taken || c.returning || c.joinedDone {
 		return false
 	}
 	c.taken, c.active = true, true
@@ -64,26 +187,54 @@ func (c *InitialCapacity) take() bool {
 // Release is idempotent. Refused admission and completed work have the
 // same owner. Neither can transfer a used claim to another channel.
 func (c *InitialCapacity) Release() {
+	_ = c.ReleaseJoined()
+}
+
+// ReleaseJoined completes the original frame return and reports any deferred
+// Hosting return failure. It is idempotent and never frees an active reader.
+func (c *InitialCapacity) ReleaseJoined() error {
 	if c == nil || c.self != c {
-		return
+		return nil
 	}
 	c.mu.Lock()
 	c.returning = true
-	active := c.active
+	if c.active {
+		c.mu.Unlock()
+		return nil
+	}
+	c.joinedDone = true
+	pending := c.requestedReturns()
+	shouldRelease := !c.framesReleased
+	if shouldRelease {
+		c.framesReleased = true
+	}
 	c.mu.Unlock()
-	if !active {
+	err := c.finishReturns(pending)
+	if shouldRelease {
 		c.frames.Release()
 	}
+	return err
 }
 
-func (c *InitialCapacity) joined() {
+func (c *InitialCapacity) joined() error {
 	c.mu.Lock()
+	if c.joinedDone {
+		c.mu.Unlock()
+		return nil
+	}
 	c.active = false
-	release := c.returning
+	c.joinedDone = true
+	pending := c.requestedReturns()
+	shouldRelease := c.returning && !c.framesReleased
+	if shouldRelease {
+		c.framesReleased = true
+	}
 	c.mu.Unlock()
-	if release {
+	err := c.finishReturns(pending)
+	if shouldRelease {
 		c.frames.Release()
 	}
+	return err
 }
 
 // InitialReceipt describes only this side's completed setup. Paired records
@@ -113,13 +264,13 @@ func (o *Pairing) serveLimits(ctx context.Context, conn net.Conn, hello ardp.Hel
 		check == nil || limit < initialSetupCost+initialFloor || limit > 32<<20 || !capacity.take() {
 		return InitialReceipt{}, errInitialCover
 	}
-	defer capacity.joined()
 	s := &joinSide{ctx: ctx, conn: conn, hello: hello, limit: limit, used: role.AdmissionWireBytes, check: check, interruptIO: interruptIO, refill: refill}
 	s.initial = true
 	if relay {
 		s.transfer = &limitRelay{wake: make(chan struct{}, 1)}
 	}
 	err := o.serve(s, capacity.frames)
+	err = errors.Join(err, capacity.joined())
 	return InitialReceipt{Charged: s.used, Paired: s.barrier}, err
 }
 
