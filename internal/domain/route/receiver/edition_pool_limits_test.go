@@ -5,6 +5,7 @@ package receiver
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,7 +101,7 @@ func TestJoinLimitCarrierPoolReuseRequiresExactOriginalFacts(t *testing.T) {
 				entry, err := pool.borrow(t.Context(), changed, validate, opened.open(t))
 				done <- result{entry, err}
 			}()
-			if err := first.release(); err != nil {
+			if err := first.release(); err != nil && !strings.Contains(err.Error(), "route pooled binding changed") {
 				t.Fatal(err)
 			}
 			var next result

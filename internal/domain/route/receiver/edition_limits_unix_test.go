@@ -495,8 +495,12 @@ func TestJoinLimitReceiverOuterEditionAndOpenOrdering(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r, accepted, hello, key := startOuterSetupReceiver(t)
 			peer := outerEditionPeer(t, r, accepted, hello, key)
+			synctest.Wait()
 			_ = peer.Close()
 			synctest.Wait()
+			if len(r.pool.entries) != 0 {
+				t.Fatal("missing edition exchange allocated a pooled Carrier")
+			}
 			if err := r.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -691,6 +695,33 @@ func (f *editionForwardFixture) newSource(t *testing.T) *framing.Lane {
 	return lane
 }
 
+// An ordinary forwarding child of an authenticated Node Carrier is relay
+// enabled with the same projected limit as the outgoing pooled Carrier lane.
+func (f *editionForwardFixture) newRelaySource(t *testing.T) *framing.Lane {
+	t.Helper()
+	conn := newLifecycleConn(false)
+	source := framing.PrepareNodeCarrier(t.Context(), conn, f.now.Add(5*time.Minute), nil, false, framing.NewBudget(1<<20), framing.Handlers{Relay: true})
+	source.Start()
+	t.Cleanup(func() {
+		_ = source.Close()
+		_ = conn.Close()
+	})
+	body, err := ardp.EncodeNodeOpen(ardp.NodeOpen{Recipient: ardp.Open{
+		RecipientNodeID: [32]byte{2}, RecipientDutyGeneration: 1, Purpose: uint8(ardp.PurposeForwarding), Deadline: f.parent.Deadline,
+	}, Restriction: ardp.OrdinaryChild})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane, err := source.Open(t.Context(), t.Context(), body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lane.Admit(f.parent.Deadline); err != nil {
+		t.Fatal(err)
+	}
+	return lane
+}
+
 func (f *editionForwardFixture) readyCarrier(targetID byte) (*pooledCarrier, *lifecycleConn) {
 	f.t.Helper()
 	duty, err := f.view.RetainDuty([32]byte{targetID}, f.now)
@@ -880,7 +911,7 @@ func TestJoinLimitOrdinaryAndRestrictedSharePooledCarrierLanes(t *testing.T) {
 	_, target := f.readyCarrier(2)
 	bodyOrdinary := editionForwardBody(2, 1, ardp.PurposeForwarding, f.parent.Deadline)
 	bodyRestricted := editionForwardBody(2, 1, ardp.PurposeForwarding, f.parent.Deadline)
-	sourceA, sourceB := f.lane, f.newSource(t)
+	sourceA, sourceB := f.newRelaySource(t), f.newSource(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 2)
