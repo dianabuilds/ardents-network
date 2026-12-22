@@ -78,6 +78,48 @@ func limitGrant(t *testing.T, c net.Conn, end uint64) {
 	synctest.Wait()
 }
 
+func TestJoinLimitOfferBoundary(t *testing.T) {
+	for _, gap := range []int{1, 16, 17, 18, 79, 80, 81} {
+		t.Run(fmt.Sprint(gap), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, peer := limitedHolder(t, 32<<20)
+				done := make(chan error, 1)
+				for _, n := range []int{65536, 65504 - gap} {
+					go func() { _, err := h.Write(make([]byte, n)); done <- err }()
+					limitRead(t, peer, ardp.KindBytes, n)
+					requireCover(t, <-done)
+				}
+				data := make([]byte, 64)
+				for i := range data {
+					data[i] = byte(i)
+				}
+				go func() { _, err := h.Write(data); done <- err }()
+				first := len(data)
+				if gap >= 17 {
+					first = min(first, gap-16)
+				}
+				got := limitRead(t, peer, ardp.KindBytes, first)
+				pos := uint64(131072 - gap + 16 + first)
+				if pos >= 131072 {
+					offer := limitRead(t, peer, ardp.KindJoinOffer, 16)
+					if binary.BigEndian.Uint64(offer) != pos+262144 || binary.BigEndian.Uint64(offer[8:]) != 262144 {
+						t.Fatal("wrong offer", offer)
+					}
+				}
+				if first < len(data) {
+					got = append(got, limitRead(t, peer, ardp.KindBytes, len(data)-first)...)
+					pos += uint64(16 + len(data) - first)
+				}
+				requireCover(t, <-done)
+				synctest.Wait()
+				if !bytes.Equal(got, data) || h.cover.Position[0] != pos || h.grant != 262144 || h.requested {
+					t.Fatal("wrong payload or charge", got, h.cover.Position[0], h.grant, h.requested)
+				}
+			})
+		})
+	}
+}
+
 func TestJoinLimitLateRemainders(t *testing.T) {
 	for _, left := range []int{0, 1, 16, 17, 18, 65551, 65552} {
 		t.Run(fmt.Sprint(left), func(t *testing.T) {
@@ -89,12 +131,15 @@ func TestJoinLimitLateRemainders(t *testing.T) {
 				full := 262144 - left
 				for full > 0 {
 					size := min(full, 65552)
+					if 262144-left-full == 65552 {
+						size = 65520
+					}
 					write(size - 16)
 					limitRead(t, c, 6, size-16)
 					requireCover(t, <-done)
 					full -= size
-					if 262144-left-full == 131104 {
-						if b := limitRead(t, c, 14, 16); binary.BigEndian.Uint64(b) != 393248 {
+					if pos := 262144 - left - full; pos == 131072 || pos == 262144 {
+						if b := limitRead(t, c, 14, 16); binary.BigEndian.Uint64(b) != uint64(pos+262144) {
 							t.Fatal("offer")
 						}
 					}
@@ -123,10 +168,16 @@ func TestJoinLimitLateRemainders(t *testing.T) {
 				if b := limitRead(t, c, 6, n); !bytes.Equal(b, bytes.Repeat([]byte{9}, n)) {
 					t.Fatal("wrong split")
 				}
+				if left > 0 {
+					end := pos + uint64(n+16) + 262144
+					if b := limitRead(t, c, 14, 16); binary.BigEndian.Uint64(b) != end {
+						t.Fatal("second offer", b, end)
+					}
+				}
 				synctest.Wait()
 				if n < 65536 {
 					limitRead(t, c, 16, 0)
-					limitGrant(t, c, 393248)
+					limitGrant(t, c, 393216)
 					limitRead(t, c, 6, 65536-n)
 				}
 				requireCover(t, <-done)
@@ -225,7 +276,7 @@ func TestJoinLimitLateExhaustion(t *testing.T) {
 		h, c := limitedHolder(t, 627337)
 		done := make(chan error, 1)
 		go func() { _, err := h.Write(make([]byte, 262144-64+21129-16+1)); done <- err }()
-		for _, n := range []int{65536, 65536, 65536, 65472} {
+		for _, n := range []int{65536, 65504, 65536, 65504} {
 			limitRead(t, c, 6, n)
 		}
 		if end := binary.BigEndian.Uint64(limitRead(t, c, 14, 16)); end != 283273 {
@@ -321,14 +372,14 @@ func TestJoinLimitLateSelectedBytes(t *testing.T) {
 					written, err = h.Write(make([]byte, 262144-64+65536))
 					done <- err
 				}()
-				for i, n := range []int{65536, 65536, 65536, 65472} {
+				for i, n := range []int{65536, 65504, 65536, 65504} {
 					limitRead(t, peer, 6, n)
-					if i == 1 && binary.BigEndian.Uint64(limitRead(t, peer, 14, 16)) != 393248 {
+					if i%2 == 1 && binary.BigEndian.Uint64(limitRead(t, peer, 14, 16)) != uint64(262144+(i+1)*65536) {
 						t.Fatal("offer")
 					}
 				}
 				limitRead(t, peer, 16, 0)
-				limitGrant(t, peer, 393248)
+				limitGrant(t, peer, 393216)
 				switch emit {
 				case 1:
 					var b [1]byte
@@ -338,10 +389,10 @@ func TestJoinLimitLateSelectedBytes(t *testing.T) {
 				case 65552:
 					limitRead(t, peer, 6, 65536)
 				}
-				const before = 21129 + 262144 + 32 + 16 + 24
+				const before = 21129 + 262144 + 2*32 + 16 + 24
 				cancel()
 				synctest.Wait()
-				if h.grant != 393248 || out.frames != 5 || h.cover.Position[0] != 262144+65552 || h.used != before+65552 ||
+				if h.grant != 393216 || out.frames != 5 || h.cover.Position[0] != 262144+65552 || h.used != before+65552 ||
 					h.pending == nil || h.pending.n != 262144-64 || q.used != 327744 || q.children != 1 {
 					t.Fatal("selected write or reservation lost", h.grant, out.frames, h.cover, h.used, q.used)
 				}
@@ -436,8 +487,8 @@ func TestJoinLimitCancelSealsSelectedControl(t *testing.T) {
 					_, err := h.Write(make([]byte, 131104))
 					done <- err
 				}()
-				for range 2 {
-					limitRead(t, peer, ardp.KindBytes, 65536)
+				for _, n := range []int{65536, 65504} {
+					limitRead(t, peer, ardp.KindBytes, n)
 				}
 				<-c.entered
 				synctest.Wait()
@@ -487,17 +538,17 @@ func TestJoinLimitGrantDuringPartialDelivery(t *testing.T) {
 		h, peer := limitedHolder(t, 32<<20)
 		done := make(chan error, 1)
 		go func() { _, err := h.Write(make([]byte, 2*65536)); done <- err }()
-		for range 2 {
-			limitRead(t, peer, ardp.KindBytes, 65536)
-		}
-		requireCover(t, <-done)
+		limitRead(t, peer, ardp.KindBytes, 65536)
+		limitRead(t, peer, ardp.KindBytes, 65504)
 		offer := limitRead(t, peer, ardp.KindJoinOffer, 16)
+		limitRead(t, peer, ardp.KindBytes, 32)
+		requireCover(t, <-done)
 		requireCover(t, ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte("abc")}))
 		var dst [3]byte
 		_, err := io.ReadFull(h, dst[:1])
 		requireCover(t, err)
 		limitGrant(t, peer, binary.BigEndian.Uint64(offer))
-		if h.grant != 393248 {
+		if h.grant != 393216 {
 			t.Fatal("reverse grant stuck behind unread bytes")
 		}
 		go func() { done <- ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte("d")}) }()

@@ -266,22 +266,22 @@ func TestJoinLimitLateGrant(t *testing.T) {
 				gateOffers(x.relay, 15, grant)
 				pair := p.entries[[32]byte{4}]
 				in, out := pair.sides[sender], pair.sides[1-sender]
-				for i, n := range []int{65536, 65536, 65536, 65472} {
+				for i, n := range []int{65536, 65504, 65536, 65504} {
 					transferBody(t, x, y, n)
-					pos := []uint64{65552, 131104, 196656, 262144}[i]
+					pos := []uint64{65552, 131072, 196624, 262144}[i]
 					if in.transfer.cover.Position != [2]uint64{0, pos} || out.transfer.cover.Position != [2]uint64{pos, 0} ||
 						in.transfer.grant != 262144 || len(x.holder.kinds(16)) != 0 {
 						t.Fatal("frontier", i)
 					}
 					if i == 1 {
 						if len(x.holder.kinds(14)) != 1 || len(y.holder.kinds(14)) != 1 ||
-							!bytes.Equal(x.holder.kinds(14)[0], []byte("ARDP\x00\x03\x0e\x00\x00\x00\x00\x01\x00\x00\x00\x10\x00\x00\x00\x00\x00\x06\x00\x20\x00\x00\x00\x00\x00\x04\x00\x00")) ||
-							binary.BigEndian.Uint64(y.holder.kinds(14)[0][24:]) != 393248 {
+							!bytes.Equal(x.holder.kinds(14)[0], []byte("ARDP\x00\x03\x0e\x00\x00\x00\x00\x01\x00\x00\x00\x10\x00\x00\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00")) ||
+							binary.BigEndian.Uint64(y.holder.kinds(14)[0][24:]) != 393216 {
 							t.Fatal("first offers")
 						}
 					}
 				}
-				want := bytes.Repeat([]byte{87}, 131072)
+				want := bytes.Repeat([]byte{87}, 131072-2*16)
 				done := make(chan error, 1)
 				go func() {
 					n, err := x.stream.Write(want)
@@ -310,7 +310,7 @@ func TestJoinLimitLateGrant(t *testing.T) {
 				}
 				close(offer)
 				assertWaiting()
-				if len(x.relay.kinds(15)) != 1 || !bytes.Equal(x.relay.kinds(15)[0], []byte("ARDP\x00\x03\x0f\x00\x00\x00\x00\x01\x00\x00\x00\x08\x00\x00\x00\x00\x00\x06\x00\x20")) {
+				if len(x.relay.kinds(15)) != 1 || !bytes.Equal(x.relay.kinds(15)[0], []byte("ARDP\x00\x03\x0f\x00\x00\x00\x00\x01\x00\x00\x00\x08\x00\x00\x00\x00\x00\x06\x00\x00")) {
 					t.Fatal("grant")
 				}
 				close(grant)
@@ -329,9 +329,9 @@ func TestJoinLimitLateGrant(t *testing.T) {
 					}
 					sizes = append(sizes, len(b)-16)
 				}
-				if !slices.Equal(sizes, []int{65536, 65536, 65536, 65472, 65536, 65536}) ||
-					len(x.holder.kinds(16)) != 1 || len(x.relay.kinds(15)) != 1 || in.transfer.cover.Position[1] != 393248 ||
-					out.transfer.cover.Position[0] != 393248 || in.transfer.grant != 393248 || len(y.holder.kinds(6)) != 0 {
+				if !slices.Equal(sizes, []int{65536, 65504, 65536, 65504, 65536, 65504}) ||
+					len(x.holder.kinds(16)) != 1 || len(x.relay.kinds(15)) != 1 || in.transfer.cover.Position[1] != 393216 ||
+					out.transfer.cover.Position[0] != 393216 || in.transfer.grant != 393216 || len(y.holder.kinds(6)) != 0 {
 					t.Fatal("late grant", sizes)
 				}
 				close(later)
@@ -363,7 +363,7 @@ func TestJoinLimitLateDuplex(t *testing.T) {
 			l.holder.mu.Unlock()
 		}
 		for _, l := range legs {
-			if n, err := l.stream.Write(make([]byte, 65536)); n != 65536 || err != nil {
+			if n, err := l.stream.Write(make([]byte, 65504)); n != 65504 || err != nil {
 				t.Fatal(n, err)
 			}
 		}
@@ -371,12 +371,12 @@ func TestJoinLimitLateDuplex(t *testing.T) {
 		<-offers
 		close(second)
 		for _, l := range legs {
-			if _, err := io.ReadFull(l.stream, make([]byte, 65536)); err != nil {
+			if _, err := io.ReadFull(l.stream, make([]byte, 65504)); err != nil {
 				t.Fatal(err)
 			}
 		}
 		synctest.Wait()
-		for _, size := range []int{65536, 65472} {
+		for _, size := range []int{65536, 65504} {
 			for i, l := range legs {
 				transferBody(t, l, legs[1-i], size)
 			}
@@ -407,7 +407,7 @@ func TestJoinLimitLateDuplex(t *testing.T) {
 			if len(l.holder.kinds(16)) != 1 || len(l.relay.kinds(16)) != 1 || len(l.relay.kinds(15)) != 1 || len(l.holder.kinds(6)) != 4 {
 				t.Fatal("each writer must wait", i, len(l.holder.kinds(16)), len(l.relay.kinds(16)), len(l.relay.kinds(15)))
 			}
-			if g := binary.BigEndian.Uint64(l.relay.kinds(15)[0][16:]); g != 262144+835000-585079-131104 {
+			if g := binary.BigEndian.Uint64(l.relay.kinds(15)[0][16:]); g != 262144+835000-585079-131072 {
 				t.Fatal("partial intersection", g)
 			}
 		}
@@ -436,7 +436,7 @@ func TestJoinLimitLateCancel(t *testing.T) {
 				offer, grant := make(chan struct{}), make(chan struct{})
 				gateOffers(y.holder, 14, offer)
 				gateOffers(x.relay, 15, grant)
-				for _, n := range []int{65536, 65536, 65536, 65472} {
+				for _, n := range []int{65536, 65504, 65536, 65504} {
 					transferBody(t, x, y, n)
 				}
 				done := make(chan error, 1)
@@ -462,7 +462,7 @@ func TestJoinLimitLateCancel(t *testing.T) {
 				synctest.Wait()
 				assertInitialBudget(t, q, 0)
 				pair := p.entries[[32]byte{4}]
-				if pair == nil || !pair.sealed || pair.sides[0].transfer.cover.Protected == 0 || pair.sides[0].used != 21129+262144+32+16+24 {
+				if pair == nil || !pair.sealed || pair.sides[0].transfer.cover.Protected == 0 || pair.sides[0].used != 21129+262144+2*32+16+24 {
 					t.Fatal("early release or charge lost")
 				}
 				close(grant)
@@ -476,7 +476,7 @@ func TestJoinLimitLateCancel(t *testing.T) {
 					}
 					assertInitialBudget(t, l.queue, 327744)
 				}
-				if len(x.holder.kinds(6)) != 4 || x.charged != 21129+262144+32+16+24 || len(p.entries) != 0 {
+				if len(x.holder.kinds(6)) != 4 || x.charged != 21129+262144+2*32+16+24 || len(p.entries) != 0 {
 					t.Fatal("late grant changed outcome")
 				}
 				assertInitialBudget(t, q, 262208)

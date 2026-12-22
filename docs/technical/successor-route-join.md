@@ -689,6 +689,16 @@ The two Session writers debit their own enclosing records. The holder sends
 the version 3 operation and checks the local nonce, status, both ends and padding. Only the [dedicated reader](../../internal/domain/route/ardp/join_limits.go)
 accepts lane-1 feedback. The ordinary codecs remain unchanged.
 
+The isolated [holder writer](../../internal/domain/route/channel/limited_output.go)
+caps a BYTES frame at the next half-window offer boundary when at least
+17 charged bytes fit before that boundary. For example, from an initial
+262,144-byte grant, bodies of 65,536 and 65,504 bytes plus two headers
+reach 131,072 exactly. After a funded extension the remaining original
+grant can carry a second half-window while feedback travels. With only
+1–16 bytes to the boundary, a frame may cross it. The actual grant still
+bounds every frame. Each extra header is charged and each extension
+requires the same coverage. No change to peer framing is required.
+
 Each holder and each Rendezvous leg keeps its own view of its dedicated
 balance and both obligations. Each complete BYTES costs 16 plus the body
 length. Each direction has a separate position. Validate the header

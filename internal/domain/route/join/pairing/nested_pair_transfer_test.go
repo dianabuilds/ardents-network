@@ -31,7 +31,7 @@ func TestJoinLimitNestedPairLateGrant(t *testing.T) {
 						t.Fatal("setup totals", base[i])
 					}
 				}
-				for i, n := range []int{65536, 65536, 65536, 65472} {
+				for i, n := range []int{65536, 65504, 65536, 65504} {
 					want := bytes.Repeat([]byte{byte(i + 1)}, n)
 					if got, err := x.h.Write(want); got != n || err != nil {
 						t.Fatal("write", i, got, err)
@@ -43,7 +43,7 @@ func TestJoinLimitNestedPairLateGrant(t *testing.T) {
 					synctest.Wait()
 				}
 				done := make(chan error, 1)
-				want := bytes.Repeat([]byte{33}, 131072)
+				want := bytes.Repeat([]byte{33}, 131072-2*16)
 				go func() {
 					n, err := x.h.Write(want)
 					if n != len(want) {
@@ -84,7 +84,7 @@ func TestJoinLimitNestedPairLateGrant(t *testing.T) {
 				}
 				close(y.wire.first)
 				synctest.Wait()
-				if x.wire.out[15] != 1 || x.wire.firstGrant != 393248 || x.wire.in[6] != 4 {
+				if x.wire.out[15] != 1 || x.wire.firstGrant != 393216 || x.wire.in[6] != 4 {
 					t.Fatal("in flight")
 				}
 				close(x.wire.grant)
@@ -344,8 +344,8 @@ func TestJoinLimitNestedPairCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		legs := startNestedPair(t, 32<<20, true)
 		x, y := legs[0], legs[1]
-		y.wire.first, x.wire.grant = make(chan struct{}), make(chan struct{})
-		for _, n := range []int{65536, 65536, 65536, 65472} {
+		y.wire.first, y.wire.later, x.wire.grant = make(chan struct{}), make(chan struct{}), make(chan struct{})
+		for _, n := range []int{65536, 65504, 65536, 65504} {
 			nestedBody(t, x, y, n)
 		}
 		demand := make(chan error, 1)
@@ -353,7 +353,7 @@ func TestJoinLimitNestedPairCancel(t *testing.T) {
 		synctest.Wait()
 		close(y.wire.first)
 		synctest.Wait()
-		if x.wire.in[16] != 1 || x.wire.firstGrant != 393248 {
+		if x.wire.in[16] != 1 || x.wire.firstGrant != 393216 {
 			t.Fatal("no selected grant")
 		}
 		x.cancel()
@@ -365,6 +365,7 @@ func TestJoinLimitNestedPairCancel(t *testing.T) {
 			t.Fatal("joined before grant returned")
 		default:
 		}
+		close(y.wire.later)
 		close(x.wire.grant)
 		for _, l := range legs {
 			if err := <-l.done; err == nil {
@@ -396,7 +397,7 @@ func TestJoinLimitNestedPairDuplex(t *testing.T) {
 			})
 		}
 		for _, l := range legs {
-			if _, err := l.h.Write(make([]byte, 65536)); err != nil {
+			if _, err := l.h.Write(make([]byte, 65504)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -408,7 +409,7 @@ func TestJoinLimitNestedPairDuplex(t *testing.T) {
 		}
 		close(second)
 		for _, l := range legs {
-			if _, err := io.ReadFull(l.h, make([]byte, 65536)); err != nil {
+			if _, err := io.ReadFull(l.h, make([]byte, 65504)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -416,7 +417,7 @@ func TestJoinLimitNestedPairDuplex(t *testing.T) {
 		for _, l := range legs {
 			l.wire.gate(nil)
 		}
-		for _, n := range []int{65536, 65472} {
+		for _, n := range []int{65536, 65504} {
 			for i, l := range legs {
 				nestedBody(t, l, legs[1-i], n)
 			}

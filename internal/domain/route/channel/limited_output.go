@@ -239,6 +239,12 @@ func (h *LimitedJoin) nextLimited() ([]byte, *limitWrite, error) {
 		return ardp.JoinFeedback(ardp.KindJoinDemand), nil, nil
 	}
 	n := min(len(w.body)-w.n, ardp.MaximumJoinBytes, int(left)-ardp.HeaderSize)
+	// Land on the offer boundary when a complete frame fits. Overshooting
+	// it leaves less than half a window in the original grant, so the
+	// next offer can end up waiting for the previous grant to arrive.
+	if remaining := h.cover.Remaining(0); remaining >= joinRefresh+joinMinimum {
+		n = min(n, int(remaining-joinRefresh)-ardp.HeaderSize)
+	}
 	body := w.body[w.n : w.n+n]
 	if h.parents == nil {
 		raw, err := ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: body})
