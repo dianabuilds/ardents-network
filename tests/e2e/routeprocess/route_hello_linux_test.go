@@ -760,11 +760,6 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 			}
 			return cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature)
 		}}
-	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", member.Endpoint, cfg)
-	if err != nil {
-		t.Fatal("authenticated Node TLS", err)
-	}
-	defer conn.Close()
 	deadline := time.Now().Add(15 * time.Second).UTC().Truncate(time.Second)
 	if facts.NotAfter.Before(deadline) {
 		deadline = facts.NotAfter
@@ -794,40 +789,58 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 	hello = append(hello, 7, 1)
 	hello = append(hello, make([]byte, 31)...)
 	hello = binary.BigEndian.AppendUint64(hello, uint64(deadline.Unix()))
-	if _, err := conn.Write(hello); err != nil {
-		t.Fatal("Node HELLO", err)
-	}
-	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	var accepted [21]byte
-	if _, err := io.ReadFull(conn, accepted[:]); err != nil || string(accepted[:4]) != "ARDP" || accepted[6] != 5 || accepted[16] != 0 {
-		t.Fatal("Node HELLO was not accepted", err, accepted)
-	}
-	if err := exchangeParentWindow(conn, nil); err != nil {
-		t.Fatal("Node Carrier edition", err)
+	// ACCEPT on lane zero, status zero, 64 KiB initial credit.
+	wantAccept := [21]byte{'A', 'R', 'D', 'P', 0, 3, 5, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 1, 0, 0}
+	// Each malformed OPEN retires its entire Carrier before allocation.
+	// Use a fresh HELLO nonce and the same absolute bound for each control.
+	openCarrier := func(nonce byte) *tls.Conn {
+		t.Helper()
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", member.Endpoint, cfg)
+		if err != nil {
+			t.Fatal("authenticated Node TLS", err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		outer := bytes.Clone(hello)
+		outer[16+169] = nonce
+		if _, err := conn.Write(outer); err != nil {
+			t.Fatal("Node HELLO", err)
+		}
+		var accepted [21]byte
+		if _, err := io.ReadFull(conn, accepted[:]); err != nil || accepted != wantAccept {
+			t.Fatal("Node HELLO was not accepted", err, accepted)
+		}
+		if err := exchangeParentWindow(conn, nil); err != nil {
+			t.Fatal("Node Carrier edition", err)
+		}
+		return conn
 	}
 	open := append([]byte(nil), member.NodeID[:]...)
 	open = binary.BigEndian.AppendUint64(open, member.DutyGeneration)
 	open = append(open, 7)
 	open = binary.BigEndian.AppendUint64(open, uint64(deadline.Unix()))
-	for i, body := range [][]byte{open, append(bytes.Clone(open), 2)} {
-		lane := uint32(1 + 2*i)
+	openFrame := func(lane uint32, body []byte) []byte {
 		frame := make([]byte, 16, 16+len(body))
 		copy(frame, "ARDP")
 		binary.BigEndian.PutUint16(frame[4:6], 3)
 		frame[6] = 4
 		binary.BigEndian.PutUint32(frame[8:12], lane)
 		binary.BigEndian.PutUint32(frame[12:16], uint32(len(body)))
-		if _, err := conn.Write(append(frame, body...)); err != nil {
+		return append(frame, body...)
+	}
+	for i, body := range [][]byte{open, append(bytes.Clone(open), 2)} {
+		conn := openCarrier(byte(i + 1))
+		if _, err := conn.Write(openFrame(1, body)); err != nil {
 			t.Fatal("malformed Node OPEN", err)
 		}
-		if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
-			t.Fatal(err)
+		var unexpected [1]byte
+		if n, err := conn.Read(unexpected[:]); n != 0 || err != io.EOF {
+			t.Fatal("invalid restriction did not terminate the Carrier without output", i, n, err)
 		}
-		var refusal [17]byte
-		if _, err := io.ReadFull(conn, refusal[:]); err != nil || string(refusal[:4]) != "ARDP" || refusal[6] != 9 || binary.BigEndian.Uint32(refusal[8:12]) != lane || binary.BigEndian.Uint32(refusal[12:16]) != 1 || refusal[16] == 0 {
-			t.Fatal("invalid restriction did not receive lane refusal", i, err, refusal)
+		if err := conn.Close(); err != nil {
+			t.Fatal("rejected Node Carrier close", i, err)
 		}
 		spending, spendErr := os.ReadFile(spendPath)
 		budget, budgetErr := os.ReadFile(budgetPath)
@@ -835,17 +848,11 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 			t.Fatal("invalid restriction reached Admission or Hosting", i, spendErr, budgetErr)
 		}
 	}
-	// A valid restricted OPEN on the same authenticated Carrier must reach
-	// the real pending TLS reservation, so the refusals above are causal.
-	valid := make([]byte, 16, 66)
-	copy(valid, "ARDP")
-	binary.BigEndian.PutUint16(valid[4:6], 3)
-	valid[6] = 4
-	binary.BigEndian.PutUint32(valid[8:12], 5)
-	binary.BigEndian.PutUint32(valid[12:16], 50)
-	valid = append(valid, open...)
-	valid = append(valid, 1)
-	if _, err := conn.Write(valid); err != nil {
+	// Valid children share a third Carrier. The fifth restricted OPEN
+	// must close only its own lane and leave ordinary Admission usable.
+	conn := openCarrier(3)
+	restricted := append(bytes.Clone(open), 1)
+	if _, err := conn.Write(openFrame(1, restricted)); err != nil {
 		t.Fatal("valid restricted Node OPEN", err)
 	}
 	budget, err := hosting.Open(budgetRoot)
@@ -870,10 +877,8 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	for lane := uint32(7); lane <= 11; lane += 2 {
-		frame := bytes.Clone(valid)
-		binary.BigEndian.PutUint32(frame[8:12], lane)
-		if _, err := conn.Write(frame); err != nil {
+	for lane := uint32(3); lane <= 7; lane += 2 {
+		if _, err := conn.Write(openFrame(lane, restricted)); err != nil {
 			_ = budget.Close()
 			t.Fatal("pending restricted Node OPEN", lane, err)
 		}
@@ -897,9 +902,7 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	fifth := bytes.Clone(valid)
-	binary.BigEndian.PutUint32(fifth[8:12], 13)
-	if _, err := conn.Write(fifth); err != nil {
+	if _, err := conn.Write(openFrame(9, restricted)); err != nil {
 		_ = budget.Close()
 		t.Fatal("fifth restricted Node OPEN", err)
 	}
@@ -908,7 +911,8 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var refusal [17]byte
-	if _, err := io.ReadFull(conn, refusal[:]); err != nil || string(refusal[:4]) != "ARDP" || refusal[6] != 9 || binary.BigEndian.Uint32(refusal[8:12]) != 13 || binary.BigEndian.Uint32(refusal[12:16]) != 1 || refusal[16] == 0 {
+	wantRefusal := [17]byte{'A', 'R', 'D', 'P', 0, 3, 9, 0, 0, 0, 0, 9, 0, 0, 0, 1, 1}
+	if _, err := io.ReadFull(conn, refusal[:]); err != nil || refusal != wantRefusal {
 		_ = budget.Close()
 		t.Fatal("fifth pending bootstrap did not receive lane refusal", err, refusal)
 	}
@@ -925,11 +929,12 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 	roleConfig := cfg.Clone()
 	roleConfig.Certificates = nil
 	roleConfig.VerifyConnection = cfg.VerifyConnection
-	openRole := func(id uint32, nonce byte, right []byte, ordinary bool) (*tls.Conn, error) {
+	openRole := func(id uint32, nonce byte, right []byte, ordinary bool) {
+		t.Helper()
 		lane := &e2eRouteWireLane{Conn: conn, id: id}
 		secured := tls.Client(lane, roleConfig)
 		if err := secured.HandshakeContext(t.Context()); err != nil {
-			return secured, err
+			t.Fatal("role TLS", id, err)
 		}
 		inner := bytes.Clone(hello)
 		inner[16+169] = nonce
@@ -942,43 +947,41 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 		admit = append(admit, right...)
 		if ordinary {
 			if err := exchangeParentWindow(secured, inner); err != nil {
-				return secured, err
+				t.Fatal("ordinary Forwarding window", err)
 			}
 		} else {
 			admit = append(inner, admit...)
 		}
 		if _, err := secured.Write(admit); err != nil {
-			return secured, err
+			t.Fatal("role ADMIT", id, err)
 		}
 		var answer [21]byte
-		if _, err := io.ReadFull(secured, answer[:]); err != nil {
-			return secured, err
+		n, err := io.ReadFull(secured, answer[:])
+		if !ordinary {
+			// Require the actual lane CLOSE after the forbidden ADMIT.
+			// A handshake error or EOF on the shared Carrier cannot prove it.
+			if n != 0 || err != io.EOF || !lane.closed {
+				t.Fatal("restricted Bootstrap child did not close before Admission", n, err)
+			}
+			return
 		}
-		if string(answer[:4]) != "ARDP" || answer[6] != 5 || answer[16] != 0 {
-			return secured, errors.New("role Admission did not accept")
+		if err != nil || answer != wantAccept {
+			t.Fatal("ordinary sibling Admission", err, answer)
 		}
-		return secured, nil
 	}
 	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	_, restrictedErr := openRole(5, 21, rights[0], false)
-	if restrictedErr == nil || errors.Is(restrictedErr, os.ErrDeadlineExceeded) {
-		t.Fatal("restricted Bootstrap child accepted private Admission or stalled", restrictedErr)
-	}
+	openRole(1, 21, rights[0], false)
 	afterRestricted, err := os.ReadFile(spendPath)
 	if err != nil || !bytes.Equal(initialSpend, afterRestricted) {
 		t.Fatal("restricted Bootstrap spent a Forward token", err)
 	}
-	ordinary := bytes.Clone(valid)
-	binary.BigEndian.PutUint32(ordinary[8:12], 15)
-	ordinary[len(ordinary)-1] = 0
-	if _, err := conn.Write(ordinary); err != nil {
+	ordinary := append(bytes.Clone(open), 0)
+	if _, err := conn.Write(openFrame(11, ordinary)); err != nil {
 		t.Fatal("ordinary sibling OPEN", err)
 	}
-	if _, err := openRole(15, 22, rights[1], true); err != nil {
-		t.Fatal("ordinary sibling Admission", err)
-	}
+	openRole(11, 22, rights[1], true)
 	afterOrdinary, err := os.ReadFile(spendPath)
 	if err != nil || bytes.Equal(initialSpend, afterOrdinary) {
 		t.Fatal("ordinary sibling did not durably spend its independent token", err)
@@ -995,6 +998,7 @@ type e2eRouteWireLane struct {
 	net.Conn
 	id      uint32
 	pending []byte
+	closed  bool
 }
 
 func (l *e2eRouteWireLane) Write(p []byte) (int, error) {
@@ -1024,7 +1028,7 @@ func (l *e2eRouteWireLane) Read(p []byte) (int, error) {
 			return 0, err
 		}
 		size := binary.BigEndian.Uint32(header[12:16])
-		if string(header[:4]) != "ARDP" || binary.BigEndian.Uint16(header[4:6]) != 3 || size > 16<<10 || binary.BigEndian.Uint32(header[8:12]) != l.id {
+		if string(header[:4]) != "ARDP" || binary.BigEndian.Uint16(header[4:6]) != 3 || header[7] != 0 || size > 16<<10 || binary.BigEndian.Uint32(header[8:12]) != l.id {
 			return 0, errors.New("unexpected route lane frame")
 		}
 		body := make([]byte, size)
@@ -1033,10 +1037,19 @@ func (l *e2eRouteWireLane) Read(p []byte) (int, error) {
 		}
 		switch header[6] {
 		case 6:
+			if size == 0 {
+				return 0, errors.New("empty route lane BYTES")
+			}
 			l.pending = body
 		case 7:
-			continue
-		case 8, 9:
+			if size != 4 || binary.BigEndian.Uint32(body) == 0 || binary.BigEndian.Uint32(body) > 64<<10 {
+				return 0, errors.New("invalid route lane CREDIT")
+			}
+		case 9:
+			if size != 1 || body[0] != 0 {
+				return 0, errors.New("unexpected route lane CLOSE")
+			}
+			l.closed = true
 			return 0, io.EOF
 		default:
 			return 0, errors.New("unexpected route lane frame kind")

@@ -2832,6 +2832,14 @@ Compiled process suites follow the operation under test:
 | `tests/e2e/endpointcli` | Compiled Endpoint CLI and distributed bundle |
 | `tests/e2e/endpointinstalled` | Installed Endpoint, two managers and Service exchange |
 
+`TestRouteNodeBootstrapRestrictionsAndPendingLimit` opens three authenticated
+TCP/TLS Node Carriers. A 49-byte OPEN and an unknown restriction each require
+EOF without any response bytes or change to Admission or Hosting. The third
+Carrier holds four pending restricted children on lanes 1, 3, 5 and 7.
+Only lane 9 receives the capacity refusal. Lane 1 then completes TLS and
+must close on private ADMIT without spend. Ordinary lane 11 must still gain
+Admission with its own token. Receiver shutdown must release all reservations.
+
 On TCP/TLS and QUIC the paired JOIN cases check both TLS shutdowns for
 EOF with no trailing plaintext. TLS CloseWrite expires the underlying write
 deadline, so the fixture restores the original absolute deadline for JOIN
