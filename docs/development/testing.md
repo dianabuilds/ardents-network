@@ -6,6 +6,9 @@ Start with [local setup](../../CONTRIBUTING.md#local-setup) and the
 [host prerequisites](#host-quick-check-prerequisites). Use these commands
 from the checkout root with the target branch available locally.
 
+Git, `scripts/dev.py doctor` and the file ownership check ignore Finder's
+`.DS_Store` files at any depth.
+
 | Goal | Command |
 |---|---|
 | Explain affected packages, tests and race flags | `make affected` |

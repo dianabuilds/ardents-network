@@ -150,10 +150,10 @@ def tools(report):
     print(f"Check quality analyzers with {python} scripts/dev.py make tools-check")
     if failed:
         print(f"Need Go {go}, GNU Make >=4.2, Python >=3.11 and PowerShell {ps}. See CONTRIBUTING.md.")
-    for artifact in (Path(".DS_Store"), Path(".playwright-mcp")):
-        if artifact.is_file() or (artifact.is_dir() and any(artifact.iterdir())):
-            print("FAIL move local artifacts outside the checkout before architecture tests", artifact)
-            failed = True
+    artifact = Path(".playwright-mcp")
+    if artifact.is_file() or (artifact.is_dir() and any(artifact.iterdir())):
+        print("FAIL move local artifacts outside the checkout before architecture tests", artifact)
+        failed = True
     return int(failed)
 
 

@@ -44,7 +44,7 @@ func TestMaintainedFilesHaveExactlyOneOwner(t *testing.T) {
 	root := repositoryRoot(t)
 	registry := readOwnershipRegistry(t, root)
 	walk(t, root, func(path string, entry os.DirEntry) {
-		if entry.IsDir() {
+		if entry.IsDir() || (entry.Name() == ".DS_Store" && entry.Type().IsRegular()) {
 			return
 		}
 		relative := relativePath(t, root, path)
