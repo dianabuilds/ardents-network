@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -581,6 +582,13 @@ func TestNativeInstalledEndpointUnpacedDuplexContinuation(t *testing.T) {
 	runNativeEndpointCrossHostJourney(t, &streams, false)
 }
 
+// Same simultaneous unpaced two-way 33 MiB payload as the TCP continuation on
+// the QUIC Carrier, with the same direct TCP controls before and after.
+func TestNativeInstalledEndpointUnpacedDuplexContinuationQUIC(t *testing.T) {
+	streams := continuationDuplex(0)
+	runCrossHostJourney(t, &streams, false, installedFileProfile{carrier: transport.ClosedCarrierQUIC})
+}
+
 func TestNativeInstalledEndpointBinaryFileContinuation(t *testing.T) {
 	streams := continuationFile()
 	runCrossHostJourney(t, &streams, true, installedFileProfile{carrier: transport.ClosedCarrierTCP})
@@ -1038,11 +1046,15 @@ func runCrossHostJourney(t *testing.T, streams *[2]endpointfixture.JourneyStream
 			return exchange(1, endpointfixture.PairMessage{Operation: "stream-connect", Link: published.Link, Stream: &streams[1], OutputBytesPerSecond: profile.outputRate})
 		}
 		var read endpointfixture.PairMessage
+		costProbe := newT5CostProbe(t, publisherSSH)
+		costBefore := costProbe.sample(t.Context())
 		if profile.loss == nil {
 			read = performRead()
 		} else {
 			readThroughAttachmentLoss(t, profile.loss, evidence.recovery, func() { read = performRead() })
 		}
+		costAfter := costProbe.sample(t.Context())
+		costProbe.logTransfer(*streams, costBefore, costAfter)
 		if read.Failure != "" && read.Proof != nil {
 			logJourneyTiming(t, "interrupted Reader", read.Timing)
 			t.Logf("installed Reader failed after receiving %d bytes: %s", read.Proof.Bytes, read.Failure)
@@ -1831,4 +1843,149 @@ func (installedPermissionRollover) run(t *testing.T, ctx context.Context, host, 
 		t.Fatalf("original controlled controller: %v: %s", err, out)
 	}
 	return out
+}
+
+// T5 transfer cost sampling. The installed Endpoint service and the controller
+// test unit are read through their own cgroup v2 counters; the virtual link
+// between the two disposable guests is selected by the MAC addresses supplied
+// by the guest driver. A missing counter is reported as zero and never changes
+// a transfer verdict. Boundaries: the Endpoint service delta covers both the
+// reader or publisher Endpoint process and every child it started; the
+// controller unit delta covers the fixture Route roles and the local journey
+// participant in one process tree; link counters count every byte of the
+// crossed link once at the named host, so only one host is summed per direction.
+type t5CostSample struct {
+	endpointCPUMs   uint64
+	endpointPeakKiB uint64
+	endpointNowKiB  uint64
+	unitCPUMs       uint64
+	linkRx          uint64
+	linkTx          uint64
+}
+
+type t5CostProbe struct {
+	t         *testing.T
+	publisher string
+	localMAC  string
+	remoteMAC string
+}
+
+func newT5CostProbe(t *testing.T, publisherSSH string) t5CostProbe {
+	return t5CostProbe{t: t, publisher: publisherSSH, localMAC: os.Getenv("ARDENTS_T5_LINK_MAC"), remoteMAC: os.Getenv("ARDENTS_T5_PUBLISHER_LINK_MAC")}
+}
+
+func (p t5CostProbe) sample(ctx context.Context) [2]t5CostSample {
+	return [2]t5CostSample{t5LocalCostSample(p.localMAC), p.remoteSample(ctx)}
+}
+
+func t5CgroupUsageUsec(dir string) uint64 {
+	data, err := os.ReadFile(filepath.Join(dir, "cpu.stat"))
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if value, ok := strings.CutPrefix(line, "usage_usec "); ok {
+			parsed, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+			if err == nil {
+				return parsed
+			}
+		}
+	}
+	return 0
+}
+
+func t5UintFile(path string) uint64 {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	parsed, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return parsed
+}
+
+func t5LocalCostSample(mac string) t5CostSample {
+	var sample t5CostSample
+	const endpoint = "/sys/fs/cgroup/system.slice/ardents-endpoint.service"
+	sample.endpointCPUMs = t5CgroupUsageUsec(endpoint) / 1000
+	sample.endpointPeakKiB = t5UintFile(filepath.Join(endpoint, "memory.peak")) / 1024
+	sample.endpointNowKiB = t5UintFile(filepath.Join(endpoint, "memory.current")) / 1024
+	if data, err := os.ReadFile("/proc/self/cgroup"); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			if path, ok := strings.CutPrefix(line, "0::"); ok {
+				sample.unitCPUMs = t5CgroupUsageUsec(filepath.Join("/sys/fs/cgroup", path)) / 1000
+			}
+		}
+	}
+	if mac != "" {
+		entries, _ := os.ReadDir("/sys/class/net")
+		for _, entry := range entries {
+			dir := filepath.Join("/sys/class/net", entry.Name())
+			address, err := os.ReadFile(filepath.Join(dir, "address"))
+			if err != nil || !strings.EqualFold(strings.TrimSpace(string(address)), mac) {
+				continue
+			}
+			sample.linkRx = t5UintFile(filepath.Join(dir, "statistics", "rx_bytes"))
+			sample.linkTx = t5UintFile(filepath.Join(dir, "statistics", "tx_bytes"))
+		}
+	}
+	return sample
+}
+
+func (p t5CostProbe) remoteSample(ctx context.Context) t5CostSample {
+	script := fmt.Sprintf(`d=/sys/fs/cgroup/system.slice/ardents-endpoint.service
+if [ -r "$d/cpu.stat" ]; then awk '$1=="usage_usec"{print "cpu",$2}' "$d/cpu.stat"; fi
+if [ -r "$d/memory.peak" ]; then printf 'peak '; cat "$d/memory.peak"; fi
+if [ -r "$d/memory.current" ]; then printf 'now '; cat "$d/memory.current"; fi
+if [ -n '%s' ]; then for i in /sys/class/net/*; do if [ "$(cat "$i/address" 2>/dev/null)" = '%s' ]; then printf 'net %%s %%s\n' "$(cat "$i/statistics/rx_bytes")" "$(cat "$i/statistics/tx_bytes")"; fi; done; fi
+true
+`, p.remoteMAC, p.remoteMAC)
+	out := crossHostRun(p.t, ctx, p.publisher, script)
+	var sample t5CostSample
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 && !(len(fields) == 3 && fields[0] == "net") {
+			continue
+		}
+		value := func(index int) uint64 {
+			parsed, _ := strconv.ParseUint(fields[index], 10, 64)
+			return parsed
+		}
+		switch fields[0] {
+		case "cpu":
+			sample.endpointCPUMs = value(1) / 1000
+		case "peak":
+			sample.endpointPeakKiB = value(1) / 1024
+		case "now":
+			sample.endpointNowKiB = value(1) / 1024
+		case "net":
+			sample.linkRx, sample.linkTx = value(1), value(2)
+		}
+	}
+	return sample
+}
+
+func (p t5CostProbe) logTransfer(streams [2]endpointfixture.JourneyStream, before, after [2]t5CostSample) {
+	if before == after {
+		return
+	}
+	payloadBytes := streams[0].Bytes + streams[1].Bytes
+	if payloadBytes <= 0 {
+		return
+	}
+	payloadMiB := float64(payloadBytes) / (1 << 20)
+	for i, name := range [2]string{"reader host", "publisher host"} {
+		b, a := before[i], after[i]
+		if a.endpointCPUMs < b.endpointCPUMs || a.unitCPUMs < b.unitCPUMs || a.linkRx < b.linkRx || a.linkTx < b.linkTx {
+			p.t.Fatalf("T5 cost counters regressed on %s", name)
+		}
+		endpointCPU := a.endpointCPUMs - b.endpointCPUMs
+		unitCPU := a.unitCPUMs - b.unitCPUMs
+		rx, tx := a.linkRx-b.linkRx, a.linkTx-b.linkTx
+		p.t.Logf("T5 cost %s: endpoint_cpu_ms=%d endpoint_ms_per_mib=%.1f controller_unit_cpu_ms=%d controller_ms_per_mib=%.1f endpoint_cgroup_peak_kib=%d endpoint_cgroup_current_kib=%d link_rx_bytes=%d link_rx_per_payload=%.3f link_tx_bytes=%d link_tx_per_payload=%.3f payload_mib=%.2f",
+			name, endpointCPU, float64(endpointCPU)/payloadMiB, unitCPU, float64(unitCPU)/payloadMiB,
+			a.endpointPeakKiB, a.endpointNowKiB, rx, float64(rx)/float64(payloadBytes), tx, float64(tx)/float64(payloadBytes), payloadMiB)
+	}
 }

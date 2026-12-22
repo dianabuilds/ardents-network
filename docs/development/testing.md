@@ -412,6 +412,7 @@ go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/e
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointBinaryFileContinuationQUIC$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointUnidirectionalByteStream$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointUnpacedDuplexContinuation$' -v -count=1 -timeout=25m
+go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointUnpacedDuplexContinuationQUIC$' -v -count=1 -timeout=25m
 go test -tags endpoint_pair_native,document_worker_installed ./internal/domain/endpoint -run '^TestNativeInstalledEndpointByteStreamContinuation$' -v -count=1 -timeout=25m
 ```
 
