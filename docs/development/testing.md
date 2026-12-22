@@ -2,9 +2,27 @@
 
 ## Local change selection
 
-Start with [local setup](../../CONTRIBUTING.md#local-setup) and the
-[host prerequisites](#host-quick-check-prerequisites). Use these commands
-from the checkout root with the target branch available locally.
+Choose local checks by the effect of the change. Keep the full
+[integration gates](#ordinary-checks) and any stricter domain requirements.
+
+- **Documentation and issue templates only.** Check the diff, links, examples
+  and consistency with the owning contract. Run any applicable document
+  validators. No application build or transport suite is needed for prose.
+- **Developer helpers and their tests.** For changes confined to local
+  developer interaction and accompanying docs, exercise the changed command
+  and run its focused tests. Use `make affected` and `make affected-test`
+  for mapped checks. Stop once the changed behavior is covered.
+- **Product, build, dependency, CI or test infrastructure changes.** Run
+  focused tests, affected checks and `make quick-check`. Use this path for
+  changes to check selection or enforcement and for uncertain impact.
+
+For mixed changes use the broadest applicable checks. Record unrelated
+failures separately. Investigate further when the failure may be caused by
+the change or blocks a required gate.
+
+For build and test commands follow [local setup](../../CONTRIBUTING.md#local-setup)
+and the [host prerequisites](#host-quick-check-prerequisites). Run from the
+checkout root with the target branch available locally.
 
 Git, `scripts/dev.py doctor` and the file ownership check ignore Finder's
 `.DS_Store` files at any depth.

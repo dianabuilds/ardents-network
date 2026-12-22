@@ -18,8 +18,7 @@ limits stay with R-172 and the dependency register. This changes no
 domain authority or old/new isolation boundary; actual implementation and
 evidence must establish the return.
 
-This is the maintained semantic map for the DDD transition. The Product Owner
-assigned its upkeep to the orchestrator on 2026-10-04. It records responsibilities,
+The task owner updates this map during the DDD transition. It records responsibilities,
 exclusions, interaction mechanisms and realized architectural results. It does not
 select work, accept a protocol change or replace the GitHub execution ledger.
 
@@ -1285,7 +1284,7 @@ this contract does not start another domain under the current implementation hol
 
 ## Updating after a completed slice
 
-The orchestrator checks and updates this map with the owning result:
+The task owner checks and updates this map with the owning result:
 
 1. Reconcile every affected responsibility against final implementation, real
    caller and accepted contract. Record excluded/retired old ownership rather
@@ -1298,13 +1297,12 @@ The orchestrator checks and updates this map with the owning result:
    do not convert a recommendation into an accepted product rule.
 5. Update current technical documentation and factual imports with the owning
    implementation. Delivery status and acceptance remain in the selected issue.
-6. Preserve all future domains and the map/contract paths in the orchestrator's
-   external handoff. After compaction reread the actual map, then verify source.
+6. Preserve all future domains. After compaction or handoff reread the map
+   and verify source. Include the map and contract paths in any private handoff.
 
-Do not start new work merely because this inventory contains a future owner.
-Under the delegated project transition, the orchestrator designs and verifies
-the next dependency-ready domain, records its selection and WIP admission in
-GitHub, and assigns a real acceptance boundary only within current selection under the
-[execution workflow](agent-execution.md#delegated-project-wide-domain-transition).
+The task owner prepares the next dependency-ready boundary within the selected
+scope. A future owner in this inventory does not select work. Follow the
+[execution workflow](agent-execution.md#delegated-project-wide-domain-transition)
+for selection, WIP admission and verification.
 Completion of one slice does not complete a domain; completion of one domain
 continues the program until every maintained scenario has transferred.

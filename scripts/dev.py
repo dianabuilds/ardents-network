@@ -50,10 +50,10 @@ def context(args):
             comment = issue["comments"][-1]
             print("Latest comment", comment["url"], comment["body"], sep="\n")
     if args.handoff:
-        for field in ("Selection, owner and parent issue", "Acceptance criterion",
-                      "Verified results, commands and evidence paths", "Failures and remaining work",
-                      "Decisions and reasons", "Live processes and leases", "Next exact action",
-                      "Model, skills and approval boundaries"):
+        for field in ("Task issue and owner", "Scope and approval limits",
+                      "Decisions and evidence missing from the issue",
+                      "Candidate and review status", "Unresolved failures and commands",
+                      "Live processes and leases", "Next exact action"):
             print(f"- {field} — [fill in]")
 
 

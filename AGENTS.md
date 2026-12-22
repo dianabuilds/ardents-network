@@ -1,8 +1,10 @@
 # Working in Ardents Network
 
-One Product Owner and Codex maintain this repository. Plan for that capacity.
-Keep assignments, progress and acceptance in GitHub. Keep this file independent
-of model names, issue numbers and current assignments.
+One task, one working thread, one responsible agent. Own design, implementation,
+checks, review requests, authorized integration and cleanup.
+Keep current status and evidence in the task's GitHub issue. A separate
+coordination thread is optional. Keep this file independent of model names,
+issue numbers and current assignments.
 
 ## Start or resume
 
@@ -11,13 +13,12 @@ of model names, issue numbers and current assignments.
    `--base REF` for a target other than the local `origin/dev` ref.
    Verify the checkout, branch, HEAD, base freshness and actual diffs.
    Preserve the branch, index, unrelated changes and untracked work.
-2. Confirm the selected owner, one observable result and missing evidence
-   using [execution and handoff](docs/development/agent-execution.md).
-   A branch, directory name or old assignment cannot select work.
+2. Follow [task selection and delivery](docs/development/agent-execution.md).
+   Confirm the owner, observable result, missing evidence and limits.
 3. Follow the [current-document route](#current-document-route).
    Use `python3 scripts/dev.py domain NAME` to find map entries, package
    registrations, test profiles and importers. Check real callers in source.
-4. Run `python3 scripts/dev.py doctor` before local checks. Use `python` on
+4. Run `python3 scripts/dev.py doctor` before build or test commands. Use `python` on
    Windows. See [local setup](CONTRIBUTING.md#local-setup) for tool discovery,
    installation and hooks.
 
@@ -26,16 +27,15 @@ of model names, issue numbers and current assignments.
 [GitHub Issues in C0 Closed Alpha](https://github.com/dianabuilds/ardents-network/milestone/1)
 is the sole C0 ledger. If unavailable, only clarify contracts, review work
 or repair a failing baseline. Follow the latest direct Product Owner instruction.
-Under the [delegated C0 cycle](docs/development/agent-execution.md#delegated-c0-cycle)
-the coordinator explicitly selects one issue at a time within that mandate.
+Only the Product Owner or an explicitly authorized delegate selects work.
 
 - At most two explicitly selected implementation issues may be active across
   the project by default. Record any larger Product Owner authorization,
   its count and selected issues in GitHub before starting additional work.
-- Each implementer owns one active slice with separate ownership and a branch
-  or worktree. Keep other work paused, locally verified or awaiting integration.
-  Chat limits grant no additional scope. Never add implementation agents or
-  branches just for speed. A required read-only review covers one bounded change.
+- One writer per task and one active implementation per owner. Isolate
+  concurrent tasks in separate worktrees.
+  Never add implementers or branches just for speed. Paused work stays paused
+  until selected. A read-only reviewer may inspect one bounded change.
 - At most one explicitly selected research question may be active.
   All admission, review, verification and acceptance rules still apply.
 
@@ -67,12 +67,12 @@ identities until an explicit researched migration retires them.
 
 ## Execution, design and review
 
-The implementer owns routine decisions, diagnosis, tests and authorized Git
-work. Review completed changes. For consequential product, authority, protocol
-or privacy gaps, check current owners and return to design with the precise
-contradiction, evidence and a concrete proposal. Follow the
-[research handoff](docs/development/documentation.md#research-to-implementation-handoff)
-before implementing a proposal.
+Choose the [review by risk](docs/development/agent-execution.md#choose-the-review-by-risk).
+For code, tests, tooling, policy and architectural changes, request a temporary
+independent read-only reviewer on the fixed candidate. The task owner handles
+corrections and authorized integration. Follow the
+[design handoff](docs/development/documentation.md#research-to-implementation-handoff)
+for consequential decisions before dependent work.
 
 - **Go changes.** Follow [repository layout](docs/development/repository-layout.md).
   Keep one root module, thin commands and cohesive internal packages. Support
@@ -108,18 +108,17 @@ and new command composition. Forbid old runtime imports, reverse consumers,
 delegating wrappers, callback bridges and shared live roots even in tests.
 Only a direct Product Owner decision may change that boundary. Preserve its checks.
 
-The orchestrator rereads the [domain map](docs/development/domain-map.md)
+The task owner rereads the [domain map](docs/development/domain-map.md)
 after compaction or handoff and reconciles ownership, boundaries and actual
 results after each accepted slice. Retain future domains and verify real consumers.
 
 ## Verify and deliver
 
-- Run focused tests while editing. Use `python3 scripts/dev.py make affected`
-  to explain selection and `python3 scripts/dev.py make affected-test` to run
-  local groups. Pass `BASE=REF` for a different target. Check the staged diff
-  separately. Follow [test profiles](docs/development/testing.md#local-change-selection)
-  for guest and native checks. Missing prerequisites invalidate a run.
-- Run `python3 scripts/dev.py make quick-check` and `git diff --check`.
+- Match [local checks](docs/development/testing.md#local-change-selection) to
+  the actual change. Check documentation links and examples. For developer
+  helpers run their focused tests. Reserve `quick-check` for broader impact
+  or an explicit requirement. Missing prerequisites invalidate a run.
+- Run `git diff --check` and inspect the staged diff separately.
   Install tools only through explicit `make tools-install`. Keep caches,
   captures, credentials and generated artifacts outside the repository.
 - Commit only the verified change. Keep hooks and gates enabled. PR CI must
@@ -128,11 +127,9 @@ results after each accepted slice. Retain future domains and verify real consume
   success on its exact SHA before integration, or run `make check` once on
   that candidate. Verify the integrated tree and remote revision. If the tree
   differs, run the gate on the integrated commit.
-- Retain failures and distinguish local verification, issue acceptance,
-  integration and installed qualification. Report concise progress to the
-  Product Owner. For transfer use `python3 scripts/dev.py context --handoff`
-  and [complete the handoff](docs/development/agent-execution.md#transfer-to-a-fresh-agent-session)
-  outside the repository.
+- [Report outcomes](docs/development/agent-execution.md#reporting-results) and
+  [transfer unfinished work](docs/development/agent-execution.md#transfer-to-a-fresh-agent-session)
+  without duplicating the issue in another thread.
 
 ## Remote development stands
 

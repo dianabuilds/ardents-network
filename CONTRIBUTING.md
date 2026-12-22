@@ -1,9 +1,12 @@
 # Contributing
 
-Ardents Network is maintained by the Product Owner and Codex. Every change
-must leave the project buildable and its product boundary honest.
-
 ## Change workflow
+
+Give one agent a goal and constraints in one task thread. The agent owns
+the change through verification, review, authorized integration and cleanup.
+Use the [task template](.github/ISSUE_TEMPLATE/task.md) for a new issue.
+Keep progress and evidence in that issue. A project discussion can help
+choose priorities without becoming a required step.
 
 1. Read [AGENTS.md](AGENTS.md), [product scope](docs/product/scope.md), the
    [threat model](docs/security/threat-model.md), and the affected current
@@ -35,6 +38,9 @@ must leave the project buildable and its product boundary honest.
 5. Promote changed behavior to its current documentation owner and review
    `git diff --check`. Keep caches, generated evidence, credentials, binaries,
    and unrelated edits out of the change.
+6. Follow [review and delivery](docs/development/agent-execution.md#choose-the-review-by-risk).
+   The task owner requests independent review when required, resolves findings
+   and checks the final candidate before integrating within the mandate.
 
 An experiment starts with an active question in the
 [research queue](docs/research/questions.md), a falsifiable hypothesis,
@@ -86,8 +92,9 @@ is the local `origin/dev` ref. Use `--base REF` for another integration
 target or a stacked PR. Verify ref freshness separately. Add `--issue NUMBER`
 for the issue body, assignees, milestone and most recent comment through
 authenticated GitHub CLI. Without that option the command works offline.
-Use [the handoff workflow](docs/development/agent-execution.md#transfer-to-a-fresh-agent-session)
-when a new session will take over.
+Read the relevant decisions and current issue status before resuming.
+For a change of owner or live operations, follow the
+[handoff procedure](docs/development/agent-execution.md#transfer-to-a-fresh-agent-session).
 
 `python3 scripts/dev.py domain NAME` searches the current owner tables,
 package map, test inventories and Go import text. Matches include files behind
