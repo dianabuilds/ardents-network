@@ -1,5 +1,3 @@
-//go:build connection_limits
-
 package wire
 
 import (
@@ -200,7 +198,7 @@ func TestLimitedEditionV4CanonicalOracle(t *testing.T) {
 		t.Fatal("v4 Attachment transcript differs")
 	}
 
-	// Serving v3 grammar and every wrong Connection edition are complete
+	// The previous v3 grammar and every wrong Connection edition are complete
 	// contradictions before Application effects.
 	v3Envelope := func(kind byte, payload []byte) []byte {
 		body := []byte{0, 3, kind, 37}

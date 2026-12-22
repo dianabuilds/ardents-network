@@ -272,3 +272,30 @@ func TestDuplexWithSlowNeighbors(t *testing.T) {
 		})
 	}
 }
+
+// Initial Continuity can enable the peer to send before local Application
+// handoff. Cover the larger profile before either authentication flight.
+// Only the original Attachment owns this claim until it transfers it.
+func (m *endpointMemory) reserveInitial(owner *AuthenticatedAttachment) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if initialReserve > baseLimit-m.base {
+		return endpointstream.Refuse(endpointstream.Outcome{Class: endpointstream.CapacityUnavailable})
+	}
+	m.base += initialReserve
+	owner.memory = m
+	return nil
+}
+
+func (owner *AuthenticatedAttachment) transferMemoryLocked(s *Stream) {
+	m := owner.memory
+	owner.memory = nil
+	s.memory = m
+	s.charge = initialReserve
+	if !s.continuous {
+		s.charge = transfer.PlainStorage + recordReserve
+		m.mu.Lock()
+		m.base -= initialReserve - s.charge
+		m.mu.Unlock()
+	}
+}

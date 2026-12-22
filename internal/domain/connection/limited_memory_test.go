@@ -1,5 +1,3 @@
-//go:build connection_limits
-
 package connection
 
 import (
@@ -165,14 +163,14 @@ func TestAttachmentLimitedClaimFollowsOwnerAndClose(t *testing.T) {
 	if err := attachment.reserveEditionMemory(owner); err != nil {
 		t.Fatal(err)
 	}
-	if attachment.edition.claim == nil {
+	if attachment.claim == nil {
 		t.Fatal("missing limited claim")
 	}
 	checkLimitedMemory(t, 1, 0, 0)
 	if err := attachment.Close(); !errors.Is(err, transfer.ErrIntegrity) {
 		t.Fatal(err)
 	}
-	if attachment.edition.claim != nil {
+	if attachment.claim != nil {
 		t.Fatal("closed Attachment retained its claim")
 	}
 	checkLimitedMemory(t, 0, 0, 0)
@@ -213,7 +211,7 @@ func TestLimitedDrainedBase(t *testing.T) {
 				if mode == "read" {
 					readLimited(t, s, chunk)
 				} else {
-					n, err, _ := s.readStep(t.Context(), dst)
+					n, _, err := s.readStep(t.Context(), dst)
 					limitedOK(t, err)
 					if !bytes.Equal(dst[:n], chunk) {
 						t.Fatal("wrong prefix")

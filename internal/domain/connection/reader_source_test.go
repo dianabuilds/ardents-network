@@ -215,3 +215,54 @@ func TestMissingOriginalReaderCannotConstructLogicalBinding(t *testing.T) {
 		t.Fatal("missing Reader/JOIN supplied authenticated initial state")
 	}
 }
+
+// runInitiatorSetupFlights models two independent setup exchanges for
+// cancellation and failure-order tests. Runtime setup is sequential.
+// JOIN keeps its original physical caller: canceling this setup must interrupt
+// the exact acquisition, not shorten a successfully transferred stream.
+func runInitiatorSetupFlights(setup context.Context, interrupt func() error, submit func(context.Context) error, openJoin func() error) error {
+	ctx, cancel := context.WithCancelCause(setup)
+	defer cancel(nil)
+	interrupted := make(chan struct{})
+	var interruption error
+	stop := context.AfterFunc(ctx, func() {
+		defer close(interrupted)
+		interruption = interrupt()
+	})
+	// Give each flight an identifiable error even when both return the
+	// same underlying cause.
+	submitted := make(chan error, 1)
+	go func() {
+		err := errors.Join(submit(ctx))
+		if err != nil {
+			cancel(err)
+		}
+		submitted <- err
+	}()
+	joined := errors.Join(openJoin())
+	if joined != nil {
+		cancel(joined)
+	}
+	submission := <-submitted
+	if ctx.Err() == nil && stop() {
+		// The original setup may expire while we disarm its callback.
+		if cause := context.Cause(setup); cause != nil {
+			return initiatorSetupFailure{cause: cause, cleanup: interrupt()}
+		}
+		return nil
+	}
+	<-interrupted
+	cause := context.Cause(ctx)
+	// Keep later failures visible in diagnostics. Their cancellation or
+	// refusal class cannot replace the first cause at the setup boundary.
+	if submission == cause {
+		submission = nil
+	}
+	if joined == cause {
+		joined = nil
+	}
+	if original := context.Cause(setup); original != nil && !errors.Is(cause, original) {
+		cause = errors.Join(cause, original)
+	}
+	return initiatorSetupFailure{cause: cause, cleanup: interruption, stopped: errors.Join(submission, joined)}
+}

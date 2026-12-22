@@ -1,5 +1,3 @@
-//go:build connection_limits
-
 package transfer
 
 // LimitedWrite lends a private snapshot to one physical writer through

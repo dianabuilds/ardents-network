@@ -1,5 +1,3 @@
-//go:build connection_limits
-
 package connection
 
 import (
@@ -26,7 +24,7 @@ func (s *limitedState) blockedWait(wake *limitedWake, grant <-chan struct{}) lim
 	return limitedPark{changed: wake.subscribe(), grant: grant, deadline: deadline}
 }
 
-// waitLimited parks an Application call or record actor outside every original
+// parkLimited parks an Application call or record actor outside every original
 // authority barrier. It owns no ring span while parked.
 func parkLimited(ctx context.Context, wait limitedPark) {
 	var timer *time.Timer
@@ -62,48 +60,48 @@ func (s *limitedState) waitReadyLocked(ctx context.Context) (bool, error) {
 // closeStep attempts to fix the local final offset under the ledger lock. A
 // recovery gap parks the Application close until the replacement is confirmed,
 // the caller cancels or the stream stops, mirroring readStep and writeStep.
-func (s *limitedState) closeStep(ctx context.Context) (done bool, err error, wait limitedPark) {
+func (s *limitedState) closeStep(ctx context.Context) (done bool, wait limitedPark, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ready, err := s.waitReadyLocked(ctx)
 	if err != nil {
-		return false, err, limitedPark{}
+		return false, limitedPark{}, err
 	}
 	if !ready {
-		return false, nil, s.blockedWait(&s.writeReady, nil)
+		return false, s.blockedWait(&s.writeReady, nil), nil
 	}
 	if s.writing {
-		return false, transfer.ErrIntegrity, limitedPark{}
+		return false, limitedPark{}, transfer.ErrIntegrity
 	}
 	if err := s.flow.CloseInput(); err != nil {
-		return false, err, limitedPark{}
+		return false, limitedPark{}, err
 	}
 	s.outputReady.notify()
-	return true, nil, limitedPark{}
+	return true, limitedPark{}, nil
 }
 
 // readStep attempts one Application read under the ledger lock. When blocked
 // it returns a wakeup and no error; the caller waits outside the handoff fence.
-func (s *limitedState) readStep(ctx context.Context, dst []byte) (int, error, limitedPark) {
+func (s *limitedState) readStep(ctx context.Context, dst []byte) (int, limitedPark, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.flow == nil || s.reading {
-		return 0, transfer.ErrIntegrity, limitedPark{}
+		return 0, limitedPark{}, transfer.ErrIntegrity
 	}
 	ready, err := s.waitReadyLocked(ctx)
 	if err != nil {
-		return 0, err, limitedPark{}
+		return 0, limitedPark{}, err
 	}
 	if !ready {
-		return 0, nil, s.blockedWait(&s.readReady, nil)
+		return 0, s.blockedWait(&s.readReady, nil), nil
 	}
 	s.reading = true
 	defer func() { s.reading = false }()
 	n, err := s.readLocked(dst)
 	if n != 0 || err != nil || len(dst) == 0 {
-		return n, err, limitedPark{}
+		return n, limitedPark{}, err
 	}
-	return 0, nil, s.blockedWait(&s.readReady, s.receiveGrowthWakeLocked())
+	return 0, s.blockedWait(&s.readReady, s.receiveGrowthWakeLocked()), nil
 }
 
 // receiveGrowthWakeLocked finishes an already granted expansion or returns
@@ -130,18 +128,18 @@ func (s *limitedState) receiveGrowthWakeLocked() <-chan struct{} {
 
 // writeStep attempts one accepted send chunk under the ledger lock. ok reports
 // that the chunk entered the replay ledger. A blocked result carries a wakeup.
-func (s *limitedState) writeStep(ctx context.Context, body []byte) (ok bool, err error, wait limitedPark) {
+func (s *limitedState) writeStep(ctx context.Context, body []byte) (ok bool, wait limitedPark, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.flow == nil || s.writing {
-		return false, transfer.ErrIntegrity, limitedPark{}
+		return false, limitedPark{}, transfer.ErrIntegrity
 	}
 	ready, err := s.waitReadyLocked(ctx)
 	if err != nil {
-		return false, err, limitedPark{}
+		return false, limitedPark{}, err
 	}
 	if !ready {
-		return false, nil, s.blockedWait(&s.writeReady, nil)
+		return false, s.blockedWait(&s.writeReady, nil), nil
 	}
 	s.writing = true
 	defer func() { s.writing = false }()
@@ -154,10 +152,10 @@ func (s *limitedState) writeStep(ctx context.Context, body []byte) (ok bool, err
 				s.send.release()
 			}
 			s.outputReady.notify()
-			return true, nil, limitedPark{}
+			return true, limitedPark{}, nil
 		}
 		if err != transfer.ErrBackpressure {
-			return false, err, limitedPark{}
+			return false, limitedPark{}, err
 		}
 		var grant <-chan struct{}
 		if s.flow.CanGrowSend(len(body)) {
@@ -165,17 +163,17 @@ func (s *limitedState) writeStep(ctx context.Context, body []byte) (ok bool, err
 			if grant == nil {
 				if ctx != nil {
 					if cerr := ctx.Err(); cerr != nil {
-						return false, cerr, limitedPark{}
+						return false, limitedPark{}, cerr
 					}
 				}
 				if !s.flow.GrowSend(len(body)) {
-					return false, transfer.ErrIntegrity, limitedPark{}
+					return false, limitedPark{}, transfer.ErrIntegrity
 				}
 				s.send.used = true
 				continue
 			}
 		}
-		return false, nil, s.blockedWait(&s.writeReady, grant)
+		return false, s.blockedWait(&s.writeReady, grant), nil
 	}
 }
 

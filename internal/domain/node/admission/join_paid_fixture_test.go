@@ -1,4 +1,4 @@
-//go:build join_limits && (linux || darwin)
+//go:build linux || darwin
 
 package admission
 
@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"io"
 	"net"
@@ -29,6 +28,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/join/pairing"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 	epochfixture "github.com/dianabuilds/ardents-network/tests/epochfixture/network"
 	"github.com/dianabuilds/ardents-network/tests/networkfixture"
 )
@@ -206,7 +206,6 @@ type paidWire struct {
 	frames         map[byte][][]byte
 	sample         func()
 	progress       func()
-	hold           func(byte)
 	writeHook      func([]byte) (int, error, bool)
 }
 
@@ -238,16 +237,12 @@ func (w *paidWire) Write(b []byte) (int, error) {
 	}
 	w.mu.Lock()
 	hook := w.writeHook
-	hold := w.hold
 	w.mu.Unlock()
 	if hook != nil {
 		if n, err, handled := hook(b); handled {
 			w.recordWrite(kind, b, n)
 			return n, err
 		}
-	}
-	if hold != nil {
-		hold(kind)
 	}
 	n, err := w.Conn.Write(b)
 	w.recordWrite(kind, b, n)
@@ -283,12 +278,6 @@ func (w *paidWire) setSample(fn func()) {
 func (w *paidWire) setProgress(fn func()) {
 	w.mu.Lock()
 	w.progress = fn
-	w.mu.Unlock()
-}
-
-func (w *paidWire) setHold(fn func(byte)) {
-	w.mu.Lock()
-	w.hold = fn
 	w.mu.Unlock()
 }
 
@@ -658,71 +647,6 @@ func (p *paidPair) start() {
 	}
 }
 
-func (p *paidPair) side(i int) *paidSide { return p.sides[i] }
-
-func (p *paidPair) transferBothDirections(t *testing.T, perDirection int) {
-	t.Helper()
-	if perDirection <= 0 {
-		return
-	}
-	var wg sync.WaitGroup
-	errs := make(chan error, 4)
-	pattern := func(side int) []byte {
-		return bytes.Repeat([]byte{byte(0x21 + side)}, 64<<10)
-	}
-	for dir := range 2 {
-		dir := dir
-		writer := p.sides[dir]
-		reader := p.sides[1-dir]
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			block := pattern(dir)
-			remaining := perDirection
-			for remaining > 0 {
-				n := min(remaining, len(block))
-				written, err := writer.stream.Write(block[:n])
-				if err != nil || written != n {
-					errs <- errors.Join(errors.New("paid transfer write"), err, io.ErrShortWrite)
-					return
-				}
-				remaining -= n
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			expected := sha256.New()
-			block := pattern(dir)
-			remaining := perDirection
-			hash := sha256.New()
-			for remaining > 0 {
-				n := min(remaining, 64<<10)
-				buf := make([]byte, n)
-				if _, err := io.ReadFull(reader.stream, buf); err != nil {
-					errs <- errors.Join(errors.New("paid transfer read"), err)
-					return
-				}
-				_, _ = hash.Write(buf)
-				remaining -= n
-			}
-			for sent := 0; sent < perDirection; sent += len(block) {
-				n := min(len(block), perDirection-sent)
-				_, _ = expected.Write(block[:n])
-			}
-			if !bytes.Equal(hash.Sum(nil), expected.Sum(nil)) {
-				errs <- errors.New("paid transfer bytes differ")
-			}
-		}()
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func (p *paidPair) finish(t *testing.T) {
 	t.Helper()
 	for _, side := range p.sides {
@@ -842,4 +766,52 @@ func paidReserved(t *testing.T, budget *hosting.Budget) uint64 {
 		t.Fatal(err)
 	}
 	return view.ReservedBytes
+}
+
+// JoinPresentation binds one original Stock owner to the exact data JOIN
+// channel. Each successful presentation is durably marked by Stock before its
+// returned token can be emitted. Only a definitive local shortage before
+// consumption is classified as an empty RefillShortage.
+func JoinPresentation(holder *stock.Owner, hello ardp.Hello, guard func(stock.Presentation) error) (channel.LimitedPresentation, error) {
+	if holder == nil {
+		return nil, errors.New("original JOIN stock owner unavailable")
+	}
+	class, err := role.AdmissionClass(hello.Purpose)
+	if err != nil || class != admission.ForwardClass || hello.Purpose != ardp.PurposeDataJoin ||
+		hello.NetworkID == [32]byte{} || hello.StateGeneration == [32]byte{} || hello.StateDigest == [32]byte{} ||
+		hello.ProfileDigest == [32]byte{} || hello.RecipientNodeID == [32]byte{} || hello.RecipientDutyGeneration == 0 ||
+		hello.ChannelNonce == [32]byte{} || hello.Deadline.IsZero() {
+		return nil, errors.New("original JOIN presentation binding unavailable")
+	}
+	presentation := stock.Presentation{
+		NetworkID: hello.NetworkID, StateGeneration: hello.StateGeneration, StateDigest: hello.StateDigest,
+		ProfileDigest: hello.ProfileDigest, RecipientNodeID: hello.RecipientNodeID,
+		RecipientDutyGeneration: hello.RecipientDutyGeneration, ChannelNonce: hello.ChannelNonce, Deadline: hello.Deadline,
+	}
+	return func(ctx context.Context) ([]byte, error) {
+		if ctx == nil {
+			return nil, errors.New("original JOIN presentation caller unavailable")
+		}
+		if guard != nil {
+			if err := guard(presentation); err != nil {
+				return nil, err
+			}
+		}
+		raw, missing, takeErr := holder.TakeAvailable(ctx, presentation, uint8(class))
+		if missing && len(raw) == 0 {
+			if takeErr == nil {
+				takeErr = errors.New("admission token stock unavailable")
+			}
+			return nil, &channel.RefillShortage{Cause: takeErr}
+		}
+		if takeErr != nil {
+			clear(raw)
+			return nil, takeErr
+		}
+		if len(raw) != joinClosedTokenBytes {
+			clear(raw)
+			return nil, errors.New("route refill token length invalid")
+		}
+		return raw, nil
+	}, nil
 }

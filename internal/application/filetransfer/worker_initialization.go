@@ -8,6 +8,7 @@ import (
 )
 
 const workerFrameLimit = 16 << 10
+const workerHeaderSize = 9
 
 const (
 	snapshotWorkerInit = "ARDSRC01"
@@ -82,23 +83,15 @@ type workerFrame struct {
 	body    []byte
 }
 
-// A supplied scratch buffer backs the body only until it is used again.
-// Without scratch, the returned frame owns its body.
-func readWorkerFrame(input io.Reader, scratch ...*[workerFrameLimit]byte) (workerFrame, error) {
+func readWorkerFrame(input io.Reader) (workerFrame, error) {
 	frame, size, err := readWorkerFrameHeader(input)
 	if err != nil {
 		return workerFrame{}, err
 	}
-	var body []byte
-	if len(scratch) == 0 {
-		body = make([]byte, size)
-	} else {
-		body = scratch[0][:size:size]
-	}
-	if _, err := io.ReadFull(input, body); err != nil {
+	frame.body = make([]byte, size)
+	if _, err := io.ReadFull(input, frame.body); err != nil {
 		return workerFrame{}, err
 	}
-	frame.body = body
 	return frame, nil
 }
 
@@ -120,8 +113,12 @@ func (owner *workerMultiplexer) readFrame(input io.Reader) (workerFrame, error) 
 }
 
 func readWorkerFrameHeader(input io.Reader) (workerFrame, uint32, error) {
-	var header [9]byte
-	if _, err := io.ReadFull(input, header[:]); err != nil {
+	var header [workerHeaderSize]byte
+	return readWorkerHeaderInto(input, header[:])
+}
+
+func readWorkerHeaderInto(input io.Reader, header []byte) (workerFrame, uint32, error) {
+	if _, err := io.ReadFull(input, header); err != nil {
 		return workerFrame{}, 0, err
 	}
 	kind, id, size := header[0], binary.BigEndian.Uint32(header[1:5]), binary.BigEndian.Uint32(header[5:])
@@ -132,11 +129,15 @@ func readWorkerFrameHeader(input io.Reader) (workerFrame, uint32, error) {
 	return workerFrame{kind: kind, id: id}, size, nil
 }
 
+func putWorkerHeader(header []byte, kind byte, id uint32, size int) {
+	header[0] = kind
+	binary.BigEndian.PutUint32(header[1:5], id)
+	binary.BigEndian.PutUint32(header[5:9], uint32(size))
+}
+
 func writeWorkerFrame(output io.Writer, frame workerFrame) error {
-	var header [9]byte
-	header[0] = frame.kind
-	binary.BigEndian.PutUint32(header[1:5], frame.id)
-	binary.BigEndian.PutUint32(header[5:], uint32(len(frame.body)))
+	var header [workerHeaderSize]byte
+	putWorkerHeader(header[:], frame.kind, frame.id, len(frame.body))
 	if err := writeWorkerBytes(output, header[:]); err != nil {
 		return err
 	}

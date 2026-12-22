@@ -1,5 +1,10 @@
 # Endpoint and Service runtime
 
+**Development candidate.** This tree builds only the ADR-0143 combination
+of Connection v4, JOIN 3 and the kind 17 parent exchange. References to A
+describe the separately pinned serving predecessor. No build option restores
+it here. Installation and traffic still require the separate adoption decision.
+
 [ADR-0143](../adr/0143-separate-receive-limits-replay-and-paid-join.md) governs
 Connection receive limits and replay in isolated development of S only.
 The serving rules below remain in force for A. No S traffic is authorized.
@@ -10,7 +15,7 @@ records. It does not qualify buffer movement, replay or recovery.
 
 The isolated [Connection component](../../internal/domain/connection/limited_stream.go)
 uses the [transfer ledgers](../../internal/domain/connection/transfer/limited_flow.go)
-under the `connection_limits` build tag. One initial claim covers two
+in the default candidate build. One initial claim covers two
 256 KiB rings and the 256 KiB record reserve. Separate process partitions
 each allow four additional 4 MiB rings. A waiting stream can still use its
 base. Only a completed Application read advances D. A validated contiguous
@@ -70,24 +75,20 @@ cannot fix its local final offset after expiry. Reservations still wait
 for the last physical user.
 
 When a queued byte exceeds L, its local Terminal waits behind that byte.
-The isolated writer can still issue the receipt for a retained peer
-Terminal immediately. The serving writer keeps its original DATA gate.
+The writer can still issue the receipt for a retained peer Terminal immediately.
 
-`stream_limits.go`, `limited_steps.go`, `stream_edition_limits.go` and
-`stream_edition_serving.go` connect one `limitedClaim` from the per-Reader or
+`stream_limits.go`, `limited_steps.go` and `stream_edition_limits.go` connect one `limitedClaim` from the per-Reader or
 per-Publication `LimitedOwner` to the original Stream and its serialized
 read/write actors. Application read, write and close steps park outside the
 authority fences and recheck the original queue, offsets and recovery deadline
 before copying; actor loss latches the first cause and either detaches the
 original ledger for bounded recovery or seals retirement. `reader_setup_limits.go`
 orders the Reader's isolated Submission Control exchange before its classified
-JOIN reservation while `reader_setup_serving.go` keeps A's concurrent setup
-unchanged. This boundary supplies no authentication, Route payment, command or
-serving consumer. The tag is confined to
-[component checks and the isolated installed Endpoint tests](../development/testing.md#local-change-selection).
-The existing A build, codec and serving composition remain unchanged.
+JOIN reservation. The
+[component checks and isolated installed Endpoint tests](../development/testing.md#local-change-selection)
+exercise this ordering without authorizing a serving transition.
 
-Under `connection_limits`, the isolated profile also owns its closed Service
+Under S, the isolated profile also owns its closed Service
 Connection v4 wire edition and real bounded record actors.
 [`wire/edition_connection_limits.go`](../../internal/domain/connection/wire/edition_connection_limits.go)
 provides the ADR-0143 D7 Connection literals for v4, record version 4, the
@@ -96,7 +97,7 @@ provides the ADR-0143 D7 Connection literals for v4, record version 4, the
 confirmation forms with markers 1 and 2 and no limit or grant.
 [`limited_codec.go`](../../internal/domain/connection/limited_codec.go) maps
 authenticated v4 Stream records to the limited ledgers, and
-[`limited_actor.go`](../../internal/domain/connection/limited_actor.go) drives
+[`stream_limits.go`](../../internal/domain/connection/stream_limits.go) drives
 the two serialized record actors over the original bounded record framing for
 both roles and directions. Initial and replacement reports are bound to the
 current TLS transcript and generation; the replacement installation ACK uses
@@ -107,10 +108,8 @@ replacement after an incoming Terminal, expansion to 4 MiB, dominated, crossed
 and foreign pairs, final-end Terminal settlement and an ambiguous physical
 write. The isolated Reader and Publication compositions consume the bounded
 actors and per-owner memory through the installed S Endpoint tests
-(`s_endpoint_installed_linux_test.go`) under `document_worker_installed`,
-`join_limits` and `connection_limits`; those tests exercise the real installed
-applications only as isolated test composition. No serving consumer, Route
-payment or command enables the tag; S remains disabled outside those tests.
+(`s_endpoint_installed_linux_test.go`) under `document_worker_installed`. This selects the installed test harness.
+Both protocol components are present in every candidate build.
 
 ## Selected protected installation handoff
 
@@ -261,7 +260,7 @@ ADR-0117 selects and implements a coordinated fresh-root Service v3 format
 reset. Historical v1/v2 Service bytes authorize no compatibility reader or
 mixed-version deployment. For the serving A edition, the Connection record
 profile is `ardents-service-connection-profile-v3`, independent of
-`ardents-route-v3`. The isolated `connection_limits` profile uses its own v4
+`ardents-route-v3`. The isolated S profile uses its own v4
 Connection profile, exporter and transcripts under ADR-0143 D7 with no
 cross-edition fallback. Changing the Target derivation changes the Target and
 Link even for a reused Authority key. Old bytes are refused without automatic
@@ -730,7 +729,7 @@ overhead. Receive limits, replay offsets and accounting apply to the actual
 bytes in each record.
 
 A remains the only serving edition and keeps these v3 Connection bytes. The
-isolated S development profile `connection_limits` uses the v4 edition
+isolated S development profile uses the v4 edition
 specified by ADR-0143 D7: record version 4, its own Connection profile and
 exporter/transcript literals, a 24-byte ordinary ACK carrying
 `AttachmentGeneration`, `R` and `L`, and 17-byte Terminal receipt and

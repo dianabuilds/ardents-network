@@ -230,7 +230,7 @@ func TestSuccessorIsolationPolicy(t *testing.T) {
 		{"Stream retains ordered transfer state", "internal/domain/connection/stream.go", modulePath + "/internal/domain/connection/transfer", true},
 		{"Limited Stream owns its transfer ledgers", "internal/domain/connection/limited_stream.go", modulePath + "/internal/domain/connection/transfer", true},
 		{"Limited wire codec maps decoded ledgers", "internal/domain/connection/limited_codec.go", modulePath + "/internal/domain/connection/transfer", true},
-		{"Limited wire actors own the physical records", "internal/domain/connection/limited_actor.go", modulePath + "/internal/domain/connection/transfer", true},
+		{"Limited wire tests exercise the physical records", "internal/domain/connection/limited_actor_test.go", modulePath + "/internal/domain/connection/transfer", true},
 		{"Limited replacement wire test covers actors", "internal/domain/connection/limited_replacement_wire_test.go", modulePath + "/internal/domain/connection/transfer", true},
 		{"Limited prefix grants no transfer access", "internal/domain/connection/limited_other.go", modulePath + "/internal/domain/connection/transfer", false},
 		{"Capsule owner derives the shared recipient facts", "internal/domain/connection/recipient_binding.go", modulePath + "/internal/domain/connection/recipient", true},

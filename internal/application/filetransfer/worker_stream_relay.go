@@ -17,12 +17,18 @@ type relayDirection struct {
 // Explicit credit from the receiver is propagated back to the original sender.
 func relayWorkerStreams(attachment io.ReadWriter) error {
 	directions := [2]relayDirection{{credit: workerCredit}, {credit: workerCredit}}
-	var body [workerFrameLimit]byte
-	defer clear(body[:])
+	var buffer [workerHeaderSize + workerFrameLimit]byte
+	defer clear(buffer[:])
 	for {
-		// The frame borrows body through the last synchronous write or refusal.
-		frame, err := readWorkerFrame(attachment, &body)
+		// Retain one complete frame through the final partial write. Only
+		// the destination ID changes on the way back to the Endpoint.
+		frame, size, err := readWorkerHeaderInto(attachment, buffer[:workerHeaderSize])
 		if err != nil {
+			return err
+		}
+		packet := buffer[:workerHeaderSize+size]
+		frame.body = packet[workerHeaderSize:]
+		if _, err := io.ReadFull(attachment, frame.body); err != nil {
 			return err
 		}
 		var index int
@@ -69,10 +75,10 @@ func relayWorkerStreams(attachment io.ReadWriter) error {
 			}
 			// The host authenticates this receipt on the worker attachment.
 			// Socket EOF alone carries no authenticated completion.
-			return writeWorkerFrame(attachment, frame)
+			return writeWorkerBytes(attachment, packet)
 		}
-		frame.id = 4 - frame.id
-		if err := writeWorkerFrame(attachment, frame); err != nil {
+		binary.BigEndian.PutUint32(packet[1:5], 4-frame.id)
+		if err := writeWorkerBytes(attachment, packet); err != nil {
 			return err
 		}
 	}

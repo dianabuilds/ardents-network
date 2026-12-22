@@ -136,36 +136,6 @@ func writeExternalFrameBytes(conn net.Conn, kind uint8, raw []byte) FrameOutput 
 	return result
 }
 
-// WriteJoinRequest emits the one holder setup request on its unpublished TLS
-// lane. Before physical admission cancellation denies output. After admission
-// the exact selected frame joins within its original cleanup bound so local
-// cancellation cannot abort a shared TLS record and retire live siblings.
-func WriteJoinRequest(conn net.Conn, request ardp.JoinRequest) error {
-	lane := lowerFramingLane(conn)
-	if lane == nil {
-		return errors.New("route JOIN request requires its original framing lane")
-	}
-	body, err := ardp.EncodeJoinRequest(request)
-	if err != nil {
-		return err
-	}
-	defer clear(body)
-	raw, err := ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: body})
-	if err != nil {
-		return err
-	}
-	defer clear(raw)
-	lane.s.mu.Lock()
-	lane.joinRequestOutput = true
-	lane.s.mu.Unlock()
-	defer func() {
-		lane.s.mu.Lock()
-		lane.joinRequestOutput = false
-		lane.s.mu.Unlock()
-	}()
-	return writePhysicalOutput(conn, ardp.KindOperation, raw, nil, false).err
-}
-
 // physicalOutput belongs to one complete encoded write, including a deadline
 // refusal before Write. Nested framing alone knows whether it emitted bytes;
 // its private witnesses never leave this physical mechanism.

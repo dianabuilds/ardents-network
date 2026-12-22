@@ -29,8 +29,7 @@ type InitiatorSourceConfig struct {
 	Source        *prefix.Prefix
 	PrepareSource func(context.Context) (prefix.Config, error)
 	ReplayBudget  *ReplayBudget
-	// Memory is the per-Reader storage owner used by the isolated profile.
-	// Serving A keeps its process-wide endpointMemory claim.
+	// Memory is the per-Reader storage owner for the process-wide budget.
 	Memory *MemoryOwner
 	// PrepareRoute funds the already selected Introduction and Rendezvous
 	// through this exact retained Source before the short capsule setup starts.
@@ -277,58 +276,6 @@ func (failure initiatorSetupFailure) Error() string {
 		result += "\nstopped setup flight: " + failure.stopped.Error()
 	}
 	return result
-}
-
-// runInitiatorSetupFlights joins the two independent setup exchanges. The
-// callers above alone construct genuine Submission/JOIN operations and retain
-// their authority checks and durable presentations before operation bytes.
-// JOIN keeps its original physical caller: canceling this setup must interrupt
-// the exact acquisition, not shorten a successfully transferred stream.
-func runInitiatorSetupFlights(setup context.Context, interrupt func() error, submit func(context.Context) error, openJoin func() error) error {
-	ctx, cancel := context.WithCancelCause(setup)
-	defer cancel(nil)
-	interrupted := make(chan struct{})
-	var interruption error
-	stop := context.AfterFunc(ctx, func() {
-		defer close(interrupted)
-		interruption = interrupt()
-	})
-	// Give each flight an identifiable error even when both return the
-	// same underlying cause.
-	submitted := make(chan error, 1)
-	go func() {
-		err := errors.Join(submit(ctx))
-		if err != nil {
-			cancel(err)
-		}
-		submitted <- err
-	}()
-	joined := errors.Join(openJoin())
-	if joined != nil {
-		cancel(joined)
-	}
-	submission := <-submitted
-	if ctx.Err() == nil && stop() {
-		// The original setup may expire while we disarm its callback.
-		if cause := context.Cause(setup); cause != nil {
-			return initiatorSetupFailure{cause: cause, cleanup: interrupt()}
-		}
-		return nil
-	}
-	<-interrupted
-	cause := context.Cause(ctx)
-	// Keep later failures visible in diagnostics. Their cancellation or
-	// refusal class cannot replace the first cause at the setup boundary.
-	if submission == cause {
-		submission = nil
-	}
-	if joined == cause {
-		joined = nil
-	}
-	if original := context.Cause(setup); original != nil && !errors.Is(cause, original) {
-		cause = errors.Join(cause, original)
-	}
-	return initiatorSetupFailure{cause: cause, cleanup: interruption, stopped: errors.Join(submission, joined)}
 }
 
 // AuthenticateInitial consumes one setup attempt over the SAME original

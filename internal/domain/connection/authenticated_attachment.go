@@ -35,7 +35,7 @@ type AuthenticatedAttachment struct {
 	cancelLogical                      context.CancelFunc
 	recipientRevision                  uint64
 	publisherJoin                      *join.Joined // Read-only original Route provenance; Service owns cleanup.
-	attachmentEditionState
+	claim                              *limitedClaim
 }
 
 // Logical authority survives retirement of an individual TLS Attachment. The

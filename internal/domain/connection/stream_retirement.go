@@ -100,7 +100,6 @@ func (stream *Stream) retire() {
 		if initiatorProposal != nil {
 			_ = initiatorProposal.close()
 		}
-		stream.retireEditionProposals()
 		// Finish this JOIN while its caller remains live. Closing the logical
 		// owner first would also cancel the framing reader that observes CLOSE.
 		var terminalWork, replacementCleanup error

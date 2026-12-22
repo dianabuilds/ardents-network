@@ -1,5 +1,3 @@
-//go:build connection_limits
-
 package connection
 
 import (
@@ -26,14 +24,13 @@ type limitedService struct {
 	line                       transfer.TerminalBarrier
 	readerDone, writerDone     chan struct{}
 	readerResult, writerResult error
-	retiring                   bool // guarded by Stream.mu once recovery exists.
 }
 
 func (owner *AuthenticatedAttachment) openLimitedStream(contract executionruntime.StreamContract, publisherRoute *publisherRecoveryRoute, initiatorRoute *InitiatorSource, replay *ReplayBudget, line transfer.TerminalBarrier) (*Stream, error) {
 	owner.streamStart.Lock()
 	defer owner.streamStart.Unlock()
 	owner.mu.Lock()
-	unavailable := owner.closed || owner.consumed || owner.edition.claim == nil || owner.key == [32]byte{}
+	unavailable := owner.closed || owner.consumed || owner.claim == nil || owner.key == [32]byte{}
 	owner.mu.Unlock()
 	if unavailable {
 		return nil, errIntegrity
@@ -59,7 +56,7 @@ func (owner *AuthenticatedAttachment) openLimitedStream(contract executionruntim
 	handoff := func(checkOriginal func() error) error {
 		owner.mu.Lock()
 		defer owner.mu.Unlock()
-		if owner.closed || owner.consumed || owner.edition.claim == nil || owner.key == [32]byte{} {
+		if owner.closed || owner.consumed || owner.claim == nil || owner.key == [32]byte{} {
 			return errIntegrity
 		}
 		if err := errors.Join(checkOriginal(), owner.checkInitialCommit()); err != nil {
@@ -84,17 +81,17 @@ func (owner *AuthenticatedAttachment) openLimitedStream(contract executionruntim
 			settledDone: make(chan struct{}), watcherDone: make(chan struct{}),
 			publisherRoute: publisherRoute, initiatorRoute: initiatorRoute}
 		candidate.self = candidate
-		claim := owner.edition.claim
+		claim := owner.claim
 		limited, err := claim.Install(owner.role, sendLimit, receiveLimit, continuous, time.Unix(owner.identity.NoNewRecoveryAfter, 0))
 		if err != nil {
 			cancel()
 			return err
 		}
-		owner.edition.claim = nil
+		owner.claim = nil
 		service := &limitedService{stream: candidate, ledger: limited, generation: initialAttachmentGeneration, line: line,
 			physical:   attachmentIO{owner: owner, initiator: owner.initiator, service: owner.service, context: owner.attachment},
 			readerDone: make(chan struct{}), writerDone: make(chan struct{})}
-		candidate.edition.service = service
+		candidate.service = service
 		candidate.records = &attachmentRecords{generation: initialAttachmentGeneration, physical: service.physical,
 			readerDone: service.readerDone, writerDone: service.writerDone, retired: make(chan struct{}), replaced: make(chan struct{})}
 		if initiatorRoute != nil {
@@ -182,7 +179,7 @@ func (service *limitedService) readApplication(destination []byte) (int, error) 
 		var readErr error
 		var wait limitedPark
 		err := stream.commitHandoff(nil, func() {
-			n, readErr, wait = service.ledger.readStep(stream.ctx, destination)
+			n, wait, readErr = service.ledger.readStep(stream.ctx, destination)
 			if readErr == io.EOF {
 				stream.readEOF = true
 			}
@@ -227,7 +224,7 @@ func (service *limitedService) writeApplication(body []byte) (int, error) {
 				return
 			}
 			var ok bool
-			ok, writeErr, wait = service.ledger.writeStep(stream.ctx, body[accepted:accepted+size])
+			ok, wait, writeErr = service.ledger.writeStep(stream.ctx, body[accepted:accepted+size])
 			if writeErr == nil && !ok {
 				blocked = true
 				return
@@ -259,7 +256,7 @@ func (service *limitedService) closeInput() error {
 		var closeErr error
 		var wait limitedPark
 		err := stream.commitHandoff(nil, func() {
-			done, closeErr, wait = service.ledger.closeStep(stream.ctx)
+			done, wait, closeErr = service.ledger.closeStep(stream.ctx)
 			if closeErr != nil {
 				stream.sealRetirementLocked(closeErr)
 			}
@@ -571,7 +568,7 @@ func (service *limitedService) writeLoop(ctx context.Context) {
 func (stream *Stream) limitedActorEnded(service *limitedService, cause error, recoverable bool) {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
-	if stream.closing || stream.ctx.Err() != nil || stream.edition.service != service {
+	if stream.closing || stream.ctx.Err() != nil || stream.service != service {
 		return
 	}
 	if stream.records != nil && stream.records.retiring {

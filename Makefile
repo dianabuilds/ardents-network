@@ -302,13 +302,13 @@ node-join-check:
 
 .PHONY: join-limits-check
 join-limits-check:
-	go vet -tags join_limits ./internal/domain/route/ardp ./internal/domain/route/join/pairing ./internal/domain/route/channel ./internal/domain/route/transport ./internal/domain/route/transport/tls ./internal/domain/route/role ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver ./internal/domain/node/admission
-	go test -short -count=1 -tags join_limits ./internal/domain/route/ardp ./internal/domain/route/join/pairing ./internal/domain/route/channel ./internal/domain/route/transport ./internal/domain/route/transport/tls ./internal/domain/route/role ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver ./internal/domain/node/admission
+	go vet ./internal/domain/route/ardp ./internal/domain/route/join/pairing ./internal/domain/route/channel ./internal/domain/route/transport ./internal/domain/route/transport/tls ./internal/domain/route/role ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver ./internal/domain/node/admission
+	go test -short -count=1 ./internal/domain/route/ardp ./internal/domain/route/join/pairing ./internal/domain/route/channel ./internal/domain/route/transport ./internal/domain/route/transport/tls ./internal/domain/route/role ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver ./internal/domain/node/admission
 
 .PHONY: connection-limits-check
 connection-limits-check:
-	go vet -tags connection_limits ./internal/domain/connection ./internal/domain/connection/transfer ./internal/domain/connection/wire ./internal/domain/connection/recordio
-	go test -short -count=1 -tags connection_limits ./internal/domain/connection ./internal/domain/connection/transfer ./internal/domain/connection/wire ./internal/domain/connection/recordio
+	go vet ./internal/domain/connection ./internal/domain/connection/transfer ./internal/domain/connection/wire ./internal/domain/connection/recordio
+	go test -short -count=1 ./internal/domain/connection ./internal/domain/connection/transfer ./internal/domain/connection/wire ./internal/domain/connection/recordio
 
 quick-check:
 	$(MAKE) --output-sync=target -j 4 $(QUICK_CHECK_TARGETS)
@@ -342,7 +342,7 @@ check: check-core
 
 .PHONY: check-core check-core-static
 check-core: check-core-static
-	go test -race -count=1 -tags join_limits ./internal/domain/route/ardp ./internal/domain/route/join/pairing ./internal/domain/route/channel ./internal/domain/route/transport ./internal/domain/route/transport/tls ./internal/domain/route/role ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver ./internal/domain/node/admission
+	go test -race -count=1 ./internal/domain/route/ardp ./internal/domain/route/join/pairing ./internal/domain/route/channel ./internal/domain/route/transport ./internal/domain/route/transport/tls ./internal/domain/route/role ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver ./internal/domain/node/admission
 	$(MAKE) --output-sync=target clocked-unit
 	$(MAKE) --output-sync=target e2e
 ifeq ($(HEADLESS_GOOS),linux)

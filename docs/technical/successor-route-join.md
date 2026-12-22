@@ -1,5 +1,10 @@
 # Isolated Rendezvous JOIN transport
 
+**Development candidate.** This tree builds only the ADR-0143 combination
+of Connection v4, JOIN 3 and the kind 17 parent exchange. References to A
+describe the separately pinned serving predecessor. No build option restores
+it here. Installation and traffic still require the separate adoption decision.
+
 The new Route JOIN uses only new Network, Admission and Hosting, under the
 [migration contract](../development/route-migration-contract.md) and
 [protected protocol](protected-route-protocol.md). It yields protected framed
@@ -425,7 +430,7 @@ intent stays local; diagnostics contain fixed operation/phase/outcome only.
 
 ## Isolated holder admission
 
-The `join_limits` build profile exercises the local resource decision from
+The development build exercises the local resource decision from
 [ADR-0143](../adr/0143-separate-receive-limits-replay-and-paid-join.md)
 before an Endpoint opens a dependent lane. `Acquisition.Join` calls
 `JoinBorrow.OpenChannel`. The original Source or Responder enters
@@ -470,7 +475,7 @@ completion, causal progress, abort and repeated reports release nothing.
 
 ### Transfer from a reservation to its first OPEN
 
-In the isolated `join_limits` profile, [ReserveJoinTarget](../../internal/domain/route/channel/classified_open.go)
+In the isolated S profile, [ReserveJoinTarget](../../internal/domain/route/channel/classified_open.go)
 fixes the canonical Endpoint data JOIN target, duty generation and absolute end
 on the original Interior, Entry, Forwarding child and caller. For two dependent
 children the holder reserves both sides before opening either. OpenTarget has
@@ -544,7 +549,7 @@ writer and emits one frame. It returns the pooled buffer after the
 last physical payload write. The charge lasts until both copy return
 and lane retirement, including early retirement of the pooled Carrier.
 The serving profile retains the stream and short-read behavior. Under
-`join_limits`, an upstream authenticated clean CLOSE lets `relayLanes` finish
+S, an upstream authenticated clean CLOSE lets `relayLanes` finish
 the remaining direction after caller cancellation
 (`OrderlyRelayCancellation`); A keeps its original immediate cancellation
 and join behavior.
@@ -641,7 +646,7 @@ follows from this profile.
 
 ## Isolated initial pairing
 
-Under `join_limits`, [ServeInitial](../../internal/domain/route/join/pairing/result_limits.go)
+[ServeInitial](../../internal/domain/route/join/pairing/result_limits.go)
 starts on each already admitted side and retires the pair at the local
 two-write barrier. Receiver still calls `Serve` with the serving grammar.
 Only explicit component entry selects the [version 3 request and RESULT](../../internal/domain/route/ardp/join_initial.go).
@@ -886,11 +891,11 @@ peaks bounded by twelve slots, busy coverage at most 8 KiB and the protected
 16 KiB floor, while every JOIN, Interior and Entry debit and returned
 reservation matches the actual frames.
 
-The `join_limits` genuine composition in
+The S composition in
 `internal/domain/node/admission/join_paid_refill.go` connects that Route pair
-to the original Stock owner, receiving Admission and Hosting budget.
-`JoinPresentation` binds one original Stock presentation to the exact data
-JOIN hello and lets the holder mark it durably before returning a token; only
+to receiving Admission and the Hosting budget. The paid JOIN test holder in
+`join_paid_fixture_test.go` uses `JoinPresentation` to bind Stock to the exact data
+JOIN hello and mark it durably before returning a token. Only
 a definitive local empty shortage before consumption becomes
 `channel.RefillShortage`. `AcceptJoin` checks the receiving owner's exact
 recipient, binding, class and possible deadline through
@@ -931,10 +936,10 @@ unaccepted on wire. Stock reopen does not restore a spent permission or its
 tokens. An uncertain Hosting write retains its original coverage and reference
 without installing its increment or returning its presentation. The isolated
 model cases below supply local inputs at component boundaries; these genuine
-T4.7 cases compose original owners in the `join_limits` profile only. The
-tagged Prefix now completes the dependent OPEN and role presentation, the
-tagged Receiver reserves the initial JOIN capacity before any token read and
-serves the bounded role stream, and the tagged Node runtime admits the
+T4.7 cases compose original owners in the S profile only. The
+Prefix completes the dependent OPEN and role presentation, the
+Receiver reserves the initial JOIN capacity before any token read and
+serves the bounded role stream, and the Node runtime admits the
 initial pair through `AcceptJoin` and retains its `JoinRefill` until the
 channel lifecycle cleanup. The loopback scenario below exercises that whole
 chain, including the Node Carrier exchange. The loopback scenario itself uses
@@ -943,10 +948,10 @@ real installed Reader and Publisher applications and Service Connection under
 test-only tags. Neither establishes a serving or qualified installed consumer,
 installed memory or Carrier qualification.
 
-The isolated Connection component under `connection_limits` separately owns
+The isolated Connection component under S separately owns
 the ADR-0143 Connection v4 wire edition and bounded record actors
 (`internal/domain/connection/edition_connection_limits.go`, `limited_codec.go`,
-`limited_actor.go`). Its ordinary kind-5 ACK is exactly 24 bytes carrying
+`stream_limits.go`). Its ordinary kind-5 ACK is exactly 24 bytes carrying
 `AttachmentGeneration`, `R` and `L`; Terminal receipt and confirmation remain
 17 bytes with markers 1 and 2; initial and replacement reports bind to the
 current TLS/exporter Continuity and generation, and the replacement
@@ -957,8 +962,7 @@ replacement installation including replacement after an incoming Terminal,
 growth to 4 MiB, dominated, crossed and foreign reports, final-end Terminal
 settlement and an ambiguous physical write.
 
-Under the same tag `stream_limits.go`, `limited_steps.go`,
-`stream_edition_limits.go` and `stream_edition_serving.go` bind one
+`stream_limits.go`, `limited_steps.go` and `stream_edition_limits.go` bind one
 per-Reader or per-Publication memory claim to the original Stream and run its
 serialized read/write actors. Application read, write and close steps park
 outside authority fences and recheck the original queue, offsets and recovery
@@ -967,15 +971,13 @@ proposal ownership, replacement installation and joined retirement while
 `stream_retirement.go` joins the original actors before releasing memory.
 `reader_setup_limits.go` orders the isolated Reader's Submission Control
 exchange before the classified JOIN reservation because that reservation
-refuses a live sibling child while it is held; `reader_setup_serving.go`
-keeps A's concurrent setup unchanged. The installed Reader and Publication
-compositions consume this owner under the isolated tags described below. It
-has no serving consumer, Route payment, command or T5 qualification; A remains
-the only serving edition and S is disabled.
+refuses a live sibling child while it is held. The installed Reader and
+Publication compositions consume this owner in the harness described below.
+The harness grants no serving or T5 qualification.
 
 ## Isolated Route and Admission edition
 
-Under `join_limits` only, Route and Admission implement the ADR-0143 S edition
+Under S only, Route and Admission implement the ADR-0143 S edition
 without enabling it on any serving path. A keeps ALPN
 `ardents-route-v3-data-join-2`, lane-zero kind 13 and pipelined Node OPEN.
 S uses `ardents-route-v3-data-join-3`, lane-zero kind 17 and the mandatory
@@ -1059,8 +1061,8 @@ The isolated S loopback composition below carries real protected traffic
 through the local development roles with genuine Stock, Admission and Hosting.
 The isolated installed S Endpoint exchange below additionally composes the
 installed Reader and Publisher applications and Service Connection under the
-test-only tags. S still has no serving edition, command, installed or Carrier
-qualification, and no T5/T6 acceptance; A remains the only serving edition.
+installed test tag. These checks grant no serving, installed, Carrier or
+T5/T6 qualification.
 
 ### First isolated S loopback exchange
 
@@ -1119,7 +1121,7 @@ channel after the pair and its original join.
 
 ### Paid one-operation limit
 
-Under `join_limits`, `edition_limits.go` applies the ADR-0143 paid
+`edition_limits.go` applies the ADR-0143 paid
 one-operation limit to exactly the paid Control purposes: Issuer (1),
 reachability (3, Descriptor lookup and publish), Introduction submission (5)
 and Permission authorization (8). Each direction of one paid operation child
@@ -1165,8 +1167,7 @@ classification.
 `TestSInstalledEndpointRecoveryTCP` in
 [`internal/domain/endpoint/s_endpoint_installed_linux_test.go`](../../internal/domain/endpoint/s_endpoint_installed_linux_test.go)
 run in the Ubuntu VM as an unprivileged system service with the installed
-worker binary and all three isolated tags (`document_worker_installed`,
-`join_limits`, `connection_limits`). They compose the real installed Reader
+worker binary and the `document_worker_installed` test tag. They compose the real installed Reader
 and Publisher applications, Funding Source and selection roots, Connection
 v4 stream ledger and actors, Prefix, Forwarding, JOIN, Rendezvous, Admission,
 Stock and Hosting. `TestSInstalledEndpointByteStreamTCP` carries 64 KiB in

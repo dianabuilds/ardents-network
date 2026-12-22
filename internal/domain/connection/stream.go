@@ -57,7 +57,7 @@ type Stream struct {
 	initiatorRoute    *InitiatorSource
 	recipientRevision uint64
 	recoveryUsers     sync.WaitGroup
-	streamEditionState
+	service           *limitedService
 	joined            chan struct{}
 	settledDone       chan struct{}
 	watcherDone       chan struct{}
@@ -81,112 +81,10 @@ func (owner *AuthenticatedAttachment) OpenStream(contract executionruntime.Strea
 }
 
 func (owner *AuthenticatedAttachment) openStream(contract executionruntime.StreamContract, publisherRoute *publisherRecoveryRoute, initiatorRoute *InitiatorSource, replay *ReplayBudget, line transfer.TerminalBarrier) (*Stream, error) {
-	if limited, handled, err := openLimitedStreamEdition(owner, contract, publisherRoute, initiatorRoute, replay, line); handled {
-		return limited, err
-	}
 	if owner == nil || owner.self != owner {
 		return nil, errIntegrity
 	}
-	owner.streamStart.Lock()
-	defer owner.streamStart.Unlock()
-	owner.mu.Lock()
-	unavailable := owner.closed || owner.consumed || owner.memory == nil || owner.key == [32]byte{}
-	owner.mu.Unlock()
-	if unavailable {
-		return nil, errIntegrity
-	}
-	sendLimit, receiveLimit, err := contract.Limits(owner.operation)
-	if err != nil {
-		return nil, err
-	}
-	continuous := contract.Continuous()
-	var lineCtx context.Context
-	newFlow := transfer.New
-	if line != nil {
-		lineCtx = line.Context()
-		if lineCtx == nil || lineCtx.Err() != nil || !continuous || publisherRoute != nil || initiatorRoute == nil || replay != nil {
-			return nil, errIntegrity
-		}
-		newFlow = func(g, a, b uint64) (*transfer.State, error) { return transfer.NewManagedContinuous(g, a, b, line) }
-	} else if continuous {
-		newFlow = transfer.NewContinuous
-	} else {
-		replay = nil
-	}
-	flow, err := newFlow(initialAttachmentGeneration, sendLimit, receiveLimit)
-	if err != nil {
-		return nil, err
-	}
-	// Full Instance/native and Route observations precede the original JOIN
-	// handoff barrier and the consumer's state mutex.
-	if err := errors.Join(owner.check(), publisherRoute.check(owner)); err != nil {
-		return nil, err
-	}
-	var stream *Stream
-	handoff := func(checkOriginal func() error) error {
-		owner.mu.Lock()
-		defer owner.mu.Unlock()
-		if owner.closed || owner.consumed || owner.memory == nil || owner.key == [32]byte{} {
-			return errIntegrity
-		}
-		if err := errors.Join(checkOriginal(), owner.checkInitialCommit()); err != nil {
-			return err
-		}
-		// The original immutable workload contract is checked again at the
-		// handoff, after all potentially blocking owner observations.
-		currentSend, currentReceive, err := contract.Limits(owner.operation)
-		if err != nil || currentSend != sendLimit || currentReceive != receiveLimit {
-			return errors.Join(errIntegrity, err)
-		}
-		if lineCtx != nil && lineCtx.Err() != nil {
-			return errIntegrity
-		}
-		ctx, cancel := context.WithCancel(owner.context())
-		if lineCtx != nil {
-			stop := context.AfterFunc(lineCtx, cancel)
-			original := cancel
-			cancel = func() { stop(); original() }
-		}
-		stream = &Stream{owner: owner, continuous: continuous, ctx: ctx, cancel: cancel, transfer: flow, replayBudget: replay, publisherRoute: publisherRoute,
-			initiatorRoute: initiatorRoute, key: owner.key, recipientRevision: owner.recipientRevision, lastProgress: time.Now(), outcome: make(chan endpointstream.Outcome, 1), joined: make(chan struct{}), settledDone: make(chan struct{}), watcherDone: make(chan struct{})}
-		stream.self = stream
-		if initiatorRoute != nil {
-			initiatorRoute.mu.Lock()
-			if err := initiatorRoute.localLocked(); err != nil || initiatorRoute.owner != owner || initiatorRoute.stream != nil || owner.role != wire.RoleInitiator || publisherRoute != nil {
-				initiatorRoute.mu.Unlock()
-				cancel()
-				return errors.Join(errIntegrity, err)
-			}
-			// Keep Source ownership and the handoff checks, but never
-			// schedule a replacement on a one-use line.
-			if lineCtx != nil {
-				stream.initiatorRoute = nil
-			}
-			owner.transferMemoryLocked(stream)
-			initiatorRoute.stream = stream
-			initiatorRoute.mu.Unlock()
-		} else {
-			owner.transferMemoryLocked(stream)
-		}
-		owner.consumed = true
-		clear(owner.key[:])
-		stream.records = &attachmentRecords{generation: initialAttachmentGeneration,
-			physical:   attachmentIO{owner: owner, initiator: owner.initiator, service: owner.service, context: owner.attachment},
-			readerDone: make(chan struct{}), writerDone: make(chan struct{}), retired: make(chan struct{}), replaced: make(chan struct{})}
-		go stream.readRecords(stream.records, recordSource(stream.continuous, stream.records.physical), stream.commitHandoff)
-		go stream.writeRecords(stream.records)
-		go stream.watchLifetime()
-		return nil
-	}
-	if owner.role == wire.RolePublisher {
-		err = owner.service.CommitStream(owner.context(), handoff)
-	} else {
-		err = owner.initiator.physical.CommitOriginal(owner.context(), handoff)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return stream, nil
+	return owner.openLimitedStream(contract, publisherRoute, initiatorRoute, replay, line)
 }
 
 func (stream *Stream) checkLocked() error {

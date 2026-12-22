@@ -1,4 +1,4 @@
-//go:build linux && document_worker_installed && join_limits && connection_limits
+//go:build linux && document_worker_installed
 
 package endpoint_test
 

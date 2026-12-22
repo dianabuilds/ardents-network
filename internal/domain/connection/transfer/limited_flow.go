@@ -1,5 +1,3 @@
-//go:build connection_limits
-
 package transfer
 
 import (

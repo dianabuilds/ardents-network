@@ -1,4 +1,4 @@
-//go:build join_limits && (darwin || linux)
+//go:build darwin || linux
 
 package receiver
 

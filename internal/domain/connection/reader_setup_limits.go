@@ -1,5 +1,3 @@
-//go:build connection_limits
-
 package connection
 
 import (
@@ -7,12 +5,12 @@ import (
 	"errors"
 )
 
-// runInitiatorRouteSetup keeps the isolated profile's Submission lane and
+// runInitiatorRouteSetup keeps the Submission lane and
 // JOIN reservation on the same original Source Prefix. The classified JOIN
 // reservation requires no live sibling child on the Interior Session and
 // refuses any new sibling while it is held, so the Submission exchange
-// completes and its Control lane returns before JOIN opens. The interrupted
-// setup contract and error attribution match runInitiatorSetupFlights.
+// completes and its Control lane returns before JOIN opens. Cancellation
+// interrupts the original setup and preserves the first failure.
 func runInitiatorRouteSetup(setup context.Context, interrupt func() error, submit func(context.Context) error, openJoin func() error) error {
 	ctx, cancel := context.WithCancelCause(setup)
 	defer cancel(nil)

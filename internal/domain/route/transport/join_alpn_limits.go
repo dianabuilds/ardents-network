@@ -1,5 +1,3 @@
-//go:build join_limits
-
 package transport
 
 // ClosedJoinRoleALPN pins the isolated S inner data JOIN TLS protocol. No

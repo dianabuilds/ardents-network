@@ -16,8 +16,8 @@ func (stream *Stream) Read(destination []byte) (int, error) {
 	if stream == nil || stream.self != stream {
 		return 0, errIntegrity
 	}
-	if n, err, handled := stream.readLimitedEdition(destination); handled {
-		return n, err
+	if service := stream.currentLimitedService(); service != nil {
+		return service.readApplication(destination)
 	}
 	limit := wire.MaximumDataBytes
 	if stream.continuous {
@@ -77,8 +77,8 @@ func (stream *Stream) Write(body []byte) (int, error) {
 	if stream == nil || stream.self != stream {
 		return 0, errIntegrity
 	}
-	if n, err, handled := stream.writeLimitedEdition(body); handled {
-		return n, err
+	if service := stream.currentLimitedService(); service != nil {
+		return service.writeApplication(body)
 	}
 	stream.writeMu.Lock()
 	defer stream.writeMu.Unlock()
@@ -181,8 +181,8 @@ func (stream *Stream) CloseInput() error {
 	if stream == nil || stream.self != stream {
 		return errIntegrity
 	}
-	if err, handled := stream.closeInputLimitedEdition(); handled {
-		return err
+	if service := stream.currentLimitedService(); service != nil {
+		return service.closeInput()
 	}
 	stream.writeMu.Lock()
 	defer stream.writeMu.Unlock()

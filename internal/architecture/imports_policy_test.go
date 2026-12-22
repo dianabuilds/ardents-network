@@ -301,7 +301,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 			"internal/domain/connection/limited_memory.go", "internal/domain/connection/limited_memory_test.go",
 			"internal/domain/connection/limited_stream.go", "internal/domain/connection/limited_stream_test.go",
 			"internal/domain/connection/limited_recovery.go", "internal/domain/connection/limited_recovery_test.go",
-			"internal/domain/connection/limited_codec.go", "internal/domain/connection/limited_actor.go",
+			"internal/domain/connection/limited_codec.go",
 			"internal/domain/connection/limited_actor_test.go", "internal/domain/connection/limited_replacement_wire_test.go",
 			"internal/domain/connection/replay_budget.go",
 			"internal/domain/connection/stream.go", "internal/domain/connection/stream_retirement.go",
@@ -310,7 +310,7 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 			"internal/domain/connection/attachment_records_test.go", "internal/domain/connection/stream_retirement_test.go",
 			"internal/domain/connection/reader_replacement.go", "internal/domain/connection/publisher_replacement.go",
 			"internal/domain/connection/stream_replacement.go", "internal/domain/connection/publisher_replacement_test.go",
-			"internal/domain/connection/stream_edition_serving.go", "internal/domain/connection/stream_edition_limits.go",
+			"internal/domain/connection/stream_edition_limits.go",
 			"internal/domain/connection/limited_steps.go", "internal/domain/connection/stream_limits.go":
 			return true
 		default:

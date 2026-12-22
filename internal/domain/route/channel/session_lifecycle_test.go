@@ -129,7 +129,7 @@ func TestJoinRequestCancellationBeforePhysicalAdmissionEmitsNothing(t *testing.T
 	caller, cancel := context.WithCancel(t.Context())
 	lane.caller = caller
 	cancel()
-	request := ardp.JoinRequest{ReceiveCredit: 64 << 10, Nonce: [32]byte{1}, Secret: [32]byte{2}, Context: [32]byte{3}, Side: 1, Deadline: end.UTC().Truncate(time.Second)}
+	request := ardp.JoinRequest{Nonce: [32]byte{1}, Secret: [32]byte{2}, Context: [32]byte{3}, Side: 1, Deadline: end.UTC().Truncate(time.Second)}
 	if err := WriteJoinRequest(lane, request); err == nil || !session.Live() || len(physical.writes) != 0 {
 		t.Fatal("canceled setup emitted or retired the parent", err)
 	}
@@ -158,7 +158,7 @@ func TestJoinRequestCancellationJoinsSelectedFrameWithoutRetiringSibling(t *test
 			defer cancel()
 			lane.caller = caller
 			sibling := lifecycleLane(t, session, 3)
-			request := ardp.JoinRequest{ReceiveCredit: 64 << 10, Nonce: [32]byte{1}, Secret: [32]byte{2}, Context: [32]byte{3}, Side: 1, Deadline: end.UTC().Truncate(time.Second)}
+			request := ardp.JoinRequest{Nonce: [32]byte{1}, Secret: [32]byte{2}, Context: [32]byte{3}, Side: 1, Deadline: end.UTC().Truncate(time.Second)}
 			written := make(chan error, 1)
 			go func() { written <- WriteJoinRequest(lane, request) }()
 			var raw []byte
@@ -205,7 +205,7 @@ func TestJoinRequestCancellationJoinsSelectedFrameWithoutRetiringSibling(t *test
 			if err != nil || inner.Lane != 1 || inner.Kind != ardp.KindOperation {
 				t.Fatal("wrong inner frame", err, inner.Kind, inner.Lane)
 			}
-			got, err := ardp.DecodeJoinRequest(inner.Body)
+			got, err := ardp.DecodeInitialJoinRequest(inner.Body)
 			if err != nil || got != request {
 				t.Fatal("original JOIN request changed", err)
 			}
@@ -1037,4 +1037,34 @@ func TestSessionLifecycleControlAndRetainedPayload(t *testing.T) {
 		t.Fatalf("full child capacity starved control: %v", err)
 	}
 	free()
+}
+
+// WriteJoinRequest emits the one holder setup request on its unpublished TLS
+// lane. Before physical admission cancellation denies output. After admission
+// the exact selected frame joins within its original cleanup bound so local
+// cancellation cannot abort a shared TLS record and retire live siblings.
+func WriteJoinRequest(conn net.Conn, request ardp.JoinRequest) error {
+	lane := lowerFramingLane(conn)
+	if lane == nil {
+		return errors.New("route JOIN request requires its original framing lane")
+	}
+	body, err := ardp.EncodeInitialJoinRequest(request)
+	if err != nil {
+		return err
+	}
+	defer clear(body)
+	raw, err := ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: body})
+	if err != nil {
+		return err
+	}
+	defer clear(raw)
+	lane.s.mu.Lock()
+	lane.joinRequestOutput = true
+	lane.s.mu.Unlock()
+	defer func() {
+		lane.s.mu.Lock()
+		lane.joinRequestOutput = false
+		lane.s.mu.Unlock()
+	}()
+	return writePhysicalOutput(conn, ardp.KindOperation, raw, nil, false).err
 }

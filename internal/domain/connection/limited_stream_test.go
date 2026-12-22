@@ -1,5 +1,3 @@
-//go:build connection_limits
-
 package connection
 
 import (
@@ -370,7 +368,7 @@ func TestLimitedSnapshotAndReportWakeups(t *testing.T) {
 		if loan[0] != 0 {
 			t.Fatal("completed loan not cleared")
 		}
-		_, _, reader := s.readStep(t.Context(), make([]byte, 1))
+		_, reader, _ := s.readStep(t.Context(), make([]byte, 1))
 		w, output, err := s.admitStep(t.Context(), 1)
 		limitedOK(t, err)
 		if w != nil || output.changed == nil || reader.changed == nil {

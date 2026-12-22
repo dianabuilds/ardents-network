@@ -172,20 +172,22 @@ func BridgeByteStreamWorker(ctx context.Context, attachment io.ReadWriteCloser, 
 		}
 	}
 	var writeMu sync.Mutex
-	write := func(frame workerFrame) error {
+	write := func(kind byte, id uint32, packet []byte) error {
+		body := packet[workerHeaderSize:]
+		putWorkerHeader(packet, kind, id, len(body))
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		if err := child.Err(); err != nil {
 			return err
 		}
-		index := (frame.id - 1) / 2
-		if frame.kind == 2 && !credits[index].expose(uint32(len(frame.body))) {
+		index := (id - 1) / 2
+		if kind == 2 && !credits[index].expose(uint32(len(body))) {
 			return errWorkerRelayProtocol
 		}
-		if frame.kind == 3 && !credits[1-index].consume(binary.BigEndian.Uint32(frame.body)) {
+		if kind == 3 && !credits[1-index].consume(binary.BigEndian.Uint32(body)) {
 			return errWorkerRelayProtocol
 		}
-		if err := writeWorkerFrame(attachment, frame); err != nil {
+		if err := writeWorkerBytes(attachment, packet); err != nil {
 			return errors.Join(errWorkerRelayProtocol, err)
 		}
 		return nil
@@ -271,7 +273,7 @@ func BridgeByteStreamWorker(ctx context.Context, attachment io.ReadWriteCloser, 
 	}
 	if result == nil && child.Err() == nil {
 		close(finishing)
-		result = write(workerFrame{kind: 5, id: 1, body: []byte{0}})
+		result = write(5, 1, make([]byte, workerHeaderSize+1))
 		if result != nil {
 			cancel()
 		}
@@ -286,8 +288,12 @@ func BridgeByteStreamWorker(ctx context.Context, attachment io.ReadWriteCloser, 
 	return result
 }
 
-func sendWorkerBytes(ctx context.Context, port io.Reader, id uint32, credit *workerRelayCredit, write func(workerFrame) error) error {
-	var buffer [workerCredit]byte
+// Callers own packet until the synchronous write completes and leave
+// workerHeaderSize bytes free at its front for the frame header.
+type relayWrite func(kind byte, id uint32, packet []byte) error
+
+func sendWorkerBytes(ctx context.Context, port io.Reader, id uint32, credit *workerRelayCredit, write relayWrite) error {
+	var buffer [workerHeaderSize + workerCredit]byte
 	defer clear(buffer[:])
 	for {
 		available, err := credit.waitForSlots(ctx, workerRelayFrames)
@@ -296,7 +302,7 @@ func sendWorkerBytes(ctx context.Context, port io.Reader, id uint32, credit *wor
 		}
 		// This sender alone can expose new frames. While it reads, the
 		// receiver can only return slots, so the batch fits the original credit.
-		offer := buffer[:available*workerFrameLimit]
+		offer := buffer[workerHeaderSize : workerHeaderSize+available*workerFrameLimit]
 		n, err := port.Read(offer)
 		if n < 0 || n > len(offer) {
 			return errWorkerRelayRead
@@ -305,18 +311,20 @@ func sendWorkerBytes(ctx context.Context, port io.Reader, id uint32, credit *wor
 			// A failed read cannot wait for additional output or credit.
 			return errors.Join(errWorkerRelayRead, err)
 		}
-		for body := offer[:n]; len(body) != 0; {
-			size := min(len(body), workerFrameLimit)
-			if writeErr := write(workerFrame{kind: 2, id: id, body: body[:size]}); writeErr != nil {
+		// The next header reuses the tail of the preceding completed
+		// frame. No unsent byte is overwritten, even on short writes.
+		for offset := 0; offset < n; {
+			end := min(offset+workerFrameLimit, n)
+			if writeErr := write(2, id, buffer[offset:workerHeaderSize+end]); writeErr != nil {
 				return writeErr
 			}
-			body = body[size:]
+			offset = end
 		}
 		if err == io.EOF {
 			if _, drainErr := credit.waitForSlots(ctx, 1); drainErr != nil {
 				return drainErr
 			}
-			return write(workerFrame{kind: 4, id: id})
+			return write(4, id, buffer[:workerHeaderSize])
 		}
 	}
 }
@@ -352,7 +360,8 @@ func readWorkerRelayFrame(input io.Reader, buffers [2]chan []byte) (workerFrame,
 	return frame, nil
 }
 
-func receiveWorkerBytes(ctx context.Context, port ByteStreamPort, incoming <-chan workerFrame, buffers chan<- []byte, write func(workerFrame) error) error {
+func receiveWorkerBytes(ctx context.Context, port ByteStreamPort, incoming <-chan workerFrame, buffers chan<- []byte, write relayWrite) error {
+	var credit [workerHeaderSize + 4]byte
 	for {
 		select {
 		case <-ctx.Done():
@@ -366,8 +375,8 @@ func receiveWorkerBytes(ctx context.Context, port ByteStreamPort, incoming <-cha
 			}
 			size := uint32(len(frame.body))
 			buffers <- frame.body[:cap(frame.body)]
-			credit := binary.BigEndian.AppendUint32(nil, size)
-			if err := write(workerFrame{kind: 3, id: frame.id, body: credit}); err != nil {
+			binary.BigEndian.PutUint32(credit[workerHeaderSize:], size)
+			if err := write(3, frame.id, credit[:]); err != nil {
 				return err
 			}
 		}

@@ -28,7 +28,7 @@ const (
 	KindKeepalive        = uint8(12)
 	KindForwardingCredit = uint8(13)
 	// KindParentWindow is the isolated S lane-zero edition/paid-window frame.
-	// Serving A rejects it; under join_limits it replaces lane-zero kind 13.
+	// It replaces lane-zero kind 13 for the parent exchange.
 	KindParentWindow = uint8(17)
 
 	// ForwardingWindow is the funded receive window of a bulk forwarding child.

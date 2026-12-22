@@ -1,5 +1,3 @@
-//go:build join_limits
-
 package pairing
 
 import (
@@ -552,5 +550,34 @@ func TestJoinLimitInitialCurrentness(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+func TestInitialCapacityRetainsReturnsUntilJoin(t *testing.T) {
+	c, err := ReserveInitialCapacity(framing.NewBudget(262208), 32<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Release()
+	if c.CheckAdmission() != nil || c.CheckRefill() == nil {
+		t.Fatal("unexpected rights before admission")
+	}
+	var released []string
+	initial, err := c.HoldReservation(func() error { released = append(released, "initial"); return nil })
+	if err != nil || c.CheckAdmission() == nil || !c.take() || c.CheckRefill() != nil {
+		t.Fatal("admission did not transition to active refill", err)
+	}
+	refill, err := c.HoldRefill(func() error { released = append(released, "refill"); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(initial(), refill(), c.ReleaseJoined()); err != nil || len(released) != 0 {
+		t.Fatal("capacity returned before physical join", err, released)
+	}
+	if err := errors.Join(c.joined(), initial(), refill(), c.ReleaseJoined()); err != nil || c.CheckRefill() == nil {
+		t.Fatal("retired capacity remained live", err)
+	}
+	if len(released) != 2 || released[0] != "refill" || released[1] != "initial" {
+		t.Fatal("expected exactly one return per hold in reverse order", released)
 	}
 }

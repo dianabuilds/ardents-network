@@ -14,9 +14,7 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/route/prefix"
 )
 
-// limitedStream is the isolated holder's admitted JOIN stream. Its methods
-// are supplied only by the join_limits profile; serving Joined values leave
-// it nil and use the framing Session/Lane directly.
+// limitedStream owns the admitted data JOIN and its funded byte limits.
 type limitedStream interface {
 	net.Conn
 	ObserveParentFunding(framing.ReadFunding)

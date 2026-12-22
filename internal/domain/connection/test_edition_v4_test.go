@@ -1,5 +1,3 @@
-//go:build connection_limits
-
 package connection
 
 // Independent edition oracle for the isolated v4 labels.

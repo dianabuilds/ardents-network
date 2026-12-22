@@ -1,5 +1,3 @@
-//go:build connection_limits
-
 package connection
 
 import (
@@ -787,18 +785,18 @@ func TestLimitedApplicationUntilConfirmation(t *testing.T) {
 					switch op {
 					case "read":
 						var data [1]byte
-						n, err, w := s.readStep(t.Context(), data[:])
+						n, w, err := s.readStep(t.Context(), data[:])
 						limitedOK(t, err)
 						if n != 0 && data[0] != 42 {
 							t.Fatal("payload changed")
 						}
 						return n != 0, w
 					case "write":
-						ok, err, w := s.writeStep(t.Context(), []byte{7})
+						ok, w, err := s.writeStep(t.Context(), []byte{7})
 						limitedOK(t, err)
 						return ok, w
 					default:
-						ok, err, w := s.closeStep(t.Context())
+						ok, w, err := s.closeStep(t.Context())
 						limitedOK(t, err)
 						return ok, w
 					}
@@ -836,7 +834,7 @@ func TestLimitedPublisherStillLive(t *testing.T) {
 		ticket, err := s.reservePublisherProposal(2, time.Now())
 		limitedOK(t, err)
 		defer s.Reject(ticket, io.EOF)
-		if ok, err, _ := s.writeStep(t.Context(), []byte{3}); !ok || err != nil {
+		if ok, _, err := s.writeStep(t.Context(), []byte{3}); !ok || err != nil {
 			t.Fatalf("proposal blocked original Publisher before detachment: ok=%t err=%v", ok, err)
 		}
 	})
@@ -854,19 +852,19 @@ func TestLimitedExpiryDuringConfirmation(t *testing.T) {
 		limitedOK(t, s.Finish(initial, nil))
 		before := s.offsets()
 		var data [1]byte
-		n, err, w := s.readStep(t.Context(), data[:])
+		n, w, err := s.readStep(t.Context(), data[:])
 		if n != 0 || err != nil || w.changed == nil {
 			t.Fatal("read did not wait", n, err)
 		}
 		parkLimited(t.Context(), w)
-		n, err, _ = s.readStep(t.Context(), data[:])
+		n, _, err = s.readStep(t.Context(), data[:])
 		if n != 0 || data[0] != 0 || !errors.Is(err, transfer.ErrRecoveryExhausted) {
 			t.Fatal("read after expiry", n, data, err)
 		}
-		if ok, err, _ := s.writeStep(t.Context(), []byte{7}); ok || !errors.Is(err, transfer.ErrRecoveryExhausted) {
+		if ok, _, err := s.writeStep(t.Context(), []byte{7}); ok || !errors.Is(err, transfer.ErrRecoveryExhausted) {
 			t.Fatal("write after expiry", ok, err)
 		}
-		if ok, err, _ := s.closeStep(t.Context()); ok || !errors.Is(err, transfer.ErrRecoveryExhausted) {
+		if ok, _, err := s.closeStep(t.Context()); ok || !errors.Is(err, transfer.ErrRecoveryExhausted) {
 			t.Fatal("close after expiry", ok, err)
 		}
 		if s.inputClosed() || s.offsets() != before {

@@ -1,5 +1,3 @@
-//go:build join_limits
-
 package pairing
 
 import (
@@ -246,7 +244,7 @@ type InitialReceipt struct {
 
 // ServeInitial starts after the original role admission. It handles only
 // the initial pair and retires both connections at the local barrier.
-// Receiver.Serve continues to use the serving profile exclusively.
+// The receiving runtime uses ServeLimited for the full exchange.
 func (o *Pairing) ServeInitial(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error) (InitialReceipt, error) {
 	return o.serveLimits(ctx, conn, hello, limit, check, capacity, interruptIO, false, nil)
 }

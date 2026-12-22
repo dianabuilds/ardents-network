@@ -1,5 +1,3 @@
-//go:build connection_limits
-
 package connection
 
 import (
@@ -13,10 +11,8 @@ import (
 )
 
 // This ledger boundary takes authenticated records from one Attachment and
-// retains the caller's original authority fences. Under this build tag
-// limited_codec.go and limited_actor.go supply the isolated v4 codec and
-// bounded record actors; the serving A Stream remains separate. Copies of a
-// handle still share the same retirement and actor fences.
+// retains the caller's original authority fences. Copies of a handle
+// share the same retirement and actor fences.
 type limitedStream struct{ *limitedState }
 
 type limitedState struct {

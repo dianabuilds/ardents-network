@@ -120,8 +120,7 @@ func (o *Pairing) Serve(ctx context.Context, conn net.Conn, hello ardp.Hello, li
 	return o.serve(s, capacity)
 }
 
-// Both profiles enter the same attachment, setup timer and physical join.
-// The caller fixes the edition before reading any request bytes.
+// The caller determines the expected handshake before reading any request bytes.
 func (o *Pairing) serve(s *joinSide, capacity *Capacity) (result error) {
 	ctx, conn, hello := s.ctx, s.conn, s.hello
 	interrupted := make(chan struct{})

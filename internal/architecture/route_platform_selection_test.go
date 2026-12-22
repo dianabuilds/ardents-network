@@ -11,7 +11,7 @@ import (
 // The shared channel has no native mechanism. Check actual Go file selection,
 // including tests: a passing suite must not silently omit an inherited OS file.
 func TestSuccessorRouteChannelRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
-	checkJoinProfiles(t, "channel", []string{"join_capacity_serving.go", "edition_serving.go"},
+	checkJoinSources(t, "channel",
 		"classified_open.go", "classified_setup.go", "edition_limits.go", "edition_limits_test.go",
 		"join_capacity.go", "join_capacity_test.go", "join_feedback.go",
 		"join_limits.go", "limited_join.go", "limited_join_test.go", "limited_output.go", "limited_nested.go", "limited_nested_test.go",
@@ -21,47 +21,38 @@ func TestSuccessorRouteChannelRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
 		"nested_stock_sibling_test.go", "paid_operation_limits_test.go")
 }
 
-// All shared sources must be present on every target in both profiles.
-// Only the exact isolated files and their serving counterparts can differ.
-func checkJoinProfiles(t *testing.T, pkg string, servings []string, isolated ...string) {
+// Every JOIN source must build unconditionally on all supported platforms.
+// Keep checking for the specific protocol owners as well as new files.
+func checkJoinSources(t *testing.T, pkg string, required ...string) {
 	t.Helper()
 	directory := path.Join(repositoryRoot(t), "internal/domain/route", pkg)
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	exclusive := make(map[string]bool)
-	for _, name := range servings {
-		exclusive[name] = false
-	}
-	for _, name := range isolated {
-		exclusive[name] = true
+	missing := make(map[string]bool)
+	for _, name := range required {
+		missing[name] = true
 	}
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") {
 			continue
 		}
-		limited, specific := exclusive[name]
-		delete(exclusive, name)
+		delete(missing, name)
 		for _, target := range []string{"windows", "linux", "darwin"} {
-			for _, tagged := range []bool{false, true} {
-				profile := build.Default
-				profile.GOOS, profile.GOARCH, profile.CgoEnabled = target, "amd64", false
-				if tagged {
-					profile.BuildTags = []string{"join_limits"}
-				}
-				selected, err := profile.MatchFile(directory, name)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if selected != (!specific || tagged == limited) {
-					t.Errorf("%s/%s on %s join_limits=%t selected=%t", pkg, name, target, tagged, selected)
-				}
+			profile := build.Default
+			profile.GOOS, profile.GOARCH, profile.CgoEnabled = target, "amd64", false
+			selected, err := profile.MatchFile(directory, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !selected {
+				t.Errorf("portable JOIN source %s/%s excluded on %s", pkg, name, target)
 			}
 		}
 	}
-	for name := range exclusive {
+	for name := range missing {
 		t.Errorf("missing %s/%s", pkg, name)
 	}
 }
@@ -86,14 +77,14 @@ func TestSuccessorRouteRoleRulesRunOnWindowsAndLinux(t *testing.T) {
 // Prefix consumes retained facts and actual portable adapters. Durable roots
 // belong to selection/Admission, not to its physical generation or borrowers.
 func TestSuccessorRoutePrefixRunsSameSourcesOnWindowsAndLinux(t *testing.T) {
-	checkJoinProfiles(t, "prefix", []string{"join_opening_serving.go"}, "join_opening_limits.go", "join_opening_limits_test.go", "edition_limits_test.go")
+	checkJoinSources(t, "prefix", "join_opening_limits.go", "join_opening_limits_test.go", "edition_limits_test.go")
 }
 
 // Receiving pairing/relay opens no durable root and owns no native mechanism.
 func TestSuccessorRouteReceivingJoinRunsOnWindowsAndLinux(t *testing.T) {
-	checkJoinProfiles(t, "ardp", []string{"window_serving.go", "window_serving_test.go"}, "join_initial.go", "join_limits.go",
+	checkJoinSources(t, "ardp", "join_initial.go", "join_limits.go",
 		"window_limits.go", "window_limits_test.go")
-	checkJoinProfiles(t, "join/pairing", []string{"result_serving.go"}, "result_limits.go", "result_limits_test.go", "nested_limits_test.go",
+	checkJoinSources(t, "join/pairing", "result_limits.go", "result_limits_test.go", "nested_limits_test.go",
 		"nested_pair_transfer_test.go", "relay_limits.go", "relay_limits_test.go", "relay_limits_retirement_test.go",
 		"refill_limits.go", "refill_limits_test.go", "refill_retirement_test.go")
 	directory := path.Join(repositoryRoot(t), "internal/domain/route/join/pairing")

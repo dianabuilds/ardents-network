@@ -1,5 +1,3 @@
-//go:build join_limits
-
 package receiver
 
 import (

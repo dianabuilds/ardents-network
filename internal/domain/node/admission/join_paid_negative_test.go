@@ -1,4 +1,4 @@
-//go:build join_limits && (linux || darwin)
+//go:build linux || darwin
 
 package admission
 
@@ -700,7 +700,7 @@ waitPause:
 	}
 	p.waitEnd(t)
 	for _, side := range p.sides {
-		used, waitErr, wire := paidFailedAccounting(t, side)
+		used, wire, waitErr := paidFailedAccounting(t, side)
 		if waitErr == nil || side.serveErr == nil {
 			t.Fatalf("authority change side %d: wait=%v serve=%v used=%d charged=%d wire=%d",
 				side.index, waitErr, side.serveErr, used, side.charged, wire)
@@ -746,7 +746,7 @@ func drivePaidRefillFailure(t *testing.T, p *paidPair) error {
 // be delivered on wire without being accepted after the reader's currentness
 // check, so the accounted bytes can trail attempted output by at most that one
 // maximum frame. This is tighter and causal for any scheduler.
-func paidFailedAccounting(t *testing.T, side *paidSide) (uint64, error, uint64) {
+func paidFailedAccounting(t *testing.T, side *paidSide) (uint64, uint64, error) {
 	t.Helper()
 	if side.holderWire == nil || side.relayWire == nil {
 		t.Fatal("paid failed accounting requires plain wires")
@@ -766,13 +766,13 @@ func paidFailedAccounting(t *testing.T, side *paidSide) (uint64, error, uint64) 
 	}
 	check("holder", used, side.holderWire.writeExtra())
 	check("relay", side.charged, side.relayWire.writeExtra())
-	return used, waitErr, wire
+	return used, wire, waitErr
 }
 
 func finishPaidFailedPair(t *testing.T, p *paidPair, wantReserved uint64, check func(*paidSide, []receiving.Grant)) {
 	t.Helper()
 	for _, side := range p.sides {
-		used, waitErr, wire := paidFailedAccounting(t, side)
+		used, wire, waitErr := paidFailedAccounting(t, side)
 		if waitErr == nil || side.serveErr == nil {
 			t.Fatalf("failed pair side %d: wait=%v serve=%v used=%d charged=%d wire=%d",
 				side.index, waitErr, side.serveErr, used, side.charged, wire)
@@ -919,7 +919,7 @@ func TestJoinPaidTokenAndBalanceRejections(t *testing.T) {
 				var refills uint64
 				tokens, admits := 0, 0
 				for _, side := range p.sides {
-					used, waitErr, wire := paidFailedAccounting(t, side)
+					used, wire, waitErr := paidFailedAccounting(t, side)
 					if waitErr == nil || side.serveErr == nil {
 						t.Fatalf("wrong-balance side %d accounting: wait=%v serve=%v used=%d charged=%d wire=%d",
 							side.index, waitErr, side.serveErr, used, side.charged, wire)
@@ -1052,10 +1052,8 @@ func TestJoinPaidHeldAndPartialAdmit(t *testing.T) {
 						case held <- struct{}{}:
 						default:
 						}
-						select {
-						case <-p.ctx.Done():
-							return 0, p.ctx.Err(), true
-						}
+						<-p.ctx.Done()
+						return 0, p.ctx.Err(), true
 					}
 					mu.Lock()
 					if once[index] {
@@ -1177,7 +1175,7 @@ func TestJoinPaidExhaustionAfterSuccess(t *testing.T) {
 	p.waitEnd(t)
 	var refills uint64
 	for _, side := range p.sides {
-		used, waitErr, wire := paidFailedAccounting(t, side)
+		used, wire, waitErr := paidFailedAccounting(t, side)
 		if waitErr == nil || side.serveErr == nil {
 			t.Fatalf("exhaustion side %d accounting: wait=%v serve=%v used=%d charged=%d wire=%d",
 				side.index, waitErr, side.serveErr, used, side.charged, wire)

@@ -188,6 +188,15 @@ document INIT bytes and fixed unit command lines retain their meaning. A
 released predecessor executable that lacks the byte-stream INIT refuses the
 new operation during initialization.
 
+For the two-port byte stream, Endpoint reserves nine bytes before each
+sender's 64 KiB read buffer. After a complete synchronous write the next
+header can reuse the tail of the preceding frame. The worker validates
+one bounded frame at a time and changes only the destination ID before
+forwarding it. Each writer offers a complete frame in one call and finishes
+any short writes before reusing storage. The original byte credit, peer
+checks on every attachment read, independent EOFs and final authenticated
+receipt still apply. A write boundary carries no framing authority.
+
 ## Required installed properties
 
 The unit must include these effective properties; unknown or unavailable

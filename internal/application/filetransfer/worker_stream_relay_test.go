@@ -406,8 +406,8 @@ func TestByteStreamDestinationReturnsBufferAfterLastPartialWrite(t *testing.T) {
 		port := &partialRelayDestination{relayPort: &relayPort{}, steps: steps}
 		done := make(chan error, 1)
 		go func() {
-			done <- receiveWorkerBytes(ctx, port, incoming, free, func(frame workerFrame) error {
-				if frame.kind != 3 || frame.id != 3 || binary.BigEndian.Uint32(frame.body) != 4 || port.received.String() != "abcd" {
+			done <- receiveWorkerBytes(ctx, port, incoming, free, func(kind byte, id uint32, packet []byte) error {
+				if kind != 3 || id != 3 || binary.BigEndian.Uint32(packet[workerHeaderSize:]) != 4 || port.received.String() != "abcd" {
 					return errors.New("incorrect destination credit")
 				}
 				select {

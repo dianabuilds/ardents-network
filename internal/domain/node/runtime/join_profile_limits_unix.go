@@ -1,4 +1,4 @@
-//go:build join_limits && (linux || darwin)
+//go:build linux || darwin
 
 package runtime
 
@@ -21,8 +21,7 @@ type joinRefillTable struct {
 	m  map[receiver.Channel]*nodeadmission.JoinRefill
 }
 
-// joinRefillState embeds the isolated per-channel refill table into the
-// original nodeLifetime without adding state to serving A.
+// joinRefillState retains per-channel refills for the original node lifetime.
 type joinRefillState struct {
 	joinRefills joinRefillTable
 }

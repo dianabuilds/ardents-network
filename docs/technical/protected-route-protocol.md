@@ -1,5 +1,10 @@
 # Protected forwarding protocol
 
+**Development candidate.** This tree builds only the ADR-0143 combination
+of Connection v4, JOIN 3 and the kind 17 parent exchange. References to A
+describe the separately pinned serving predecessor. No build option restores
+it here. Installation and traffic still require the separate adoption decision.
+
 [ADR-0143](../adr/0143-separate-receive-limits-replay-and-paid-join.md) governs
 Route framing, paid JOIN and Forwarding in isolated development of S only.
 The serving rules below remain in force for A. No S traffic is authorized.
@@ -42,7 +47,7 @@ frames. The Carrier and ordinary inner role TLS use ALPN
 `ardents-route-v3-data-join-2` only for the inner TLS channel on an authenticated
 data JOIN OPEN. The holder and Rendezvous pin that ALPN before the role's
 HELLO and ADMIT. A peer of an incompatible JOIN edition fails this handshake.
-For the isolated `join_limits` profile only, that inner ALPN is
+For the isolated S profile only, that inner ALPN is
 `ardents-route-v3-data-join-3` with no downgrade; see
 [the isolated S amendment](#isolated-s-route-and-admission-amendment).
 Both Carriers carry the same protected lane and inner TLS
@@ -489,8 +494,8 @@ ID or nonce is copied into a different hop's identifier namespace.
 | 10 OPERATION | For Authorization use the Permission envelope below. Otherwise terminal-operation u8, request-nonce[32], payload. Total body exactly 4,096 or 16,384 bytes as selected below. Allowed only at the exact current recipient role; private payload sizes are fixed as below. |
 | 11 RESULT | For Authorization use the Permission envelope below. Otherwise matching request-nonce[32], status u8, result-length u32, result bytes and zero padding to the operation's fixed bound. |
 | 12 KEEPALIVE | Empty body, lane zero; answered once with the same kind only on a role-designated initiator/responder direction to prevent echo loops. |
-| 13 FORWARDING_CREDIT | Exactly u32 = 1,572,864. On lane zero the holder offers and the receiver echoes it after each reserves its receiving memory, before initial paid Forwarding ADMIT. On an eligible child of that admitted parent it raises one direction's window from 64 KiB once after that child claims the original reservation. Other roles and Node Carrier lanes refuse it. Under the isolated `join_limits` profile only, kind 13 is confined to that eligible child grant and lane-zero paid exchange uses kind 17. |
-| 17 PARENT_WINDOW | Exactly u32 = 1,572,864, big-endian bytes `00 18 00 00`, lane zero only. Under `join_limits` only, it replaces lane-zero kind 13 for the paid Forwarding parent exchange and is the Node Carrier edition exchange before the first OPEN. Serving A rejects it. |
+| 13 FORWARDING_CREDIT | Exactly u32 = 1,572,864. On lane zero the holder offers and the receiver echoes it after each reserves its receiving memory, before initial paid Forwarding ADMIT. On an eligible child of that admitted parent it raises one direction's window from 64 KiB once after that child claims the original reservation. Other roles and Node Carrier lanes refuse it. Under the isolated S profile only, kind 13 is confined to that eligible child grant and lane-zero paid exchange uses kind 17. |
+| 17 PARENT_WINDOW | Exactly u32 = 1,572,864, big-endian bytes `00 18 00 00`, lane zero only. Under S only, it replaces lane-zero kind 13 for the paid Forwarding parent exchange and is the Node Carrier edition exchange before the first OPEN. Serving A rejects it. |
 
 Purposes are issuer=1, Name=2, reachability=3, Introduction registration=4,
 Introduction submission=5, data join=6, forwarding=7 and Permission authorization=8. Unknown purposes
@@ -577,7 +582,7 @@ Its nonce/IDs are local; its initial bytes use the same 4,096-byte handshake
 allowance and whole-Node caps, with a deadline no later than ten seconds or
 the earlier parent/authority deadline. HELLO, OPEN and initial handshake bytes
 may be pipelined after mutual TLS; all receiver checks still precede effects.
-Under the isolated `join_limits` profile only, a lane-zero kind 17 offer and
+Under the isolated S profile only, a lane-zero kind 17 offer and
 matching echo complete after ACCEPT before the first OPEN; OPEN and initial
 handshake bytes may pipeline only after that echo. See
 [the isolated S amendment](#isolated-s-route-and-admission-amendment).
@@ -1075,9 +1080,9 @@ their connection.
 
 ## Isolated S Route and Admission amendment
 
-Under the existing `join_limits` profile only, Route and Admission implement
-the ADR-0143 S edition while A remains the only serving edition and S stays
-disabled. No serving path enables the tag, and Service ALPN is unchanged.
+Route and Admission implement the ADR-0143 S edition together in the
+development tree. Service ALPN is unchanged. The serving predecessor
+remains pinned separately until adoption.
 
 - Inner data JOIN TLS pins exactly `ardents-route-v3-data-join-3` before HELLO,
   presentation or spend on that side. The holder client offers only that
@@ -1119,7 +1124,7 @@ disabled. No serving path enables the tag, and Service ALPN is unchanged.
   ADMIT, no relabel after issuance and no derived absence of the byte. A wrong
   Node, duty, digest, purpose or restricted destination is refused before
   dial, reuse of a ready Carrier or forwarding any bytes.
-- Under `join_limits`, the paid Control purposes are Issuer (1), reachability
+- the paid Control purposes are Issuer (1), reachability
   (3, covering Descriptor lookup and publish), Introduction submission (5)
   and Permission authorization (8). Each paid one-operation child limits
   each direction over the whole exchange to at most 32,768 ciphertext bytes

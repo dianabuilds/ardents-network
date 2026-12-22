@@ -27,12 +27,16 @@ the local unit inventory blocks `affected-test` before execution. Use the
 [current profiles](#current-profiles) and [guest setup](#validity-and-reruns)
 for those checks. CI keeps its explicit merge parents and separate full gate.
 
+The development candidate builds Connection v4 and JOIN 3 together without
+edition tags. The installed test tag selects the harness only. Keep the
+serving predecessor on its pinned revision. ADR-0143 still governs adoption.
+
 `make connection-limits-check` vets and tests `connection`,
-`connection/transfer`, `connection/wire` and `connection/recordio` with
-`-tags connection_limits`, so the isolated v4 edition and its independent
-canonical-byte oracle are part of `quick-check` and the full gate. For
+`connection/transfer`, `connection/wire` and `connection/recordio` in the
+default build. Both `quick-check` and the full gate cover the v4 edition
+and its independent canonical-byte oracle. For
 concurrent handoff and replacement use
-`go test -race -tags connection_limits -run '^TestLimited' -count=10 ./internal/domain/connection`.
+`go test -race -run '^TestLimited' -count=10 ./internal/domain/connection`.
 The profile includes the isolated Service Connection v4 wire edition and its
 bounded record actors: `TestLimitedEditionV4CanonicalOracle` in `connection/wire`
 checks every ADR-0143 D7 v4 literal, NUL placement, record version 4 and the
@@ -45,39 +49,33 @@ framing, the initial and replacement installation ACKs, replacement after an
 incoming Terminal, current TLS/exporter Continuity, growth to 4 MiB,
 dominated/crossed/foreign reports, final-end Terminal settlement and an
 ambiguous physical write through the real codec and actors. The independent
-v3 and v4 initiator-binding labels are checked by
-`TestInitiatorBindingDomainV3Oracle` and
-`TestLimitedV4InitiatorBindingOracle`. The earlier named `TestLimited*` ledger,
-memory and recovery tests remain in place; the A build, v3 bytes and serving
-composition remain unchanged. `stream_limits.go` and `limited_steps.go` connect
+`TestLimitedV4InitiatorBindingOracle` checks the v4 initiator binding.
+The `TestLimited*` cases exercise the ledger, memory and recovery. `stream_limits.go` and `limited_steps.go` connect
 the per-Reader/per-Publication memory claim to the original Stream and its
 serialized read/write actors; `limited_recovery.go` and
 `reader_setup_limits.go` cover detach, replacement, recovery expiry and the
 ordered Submission-before-JOIN Reader setup (`TestLimitedRecovery*`,
-`TestLimitedRetirement*`, `TestLimited` cases). The tag is still confined to
-component checks and the isolated installed Endpoint tests below; it grants no
-serving edition or T5 qualification.
+`TestLimitedRetirement*`, `TestLimited` cases). These component checks establish no
+installed or T5 qualification.
 
-`make join-limits-check` runs vet and short tests with `-tags join_limits`
+`make join-limits-check` runs vet and short tests in the default build
 for Route ARDP, channel, transport, transport/tls, role, Prefix, holder JOIN,
 receiving pairing, Receiver and the `internal/domain/node/admission` genuine
 owner composition in quick-check and check-core.
-The full check-core also runs those packages with the tag and race detector.
+The full check-core also runs those packages with the race detector.
 The genuine composition tests run on Linux and macOS and are excluded by their
 file build tag on Windows.
-The tagged serving Prefix stops before a dependent OPEN even after successful
-local reservation. Run `go test -race -tags join_limits -count=10 -run '^TestJoinLimit' ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/receiver ./internal/domain/route/join/pairing`
+Run `go test -race -count=10 -run '^TestJoinLimit' ./internal/domain/route/channel ./internal/domain/route/prefix ./internal/domain/route/receiver ./internal/domain/route/join/pairing`
 for the isolated cases. The multiplexed Receiver relay tests run on Linux and
 macOS. Channel tests also cover the portable boundary index and queue holds.
 
-T4.9 covers the isolated Route/Admission edition under the same tag. ALPN
+T4.9 covers the isolated Route/Admission edition in the same build. ALPN
 `ardents-route-v3-data-join-3` is required on both roles and both sides by
 `TestJoinLimitDataJoinALPNPinsBothSides`,
 `TestJoinLimitDataJoinClientOffersOnlyIsolatedALPN` and
-`TestJoinLimitDataJoinALPNPrecedesAdmissionSpend`; the serving `-2` oracle
-remains in the untagged A tests. `TestJoinLimitParentWindowCanonicalBytes`
-pins kind 17 `00 18 00 00` plus the kind 13 child-only and bad-form refusals,
-while the untagged `TestParentWindowServingOracle` keeps A kind 13.
+`TestJoinLimitDataJoinALPNPrecedesAdmissionSpend`.
+`TestJoinLimitParentWindowCanonicalBytes` pins kind 17 `00 18 00 00` and
+checks rejection of malformed values and lane-zero kind 13.
 `TestJoinLimitPresentForwarding*`, `TestJoinLimitForwardingWindow*` and
 `TestJoinLimitDirectBootstrapKeepsBootstrapExchangeOnly` cover reservation
 before offer/echo, echo before presentation, exchange before spend, bad order
@@ -92,9 +90,9 @@ charge, preserved deadlines, early OPEN refusal, pipelining only after echo and
 the 49/50-byte OPEN envelopes. `TestJoinLimitCarrierPool*` and
 `TestJoinLimitForward*` cover exact-fact pool reuse, shared ordinary and
 restricted pools without shared authority, restriction-byte derivation and
-refusals before dial, reuse or relay. All untagged A tests, bytes, ALPN `-2`,
-kind 13 and pipelining remain unchanged.
-Under `join_limits`, `TestJoinLimitPaidOperationPurposes`,
+refusals before dial, reuse or relay. The old data JOIN ALPN and
+early OPEN must still fail before admission.
+`TestJoinLimitPaidOperationPurposes`,
 `TestJoinLimitPaidOperationWriterBoundaries`,
 `TestJoinLimitPaidOperationFragmentBoundaries` and
 `TestJoinLimitPaidOperationInputBoundaries` in
@@ -113,10 +111,9 @@ the enclosing Entry record bound `nestedEnclosingMaximum`.
 
 The isolated installed S Endpoint tests in
 `internal/domain/endpoint/s_endpoint_installed_linux_test.go` run the real
-installed Reader and Publisher applications with `connection_limits` and
-`join_limits` together in the Ubuntu VM under
-`document_worker_installed join_limits connection_limits`. Build the driver
-with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -trimpath -buildvcs=false -tags "document_worker_installed join_limits connection_limits" ./internal/domain/endpoint` and run
+installed Reader and Publisher applications together in the Ubuntu VM under
+`document_worker_installed`. Build the driver
+with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -trimpath -buildvcs=false -tags "document_worker_installed" ./internal/domain/endpoint` and run
 `TestSInstalledEndpointByteStreamTCP`, `TestSInstalledEndpointSustainedTCP`
 and `TestSInstalledEndpointRecoveryTCP` as the unprivileged main process of
 `ardents-endpoint.service` in the disposable guest from `scripts/test-ubuntu-vm.py`.
@@ -185,7 +182,7 @@ With both roles exchanged they delay a receive offer, then the grant,
 and check the original 262,144 B flight, one demand per required leg,
 the next 131,104 B without reverse data and both final accounts against
 the actual frames. Repeat under race with
-`go test -race -tags join_limits -shuffle=on -count=30 -run '^TestJoinLimitLate' ./internal/domain/route/channel ./internal/domain/route/join/pairing`.
+`go test -race -shuffle=on -count=30 -run '^TestJoinLimitLate' ./internal/domain/route/channel ./internal/domain/route/join/pairing`.
 Check simultaneous waits, partial, crossed and dominated reports, residual
 grants, late completion, interruption and joined release. In
 `TestJoinLimitLateAdmission` hold the second observation and delay
@@ -195,7 +192,7 @@ observed refusal and a change visible only after writing.
 zero, one or all 65,552 B emitted from the selected frame.
 `TestJoinLimitLateUnstartedRelay` expires the lower Lane before BYTES
 or CLOSE starts and holds physical Close through the accounting check.
-Run `go test -race -tags join_limits -shuffle=on -count=30 -run '^TestJoinLimitRefill' ./internal/domain/route/channel ./internal/domain/route/join/pairing`
+Run `go test -race -shuffle=on -count=30 -run '^TestJoinLimitRefill' ./internal/domain/route/channel ./internal/domain/route/join/pairing`
 for the [repeatable refill cycle](../technical/successor-route-join.md#repeatable-isolated-refill-on-the-original-side).
 Delay the original ACCEPT and then the grant with each role and each low
 side, on pipes and nested TLS. Include traffic in both directions during
@@ -288,7 +285,6 @@ registry lists its exact helpers alongside the existing JOIN codecs and
 receiving operations until Windows has a native receiving consumer.
 `TestFundedDelayedHolderOffer` in
 `internal/domain/route/join/pairing` is a separate model check.
-The untagged profile keeps the serving handshake.
 
 ## Direct network commands on Linux
 
@@ -2645,6 +2641,15 @@ allowlist is empty. A function fully-dead under native tags is admitted only as
 a reviewed platform-native allowance (for example a Linux-native composition
 whose native test executables Windows excludes), never as unreviewed test-only
 dead. Prefix, package, or count-based exceptions are not permitted.
+
+For the single S build, Windows excludes the installed Endpoint, Node JOIN
+receiver and worker activation. The registry separates those Windows-only
+production entries by owner. Each added entry is reachable in Linux production
+and the Windows test graph. The common fixture entries identify the managed
+terminal constructor used by routeprocess and the previous JOIN wire forms
+used by pairing and receiver tests. Neither native-tag test list grows.
+`TestInitialCapacityRetainsReturnsUntilJoin` exercises admission, refill and
+exactly-once returns on the portable pairing boundary.
 
 Most retained production entries are intentionally unwired closed-alpha
 tracers with deterministic behavior evidence, or retired legacy runtime awaiting
