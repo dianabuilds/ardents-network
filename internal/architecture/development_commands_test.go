@@ -46,6 +46,8 @@ before = run("git", "status", "--porcelain")
 context = dev("context", "--base", "HEAD", "--handoff")
 assert run("git", "rev-parse", "HEAD").strip() in context
 assert "?? draft" in context and "Next exact action" in context and "untracked data" not in context
+assert "Task issue and owner" in context and "Candidate and review status" in context
+assert "Live processes and leases" in context and "Model, skills" not in context
 info = dev("domain", "admission").replace(chr(92), "/")
 for marker in ("domain-map.md:1", "package-map.md:1", "deterministic-packages.txt", "internal/user"):
     assert marker in info, info

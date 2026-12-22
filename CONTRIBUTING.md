@@ -1,9 +1,12 @@
 # Contributing
 
-Ardents Network is maintained by the Product Owner and Codex. Every change
-must leave the project buildable and its product boundary honest.
-
 ## Change workflow
+
+Give one agent a goal and constraints in one task thread. The agent owns
+the change through verification, review, authorized integration and cleanup.
+Use the [task template](.github/ISSUE_TEMPLATE/task.md) for a new issue.
+Keep progress and evidence in that issue. A project discussion can help
+choose priorities without becoming a required step.
 
 1. Read [AGENTS.md](AGENTS.md), [product scope](docs/product/scope.md), the
    [threat model](docs/security/threat-model.md), and the affected current
@@ -24,17 +27,14 @@ must leave the project buildable and its product boundary honest.
    [dependency register](docs/development/dependencies.md) before changing
    `go.mod`.
 4. Add or update behavioral and failure-path tests with code and run the
-   focused checks needed while writing. Pull request CI runs the complete
-   `make check` coverage and portable checks on the integration candidate.
-   Verify that the integrated tree matches the checked candidate; if it differs,
-   run the gate on the integrated commit. For a direct fast-forward, dispatch
-   `quality` on a branch pointing at the candidate and verify the successful
-   run's commit; otherwise run `make check` once on that candidate. The
-   [testing model](docs/development/testing.md) owns the commands, environments
-   and qualification boundaries.
+   [focused checks](docs/development/testing.md#local-change-selection)
+   while writing. Follow the [integration rules](#integration) before merging.
 5. Promote changed behavior to its current documentation owner and review
    `git diff --check`. Keep caches, generated evidence, credentials, binaries,
    and unrelated edits out of the change.
+6. Follow [review and delivery](docs/development/agent-execution.md#choose-the-review-by-risk).
+   The task owner requests independent review when required, resolves findings
+   and checks the final candidate before integrating within the mandate.
 
 An experiment starts with an active question in the
 [research queue](docs/research/questions.md), a falsifiable hypothesis,
@@ -86,8 +86,9 @@ is the local `origin/dev` ref. Use `--base REF` for another integration
 target or a stacked PR. Verify ref freshness separately. Add `--issue NUMBER`
 for the issue body, assignees, milestone and most recent comment through
 authenticated GitHub CLI. Without that option the command works offline.
-Use [the handoff workflow](docs/development/agent-execution.md#transfer-to-a-fresh-agent-session)
-when a new session will take over.
+Read the relevant decisions and current issue status before resuming.
+For a change of owner or live operations, follow the
+[handoff procedure](docs/development/agent-execution.md#transfer-to-a-fresh-agent-session).
 
 `python3 scripts/dev.py domain NAME` searches the current owner tables,
 package map, test inventories and Go import text. Matches include files behind
@@ -97,16 +98,19 @@ before running focused tests.
 
 ## Integration
 
-Pull requests run
-the affected package, consumer and fixture checks, the complete core and race
-gates, and the Windows and macOS portable checks in CI. A successful CI run
-for the current integration candidate supplies the pre-integration gate.
+The [quality workflow](.github/workflows/quality.yml) selects the
+[integration profile](docs/development/testing.md#integration-profiles)
+from the actual diff. Documentation gets link and structure checks, registered
+developer tools get focused tests, and product, build, dependency and CI
+changes get the full suite. Mixed changes require the broadest profile.
+Verify the required `go` result and the candidate before integration.
+
 Protected `main` requires the up-to-date PR's `go` status for all users.
 Before relying on the PR gate, verify that protection still requires an
 up-to-date PR and the `go` status for administrators as well. The same tree is
-not tested again after merge. For an independent baseline, dispatch the
-`quality` workflow on a branch pointing at the desired commit and verify the
-run's commit.
+not tested again after merge. Before a direct fast-forward to `dev`, dispatch
+`quality` on the candidate branch. Confirm that the run used the current
+`dev` base and exact candidate SHA. Dispatch on `dev` itself for a full baseline.
 
 Keep dependency caches, build outputs, and test evidence outside the repository.
 The Makefile configures the quality cache under the system temporary directory;

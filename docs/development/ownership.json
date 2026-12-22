@@ -108,6 +108,20 @@
   ],
   "pr_check_mappings": [
     {
+      "path_prefix": "scripts/quality.py",
+      "race": false,
+      "owners": [
+        {"package": "internal/architecture", "test_pattern": "^Test(QualityProfiles|RepositoryArchitecture)$"}
+      ]
+    },
+    {
+      "path_prefix": "scripts/test_quality.py",
+      "race": false,
+      "owners": [
+        {"package": "internal/architecture", "test_pattern": "^Test(QualityProfiles|RepositoryArchitecture)$"}
+      ]
+    },
+    {
       "path_prefix": "scripts/dev.py",
       "race": false,
       "owners": [
