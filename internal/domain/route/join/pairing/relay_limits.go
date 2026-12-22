@@ -104,13 +104,25 @@ func (s *joinSide) checkLimited() error {
 	return err
 }
 
-func (s *joinSide) pumpLimits(peer *joinSide) joinPumpResult {
+func (s *joinSide) pumpLimits(peer *joinSide) (result joinPumpResult) {
 	buf := make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes)
 	defer clear(buf)
+	var control [ardp.HeaderSize + 16]byte
 	p := s.pair
+	loan := s.startRelayLoan(peer)
+	defer func() { loan.join(p, &result) }()
 	for {
-		raw, err := ardp.ReadLimitedJoin(s.conn, buf, false, s.limitRemaining, s.canRefill)
+		var raw []byte
+		var err error
+		if loan.busy {
+			raw, err = ardp.ReadLimitedRelay(s.conn, buf, &control, s.limitRemaining, s.canRefill, loan.drain)
+		} else {
+			raw, err = ardp.ReadLimitedJoin(s.conn, buf, false, s.limitRemaining, s.canRefill)
+		}
 		if err != nil {
+			if loan.failed != nil {
+				return joinPumpResult{err: loan.failed, write: true}
+			}
 			return joinPumpResult{err: &joinReadFailure{cause: err}}
 		}
 		if err = s.checkLimited(); err != nil {
@@ -136,9 +148,15 @@ func (s *joinSide) pumpLimits(peer *joinSide) joinPumpResult {
 		switch raw[6] {
 		case ardp.KindClose:
 			return joinPumpResult{terminal: true, status: raw[ardp.HeaderSize]}
-		case ardp.KindBytes, ardp.KindEOF:
-			// No next header (in particular no demand) before this write
-			// returns. The other pump and both control writers remain live.
+		case ardp.KindBytes:
+			loan.send(raw)
+		case ardp.KindJoinOffer:
+			// At most one offer can pass a lent body. Its effects and wakeups
+			// are already committed, even if the physical output is still held.
+			if err = loan.drain(); err != nil {
+				return joinPumpResult{err: err, write: true}
+			}
+		case ardp.KindEOF:
 			if err = peer.outputLimited(s, raw); err != nil {
 				return joinPumpResult{err: err, write: true}
 			}

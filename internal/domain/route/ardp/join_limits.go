@@ -63,6 +63,16 @@ func ReadLimitedJoin(r io.Reader, buf []byte, holder bool, remaining func() uint
 	return readLimitedJoin(r, buf, buf, holder, remaining, refill, nil)
 }
 
+// ReadLimitedRelay may consume an OFFER while its single payload buffer
+// is on loan. Check BYTES credit when its header arrives. Wait for
+// physical return before reusing the buffer or admitting a refill.
+func ReadLimitedRelay(r io.Reader, buf []byte, control *[HeaderSize + 16]byte, remaining func() uint64, refill func() bool, drain func() error) ([]byte, error) {
+	if control == nil || drain == nil {
+		return nil, errJoinLimits
+	}
+	return readLimitedJoin(r, buf, control[:], false, remaining, refill, drain)
+}
+
 // ReadLimitedHolder lets the holder drain feedback while its only BYTES
 // body is lent to Service. The next BYTES body and terminal effects wait
 // for that loan to end. The control scratch never holds a payload.
@@ -90,6 +100,13 @@ func readLimitedJoin(r io.Reader, buf, control []byte, holder bool, remaining fu
 	}
 	lane := binary.BigEndian.Uint32(h[8:])
 	if lane == 0 {
+		if !holder && drain != nil {
+			if err := drain(); err != nil {
+				return nil, err
+			}
+			copy(buf, h)
+			control = buf
+		}
 		if !(holder && h[6] == KindAccept || !holder && h[6] == KindAdmit) ||
 			!validShape(h[6], lane, n, true) || refill == nil || !refill() {
 			return nil, errJoinLimits
@@ -130,7 +147,7 @@ func readLimitedJoin(r io.Reader, buf, control []byte, holder bool, remaining fu
 	default:
 		return nil, errJoinLimits
 	}
-	if drain != nil && (h[6] == KindBytes || h[6] == KindEOF || h[6] == KindClose) {
+	if drain != nil && (h[6] == KindBytes || h[6] == KindEOF || h[6] == KindClose || !holder && h[6] == KindJoinDemand) {
 		if err := drain(); err != nil {
 			return nil, err
 		}

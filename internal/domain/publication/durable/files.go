@@ -73,7 +73,22 @@ func readRegular(path string, maximum int64) ([]byte, error) {
 	if statErr != nil || !os.SameFile(before, info) || !info.Mode().IsRegular() {
 		return nil, errors.Join(errors.New("publication file changed"), statErr, file.Close())
 	}
-	raw, readErr := io.ReadAll(io.LimitReader(file, maximum+1))
+	// All callers supply small fixed format bounds. Keep the overflow byte
+	// even for files whose size changed after the original Lstat.
+	raw := make([]byte, maximum+1)
+	var readErr error
+	size := 0
+	for size < len(raw) {
+		n, err := file.Read(raw[size:])
+		size += n
+		if err != nil {
+			if err != io.EOF {
+				readErr = err
+			}
+			break
+		}
+	}
+	raw = raw[:size:size]
 	closeErr := file.Close()
 	if int64(len(raw)) > maximum {
 		readErr = errors.Join(readErr, errors.New("publication file exceeds bound"))

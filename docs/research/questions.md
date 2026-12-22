@@ -11,3 +11,5 @@
 [R-177](records/r-177-closed-admission-authorization-and-capacity.md) selects continuing file-transfer Admission under [ADR-0140](../adr/0140-renew-admission-on-live-connections.md).
 
 [R-178](records/r-178-timeline-output.md) rejects reusing one Timeline helper across writes. The measured macOS pipe was faster for 16 events, but a frame acknowledgement cannot confirm process exit for each write.
+
+[R-179](records/r-179-join-window.md) recommends keeping the 256 KiB JOIN horizon after the isolated 384 KiB comparison on both Carriers. Review is pending.

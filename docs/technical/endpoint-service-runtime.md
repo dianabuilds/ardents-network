@@ -1544,8 +1544,15 @@ the preceding full original-root observation remains required.
 The logical lease's full identity observation retains an original Binding
 observer before leaving Instance state. It reobserves native Instance custody
 and the independently owned durable reservation without that state mutex,
-then compares the same live logical lease locally. Binding retirement denies
-new observers before waiting, and joins them before erasing private material
+then compares the same live logical lease locally. An uncontended caller
+performs the physical check directly. Concurrent arrivals queue for the next
+round, which is sealed before either original owner is read. One worker
+drains successive sealed groups using the first queued context of each group.
+Every caller joins its admitted read and applies its own cancellation and
+local checks. No result survives for later callers. The worker starts under
+an existing observer borrow and joins the same retirement barrier.
+Binding retirement denies new observers before waiting and joins them
+before erasing private material
 or returning the original reservation. Publication lifetime creation and public
 Credential access use the same observation/commit split; neither a detached
 Credential nor a local gate replaces current native custody.
@@ -1867,9 +1874,11 @@ remain independent. Native directory-flush refusal remains failure.
 
 Publication persists public proof and its non-decreasing generation floor but
 never persists a live Instance private key. The supported generation floor
-comes only from the current Publication root's floor file. Its persisted encoding
-is canonical nonzero decimal uint64 followed by LF, including 20-digit values;
-malformed and overflowing encodings refuse without changing the floor. An empty
+comes only from the current Publication root's floor file. Each native
+observation reopens the regular file, checks its identity and reads through
+EOF or one byte beyond the 21-byte bound in a fresh bounded buffer.
+The encoding is canonical nonzero decimal uint64 followed by LF, including
+20-digit values. Malformed and overflowing encodings refuse without changing the floor. An empty
 owned root
 starts at zero; a root retaining a generation or current pointer without its
 floor refuses recovery. The former separate plain-decimal generation file has

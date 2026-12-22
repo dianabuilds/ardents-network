@@ -15,7 +15,7 @@ import (
 // Successful native durability is separately exercised on Linux and macOS,
 // never inferred from this portable ordering/failure fixture.
 func TestFloorCanonicalAndRefusal(t *testing.T) {
-	for _, raw := range []string{"1\n", "18446744073709551615\n", "18446744073709551616\n", "0\n", "01\n", "1", "+1\n", "1\r\n", "\n"} {
+	for _, raw := range []string{"1\n", "18446744073709551615\n", "18446744073709551616\n", "18446744073709551615\n0", "0\n", "01\n", "1", "+1\n", "1\r\n", "\n"} {
 		t.Run(raw, func(t *testing.T) {
 			// macOS locates the Go temp directory under the system /var
 			// symlink, and publication root preparation refuses symlinked

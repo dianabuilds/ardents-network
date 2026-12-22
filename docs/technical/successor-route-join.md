@@ -728,8 +728,25 @@ retirement pending on the owning Session until its lower write completes;
 refusal, error, partial output and cancellation publish neither.
 
 [Pairing](../../internal/domain/route/join/pairing/relay_limits.go)
-forwards each validated frame synchronously before reading the next
-header on that leg. Under the pair lock take the minimum of the sender
+keeps one synchronous BYTES transfer per direction. Its reader lends the
+only 65,552-byte frame to a fixed [output worker](../../internal/domain/route/join/pairing/relay_loan.go)
+through an unbuffered channel. A single completion slot carries only the
+write result. The reader may parse the next header and one adjacent OFFER
+in 32 bytes of separate scratch within the original 131,104-byte side
+reservation. It applies the complete validated offer and wakes both sides
+before waiting for the loan. A GRANT on the free leg can therefore leave
+while the opposite write is held. Feedback bound for that same busy leg
+still waits. No second body or queue of offers accumulates.
+
+Check BYTES against the grant on header arrival. Wait for return before
+reading its body, admitting lane-zero ADMIT, acting on DEMAND, EOF or
+CLOSE, or reading past the one OFFER. Control behind another BYTES still
+waits. A failed output seals the pair even when the reader is blocked
+inside a header. A broken read seals before waiting for a held writer.
+The original relay supervisor interrupts both legs. Each pump joins its
+worker before clearing the lent buffer and reporting completion.
+
+Under the pair lock take the minimum of the sender
 and receiver offers and the two local covered ends. A separate control
 writer per leg wakes only for ready feedback and recomputes at its output
 turn. If the opposite pump wins the same writer with feedback already

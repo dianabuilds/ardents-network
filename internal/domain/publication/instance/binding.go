@@ -34,30 +34,26 @@ type Binding struct {
 	lifetime       *PublicationLifetime
 	observations   sync.WaitGroup // Admission and retirement share root.mu.
 
-	// Single-flight coalescing of the physical observation round (audit DD-5
-	// family, rework §4.1; the installation startup_check_observation pattern).
-	// Concurrent admitted callers share one fresh physical round; the batch is
-	// closed before any native read, no positive result is retained across rounds,
-	// and each caller keeps its own checkLocal fences. observeMu guards the queue,
-	// observeIO serializes the physical round, observeUsers joins it before Close.
-	observeMu         sync.Mutex
-	observeIO         sync.Mutex
-	observeQueue      []*observeRequest
-	observing         bool
-	observeUsers      sync.WaitGroup
-	observeRoundCount atomic.Uint64 // diagnostic: complete physical rounds run (audit DD-1 oracle)
+	// observeMu serializes admission to physical rounds. Each participant
+	// retains its original observations borrow until its local check returns.
+	observeMu          sync.Mutex
+	observing          bool
+	pendingObservation *observationRound
+	observeRoundCount  atomic.Uint64 // diagnostic: complete physical rounds run (audit DD-1 oracle)
 	// observePhysical is the native custody + durable generation round. It is a
 	// field so the coalescing oracle can hold a round open deterministically
 	// (rework §4.1); Bind installs the genuine original observation.
 	observePhysical func(context.Context, rootLease) error
 }
 
-// observeRequest is one admitted caller waiting for a complete physical round
-// that starts after its own admission. ctx is borrowed only for the duration of
-// the shared round; a caller arriving during I/O joins the next round.
-type observeRequest struct {
-	ctx  context.Context
-	done chan error
+// The first caller queued during a read supplies the next round's context.
+// All queued callers join even if canceled. The worker closes done
+// only after the complete observation.
+type observationRound struct {
+	ctx     context.Context
+	done    chan struct{}
+	waiters int
+	err     error
 }
 
 // Bind reconciles through the actual durable owner, never a supplied scalar
@@ -193,16 +189,7 @@ func (binding *Binding) observe(ctx context.Context) error {
 	lease := root.lease
 	root.mu.Unlock()
 	defer binding.observations.Done()
-	request := &observeRequest{ctx: ctx, done: make(chan error, 1)}
-	binding.observeMu.Lock()
-	binding.observeQueue = append(binding.observeQueue, request)
-	if !binding.observing {
-		binding.observing = true
-		binding.observeUsers.Add(1)
-		go binding.observeRounds(lease)
-	}
-	binding.observeMu.Unlock()
-	roundErr := <-request.done
+	roundErr := binding.observeRounds(ctx, lease)
 	root.mu.Lock()
 	defer root.mu.Unlock()
 	// The shared round honors the first admitted caller's context; every caller
@@ -211,34 +198,50 @@ func (binding *Binding) observe(ctx context.Context) error {
 	return errors.Join(roundErr, ctx.Err(), binding.checkLocal(ctx))
 }
 
-// observeRounds runs complete physical rounds for queued callers. It takes and
-// clears the batch under observeMu before any native read, so neither a later
-// request nor an operation following a previous result joins this round. The
-// physical round honors the first admitted caller's context; every caller still
-// receives the round result and applies its own local gate. observeIO serializes
-// rounds; the caller's observations borrow keeps custody alive across them.
-func (binding *Binding) observeRounds(lease rootLease) {
-	defer binding.observeUsers.Done()
-	for {
-		binding.observeIO.Lock()
-		binding.observeMu.Lock()
-		requests := binding.observeQueue
-		binding.observeQueue = nil
-		binding.observeMu.Unlock()
-		binding.observeRoundCount.Add(1)
-		err := binding.observePhysical(requests[0].ctx, lease)
-		binding.observeIO.Unlock()
-		for _, request := range requests {
-			request.done <- err
+// observeRounds serves the uncontended caller directly. A burst shares one
+// worker for successive sealed groups until there are no more waiters.
+func (binding *Binding) observeRounds(ctx context.Context, lease rootLease) error {
+	binding.observeMu.Lock()
+	if binding.observing {
+		round := binding.pendingObservation
+		if round == nil {
+			round = &observationRound{ctx: ctx, done: make(chan struct{})}
+			binding.pendingObservation = round
 		}
-		binding.observeMu.Lock()
-		if len(binding.observeQueue) == 0 {
-			binding.observing = false
-			binding.observeMu.Unlock()
-			return
-		}
+		round.waiters++
 		binding.observeMu.Unlock()
+		<-round.done
+		return round.err
 	}
+	binding.observing = true
+	binding.observeMu.Unlock()
+
+	binding.observeRoundCount.Add(1)
+	err := binding.observePhysical(ctx, lease)
+	binding.observeMu.Lock()
+	queued := binding.pendingObservation != nil
+	binding.observing = queued
+	binding.observeMu.Unlock()
+	if queued {
+		binding.observations.Go(func() {
+			for {
+				// Seal the group before any native read. Later arrivals need
+				// another complete observation under their own first context.
+				binding.observeMu.Lock()
+				round := binding.pendingObservation
+				binding.pendingObservation = nil
+				binding.observing = round != nil
+				binding.observeMu.Unlock()
+				if round == nil {
+					return
+				}
+				binding.observeRoundCount.Add(1)
+				round.err = binding.observePhysical(round.ctx, lease)
+				close(round.done)
+			}
+		})
+	}
+	return err
 }
 
 // checkLocal follows observe and compares only original local state. It cannot
@@ -282,9 +285,8 @@ func (binding *Binding) Close() error {
 	if lifetime != nil {
 		<-lifetime.done
 	}
-	// Join any in-flight coalesced physical round before joining the caller
-	// borrows; closed is already set under root.mu, so no new round can start.
-	binding.observeUsers.Wait()
+	// Admission closed under root.mu. A pending worker always starts while
+	// its first observer still owns a borrow in the same group.
 	binding.observations.Wait()
 	root.mu.Lock()
 	recipients := binding.recipients

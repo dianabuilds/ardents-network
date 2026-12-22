@@ -1,0 +1,45 @@
+--- a/internal/domain/route/ardp/join_initial.go
++++ b/internal/domain/route/ardp/join_initial.go
+@@ -9 +9 @@
+-const InitialJoinEnd = 256 << 10
++const InitialJoinEnd = 384 << 10
+--- a/internal/domain/route/transport/join_alpn_limits.go
++++ b/internal/domain/route/transport/join_alpn_limits.go
+@@ -5 +5 @@
+-const ClosedJoinRoleALPN = ClosedRouteProfile + "-data-join-3"
++const ClosedJoinRoleALPN = ClosedRouteProfile + "-data-join-x"
+--- a/internal/domain/route/channel/join_capacity.go
++++ b/internal/domain/route/channel/join_capacity.go
+@@ -15 +15 @@
+-	joinWindow  = 256 << 10
++	joinWindow  = ardp.InitialJoinEnd
+@@ -67 +67 @@
+-// bounded by one 256 KiB window, never a cumulative stream position.
++// bounded by one 384 KiB window, never a cumulative stream position.
+@@ -81,2 +81 @@
+-	i := 50 + (h[1]+joinControl+32767)/32768
+-	e := 50 + (h[2]+joinControl+58*i+32767)/32768
++	const i, e = interiorReturns, entryReturns
+--- a/internal/domain/route/channel/nested_account.go
++++ b/internal/domain/route/channel/nested_account.go
+@@ -14,2 +14,6 @@
+-// peer consumed the grant. At H=256 KiB rI=78 and rE=96; both fit below.
+-const nestedCreditSlots = 96
++// peer consumed the grant. Keep the queues and holds at the same maximum.
++const (
++	interiorReturns   = 50 + ((55*joinWindow+16)/17+joinControl+32767)/32768
++	entryReturns      = 50 + ((93*joinWindow+16)/17+joinControl+58*interiorReturns+32767)/32768
++	nestedCreditSlots = entryReturns
++)
+--- a/internal/domain/route/channel/nested_siblings.go
++++ b/internal/domain/route/channel/nested_siblings.go
+@@ -16 +16 @@
+-// level, including a possible one-byte tail. Add both sets of 78 CREDITs.
++// level, including a possible one-byte tail. Add both sets of Interior CREDITs.
+@@ -18,3 +18,3 @@
+-	nestedLocalReturns    = 96 * 20
+-	nestedEnclosedReturns = 78 * 58
+-	nestedPendingBytes    = 2 * (nestedPieces + 78)
++	nestedLocalReturns    = entryReturns * 20
++	nestedEnclosedReturns = interiorReturns * 58
++	nestedPendingBytes    = 2 * (nestedPieces + interiorReturns)

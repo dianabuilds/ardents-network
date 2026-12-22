@@ -18,8 +18,7 @@
 // adapter of the Service Connection domain under that same lock. Test naming
 // follows docs/development/repository-layout.md; all tests are package
 // instance behavior tests: the _unix tests require native Unix-family custody
-// and run on Linux and macOS, while the remaining _linux tests additionally
-// require the Linux-only durable publication lease.
+// and run on Linux and macOS.
 //
 //   - I1 root-lifecycle: root.go, generation_state.go, state_store.go,
 //     response_lifecycle.go. Tests: lifecycle_unix_test.go,
@@ -31,8 +30,8 @@
 //     request_preparation.go, successor.go. Tests: request_test.go,
 //     successor_unix_test.go.
 //   - I4 binding: binding.go, generation_consumption.go. Tests:
-//     binding_linux_test.go, binding_coalescing_linux_test.go,
-//     binding_observation_linux_test.go.
+//     binding_linux_test.go, binding_coalescing_unix_test.go,
+//     binding_observation_unix_test.go.
 //   - I5 publication: publication_record.go, publication_lifetime.go. Tests:
 //     publication_lifetime_linux_test.go, service_lifetime_test.go.
 //   - I6 recipient: recipient.go, recipient_acceptance.go. Tests:

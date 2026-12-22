@@ -1,0 +1,142 @@
+package channel
+
+import (
+	"encoding/binary"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
+)
+
+func TestWindowWire(t *testing.T) {
+	req := ardp.JoinRequest{Nonce: [32]byte{1}, Secret: [32]byte{2}, Context: [32]byte{3}, Side: 1, Deadline: time.Now().UTC().Add(time.Minute).Truncate(time.Second)}
+	b, err := ardp.EncodeInitialJoinRequest(req)
+	requireCover(t, err)
+	_, err = ardp.DecodeInitialJoinRequest(b)
+	requireCover(t, err)
+	result, err := ardp.EncodeInitialJoinResult(req.Nonce, true)
+	requireCover(t, err)
+	f := ardp.Frame{Kind: ardp.KindResult, Lane: 1, Body: result}
+	requireCover(t, ardp.CheckInitialJoinResult(f, req.Nonce))
+	for _, i := range []int{0, 8} {
+		requestEnd, resultEnd := b[107+i:], result[34+i:]
+		if binary.BigEndian.Uint64(requestEnd) != 393216 || binary.BigEndian.Uint64(resultEnd) != 393216 {
+			t.Fatal("wrong initial end")
+		}
+		for _, bad := range []uint64{262144, 393215, 393217, 1 << 63} {
+			binary.BigEndian.PutUint64(requestEnd, bad)
+			binary.BigEndian.PutUint64(resultEnd, bad)
+			if _, err := ardp.DecodeInitialJoinRequest(b); err == nil || ardp.CheckInitialJoinResult(f, req.Nonce) == nil {
+				t.Fatal("accepted wrong end", i, bad)
+			}
+		}
+		binary.BigEndian.PutUint64(requestEnd, 393216)
+		binary.BigEndian.PutUint64(resultEnd, 393216)
+	}
+}
+
+func TestWindowCoverage(t *testing.T) {
+	if joinPromise(17) != (joinAmounts{17, 55, 93}) || joinPromise(393216) != (joinAmounts{393216, 1272170, 2151123}) ||
+		joinMaximum() != (joinAmounts{851968, 2613516, 4383058}) || nestedReceipts != 92520 || nestedSiblingBytes != 92702 ||
+		nestedLocalReturns != 2360 || nestedEnclosedReturns != 5278 {
+		t.Fatal("wrong simultaneous liabilities", joinMaximum())
+	}
+	p := prepareJoinFixture(t)
+	for i, minimal := range []uint64{868352, 4727052, 6496594} {
+		for _, gap := range []uint64{1, 0} {
+			gross := [3]uint64{32 << 20, 32 << 20, 32 << 20}
+			gross[i] = minimal - gap
+			p.interior.limit = p.interior.used + gross[1]
+			p.entry.limit = p.entry.used + gross[2]
+			r, err := p.reserve(t.Context(), gross[0])
+			if gap == 1 {
+				if r != nil || !errors.Is(err, ErrJoinCapacity) {
+					t.Fatal("accepted short account", i, err)
+				}
+			} else {
+				requireCover(t, err)
+				p.check(t, 3588208, 4727052, 6496594)
+				if r.held[0] != 868352 {
+					t.Fatal("wrong dedicated hold")
+				}
+				r.Release()
+			}
+			p.check(t, 3178496, 0, 0)
+		}
+	}
+	var q nestedCreditRing
+	for round := range 3 {
+		for i := range 118 {
+			if !q.push(uint64(i + 1)) {
+				t.Fatal("short credit ring", round, i)
+			}
+		}
+		if q.push(119) {
+			t.Fatal("credit ring overflow")
+		}
+		for i := range 118 {
+			if q.front() != uint64(i+1) {
+				t.Fatal("credit order")
+			}
+			q.popFront()
+		}
+	}
+}
+
+func TestWindowRestore(t *testing.T) {
+	for _, pos := range []uint64{196607, 196608, 196609} {
+		a := JoinCover{Position: [2]uint64{pos, 0}, End: [2]uint64{393216, 393216}, Protected: 81920}
+		requireCover(t, a.Restore(0, 868352, false))
+		want := uint64(393216)
+		if pos >= 196608 {
+			want += pos
+		}
+		if a.End != [2]uint64{want, 393216} {
+			t.Fatal("threshold", pos, a.End)
+		}
+	}
+	for _, free := range []uint64{16, 17} {
+		a := JoinCover{Position: [2]uint64{393216, 0}, End: [2]uint64{393216, 393216}, Protected: 81920}
+		if err := a.Restore(0, 393216+81920+free, true); free == 16 {
+			if !errors.Is(err, ErrJoinCapacity) || a.End[0] != 393216 {
+				t.Fatal("subframe grant")
+			}
+		} else if err != nil || a.End[0] != 393233 {
+			t.Fatal("one byte body", a.End, err)
+		}
+	}
+}
+
+func TestWindowBlockedSend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, peer := limitedHolder(t, 32<<20)
+		done := make(chan error, 1)
+		go func() {
+			_, err := h.Write(make([]byte, 393216-6*16+1))
+			done <- err
+		}()
+		for _, end := range []uint64{589824, 786432} {
+			for _, n := range []int{65536, 65536, 65488} {
+				limitRead(t, peer, 6, n)
+			}
+			b := limitRead(t, peer, 14, 16)
+			if binary.BigEndian.Uint64(b) != end || binary.BigEndian.Uint64(b[8:]) != 393216 {
+				t.Fatal("wrong renewal", b)
+			}
+		}
+		limitRead(t, peer, 16, 0)
+		synctest.Wait()
+		if !h.requested || h.cover.Position[0] != 393216 || len(done) != 0 {
+			t.Fatal("passed the initial end without a grant")
+		}
+		limitGrant(t, peer, 589824)
+		limitRead(t, peer, 6, 1)
+		requireCover(t, <-done)
+		synctest.Wait()
+		if h.requested || h.cover.Position[0] != 393233 {
+			t.Fatal("failed to resume on the first covering grant")
+		}
+	})
+}
