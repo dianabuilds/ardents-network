@@ -72,6 +72,14 @@ Run `go test -race -count=10 -run '^TestJoinLimit' ./internal/domain/route/chann
 for the isolated cases. The multiplexed Receiver relay tests run on Linux and
 macOS. Channel tests also cover the portable boundary index and queue holds.
 
+In pairing, `TestJoinLimitOfferDuringRelay` holds the third maximum
+frame after both peers have funded a larger end. The free leg must receive
+its exact GRANT before the held frame drains. The busy leg must receive
+the intact frame before its own GRANT. `TestJoinLimitRelayBarrier`
+checks a following body, directional EOF, CLOSE and a truncated header
+against the outstanding loan and the original budget. These wire peers
+isolate the scheduling rule. They supply no installed throughput evidence.
+
 T4.9 covers the isolated Route/Admission edition in the same build. ALPN
 `ardents-route-v3-data-join-3` is required on both roles and both sides by
 `TestJoinLimitDataJoinALPNPinsBothSides`,
