@@ -781,6 +781,12 @@ order the four bodies of 65,536, 65,504, 65,536 and 65,504 B occupy
 while the writer waits at 262,144, then apply 393,216 on the same pair.
 They separate the resulting 131,072 B from feedback and lower CREDIT and
 exercise reciprocal waiting, cancellation and a live neighboring child.
+Each bound JOIN reuses its two charged 16,400 B enclosing outputs, one
+at Interior and one at Entry. The current paid turn selects its own buffer
+even when two children share Entry. The lane writer retains that buffer
+through synchronous output and clears the used span on success or failure.
+Neither a waiting sibling nor an ordinary control borrows this storage.
+
 The sustained cases exchange 4,194,304 B plus 131,072 B in each direction
 on raw pipes in both starting orders and on both nested TLS levels with
 and without a sibling. In the nested transfer the test lets the actors

@@ -30,6 +30,7 @@ func (joinCapacity) reserved() uint64      { return 0 }
 func (joinCapacity) stockCount() uint32    { return 0 }
 func (joinCapacity) pendingOutput() uint64 { return 0 }
 
+func (joinCapacity) enclosingOutput(*Lane) []byte           { return nil }
 func (joinCapacity) nestedLane(*Lane) bool                  { return false }
 func (joinCapacity) undoNestedControl(*Lane, uint8, uint64) {}
 func (joinCapacity) convertNested(*Lane, uint32, uint8, uint64, bool, uint64) (bool, error) {

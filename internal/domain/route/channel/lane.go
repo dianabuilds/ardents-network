@@ -455,6 +455,10 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 		nested := l.s.joins.nestedLane(l)
 		checkOuter := nested && l.paidOutput != nil && l.paidOutput.next != nil
 		waitCredit := credit == 0 || ((l.paidOutput != nil || nested || l.s.joins.setupLane(l) || l.wholeWrites) && int(credit) < width)
+		var enclosing []byte
+		if !waitCredit && buffer == nil && nested {
+			enclosing = l.s.joins.enclosingOutput(l)
+		}
 		if waitCredit && waiter == nil {
 			waiter = l.notifyLocked()
 		}
@@ -488,8 +492,14 @@ func (l *Lane) writePayload(p, buffer []byte, fund func() (ReadFunding, error)) 
 			// A partial grant can split a read across turns. Subsequent headers
 			// reuse bytes whose preceding physical write has already returned.
 			wire = buffer[n : n+ardp.HeaderSize+count]
+		} else if enclosing != nil {
+			wire = enclosing[:ardp.HeaderSize+count]
+			copy(wire[ardp.HeaderSize:], p[:count])
 		}
 		err = l.s.writeFrame(l, ardp.Frame{Kind: ardp.KindBytes, Lane: l.id, Body: p[:count]}, false, wire, fund != nil, funding)
+		if enclosing != nil {
+			clear(wire)
+		}
 		if err == errFundingChanged {
 			// The turn has returned. Rejoin funding outside Session.mu.
 			continue

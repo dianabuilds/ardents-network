@@ -56,6 +56,7 @@ func (q *nestedCreditRing) popFront() {
 // takes both locks in wire order to validate and settle a whole frame.
 type nestedAccount struct {
 	output   *paidFrameBudget
+	envelope []byte
 	owner    *JoinReservation
 	lane     *Lane
 	level    int
@@ -75,6 +76,25 @@ type nestedAccount struct {
 
 func (c *joinCapacity) nestedLane(l *Lane) bool {
 	return c.account(l) != nil
+}
+
+// The selected JOIN owns one enclosing BYTES buffer per level. Shared
+// Entry can carry either child, so match the exact paid turn, not just
+// the lane. Session.mu protects selection. Lane.writeMu retains the
+// envelope until the synchronous lower write returns and clears it.
+func (c *joinCapacity) enclosingOutput(l *Lane) []byte {
+	if l.paidOutput == nil {
+		return nil
+	}
+	for _, a := range []*nestedAccount{c.nested, c.second} {
+		if a != nil && a.lane == l && a.output == l.paidOutput {
+			if a.envelope == nil {
+				a.envelope = make([]byte, ardp.HeaderSize+ardp.MaximumBodySize)
+			}
+			return a.envelope
+		}
+	}
+	return nil
 }
 
 // Entry's own lane CLOSE is ordinary parent traffic. The backed Interior

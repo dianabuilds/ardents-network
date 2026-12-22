@@ -178,8 +178,22 @@ func TestJoinLimitNestedTLSFlight(t *testing.T) {
 		sides := nestedSides(t, nil)
 		for i, p := range sides {
 			other := sides[1-i]
+			var slots [2]*byte
 			for _, n := range []int{65536, 65536, 65536, 65472} {
 				transferNested(t, p, other, n)
+				for j, account := range p.r.nested.accounts {
+					b := account.envelope
+					if len(b) != 16400 || !bytes.Equal(b, make([]byte, 16400)) {
+						t.Fatal("missing or uncleared enclosing frame", j)
+					}
+					if slots[j] != nil && slots[j] != &b[0] {
+						t.Fatal("replaced enclosing frame", j)
+					}
+					slots[j] = &b[0]
+				}
+				if slots[0] == slots[1] {
+					t.Fatal("shared enclosing frame across levels")
+				}
 			}
 			if p.r.WriteNested([]byte{1}) == nil {
 				t.Fatal("uncovered fifth frame")
