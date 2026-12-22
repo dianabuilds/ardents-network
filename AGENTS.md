@@ -121,12 +121,11 @@ results after each accepted slice. Retain future domains and verify real consume
 - Run `git diff --check` and inspect the staged diff separately.
   Install tools only through explicit `make tools-install`. Keep caches,
   captures, credentials and generated artifacts outside the repository.
-- Commit only the verified change. Keep hooks and gates enabled. PR CI must
-  cover `make check` and portable checks on the integration candidate. For a
-  direct fast-forward, dispatch `quality` on the candidate branch and confirm
-  success on its exact SHA before integration, or run `make check` once on
-  that candidate. Verify the integrated tree and remote revision. If the tree
-  differs, run the gate on the integrated commit.
+- Commit only the verified change. Keep hooks and gates enabled. Require the
+  [selected CI profile](docs/development/testing.md#integration-profiles) on
+  the exact candidate. For a direct fast-forward dispatch `quality` before
+  updating `dev`. Verify the base, candidate, integrated tree and remote
+  revision. Repeat the gate if the checked tree changes.
 - [Report outcomes](docs/development/agent-execution.md#reporting-results) and
   [transfer unfinished work](docs/development/agent-execution.md#transfer-to-a-fresh-agent-session)
   without duplicating the issue in another thread.

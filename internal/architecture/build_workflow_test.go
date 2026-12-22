@@ -105,40 +105,21 @@ func assertPinnedActions(t *testing.T, workflow []byte) {
 	}
 }
 
-// TestPullRequestQualityRequiresTheFullGate keeps the fast local hook tied to
-// the actual PR gate, including both race shards and the portable matrix.
-func TestPullRequestQualityRequiresTheFullGate(t *testing.T) {
+func TestQualityProfiles(t *testing.T) {
 	workflow := string(readProjectFile(t, repositoryRoot(t), ".github/workflows/quality.yml"))
-	for _, job := range []string{"full", "full-race"} {
-		start := strings.Index(workflow, "  "+job+":\n")
-		if start < 0 {
-			t.Fatalf("missing CI job %s", job)
-		}
-		rest := workflow[start+len("  "+job+":\n"):]
-		end := regexp.MustCompile(`(?m)^  [a-z][a-z-]*:\s*$`).FindStringIndex(rest)
-		if end == nil {
-			t.Fatalf("cannot locate end of CI job %s", job)
-		}
-		if regexp.MustCompile(`(?m)^    if:`).MatchString(rest[:end[0]]) {
-			t.Errorf("CI job %s must run for pull requests", job)
+	for _, job := range []string{"full", "full-race", "portable"} {
+		if !strings.Contains(workflow, "  "+job+":\n    needs: select\n    if: needs.select.outputs.profile == 'full'\n") {
+			t.Errorf("CI job %s must run for the full profile", job)
 		}
 	}
-	start := strings.Index(workflow, "          if [[ \"$EVENT\" == pull_request ]]; then\n")
-	if start < 0 {
-		t.Fatal("missing pull request quality decision")
-	}
-	rest := workflow[start:]
-	end := strings.Index(rest, "          else\n")
-	if end < 0 {
-		t.Fatal("missing non-pull-request quality decision")
-	}
-	pullRequest := rest[:end]
-	for _, check := range []string{`test "$FULL_RESULT" = success`, `test "$RACE_RESULT" = success`} {
-		if !strings.Contains(pullRequest, check) {
-			t.Errorf("pull request must require %s", check)
+	for _, required := range []string{
+		"python3 -I scripts/quality.py", "git diff --check", "refs/remotes/origin/dev",
+		"python3 -I scripts/test_quality.py", "python3 -I -B scripts/standctl/test_sync.py",
+		"Test(DevelopmentCommands|RepositoryArchitecture)", "needs.select.outputs.profile",
+		"  go:\n    if: always()", `test "$SELECTION" = success`,
+	} {
+		if !strings.Contains(workflow, required) {
+			t.Errorf("missing CI profile control %q", required)
 		}
-	}
-	if !strings.Contains(rest[end:], `test "$PORTABLE_RESULT" = success`) {
-		t.Error("quality gate must require the portable matrix")
 	}
 }

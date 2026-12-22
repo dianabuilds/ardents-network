@@ -13,10 +13,10 @@ concurrency:
 
 jobs:
   select:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
+      profile: ${{ steps.scope.outputs.profile }}
       matrix: ${{ steps.selection.outputs.matrix }}
       count: ${{ steps.selection.outputs.count }}
       powershell: ${{ steps.selection.outputs.powershell }}
@@ -25,19 +25,48 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
+      - name: Select profile and validate documentation
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == pull_request ]]; then
+            test "$(git rev-parse HEAD^2)" = "$PR_HEAD"
+            PR_BASE="$(git rev-parse HEAD^1)"
+          else
+            PR_BASE="$(git rev-parse refs/remotes/origin/dev)"
+          fi
+          echo "Checking $PR_BASE..$(git rev-parse HEAD)"
+          git diff --check "$PR_BASE" HEAD --
+          echo "base=$PR_BASE" >> "$GITHUB_OUTPUT"
+          python3 -I scripts/quality.py "$PR_BASE" | tee -a "$GITHUB_OUTPUT"
+      - name: Test quality profiles and required status
+        if: steps.scope.outputs.profile == 'full'
+        run: python3 -I scripts/test_quality.py
+      - name: Check standctl locally
+        if: steps.scope.outputs.stand == 'true'
+        run: python3 -I -B scripts/standctl/test_sync.py
       - name: Set up Go
+        if: steps.scope.outputs.profile == 'full' || steps.scope.outputs.dev == 'true'
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: 1.27.5
           cache: true
-      - name: Select affected tests and consumers
-        id: selection
-        env:
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      - name: Check developer commands
+        if: steps.scope.outputs.profile == 'tools' && steps.scope.outputs.dev == 'true'
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "$PR_HEAD"
-          PR_BASE="$(git rev-parse HEAD^1)"
+          go test -list '^TestDevelopmentCommands$' ./internal/architecture | grep -x TestDevelopmentCommands
+          go test -short -count=1 -run '^Test(DevelopmentCommands|RepositoryArchitecture)$' ./internal/architecture
+      - name: Select affected tests and consumers
+        if: steps.scope.outputs.profile == 'full'
+        id: selection
+        env:
+          PR_BASE: ${{ steps.scope.outputs.base }}
+        run: |
+          set -euo pipefail
           go run ./scripts/select-pr-checks.go ./scripts/select-pr-check-registry.go --base "$PR_BASE" --head HEAD --matrix "$RUNNER_TEMP/checks.json" --full-gate-matrix --powershell "$RUNNER_TEMP/powershell.txt"
           python3 - <<'PY'
           import json, os
@@ -73,7 +102,7 @@ jobs:
           if ($failed) { exit 1 }
   affected:
     needs: select
-    if: needs.select.outputs.count != '0'
+    if: needs.select.outputs.profile == 'full' && needs.select.outputs.count != '0'
     strategy:
       fail-fast: false
       max-parallel: 16
@@ -149,6 +178,8 @@ jobs:
             )
           done < "$RUNNER_TEMP/check-groups"
   full:
+    needs: select
+    if: needs.select.outputs.profile == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -167,6 +198,8 @@ jobs:
       - name: Run the core maintained gate
         run: make check-core UNIT_TEST_FLAGS="-shuffle=on -count=1 -timeout=15m" TEST_CLOCK_RUNNER="python3 scripts/test-guest-clock.py"
   full-race:
+    needs: select
+    if: needs.select.outputs.profile == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -207,22 +240,41 @@ jobs:
           FULL_RESULT: ${{ needs.full.result }}
           RACE_RESULT: ${{ needs.full-race.result }}
           PORTABLE_RESULT: ${{ needs.portable.result }}
-          EVENT: ${{ github.event_name }}
+          PROFILE: ${{ needs.select.outputs.profile }}
+          COUNT: ${{ needs.select.outputs.count }}
+          POWERSHELL: ${{ needs.select.outputs.powershell }}
         run: |
-          if [[ "$EVENT" == pull_request ]]; then
-            test "$SELECTION" = success
-            test "$GROUP_RESULT" = success || test "$GROUP_RESULT" = skipped
-            test "$POWERSHELL_RESULT" = success || test "$POWERSHELL_RESULT" = skipped
-            test "$FULL_RESULT" = success
-            test "$RACE_RESULT" = success
-          else
-            test "$SELECTION" = skipped
-            test "$GROUP_RESULT" = skipped
-            test "$FULL_RESULT" = success
-            test "$RACE_RESULT" = success
-          fi
-          test "$PORTABLE_RESULT" = success
+          set -euo pipefail
+          test "$SELECTION" = success
+          case "$PROFILE" in
+            docs|tools)
+              test "$GROUP_RESULT" = skipped
+              test "$POWERSHELL_RESULT" = skipped
+              test "$FULL_RESULT" = skipped
+              test "$RACE_RESULT" = skipped
+              test "$PORTABLE_RESULT" = skipped
+              ;;
+            full)
+              [[ "$COUNT" =~ ^[0-9]+$ ]]
+              if [[ "$COUNT" == 0 ]]; then
+                test "$GROUP_RESULT" = skipped
+              else
+                test "$GROUP_RESULT" = success
+              fi
+              case "$POWERSHELL" in
+                true) test "$POWERSHELL_RESULT" = success ;;
+                false) test "$POWERSHELL_RESULT" = skipped ;;
+                *) exit 1 ;;
+              esac
+              test "$FULL_RESULT" = success
+              test "$RACE_RESULT" = success
+              test "$PORTABLE_RESULT" = success
+              ;;
+            *) exit 1 ;;
+          esac
   portable:
+    needs: select
+    if: needs.select.outputs.profile == 'full'
     # ADR-0129 mandatory-target evidence: compile and portable-unit verification
     # on Windows and macOS. This lane is NOT native qualification; C0
     # qualification stays Ubuntu LTS x86-64 and the Ubuntu jobs above retain

@@ -2,8 +2,8 @@
 
 ## Local change selection
 
-Choose local checks by the effect of the change. Keep the full
-[integration gates](#ordinary-checks) and any stricter domain requirements.
+Choose local checks by the effect of the change. Keep the selected
+[integration gates](#integration-profiles) and any stricter domain requirements.
 
 - **Documentation and issue templates only.** Check the diff, links, examples
   and consistency with the owning contract. Run any applicable document
@@ -46,7 +46,7 @@ selection or an empty result leaves all required gates in force.
 A guest-clock package, a Linux-only group on another host or a package outside
 the local unit inventory blocks `affected-test` before execution. Use the
 [current profiles](#current-profiles) and [guest setup](#validity-and-reruns)
-for those checks. CI keeps its explicit merge parents and separate full gate.
+for those checks. CI uses the [integration profiles](#integration-profiles).
 
 The development candidate builds Connection v4 and JOIN 3 together without
 edition tags. The installed test tag selects the harness only. Keep the
@@ -2058,6 +2058,37 @@ remain NET-14AJ and NET-14AK in the
 An internal audit uses the separate [audit method](deep-audit.md) and cannot
 substitute for independent review.
 
+## Integration profiles
+
+[Quality](../../.github/workflows/quality.yml) runs on pull requests and manual
+dispatch. The required `go` status checks selection and every expected job.
+A failed selector, unknown profile or missing required result blocks delivery.
+The [selector](../../scripts/quality.py) uses both sides of renames. The most
+demanding changed path determines the profile.
+
+| Profile | Scope | Required checks |
+| --- | --- | --- |
+| `docs` | Root README, AGENTS, CONTRIBUTING and CONTEXT, Markdown under docs, scripts and GitHub issue templates | Whitespace, new empty documents, unclosed fences and newly broken local inline links including Markdown headings |
+| `tools` | `scripts/dev.py` and its command test, standctl client, host and sync test, with optional docs | Documentation checks plus the corresponding command and repository architecture tests or standctl's local sync suite, both when applicable |
+| `full` | Product, builds, dependencies, CI, check selection, unregistered files, deletions, file type or mode changes and empty comparisons | Documentation checks, profile tests, affected groups and qualification scripts as selected, full core and four race groups, Windows and macOS portable checks |
+
+Run `python3 -I scripts/test_quality.py` to exercise selection and the final
+status decision. Preview a committed diff with
+`python3 -I scripts/quality.py "$(git rev-parse origin/dev)"`. Markdown checks
+compare tracked trees, including incoming links from unchanged documents.
+They cover ordinary inline paths and ATX headings. Remote URLs and rendered
+Markdown are outside this check.
+
+On a PR the base is the integration commit's first parent. Verify its second
+parent against the submitted head. For a direct fast-forward dispatch
+`quality` on the candidate before updating `dev`. Verify the logged base matches
+remote `dev` and the successful run matches the exact candidate. Recheck both
+refs immediately before delivery. A divergent branch requires a fresh candidate.
+Dispatch on `dev` itself runs the full baseline. For a direct update without
+Actions, keep the existing fallback of running `make check` on the exact
+candidate and verifying the applicable focused checks. Always confirm the
+integrated revision and tree. A different tree requires a new gate.
+
 ## Ordinary checks
 
 The Endpoint's in-process `roleNetworkFixture` declares accepted State,
@@ -2375,7 +2406,7 @@ selected Carriers.
   shard containing diagnostic command tests installs their Go parsers.
   Staticcheck, vulnerability and dead-code analyzers run in the core job.
   The Make jobs restore the Go caches in the paths they actually use.
-  Pull request CI runs core and race gates in parallel with `-short` omitted,
+  Full CI runs core and race gates in parallel with `-short` omitted,
   covering the entire unit inventory and its fuzz seeds. The
   `scripts/select-pr-checks.go` full-gate matrix removes selected unit groups
   already covered by those required gates. Selection compares the actual merge
@@ -2389,15 +2420,11 @@ selected Carriers.
   Package and dependency loading errors fail selection before a matrix is
   published. A deleted Go package without a current owner selects the repository
   architecture check; changed surviving consumers retain their narrow checks.
-  Independent selected jobs all finish and report their failures. The exact
-  integration candidate must pass the CI core, race and portable gates. Verify
-  the integrated tree matches the checked candidate; if it differs, run the
-  gate on the integrated commit. A successful `quality` workflow dispatch on
-  a branch pointing at the exact candidate covers a direct fast-forward after
-  verifying the run's commit; otherwise run `make check` once. Protected
-  `main` requires an up-to-date PR and its `go` status for all users. Verify
-  that protection before relying on the PR gate. Merging the checked tree does
-  not start a second full gate. Manual dispatch provides an independent baseline.
+  Independent selected jobs all finish and report their failures. Follow the
+  [integration profiles](#integration-profiles) for the exact candidate.
+  Protected `main` requires an up-to-date PR and its `go` status for all users.
+  Verify that protection before relying on the PR gate. Merging the checked
+  tree does not start another run.
 - `make staticcheck` also runs `standalone-staticcheck`: each maintained ignored
   Go entrypoint in `scripts/` is analyzed separately with `GOOS=linux`,
   `GOARCH=amd64` and `CGO_ENABLED=0`. The select-pr entrypoint uses its two
