@@ -28,14 +28,17 @@ import (
 	"time"
 )
 
+// Forwarding and Node TLS keep this ALPN. Only inner data JOIN uses -data-join-3.
 const forwardingCreditALPN = "ardents-route-v3-join-refill-1"
 
 // Keep this encoding independent of the compiled receiver's Route codec.
-func exchangeForwardingOffer(conn io.ReadWriter, hello []byte) error {
+// A paid Forwarding offer follows HELLO. On a Node Carrier HELLO has
+// already been accepted and the same exchange grants no credit.
+func exchangeParentWindow(conn io.ReadWriter, hello []byte) error {
 	var offer [20]byte
 	copy(offer[:], "ARDP")
 	binary.BigEndian.PutUint16(offer[4:6], 3)
-	offer[6] = 13
+	offer[6] = 17
 	binary.BigEndian.PutUint32(offer[12:16], 4)
 	binary.BigEndian.PutUint32(offer[16:20], 1536<<10)
 	if _, err := conn.Write(append(bytes.Clone(hello), offer[:]...)); err != nil {
@@ -46,7 +49,7 @@ func exchangeForwardingOffer(conn io.ReadWriter, hello []byte) error {
 		return err
 	}
 	if reply != offer {
-		return errors.New("receiving Forwarding window differs")
+		return errors.New("lane-zero parent window echo differs")
 	}
 	return nil
 }
@@ -332,7 +335,7 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	binary.BigEndian.PutUint32(admit[12:16], 355)
 	admit = append(admit, 2)
 	admit = append(admit, resultToken.Token...)
-	if err := exchangeForwardingOffer(positive, base); err != nil {
+	if err := exchangeParentWindow(positive, base); err != nil {
 		t.Fatal("initial Forwarding offer", err)
 	}
 	if _, err := positive.Write(admit); err != nil {
@@ -404,7 +407,7 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	capacityAdmit := bytes.Clone(admit)
 	copy(capacityAdmit[17:], capacityToken.Token)
 	positive = open(t)
-	if err := exchangeForwardingOffer(positive, capacityHello); err != nil {
+	if err := exchangeParentWindow(positive, capacityHello); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := positive.Write(capacityAdmit); err != nil {
@@ -463,7 +466,7 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	lostAdmit := bytes.Clone(admit)
 	copy(lostAdmit[17:], lostToken.Token)
 	lost := open(t)
-	if err := exchangeForwardingOffer(lost, lostHello); err != nil {
+	if err := exchangeParentWindow(lost, lostHello); err != nil {
 		t.Fatal("Forwarding offer before lost response", err)
 	}
 	if _, err := lost.Write(lostAdmit); err != nil {
@@ -482,7 +485,7 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	lostRefillAdmit := bytes.Clone(admit)
 	copy(lostRefillAdmit[17:], lostRefillToken.Token)
 	second := open(t)
-	if err := exchangeForwardingOffer(second, refillHello); err != nil {
+	if err := exchangeParentWindow(second, refillHello); err != nil {
 		t.Fatal("second Forwarding offer", err)
 	}
 	if _, err := second.Write(secondAdmit); err != nil {
@@ -566,7 +569,7 @@ func testRouteReceiverAdmission(t *testing.T, clockLoss, undercovered bool) {
 	peer = startRouteBootstrapPeer(t, nodeBinary, receiverConfig)
 	for _, packet := range [][]byte{append(bytes.Clone(base), admit...), append(bytes.Clone(base), refillAdmit...), append(bytes.Clone(lostHello), lostAdmit...), append(bytes.Clone(refillHello), secondAdmit...), append(bytes.Clone(refillHello), lostRefillAdmit...)} {
 		replay := open(t)
-		if err := exchangeForwardingOffer(replay, packet[:len(base)]); err != nil {
+		if err := exchangeParentWindow(replay, packet[:len(base)]); err != nil {
 			t.Fatal("Forwarding offer before duplicate presentation", err)
 		}
 		if _, err := replay.Write(packet[len(base):]); err != nil {
@@ -801,6 +804,9 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 	if _, err := io.ReadFull(conn, accepted[:]); err != nil || string(accepted[:4]) != "ARDP" || accepted[6] != 5 || accepted[16] != 0 {
 		t.Fatal("Node HELLO was not accepted", err, accepted)
 	}
+	if err := exchangeParentWindow(conn, nil); err != nil {
+		t.Fatal("Node Carrier edition", err)
+	}
 	open := append([]byte(nil), member.NodeID[:]...)
 	open = binary.BigEndian.AppendUint64(open, member.DutyGeneration)
 	open = append(open, 7)
@@ -935,7 +941,7 @@ func TestRouteNodeBootstrapRestrictionsAndPendingLimit(t *testing.T) {
 		admit = append(admit, 2)
 		admit = append(admit, right...)
 		if ordinary {
-			if err := exchangeForwardingOffer(secured, inner); err != nil {
+			if err := exchangeParentWindow(secured, inner); err != nil {
 				return secured, err
 			}
 		} else {

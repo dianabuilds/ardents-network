@@ -449,6 +449,15 @@ func testOnLine(t *testing.T, line *hosting.LineUse, retireEntries bool, mismatc
 							t.Fatal("missing measured JOIN traffic", i, before[i], v)
 						}
 					}
+					// Only the paid Connection case completed both Terminal exchanges.
+					// Seal the initiator's funding before checking both retained closes.
+					initiator, ok := streams[0].(interface{ CloseAfterTerminal() error })
+					if !ok {
+						t.Fatal("missing JOIN initiator terminal close")
+					}
+					if err := initiator.CloseAfterTerminal(); err != nil {
+						t.Fatal("paid JOIN initiator terminal close", err)
+					}
 				}
 				for side, stream := range streams {
 					if err := stream.Close(); err != nil {
@@ -1553,7 +1562,8 @@ func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn, carry bool, barrier t
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
-	if err := errors.Join(client.SetDeadline(time.Now().Add(timeout)), server.SetDeadline(time.Now().Add(timeout))); err != nil {
+	deadline := time.Now().Add(timeout)
+	if err := errors.Join(client.SetDeadline(deadline), server.SetDeadline(deadline)); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -1587,11 +1597,18 @@ func testRouteJoinedTLS(t *testing.T, streams [2]net.Conn, carry bool, barrier t
 		t.Fatal("fixture TLS terminal", err)
 	}
 	var one [1]byte
-	if _, err := client.Read(one[:]); err != io.EOF {
-		t.Fatal("fixture client terminal", err)
+	if n, err := client.Read(one[:]); n != 0 || err != io.EOF {
+		t.Fatal("fixture client terminal", n, err)
 	}
-	if _, err := server.Read(one[:]); err != io.EOF {
-		t.Fatal("fixture server terminal", err)
+	if n, err := server.Read(one[:]); n != 0 || err != io.EOF {
+		t.Fatal("fixture server terminal", n, err)
+	}
+	// TLS CloseWrite leaves the underlying write deadline at now. JOIN
+	// still owes its own CLOSE under the original absolute bound.
+	for side, stream := range streams {
+		if err := stream.SetWriteDeadline(deadline); err != nil {
+			t.Fatal("restore JOIN write deadline", side, err)
+		}
 	}
 }
 

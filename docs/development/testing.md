@@ -2827,10 +2827,17 @@ Compiled process suites follow the operation under test:
 | Suite | Process boundary |
 | --- | --- |
 | `tests/e2e/admissioncli` | Offline Admission and Issuance CLI, independent pins and retained roots |
-| `tests/e2e/routeprocess` | Real Route exchanges, causal refusals and retained spend |
+| `tests/e2e/routeprocess` | Real Route exchanges, causal refusals and retained spend. The independent Forwarding and Node clients check the exact lane-zero kind 17 echo before ADMIT and after ACCEPT before OPEN, respectively. |
 | `tests/e2e/nodeinstalled` | Installed Source and Node role lifecycles on the admitted host |
 | `tests/e2e/endpointcli` | Compiled Endpoint CLI and distributed bundle |
 | `tests/e2e/endpointinstalled` | Installed Endpoint, two managers and Service exchange |
+
+On TCP/TLS and QUIC the paired JOIN cases check both TLS shutdowns for
+EOF with no trailing plaintext. TLS CloseWrite expires the underlying write
+deadline, so the fixture restores the original absolute deadline for JOIN
+CLOSE. Only the paid Connection case verifies both Terminal exchanges and
+drained replay before the initiator calls CloseAfterTerminal. Both cases
+require successful stream and parent retirement.
 
 `tests/e2e/node` retains the Node command and the standalone Admission cycle
 shared by the Hosting integration test. `tests/e2e/endpoint` holds the native
