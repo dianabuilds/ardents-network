@@ -473,7 +473,7 @@ func (service *limitedService) writeLoop(ctx context.Context) {
 	defer close(service.writerDone)
 	stream := service.stream
 	var envelope []byte
-	defer clear(envelope)
+	defer func() { clear(envelope) }()
 	dataLimit := wire.MaximumDataBytes
 	if stream.continuous {
 		dataLimit = wire.MaximumContinuousDataBytes

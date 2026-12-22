@@ -118,9 +118,16 @@ installed Reader and Publisher applications with `connection_limits` and
 `document_worker_installed join_limits connection_limits`. Build the driver
 with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -trimpath -buildvcs=false -tags "document_worker_installed join_limits connection_limits" ./internal/domain/endpoint` and run
 `TestSInstalledEndpointByteStreamTCP`, `TestSInstalledEndpointSustainedTCP`
-and `TestSInstalledEndpointRecoveryTCP` as the unprivileged service user in
-the disposable guest from `scripts/test-ubuntu-vm.py` (the payload contains the
-installed worker binary, manifest and `run.sh`). ByteStream carries 64 KiB each
+and `TestSInstalledEndpointRecoveryTCP` as the unprivileged main process of
+`ardents-endpoint.service` in the disposable guest from `scripts/test-ubuntu-vm.py`.
+Use the worker, manifest, socket setup and unit restrictions from
+[`service-readers/run.sh`](../../tests/qualification/service-readers/run.sh).
+In the guest driver verify that `lo` is up and has `127.0.0.1` before starting
+the unit. The restricted service cannot enumerate interfaces over netlink.
+Each receiver uses its own fresh loopback budget and retains the refill checks.
+Running the test directly as the service user fails the worker's main PID check.
+
+ByteStream carries 64 KiB each
 way, Sustained crosses several 16 MiB watermarks with two original JOIN
 admissions and multiple accepted JOIN refills on both sides, and Recovery
 restarts the same-duty Rendezvous listener after the first bytes and continues

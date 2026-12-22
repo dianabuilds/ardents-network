@@ -214,6 +214,8 @@ func TestJoinLimitNestedSustainedDuplex(t *testing.T) {
 					var peaks [2][2]nestedTransferPeak
 					for i, l := range legs {
 						i, l := i, l
+						l.wire.first = make(chan struct{})
+						l.wire.later = l.wire.first
 						l.wire.onSample(func() {
 							peaks[i][0].observe(l.h.FeedbackSnapshot())
 							pair.mu.Lock()
@@ -257,6 +259,23 @@ func TestJoinLimitNestedSustainedDuplex(t *testing.T) {
 					write(1 - first)
 					read(0)
 					read(1)
+
+					// Let both writers exhaust available credit before accepting
+					// another OFFER on each leg. Immediate feedback can avoid
+					// DEMAND altogether. Exercise 32 such turns, then let the
+					// remaining offers and close proceed without a gate.
+					for range 32 {
+						synctest.Wait()
+						for _, l := range legs {
+							select {
+							case l.wire.first <- struct{}{}:
+							default:
+							}
+						}
+					}
+					for _, l := range legs {
+						close(l.wire.first)
+					}
 					for range 4 {
 						if o := <-done; o.err != nil {
 							t.Fatal("transfer", o.read, o.err)

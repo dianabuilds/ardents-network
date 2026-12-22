@@ -43,6 +43,7 @@ type LimitedJoin struct {
 	requested, received bool
 	sendEOF, receiveEOF bool
 	closing, sealed     bool
+	writingClose        bool
 	interrupted         bool
 	exhausted           bool
 	pending             *limitWrite
@@ -700,6 +701,12 @@ func (h *LimitedJoin) acceptClose(status byte) {
 	switch h.refill.phase {
 	case refillIdle:
 		h.cover.Seal()
+		// An authenticated clean reply cannot interrupt a graceful CLOSE
+		// that has already entered physical output. The original bound and
+		// external cancellation still interrupt the writer.
+		if status == 0 && h.writingClose {
+			return
+		}
 		h.cancel(cause)
 	case refillCrossed:
 		// ACCEPT is verified. Only the original writer can commit

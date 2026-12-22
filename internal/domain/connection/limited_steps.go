@@ -46,7 +46,7 @@ func parkLimited(ctx context.Context, wait limitedPark) {
 	}
 }
 
-// waitReadyLocked mirrors awaitApplication without blocking. The caller holds s.mu.
+// waitReadyLocked checks Application access without blocking. The caller holds s.mu.
 func (s *limitedState) waitReadyLocked(ctx context.Context) (bool, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
@@ -56,11 +56,11 @@ func (s *limitedState) waitReadyLocked(ctx context.Context) (bool, error) {
 	if err := s.recoveryError(); err != nil {
 		return false, err
 	}
-	return !s.detached, nil
+	return !s.detached && !s.flow.AwaitingConfirmation(), nil
 }
 
 // closeStep attempts to fix the local final offset under the ledger lock. A
-// recovery gap parks the Application close until the replacement is installed,
+// recovery gap parks the Application close until the replacement is confirmed,
 // the caller cancels or the stream stops, mirroring readStep and writeStep.
 func (s *limitedState) closeStep(ctx context.Context) (done bool, err error, wait limitedPark) {
 	s.mu.Lock()

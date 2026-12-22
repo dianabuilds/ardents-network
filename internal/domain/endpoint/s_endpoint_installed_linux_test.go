@@ -162,6 +162,10 @@ func runSInstalledEndpointByteStreamObserved(t *testing.T, carrier transport.Car
 	t.Helper()
 	forward := sInstalledEndpointPayload(forwardBytes, 0x5a)
 	reply := sInstalledEndpointPayload(replyBytes, 0xa5)
+	// The guest driver verifies lo before the Endpoint service starts.
+	// Use its fresh per-receiver budgets without a network inventory query
+	// inside the restricted service. Keep sharedLoopbackMiB for refills.
+	evidence.cohort = &readerGroup{capacity: evidence.sharedLoopbackMiB}
 	f, _ := installedServiceNetwork(t, string(carrier), evidence)
 	instance, _ := installedPublisherInstance(t, f.profile.NetworkID)
 	timeout := 4 * time.Minute

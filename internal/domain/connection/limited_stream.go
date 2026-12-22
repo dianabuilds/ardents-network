@@ -89,14 +89,9 @@ func (s *limitedState) wait(ctx context.Context, wake *limitedWake, grant <-chan
 // deadline, caller cancellation or a stream transition can resume us.
 func (s *limitedState) awaitApplication(ctx context.Context) error {
 	for {
-		if err := ctx.Err(); err != nil {
+		ready, err := s.waitReadyLocked(ctx)
+		if ready || err != nil {
 			return err
-		}
-		if err := s.recoveryError(); err != nil {
-			return err
-		}
-		if !s.detached && s.episode.Deadline().IsZero() {
-			return nil
 		}
 		s.wait(ctx, &s.readReady, nil)
 	}
@@ -193,22 +188,6 @@ func (s *limitedState) Write(ctx context.Context, body []byte) error {
 		}
 		s.wait(ctx, &s.writeReady, grant)
 	}
-}
-
-func (s *limitedState) CloseInput() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.recoveryError(); err != nil {
-		return err
-	}
-	if s.detached || s.writing {
-		return transfer.ErrIntegrity
-	}
-	if err := s.flow.CloseInput(); err != nil {
-		return err
-	}
-	s.outputReady.notify()
-	return nil
 }
 
 // A read ticket pins the record scratch even when the ring is full.

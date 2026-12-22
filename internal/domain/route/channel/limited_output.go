@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
@@ -73,6 +74,12 @@ func (h *LimitedJoin) writeLimited() error {
 			h.wakeOutputLocked()
 		} else {
 			h.cover.Seal()
+		}
+		if h.writingClose {
+			h.writingClose = false
+			if h.peerClosed && h.peerStatus == 0 && err == nil && out.PhysicalFailure() == nil {
+				h.cancel(io.EOF)
+			}
 		}
 		if out.Err() != nil || out.PhysicalFailure() != nil || h.ctx.Err() != nil {
 			h.cover.Seal()

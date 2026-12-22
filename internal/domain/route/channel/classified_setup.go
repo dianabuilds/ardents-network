@@ -43,6 +43,9 @@ func (c *joinCapacity) setupLane(l *Lane) bool {
 }
 
 func (c *joinCapacity) ownsOutput(l *Lane, kind uint8) bool {
+	if kind == ardp.KindClose && c.entryClose(l) {
+		return false
+	}
 	return c.setupLane(l) || c.nestedLane(l) && (kind == ardp.KindBytes || kind == ardp.KindCredit || kind == ardp.KindClose)
 }
 

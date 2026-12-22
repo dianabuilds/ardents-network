@@ -77,10 +77,20 @@ func (c *joinCapacity) nestedLane(l *Lane) bool {
 	return c.account(l) != nil
 }
 
+// Entry's own lane CLOSE is ordinary parent traffic. The backed Interior
+// CLOSE reaches Entry as BYTES containing a protected 55-byte enclosure.
+func (c *joinCapacity) entryClose(l *Lane) bool {
+	a := c.account(l)
+	return a != nil && a.level == 2
+}
+
 // convertNested removes exactly the charge that the ordinary Session
 // will debit. A selected payload already moved to paidOutputHeld, so
 // its lower writer checks the actual amount without taking money twice.
 func (c *joinCapacity) convertNested(l *Lane, id uint32, kind uint8, cost uint64, input bool, credit uint64) (bool, error) {
+	if kind == ardp.KindClose && c.entryClose(l) {
+		return false, nil
+	}
 	if input && l == nil && c.opening != nil && c.nested == nil {
 		return c.lateSetup(id, kind, cost)
 	}

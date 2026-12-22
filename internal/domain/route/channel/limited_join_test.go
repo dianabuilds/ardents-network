@@ -574,6 +574,68 @@ func TestJoinLimitGrantDuringPartialDelivery(t *testing.T) {
 	})
 }
 
+func TestJoinLimitCrossedGracefulClose(t *testing.T) {
+	for _, outcome := range []string{"written", "expired", "failed"} {
+		t.Run(outcome, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, peer := limitedHolder(t, 32<<20)
+				h.Seal()
+				start := time.Now()
+				done := make(chan error, 1)
+				go func() { done <- h.CloseGraceful(start.Add(time.Second)) }()
+				// Read one byte of our CLOSE, leaving the physical write in progress.
+				var frame [17]byte
+				_, err := io.ReadFull(peer, frame[:1])
+				requireCover(t, err)
+				requireCover(t, ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{0}}))
+				synctest.Wait()
+				if !h.peerClosed || h.ctx.Err() != nil {
+					t.Fatal("peer CLOSE interrupted active output", context.Cause(h.ctx))
+				}
+				switch outcome {
+				case "written":
+					_, err = io.ReadFull(peer, frame[1:])
+					requireCover(t, err)
+					if frame[6] != ardp.KindClose || frame[16] != 0 {
+						t.Fatal("wrong CLOSE")
+					}
+					if err = <-done; !errors.Is(err, io.EOF) || h.CleanupResult() != nil {
+						t.Fatal(err, h.CleanupResult())
+					}
+				case "expired":
+					if err = <-done; !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != time.Second {
+						t.Fatal(err, time.Since(start))
+					}
+				case "failed":
+					requireCover(t, peer.Close())
+					if err = <-done; err == nil || h.CleanupResult() == nil {
+						t.Fatal("lost physical failure", err, h.CleanupResult())
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestJoinLimitEntryCloseUsesOrdinaryBalance(t *testing.T) {
+	l := &Lane{s: &Session{limit: 32 << 20}}
+	a := &nestedAccount{level: 2, lane: l}
+	c := joinCapacity{nested: a}
+	if c.ownsOutput(l, ardp.KindClose) {
+		t.Error("Entry CLOSE charged to JOIN")
+	}
+	if !c.ownsOutput(l, ardp.KindBytes) {
+		t.Fatal("lost enclosure")
+	}
+	if covered, err := c.convertNested(l, 1, ardp.KindClose, 17, true, 0); covered || err != nil || a.terminal != [2]uint64{} {
+		t.Fatal("charged incoming Entry CLOSE", covered, err, a.terminal)
+	}
+	a.level = 1
+	if !c.ownsOutput(l, ardp.KindClose) {
+		t.Fatal("lost Interior CLOSE")
+	}
+}
+
 func TestJoinLimitGracefulCloseBoundsPhysicalWriteAndReply(t *testing.T) {
 	for _, readClose := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {

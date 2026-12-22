@@ -43,7 +43,9 @@ available. A contradiction on a live Attachment still stops the stream.
 Both record tickets, buffer users and the
 previous proposal must return before reuse. A parked Application read or
 write holds no ring span. The same call waits through recovery until the
-replacement is confirmed, the caller cancels or the stream stops. It
+replacement is confirmed, the caller cancels or the stream stops. This also
+applies to closing the local input. A Publisher preparing a proposal
+can still serve its original attached stream. Each operation
 rechecks the original queue and offsets under the lock before copying.
 Replacement preserves the original charge, comparison history, unread bytes
 and unsent or unconfirmed suffix. It requires the new generation's report

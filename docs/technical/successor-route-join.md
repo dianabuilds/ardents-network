@@ -776,16 +776,19 @@ The [nested pairing tests](../../internal/domain/route/join/pairing/nested_pair_
 prepare both holders over the original Channel OPENs, role TLS readers
 and parent Sessions. They independently decode the wire at Entry and
 Interior and compare physical debits with each Session. In either role
-order the four bodies of 65,536, 65,536, 65,536 and 65,472 B occupy
+order the four bodies of 65,536, 65,504, 65,536 and 65,504 B occupy
 20 pieces and cost 262,144 / 262,904 / 263,664 B. The tests hold the grant
-while the writer waits at 262,144, then apply 393,248 on the same pair.
-They separate the resulting 131,104 B from feedback and lower CREDIT and
+while the writer waits at 262,144, then apply 393,216 on the same pair.
+They separate the resulting 131,072 B from feedback and lower CREDIT and
 exercise reciprocal waiting, cancellation and a live neighboring child.
 The sustained cases exchange 4,194,304 B plus 131,072 B in each direction
 on raw pipes in both starting orders and on both nested TLS levels with
-and without a sibling. The nested transfer naturally passes more than twelve
-holder offers and demands and relay grants; controlled account cases prove
-reuse for each class and direction. Live holder and relay samples observe a
+and without a sibling. In the nested transfer the test lets the actors
+block before releasing one pending OFFER per leg for 32 turns. It then
+releases both gates. Immediate feedback can avoid DEMAND, so this schedule
+deliberately exercises more than twelve holder offers, holder demands and
+relay grants. Controlled account cases prove reuse for each class and
+direction. Live holder and relay samples observe a
 simultaneous offer, grant and demand peak bounded by twelve slots, busy
 coverage at most 8 KiB and the protected 16 KiB floor. The cases match every
 JOIN, Interior and Entry debit to the actual frames, preserve a live sibling,
@@ -1087,6 +1090,11 @@ failures after `Wait` joins. EOF-only terminal errors are filtered from the
 joined close result, while peer CLOSE(0) evidence remains bound to the
 original stream by `CheckOwner`. A single graceful close deadline covers
 writer acquisition, physical output and the pair reply.
+A clean peer CLOSE waits for an already started graceful CLOSE write.
+The original deadline, external cancellation and physical errors still apply.
+Entry charges its own 17-byte lane CLOSE to the ordinary parent balance.
+Only the protected Interior CLOSE reaches Entry as a 55-byte BYTES enclosure
+against the nested terminal reservation.
 
 Replenishment of the enclosing Forwarding parents runs from
 `Joined.startLimitedFunding` on Read and Write. Already covered traffic

@@ -635,6 +635,24 @@ func TestLimitedRetirementBeforeDeadline(t *testing.T) {
 	})
 }
 
+// CloseInput exercises the ledger deadline directly, including an installed
+// but unconfirmed generation. Application calls must go through closeStep.
+func (s *limitedState) CloseInput() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.recoveryError(); err != nil {
+		return err
+	}
+	if s.detached || s.writing {
+		return transfer.ErrIntegrity
+	}
+	if err := s.flow.CloseInput(); err != nil {
+		return err
+	}
+	s.outputReady.notify()
+	return nil
+}
+
 func TestLimitedCloseInputDeadline(t *testing.T) {
 	for _, when := range []time.Duration{limitedCutoff - time.Nanosecond, limitedCutoff, limitedCutoff + time.Nanosecond} {
 		for _, first := range []string{"close", "record"} {
@@ -750,4 +768,109 @@ func TestLimitedPublisherProposalReservesBeforeLoss(t *testing.T) {
 	if !s.Retire() {
 		t.Fatal("retirement")
 	}
+}
+
+func TestLimitedApplicationUntilConfirmation(t *testing.T) {
+	for _, op := range []string{"read", "write", "close"} {
+		t.Run(op, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := startLimited(t, new(LimitedOwner), wire.RoleInitiator)
+				peer := wire.Continuity{Role: wire.RolePublisher, AttachmentGeneration: 2}
+				if op == "read" {
+					limitedOK(t, receiveLimited(t, s, 1, limitedBytes(1, 0, []byte{42})))
+					peer.SendEnd = 1
+				}
+				limitedOK(t, s.Detach(1))
+				ticket, _, err := s.BeginReplacement(0)
+				limitedOK(t, err)
+				step := func() (bool, limitedPark) {
+					switch op {
+					case "read":
+						var data [1]byte
+						n, err, w := s.readStep(t.Context(), data[:])
+						limitedOK(t, err)
+						if n != 0 && data[0] != 42 {
+							t.Fatal("payload changed")
+						}
+						return n != 0, w
+					case "write":
+						ok, err, w := s.writeStep(t.Context(), []byte{7})
+						limitedOK(t, err)
+						return ok, w
+					default:
+						ok, err, w := s.closeStep(t.Context())
+						limitedOK(t, err)
+						return ok, w
+					}
+				}
+				if ok, w := step(); ok || w.changed == nil {
+					t.Fatal("did not park on loss")
+				}
+				limitedOK(t, s.installReplacementAck(ticket, peer, nil))
+				first := nextLimited(t, s, 2)
+				limitedOK(t, s.Finish(first, nil))
+				if s.episodeDeadline().IsZero() {
+					t.Fatal("no active recovery deadline")
+				}
+				ok, w := step()
+				if ok || w.changed == nil {
+					t.Fatalf("Application %s completed before Publisher confirmation: sendEnd=%d inputClosed=%t", op, s.offsets().SendEnd, s.inputClosed())
+				}
+				limitedOK(t, receiveLimited(t, s, 2, limitedPair(2, 0, 262144)))
+				select {
+				case <-w.changed:
+				default:
+					t.Fatal("missing wakeup after confirmation")
+				}
+				if ok, _ := step(); !ok {
+					t.Fatal("not resumed after confirmation")
+				}
+			})
+		})
+	}
+}
+
+func TestLimitedPublisherStillLive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := startLimited(t, new(LimitedOwner), wire.RolePublisher)
+		ticket, err := s.reservePublisherProposal(2, time.Now())
+		limitedOK(t, err)
+		defer s.Reject(ticket, io.EOF)
+		if ok, err, _ := s.writeStep(t.Context(), []byte{3}); !ok || err != nil {
+			t.Fatalf("proposal blocked original Publisher before detachment: ok=%t err=%v", ok, err)
+		}
+	})
+}
+
+func TestLimitedExpiryDuringConfirmation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := startLimited(t, new(LimitedOwner), wire.RoleInitiator)
+		limitedOK(t, receiveLimited(t, s, 1, limitedBytes(1, 0, []byte{42})))
+		limitedOK(t, s.Detach(1))
+		ticket, _, err := s.BeginReplacement(0)
+		limitedOK(t, err)
+		limitedOK(t, s.installReplacementAck(ticket, wire.Continuity{Role: wire.RolePublisher, AttachmentGeneration: 2, SendEnd: 1}, nil))
+		initial := nextLimited(t, s, 2)
+		limitedOK(t, s.Finish(initial, nil))
+		before := s.offsets()
+		var data [1]byte
+		n, err, w := s.readStep(t.Context(), data[:])
+		if n != 0 || err != nil || w.changed == nil {
+			t.Fatal("read did not wait", n, err)
+		}
+		parkLimited(t.Context(), w)
+		n, err, _ = s.readStep(t.Context(), data[:])
+		if n != 0 || data[0] != 0 || !errors.Is(err, transfer.ErrRecoveryExhausted) {
+			t.Fatal("read after expiry", n, data, err)
+		}
+		if ok, err, _ := s.writeStep(t.Context(), []byte{7}); ok || !errors.Is(err, transfer.ErrRecoveryExhausted) {
+			t.Fatal("write after expiry", ok, err)
+		}
+		if ok, err, _ := s.closeStep(t.Context()); ok || !errors.Is(err, transfer.ErrRecoveryExhausted) {
+			t.Fatal("close after expiry", ok, err)
+		}
+		if s.inputClosed() || s.offsets() != before {
+			t.Fatal("unexpected local effect at expiry")
+		}
+	})
 }

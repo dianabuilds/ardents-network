@@ -96,6 +96,11 @@ func NewLimitedFlow(sendBound, receiveBound uint64, continuous bool) (*LimitedFl
 	return &LimitedFlow{state: s}, nil
 }
 
+// AwaitingConfirmation reports a locally installed replacement whose
+// first peer report is still outstanding. An uncommitted proposal on a
+// live Publisher does not block the original Application.
+func (f *LimitedFlow) AwaitingConfirmation() bool { return f.confirmation != nil }
+
 func (f *LimitedFlow) Offsets() ReplayOffsets      { return f.state.ReplayOffsets() }
 func (f *LimitedFlow) Generation() uint64          { return f.state.Generation() }
 func (f *LimitedFlow) TerminalComplete() bool      { return f.state.TerminalComplete() }

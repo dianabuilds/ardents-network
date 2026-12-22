@@ -181,6 +181,15 @@ func (h *LimitedJoin) selectRefill() ([]byte, error) {
 // The single physical writer cannot act on any crossing reply until its
 // ADMIT has returned successfully.
 func (h *LimitedJoin) writeSelected(raw []byte) FrameOutput {
+	if raw[6] == ardp.KindClose {
+		h.mu.Lock()
+		if err := context.Cause(h.ctx); err != nil {
+			h.mu.Unlock()
+			return FrameOutput{failure: err, unstarted: true}
+		}
+		h.writingClose = h.pending != nil && h.pending.internal
+		h.mu.Unlock()
+	}
 	if raw[6] == ardp.KindAdmit {
 		h.mu.Lock()
 		if err := h.refillLive(); err != nil {
