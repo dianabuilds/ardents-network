@@ -189,7 +189,7 @@ func (binding *Binding) observe(ctx context.Context) error {
 	lease := root.lease
 	root.mu.Unlock()
 	defer binding.observations.Done()
-	roundErr := binding.observeCustody(ctx, lease)
+	roundErr := binding.observeRounds(ctx, lease)
 	root.mu.Lock()
 	defer root.mu.Unlock()
 	// The shared round honors the first admitted caller's context; every caller
@@ -198,9 +198,9 @@ func (binding *Binding) observe(ctx context.Context) error {
 	return errors.Join(roundErr, ctx.Err(), binding.checkLocal(ctx))
 }
 
-// observeCustody serves the uncontended caller directly. A burst shares one
+// observeRounds serves the uncontended caller directly. A burst shares one
 // worker for successive sealed groups until there are no more waiters.
-func (binding *Binding) observeCustody(ctx context.Context, lease rootLease) error {
+func (binding *Binding) observeRounds(ctx context.Context, lease rootLease) error {
 	binding.observeMu.Lock()
 	if binding.observing {
 		round := binding.pendingObservation
@@ -215,36 +215,33 @@ func (binding *Binding) observeCustody(ctx context.Context, lease rootLease) err
 	}
 	binding.observing = true
 	binding.observeMu.Unlock()
-	err := binding.readCustody(ctx, lease)
-	if next := binding.nextObservation(); next != nil {
-		binding.observations.Go(func() { binding.readPendingCustody(next, lease) })
+
+	binding.observeRoundCount.Add(1)
+	err := binding.observePhysical(ctx, lease)
+	binding.observeMu.Lock()
+	queued := binding.pendingObservation != nil
+	binding.observing = queued
+	binding.observeMu.Unlock()
+	if queued {
+		binding.observations.Go(func() {
+			for {
+				// Seal the group before any native read. Later arrivals need
+				// another complete observation under their own first context.
+				binding.observeMu.Lock()
+				round := binding.pendingObservation
+				binding.pendingObservation = nil
+				binding.observing = round != nil
+				binding.observeMu.Unlock()
+				if round == nil {
+					return
+				}
+				binding.observeRoundCount.Add(1)
+				round.err = binding.observePhysical(round.ctx, lease)
+				close(round.done)
+			}
+		})
 	}
 	return err
-}
-
-func (binding *Binding) readCustody(ctx context.Context, lease rootLease) error {
-	binding.observeRoundCount.Add(1)
-	return binding.observePhysical(ctx, lease)
-}
-
-// Detach the entire pending group before its first custody check. Every
-// subsequent arrival needs another complete read.
-func (binding *Binding) nextObservation() *observationRound {
-	binding.observeMu.Lock()
-	defer binding.observeMu.Unlock()
-	next := binding.pendingObservation
-	binding.pendingObservation = nil
-	binding.observing = next != nil
-	return next
-}
-
-func (binding *Binding) readPendingCustody(round *observationRound, lease rootLease) {
-	for round != nil {
-		round.err = binding.readCustody(round.ctx, lease)
-		next := binding.nextObservation()
-		close(round.done)
-		round = next
-	}
 }
 
 // checkLocal follows observe and compares only original local state. It cannot
