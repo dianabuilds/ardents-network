@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package instance
 
 import (
@@ -9,6 +11,31 @@ import (
 
 	"github.com/dianabuilds/ardents-network/internal/domain/publication/durable"
 )
+
+func acceptedNativeRoot(t *testing.T) (*Root, durable.Config) {
+	t.Helper()
+	config := nativeConfig(t)
+	root, err := Initialize(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = root.Accept(context.Background(), fixtureResponse(root.state.request, 7, 3)); err != nil {
+		root.Close()
+		t.Fatal(err)
+	}
+	credential, err := root.Credential(context.Background())
+	if err != nil {
+		root.Close()
+		t.Fatal(err)
+	}
+	value := credential.Delegation()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		_ = root.Close()
+		t.Fatal(err)
+	}
+	return root, durable.Config{Root: filepath.Join(base, "publication"), Target: value.Target, Network: value.Network}
+}
 
 // Genuine native custody/reservation observations; no qualified Publisher,
 // accepting registration, JOIN or successful Connection is supplied here.

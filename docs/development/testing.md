@@ -1304,7 +1304,11 @@ original writer. These Unix-family cases run with the durable package in
 seam re-tag (#880, #691); they establish neither an accepting Instance nor
 installed Connection readiness.
 
-Instance's `binding_observation_linux_test.go` reobserves a genuinely accepted
+Instance's `binding_coalescing_unix_test.go` holds an original physical read
+across a floor change. Queued callers share the subsequent refusal, then a
+new caller must read the restored floor and refuse its later deletion.
+The Unix suites use canonical temporary paths on Linux and macOS.
+`binding_observation_unix_test.go` reobserves a genuinely accepted
 native root and reserved Publication floor, refusing canceled callers, changed
 floor bytes and a replaced Instance inode. Its held original observer controls
 only retirement ordering: local denial precedes its join, and original private

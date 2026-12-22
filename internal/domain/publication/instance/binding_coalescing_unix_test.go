@@ -1,8 +1,12 @@
+//go:build linux || darwin
+
 package instance
 
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -19,7 +23,10 @@ func waitQueued(t *testing.T, binding *Binding, n int) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		binding.observeMu.Lock()
-		got := len(binding.observeQueue)
+		got := 0
+		if round := binding.pendingObservation; round != nil {
+			got = round.waiters
+		}
 		binding.observeMu.Unlock()
 		if got == n {
 			return
@@ -245,5 +252,78 @@ func TestAdmittedCanceledCallerJoinsSharedObservation(t *testing.T) {
 	}
 	if rounds := binding.observeRoundCount.Load(); rounds != 2 {
 		t.Fatal("unexpected number of rounds", rounds)
+	}
+}
+
+func TestQueuedBindingObservationReadsCurrentFloor(t *testing.T) {
+	root, config := acceptedNativeRoot(t)
+	t.Cleanup(func() { _ = root.Close() })
+	history, err := durable.Open(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = history.Close() })
+	binding, err := root.Bind(t.Context(), history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = binding.Close() })
+	if err = binding.Consume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	before := binding.observeRoundCount.Load()
+
+	// Hold the first completed physical check before its result is delivered.
+	// The queued observers must open floor again after the original read.
+	checked, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	original := binding.observePhysical
+	var first sync.Once
+	binding.observePhysical = func(ctx context.Context, lease rootLease) error {
+		err := original(ctx, lease)
+		first.Do(func() { close(checked); <-release })
+		return err
+	}
+	start := func() <-chan error {
+		done := make(chan error, 1)
+		go func() { done <- binding.observe(t.Context()) }()
+		return done
+	}
+	leader := start()
+	select {
+	case <-checked:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first physical check did not run")
+	}
+	a, b := start(), start()
+	waitQueued(t, binding, 2)
+	floor := filepath.Join(config.Root, "floor")
+	if err = os.WriteFile(floor, []byte("8\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resume()
+	if err = <-leader; err != nil {
+		t.Fatal(err)
+	}
+	for _, done := range []<-chan error{a, b} {
+		if err = <-done; err == nil {
+			t.Fatal("queued check reused the original floor")
+		}
+	}
+	if rounds := binding.observeRoundCount.Load() - before; rounds != 2 {
+		t.Fatalf("physical rounds = %d, want 2", rounds)
+	}
+	if err = os.WriteFile(floor, []byte("7\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = binding.observe(t.Context()); err != nil {
+		t.Fatal("failed observation retained", err)
+	}
+	if err = os.Remove(floor); err != nil {
+		t.Fatal(err)
+	}
+	if err = binding.observe(t.Context()); err == nil {
+		t.Fatal("missing floor accepted")
 	}
 }

@@ -15,26 +15,6 @@ import (
 	"github.com/dianabuilds/ardents-network/internal/domain/publication/durable"
 )
 
-func acceptedNativeRoot(t *testing.T) (*Root, durable.Config) {
-	t.Helper()
-	config := nativeConfig(t)
-	root, err := Initialize(context.Background(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = root.Accept(context.Background(), fixtureResponse(root.state.request, 7, 3)); err != nil {
-		root.Close()
-		t.Fatal(err)
-	}
-	credential, err := root.Credential(context.Background())
-	if err != nil {
-		root.Close()
-		t.Fatal(err)
-	}
-	value := credential.Delegation()
-	return root, durable.Config{Root: filepath.Join(t.TempDir(), "publication"), Target: value.Target, Network: value.Network}
-}
-
 func TestNativeBindingConsumesActualFloorAndRedactsRestart(t *testing.T) {
 	root, config := acceptedNativeRoot(t)
 	history, err := durable.Open(context.Background(), config)
