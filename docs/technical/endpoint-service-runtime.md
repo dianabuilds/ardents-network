@@ -37,9 +37,13 @@ receive expansion. A continuous stream also requests expansion when
 a read empties the queue after at least 256 KiB have reached the Application.
 Both paths use the same per-owner queue. Only a grant and a completed
 ring move permit a larger limit at the next writer admission. If the pool
-is busy, reads and reports continue on the base. If an ACK makes
-a blocked chunk fit before expansion, the Application writer passes on
-its unused claim immediately.
+is busy, reads and reports continue on the base. When only replay space blocks
+a continuous write and expansion is queued, the Application writer
+accepts the prefix that fits the base. It keeps its queue position for
+the original chunk's suffix. Each retry checks the original handoff
+conditions again. Cancellation returns the accepted byte count and
+releases the unused request. An ACK that makes the suffix fit also
+returns any unused grant. Physical DATA still stops at the peer's L.
 
 Loss seals record admission. The ledger classifies a completed read under
 the same lock as writer loss. A late read from a detached Attachment

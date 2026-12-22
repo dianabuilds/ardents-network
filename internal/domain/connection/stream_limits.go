@@ -209,42 +209,35 @@ func (service *limitedService) writeApplication(body []byte) (int, error) {
 	if stream.continuous {
 		limit = wire.MaximumContinuousDataBytes
 	}
-	accepted := 0
-	for {
-		size := min(len(body)-accepted, limit)
-		if size == 0 {
-			return accepted, nil
+	accepted, end := 0, 0
+	for accepted < len(body) {
+		// Keep the original chunk boundary across waits. Appending fresh
+		// bytes to the suffix could prevent an ACK from satisfying it.
+		if accepted == end {
+			end += min(len(body)-accepted, limit)
 		}
 		var writeErr error
 		var wait limitedPark
-		var blocked bool
 		err := stream.commitHandoff(nil, func() {
 			if stream.settled || service.ledger.inputClosed() {
 				writeErr = io.ErrClosedPipe
 				return
 			}
-			var ok bool
-			ok, wait, writeErr = service.ledger.writeStep(stream.ctx, body[accepted:accepted+size])
-			if writeErr == nil && !ok {
-				blocked = true
-				return
-			}
+			var n int
+			n, wait, writeErr = service.ledger.writeStep(stream.ctx, body[accepted:end])
+			accepted += n
 			if writeErr != nil {
 				stream.sealRetirementLocked(writeErr)
-				return
 			}
-			accepted += size
 		})
 		if err = errors.Join(err, writeErr); err != nil {
 			return accepted, err
 		}
-		if accepted == len(body) {
-			return accepted, nil
-		}
-		if blocked {
+		if wait.changed != nil {
 			parkLimited(stream.ctx, wait)
 		}
 	}
+	return accepted, nil
 }
 
 func (service *limitedService) closeInput() error {

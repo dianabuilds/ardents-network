@@ -126,20 +126,20 @@ func (s *limitedState) receiveGrowthWakeLocked() <-chan struct{} {
 	return nil
 }
 
-// writeStep attempts one accepted send chunk under the ledger lock. ok reports
-// that the chunk entered the replay ledger. A blocked result carries a wakeup.
-func (s *limitedState) writeStep(ctx context.Context, body []byte) (ok bool, wait limitedPark, err error) {
+// writeStep commits up to one chunk under the ledger lock. A partial
+// admission returns both the accepted count and a wait for the suffix.
+func (s *limitedState) writeStep(ctx context.Context, body []byte) (n int, wait limitedPark, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.flow == nil || s.writing {
-		return false, limitedPark{}, transfer.ErrIntegrity
+		return 0, limitedPark{}, transfer.ErrIntegrity
 	}
 	ready, err := s.waitReadyLocked(ctx)
 	if err != nil {
-		return false, limitedPark{}, err
+		return 0, limitedPark{}, err
 	}
 	if !ready {
-		return false, s.blockedWait(&s.writeReady, nil), nil
+		return 0, s.blockedWait(&s.writeReady, nil), nil
 	}
 	s.writing = true
 	defer func() { s.writing = false }()
@@ -152,10 +152,10 @@ func (s *limitedState) writeStep(ctx context.Context, body []byte) (ok bool, wai
 				s.send.release()
 			}
 			s.outputReady.notify()
-			return true, limitedPark{}, nil
+			return len(body), limitedPark{}, nil
 		}
 		if err != transfer.ErrBackpressure {
-			return false, limitedPark{}, err
+			return 0, limitedPark{}, err
 		}
 		var grant <-chan struct{}
 		if s.flow.CanGrowSend(len(body)) {
@@ -163,17 +163,27 @@ func (s *limitedState) writeStep(ctx context.Context, body []byte) (ok bool, wai
 			if grant == nil {
 				if ctx != nil {
 					if cerr := ctx.Err(); cerr != nil {
-						return false, limitedPark{}, cerr
+						return 0, limitedPark{}, cerr
 					}
 				}
 				if !s.flow.GrowSend(len(body)) {
-					return false, limitedPark{}, transfer.ErrIntegrity
+					return 0, limitedPark{}, transfer.ErrIntegrity
 				}
 				s.send.used = true
 				continue
 			}
+			// CanGrowSend verified the entire chunk, including its bound
+			// and unsent space. Only replay is short. Keep the same queue
+			// position while the writer exposes the available prefix.
+			n = s.flow.ReplaySpace()
+			if n > 0 {
+				if err := s.flow.Write(body[:n]); err != nil {
+					return 0, limitedPark{}, err
+				}
+				s.outputReady.notify()
+			}
 		}
-		return false, s.blockedWait(&s.writeReady, grant), nil
+		return n, s.blockedWait(&s.writeReady, grant), nil
 	}
 }
 

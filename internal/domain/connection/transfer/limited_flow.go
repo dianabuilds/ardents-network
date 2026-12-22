@@ -111,6 +111,14 @@ func (f *LimitedFlow) Write(payload []byte) error  { return f.state.Write(payloa
 func (f *LimitedFlow) CloseInput() error           { return f.state.CloseInput() }
 func (f *LimitedFlow) CanGrowSend(n int) bool      { return f.state.CanExpandSendReplay(n) }
 func (f *LimitedFlow) GrowSend(n int) bool         { return f.state.ExpandSendReplay(n) }
+
+// ReplaySpace counts bytes still available in the current send ring.
+// Both the base and expanded capacities fit in an int.
+func (f *LimitedFlow) ReplaySpace() int {
+	_, free := f.state.SendSpace()
+	return int(free)
+}
+
 func (f *LimitedFlow) ReceiveFull() bool {
 	r := f.state.receive
 	return !r.terminal && r.readAt <= r.next && r.next-r.readAt == logicalQueueLimit && len(r.data) == logicalQueueLimit && r.limit > logicalQueueLimit

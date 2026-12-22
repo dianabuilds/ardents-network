@@ -792,9 +792,9 @@ func TestLimitedApplicationUntilConfirmation(t *testing.T) {
 						}
 						return n != 0, w
 					case "write":
-						ok, w, err := s.writeStep(t.Context(), []byte{7})
+						n, w, err := s.writeStep(t.Context(), []byte{7})
 						limitedOK(t, err)
-						return ok, w
+						return n != 0, w
 					default:
 						ok, w, err := s.closeStep(t.Context())
 						limitedOK(t, err)
@@ -834,8 +834,8 @@ func TestLimitedPublisherStillLive(t *testing.T) {
 		ticket, err := s.reservePublisherProposal(2, time.Now())
 		limitedOK(t, err)
 		defer s.Reject(ticket, io.EOF)
-		if ok, _, err := s.writeStep(t.Context(), []byte{3}); !ok || err != nil {
-			t.Fatalf("proposal blocked original Publisher before detachment: ok=%t err=%v", ok, err)
+		if n, _, err := s.writeStep(t.Context(), []byte{3}); n != 1 || err != nil {
+			t.Fatalf("proposal blocked original Publisher before detachment: n=%d err=%v", n, err)
 		}
 	})
 }
@@ -861,8 +861,8 @@ func TestLimitedExpiryDuringConfirmation(t *testing.T) {
 		if n != 0 || data[0] != 0 || !errors.Is(err, transfer.ErrRecoveryExhausted) {
 			t.Fatal("read after expiry", n, data, err)
 		}
-		if ok, _, err := s.writeStep(t.Context(), []byte{7}); ok || !errors.Is(err, transfer.ErrRecoveryExhausted) {
-			t.Fatal("write after expiry", ok, err)
+		if n, _, err := s.writeStep(t.Context(), []byte{7}); n != 0 || !errors.Is(err, transfer.ErrRecoveryExhausted) {
+			t.Fatal("write after expiry", n, err)
 		}
 		if ok, _, err := s.closeStep(t.Context()); ok || !errors.Is(err, transfer.ErrRecoveryExhausted) {
 			t.Fatal("close after expiry", ok, err)
