@@ -3078,6 +3078,7 @@
           "internal/domain/route/ardp.JoinFeedback",
           "internal/domain/route/ardp.ReadLimitedHolder",
           "internal/domain/route/ardp.ReadLimitedJoin",
+          "internal/domain/route/ardp.ReadLimitedRelay",
           "internal/domain/route/ardp.readLimitedJoin"
         ],
         "classification": "JOIN 3 operation and feedback codecs",
@@ -3217,9 +3218,13 @@
           "internal/domain/route/join/pairing.joinSide.pumpLimits",
           "internal/domain/route/join/pairing.joinSide.restoreDemand",
           "internal/domain/route/join/pairing.joinSide.signalLimits",
+          "internal/domain/route/join/pairing.joinSide.startRelayLoan",
           "internal/domain/route/join/pairing.joinSide.takeLimited",
           "internal/domain/route/join/pairing.limitRelay.rememberRefillToken",
           "internal/domain/route/join/pairing.limitRelay.seenRefillToken",
+          "internal/domain/route/join/pairing.relayLoan.drain",
+          "internal/domain/route/join/pairing.relayLoan.join",
+          "internal/domain/route/join/pairing.relayLoan.send",
           "internal/domain/route/join/pairing.validEnd"
         ],
         "classification": "JOIN 3 receiver and physical retirement",
