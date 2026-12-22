@@ -103,12 +103,32 @@ func TestRoutePendingBootstrapLimitLeavesOrdinaryChildUsableOnSameCarrier(t *tes
 			if err := framing.Accepted(conn); err != nil {
 				t.Fatal(err)
 			}
+			// The outer exchange confirms the Carrier edition before any OPEN.
+			// The ordinary child still funds its own window in PresentForwarding.
+			check := func() error { _, err := a.Hello(outer, true); return err }
+			if err := check(); err != nil {
+				t.Fatal(err)
+			}
+			if err := ardp.WriteFrame(conn, ardp.ParentWindowFrame()); err != nil {
+				t.Fatal("Node Carrier edition offer", err)
+			}
+			echo, err := ardp.ReadFrame(conn)
+			if err != nil {
+				t.Fatal("Node Carrier edition echo", err)
+			}
+			if err := ardp.CheckParentWindow(echo); err != nil {
+				t.Fatal(err)
+			}
+			if err := check(); err != nil {
+				t.Fatal(err)
+			}
 			opened := ardp.Open{RecipientNodeID: member.NodeID, RecipientDutyGeneration: member.DutyGeneration, Purpose: uint8(ardp.PurposeForwarding), Deadline: end}
 			restricted, err := ardp.EncodeNodeOpen(ardp.NodeOpen{Recipient: opened, Restriction: ardp.IssuerBootstrapChild})
 			if err != nil {
 				t.Fatal(err)
 			}
-			s := framing.Prepare(t.Context(), conn, end, 32<<20, func() error { _, err := a.Hello(outer, true); return err }, false, framing.NewBudget(1<<20), framing.Handlers{})
+			s := framing.PrepareNodeCarrier(t.Context(), conn, end, check, false, framing.NewBudget(1<<20), framing.Handlers{})
+			s.ChargeCarrierSetup(2 * (ardp.HeaderSize + 4))
 			s.Start()
 			defer s.Close()
 			var restrictedLanes []*framing.Lane

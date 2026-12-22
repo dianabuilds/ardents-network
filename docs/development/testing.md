@@ -2222,20 +2222,20 @@ the incoming CLOSE and no canceled CREDIT. The sibling stays usable. This
 portable framing control grants no TLS or Admission authority, and existing
 started-write controls still require every physical CREDIT failure to survive.
 
-`TestRoutePendingBootstrapLimitLeavesOrdinaryChildUsableOnSameCarrier` also
-sends raw Node OPEN frames over actual authenticated TCP/TLS Carriers.
-Missing and unknown restrictions produce peer CLOSE before TLS/bootstrap
-reservation; the normal outgoing API cannot emit the unknown restriction.
-The subsequent mixed Carrier holds four pending restricted children and refuses
-a fifth. A genuinely issued, durably presented token on one restricted child
-is refused before receiving Admission; a distinct token admits its ordinary
-sibling. The refused operation retains its actual peer lane terminal and local
-TLS shutdown EOF rather than being counted as a completed exchange. Both
-Carrier and receiving owners join before all physical reservations return.
-Removing only the restricted-child guard must admit and spend the forbidden
-token and fail this control on TCP/TLS. This test provisions genuine stock
-offline to isolate receiving restrictions; network stock acquisition remains
-the separate permission-only holder/compiled issuer scenario above.
+`TestRoutePendingBootstrapLimitLeavesOrdinaryChildUsableOnSameCarrier` runs
+over authenticated TCP/TLS and QUIC. After outer ACCEPT the client sends
+lane-zero kind 17, verifies its exact echo and charges both frames (40 bytes)
+to Carrier setup before the first OPEN. The exchange grants no credit.
+Four pending restricted children hold genuine Hosting reservations. One
+presents a genuine token without a paid window and must be refused before
+receiving Admission. The test checks peer lane termination and local TLS
+shutdown EOF. An ordinary sibling on the same Carrier negotiates its own
+funded Forwarding window and presents a distinct token. The test checks exactly
+one Admission call, then verifies all reservation returns after joined cleanup.
+`TestBootstrapDutyAndAdjacencyRetainClaimsUntilJoin` separately checks refusal
+of a fifth restricted child. The mixed Carrier test provisions stock offline.
+Network stock acquisition remains the separate permission-only holder/compiled
+issuer scenario above.
 
 - `make route-check` runs only the new Network, Admission, Hosting,
   Publication, Connection, Reachability, Enrollment, Release, Installation and Route
