@@ -28,8 +28,11 @@ separately under the ledger lock. A peer R advance returns replay space.
 A peer L advance can unblock physical DATA. On the receive side each
 change to R or L still schedules the latest pair immediately. Report
 completion alone releases no space. A read from a full base requests
-receive expansion. A fast consumer draining each record can therefore
-stay at the base even with a free expansion partition. If an ACK makes
+receive expansion. A continuous stream also requests expansion when
+a read empties the queue after at least 256 KiB have reached the Application.
+Both paths use the same per-owner queue. Only a grant and a completed
+ring move permit a larger limit at the next writer admission. If the pool
+is busy, reads and reports continue on the base. If an ACK makes
 a blocked chunk fit before expansion, the Application writer passes on
 its unused claim immediately.
 

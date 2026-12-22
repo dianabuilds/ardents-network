@@ -114,19 +114,26 @@ func (s *limitedState) Read(ctx context.Context, dst []byte) (int, error) {
 		if err := s.awaitApplication(ctx); err != nil {
 			return 0, err
 		}
-		full := s.flow.ReceiveFull()
-		n, err := s.flow.Read(dst)
-		if n > 0 {
-			if full || s.receive.request != nil && !s.receive.used {
-				s.growReceive()
-			}
-			s.outputReady.notify()
-		}
+		n, err := s.readLocked(dst)
 		if n != 0 || err != nil || len(dst) == 0 {
 			return n, err
 		}
 		s.wait(ctx, &s.readReady, nil)
 	}
+}
+
+// Both Application handoff paths use the same growth and wakeup rules.
+// An empty ring can still limit the sender for a full round trip.
+func (s *limitedState) readLocked(dst []byte) (int, error) {
+	full := s.flow.ReceiveFull()
+	n, err := s.flow.Read(dst)
+	if n > 0 {
+		if !s.receive.used && (full || s.receive.request != nil || s.continuous && s.flow.DrainedBase()) {
+			s.growReceive()
+		}
+		s.outputReady.notify()
+	}
+	return n, err
 }
 
 func (s *limitedState) growReceive() <-chan struct{} {

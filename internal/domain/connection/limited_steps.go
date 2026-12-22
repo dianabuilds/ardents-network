@@ -99,14 +99,7 @@ func (s *limitedState) readStep(ctx context.Context, dst []byte) (int, error, li
 	}
 	s.reading = true
 	defer func() { s.reading = false }()
-	full := s.flow.ReceiveFull()
-	n, err := s.flow.Read(dst)
-	if n > 0 {
-		if full || s.receive.request != nil && !s.receive.used {
-			s.growReceive()
-		}
-		s.outputReady.notify()
-	}
+	n, err := s.readLocked(dst)
 	if n != 0 || err != nil || len(dst) == 0 {
 		return n, err, limitedPark{}
 	}

@@ -132,7 +132,8 @@ func TestLimitedPublishedEnd(t *testing.T) {
 		limitedOK(t, s.Finish(w, nil))
 		limitedRefusal(t, s.Finish(w, nil))
 		w = nextLimited(t, s, 1)
-		expectPair(t, w, 1, 262146, 524290)
+		// Only the next admission exposes the expanded window after drain.
+		expectPair(t, w, 1, 262146, 262146+(4<<20))
 		limitedOK(t, s.Finish(w, nil))
 	}
 }

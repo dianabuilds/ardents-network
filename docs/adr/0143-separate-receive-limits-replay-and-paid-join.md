@@ -143,8 +143,14 @@ Keep the original base during growth. Charge a full extra 4 MiB per
 expanded ring until retirement, even after copying. Each partition admits
 four grants process-wide. Use the original rotation across Reader and
 Publication owners, FIFO within an owner, independently for each partition.
-Request receive growth on the first read from a full base, send growth
-on replay pressure. Grant or enqueue atomically, recheck before handoff and
+Request receive growth on the first read from a full base. Under the
+[2026-12-22 owner amendment for isolated S](https://github.com/dianabuilds/ardents-network/issues/1069#issuecomment-7952717355),
+a continuous stream also requests growth on the first successful read
+that empties the ring after at least 256 KiB of cumulative Application
+delivery. A fast reader can leave its peer waiting for credit without
+ever filling the ring. This may occupy one of the same four slots earlier.
+Keep the remaining-bound and Terminal checks. Request send growth on
+replay pressure. Grant or enqueue atomically, recheck before handoff and
 pass on unused or cancelled grants. Never wait for growth to process base
 work. A fifth stream keeps both bases. Long holders can deny expansion
 until retirement. No live window shrinks. This is arithmetic for continuous

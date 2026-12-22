@@ -181,3 +181,67 @@ func TestAttachmentLimitedClaimFollowsOwnerAndClose(t *testing.T) {
 	}
 	checkLimitedMemory(t, 0, 0, 0)
 }
+
+func TestLimitedDrainedBase(t *testing.T) {
+	const base = 256 << 10
+	for _, mode := range []string{"read", "step", "busy"} {
+		t.Run(mode, func(t *testing.T) {
+			owner := new(LimitedOwner)
+			var holders []*limitedStream
+			if mode == "busy" {
+				for range 4 {
+					h := startLimited(t, owner, wire.RolePublisher)
+					fillLimited(t, h, make([]byte, base))
+					readLimited(t, h, []byte{0})
+					holders = append(holders, h)
+				}
+			}
+			s := startLimited(t, new(LimitedOwner), wire.RoleInitiator)
+			p := bytes.Repeat([]byte{0x5a}, 32<<10)
+			dst := make([]byte, len(p))
+			// Empty each record immediately. Stop one byte before the
+			// first full turnover, then cross it without filling the ring.
+			for offset := 0; offset < base; {
+				chunk := p[:min(len(p), base-1-offset)]
+				if offset == base-1 {
+					chunk = p[:1]
+				}
+				limitedOK(t, receiveLimited(t, s, 1, limitedBytes(1, uint64(offset), chunk)))
+				if s.receive.request != nil {
+					t.Fatal("retention alone requested expansion")
+				}
+				if mode == "read" {
+					readLimited(t, s, chunk)
+				} else {
+					n, err, _ := s.readStep(t.Context(), dst)
+					limitedOK(t, err)
+					if !bytes.Equal(dst[:n], chunk) {
+						t.Fatal("wrong prefix")
+					}
+				}
+				offset += len(chunk)
+			}
+			w := nextLimited(t, s, 1)
+			if mode == "busy" {
+				expectPair(t, w, 1, base, 2*base)
+				limitedOK(t, s.Finish(w, nil))
+				checkLimitedMemory(t, 5, 0, 4)
+				if s.receive.request == nil || !holders[0].Retire() {
+					t.Fatal("missing pending request or release")
+				}
+				// No additional DATA or Application call is needed.
+				w = nextLimited(t, s, 1)
+			}
+			expectPair(t, w, 1, base, base+(4<<20))
+			limitedOK(t, s.Finish(w, nil))
+			for _, h := range holders {
+				h.Retire()
+			}
+			checkLimitedMemory(t, 1, 0, 1)
+			if !s.Retire() {
+				t.Fatal("retire")
+			}
+			checkLimitedMemory(t, 0, 0, 0)
+		})
+	}
+}

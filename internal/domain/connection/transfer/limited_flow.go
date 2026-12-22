@@ -113,6 +113,13 @@ func (f *LimitedFlow) ReceiveFull() bool {
 	return !r.terminal && r.readAt <= r.next && r.next-r.readAt == logicalQueueLimit && len(r.data) == logicalQueueLimit && r.limit > logicalQueueLimit
 }
 
+// DrainedBase reports a complete window delivered to an Application that
+// has caught up. Retained or replayed bytes alone cannot trigger growth.
+func (f *LimitedFlow) DrainedBase() bool {
+	r := f.state.receive
+	return r.readAt >= logicalQueueLimit && r.readAt == r.next && f.CanGrowReceive()
+}
+
 func (f *LimitedFlow) CanGrowReceive() bool {
 	r := f.state.receive
 	if r.terminal || len(r.data) != logicalQueueLimit || r.readAt > r.limit {
