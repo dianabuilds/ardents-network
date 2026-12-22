@@ -62,10 +62,24 @@ func JoinFeedback(kind uint8, ends ...uint64) []byte {
 // dedicated reader admits feedback. The ordinary ARDP grammar stays closed.
 // Check the remaining BYTES grant at the header, before reading the body.
 func ReadLimitedJoin(r io.Reader, buf []byte, holder bool, remaining func() uint64, refill func() bool) ([]byte, error) {
+	return readLimitedJoin(r, buf, buf, holder, remaining, refill, nil)
+}
+
+// ReadLimitedHolder lets the holder drain feedback while its only BYTES
+// body is lent to Service. The next BYTES body and terminal effects wait
+// for that loan to end. The control scratch never holds a payload.
+func ReadLimitedHolder(r io.Reader, buf []byte, control *[HeaderSize + 8]byte, remaining func() uint64, refill func() bool, drain func() error) ([]byte, error) {
+	if control == nil || drain == nil {
+		return nil, errJoinLimits
+	}
+	return readLimitedJoin(r, buf, control[:], true, remaining, refill, drain)
+}
+
+func readLimitedJoin(r io.Reader, buf, control []byte, holder bool, remaining func() uint64, refill func() bool, drain func() error) ([]byte, error) {
 	if r == nil || remaining == nil || len(buf) < HeaderSize {
 		return nil, errJoinLimits
 	}
-	h := buf[:HeaderSize]
+	h := control[:HeaderSize]
 	if _, err := io.ReadFull(r, h); err != nil {
 		return nil, err
 	}
@@ -82,7 +96,7 @@ func ReadLimitedJoin(r io.Reader, buf []byte, holder bool, remaining func() uint
 			!validShape(h[6], lane, n, true) || refill == nil || !refill() {
 			return nil, errJoinLimits
 		}
-		raw := buf[:HeaderSize+n]
+		raw := control[:HeaderSize+n]
 		if _, err := io.ReadFull(r, raw[HeaderSize:]); err != nil {
 			return nil, err
 		}
@@ -118,7 +132,16 @@ func ReadLimitedJoin(r io.Reader, buf []byte, holder bool, remaining func() uint
 	default:
 		return nil, errJoinLimits
 	}
-	raw := buf[:HeaderSize+n]
+	if drain != nil && (h[6] == KindBytes || h[6] == KindEOF || h[6] == KindClose) {
+		if err := drain(); err != nil {
+			return nil, err
+		}
+		if h[6] == KindBytes {
+			copy(buf, h)
+			control = buf
+		}
+	}
+	raw := control[:HeaderSize+n]
 	if _, err := io.ReadFull(r, raw[HeaderSize:]); err != nil {
 		return nil, err
 	}

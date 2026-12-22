@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -345,4 +346,88 @@ func TestLimitedBlockedTerminalReceipt(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestLimitedSnapshotAndReportWakeups(t *testing.T) {
+	for _, continuous := range []bool{false, true} {
+		s := openLimited(t, new(LimitedOwner), wire.RoleInitiator, 1<<20, continuous)
+		limit := wire.MaximumDataBytes
+		if continuous {
+			limit = wire.MaximumContinuousDataBytes
+		}
+		limitedOK(t, s.Finish(nextLimited(t, s, 1), nil))
+		limitedOK(t, receiveLimited(t, s, 1, limitedPair(1, 0, 1)))
+		body := bytes.Repeat([]byte{7}, limit)
+		limitedOK(t, s.Write(t.Context(), body))
+		first := nextLimited(t, s, 1)
+		loan := first.Record.Data.Payload
+		limitedOK(t, receiveLimited(t, s, 1, limitedPair(1, 1, 1)))
+		if len(loan) != 1 || cap(loan) != 1 || loan[0] != 7 {
+			t.Fatal("early ACK disturbed the one-byte loan")
+		}
+		limitedOK(t, s.Finish(first, nil))
+		if loan[0] != 0 {
+			t.Fatal("completed loan not cleared")
+		}
+		_, _, reader := s.readStep(t.Context(), make([]byte, 1))
+		w, output, err := s.admitStep(t.Context(), 1)
+		limitedOK(t, err)
+		if w != nil || output.changed == nil || reader.changed == nil {
+			t.Fatal("R alone granted exposure")
+		}
+		limitedOK(t, receiveLimited(t, s, 1, limitedPair(1, 1, uint64(limit))))
+		select {
+		case <-output.changed:
+		default:
+			t.Fatal("L did not wake the writer")
+		}
+		select {
+		case <-reader.changed:
+			t.Fatal("L woke an unrelated reader")
+		default:
+		}
+		w, _, err = s.admitStep(t.Context(), 1)
+		limitedOK(t, err)
+		tail := w.Record.Data.Payload
+		if &tail[0] != &loan[0] || !bytes.Equal(tail, body[1:]) {
+			t.Fatal("changed allocation or replay suffix")
+		}
+		s.abandonWrite(w, context.Canceled)
+		if !bytes.Equal(tail, make([]byte, len(tail))) {
+			t.Fatal("abandoned loan not cleared")
+		}
+		limitedRefusal(t, s.Finish(w, nil))
+	}
+}
+
+// A complete report may already be in the TLS reader when the writer
+// loses the transport. Its late return cannot update or poison recovery.
+func TestLimitedReadReturnsAfterWriterLoss(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := startLimited(t, new(LimitedOwner), wire.RoleInitiator)
+		limitedOK(t, s.Write(t.Context(), []byte{1}))
+		w := nextLimited(t, s, 1)
+		local, peer := net.Pipe()
+		defer local.Close()
+		defer peer.Close()
+		a := limitedActors{stream: s, generation: 1, input: recordSource(true, local), readerDone: make(chan struct{})}
+		go a.readLoop(t.Context())
+		synctest.Wait()
+		if err := s.Finish(w, io.ErrClosedPipe); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal(err)
+		}
+		report, err := limitedWireRecord(limitedPair(1, 1, 262145))
+		limitedOK(t, err)
+		limitedOK(t, wire.WriteContinuousRecord(peer, report))
+		<-a.readerDone
+		limitedRefusal(t, a.readerResult)
+		ticket, offsets, err := s.BeginReplacement(0)
+		limitedOK(t, err)
+		if offsets.SendBase != 0 || offsets.SendEnd != 1 {
+			t.Fatal("late report changed replay")
+		}
+		if err := s.Reject(ticket, io.ErrClosedPipe); err != io.ErrClosedPipe {
+			t.Fatal(err)
+		}
+	})
 }

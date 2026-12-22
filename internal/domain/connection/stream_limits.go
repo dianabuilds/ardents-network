@@ -327,7 +327,7 @@ func (service *limitedService) readLoop(ctx context.Context) {
 			return
 		}
 		err := service.stream.commit(func() error {
-			return service.ledger.EndRecord(ticket, record, nil)
+			return service.ledger.commitRecord(ticket, record)
 		})
 		if err != nil {
 			service.ledger.abandonRecord(ticket)

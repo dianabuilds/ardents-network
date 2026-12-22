@@ -19,6 +19,7 @@ import (
 // it nil and use the framing Session/Lane directly.
 type limitedStream interface {
 	net.Conn
+	ObserveParentFunding(framing.ReadFunding)
 	CloseWrite() error
 	Finish() error
 	CloseGraceful(time.Time) error
@@ -233,7 +234,7 @@ func (j *Joined) Write(body []byte) (int, error) {
 	var n int
 	var err error
 	if j.limited != nil {
-		if ferr := j.fundLimited(); ferr != nil {
+		if ferr := j.startLimitedFunding(); ferr != nil {
 			return 0, errors.Join(ferr, j.acquisition.current())
 		}
 		n, err = j.limited.Write(body)

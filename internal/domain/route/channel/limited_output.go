@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"net"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 )
@@ -64,9 +65,12 @@ func (h *LimitedJoin) writeLimited() error {
 		if kind == ardp.KindAdmit && err == nil {
 			err = h.refillLive()
 		}
-		if err == nil && h.ctx.Err() == nil && !h.exhausted && !sealed {
+		// A graceful seal retains the selected ADMIT tail and local
+		// CLOSE. It never reopens causal reuse or admits more payload.
+		tail := h.sealed && (kind == ardp.KindAdmit || kind == ardp.KindClose)
+		if err == nil && h.ctx.Err() == nil && !h.exhausted && (!sealed || tail) {
 			h.completeLimited(kind, int(n)-ardp.HeaderSize, selected)
-			h.signal()
+			h.wakeOutputLocked()
 		} else {
 			h.cover.Seal()
 		}
@@ -109,13 +113,11 @@ func (h *LimitedJoin) completeLimited(kind uint8, n int, w *limitWrite) {
 			return
 		}
 		h.sendEOF = true
-		h.changedLocked()
 	case ardp.KindClose:
 		if w == nil || h.pending != w || w.aborted {
 			return
 		}
 		h.closing = true
-		h.changedLocked()
 	default:
 		return
 	}
@@ -139,7 +141,6 @@ func (h *LimitedJoin) selectLimited() ([]byte, *limitWrite, error) {
 			w.finish()
 			h.pending = nil
 		}
-		h.changedLocked()
 		raw, err = ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{2}})
 		selected = nil
 	}
@@ -180,8 +181,19 @@ func (h *LimitedJoin) selectLimited() ([]byte, *limitWrite, error) {
 
 func (h *LimitedJoin) nextLimited() ([]byte, *limitWrite, error) {
 	w := h.pending
-	if w != nil && w.aborted {
-		return nil, nil, nil
+	if h.sealed {
+		// Only this writer can return an external ticket after any
+		// selected physical frame has finished.
+		if w == nil {
+			return nil, nil, nil
+		}
+		if !w.internal {
+			w.aborted, w.err = true, net.ErrClosed
+			w.finish()
+			h.pending = nil
+			return nil, nil, nil
+		}
+		return h.selectClose(w)
 	}
 	if w != nil && w.kind == ardp.KindBytes {
 		h.prepareRefill()
@@ -196,7 +208,7 @@ func (h *LimitedJoin) nextLimited() ([]byte, *limitWrite, error) {
 		if (i == 0 && h.sendEOF) || (i == 1 && h.receiveEOF) {
 			continue
 		}
-		if err := h.restore(i, need && h.refill.phase == refillIdle); err != nil {
+		if err := h.restore(i, need && h.refill.phase == refillIdle && !h.refill.parentPending); err != nil {
 			if blocked && !h.requested {
 				h.requested = true
 				return ardp.JoinFeedback(ardp.KindJoinDemand), nil, nil
@@ -212,15 +224,11 @@ func (h *LimitedJoin) nextLimited() ([]byte, *limitWrite, error) {
 	if w == nil {
 		return nil, nil, nil
 	}
-	if w.kind == ardp.KindClose && h.refill.phase != refillIdle {
-		return nil, nil, nil
+	if w.kind == ardp.KindClose {
+		return h.selectClose(w)
 	}
 	if w.kind != ardp.KindBytes {
-		f := ardp.Frame{Kind: w.kind, Lane: 1}
-		if f.Kind == ardp.KindClose {
-			f.Body = []byte{0}
-		}
-		raw, err := ardp.EncodeFrame(f)
+		raw, err := ardp.EncodeFrame(ardp.Frame{Kind: w.kind, Lane: 1})
 		return raw, w, err
 	}
 	if blocked {
@@ -239,4 +247,12 @@ func (h *LimitedJoin) nextLimited() ([]byte, *limitWrite, error) {
 	raw := h.parents.nested.output[:ardp.HeaderSize+n]
 	copy(raw[ardp.HeaderSize:], body)
 	return raw, w, ardp.EncodeBytesInPlace(raw, 1, true)
+}
+
+func (h *LimitedJoin) selectClose(w *limitWrite) ([]byte, *limitWrite, error) {
+	if h.refill.phase != refillIdle {
+		return nil, nil, nil
+	}
+	raw, err := ardp.EncodeFrame(ardp.Frame{Kind: ardp.KindClose, Lane: 1, Body: []byte{0}})
+	return raw, w, err
 }

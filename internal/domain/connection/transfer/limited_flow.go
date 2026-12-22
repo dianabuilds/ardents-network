@@ -46,6 +46,7 @@ type LimitedFlow struct {
 	state           *State
 	published, peer LimitReport
 	active          *LimitedWrite
+	snapshot        DataSnapshot
 	confirmation    *RecoveryEpisode
 }
 
@@ -58,7 +59,17 @@ type LimitedProgress struct {
 // same Attachment. An initial or replacement report only establishes
 // the binding. A limit never changes the retained byte offset.
 func (p LimitedProgress) AdvancedFrom(before LimitedProgress) bool {
-	return p.Progress != before.Progress || p.peer.Generation == before.peer.Generation && p.peer.Limit > before.peer.Limit
+	return p.Progress != before.Progress || p.LimitAdvancedFrom(before)
+}
+
+// InstalledFrom distinguishes an installation ACK from ordinary progress.
+func (p LimitedProgress) InstalledFrom(before LimitedProgress) bool {
+	return p.peer.Generation != before.peer.Generation
+}
+
+// LimitAdvancedFrom reports new exposure on an already bound generation.
+func (p LimitedProgress) LimitAdvancedFrom(before LimitedProgress) bool {
+	return !p.InstalledFrom(before) && p.peer.Limit > before.peer.Limit
 }
 
 func (f *LimitedFlow) Progress() LimitedProgress {
@@ -312,6 +323,7 @@ func (f *LimitedFlow) Install(episode *RecoveryEpisode, ticket *RecoveryTicket, 
 		next.Discard()
 		return err
 	}
+	f.snapshot.Discard()
 	next.Commit()
 	f.peer.Generation = 0
 	f.confirmation = episode
@@ -325,6 +337,7 @@ func (f *LimitedFlow) Install(episode *RecoveryEpisode, ticket *RecoveryTicket, 
 
 // Retire runs once after all physical owners have joined.
 func (f *LimitedFlow) Retire() {
+	f.snapshot.Discard()
 	clear(f.state.receive.data)
 	clear(f.state.send.data)
 	f.state.Retire()

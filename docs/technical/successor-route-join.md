@@ -716,7 +716,10 @@ refusal, error, partial output and cancellation publish neither.
 forwards each validated frame synchronously before reading the next
 header on that leg. Under the pair lock take the minimum of the sender
 and receiver offers and the two local covered ends. A separate control
-writer per leg recomputes after each wake and at its output turn.
+writer per leg wakes only for ready feedback and recomputes at its output
+turn. If the opposite pump wins the same writer with feedback already
+ready, it serves one control before BYTES. Each turn checks both sides.
+A started physical frame still blocks subsequent output on that leg.
 A grant must advance and leave at least 17 bytes at selection. A demand
 may cross a usable grant. Regenerate a demand only for a deficient
 receiver, once after forwarding through the blocked position.
@@ -742,8 +745,16 @@ The [holder writer](../../internal/domain/route/channel/limited_output.go)
 splits the caller's ciphertext to the applied grant. With an actual
 pending write and less than 17 bytes it emits one empty demand, then
 waits outside physical output. A partial crossing grant leaves the
-request live. One reader drains controls and hands off a single validated
-body to an active local consumer. Neither grant nor consumption is a
+request live. One reader lends the validated body in its existing frame
+buffer to Service. While that loan drains, a 24-byte control scratch
+allows the same reader to process a following GRANT, DEMAND or ACCEPT.
+It checks the next header but waits for the loan before reading another
+BYTES body or applying EOF or CLOSE. A control behind a second body
+still waits. Interruption revokes the loan under the holder lock.
+A nested credit wait subscribes once to both Interior and Entry so
+a shorter deadline on either level takes effect even when the other
+level lacks CREDIT. Both credits must cover the projected piece.
+Neither grant nor consumption is a
 Connection ACK. Directional EOF preserves the opposite direction.
 Explicit CLOSE and cancellation retain original deadlines and join the
 pumps, control writers and physical closes before queue return. Cancellation
@@ -1060,17 +1071,24 @@ control for output classification and returns false in the serving build.
 
 Graceful isolated termination uses `Seal` to deny new external writes and
 refill preparation without I/O, `CloseGraceful` to emit CLOSE(0) after
-preceding writes without waiting for opposite EOFs and wait within a bound for
-the pair reply, and `CleanupResult` to retain only actual owned physical
+preceding writes without waiting for opposite EOFs, and `CleanupResult`
+to retain only actual owned physical
 failures after `Wait` joins. EOF-only terminal errors are filtered from the
 joined close result, while peer CLOSE(0) evidence remains bound to the
-original stream by `CheckOwner`. Replenishment of the enclosing Forwarding
-parents runs from `Joined.startLimitedFunding` on Read and is awaited by
-`fundLimited` before Write; `JoinChannel.TrafficReady` observes both parents'
+original stream by `CheckOwner`. A single graceful close deadline covers
+writer acquisition, physical output and the pair reply.
+
+Replenishment of the enclosing Forwarding parents runs from
+`Joined.startLimitedFunding` on Read and Write. Already covered traffic
+continues during the original attempt. The holder defers new inner refill
+preparation and smaller shortage extensions while the attempt is pending.
+Completion wakes the writer to reconsider offers without new DATA. A
+definitive local shortage leaves existing coverage usable. Other failures
+seal the live holder and remain with the acquisition through join.
+`JoinChannel.TrafficReady` observes both parents'
 16 MiB watermark (and the joined account when present), and `FundTraffic`
 replenishes the parents while the dedicated JOIN level refills itself through
-its lane-zero ADMIT/ACCEPT. A local `RefillShortage` from that JOIN-level
-refill is treated as temporary by the parent funding path. The receiving
+its lane-zero ADMIT/ACCEPT. The receiving
 composition reserves `pairing.InitialCapacity` before reading or spending any
 token, serves `ServeLimited`, and drains cleanup registered for the exact
 channel after the pair and its original join.

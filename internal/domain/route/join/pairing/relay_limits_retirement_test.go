@@ -351,3 +351,36 @@ func TestJoinLimitLateUnstartedRelay(t *testing.T) {
 		})
 	}
 }
+
+func TestJoinLimitReadyGrantPrecedesOppositeBody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, remote := net.Pipe()
+		defer remote.Close()
+		defer local.Close()
+		p := &joinPair{owner: NewPairing(nil), stopped: make(chan struct{})}
+		for i := range p.sides {
+			p.sides[i] = &joinSide{pair: p, ctx: t.Context(), conn: local, limit: 32 << 20,
+				hello: ardp.Hello{Deadline: time.Now().Add(time.Minute)},
+				transfer: &limitRelay{grant: 262144, sendOffer: 262144, receiveOffer: 262144,
+					cover: framing.JoinCover{End: [2]uint64{262144, 262144}, Protected: 60791}}}
+		}
+		s, peer := p.sides[0], p.sides[1]
+		s.transfer.cover.Position[1], peer.transfer.cover.Position[0] = 131104, 131104
+		s.transfer.cover.End[1], peer.transfer.cover.End[0] = 393248, 393248
+		s.transfer.sendOffer, peer.transfer.receiveOffer = 393248, 393248
+		raw, err := ardp.EncodeJoinFrame(ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte{1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- s.outputLimited(peer, raw) }()
+		want := append(ardp.JoinFeedback(ardp.KindJoinGrant, 393248), raw...)
+		got := make([]byte, len(want))
+		if _, err := io.ReadFull(remote, got); err != nil || !bytes.Equal(got, want) {
+			t.Fatal("ready grant held behind opposite BYTES", err)
+		}
+		if err := <-done; err != nil || s.used != uint64(len(want)) {
+			t.Fatal("control or body settlement", s.used, err)
+		}
+	})
+}

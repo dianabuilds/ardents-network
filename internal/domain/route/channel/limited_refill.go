@@ -39,14 +39,41 @@ const (
 // present supplies a fresh token for each attempt; a definitive shortage
 // halts further preparation without retry.
 type limitedRefill struct {
-	present  LimitedPresentation
-	stop     context.CancelFunc
-	tail     time.Time
-	phase    refillPhase
-	ready    []byte
-	shortage error
-	terminal error // verified CLOSE after ACCEPT, before ADMIT returns
-	halted   bool  // terminal seal or definitive shortage: never rearm
+	parentPending bool
+	deferred      bool
+	present       LimitedPresentation
+	stop          context.CancelFunc
+	tail          time.Time
+	phase         refillPhase
+	ready         []byte
+	shortage      error
+	terminal      error // verified CLOSE after ACCEPT, before ADMIT returns
+	halted        bool  // terminal seal or definitive shortage: never rearm
+}
+
+// ObserveParentFunding runs at start and completion under the original
+// acquisition's serialization. This is a wakeup, never an allowance.
+// Only a definitive local shortage permits using the smaller extension.
+func (h *LimitedJoin) ObserveParentFunding(f ReadFunding) {
+	done, err := fundingState(f, false)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sealed || h.closing || h.ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		h.cover.Seal()
+		h.cancel(err)
+		return
+	}
+	h.refill.parentPending = done != nil
+	if done == nil {
+		if h.refill.deferred {
+			h.refill.deferred = false
+			h.prepareRefill()
+		}
+		h.signal()
+	}
 }
 
 // Only actual ciphertext work can enter here. The writer charges at
@@ -55,6 +82,10 @@ func (h *LimitedJoin) prepareRefill() {
 	r := &h.refill
 	if r.present == nil || r.phase != refillIdle || r.halted ||
 		h.limit-h.used >= joinWatermark || h.closing || h.ctx.Err() != nil {
+		return
+	}
+	if r.parentPending {
+		r.deferred = true
 		return
 	}
 	ctx, cancel := context.WithCancel(h.ctx)

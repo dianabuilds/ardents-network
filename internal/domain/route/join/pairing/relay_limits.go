@@ -69,7 +69,12 @@ func (p *joinPair) relayLimits(sides [2]*joinSide) {
 	})
 }
 
-func (s *joinSide) signalLimits() {
+// Called under the pair lock after either side changes. Only wake a
+// control writer that can actually take a turn.
+func (s *joinSide) signalLimits(peer *joinSide) {
+	if kind, _ := s.feedbackDue(peer); kind == 0 {
+		return
+	}
 	select {
 	case s.transfer.wake <- struct{}{}:
 	default:
@@ -120,8 +125,8 @@ func (s *joinSide) pumpLimits(peer *joinSide) joinPumpResult {
 		}
 		err = s.takeLimited(peer, raw)
 		if err == nil {
-			s.signalLimits()
-			peer.signalLimits()
+			s.signalLimits(peer)
+			peer.signalLimits(s)
 		}
 		p.owner.mu.Unlock()
 		if errors.Is(err, framing.ErrJoinCapacity) {
@@ -270,6 +275,24 @@ func (s *joinSide) feedbackDue(peer *joinSide) (uint8, uint64) {
 func (s *joinSide) outputLimited(peer *joinSide, raw []byte) error {
 	s.outputMu.Lock()
 	defer s.outputMu.Unlock()
+	// A pump racing the feedback worker must not put another large
+	// write ahead of ready feedback. Allow one control, then the body.
+	// Each turn rechecks both authorities and the latest intersection.
+	if raw != nil && raw[6] == ardp.KindBytes {
+		p := s.pair
+		p.owner.mu.Lock()
+		kind, _ := s.feedbackDue(peer)
+		p.owner.mu.Unlock()
+		if kind != 0 {
+			if err := s.outputTurn(peer, nil); err != nil {
+				return err
+			}
+		}
+	}
+	return s.outputTurn(peer, raw)
+}
+
+func (s *joinSide) outputTurn(peer *joinSide, raw []byte) error {
 	if err := s.checkLimited(); err != nil {
 		return err
 	}
@@ -381,8 +404,8 @@ func (s *joinSide) outputLimited(peer *joinSide, raw []byte) error {
 	s.physicalErr = errors.Join(s.physicalErr, out.PhysicalFailure())
 	err := out.Err()
 	if err == nil && !p.sealed {
-		s.signalLimits()
-		peer.signalLimits()
+		s.signalLimits(peer)
+		peer.signalLimits(s)
 	}
 	if err != nil {
 		p.sealLocked(err)

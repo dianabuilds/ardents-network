@@ -88,8 +88,8 @@ func (a *limitedActors) readLoop(ctx context.Context) {
 			a.readerResult = a.stream.FailRecord(ticket, err)
 			return
 		}
-		if err := a.stream.EndRecord(ticket, record, nil); err != nil {
-			a.readerResult = a.stream.Fail(errors.Join(transfer.ErrIntegrity, err))
+		if err := a.stream.commitRecord(ticket, record); err != nil {
+			a.readerResult = err
 			return
 		}
 	}

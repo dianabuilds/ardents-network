@@ -17,9 +17,27 @@ base. Only a completed Application read advances D. A validated contiguous
 suffix advances R. Only physical writer admission publishes L, including
 when completion becomes uncertain. A read or late grant wakes the writer
 without requiring reverse DATA. Only the peer's retained offset retires
-replay. The writer owns its private snapshot through physical completion.
+replay. The writer lazily allocates one private DATA snapshot per Attachment
+at the record cap (16 KiB or 48 KiB for continuous streams). A loan can be
+as short as one byte at L. An early ACK can release replay slots while I/O
+still owns the snapshot. Completion or abandonment after I/O clears the loan.
+Joined replacement and retirement clear and drop the entire buffer.
 
-Loss seals record admission. Both record tickets, buffer users and the
+Application input, Application output and the record writer subscribe
+separately under the ledger lock. A peer R advance returns replay space.
+A peer L advance can unblock physical DATA. On the receive side each
+change to R or L still schedules the latest pair immediately. Report
+completion alone releases no space. A read from a full base requests
+receive expansion. A fast consumer draining each record can therefore
+stay at the base even with a free expansion partition. If an ACK makes
+a blocked chunk fit before expansion, the Application writer passes on
+its unused claim immediately.
+
+Loss seals record admission. The ledger classifies a completed read under
+the same lock as writer loss. A late read from a detached Attachment
+returns its ticket without advancing R or replay and leaves recovery
+available. A contradiction on a live Attachment still stops the stream.
+Both record tickets, buffer users and the
 previous proposal must return before reuse. A parked Application read or
 write holds no ring span. The same call waits through recovery until the
 replacement is confirmed, the caller cancels or the stream stops. It

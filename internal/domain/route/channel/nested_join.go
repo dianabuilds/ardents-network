@@ -276,6 +276,7 @@ func (r *JoinReservation) waitNestedCredit(l *Lane, size uint64) error {
 	var timer laneTimer
 	defer timer.stop()
 	n := min(size, joinPiece)
+	var waiter *laneWaiter
 	for {
 		r.lock()
 		if err := r.current(); err != nil {
@@ -286,13 +287,8 @@ func (r *JoinReservation) waitNestedCredit(l *Lane, size uint64) error {
 			r.unlock()
 			return net.ErrClosed
 		}
-		var blocked *Lane
-		if uint64(l.credit) < n+transport.TLS13RecordOverhead {
-			blocked = l
-		} else if uint64(r.child.credit) < n+joinOverhead+transport.TLS13RecordOverhead {
-			blocked = r.child
-		}
-		if blocked == nil {
+		if uint64(l.credit) >= n+transport.TLS13RecordOverhead &&
+			uint64(r.child.credit) >= n+joinOverhead+transport.TLS13RecordOverhead {
 			r.unlock()
 			for _, p := range r.parents() {
 				if p.check != nil {
@@ -304,13 +300,20 @@ func (r *JoinReservation) waitNestedCredit(l *Lane, size uint64) error {
 			return nil
 		}
 		end := r.nestedWriteEnd(l)
-		w := blocked.notifyLocked()
+		if waiter == nil {
+			// Both lanes bound the same wait. Even the lane with enough
+			// CREDIT can shorten the deadline while the other is blocked.
+			waiter = l.notifyLocked()
+			r.child.waiters = append(r.child.waiters, waiter)
+			defer func() {
+				r.lock()
+				l.forgetLocked(waiter)
+				r.child.forgetLocked(waiter)
+				r.unlock()
+			}()
+		}
 		r.unlock()
-		err := waitLaneOrFunding(w.ch, l.ctx.Done(), end, &timer)
-		blocked.s.mu.Lock()
-		blocked.forgetLocked(w)
-		blocked.s.mu.Unlock()
-		if err != nil {
+		if err := waitLaneOrFunding(waiter.ch, l.ctx.Done(), end, &timer); err != nil {
 			return err
 		}
 	}

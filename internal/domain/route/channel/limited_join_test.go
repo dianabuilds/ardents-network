@@ -481,3 +481,62 @@ func TestJoinLimitCancelSealsSelectedControl(t *testing.T) {
 		})
 	}
 }
+
+func TestJoinLimitGrantDuringPartialDelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, peer := limitedHolder(t, 32<<20)
+		done := make(chan error, 1)
+		go func() { _, err := h.Write(make([]byte, 2*65536)); done <- err }()
+		for range 2 {
+			limitRead(t, peer, ardp.KindBytes, 65536)
+		}
+		requireCover(t, <-done)
+		offer := limitRead(t, peer, ardp.KindJoinOffer, 16)
+		requireCover(t, ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte("abc")}))
+		var dst [3]byte
+		_, err := io.ReadFull(h, dst[:1])
+		requireCover(t, err)
+		limitGrant(t, peer, binary.BigEndian.Uint64(offer))
+		if h.grant != 393248 {
+			t.Fatal("reverse grant stuck behind unread bytes")
+		}
+		go func() { done <- ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte("d")}) }()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("second body admitted before first drained")
+		default:
+		}
+		_, err = io.ReadFull(h, dst[1:])
+		requireCover(t, err)
+		if string(dst[:]) != "abc" {
+			t.Fatal("first body overwritten")
+		}
+		requireCover(t, <-done)
+		requireCover(t, ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindEOF, Lane: 1}))
+		if n, err := h.Read(dst[:]); n != 1 || err != nil || dst[0] != 'd' {
+			t.Fatal("EOF overtook final byte", n, err)
+		}
+		if _, err := h.Read(dst[:]); err != io.EOF {
+			t.Fatal("missing EOF", err)
+		}
+	})
+}
+
+func TestJoinLimitGracefulCloseBoundsPhysicalWriteAndReply(t *testing.T) {
+	for _, readClose := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			h, peer := limitedHolder(t, 32<<20)
+			h.Seal()
+			start := time.Now()
+			done := make(chan error, 1)
+			go func() { done <- h.CloseGraceful(start.Add(time.Second)) }()
+			if readClose {
+				limitRead(t, peer, ardp.KindClose, 1)
+			}
+			if err := <-done; !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != time.Second {
+				t.Fatal("lost graceful bound", readClose, err, time.Since(start))
+			}
+		})
+	}
+}

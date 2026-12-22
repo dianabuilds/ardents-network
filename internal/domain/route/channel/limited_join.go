@@ -21,7 +21,7 @@ const (
 )
 
 // LimitedJoin owns one already admitted local leg. A single reader
-// delivers at most one validated frame synchronously. The writer borrows
+// lends at most one validated frame to Service. The writer borrows
 // caller ciphertext only until Write returns. Neither stores a replay copy.
 type LimitedJoin struct {
 	conn                net.Conn
@@ -29,9 +29,9 @@ type LimitedJoin struct {
 	ctx                 context.Context
 	cancel              context.CancelCauseFunc
 	check               func() error
-	reader              *io.PipeReader
-	delivery            *io.PipeWriter
-	done, wake, change  chan struct{}
+	delivery            *sync.Cond
+	unread              []byte
+	done, wake          chan struct{}
 	writeMu, mu         sync.Mutex
 	workers             sync.WaitGroup
 	refill              limitedRefill
@@ -91,7 +91,7 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 	setup := MinDeadline(req.Deadline, time.Now().Add(30*time.Second))
 	life, stop := context.WithDeadline(ctx, end)
 	h := &LimitedJoin{conn: conn, limit: limit, used: limitedAdmission, check: check, grant: joinWindow,
-		done: make(chan struct{}), wake: make(chan struct{}, 1), change: make(chan struct{}), offered: [2]uint64{joinWindow, joinWindow}}
+		done: make(chan struct{}), wake: make(chan struct{}, 1), offered: [2]uint64{joinWindow, joinWindow}}
 	h.refill.present = present
 	h.cover = JoinCover{End: h.offered, Protected: paidControlReserve + joinControl - limitedSetup}
 	h.ctx, h.cancel = context.WithCancelCause(life)
@@ -104,14 +104,13 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 	h.mu.Lock()
 	h.cover.nested = h.parents
 	h.mu.Unlock()
-	h.reader, h.delivery = io.Pipe()
+	h.delivery = sync.NewCond(&h.mu)
 	context.AfterFunc(h.ctx, h.seal)
 	h.workers.Add(1)
 	go func() {
 		<-h.ctx.Done()
 		cause := context.Cause(h.ctx)
 		h.seal()
-		_ = h.delivery.CloseWithError(cause)
 		if h.parents != nil {
 			h.parents.Release()
 		}
@@ -134,7 +133,6 @@ func OpenLimitedJoin(ctx context.Context, conn net.Conn, req ardp.JoinRequest, e
 		h.cover = JoinCover{}
 		h.pending = nil
 		h.physicalErr = errors.Join(h.physicalErr, physical)
-		h.changedLocked()
 		h.mu.Unlock()
 		stop()
 		release()
@@ -241,6 +239,7 @@ func (h *LimitedJoin) Close() error {
 func (h *LimitedJoin) seal() {
 	h.mu.Lock()
 	h.cover.Seal()
+	h.delivery.Broadcast()
 	h.mu.Unlock()
 }
 
@@ -254,13 +253,38 @@ func (h *LimitedJoin) stop(cause error) {
 
 func (h *LimitedJoin) Read(b []byte) (int, error) {
 	h.mu.Lock()
-	interrupted := h.interrupted
-	h.mu.Unlock()
-	if interrupted {
+	defer h.mu.Unlock()
+	for len(h.unread) == 0 && !h.interrupted && !h.receiveEOF && h.ctx.Err() == nil {
+		h.delivery.Wait()
+	}
+	if h.interrupted {
 		return 0, os.ErrDeadlineExceeded
 	}
-	return h.reader.Read(b)
+	if h.receiveEOF {
+		return 0, io.EOF
+	}
+	if err := context.Cause(h.ctx); err != nil {
+		return 0, err
+	}
+	n := copy(b, h.unread)
+	h.unread = h.unread[n:]
+	if len(h.unread) == 0 {
+		h.delivery.Broadcast()
+	}
+	return n, nil
 }
+
+// Only the protocol reader can reuse the charged frame. A partial Service
+// read retains it. InterruptIO drops the loan but keeps terminal I/O live.
+func (h *LimitedJoin) drainDelivery() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for len(h.unread) != 0 && h.ctx.Err() == nil {
+		h.delivery.Wait()
+	}
+	return context.Cause(h.ctx)
+}
+
 func (h *LimitedJoin) Write(b []byte) (int, error) {
 	if len(b) == 0 {
 		return 0, nil
@@ -368,7 +392,9 @@ func (h *LimitedJoin) Seal() {
 	h.cover.Seal()
 	h.stopPreparation()
 	h.sealed = true
-	h.changedLocked()
+	if h.pending != nil {
+		h.signal()
+	}
 	h.mu.Unlock()
 }
 
@@ -387,31 +413,28 @@ func (h *LimitedJoin) CloseGraceful(bound time.Time) error {
 		_, err := h.Wait()
 		return err
 	}
+	// The bound also covers waiting for the writer and physical CLOSE.
+	// Join the interruption before returning, even if the peer raced it.
+	if !bound.IsZero() {
+		if left := time.Until(bound); left > 0 {
+			joined := make(chan struct{})
+			timer := time.AfterFunc(left, func() {
+				h.stop(context.DeadlineExceeded)
+				close(joined)
+			})
+			defer func() {
+				if !timer.Stop() {
+					<-joined
+				}
+			}()
+		} else {
+			h.stop(context.DeadlineExceeded)
+		}
+	}
 	if !closing {
 		if _, err := h.submitWrite(ardp.KindClose, nil, true); err != nil {
 			_, waitErr := h.Wait()
 			return errors.Join(err, waitErr)
-		}
-	}
-	select {
-	case <-h.done:
-	default:
-		if bound.IsZero() {
-			<-h.done
-			break
-		}
-		if left := time.Until(bound); left > 0 {
-			timer := time.NewTimer(left)
-			select {
-			case <-h.done:
-				timer.Stop()
-			case <-timer.C:
-				h.stop(context.DeadlineExceeded)
-				<-h.done
-			}
-		} else {
-			h.stop(context.DeadlineExceeded)
-			<-h.done
 		}
 	}
 	_, err := h.Wait()
@@ -427,7 +450,6 @@ func (h *LimitedJoin) InterruptIO() error {
 		return net.ErrClosed
 	}
 	h.mu.Lock()
-	first := !h.interrupted
 	h.interrupted = true
 	h.cover.Seal()
 	h.stopPreparation()
@@ -438,10 +460,8 @@ func (h *LimitedJoin) InterruptIO() error {
 		h.pending = nil
 		w.finish()
 	}
-	if first {
-		_ = h.delivery.CloseWithError(os.ErrDeadlineExceeded)
-	}
-	h.changedLocked()
+	h.unread = nil
+	h.delivery.Broadcast()
 	h.mu.Unlock()
 	h.signal()
 	return nil
@@ -545,11 +565,19 @@ func (h *LimitedJoin) readLimited() error {
 	} else {
 		buf = make([]byte, ardp.HeaderSize+ardp.MaximumJoinBytes)
 	}
-	defer clear(buf)
+	defer func() {
+		h.mu.Lock()
+		h.unread = nil
+		clear(buf)
+		h.mu.Unlock()
+	}()
+	var control [ardp.HeaderSize + 8]byte
 	for {
-		raw, err := ardp.ReadLimitedJoin(h.conn, buf, true, h.remaining, h.awaitingAccept)
+		raw, err := ardp.ReadLimitedHolder(h.conn, buf, &control, h.remaining, h.awaitingAccept, h.drainDelivery)
 		if err != nil {
-			if err == io.EOF {
+			if err == io.EOF || err == io.ErrUnexpectedEOF {
+				// A transport EOF cannot overtake the last authenticated body.
+				_ = h.drainDelivery()
 				return io.ErrUnexpectedEOF
 			}
 			return err
@@ -559,34 +587,13 @@ func (h *LimitedJoin) readLimited() error {
 		}
 		h.mu.Lock()
 		err = h.accept(raw)
+		if err == nil && raw[6] == ardp.KindBytes && !h.interrupted {
+			h.unread = raw[ardp.HeaderSize:]
+			h.delivery.Broadcast()
+		}
 		h.mu.Unlock()
 		if err != nil || raw[6] == ardp.KindClose {
 			return err
-		}
-		switch raw[6] {
-		case ardp.KindBytes:
-			h.mu.Lock()
-			interrupted := h.interrupted
-			h.mu.Unlock()
-			if interrupted {
-				continue
-			}
-			if _, err = h.delivery.Write(raw[ardp.HeaderSize:]); err != nil {
-				h.mu.Lock()
-				interrupted = h.interrupted
-				h.mu.Unlock()
-				if interrupted {
-					continue
-				}
-				return err
-			}
-		case ardp.KindEOF:
-			h.mu.Lock()
-			interrupted := h.interrupted
-			h.mu.Unlock()
-			if !interrupted {
-				_ = h.delivery.Close()
-			}
 		}
 	}
 }
@@ -654,15 +661,20 @@ func (h *LimitedJoin) accept(raw []byte) error {
 			return errJoinFrame
 		}
 		h.receiveEOF = true
-		h.changedLocked()
+		h.delivery.Broadcast()
 	}
-	h.signal()
+	h.wakeOutputLocked()
 	return nil
 }
 
-func (h *LimitedJoin) changedLocked() {
-	close(h.change)
-	h.change = make(chan struct{})
+// A full horizon and no pending writer leave nothing for nextLimited to
+// select. Keep both half-window crossings live even without reverse DATA.
+func (h *LimitedJoin) wakeOutputLocked() {
+	if h.pending != nil || h.refill.ready != nil ||
+		!h.sendEOF && h.cover.Remaining(0) <= joinRefresh ||
+		!h.receiveEOF && h.cover.Remaining(1) <= joinRefresh {
+		h.signal()
+	}
 }
 
 // Seal unselected preparation for every verified CLOSE. Record the peer
@@ -674,7 +686,6 @@ func (h *LimitedJoin) acceptClose(status byte) {
 	if status <= 2 {
 		h.peerClosed, h.peerStatus = true, status
 	}
-	h.changedLocked()
 	var cause error
 	switch status {
 	case 0:

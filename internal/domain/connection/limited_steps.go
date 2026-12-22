@@ -18,12 +18,12 @@ type limitedPark struct {
 	deadline time.Time
 }
 
-func (s *limitedState) blockedWait(grant <-chan struct{}) limitedPark {
+func (s *limitedState) blockedWait(wake *limitedWake, grant <-chan struct{}) limitedPark {
 	var deadline time.Time
 	if s.episode != nil {
 		deadline = s.episode.Deadline()
 	}
-	return limitedPark{changed: s.changed, grant: grant, deadline: deadline}
+	return limitedPark{changed: wake.subscribe(), grant: grant, deadline: deadline}
 }
 
 // waitLimited parks an Application call or record actor outside every original
@@ -70,7 +70,7 @@ func (s *limitedState) closeStep(ctx context.Context) (done bool, err error, wai
 		return false, err, limitedPark{}
 	}
 	if !ready {
-		return false, nil, s.blockedWait(nil)
+		return false, nil, s.blockedWait(&s.writeReady, nil)
 	}
 	if s.writing {
 		return false, transfer.ErrIntegrity, limitedPark{}
@@ -78,7 +78,7 @@ func (s *limitedState) closeStep(ctx context.Context) (done bool, err error, wai
 	if err := s.flow.CloseInput(); err != nil {
 		return false, err, limitedPark{}
 	}
-	s.signal()
+	s.outputReady.notify()
 	return true, nil, limitedPark{}
 }
 
@@ -95,7 +95,7 @@ func (s *limitedState) readStep(ctx context.Context, dst []byte) (int, error, li
 		return 0, err, limitedPark{}
 	}
 	if !ready {
-		return 0, nil, s.blockedWait(nil)
+		return 0, nil, s.blockedWait(&s.readReady, nil)
 	}
 	s.reading = true
 	defer func() { s.reading = false }()
@@ -105,12 +105,12 @@ func (s *limitedState) readStep(ctx context.Context, dst []byte) (int, error, li
 		if full || s.receive.request != nil && !s.receive.used {
 			s.growReceive()
 		}
-		s.signal()
+		s.outputReady.notify()
 	}
 	if n != 0 || err != nil || len(dst) == 0 {
 		return n, err, limitedPark{}
 	}
-	return 0, nil, s.blockedWait(s.receiveGrowthWakeLocked())
+	return 0, nil, s.blockedWait(&s.readReady, s.receiveGrowthWakeLocked())
 }
 
 // receiveGrowthWakeLocked finishes an already granted expansion or returns
@@ -128,7 +128,7 @@ func (s *limitedState) receiveGrowthWakeLocked() <-chan struct{} {
 	}
 	if s.flow.GrowReceive() {
 		s.receive.used = true
-		s.signal()
+		s.outputReady.notify()
 	} else {
 		s.receive.release()
 	}
@@ -148,14 +148,19 @@ func (s *limitedState) writeStep(ctx context.Context, body []byte) (ok bool, err
 		return false, err, limitedPark{}
 	}
 	if !ready {
-		return false, nil, s.blockedWait(nil)
+		return false, nil, s.blockedWait(&s.writeReady, nil)
 	}
 	s.writing = true
 	defer func() { s.writing = false }()
 	for {
 		err := s.flow.Write(body)
 		if err == nil {
-			s.signal()
+			// A racing ACK may have admitted this chunk on the base.
+			// Do not tie up a grant across the rest of a large Write.
+			if !s.send.used {
+				s.send.release()
+			}
+			s.outputReady.notify()
 			return true, nil, limitedPark{}
 		}
 		if err != transfer.ErrBackpressure {
@@ -177,7 +182,7 @@ func (s *limitedState) writeStep(ctx context.Context, body []byte) (ok bool, err
 				continue
 			}
 		}
-		return false, nil, s.blockedWait(grant)
+		return false, nil, s.blockedWait(&s.writeReady, grant)
 	}
 }
 
@@ -216,7 +221,7 @@ func (s *limitedState) admitStep(ctx context.Context, generation uint64) (*trans
 		s.writer = w
 		return w, limitedPark{}, nil
 	}
-	return nil, s.blockedWait(grant), nil
+	return nil, s.blockedWait(&s.outputReady, grant), nil
 }
 
 // abandonSendWindow returns an unused expansion request after the Application

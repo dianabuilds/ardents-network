@@ -120,8 +120,8 @@ func (s *joinSide) completeLimitedRefill(ctx context.Context, peer *joinSide, re
 	}
 	s.limit = newLimit
 	s.transfer.accepting = true
-	s.signalLimits()
-	peer.signalLimits()
+	s.signalLimits(peer)
+	peer.signalLimits(s)
 	return nil
 }
 

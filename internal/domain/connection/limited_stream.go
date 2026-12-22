@@ -20,25 +20,45 @@ import (
 type limitedStream struct{ *limitedState }
 
 type limitedState struct {
-	mu                          sync.Mutex
-	role                        wire.Role
-	continuous                  bool
-	flow                        *transfer.LimitedFlow
-	send, receive               limitedWindow
-	changed                     chan struct{}
-	reader                      *recordRead
-	writer                      *transfer.LimitedWrite
-	reading, writing, selecting bool
-	detached                    bool
-	stopErr                     error
-	episode                     *transfer.RecoveryEpisode
-	proposal                    *transfer.RecoveryTicket
-	loss                        error
+	mu                                 sync.Mutex
+	role                               wire.Role
+	continuous                         bool
+	flow                               *transfer.LimitedFlow
+	send, receive                      limitedWindow
+	readReady, writeReady, outputReady limitedWake
+	reader                             *recordRead
+	writer                             *transfer.LimitedWrite
+	reading, writing, selecting        bool
+	detached                           bool
+	stopErr                            error
+	episode                            *transfer.RecoveryEpisode
+	proposal                           *transfer.RecoveryTicket
+	loss                               error
 }
 
+// Subscribe under the ledger lock only after a failed step. Keep no
+// notification for progress already visible to a later subscriber.
+type limitedWake chan struct{}
+
+func (w *limitedWake) subscribe() <-chan struct{} {
+	if *w == nil {
+		*w = make(chan struct{})
+	}
+	return *w
+}
+
+func (w *limitedWake) notify() {
+	if *w != nil {
+		close(*w)
+		*w = nil
+	}
+}
+
+// Recovery, terminal transitions and retirement can affect every waiter.
 func (s *limitedState) signal() {
-	close(s.changed)
-	s.changed = make(chan struct{})
+	s.readReady.notify()
+	s.writeReady.notify()
+	s.outputReady.notify()
 }
 
 // A stale actor never observes the next Attachment. On this Attachment
@@ -58,21 +78,10 @@ func (s *limitedState) recordError(generation uint64) error {
 
 // Watch progress and allocator handoff without polling or parking the
 // record reader. Recheck authority and cancellation under mu on every wake.
-func (s *limitedState) wait(ctx context.Context, grant <-chan struct{}) {
-	changed := s.changed
-	var expired <-chan time.Time
-	if deadline := s.episode.Deadline(); !deadline.IsZero() {
-		timer := time.NewTimer(time.Until(deadline))
-		defer timer.Stop()
-		expired = timer.C
-	}
+func (s *limitedState) wait(ctx context.Context, wake *limitedWake, grant <-chan struct{}) {
+	wait := s.blockedWait(wake, grant)
 	s.mu.Unlock()
-	select {
-	case <-changed:
-	case <-expired:
-	case <-grant:
-	case <-ctx.Done():
-	}
+	parkLimited(ctx, wait)
 	s.mu.Lock()
 }
 
@@ -89,7 +98,7 @@ func (s *limitedState) awaitApplication(ctx context.Context) error {
 		if !s.detached && s.episode.Deadline().IsZero() {
 			return nil
 		}
-		s.wait(ctx, nil)
+		s.wait(ctx, &s.readReady, nil)
 	}
 }
 
@@ -111,12 +120,12 @@ func (s *limitedState) Read(ctx context.Context, dst []byte) (int, error) {
 			if full || s.receive.request != nil && !s.receive.used {
 				s.growReceive()
 			}
-			s.signal()
+			s.outputReady.notify()
 		}
 		if n != 0 || err != nil || len(dst) == 0 {
 			return n, err
 		}
-		s.wait(ctx, nil)
+		s.wait(ctx, &s.readReady, nil)
 	}
 }
 
@@ -155,7 +164,7 @@ func (s *limitedState) Write(ctx context.Context, body []byte) error {
 		}
 		err := s.flow.Write(body)
 		if err == nil {
-			s.signal()
+			s.outputReady.notify()
 			return nil
 		}
 		if err != transfer.ErrBackpressure {
@@ -175,7 +184,7 @@ func (s *limitedState) Write(ctx context.Context, body []byte) error {
 				continue
 			}
 		}
-		s.wait(ctx, grant)
+		s.wait(ctx, &s.writeReady, grant)
 	}
 }
 
@@ -191,7 +200,7 @@ func (s *limitedState) CloseInput() error {
 	if err := s.flow.CloseInput(); err != nil {
 		return err
 	}
-	s.signal()
+	s.outputReady.notify()
 	return nil
 }
 
@@ -216,6 +225,23 @@ func (s *limitedState) BeginRecord(generation uint64) (*recordRead, error) {
 func (s *limitedState) EndRecord(t *recordRead, r transfer.LimitedRecord, physicalErr error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.endRecordLocked(t, r, physicalErr)
+}
+
+// Classify a complete record under the same lock as writer loss. A
+// detached ticket must return without accepting bytes or converting the
+// original physical loss into a permanent logical contradiction.
+func (s *limitedState) commitRecord(t *recordRead, r transfer.LimitedRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.endRecordLocked(t, r, nil)
+	if err != nil && !s.detached && s.flow != nil {
+		return s.stop(errors.Join(transfer.ErrIntegrity, err))
+	}
+	return err
+}
+
+func (s *limitedState) endRecordLocked(t *recordRead, r transfer.LimitedRecord, physicalErr error) error {
 	if t == nil || s.reader != t {
 		return transfer.ErrIntegrity
 	}
@@ -244,7 +270,20 @@ func (s *limitedState) EndRecord(t *recordRead, r transfer.LimitedRecord, physic
 		if after.AdvancedFrom(before) {
 			s.episode.Progress(time.Now())
 		}
-		s.signal()
+		switch {
+		case r.Data != nil:
+			s.readReady.notify()
+			s.outputReady.notify()
+		case r.Report != nil && !after.InstalledFrom(before):
+			if after.Progress != before.Progress {
+				s.writeReady.notify() // R returned replay space.
+			}
+			if after.LimitAdvancedFrom(before) {
+				s.outputReady.notify() // Only L can unblock DATA.
+			}
+		default:
+			s.signal()
+		}
 	}
 	return nil
 }
@@ -262,19 +301,6 @@ func (s *limitedState) FailRecord(t *recordRead, cause error) error {
 		return transfer.ErrIntegrity
 	}
 	return s.stop(errors.Join(transfer.ErrIntegrity, cause))
-}
-
-// Fail latches a complete logical failure after a ticket has returned.
-func (s *limitedState) Fail(cause error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.flow == nil {
-		return transfer.ErrIntegrity
-	}
-	if cause == nil {
-		cause = transfer.ErrIntegrity
-	}
-	return s.stop(cause)
 }
 
 // Admit borrows a single physical write until Finish. A local read alone
@@ -309,7 +335,7 @@ func (s *limitedState) Admit(ctx context.Context, generation uint64) (*transfer.
 			s.writer = w
 			return w, nil
 		}
-		s.wait(ctx, grant)
+		s.wait(ctx, &s.outputReady, grant)
 	}
 }
 
@@ -339,6 +365,12 @@ func (s *limitedState) Finish(w *transfer.LimitedWrite, physicalErr error) error
 	if !s.detached && before != s.flow.Progress() {
 		s.episode.Progress(time.Now())
 	}
-	s.signal()
+	// The writer reselects immediately. A report completion alone
+	// releases neither Application space nor readable bytes.
+	if w.Record.Data != nil {
+		s.writeReady.notify()
+	} else if w.Record.Report == nil {
+		s.signal()
+	}
 	return nil
 }

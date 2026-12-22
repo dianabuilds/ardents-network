@@ -877,3 +877,26 @@ func TestJoinLimitNestedOutputCommit(t *testing.T) {
 		}
 	}
 }
+
+func TestJoinLimitNestedCreditOtherDeadline(t *testing.T) {
+	for _, entryBlocked := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			p := nestedSides(t, nil)[0]
+			blocked, other := p.role, p.child
+			if entryBlocked {
+				blocked, other = other, blocked
+			}
+			p.r.lock()
+			blocked.credit = 0
+			p.r.unlock()
+			done := make(chan error, 1)
+			go func() { done <- p.r.waitNestedCredit(p.role, 17) }()
+			synctest.Wait()
+			start := time.Now()
+			requireCover(t, other.SetWriteDeadline(start.Add(time.Millisecond)))
+			if err := <-done; !errors.Is(err, os.ErrDeadlineExceeded) || time.Since(start) != time.Millisecond {
+				t.Fatal("missed tighter deadline on funded lane", entryBlocked, err, time.Since(start))
+			}
+		})
+	}
+}

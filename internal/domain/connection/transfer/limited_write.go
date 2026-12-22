@@ -29,26 +29,26 @@ func (f *LimitedFlow) Admit() (*LimitedWrite, error) {
 	dataEnd := min(s.send.end, f.peer.Limit)
 	dataReady := s.send.next < dataEnd
 	pending := f.published != report
-	w := new(LimitedWrite)
+	var w *LimitedWrite
 	switch {
 	case initial || pending && (!s.lastWasDataACK || !dataReady):
-		w.Record.Report = &report
+		selected := report
+		w = &LimitedWrite{Record: LimitedRecord{Report: &selected}}
 		f.published = report
 		s.lastWasDataACK = true
 	case dataReady:
-		capBytes := min(uint64(s.send.dataLimit), dataEnd-s.send.next)
-		data, ticket, err := s.send.beginWrite(int(capBytes), nil)
+		data, ticket, err := s.send.beginWriteThrough(s.send.dataLimit, dataEnd, &f.snapshot)
 		if err != nil {
 			return nil, err
 		}
-		w.Record.Data, w.data, w.payload = data, ticket, data.Payload
+		w = &LimitedWrite{Record: LimitedRecord{Data: data}, data: ticket, payload: data.Payload}
 		s.lastWasDataACK = false
 	default:
 		t, err := s.terminal.beginWrite(s.send.next, s.receive.next, 0)
 		if err != nil || t == nil {
 			return nil, err
 		}
-		w.control = t
+		w = &LimitedWrite{control: t}
 		w.Record.Terminal, w.Record.Receipt = t.record.Terminal, t.record.Acknowledgement
 		s.lastWasDataACK = false
 	}

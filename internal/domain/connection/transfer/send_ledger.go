@@ -103,16 +103,22 @@ func (ledger *sendLedger) closeInput() uint64 {
 // beginWrite replays retained bytes before admitting a later physical write.
 // Copying the record prevents a concurrent ACK from changing its payload.
 func (ledger *sendLedger) beginWrite(dataLimit int, snapshot *DataSnapshot) (*wire.Data, *dataWrite, error) {
+	return ledger.beginWriteThrough(dataLimit, ledger.end, snapshot)
+}
+
+// end restricts this exposure only. The writer scratch is sized for the
+// record profile even when just one byte is currently authorized.
+func (ledger *sendLedger) beginWriteThrough(dataLimit int, end uint64, snapshot *DataSnapshot) (*wire.Data, *dataWrite, error) {
 	if ledger.active != nil {
 		return nil, nil, errors.New("data writer already retained")
 	}
 	if ledger.next == ledger.end {
 		return nil, nil, nil
 	}
-	if ledger.next < ledger.base || ledger.next > ledger.end || dataLimit <= 0 || dataLimit > ledger.dataLimit {
+	if ledger.next < ledger.base || ledger.next >= end || end > ledger.end || dataLimit <= 0 || dataLimit > ledger.dataLimit {
 		return nil, nil, ErrIntegrity
 	}
-	size := min(ledger.end-ledger.next, uint64(dataLimit))
+	size := min(end-ledger.next, uint64(dataLimit))
 	first, second := windowSpans(ledger.data, ledger.next, int(size))
 	ticket := &dataWrite{owner: ledger, generation: ledger.generation, offset: ledger.next, end: ledger.next + size}
 	record := snapshot.copyData(ticket.generation, ticket.offset, dataLimit, first, second)
