@@ -66,6 +66,9 @@ install a fresh owner only after the previous actors have joined. A reader
 waiting for Application EOF must leave that wait on retirement of its own
 generation. An old actor cannot retire the replacement. A physical work
 failure, the first logical refusal and a joined cleanup error remain separate.
+On a TCP Node Carrier, Route seals new native writes when its own read
+observes peer loss. The old Attachment still joins its work and retains
+failures from writes already in progress before releasing its resources.
 
 An unused expansion request, including an assigned grant before a ring move,
 holds no data. Loss or final stop returns such requests in both directions

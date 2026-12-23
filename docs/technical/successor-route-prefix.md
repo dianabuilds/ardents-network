@@ -328,9 +328,13 @@ poisons its shared framing boundary and retains its failure.
 
 The TCP Node adapter guards writes to its original socket beneath TLS record
 serialization. Closing that socket seals new record admission before interrupting
-started I/O. A complete TLS write may identify an unstarted refusal only when
-its native attempt count did not change, no native writer remains active, no
-earlier native failure exists and the socket guard itself refused output.
+started I/O. A terminal read on the same Node Carrier also seals socket write
+admission before it returns to the framing reader. Read timeouts leave that
+admission intact. This keeps another lane from starting a new native record
+between peer loss and Session retirement, even if the framing reader is delayed.
+If a TLS write was already selected, the socket guard can identify an unstarted
+refusal only when its native attempt count did not change, no native writer
+remains active and no earlier native failure exists.
 Partial output and any started native failure retain their physical witnesses.
 This refusal remains a failed TLS operation; it is neither peer authentication
 nor clean completion. The framing writer remains selected until its output
