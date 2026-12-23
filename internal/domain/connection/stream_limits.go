@@ -355,11 +355,7 @@ func (service *limitedService) readEnded(ctx context.Context, ticket *recordRead
 		return
 	}
 	if errors.Is(endErr, transfer.ErrRecoveryExhausted) || errors.Is(commitErr, transfer.ErrRecoveryExhausted) {
-		cause := service.ledger.lossCause()
-		if cause == nil {
-			cause = readErr
-		}
-		stream.sealEditionFailure(recoveryFailure(cause, errors.Join(endErr, commitErr)))
+		stream.sealEditionFailure(errors.Join(endErr, commitErr))
 		return
 	}
 	stream.limitedActorEnded(service, service.readerResult, true)
@@ -527,8 +523,8 @@ func (service *limitedService) writeLoop(ctx context.Context) {
 		if err != nil {
 			// The final commit may have been refused after retirement sealed
 			// the stream. Clear the local writer ticket exactly once.
-			service.ledger.abandonWrite(w, writeErr)
 			service.writerResult = errors.Join(writeErr, err)
+			service.ledger.abandonWrite(w, service.writerResult)
 			if ctx.Err() != nil || stream.editionClosing() {
 				return
 			}

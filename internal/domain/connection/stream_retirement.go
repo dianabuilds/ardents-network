@@ -73,6 +73,16 @@ func (stream *Stream) sealRetirementLocked(cause error) {
 	if stream.closing {
 		return
 	}
+	// The Application, either record actor and the timer can all observe
+	// the same deadline first. Attribute it before withdrawing the ledger.
+	// A peer-led retirement intentionally has no triggering socket error.
+	if stream.service != nil && errors.Is(cause, errRecoveryExhausted) && RecoveryAttachmentCause(cause) == nil {
+		if records := stream.records; records != nil && records.retiring {
+			cause = recoveryFailure(records.recoveryCause, cause)
+		} else {
+			cause = recoveryFailure(stream.service.ledger.lossCause(), cause)
+		}
+	}
 	stream.closing = true
 	stream.withdrawEditionLocked()
 	if stream.failure == nil {

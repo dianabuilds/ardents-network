@@ -258,6 +258,11 @@ func (s *limitedState) abandonWrite(w *transfer.LimitedWrite, writeErr error) {
 	defer s.mu.Unlock()
 	if s.writer == w && s.flow != nil {
 		s.writer = nil
+		// A physical success does not authorize progress after the final
+		// commit was denied. Even a missing refusal must discard the loan.
+		if writeErr == nil {
+			writeErr = context.Canceled
+		}
 		_ = s.flow.Finish(w, writeErr)
 	}
 }

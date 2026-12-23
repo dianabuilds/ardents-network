@@ -82,6 +82,11 @@ with no inherited loss cause. Confirmation alone does not move the progress
 clock. The [resource and loss tests](../../internal/domain/connection/attachment_lifecycle_test.go)
 and [confirmation tests](../../internal/domain/connection/attachment_confirmation_test.go)
 exercise these boundaries without granting any Route or Application authority.
+The [retirement cases](../../internal/domain/connection/attachment_retirement_test.go)
+also require the same loss attribution when an Application call observes
+expiry first. An interruption requested by the peer does not acquire a
+spurious local loss cause. Refusal of the final commit discards a physical
+writer loan even if the socket write itself returned success.
 
 A strict increase in L in an authenticated ordinary report on the current
 Attachment counts as control progress for the next recovery deadline.
