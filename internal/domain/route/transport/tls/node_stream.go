@@ -65,7 +65,11 @@ func (carrier *nodeCarrier) Write(value []byte) (int, error) {
 	}
 	before := carrier.socket.observe()
 	if before.peerRead != nil {
-		return 0, transport.MarkUnstartedWrite(&peerReadRefusal{cause: before.peerRead})
+		var err error = &peerReadRefusal{cause: before.peerRead}
+		if before.active == 0 && !before.failed {
+			err = transport.MarkUnstartedWrite(err)
+		}
+		return 0, err
 	}
 	n, err := carrier.Conn.Write(value)
 	after := carrier.socket.observe()
