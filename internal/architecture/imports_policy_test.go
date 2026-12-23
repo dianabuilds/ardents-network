@@ -308,6 +308,8 @@ func sourceImportBoundaryPermits(source, dependency string) bool {
 			"internal/domain/connection/stream_io.go", "internal/domain/connection/stream_records.go",
 			"internal/domain/connection/stream_read_ahead.go", "internal/domain/connection/stream_read_ahead_test.go",
 			"internal/domain/connection/attachment_records_test.go", "internal/domain/connection/stream_retirement_test.go",
+			"internal/domain/connection/attachment_lifecycle_test.go", "internal/domain/connection/attachment_confirmation_test.go",
+			"internal/domain/connection/attachment_retirement_test.go",
 			"internal/domain/connection/reader_replacement.go", "internal/domain/connection/publisher_replacement.go",
 			"internal/domain/connection/stream_replacement.go", "internal/domain/connection/publisher_replacement_test.go",
 			"internal/domain/connection/stream_edition_limits.go",

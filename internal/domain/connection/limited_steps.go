@@ -258,6 +258,11 @@ func (s *limitedState) abandonWrite(w *transfer.LimitedWrite, writeErr error) {
 	defer s.mu.Unlock()
 	if s.writer == w && s.flow != nil {
 		s.writer = nil
+		// A physical success does not authorize progress after the final
+		// commit was denied. Even a missing refusal must discard the loan.
+		if writeErr == nil {
+			writeErr = context.Canceled
+		}
 		_ = s.flow.Finish(w, writeErr)
 	}
 }
@@ -281,16 +286,10 @@ func (s *limitedState) seal(cause error) {
 	if s.flow == nil {
 		return
 	}
-	if s.stopErr == nil {
-		if cause == nil {
-			cause = context.Canceled
-		}
-		s.stopErr = cause
-		if s.episode != nil {
-			s.episode.Stop()
-		}
+	if cause == nil {
+		cause = context.Canceled
 	}
-	s.signal()
+	s.stop(cause)
 }
 
 func (s *limitedState) deliveryComplete() bool {

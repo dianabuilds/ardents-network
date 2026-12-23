@@ -328,15 +328,26 @@ poisons its shared framing boundary and retains its failure.
 
 The TCP Node adapter guards writes to its original socket beneath TLS record
 serialization. Closing that socket seals new record admission before interrupting
-started I/O. A complete TLS write may identify an unstarted refusal only when
-its native attempt count did not change, no native writer remains active, no
-earlier native failure exists and the socket guard itself refused output.
+started I/O. A terminal read on the same Node Carrier also seals socket write
+admission before it returns to the framing reader. Read timeouts leave that
+admission intact. This keeps another lane from starting a new native record
+between peer loss and Session retirement, even if the framing reader is delayed.
+If a TLS write was already selected, the socket guard can identify an unstarted
+refusal only when its native attempt count did not change, no native writer
+remains active and no earlier native failure exists.
 Partial output and any started native failure retain their physical witnesses.
 This refusal remains a failed TLS operation; it is neither peer authentication
 nor clean completion. The framing writer remains selected until its output
 count and retained failure are published together under the session lock.
 Nested sessions use actual lower payload progress, so an unstarted lower refusal
 cannot manufacture an upper physical attempt or erase earlier emitted bytes.
+
+The QUIC Node adapter checks its original send stream and peer terminal before
+admitting a new output call. QUIC can already have closed the stream while
+the Route reader is still processing the close. A refused call can attest
+unstarted output only when no native writer is active and none has failed.
+Work admitted earlier returns its actual outcome, including a zero-byte
+failure. The original native close cause remains available in both paths.
 
 The portable `receiver/carrier_pool.go` and its physical retirement tests execute
 on Windows and Linux; listener and receiving Grant composition retain their

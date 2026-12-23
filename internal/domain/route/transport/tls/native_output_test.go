@@ -6,6 +6,8 @@ import (
 	"net"
 	"sync/atomic"
 	"testing"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 )
 
 type observedSocket struct {
@@ -70,6 +72,42 @@ type heldSocketClose struct {
 	net.Conn
 	entered chan struct{}
 	release chan struct{}
+}
+
+func TestNativeSocketPeerReadSealsNewRecordButRetainsStartedFailure(t *testing.T) {
+	local, peer := net.Pipe()
+	t.Cleanup(func() { _ = local.Close(); _ = peer.Close() })
+	observed := &observedSocket{Conn: local, entered: make(chan struct{})}
+	socket := &nativeSocket{Conn: observed}
+	started := make(chan error, 1)
+	go func() { _, err := socket.Write([]byte("started")); started <- err }()
+	<-observed.entered
+
+	socket.sealPeerRead(io.EOF)
+	carrier := &nodeCarrier{socket: socket}
+	assertRefused := func() {
+		t.Helper()
+		n, err := carrier.Write([]byte("refused"))
+		if n != 0 || !errors.Is(err, io.EOF) || transport.IsUnstartedWrite(err) {
+			t.Fatalf("late frame cannot prove the absence of an active or failed record: %d %v", n, err)
+		}
+	}
+	assertRefused()
+	n, err := socket.Write([]byte("refused"))
+	if n != 0 || !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("late write: %d %v", n, err)
+	}
+	if err := peer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-started; !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("started write lost its actual failure: %v", err)
+	}
+	assertRefused()
+	state := socket.observe()
+	if state.attempts != 1 || state.active != 0 || !state.failed || state.peerRead != io.EOF {
+		t.Fatalf("incorrect native witness after join: %+v", state)
+	}
 }
 
 func (c *heldSocketClose) Close() error { close(c.entered); <-c.release; return c.Conn.Close() }

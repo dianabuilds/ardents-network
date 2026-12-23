@@ -123,6 +123,9 @@ func TestQUICPhysicalRetirementInterruptsStartedWrite(t *testing.T) {
 				if result.err == nil || result.count >= len(body) {
 					t.Fatalf("started write succeeded after physical interruption: %+v", result)
 				}
+				if transport.IsUnstartedWrite(result.err) {
+					t.Fatal("started native output lost its failure", result.err)
+				}
 				if transport.IsPeerRetirementCause(result.err) != scenario.remote {
 					t.Fatal("native close phase misclassified", result.err)
 				}
@@ -134,7 +137,9 @@ func TestQUICPhysicalRetirementInterruptsStartedWrite(t *testing.T) {
 				t.Fatal("original writer did not join", ctx.Err())
 			}
 			connection.Close()
-			if n, err := connection.Write([]byte{1}); n != 0 || !errors.Is(err, net.ErrClosed) {
+			// An earlier failed native write still prevents an unstarted
+			// witness, even though the new call refuses a closed carrier.
+			if n, err := connection.Write([]byte{1}); n != 0 || !errors.Is(err, net.ErrClosed) || transport.IsUnstartedWrite(err) {
 				t.Fatal("new write after local retirement", n, err)
 			}
 		})

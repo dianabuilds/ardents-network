@@ -3,6 +3,7 @@ package tls
 import (
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -34,8 +35,20 @@ func (carrier *nodeCarrier) Read(value []byte) (int, error) {
 	if carrier.closed.Load() {
 		return 0, net.ErrClosed
 	}
-	return carrier.Conn.Read(value)
+	n, err := carrier.Conn.Read(value)
+	if carrier.socket != nil && (err == io.EOF || err == io.ErrUnexpectedEOF || transport.IsPeerRetirementCause(err)) {
+		carrier.socket.sealPeerRead(err)
+	}
+	return n, err
 }
+
+// A read terminal closes Node Carrier write admission. This cause can only
+// describe a refused write. The original read error remains available.
+type peerReadRefusal struct{ cause error }
+
+func (err *peerReadRefusal) Error() string        { return err.cause.Error() }
+func (err *peerReadRefusal) Unwrap() error        { return err.cause }
+func (err *peerReadRefusal) Is(target error) bool { return target == net.ErrClosed }
 
 func (carrier *nodeCarrier) Write(value []byte) (int, error) {
 	if carrier.closed.Load() {
@@ -51,12 +64,23 @@ func (carrier *nodeCarrier) Write(value []byte) (int, error) {
 		return carrier.Conn.Write(value)
 	}
 	before := carrier.socket.observe()
+	if before.peerRead != nil {
+		var err error = &peerReadRefusal{cause: before.peerRead}
+		if before.active == 0 && !before.failed {
+			err = transport.MarkUnstartedWrite(err)
+		}
+		return 0, err
+	}
 	n, err := carrier.Conn.Write(value)
 	after := carrier.socket.observe()
 	var refusal *socketWriteRefusal
-	if n == 0 && errors.As(err, &refusal) && after.closed && !before.failed && !after.failed &&
+	if n == 0 && errors.As(err, &refusal) && !before.failed && !after.failed &&
 		before.active == 0 && after.active == 0 && before.attempts == after.attempts {
-		err = transport.MarkUnstartedWrite(err)
+		if after.peerRead != nil {
+			err = transport.MarkUnstartedWrite(&peerReadRefusal{cause: after.peerRead})
+		} else if after.closed {
+			err = transport.MarkUnstartedWrite(err)
+		}
 	}
 	return n, err
 }

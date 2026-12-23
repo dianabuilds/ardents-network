@@ -13,6 +13,7 @@ type nativeSocket struct {
 	closed           bool
 	attempts, active uint64
 	failed           bool
+	peerRead         error
 	once             sync.Once
 	closeErr         error
 	closeStarted     chan struct{}
@@ -21,12 +22,24 @@ type nativeSocket struct {
 type socketObservation struct {
 	attempts, active uint64
 	closed, failed   bool
+	peerRead         error
 }
 
 func (socket *nativeSocket) observe() socketObservation {
 	socket.mu.Lock()
 	defer socket.mu.Unlock()
-	return socketObservation{socket.attempts, socket.active, socket.closed, socket.failed}
+	return socketObservation{socket.attempts, socket.active, socket.closed, socket.failed, socket.peerRead}
+}
+
+// sealPeerRead is called by the authenticated Node Carrier reader before
+// returning a terminal read to framing. It orders that observation against
+// native write admission. An already admitted write still owns its outcome.
+func (socket *nativeSocket) sealPeerRead(cause error) {
+	socket.mu.Lock()
+	if !socket.closed && socket.peerRead == nil {
+		socket.peerRead = cause
+	}
+	socket.mu.Unlock()
 }
 
 // Socket refusal is private: only the complete TLS write can establish that no
@@ -40,7 +53,7 @@ func (*socketWriteRefusal) Temporary() bool { return false }
 
 func (socket *nativeSocket) Write(value []byte) (int, error) {
 	socket.mu.Lock()
-	if socket.closed {
+	if socket.closed || socket.peerRead != nil {
 		socket.mu.Unlock()
 		return 0, &socketWriteRefusal{}
 	}

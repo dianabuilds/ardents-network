@@ -73,6 +73,16 @@ func (stream *Stream) sealRetirementLocked(cause error) {
 	if stream.closing {
 		return
 	}
+	// The Application, either record actor and the timer can all observe
+	// the same deadline first. Attribute it before withdrawing the ledger.
+	// A peer-led retirement intentionally has no triggering socket error.
+	if stream.service != nil && errors.Is(cause, errRecoveryExhausted) && RecoveryAttachmentCause(cause) == nil {
+		if records := stream.records; records != nil && records.retiring {
+			cause = recoveryFailure(records.recoveryCause, cause)
+		} else {
+			cause = recoveryFailure(stream.service.ledger.lossCause(), cause)
+		}
+	}
 	stream.closing = true
 	stream.withdrawEditionLocked()
 	if stream.failure == nil {
@@ -90,7 +100,11 @@ func (stream *Stream) retire() {
 		stream.mu.Lock()
 		stream.sealRetirementLocked(context.Canceled)
 		orderly := stream.failure == nil
-		physical := stream.retirePhysical()
+		records := stream.records
+		var physical attachmentIO
+		if records != nil {
+			physical = records.physical
+		}
 		proposal := stream.publisherProposal
 		initiatorProposal := stream.initiatorProposal
 		stream.mu.Unlock()
@@ -131,7 +145,7 @@ func (stream *Stream) retire() {
 		// Intentional interruption may return a socket error as well as caller
 		// cancellation; it is not a second logical or physical cleanup failure.
 		// Physical failures are retained by the exact lower cleanup owners.
-		_ = stream.joinEditionActors()
+		_ = records.join()
 		stream.mu.Lock()
 		ledgerErr := stream.retireEditionLedgerLocked()
 		if orderly {
