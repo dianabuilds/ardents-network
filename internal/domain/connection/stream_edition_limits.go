@@ -76,23 +76,6 @@ func (stream *Stream) withdrawEditionLocked() {
 	}
 }
 
-func (stream *Stream) retirePhysical() attachmentIO {
-	if service := stream.service; service != nil {
-		return service.physical
-	}
-	if stream.records == nil {
-		return attachmentIO{}
-	}
-	return stream.records.physical
-}
-
-func (stream *Stream) joinEditionActors() error {
-	if service := stream.currentLimitedService(); service != nil {
-		return service.join()
-	}
-	return stream.records.join()
-}
-
 func (stream *Stream) retireEditionLedgerLocked() error {
 	if service := stream.service; service != nil {
 		return service.retire()
@@ -226,9 +209,9 @@ func (stream *Stream) editionBeginPublisherProposalLocked(offered uint64, now ti
 
 func (stream *Stream) editionStartRecordsLocked(next *attachmentRecords) {
 	if service := stream.service; service != nil {
-		nextService := &limitedService{stream: stream, ledger: service.ledger, generation: next.generation, physical: next.physical,
-			readerDone: next.readerDone, writerDone: next.writerDone}
+		nextService := &limitedService{stream: stream, ledger: service.ledger, attachmentRecords: next}
 		stream.service = nextService
+		stream.watchConfirmationLocked(nextService)
 		go nextService.readLoop(stream.ctx)
 		go nextService.writeLoop(stream.ctx)
 		return

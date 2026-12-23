@@ -14,7 +14,10 @@ import (
 func (s *limitedState) stop(cause error) error {
 	if s.stopErr == nil {
 		s.stopErr = cause
-		s.episode.Stop()
+		s.dropUnusedLocked(false)
+		if s.episode != nil {
+			s.episode.Stop()
+		}
 		s.signal()
 	}
 	return s.stopErr
@@ -35,14 +38,36 @@ func (s *limitedState) recoveryError() error {
 	return s.stopErr
 }
 
+// An installed ring can hold retained bytes. An unused expansion is
+// revocable even after assignment. Drop it before waiting for physical I/O.
+// The reader can remember demand, never queue priority, across an outage.
+func (s *limitedState) dropUnusedLocked(resume bool) {
+	if !s.send.used {
+		s.send.release()
+	}
+	s.resumeReceive = resume && (s.resumeReceive || s.receive.request != nil && !s.receive.used)
+	if !s.receive.used {
+		s.receive.release()
+	}
+}
+
+// Only peer confirmation ends an episode. A Reader awaiting its first report
+// still needs the original failure if this replacement is lost as well.
+func (s *limitedState) confirmedLocked() {
+	s.loss = nil
+	s.confirmation.notify()
+	if s.resumeReceive {
+		s.resumeReceive = false
+		if s.flow.CanGrowReceive() {
+			s.receive.wait()
+		}
+	}
+}
+
 func (s *limitedState) detach() error {
 	if !s.detached && s.stopErr == nil {
 		s.detached = true
-		// A waiting write has borrowed no replay bytes. Release any unused
-		// expansion and recheck the new replay base after installation.
-		if !s.send.used {
-			s.send.release()
-		}
+		s.dropUnusedLocked(true)
 		if err := s.episode.Start(s.flow.Generation(), time.Now()); err != nil {
 			return s.stop(err)
 		}
@@ -140,6 +165,10 @@ func (s *limitedState) CheckReplacement(t *transfer.RecoveryTicket, p wire.Conti
 func (s *limitedState) InstallReplacement(t *transfer.RecoveryTicket, p wire.Continuity, reader *transfer.LimitReport) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.installLocked(t, p, reader)
+}
+
+func (s *limitedState) installLocked(t *transfer.RecoveryTicket, p wire.Continuity, reader *transfer.LimitReport) error {
 	if err := s.check(t, p); err != nil {
 		return err
 	}
@@ -151,6 +180,9 @@ func (s *limitedState) InstallReplacement(t *transfer.RecoveryTicket, p wire.Con
 	}
 	s.detached = false
 	s.proposal = nil
+	if !s.flow.AwaitingConfirmation() {
+		s.confirmedLocked()
+	}
 	s.signal()
 	return nil
 }
@@ -226,7 +258,13 @@ func (s *limitedState) ensureRecovery(generation uint64, cause error) error {
 			return err
 		}
 	}
-	return s.recoveryError()
+	// Stream.mu is held by the caller. Transfer the deadline to the
+	// retirement watcher only after the new interruption has been accepted.
+	if err := s.recoveryError(); err != nil {
+		return err
+	}
+	s.confirmation.notify()
+	return nil
 }
 
 func (s *limitedState) lostState() (bool, error) {
@@ -298,17 +336,5 @@ func (s *limitedState) installReplacementAck(ticket *transfer.RecoveryTicket, pe
 		}
 		reader = &transfer.LimitReport{Generation: ack.AttachmentGeneration, Retained: ack.Offset, Limit: ack.Limit}
 	}
-	if err := s.check(ticket, peer); err != nil {
-		return err
-	}
-	if err := s.flow.Install(s.episode, ticket, peer, reader); err != nil {
-		if errors.Is(err, transfer.ErrRecoveryExhausted) {
-			s.stop(err)
-		}
-		return err
-	}
-	s.detached = false
-	s.proposal = nil
-	s.signal()
-	return nil
+	return s.installLocked(ticket, peer, reader)
 }

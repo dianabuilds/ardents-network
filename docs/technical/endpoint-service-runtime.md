@@ -60,6 +60,29 @@ Replacement preserves the original charge, comparison history, unread bytes
 and unsent or unconfirmed suffix. It requires the new generation's report
 before replay. Retirement returns each reservation once after join.
 
+One [Attachment record owner](../../internal/domain/connection/stream_records.go)
+holds the two physical results and their join barriers. Both Endpoint roles
+install a fresh owner only after the previous actors have joined. A reader
+waiting for Application EOF must leave that wait on retirement of its own
+generation. An old actor cannot retire the replacement. A physical work
+failure, the first logical refusal and a joined cleanup error remain separate.
+
+An unused expansion request, including an assigned grant before a ring move,
+holds no data. Loss or final stop returns such requests in both directions
+before waiting on physical I/O. Installed rings and the base stay charged.
+After confirmation a receiver with outstanding demand rechecks eligibility
+and joins the current queue without its former priority. A sender rechecks
+replay demand on its next Application step.
+
+Local Reader installation leaves the original deadline and first loss in
+force until the authenticated Publisher report. A joined deadline watcher
+can interrupt even if both record actors are blocked. Another interruption
+before confirmation retains this episode. A confirmed generation starts
+with no inherited loss cause. Confirmation alone does not move the progress
+clock. The [resource and loss tests](../../internal/domain/connection/attachment_lifecycle_test.go)
+and [confirmation tests](../../internal/domain/connection/attachment_confirmation_test.go)
+exercise these boundaries without granting any Route or Application authority.
+
 A strict increase in L in an authenticated ordinary report on the current
 Attachment counts as control progress for the next recovery deadline.
 It leaves delivery and replay offsets unchanged when R stays fixed.

@@ -17,13 +17,10 @@ import (
 // runs inside Stream.commitHandoff; only physical I/O and bounded waits occur
 // outside.
 type limitedService struct {
-	stream                     *Stream
-	ledger                     *limitedStream
-	physical                   attachmentIO
-	generation                 uint64
-	line                       transfer.TerminalBarrier
-	readerDone, writerDone     chan struct{}
-	readerResult, writerResult error
+	*attachmentRecords
+	stream *Stream
+	ledger *limitedStream
+	line   transfer.TerminalBarrier
 }
 
 func (owner *AuthenticatedAttachment) openLimitedStream(contract executionruntime.StreamContract, publisherRoute *publisherRecoveryRoute, initiatorRoute *InitiatorSource, replay *ReplayBudget, line transfer.TerminalBarrier) (*Stream, error) {
@@ -88,12 +85,10 @@ func (owner *AuthenticatedAttachment) openLimitedStream(contract executionruntim
 			return err
 		}
 		owner.claim = nil
-		service := &limitedService{stream: candidate, ledger: limited, generation: initialAttachmentGeneration, line: line,
-			physical:   attachmentIO{owner: owner, initiator: owner.initiator, service: owner.service, context: owner.attachment},
-			readerDone: make(chan struct{}), writerDone: make(chan struct{})}
+		physical := attachmentIO{owner: owner, initiator: owner.initiator, service: owner.service, context: owner.attachment}
+		candidate.records = newAttachmentRecords(initialAttachmentGeneration, physical)
+		service := &limitedService{stream: candidate, ledger: limited, line: line, attachmentRecords: candidate.records}
 		candidate.service = service
-		candidate.records = &attachmentRecords{generation: initialAttachmentGeneration, physical: service.physical,
-			readerDone: service.readerDone, writerDone: service.writerDone, retired: make(chan struct{}), replaced: make(chan struct{})}
 		if initiatorRoute != nil {
 			initiatorRoute.mu.Lock()
 			if err := initiatorRoute.localLocked(); err != nil || initiatorRoute.owner != owner || initiatorRoute.stream != nil || owner.role != wire.RoleInitiator || publisherRoute != nil {
@@ -142,19 +137,6 @@ func (service *limitedService) seal() {
 		return
 	}
 	service.ledger.seal(nil)
-}
-
-func (service *limitedService) join() error {
-	if service == nil {
-		return errIntegrity
-	}
-	if service.readerDone != nil {
-		<-service.readerDone
-	}
-	if service.writerDone != nil {
-		<-service.writerDone
-	}
-	return errors.Join(service.readerResult, service.writerResult)
 }
 
 func (service *limitedService) retire() error {
@@ -373,7 +355,11 @@ func (service *limitedService) readEnded(ctx context.Context, ticket *recordRead
 		return
 	}
 	if errors.Is(endErr, transfer.ErrRecoveryExhausted) || errors.Is(commitErr, transfer.ErrRecoveryExhausted) {
-		stream.sealEditionFailure(recoveryFailure(readErr, errors.Join(endErr, commitErr)))
+		cause := service.ledger.lossCause()
+		if cause == nil {
+			cause = readErr
+		}
+		stream.sealEditionFailure(recoveryFailure(cause, errors.Join(endErr, commitErr)))
 		return
 	}
 	stream.limitedActorEnded(service, service.readerResult, true)
@@ -398,6 +384,13 @@ func (service *limitedService) readEndedClean(ctx context.Context, ticket *recor
 					return err
 				}
 				released = true
+			}
+			// A peer-led replacement may seal this generation while the
+			// reader parks for the Application EOF. Do not park again or
+			// turn an old clean tail into retirement of the logical stream.
+			if stream.service != service || service.retiring {
+				finished = true
+				return nil
 			}
 			if stream.terminalTailCompleteLocked() && stream.readEOF {
 				finished, retire = true, true
@@ -564,12 +557,19 @@ func (stream *Stream) limitedActorEnded(service *limitedService, cause error, re
 	if stream.closing || stream.ctx.Err() != nil || stream.service != service {
 		return
 	}
-	if stream.records != nil && stream.records.retiring {
+	if stream.records != service.attachmentRecords || stream.records == nil {
+		stream.sealRetirementLocked(errIntegrity)
+		return
+	}
+	if stream.records.retiring {
 		return
 	}
 	detached, stopErr := service.ledger.lostState()
 	if stopErr != nil {
 		if errors.Is(stopErr, transfer.ErrRecoveryExhausted) {
+			if loss := service.ledger.lossCause(); loss != nil {
+				cause = loss
+			}
 			stream.sealRetirementLocked(recoveryFailure(cause, stopErr))
 			return
 		}

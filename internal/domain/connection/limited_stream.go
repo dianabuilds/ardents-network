@@ -26,10 +26,12 @@ type limitedState struct {
 	writer                             *transfer.LimitedWrite
 	reading, writing, selecting        bool
 	detached                           bool
+	resumeReceive                      bool // Unused expansion demand, without a queue place or grant.
 	stopErr                            error
 	episode                            *transfer.RecoveryEpisode
 	proposal                           *transfer.RecoveryTicket
 	loss                               error
+	confirmation                       limitedWake // Only the installed Reader can await the peer report.
 }
 
 // Subscribe under the ledger lock only after a failed step. Keep no
@@ -249,6 +251,9 @@ func (s *limitedState) endRecordLocked(t *recordRead, r transfer.LimitedRecord, 
 	}
 	if after := s.flow.Progress(); before != after {
 		// Installation alone must not renew the original progress anchor.
+		if after.InstalledFrom(before) {
+			s.confirmedLocked()
+		}
 		if after.AdvancedFrom(before) {
 			s.episode.Progress(time.Now())
 		}

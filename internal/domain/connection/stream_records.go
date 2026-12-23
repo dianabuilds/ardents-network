@@ -24,6 +24,14 @@ type attachmentRecords struct {
 	readerResult, writerResult error // Each actor publishes before its done channel.
 }
 
+// Each physical generation has one owner for both actors, their actual
+// results and their completion barriers. Never copy it into a new service.
+func newAttachmentRecords(generation uint64, physical attachmentIO) *attachmentRecords {
+	return &attachmentRecords{generation: generation, physical: physical,
+		readerDone: make(chan struct{}), writerDone: make(chan struct{}),
+		retired: make(chan struct{}), replaced: make(chan struct{})}
+}
+
 func (records *attachmentRecords) join() error {
 	if records != nil {
 		<-records.readerDone

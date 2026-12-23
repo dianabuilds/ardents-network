@@ -88,18 +88,59 @@ func (stream *Stream) joinFailedAttachment(records *attachmentRecords, deadline 
 	// A bound expires independently of a blocked physical join. Deny logical
 	// effects on time, but retain the actor until that exact join really returns.
 	defer func() { <-records.retired }()
+	stream.waitRecoveryBound(records, deadline, records.replaced, records.recoveryCause)
+}
+
+// An installed Reader still awaits peer confirmation. If both physical
+// actors are blocked in I/O, neither a parked call nor an actor can be relied
+// upon to observe expiry. Keep the original deadline across that gap.
+func (stream *Stream) watchConfirmationLocked(service *limitedService) {
+	s := service.ledger
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.flow.AwaitingConfirmation() {
+		return
+	}
+	deadline, cause := s.episode.Deadline(), s.loss
+	done := s.confirmation.subscribe()
+	stream.recoveryUsers.Go(func() {
+		stream.waitRecoveryBound(service.attachmentRecords, deadline, done, cause)
+	})
+}
+
+// The timer can race a successful handoff or an acknowledged generation.
+// Recheck its exact completion under the same lock as the handoff.
+func (stream *Stream) waitRecoveryBound(records *attachmentRecords, deadline time.Time, done <-chan struct{}, cause error) {
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	select {
 	case <-stream.ctx.Done():
-	case <-records.replaced:
+	case <-done:
 	case <-timer.C:
 		stream.mu.Lock()
-		if stream.records == records && !stream.closing {
-			stream.sealRetirementLocked(recoveryFailure(records.recoveryCause, errRecoveryExhausted))
+		defer stream.mu.Unlock()
+		if stream.records != records || stream.closing {
+			return
 		}
-		stream.mu.Unlock()
+		select {
+		case <-done:
+			return
+		default:
+			if service := stream.service; service != nil {
+				service.ledger.seal(errRecoveryExhausted)
+			}
+			stream.sealRetirementLocked(recoveryFailure(cause, errRecoveryExhausted))
+		}
 	}
+}
+
+// Both authenticated proposals reach this point only after joining the
+// previous generation and committing the original ledger and authority.
+func (stream *Stream) replaceRecordsLocked(previous, next *attachmentRecords) {
+	stream.records = next
+	close(previous.replaced)
+	stream.signalLocked()
+	stream.editionStartRecordsLocked(next)
 }
 
 func (proposal *initiatorReplacement) commit() (result error) {
@@ -153,16 +194,11 @@ func (proposal *initiatorReplacement) commit() (result error) {
 		stream.recipientRevision = proposal.attachment.binding.revision
 		// Logical provenance stays with the immutable original authentication;
 		// the new record owner retains this exact physical child through Close.
-		next := &attachmentRecords{generation: proposal.ticket.Generation(),
-			physical:   attachmentIO{owner: stream.owner, initiator: proposal.attachment, context: proposal.attachment.binding.attachment},
-			readerDone: make(chan struct{}), writerDone: make(chan struct{}), retired: make(chan struct{}), replaced: make(chan struct{})}
-		stream.records = next
+		next := newAttachmentRecords(proposal.ticket.Generation(), attachmentIO{owner: stream.owner, initiator: proposal.attachment, context: proposal.attachment.binding.attachment})
 		stream.initiatorProposal = nil
 		proposal.closed, proposal.transferred = true, true
-		close(proposal.previous.replaced)
 		proposal.cancel()
-		stream.signalLocked()
-		stream.editionStartRecordsLocked(next)
+		stream.replaceRecordsLocked(proposal.previous, next)
 		return nil
 	})
 }
@@ -226,16 +262,11 @@ func (proposal *PublisherReplacement) Commit() (result error) {
 			return err
 		}
 		stream.recipientRevision = proposal.revision
-		next := &attachmentRecords{generation: proposal.ticket.Generation(),
-			physical:   attachmentIO{owner: stream.owner, service: proposal.service, context: proposal.attachment},
-			readerDone: make(chan struct{}), writerDone: make(chan struct{}), retired: make(chan struct{}), replaced: make(chan struct{})}
-		stream.records = next
+		next := newAttachmentRecords(proposal.ticket.Generation(), attachmentIO{owner: stream.owner, service: proposal.service, context: proposal.attachment})
 		stream.publisherProposal = nil
 		proposal.transferred, proposal.closed = true, true
-		close(proposal.previous.replaced)
 		proposal.cancel() // Joined callbacks no longer interrupt the accepted TLS.
-		stream.signalLocked()
-		stream.editionStartRecordsLocked(next)
+		stream.replaceRecordsLocked(proposal.previous, next)
 		return nil
 	})
 }
