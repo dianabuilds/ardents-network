@@ -2692,10 +2692,12 @@ dead. Prefix, package, or count-based exceptions are not permitted.
 
 For the single S build, Windows excludes the installed Endpoint, Node JOIN
 receiver and worker activation. The registry separates those Windows-only
-production entries by owner. Each added entry is reachable in Linux production
-and the Windows test graph. The common fixture entries identify the managed
-terminal constructor used by routeprocess and the previous JOIN wire forms
-used by pairing and receiver tests. Neither native-tag test list grows.
+production entries by owner. Portable tests reach the shared pairing and
+record-writing mechanisms. The receiving JOIN constructor is exercised by the
+Unix Receiver tests, so it also has an exact Windows native-tag test entry.
+The Linux native-tag test allowlist remains empty. The common fixture entries
+include the managed terminal constructor, the previous JOIN wire forms and
+the pairing constructor used by fixtures with their own currentness checks.
 `TestInitialCapacityRetainsReturnsUntilJoin` exercises admission, refill and
 exactly-once returns on the portable pairing boundary.
 
@@ -4123,8 +4125,9 @@ Receiver retained-budget/physical-write oracles live with
 `join_failure_linux_test.go`. Portable pool/Joined mechanics remain portable.
 The exact Windows production deadcode closure documents portable functions
 behind the actual native selection/receiving-root composition. Every symbol
-remains reachable in Linux production, while test analysis on both platforms
-requires an empty unreachable-function set. This does not qualify Windows
+remains reachable in Linux production. The Windows test analysis matches
+its exact native-tag registry, while the Linux test analysis remains empty.
+The reachability result does not qualify Windows
 durable composition; the checker and its exact comparison are unchanged.
 
 ### Endpoint platform generation authentication
