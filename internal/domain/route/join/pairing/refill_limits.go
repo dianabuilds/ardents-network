@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 )
 
@@ -117,6 +118,9 @@ func (s *joinSide) completeLimitedRefill(ctx context.Context, peer *joinSide, re
 		}
 	}
 	s.limit = newLimit
+	// Leave this ADMIT charged. The original writer still debits the
+	// matching ACCEPT when it enters physical output.
+	s.transfer.cover.Protected = initialFloor + initialControl - initialSetupCost - (ardp.HeaderSize + 355)
 	s.transfer.accepting = true
 	s.signalLimits(peer)
 	peer.signalLimits(s)

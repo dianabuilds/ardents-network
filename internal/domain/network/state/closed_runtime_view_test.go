@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -381,6 +382,10 @@ func TestWaitingRuntimeObservationsReadOriginalFilesAfterAdmission(t *testing.T)
 	if _, err := owner.AcceptClosedProfile(raw); err != nil {
 		t.Fatal(err)
 	}
+	original, err := owner.CurrentRuntimeWitness()
+	if err != nil {
+		t.Fatal(err)
+	}
 	clock := owner.config.observe
 	path := filepath.Join(root, "closed-profile-"+owner.current.Snapshot.Generation+".bin")
 	synctest.Test(t, func(t *testing.T) {
@@ -397,18 +402,41 @@ func TestWaitingRuntimeObservationsReadOriginalFilesAfterAdmission(t *testing.T)
 			return clock()
 		}
 		observe := func(result chan<- error) {
-			_, err := owner.CurrentRuntimeWitness()
+			witness, err := owner.CurrentRuntimeWitness()
+			if err == nil && (!witness.SameOriginal(original) || witness.View().ObservedAt().IsZero()) {
+				err = errors.New("observation lost its original witness or observation time")
+			}
 			result <- err
 		}
 		leader := make(chan error, 1)
 		go observe(leader)
 		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		canceled := make(chan error, 1)
+		go func() {
+			_, err := owner.CurrentRuntimeContext(ctx)
+			canceled <- err
+		}()
+		synctest.Wait()
+		reused := owner.pendingRead
+		if reused == nil {
+			t.Fatal("observation did not queue behind the initial read")
+		}
+		originalDone := reused.done
+		cancel()
+		if err := <-canceled; !errors.Is(err, context.Canceled) {
+			t.Fatal("queued observation failed to withdraw", err)
+		}
 		const waiters = 5
 		group := make(chan error, waiters)
 		for range waiters {
 			go observe(group)
 		}
 		synctest.Wait()
+		if owner.pendingRead != reused || reused.done == originalDone {
+			t.Fatal("withdrawn round was not reused with a fresh completion signal")
+		}
 		close(first)
 		synctest.Wait()
 		if err := <-leader; err != nil {
@@ -434,7 +462,7 @@ func TestWaitingRuntimeObservationsReadOriginalFilesAfterAdmission(t *testing.T)
 		if err := <-late; err == nil {
 			t.Fatal("late request inherited another request's verified disk bytes")
 		}
-		if permits.Load() != waiters+2 || observations.Load() != 2 {
+		if permits.Load() != waiters+3 || observations.Load() != 2 {
 			t.Fatalf("permission checks %d, trusted-time samples %d", permits.Load(), observations.Load())
 		}
 	})

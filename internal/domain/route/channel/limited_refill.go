@@ -237,6 +237,11 @@ func (h *LimitedJoin) acceptRefill(raw []byte) error {
 func (h *LimitedJoin) installRefill() {
 	// Keep cumulative charges, including the response, and every promise.
 	h.limit += limitedIncrement
+	if !h.cover.ledger.sealed {
+		// Partition the new allowance for the next controls. Keep the
+		// completed exchange charged and existing obligations live.
+		h.cover.Protected = paidControlReserve + joinControl - limitedSetup - limitedAdmit - limitedAccept
+	}
 	h.refill.phase = refillIdle
 	h.signal()
 }

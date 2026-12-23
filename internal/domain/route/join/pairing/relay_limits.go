@@ -94,7 +94,10 @@ func (s *joinSide) limitRemaining() uint64 {
 // returning to a pump or writer. Dispatch of its result may be delayed
 // while another writer is between its two observations and admission.
 func (s *joinSide) checkLimited() error {
-	err := s.current()
+	return s.sealLimitedFailure(s.current())
+}
+
+func (s *joinSide) sealLimitedFailure(err error) error {
 	if err != nil {
 		p := s.pair
 		p.owner.mu.Lock()
@@ -290,11 +293,26 @@ func (s *joinSide) outputLimited(peer *joinSide, raw []byte) error {
 	return s.outputTurn(peer, raw)
 }
 
-func (s *joinSide) outputTurn(peer *joinSide, raw []byte) error {
-	if err := s.checkLimited(); err != nil {
-		return err
+// Check both original callers before observing their common receiving duty.
+// Output admission checks both callers again under the pair lock.
+func (s *joinSide) checkLimitedOutput(peer *joinSide) error {
+	if !s.sharedAuthority || !peer.sharedAuthority {
+		if err := s.checkLimited(); err != nil {
+			return err
+		}
+		return peer.checkLimited()
 	}
-	if err := peer.checkLimited(); err != nil {
+	if err := s.currentCaller(); err != nil {
+		return s.sealLimitedFailure(err)
+	}
+	if err := peer.currentCaller(); err != nil {
+		return s.sealLimitedFailure(err)
+	}
+	return s.sealLimitedFailure(s.pair.owner.authority.CheckJoinPair(s.hello, peer.hello))
+}
+
+func (s *joinSide) outputTurn(peer *joinSide, raw []byte) error {
+	if err := s.checkLimitedOutput(peer); err != nil {
 		return err
 	}
 	p := s.pair

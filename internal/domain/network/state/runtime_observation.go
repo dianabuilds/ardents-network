@@ -63,7 +63,12 @@ func (s *State) currentRuntimeWitness(ctx context.Context) (RuntimeWitness, erro
 	if s.readingProfile {
 		round := s.pendingRead
 		if round == nil {
-			round = &runtimeRound{done: make(chan struct{})}
+			round = s.spareRead
+			s.spareRead = nil
+			if round == nil {
+				round = new(runtimeRound)
+			}
+			round.done = make(chan struct{})
 			s.pendingRead = round
 		}
 		round.waiters++
@@ -75,6 +80,7 @@ func (s *State) currentRuntimeWitness(ctx context.Context) (RuntimeWitness, erro
 				round.waiters--
 				if round.waiters == 0 {
 					s.pendingRead = nil
+					s.recycleRuntimeRoundLocked(round)
 				}
 				s.runtimeMu.Unlock()
 				return RuntimeWitness{}, ctx.Err()
@@ -84,7 +90,14 @@ func (s *State) currentRuntimeWitness(ctx context.Context) (RuntimeWitness, erro
 			<-round.done
 		case <-round.done:
 		}
-		return round.witness, round.err
+		witness, err := round.witness, round.err
+		s.runtimeMu.Lock()
+		round.waiters--
+		if round.waiters == 0 {
+			s.recycleRuntimeRoundLocked(round)
+		}
+		s.runtimeMu.Unlock()
+		return witness, err
 	}
 	s.readingProfile = true
 	s.runtimeMu.Unlock()
@@ -97,10 +110,19 @@ func (s *State) currentRuntimeWitness(ctx context.Context) (RuntimeWitness, erro
 }
 
 type runtimeRound struct {
-	waiters int // runtimeMu, while pending
+	waiters int // runtimeMu, until every original waiter has left
 	done    chan struct{}
 	witness RuntimeWitness
 	err     error
+}
+
+// Either the last pending caller withdrew or the round completed and
+// its last admitted caller copied the result. Keep only one empty spare.
+func (s *State) recycleRuntimeRoundLocked(round *runtimeRound) {
+	if s.spareRead == nil {
+		*round = runtimeRound{}
+		s.spareRead = round
+	}
 }
 
 // Detachment admits exactly the remaining waiters and seals their round to

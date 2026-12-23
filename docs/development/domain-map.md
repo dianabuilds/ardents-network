@@ -1244,6 +1244,11 @@ Paired Source and Responder checks share one fresh observation when they have
 the same observation operation and original witness. Route checks each exact leg
 and retains its local refusal and retirement boundaries.
 
+The receiving JOIN Pairing uses one fresh original Authority observation to
+check both inner HELLOs when one Rendezvous output depends on both sides of
+the same Receiver. Both caller lifetimes and the paid relay admission remain
+with Pairing; previous observations confer no authority on the next effect.
+
 ### Dependency and information boundaries
 
 Keep production and test imports acyclic and exactly registered. A shared

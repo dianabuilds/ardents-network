@@ -1,6 +1,10 @@
 package transfer
 
-import "github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
+import (
+	"io"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
+)
 
 // RecordWrite is the state retained while the original actor writes one record.
 type RecordWrite struct {
@@ -17,7 +21,7 @@ type RecordWrite struct {
 
 // DataSnapshot belongs to one physical writer. Its borrowed Data is valid
 // until that writer begins another Data record or discards the snapshot.
-// State and the write tickets never retain the snapshot.
+// The snapshot stores Data in the payload span of its private wire envelope.
 type DataSnapshot struct {
 	record wire.Data
 	buffer []byte
@@ -29,6 +33,11 @@ func (snapshot *DataSnapshot) Discard() {
 	*snapshot = DataSnapshot{}
 }
 
+// WriteData uses the original snapshot through synchronous physical output.
+func (snapshot *DataSnapshot) WriteData(physical io.Writer, record wire.Record, dataLimit int) error {
+	return wire.WriteDataRecord(physical, record, dataLimit, &snapshot.buffer)
+}
+
 func (snapshot *DataSnapshot) copyData(generation, offset uint64, dataLimit int, first, second []byte) *wire.Data {
 	size := len(first) + len(second)
 	var record *wire.Data
@@ -37,11 +46,13 @@ func (snapshot *DataSnapshot) copyData(generation, offset uint64, dataLimit int,
 		record = new(wire.Data)
 		payload = make([]byte, size)
 	} else {
-		if len(snapshot.buffer) != dataLimit {
-			snapshot.buffer = make([]byte, dataLimit)
+		envelopeSize := wire.DataEnvelopeOverhead + dataLimit
+		if len(snapshot.buffer) != envelopeSize {
+			snapshot.buffer = make([]byte, envelopeSize)
 		}
 		record = &snapshot.record
-		payload = snapshot.buffer[:size:size]
+		body := snapshot.buffer[wire.DataEnvelopeOverhead:]
+		payload = body[:size:size]
 	}
 	copy(payload, first)
 	copy(payload[len(first):], second)

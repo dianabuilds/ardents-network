@@ -86,10 +86,10 @@ func retainJoinRoleStream(secured *tls.Conn) (net.Conn, error) {
 	return transport.RetainBoundedTLS(secured, framing.JoinPieceBytes)
 }
 
-func (r *Receiver) serveJoin(ctx context.Context, conn net.Conn, h ardp.Hello, limit uint64, check func() error, capacity *admissionRetirement, interruptIO func() error, refill pairing.Refill) error {
+func (r *Receiver) serveJoin(ctx context.Context, conn net.Conn, h ardp.Hello, limit uint64, capacity *admissionRetirement, interruptIO func() error, refill pairing.Refill) error {
 	if capacity == nil || capacity.joinProfile.initial == nil {
 		return errors.New("route JOIN initial capacity unavailable")
 	}
-	_, err := r.joins.ServeLimited(ctx, conn, h, limit, check, capacity.joinProfile.initial, interruptIO, refill)
+	_, err := r.joins.ServeLimited(ctx, conn, h, limit, nil, capacity.joinProfile.initial, interruptIO, refill)
 	return err
 }

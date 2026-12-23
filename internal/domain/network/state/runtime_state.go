@@ -21,6 +21,7 @@ type State struct {
 	runtimeMu           sync.Mutex
 	readingProfile      bool          // runtimeMu
 	pendingRead         *runtimeRound // runtimeMu; detached before physical I/O
+	spareRead           *runtimeRound // runtimeMu; empty, with no remaining readers
 	runtimeProfile      []byte        // used only by the active runtime observer
 	runtimeAdmission    *runtimeAdmission
 	verifiedProfile     *profileVerification

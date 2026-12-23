@@ -8,8 +8,21 @@ import (
 )
 
 func (l *Lane) readCreditDueLocked() bool {
-	return !l.closed && !l.handshake && !l.creditSealed && !l.s.stopped &&
-		!l.s.finishingRole && l.s.ctx.Err() == nil && (l.forwardingCreditDue || l.pendingCredit >= Window/2)
+	if l.closed || l.handshake || l.creditSealed || l.s.stopped ||
+		l.s.finishingRole || l.s.ctx.Err() != nil {
+		return false
+	}
+	if l.forwardingCreditDue {
+		return true
+	}
+	// A protected nested JOIN retains its original credit cadence and
+	// causal settlement while borrowing the same receive reservation.
+	if l.s.forwardingLane != l || l.s.joins.nestedLane(l) {
+		return l.pendingCredit >= Window/2
+	}
+	// An open direction gets a partial grant if a maximum BYTES body
+	// can no longer fit. Draining after EOF does not need that escape.
+	return l.pendingCredit >= Window || l.pendingCredit != 0 && !l.eof && l.grantedInputLocked() < ardp.MaximumBodySize
 }
 
 // A lane elects one writer for a burst of consumption. It owns no payload

@@ -655,11 +655,7 @@ func (a *limitedActors) readLoop(ctx context.Context) {
 }
 
 func (a *limitedActors) writeLoop(ctx context.Context) {
-	var envelope []byte
-	defer func() {
-		clear(envelope)
-		close(a.writerDone)
-	}()
+	defer close(a.writerDone)
 	dataLimit := wire.MaximumDataBytes
 	if a.continuous {
 		dataLimit = wire.MaximumContinuousDataBytes
@@ -681,7 +677,7 @@ func (a *limitedActors) writeLoop(ctx context.Context) {
 		if convErr != nil {
 			writeErr = convErr
 		} else if record.Data != nil {
-			writeErr = wire.WriteDataRecord(a.output, record, dataLimit, &envelope)
+			writeErr = w.WriteData(a.output, record, dataLimit)
 		} else if a.continuous {
 			writeErr = wire.WriteContinuousRecord(a.output, record)
 		} else {

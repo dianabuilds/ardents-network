@@ -13,9 +13,11 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/ardp"
 	framing "github.com/dianabuilds/ardents-network/internal/domain/route/channel"
 	"github.com/dianabuilds/ardents-network/internal/domain/route/join/pairing"
+	"github.com/dianabuilds/ardents-network/internal/domain/route/role"
 )
 
 // This fixture exercises the public receiving Pairing interface so the actual
@@ -427,4 +429,102 @@ func containsPhysicalWrite(err error) bool {
 		return containsPhysicalWrite(wrapped.Unwrap())
 	}
 	return false
+}
+
+// Use actual receiving Pairing, framing, HELLO validation and the output
+// writer. Supplied State facts only isolate the original observation count.
+func TestRendezvousOneFreshStatePerOutputAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		view := descriptorOuterView(t, now, "join-duty")
+		duty, err := view.RetainDuty([32]byte{1}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lost := errors.New("original Rendezvous State unavailable")
+		var calls, failOn atomic.Int32
+		r := &Receiver{config: ReceiverConfig{Authority: role.Authority{
+			Duty: duty, Profile: view.ProfileBinding(),
+			Current: func() (network.RuntimeView, error) {
+				if calls.Add(1) == failOn.Load() {
+					return network.RuntimeView{}, lost
+				}
+				return view, nil
+			},
+		}}}
+		r.joins = r.newJoinPairing()
+		budget := framing.NewBudget(262208)
+		var peers [2]net.Conn
+		var hellos [2]ardp.Hello
+		var results [2]chan error
+		for i := range peers {
+			hello, err := r.config.Authority.FreshHello(now.Add(time.Duration(i+1)*time.Minute), ardp.PurposeDataJoin, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hellos[i] = hello
+			local, remote := net.Pipe()
+			peers[i], results[i] = remote, make(chan error, 1)
+			defer remote.Close()
+			capacity := &admissionRetirement{}
+			capacity.joinProfile.initial, err = pairing.ReserveInitialCapacity(budget, 32<<20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := results[i]
+			go func() {
+				err := r.serveJoin(t.Context(), local, hello, 32<<20, capacity, nil, nil)
+				done <- errors.Join(err, releaseJoinAdmission(capacity))
+			}()
+			request := joinBoundsRequest(uint8(i+1), uint8(i+1))
+			request.ReceiveCredit = 0
+			body, err := ardp.EncodeInitialJoinRequest(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ardp.WriteFrame(remote, ardp.Frame{Kind: ardp.KindOperation, Lane: 1, Body: body}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i, peer := range peers {
+			result, err := ardp.ReadFrame(peer)
+			if err := errors.Join(err, ardp.CheckInitialJoinResult(result, [32]byte{uint8(i + 1)})); err != nil {
+				t.Fatal("receiving barrier failed", i, err)
+			}
+		}
+		synctest.Wait()
+		for i := range hellos {
+			invalid := hellos
+			invalid[i].RecipientDutyGeneration++
+			before := calls.Load()
+			if err := r.config.Authority.CheckJoinPair(invalid[0], invalid[1]); err == nil || calls.Load()-before != 1 {
+				t.Fatal("pair accepted a foreign duty or duplicated observation", i, err)
+			}
+		}
+
+		for sender := range peers {
+			before := calls.Load()
+			sendRelayFrame(t, peers[sender], 1, ardp.KindBytes, []byte("data"))
+			wantRelayFrame(t, peers[1-sender], 1, ardp.KindBytes, []byte("data"))
+			synctest.Wait()
+			// One ingress check, one shared output admission and one
+			// post-output check. Reverse traffic must also observe afresh.
+			if got := calls.Load() - before; got != 3 {
+				t.Fatalf("one relayed frame observed State %d times, want 3", got)
+			}
+		}
+
+		failOn.Store(calls.Load() + 2) // after input, at output admission
+		sendRelayFrame(t, peers[0], 1, ardp.KindBytes, []byte("refused"))
+		for i, peer := range peers {
+			var b [1]byte
+			if n, err := peer.Read(b[:]); n != 0 || err != io.EOF {
+				t.Fatal("output after loss of original authority", i, n, err)
+			}
+			if err := <-results[i]; !errors.Is(err, lost) {
+				t.Fatal("original refusal was lost", i, err)
+			}
+		}
+		assertRetainedBudget(t, budget, 262208, 0, 0)
+	})
 }

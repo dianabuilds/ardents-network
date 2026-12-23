@@ -181,7 +181,8 @@ func TestBorrowedDataUsesExactLimitAndFinishesWithOriginalOffsets(t *testing.T) 
 	}
 	first, ticket, err := state.BeginRecordWriteInto(limit, &snapshot)
 	if err != nil || first.Data == nil || len(first.Data.Payload) != limit ||
-		len(snapshot.buffer) != limit || cap(snapshot.buffer) != limit || !bytes.Equal(first.Data.Payload, payload[:limit]) {
+		len(snapshot.buffer) != limit+wire.DataEnvelopeOverhead || cap(snapshot.buffer) != limit+wire.DataEnvelopeOverhead ||
+		!bytes.Equal(first.Data.Payload, payload[:limit]) {
 		t.Fatal("snapshot did not use the exact original limit", err)
 	}
 	buffer := snapshot.buffer
@@ -194,7 +195,7 @@ func TestBorrowedDataUsesExactLimitAndFinishesWithOriginalOffsets(t *testing.T) 
 	}
 	tail, ticket, err := state.BeginRecordWriteInto(limit, &snapshot)
 	if err != nil || tail.Data == nil || tail.Data.Offset != limit || tail.Data.AttachmentGeneration != 1 ||
-		!bytes.Equal(tail.Data.Payload, payload[limit:]) || &tail.Data.Payload[0] != &buffer[0] || cap(tail.Data.Payload) != 13 {
+		!bytes.Equal(tail.Data.Payload, payload[limit:]) || &tail.Data.Payload[0] != &buffer[wire.DataEnvelopeOverhead] || cap(tail.Data.Payload) != 13 {
 		t.Fatal("partial tail used the wrong snapshot or physical offset", err)
 	}
 	if err := state.FinishRecordWrite(ticket, nil); err != nil {
@@ -212,7 +213,7 @@ func TestBorrowedDataUsesExactLimitAndFinishesWithOriginalOffsets(t *testing.T) 
 		t.Fatal(err)
 	}
 	snapshot.Discard()
-	if snapshot.buffer != nil || snapshot.record.Payload != nil || !bytes.Equal(buffer, make([]byte, limit)) ||
+	if snapshot.buffer != nil || snapshot.record.Payload != nil || !bytes.Equal(buffer, make([]byte, limit+wire.DataEnvelopeOverhead)) ||
 		string(owned.Data.Payload) != "owned" {
 		t.Fatal("discard retained the snapshot or changed the independently owned Data")
 	}

@@ -22,10 +22,11 @@ base. Only a completed Application read advances D. A validated contiguous
 suffix advances R. Only physical writer admission publishes L, including
 when completion becomes uncertain. A read or late grant wakes the writer
 without requiring reverse DATA. Only the peer's retained offset retires
-replay. The writer lazily allocates one private DATA snapshot per Attachment
-at the record cap (16 KiB or 48 KiB for continuous streams). A loan can be
-as short as one byte at L. An early ACK can release replay slots while I/O
-still owns the snapshot. Completion or abandonment after I/O clears the loan.
+replay. The writer lazily allocates one private DATA envelope per Attachment.
+Its payload span has the record cap (16 KiB or 48 KiB for continuous streams).
+A loan can be as short as one byte at L. An early ACK can release replay slots
+while I/O still owns the snapshot. Completion or abandonment after I/O clears
+the loan.
 Joined replacement and retirement clear and drop the entire buffer.
 
 Application input, Application output and the record writer subscribe
@@ -1149,12 +1150,12 @@ growth scratch. Neither a local sender sublimit nor the separately funded
 [JOIN offer](../adr/0139-expand-the-funded-data-join-receive-window.md)
 reduces this obligation. Payment and cumulative replay ACKs remain independent.
 
-Each physical writer lazily allocates its own Data snapshot and encoded
-envelope, bounded by that Attachment's Data limit and the same limit plus
-the wire envelope overhead. The snapshot copies the replay range under the
-Stream lock so an authenticated ACK can release and refill those slots during
-the physical write. Both buffers are cleared before the writer publishes its
-completion. The replay window reservation continues to belong to the Stream.
+Each physical writer lazily allocates its own Data snapshot in the wire
+envelope, bounded by that Attachment's Data limit plus the envelope overhead.
+The snapshot copies the replay range directly into its canonical payload span
+under the Stream lock. An authenticated ACK can release and refill those slots
+during the physical write. The writer clears the envelope before joined
+retirement. The replay window reservation continues to belong to the Stream.
 Diagnostics report unsent Application bytes and retained unconfirmed bytes
 independently.
 Read planning observes the available count. The sole copy into caller memory follows the final original-owner fences under

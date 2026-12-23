@@ -103,7 +103,9 @@ func Listen(ctx context.Context, config ReceiverConfig) (*Receiver, error) {
 	}
 	child, cancel := context.WithCancel(ctx)
 	r := &Receiver{config: config, ctx: child, cancel: cancel, connections: make(map[net.Conn]struct{}), done: make(chan struct{}), queues: framing.NewBudget(64 << 20), bootstrap: bootstrap.NewBudget()}
-	r.joins = r.newJoinPairing()
+	if joinDuty {
+		r.joins = r.newJoinPairing()
+	}
 	if issuerDuty || authorizationDuty {
 		r.issuerWork = make(chan struct{}, 1)
 		r.issuerWaiting = make(chan struct{}, 1)
@@ -563,7 +565,7 @@ func (r *Receiver) finishSession(s *framing.Session) error {
 // Both sides are still tracked until Serve returns. Keep the original result
 // and check each side's physical owner before either handler can leave.
 func (r *Receiver) newJoinPairing() *pairing.Pairing {
-	return pairing.NewPairing(func(err error) {
+	return pairing.NewReceivingPairing(r.config.Authority, func(err error) {
 		if err != nil {
 			r.recordWithPeerEvidence(err, r.frameEvidence(err))
 		}
@@ -870,7 +872,7 @@ func (r *Receiver) serveRole(ctx context.Context, conn net.Conn, outer *framing.
 		if outer == nil {
 			return errors.New("route JOIN original lane unavailable")
 		}
-		return r.serveJoin(ctx, conn, h, grant.Allowance().Bytes(), check, capacity, outer.InterruptIO, refill)
+		return r.serveJoin(ctx, conn, h, grant.Allowance().Bytes(), capacity, outer.InterruptIO, refill)
 	}
 	handlers := framing.Handlers{Relay: true, Open: func(ctx context.Context, l *framing.Lane, body []byte) error {
 		return r.forward(ctx, l, h, body, ardp.OrdinaryChild)

@@ -484,6 +484,13 @@ func (p *joinPair) finishRelay(sides [2]*joinSide, completed <-chan joinPumpResu
 		return
 	}
 	p.owner.mu.Lock()
+	if p.sealed {
+		p.owner.mu.Unlock()
+		p.stop(nil)
+		<-completed
+		p.joinRefills()
+		return
+	}
 	var cause error
 	if first.status != 0 {
 		cause = errors.New("route JOIN peer refused")

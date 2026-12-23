@@ -245,6 +245,7 @@ type InitialReceipt struct {
 // ServeInitial starts after the original role admission. It handles only
 // the initial pair and retires both connections at the local barrier.
 // The receiving runtime uses ServeLimited for the full exchange.
+// A nil check selects the authority bound by NewReceivingPairing.
 func (o *Pairing) ServeInitial(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error) (InitialReceipt, error) {
 	return o.serveLimits(ctx, conn, hello, limit, check, capacity, interruptIO, false, nil)
 }
@@ -252,6 +253,7 @@ func (o *Pairing) ServeInitial(ctx context.Context, conn net.Conn, hello ardp.He
 // ServeLimited keeps the original pair alive through data retirement.
 // Its optional single Refill is bound by the receiving owner to this exact
 // admitted stream. That owner retains reservations through physical return.
+// A nil check selects the authority bound by NewReceivingPairing.
 func (o *Pairing) ServeLimited(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error, refill Refill) (uint64, error) {
 	receipt, err := o.serveLimits(ctx, conn, hello, limit, check, capacity, interruptIO, true, refill)
 	return receipt.Charged, err
@@ -259,10 +261,18 @@ func (o *Pairing) ServeLimited(ctx context.Context, conn net.Conn, hello ardp.He
 
 func (o *Pairing) serveLimits(ctx context.Context, conn net.Conn, hello ardp.Hello, limit uint64, check func() error, capacity *InitialCapacity, interruptIO func() error, relay bool, refill Refill) (InitialReceipt, error) {
 	if o == nil || ctx == nil || conn == nil || hello.Purpose != ardp.PurposeDataJoin || hello.ProfileDigest == [32]byte{} ||
-		check == nil || limit < initialSetupCost+initialFloor || limit > 32<<20 || !capacity.take() {
+		(check == nil && o.authority == nil) || limit < initialSetupCost+initialFloor || limit > 32<<20 || !capacity.take() {
 		return InitialReceipt{}, errInitialCover
 	}
-	s := &joinSide{ctx: ctx, conn: conn, hello: hello, limit: limit, used: role.AdmissionWireBytes, check: check, interruptIO: interruptIO, refill: refill}
+	shared := check == nil
+	if shared {
+		check = func() error {
+			_, err := o.authority.Hello(hello, false)
+			return err
+		}
+	}
+	s := &joinSide{ctx: ctx, conn: conn, hello: hello, limit: limit, used: role.AdmissionWireBytes,
+		check: check, sharedAuthority: shared, interruptIO: interruptIO, refill: refill}
 	s.initial = true
 	if relay {
 		s.transfer = &limitRelay{wake: make(chan struct{}, 1)}

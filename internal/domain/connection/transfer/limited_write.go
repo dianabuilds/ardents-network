@@ -1,12 +1,25 @@
 package transfer
 
+import (
+	"io"
+
+	"github.com/dianabuilds/ardents-network/internal/domain/connection/wire"
+)
+
 // LimitedWrite lends a private snapshot to one physical writer through
 // Finish. A concurrent ACK may already have released the replay slots.
 type LimitedWrite struct {
-	Record  LimitedRecord
-	data    *dataWrite
-	control *terminalWrite
-	payload []byte
+	Record   LimitedRecord
+	data     *dataWrite
+	control  *terminalWrite
+	payload  []byte
+	envelope *[]byte
+}
+
+// WriteData encodes the selected Data into the original writer snapshot.
+// Its borrow ends at Finish, after the synchronous physical write returns.
+func (w *LimitedWrite) WriteData(physical io.Writer, record wire.Record, dataLimit int) error {
+	return wire.WriteDataRecord(physical, record, dataLimit, w.envelope)
 }
 
 // Admit is the physical writer fence. No caller may preview a record
@@ -39,7 +52,7 @@ func (f *LimitedFlow) Admit() (*LimitedWrite, error) {
 		if err != nil {
 			return nil, err
 		}
-		w = &LimitedWrite{Record: LimitedRecord{Data: data}, data: ticket, payload: data.Payload}
+		w = &LimitedWrite{Record: LimitedRecord{Data: data}, data: ticket, payload: data.Payload, envelope: &f.snapshot.buffer}
 		s.lastWasDataACK = false
 	default:
 		t, err := s.terminal.beginWrite(s.send.next, s.receive.next, 0)
@@ -61,6 +74,7 @@ func (f *LimitedFlow) Finish(w *LimitedWrite, physicalErr error) error {
 	f.active = nil
 	if w.data != nil {
 		clear(w.payload)
+		w.envelope = nil
 		_, err := f.state.send.finishWrite(w.data, physicalErr)
 		return err
 	}

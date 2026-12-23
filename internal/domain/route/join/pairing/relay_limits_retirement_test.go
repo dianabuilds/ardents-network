@@ -382,3 +382,36 @@ func TestJoinLimitReadyGrantPrecedesOppositeBody(t *testing.T) {
 		}
 	})
 }
+
+// The clean result has been delivered, while another original writer or
+// observer seals the pair before the terminal path can take its owner lock.
+func TestJoinTerminalRefusesASealBeforeTerminalAdmission(t *testing.T) {
+	p := &joinPair{owner: NewPairing(nil), stopped: make(chan struct{})}
+	for i := range p.sides {
+		local, remote := net.Pipe()
+		defer local.Close()
+		defer remote.Close()
+		p.sides[i] = &joinSide{pair: p, conn: local, ctx: t.Context(),
+			hello: ardp.Hello{Deadline: time.Now().Add(time.Minute)}}
+	}
+	completed := make(chan joinPumpResult)
+	finished := make(chan struct{})
+	writes := 0
+	p.owner.mu.Lock()
+	go func() {
+		p.finishRelay(p.sides, completed, func(*joinSide, byte) error {
+			writes++
+			return nil
+		})
+		close(finished)
+	}()
+	completed <- joinPumpResult{terminal: true}
+	retired := errors.New("original JOIN authority lost")
+	p.sealLocked(retired)
+	p.owner.mu.Unlock()
+	completed <- joinPumpResult{}
+	<-finished
+	if writes != 0 || !errors.Is(p.err, retired) {
+		t.Fatal("retired pair tried to send a clean terminal or lost its refusal", writes, p.err)
+	}
+}

@@ -30,6 +30,9 @@ func descriptorOuterView(t *testing.T, now time.Time, damage string) network.Run
 	var assignments []network.Assignment
 	for id := byte(1); id <= 3; id++ {
 		domain, subrole, name := uint8(2), uint8(5), "rendezvous"
+		if id == 1 && damage == "join-duty" {
+			subrole = 4
+		}
 		if id == 2 {
 			subrole = 6
 		}

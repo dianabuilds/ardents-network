@@ -139,18 +139,17 @@ func (stream *Stream) acceptRecordLocked(record wire.Record) error {
 	return nil
 }
 
-// attachmentRecordWriter owns the two private Data buffers for one physical
-// actor. The buffers never follow the logical Stream to a replacement.
+// attachmentRecordWriter lends one private Data envelope to one physical
+// actor. A replacement owns its own envelope.
 type attachmentRecordWriter struct {
 	snapshot   transfer.DataSnapshot
-	envelope   []byte
 	dataLimit  int
 	continuous bool
 }
 
 func (writer *attachmentRecordWriter) write(physical io.Writer, record wire.Record) error {
 	if record.Data != nil {
-		return wire.WriteDataRecord(physical, record, writer.dataLimit, &writer.envelope)
+		return writer.snapshot.WriteData(physical, record, writer.dataLimit)
 	}
 	if writer.continuous {
 		return wire.WriteContinuousRecord(physical, record)
@@ -160,8 +159,6 @@ func (writer *attachmentRecordWriter) write(physical io.Writer, record wire.Reco
 
 func (writer *attachmentRecordWriter) finish(records *attachmentRecords, result error) {
 	writer.snapshot.Discard()
-	clear(writer.envelope)
-	writer.envelope = nil
 	records.writerResult = result
 	close(records.writerDone)
 }

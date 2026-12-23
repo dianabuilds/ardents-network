@@ -99,14 +99,37 @@ func (a Authority) ObserveHello(h ardp.Hello, outer bool) (network.RuntimeView, 
 	if err != nil {
 		return network.RuntimeView{}, m, err
 	}
-	p := a.Profile
 	if h.Purpose == ardp.PurposeAuthorization && (outer || v.AuthorizationNodeID() != m.NodeID) {
 		return network.RuntimeView{}, network.Member{}, errors.New("authorization duty differs from current profile")
 	}
-	if h.NetworkID != p.Network || h.StateGeneration != p.Generation || h.StateDigest != p.EpochDigest || h.ProfileDigest != p.Digest || h.RecipientNodeID != m.NodeID || h.RecipientDutyGeneration != m.DutyGeneration || !time.Now().Before(h.Deadline) || h.Deadline.After(m.NotAfter()) || h.Deadline.After(p.NotAfter) || (outer && h.Purpose != ardp.PurposeForwarding) || (!outer && !route.PurposePermitsDuty(uint8(h.Purpose), m.RoleDomain, m.Subrole)) {
+	if !a.matchesHello(h, m, time.Now()) || (outer && h.Purpose != ardp.PurposeForwarding) ||
+		(!outer && !route.PurposePermitsDuty(uint8(h.Purpose), m.RoleDomain, m.Subrole)) {
 		return network.RuntimeView{}, network.Member{}, errors.New("route HELLO binding unavailable")
 	}
 	return v, m, nil
+}
+
+// CheckJoinPair observes the receiving duty once for the two original HELLOs
+// on the same Rendezvous output. Both sides keep their own binding and deadline.
+func (a Authority) CheckJoinPair(first, second ardp.Hello) error {
+	_, member, err := a.ObserveMember()
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if first.Purpose != ardp.PurposeDataJoin || second.Purpose != ardp.PurposeDataJoin ||
+		!route.PurposePermitsDuty(uint8(ardp.PurposeDataJoin), member.RoleDomain, member.Subrole) ||
+		!a.matchesHello(first, member, now) || !a.matchesHello(second, member, now) {
+		return errors.New("route JOIN HELLO binding unavailable")
+	}
+	return nil
+}
+
+func (a Authority) matchesHello(h ardp.Hello, member network.Member, now time.Time) bool {
+	p := a.Profile
+	return h.NetworkID == p.Network && h.StateGeneration == p.Generation && h.StateDigest == p.EpochDigest &&
+		h.ProfileDigest == p.Digest && h.RecipientNodeID == member.NodeID && h.RecipientDutyGeneration == member.DutyGeneration &&
+		now.Before(h.Deadline) && !h.Deadline.After(member.NotAfter()) && !h.Deadline.After(p.NotAfter)
 }
 
 // Conflicting applies Route's participant exclusion to Network member facts.

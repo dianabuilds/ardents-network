@@ -195,6 +195,12 @@ between these checks. Framing still repeats the full check at each required
 boundary on both sides of I/O; a completed observation cannot authorize a later
 effect. Introduction and other role observation brackets remain separate.
 
+The paid Rendezvous writer also uses one fresh observation to validate both
+original inner HELLOs for one selected output when both were bound by the
+same receiving Authority. Each side keeps its own duty binding, Purpose,
+caller and deadline. The pair rechecks both callers under its admission lock.
+Ingress, later output and post-write checks still observe State afresh.
+
 Each side authenticates fresh exact-recipient terminal TLS through its original
 prefix and presents genuine class-2 stock. Admission durably marks holder
 presentation and receiving spend; Hosting capacity and Route frame/child
@@ -251,6 +257,15 @@ The acquisition publishes its refill attempt under the JOIN selection lock
 before starting work. If a reader started a different attempt while a payload
 writer was preparing or waiting, the writer returns the turn without charging
 and rejoins funding outside that lock.
+
+A confirmed JOIN refill sets aside control coverage from the added paid
+allowance on the original side. The receiving side keeps the ADMIT debit
+and the writer charges ACCEPT at selection. The holder restores coverage
+after the original ADMIT completes and its matching ACCEPT is validated.
+Both preserve the setup and exchange charges, outstanding feedback slots,
+positions and deadline. The protected termination floor and both parent
+accounts keep their existing rules. A terminal seal prevents the holder
+from restoring coverage.
 
 While a refill is pending, outgoing JOIN payload must leave the original
 control reserve plus room for each outstanding byte of peer credit in a
@@ -354,6 +369,9 @@ Once a side's final output is selected, the relay owns its result through
 joined close. A holder retiring on receipt cannot truncate the other side's
 pending terminal. Each terminal write still checks its own side's original
 currentness and deadline, and a failed write prevents further terminal output.
+If the pair is already sealed when the relay admits the terminal, it retains
+that seal, interrupts both sides and joins the other pump and refill work.
+The earlier seal blocks terminal output even if a clean result arrived first.
 A receiving CLOSE interrupts payload and input immediately; a
 first peer CLOSE received during local lane retirement also cancels any local
 CLOSE that has not entered physical output. Its original status is retained;

@@ -177,12 +177,11 @@ func (leg Leg) RendezvousDuty(view network.RuntimeView, node [32]byte, generatio
 	if err != nil || byKey.NodeID != member.NodeID {
 		return network.RetainedDuty{}, errors.Join(errors.New("rendezvous key ambiguous"), err)
 	}
-	known := append(append([]route.Member(nil), leg.known...), excluded...)
-	known = append(known, rendezvousPeer(leg.EntryMember), rendezvousPeer(leg.InteriorMember))
-	for _, peer := range known {
-		if route.Conflict(rendezvousPeer(member), peer) {
-			return network.RetainedDuty{}, errors.New("rendezvous conflicts with known participant")
-		}
+	identity := rendezvousPeer(member)
+	conflicts := func(peer route.Member) bool { return route.Conflict(identity, peer) }
+	if slices.ContainsFunc(leg.known, conflicts) || slices.ContainsFunc(excluded, conflicts) ||
+		conflicts(rendezvousPeer(leg.EntryMember)) || conflicts(rendezvousPeer(leg.InteriorMember)) {
+		return network.RetainedDuty{}, errors.New("rendezvous conflicts with known participant")
 	}
 	return view.RetainDuty(member.NodeID, view.ObservedAt())
 }

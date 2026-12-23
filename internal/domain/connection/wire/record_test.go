@@ -500,6 +500,14 @@ func TestBorrowedDataEnvelopeIsCanonicalAtOriginalLimits(t *testing.T) {
 					cap(envelope) != limit+DataEnvelopeOverhead || len(old) != 0 && &envelope[0] != &old[0] {
 					t.Fatal("borrowed envelope changed canonical bytes, capacity or reuse")
 				}
+				physical.Reset()
+				original := &envelope[0]
+				record.Data.Payload = envelope[DataEnvelopeOverhead:][:size:size]
+				copy(record.Data.Payload, payload)
+				if err := WriteDataRecord(&physical, record, limit, &envelope); err != nil ||
+					!bytes.Equal(physical.Bytes(), want) || &envelope[0] != original {
+					t.Fatal("in-place snapshot changed canonical bytes or replaced the envelope", err)
+				}
 			}
 		})
 	}

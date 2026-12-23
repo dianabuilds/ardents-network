@@ -224,6 +224,8 @@ request cannot force Publisher Entry/Interior resampling. The closed duty
 partition makes a Rendezvous candidate ineligible to be a Publisher Entry.
 A fresh Connection always has a new join secret and terminal channel.
 A Node may host other Connections; completed Rendezvous state is never reused.
+Exact-duty validation checks exclusions in their existing lists, together
+with the original Entry and Interior, without building a combined list.
 
 The inspected Endpoint client currently requires a unique current terminal
 duty and refuses multiple matching assignments; it does not implement the
@@ -653,9 +655,14 @@ CREDIT is granted only after bytes leave that queue for the actual consumer.
 Prefix queues total at most 4 MiB; complete Node queues remain within the
 admission owner's 64 MiB ceiling.
 Consumption accumulates a CREDIT batch until at least 32 KiB have been
-consumed. Each frame returns at most 64 KiB. The consuming read can return
-already admitted bytes while the lane's writer returns the grant. At most one
-grant per lane leaves the pending counter at a time. The peer retains the
+consumed. A Forwarding or data JOIN child borrowing the expanded receive
+reservation batches 64 KiB outside protected nested JOIN accounting.
+Protected nested JOIN keeps its 32 KiB cadence. For the 64 KiB batch,
+any pending grant is eligible immediately when the advertised remainder
+cannot hold a maximum BYTES body and the input direction remains open.
+Each frame returns at most 64 KiB.
+The consuming read can return already admitted bytes while the lane's writer
+returns the grant. At most one grant per lane leaves the pending counter at a time. The peer retains the
 unspent part of its original window while the batch accumulates, so batching
 needs no timer or background reader. Consumed and queued-but-unemitted credit
 cannot authorize additional incoming bytes. The grant becomes usable only

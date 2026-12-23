@@ -49,6 +49,89 @@ type creditBatchConn struct {
 	creditBytes atomic.Uint32
 }
 
+func TestExpandedForwardingCreditBatchesUntilPeerNeedsMore(t *testing.T) {
+	lane := &Lane{
+		s: &Session{ctx: t.Context()}, forwardingChild: true,
+		receiveWindow: ardp.ForwardingWindow, receive: ardp.ForwardingWindow,
+	}
+	lane.s.forwardingLane = lane
+	lane.pendingCredit = Window / 2
+	if lane.readCreditDueLocked() {
+		t.Fatal("expanded Forwarding window returned its old half-window grant")
+	}
+	lane.pendingCredit = Window
+	if !lane.readCreditDueLocked() {
+		t.Fatal("full grant was held")
+	}
+	lane.pendingCredit, lane.receive = 1, ardp.MaximumBodySize+1
+	if lane.readCreditDueLocked() {
+		t.Fatal("returned a partial grant while a maximum body still fits")
+	}
+	lane.receive--
+	if !lane.readCreditDueLocked() {
+		t.Fatal("peer could no longer send a maximum body and the grant was held")
+	}
+	lane.pendingCredit = 0
+	if lane.readCreditDueLocked() {
+		t.Fatal("selected an empty grant")
+	}
+	lane.s.forwardingLane = nil
+	lane.pendingCredit = Window / 2
+	if !lane.readCreditDueLocked() {
+		t.Fatal("ordinary lane lost its original batching threshold")
+	}
+}
+
+func TestExpandedForwardingDrainDoesNotSendPartialCreditAfterEOF(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer peer.Close()
+		observed := &creditBatchConn{Conn: local}
+		end := time.Now().Add(time.Minute).UTC().Truncate(time.Second)
+		budget := NewBudget(4 << 20)
+		reserve, err := budget.ReserveForwardingReceive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := Prepare(t.Context(), observed, end, 1<<20, nil, false, budget, Handlers{})
+		defer session.Close()
+		if err := session.UseForwardingReceive(reserve); err != nil {
+			t.Fatal(err)
+		}
+		lane, err := session.newChildLocked(1, ardp.EncodeOpen(ardp.Open{
+			RecipientNodeID: [32]byte{1}, RecipientDutyGeneration: 1, Purpose: uint8(ardp.PurposeDataJoin), Deadline: end,
+		}, false))
+		if err != nil || session.forwardingLane != lane {
+			t.Fatal("funded lane unavailable", err)
+		}
+		session.Start()
+		if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindBytes, Lane: 1, Body: []byte("tail")}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ardp.WriteFrame(peer, ardp.Frame{Kind: ardp.KindEOF, Lane: 1}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		var single [1]byte
+		for _, want := range []byte("tail") {
+			n, err := lane.Read(single[:])
+			if err != nil || n != 1 || single[0] != want {
+				t.Fatal("invalid drain", n, single[0], err)
+			}
+			synctest.Wait()
+		}
+		if n, err := lane.Read(single[:]); n != 0 || err != io.EOF {
+			t.Fatal("missing EOF after draining", n, err)
+		}
+		if observed.credits.Load() != 0 {
+			t.Fatal("draining sent a CREDIT on the ended direction")
+		}
+		if err := session.Close(); err != nil || budget.used != 0 {
+			t.Fatal("drain retained the reserved window", err, budget.used)
+		}
+	})
+}
+
 func (c *creditBatchConn) Write(raw []byte) (int, error) {
 	if len(raw) == ardp.HeaderSize+4 && raw[6] == ardp.KindCredit {
 		c.credits.Add(1)

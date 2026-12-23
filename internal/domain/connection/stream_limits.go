@@ -462,8 +462,6 @@ func (service *limitedService) readEndedClean(ctx context.Context, ticket *recor
 func (service *limitedService) writeLoop(ctx context.Context) {
 	defer close(service.writerDone)
 	stream := service.stream
-	var envelope []byte
-	defer func() { clear(envelope) }()
 	dataLimit := wire.MaximumDataBytes
 	if stream.continuous {
 		dataLimit = wire.MaximumContinuousDataBytes
@@ -515,7 +513,7 @@ func (service *limitedService) writeLoop(ctx context.Context) {
 			}
 			if writeErr == nil {
 				if record.Data != nil {
-					writeErr = wire.WriteDataRecord(service.physical, record, dataLimit, &envelope)
+					writeErr = w.WriteData(service.physical, record, dataLimit)
 				} else if stream.continuous {
 					writeErr = wire.WriteContinuousRecord(service.physical, record)
 				} else {

@@ -50,9 +50,10 @@ func (c *Capacity) Release() {
 // sides until their readers and writers have returned. No Admission rule or
 // shared Grant moves into this owner.
 type Pairing struct {
-	mu      sync.Mutex
-	entries map[[32]byte]*joinPair
-	record  func(error)
+	mu        sync.Mutex
+	entries   map[[32]byte]*joinPair
+	record    func(error)
+	authority *role.Authority
 }
 
 type joinPair struct {
@@ -86,6 +87,9 @@ type joinSide struct {
 	limit, used  uint64
 	credit       uint32
 	eof          bool
+
+	sharedAuthority bool
+
 	closeOnce    sync.Once
 	closeErr     error
 	physicalErr  error
@@ -103,6 +107,12 @@ type Refill func(ctx context.Context, remaining uint64, token []byte) (uint64, e
 // call back into this Pairing. Construction acquires no resources or authority.
 func NewPairing(record func(error)) *Pairing {
 	return &Pairing{record: record}
+}
+
+// NewReceivingPairing binds the original receiving duty. Sides served
+// through this authority can share the fresh observation for one output.
+func NewReceivingPairing(authority role.Authority, record func(error)) *Pairing {
+	return &Pairing{record: record, authority: &authority}
 }
 
 // Serve owns conn after valid preparation until both sides' physical work joins.

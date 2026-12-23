@@ -548,6 +548,9 @@ serializes withdrawal and admission under the queue lock and drops a round
 when its last waiter withdraws. Once admitted, each caller retains its State
 read lock until the physical read completes. An uncontended caller reads directly. During contention one
 State worker drains successive queued rounds and exits when the queue is empty.
+State may reuse one empty round after its last caller has copied the result
+or withdrawn before admission. Each reuse has a fresh completion signal and
+retains no profile, observation or refusal from the previous round.
 Sequential observations always reread disk. Each immutable `RuntimeView`
 has its own observation time on a single copy of the bound membership.
 Views share immutable member records and indexes. State compares the verified

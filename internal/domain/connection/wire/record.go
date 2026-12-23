@@ -38,8 +38,9 @@ func WriteContinuousRecord(writer io.Writer, record Record) error {
 }
 
 // WriteDataRecord emits canonical Data using the original writer's private
-// envelope buffer. The payload must be independent of the envelope. The
-// buffer is used through the synchronous Write and can then be reused.
+// envelope buffer. Supply independent payload bytes or the exact canonical
+// payload span of that buffer.
+// The buffer is used through the synchronous Write and can then be reused.
 func WriteDataRecord(writer io.Writer, record Record, dataLimit int, envelope *[]byte) error {
 	if record.Data == nil || dataLimit <= 0 || dataLimit > MaximumContinuousDataBytes {
 		return errors.New("native Data is invalid")
@@ -286,7 +287,9 @@ func appendRecordPayload(record Record, kind byte, dst []byte) {
 		binary.BigEndian.PutUint64(dst[0:8], value.AttachmentGeneration)
 		binary.BigEndian.PutUint64(dst[8:16], value.Offset)
 		binary.BigEndian.PutUint16(dst[16:18], uint16(len(value.Payload)))
-		copy(dst[18:], value.Payload)
+		if &dst[18] != &value.Payload[0] {
+			copy(dst[18:], value.Payload)
+		}
 	case kindAcknowledgement:
 		appendAcknowledgementPayload(dst, record.Acknowledgement)
 	case kindTerminal:

@@ -90,8 +90,10 @@ func TestAttachmentWriterKeepsWrappedDataAcrossInflightACK(t *testing.T) {
 		releaseWrite := sync.OnceFunc(func() { close(release) })
 		defer releaseWrite()
 		physicalResult := make(chan error, 1)
+		var envelope []byte
 		go func() {
 			physicalResult <- writer.write(recordWriterFunc(func(p []byte) (int, error) {
+				envelope = p
 				close(entered)
 				<-release
 				if !bytes.Equal(p, canonical.Bytes()) {
@@ -101,7 +103,9 @@ func TestAttachmentWriterKeepsWrappedDataAcrossInflightACK(t *testing.T) {
 			}), first)
 		}()
 		<-entered
-		envelope := writer.envelope
+		if &envelope[wire.DataEnvelopeOverhead] != &snapshot[0] {
+			t.Fatal("writer copied the snapshot into a separate envelope")
+		}
 		ack(start + block)
 		queue(next) // overwrites both ranges just released by the in-flight ACK
 		if !bytes.Equal(snapshot, pending[:block]) {
@@ -227,7 +231,10 @@ func TestAttachmentWriterClearsDataWhenOriginalFinishRefuses(t *testing.T) {
 				cause := errors.New("original caller canceled")
 				var envelope []byte
 				writeErr := writer.write(recordWriterFunc(func(p []byte) (int, error) {
-					envelope = writer.envelope
+					envelope = p
+					if &p[wire.DataEnvelopeOverhead] != &snapshot[0] {
+						t.Error("writer copied the snapshot before the refused Finish")
+					}
 					if name == "caller canceled" {
 						cancelCaller(cause)
 					} else {

@@ -297,10 +297,10 @@ func TestJoinLimitRefillCycle(t *testing.T) {
 					cycles[i] = startCycleFunding(i, int(limits[i]), &funding)
 				}
 				p, q, legs := openLimitPair(t, limits, funding)
-				driveRefillCycles(t, p, legs, cycles, limits, 9<<20, first)
+				driveRefillCycles(t, p, legs, cycles, limits, 64<<20, first)
 				for i := range 2 {
-					if cycles[i].spends < 2 || len(legs[i].holder.kinds(2)) < 2 || len(legs[i].relay.kinds(5)) < 2 {
-						t.Fatal("expected at least two sequential refills", i, cycles[i].spends)
+					if cycles[i].spends < 4 {
+						t.Fatal("expected at least four sequential refills", i, cycles[i].spends)
 					}
 					if len(legs[i].holder.kinds(14)) <= 12 || len(legs[i].relay.kinds(15)) <= 12 {
 						t.Fatal("expected more than twelve controls with reuse", i,
