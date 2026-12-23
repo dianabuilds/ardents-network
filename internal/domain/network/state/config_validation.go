@@ -61,6 +61,12 @@ func validateConfig(input Config) (result config, returned error) {
 		authorities[id] = append(ed25519.PublicKey(nil), public...)
 	}
 	initial := clock().UTC()
+	// Start projection after the sample. Its provider may have waited
+	// before reading the clock, which must not advance an opening bound.
+	origin := time.Now()
+	if initial.IsZero() {
+		return config{}, errClockUncertain
+	}
 	if input.Source.VerificationClock != nil {
 		return config{}, errors.New("source verification clock is owned by Network State")
 	}
@@ -102,7 +108,7 @@ func validateConfig(input Config) (result config, returned error) {
 		source: sourcePlan, fetchSourceOperation: sourcePlan.Fetch, sourceInfo: sourceInfo, observation: input.ClockObservation.UTC(), observe: observe,
 		automatic: input.AutomaticRefreshInterval, initialRefreshFirst: input.InitialRefreshBeforeAutomatic, permitWork: input.PermitWork,
 		localRoles: localRoles,
-		anchorWall: initial, anchorMono: time.Now(),
+		anchorWall: initial, anchorMono: origin,
 	}
 	if resolved.automatic < 0 || resolved.automatic > time.Minute || resolved.automatic > 0 && resolved.automatic < 100*time.Millisecond {
 		return config{}, errors.New("automatic refresh interval is invalid")

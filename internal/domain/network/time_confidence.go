@@ -25,10 +25,13 @@ func (observation TrustedTime) Instant() time.Time { return observation.instant 
 // a small wall-clock correction is tolerated. No I/O or clock is sampled here.
 func ConfirmTime(evidence ClockEvidence, floor int64) (TrustedTime, error) {
 	now := evidence.Wall.UTC()
+	if now.IsZero() {
+		return TrustedTime{}, ErrClockUncertain
+	}
 	if evidence.Monotonic.After(now) {
 		now = evidence.Monotonic.UTC()
 	}
-	if now.IsZero() || evidence.Independent.IsZero() || now.Sub(evidence.Independent).Abs() > 2*time.Second {
+	if evidence.Independent.IsZero() || now.Sub(evidence.Independent).Abs() > 2*time.Second {
 		return TrustedTime{}, ErrClockUncertain
 	}
 	if now.Unix()+2 < floor {
@@ -36,6 +39,11 @@ func ConfirmTime(evidence ClockEvidence, floor int64) (TrustedTime, error) {
 	}
 	if now.Unix() < floor {
 		now = time.Unix(floor, 0).UTC()
+		// The retained lower bound cannot turn two individually tolerated
+		// corrections into a result outside the confidence window.
+		if now.Sub(evidence.Independent) > 2*time.Second {
+			return TrustedTime{}, ErrClockUncertain
+		}
 	}
 	return TrustedTime{instant: now}, nil
 }

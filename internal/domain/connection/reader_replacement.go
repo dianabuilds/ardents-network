@@ -199,7 +199,7 @@ func (stream *Stream) prepareInitiatorReplacement(records *attachmentRecords) (_
 func (proposal *initiatorReplacement) check() error {
 	stream := proposal.stream
 	return stream.commit(func() error {
-		if proposal.closed || stream.initiatorProposal != proposal || !stream.editionRecoveryOwnsLocked(proposal.ticket) || !time.Now().Before(proposal.ticket.Deadline()) {
+		if proposal.closed || stream.initiatorProposal != proposal || stream.proposalDeadlineLocked(proposal.ticket, time.Now()).IsZero() {
 			return errRecoveryExhausted
 		}
 		return proposal.ctx.Err()
@@ -288,7 +288,13 @@ func (source *InitiatorSource) openReplacement(proposal *initiatorReplacement) (
 		defer close(proposal.interruptionDone)
 		_ = acquisition.Close()
 	})
-	lookupEnd := proposal.ticket.Deadline().UTC().Truncate(time.Second)
+	proposal.stream.mu.Lock()
+	now := time.Now()
+	lookupEnd := proposal.stream.proposalDeadlineLocked(proposal.ticket, now).Truncate(time.Second)
+	proposal.stream.mu.Unlock()
+	if !now.Before(lookupEnd) {
+		return nil, nil, errRecoveryExhausted
+	}
 	candidate, err := handle.LookupDescriptor(proposal.ctx, lookupEnd, source.target, source.config.History, source.config.Exclusions)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connection replacement Descriptor lookup: %w", err)

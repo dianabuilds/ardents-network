@@ -230,7 +230,26 @@ func sourceTLSLeafKeyDigest(t *testing.T, certificate tls.Certificate) [32]byte 
 	return digest
 }
 
+func TestSourceTLSRequiresLiveVerificationTime(t *testing.T) {
+	// The certificate deliberately covers the host time. An absent
+	// verification instant must not silently fall back to that clock.
+	now := time.Now().UTC().Truncate(time.Second)
+	fixture := newSourceTLSFixture(t, now)
+	if clientErr, serverErr := fixture.handshakeAt(t, now, now); clientErr != nil || serverErr != nil {
+		t.Fatal("valid control", clientErr, serverErr)
+	}
+	clientErr, _ := fixture.handshakeAt(t, time.Time{}, now)
+	sourceTLSCertificateExpired(t, clientErr)
+	_, serverErr := fixture.handshakeAt(t, now, time.Time{})
+	sourceTLSCertificateExpired(t, serverErr)
+}
+
 func (fixture *sourceTLSFixture) handshake(t *testing.T, now time.Time) (clientErr, serverErr error) {
+	t.Helper()
+	return fixture.handshakeAt(t, now, now)
+}
+
+func (fixture *sourceTLSFixture) handshakeAt(t *testing.T, clientAt, serverAt time.Time) (clientErr, serverErr error) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -238,10 +257,9 @@ func (fixture *sourceTLSFixture) handshake(t *testing.T, now time.Time) (clientE
 	}
 	defer listener.Close()
 	serverConfig := serverTLSConfig(server{certificate: fixture.server, clientRoots: fixture.authority.pool,
-		clientDigests: map[[32]byte]bool{fixture.clientPin: true}})
+		clientDigests: map[[32]byte]bool{fixture.clientPin: true}, clock: func() time.Time { return serverAt }})
 	clientConfig := clientTLSConfig(client{address: listener.Addr().String(), serverName: fixture.serverName,
-		roots: fixture.authority.pool, leafKeyDigest: fixture.serverPin, certificate: fixture.client})
-	serverConfig.Time, clientConfig.Time = func() time.Time { return now }, func() time.Time { return now }
+		roots: fixture.authority.pool, leafKeyDigest: fixture.serverPin, certificate: fixture.client, clock: func() time.Time { return clientAt }})
 	serverContext, cancelServer := context.WithTimeout(t.Context(), time.Second)
 	defer cancelServer()
 

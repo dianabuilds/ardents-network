@@ -33,11 +33,11 @@ func TestRecoveryLossStartsDeadlineBeforeProposal(t *testing.T) {
 	if err != nil || !ticket.deadline.Equal(want) || ticket.Generation() != 2 {
 		t.Fatalf("delayed proposal renewed the loss deadline: %+v %v", ticket, err)
 	}
-	if err := episode.Commit(ticket, want); !errors.Is(err, ErrRecoveryExhausted) || ticket.consumed {
-		t.Fatalf("waiting deadline admitted a late commit: %v", err)
-	}
 	if !episode.CanRetry(want.Add(-time.Nanosecond)) || episode.CanRetry(want) {
 		t.Fatal("retry budget did not preserve the exact deadline boundary")
+	}
+	if err := episode.Commit(ticket, want); !errors.Is(err, ErrRecoveryExhausted) || ticket.consumed {
+		t.Fatalf("waiting deadline admitted a late commit: %v", err)
 	}
 }
 

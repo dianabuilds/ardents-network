@@ -133,6 +133,13 @@ signed Epoch/profile/Records and owns all runtime currentness and floors.
   continuity and independent clock evidence. Network owns the two-second
   confidence bound and persisted whole-second floor. It never lowers that
   floor to accommodate a clock correction. The application owns sampling.
+  A missing verification instant refuses opening or observation. Applying
+  the floor must still leave the result within two seconds of the independent
+  sample. A correction cannot consume that tolerance twice.
+  Diagnostic `Current` retains the accepted digest and reports
+  `clock-uncertain` when corroboration fails, including offline. A retained
+  conflict takes precedence. There is no second calendar read to infer
+  freshness. A diagnostic snapshot grants no work.
   Honest limitation: the default file-mtime clock observer is stamped by the
   same local kernel realtime clock as the wall sample, so its two-second
   agreement check detects rollback and staleness but is liveness-only against
@@ -177,8 +184,17 @@ owns the separate transport ALPN.
 `CurrentRuntime` is the sole member-authority observation. The separate
 `Current` Snapshot reports intake and finite-Source diagnostics and the local
 Source exclusion identity; it has no member inventory or Node lifecycle view.
-`AcceptClosedProfile` returns a `ProfileReceipt` containing committed identity,
-not permission to work. `RetainedDuty` contains exact identity and intervals;
+`AcceptClosedProfile` returns a `ProfileReceipt` containing committed identity.
+Before accepting or acknowledging an exact repeat, State confirms time
+against the retained floor after verification and the history read. It
+checks the signed profile and Epoch through that sample's elapsed time.
+Loss of confirmation refuses the receipt and retires outstanding local
+handoffs. This includes an initial clock sample outside the original
+admission's signed window even when verification rejects a repeat early.
+Malformed input alone cannot retire a current admission.
+An already authenticated conflicting digest still reaches durable
+history. The receipt alone grants no work.
+`RetainedDuty` contains exact identity and intervals;
 caller-declared freshness/conflict/presence flags do not grant authority.
 
 State retains one binding of exact signed profile bytes to the original
@@ -561,7 +577,14 @@ profile's verified digest. Any different bytes require signature verification.
 The witness cannot replace fresh reads, authenticate copied
 facts, renew a deadline or grant an operation. Its local `CheckCommit` compares
 the exact profile and an atomic retirement projection without storage I/O,
-callbacks or acquisition of the State mutex. Close, unsafe retirement,
+callbacks or acquisition of the State mutex. State captures a local origin
+after the durable read and before the clock samples. It advances the confirmed
+instant for refusal by the greater of elapsed monotonic time and the change
+in the local calendar. This includes sampling and verification latency.
+The host's absolute date never replaces the confirmed instant at handoff.
+An expired projection retires the original admission. A simultaneous loss of
+both elapsed measurements still needs independent continuity evidence.
+Close, unsafe retirement,
 authenticated profile/conflict or active-generation change, and a failed full
 observation invalidate existing witnesses synchronously. A later successful
 observation cannot revive an invalidated original witness. An exact repeated
@@ -665,6 +688,13 @@ join. That response is private local unaccepted evidence, not a Plan, State
 observation, independent-family claim or two-source acquisition. New State's
 ordinary acquisition rule still requires two fully declared distinct families;
 inspection creates no second Source or accepting fallback.
+
+Both Source TLS roles require a nonzero verification instant. Go treats a
+missing TLS clock or a zero X.509 reference as permission to read host time.
+The TLS time hook cannot return an error. On missing evidence the adapter
+returns a rejection value beyond every encodable certificate validity end
+so normal chain verification fails. That value never becomes a Network
+observation, changes the OS clock or enters durable history.
 
 `ardents-next source serve <plan>` consumes State's existing serving configuration,
 Current/Wait/Close and PermitWork with the original caller lifetime.

@@ -162,7 +162,7 @@ func (proposal *initiatorReplacement) commit() (result error) {
 		source.mu.Lock()
 		defer source.mu.Unlock()
 		if proposal.closed || proposal.transferred || proposal.failure != nil || stream.initiatorProposal != proposal ||
-			stream.records != proposal.previous || !stream.editionRecoveryOwnsLocked(proposal.ticket) ||
+			stream.records != proposal.previous ||
 			stream.closing || stream.ctx.Err() != nil || source.owner != stream.owner || source.stream != stream ||
 			proposal.attachment.binding.revision < stream.recipientRevision || !stream.editionCanReplaceLocked() {
 			return errIntegrity
@@ -173,7 +173,7 @@ func (proposal *initiatorReplacement) commit() (result error) {
 			return errIntegrity
 		}
 		now := time.Now()
-		if !now.Before(proposal.ticket.Deadline()) || !now.Before(proposal.attachment.binding.expires) || !now.Before(proposal.attachment.binding.recipientEnd) {
+		if stream.proposalDeadlineLocked(proposal.ticket, now).IsZero() || !now.Before(proposal.attachment.binding.expires) || !now.Before(proposal.attachment.binding.recipientEnd) {
 			return errRecoveryExhausted
 		}
 		if err := errors.Join(checkOriginal(), source.localLocked(), proposal.ctx.Err(), stream.owner.context().Err()); err != nil {
@@ -285,8 +285,8 @@ func (proposal *PublisherReplacement) checkCommitStateLocked() error {
 	stream := proposal.stream
 	if proposal.closed || proposal.transferred || proposal.failure != nil || proposal.service == nil || proposal.previous == nil ||
 		proposal.revision < stream.recipientRevision || proposal.revision == 0 ||
-		stream.publisherProposal != proposal || stream.records != proposal.previous || !stream.editionRecoveryOwnsLocked(proposal.ticket) ||
-		proposal.opening == nil || !stream.editionCanReplaceLocked() || !time.Now().Before(proposal.ticket.Deadline()) {
+		stream.publisherProposal != proposal || stream.records != proposal.previous ||
+		proposal.opening == nil || !stream.editionCanReplaceLocked() || stream.proposalDeadlineLocked(proposal.ticket, time.Now()).IsZero() {
 		return errIntegrity
 	}
 	select {

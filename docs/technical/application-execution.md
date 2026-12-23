@@ -52,6 +52,16 @@ archive; they grant no new-runtime import or shared authority.
 Execution owns local permission, not the network Admission domain. Local Grant,
 network token, software authorization and confinement evidence are distinct facts.
 
+The pending one-use Capability has a 15-second process-local lifetime.
+Admission, activation, receipt consumption and capacity reclamation share the
+same bound, including the exact endpoint. The configured receipt clock may
+expire it sooner. A stopped or corrected calendar cannot extend elapsed time.
+Only the receipt serializes the original issue and expiry as Unix nanoseconds.
+An active session has its own lifetime. A permitted drain retains both the
+earliest requested end and the earliest local timer. A repeated request after
+a clock correction cannot restart the original budget. These local checks
+give no evidence of UTC, reboot continuity or elapsed time during host sleep.
+
 ## What stays outside
 
 | Neighbor / supporting owner | Its own rules; Execution must not acquire them | Narrow seam |

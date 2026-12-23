@@ -25,6 +25,7 @@ type RecoveryEpisode struct {
 	lastOffered  uint64 // Includes rejected and unanswered proposals.
 	lastProgress time.Time
 	cutoff       time.Time
+	localCutoff  time.Time
 	deadline     time.Time
 	active       *RecoveryTicket
 	stopped      bool
@@ -44,7 +45,10 @@ func NewRecoveryEpisode(generation uint64, started, cutoff time.Time) (*Recovery
 	if generation == 0 || started.IsZero() || !started.Before(cutoff) {
 		return nil, ErrIntegrity
 	}
-	return &RecoveryEpisode{generation: generation, base: generation, lastOffered: generation, lastProgress: started, cutoff: cutoff}, nil
+	// The signed end may have no monotonic reading. Keep its original
+	// calendar value and project its remaining lifetime once for local use.
+	return &RecoveryEpisode{generation: generation, base: generation, lastOffered: generation,
+		lastProgress: started, cutoff: cutoff, localCutoff: started.Add(cutoff.Sub(started))}, nil
 }
 
 // Progress records actual authenticated byte/control progress, never an open
@@ -105,11 +109,15 @@ func (episode *RecoveryEpisode) BeginOffered(failedGeneration, offered uint64, d
 // Start records loss and starts the clock even before a replacement arrives. Waiting cannot
 // postpone the original episode or reserve another proposal.
 func (episode *RecoveryEpisode) Start(failedGeneration uint64, detected time.Time) error {
-	if episode.stopped || detected.IsZero() || !detected.Before(episode.cutoff) {
+	if episode.stopped || detected.IsZero() {
 		return ErrRecoveryExhausted
 	}
 	if failedGeneration != episode.generation || episode.generation == ^uint64(0) {
 		return ErrIntegrity
+	}
+	if !detected.Before(episode.cutoff) || !detected.Before(episode.localCutoff) {
+		episode.Stop()
+		return ErrRecoveryExhausted
 	}
 	if episode.deadline.IsZero() {
 		start := episode.lastProgress
@@ -117,11 +125,16 @@ func (episode *RecoveryEpisode) Start(failedGeneration uint64, detected time.Tim
 			start = detected
 		}
 		episode.deadline = start.Add(recoveryEpisodeLimit).Add(-recoveryJoinReserve)
-		if episode.cutoff.Before(episode.deadline) {
-			episode.deadline = episode.cutoff
+		// A later observation may shorten, never renew, the local timer.
+		if end := detected.Add(episode.cutoff.Sub(detected)); end.Before(episode.localCutoff) {
+			episode.localCutoff = end
+		}
+		if episode.localCutoff.Before(episode.deadline) {
+			episode.deadline = episode.localCutoff
 		}
 	}
 	if !detected.Before(episode.deadline) {
+		episode.Stop()
 		return ErrRecoveryExhausted
 	}
 	return nil
@@ -145,7 +158,7 @@ func (episode *RecoveryEpisode) Commit(ticket *RecoveryTicket, at time.Time) err
 	if !episode.Owns(ticket) {
 		return ErrIntegrity
 	}
-	if episode.stopped || at.IsZero() || !at.Before(ticket.deadline) || !at.Before(episode.cutoff) {
+	if episode.ObserveProposal(ticket, at).IsZero() {
 		return ErrRecoveryExhausted
 	}
 	ticket.consumed = true
@@ -167,10 +180,16 @@ func (episode *RecoveryEpisode) Owns(ticket *RecoveryTicket) bool {
 // Deadline returns the original deadline fixed by Start.
 func (episode *RecoveryEpisode) Deadline() time.Time { return episode.deadline }
 
+// Expired checks a started episode against both original bounds. A live
+// stream without an active recovery keeps its own lifetime.
+func (episode *RecoveryEpisode) Expired(at time.Time) bool {
+	return !episode.deadline.IsZero() && (at.IsZero() || !at.Before(episode.deadline) || !at.Before(episode.cutoff))
+}
+
 // CanRetry reports whether the bound permits another proposal after retirement.
 func (episode *RecoveryEpisode) CanRetry(at time.Time) bool {
 	return !episode.stopped && episode.lastOffered != ^uint64(0) &&
-		episode.lastOffered-episode.base < recoveryProposalLimit && at.Before(episode.deadline)
+		episode.lastOffered-episode.base < recoveryProposalLimit && !episode.deadline.IsZero() && !episode.Expired(at)
 }
 
 // Generation returns the Attachment generation reserved by the proposal.
@@ -178,6 +197,28 @@ func (ticket *RecoveryTicket) Generation() uint64 { return ticket.generation }
 
 // Deadline returns the episode deadline copied into the ticket at admission.
 func (ticket *RecoveryTicket) Deadline() time.Time { return ticket.deadline }
+
+// ObserveProposal checks the exact live proposal under the owner's lock.
+// Expiry at any handoff stops retries before physical rejection can block.
+// Owns remains true until the original ticket is joined and rejected.
+// A nonzero UTC end caps an outgoing request before wire rounding.
+func (episode *RecoveryEpisode) ObserveProposal(ticket *RecoveryTicket, at time.Time) time.Time {
+	if !episode.Owns(ticket) || episode.stopped {
+		return time.Time{}
+	}
+	if episode.Expired(at) {
+		episode.Stop()
+		return time.Time{}
+	}
+	end := at.UTC().Add(ticket.deadline.Sub(at))
+	if original := ticket.deadline.UTC(); original.Before(end) {
+		end = original
+	}
+	if cutoff := episode.cutoff.UTC(); cutoff.Before(end) {
+		end = cutoff
+	}
+	return end
+}
 
 // IsRetry reports whether this proposal followed another in the same episode.
 func (ticket *RecoveryTicket) IsRetry() bool { return ticket.retry }

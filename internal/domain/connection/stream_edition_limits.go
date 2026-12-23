@@ -170,11 +170,14 @@ func (stream *Stream) editionRecoveryCanRetryLocked(now time.Time) bool {
 	return stream.recovery != nil && stream.recovery.CanRetry(now)
 }
 
-func (stream *Stream) editionRecoveryOwnsLocked(ticket *transfer.RecoveryTicket) bool {
+func (stream *Stream) proposalDeadlineLocked(ticket *transfer.RecoveryTicket, at time.Time) time.Time {
 	if service := stream.service; service != nil {
-		return service.ledger.ownsProposal(ticket)
+		return service.ledger.proposalDeadline(ticket, at)
 	}
-	return stream.recovery != nil && stream.recovery.Owns(ticket)
+	if stream.recovery == nil {
+		return time.Time{}
+	}
+	return stream.recovery.ObserveProposal(ticket, at)
 }
 
 func (stream *Stream) editionRecoveryRejectLocked(ticket *transfer.RecoveryTicket, cause error) error {

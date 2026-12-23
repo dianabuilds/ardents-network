@@ -18,14 +18,15 @@ const (
 type pendingCapability struct {
 	principal [32]byte
 	surface   Surface
-	issued    int64
-	expires   int64
+	issued    time.Time
+	localEnd  time.Time
 }
 
 type activeSession struct {
 	principal [32]byte
 	surface   Surface
-	deadline  int64
+	requested time.Time
+	deadline  time.Time
 	cancel    context.CancelFunc
 	timer     *time.Timer
 }
@@ -98,8 +99,9 @@ func New(config Config) (*Authority, error) {
 func (authority *Authority) Admit(principal [32]byte, surface Surface) ([32]byte, error) {
 	authority.mu.Lock()
 	defer authority.mu.Unlock()
+	local := time.Now()
 	issued := authority.clock()
-	authority.pruneExpiredCapabilitiesLocked(issued)
+	authority.pruneExpiredCapabilitiesLocked(issued, local)
 	if authority.closed {
 		return [32]byte{}, errors.New("broker is draining")
 	}
@@ -115,7 +117,7 @@ func (authority *Authority) Admit(principal [32]byte, surface Surface) ([32]byte
 		return [32]byte{}, errors.New("fresh local capability could not be created")
 	}
 	authority.capabilities[capability] = pendingCapability{principal: principal, surface: surface,
-		issued: issued.UnixNano(), expires: issued.Add(capabilityLifetime).UnixNano()}
+		issued: issued, localEnd: local.Add(capabilityLifetime)}
 	return capability, nil
 }
 
@@ -133,7 +135,7 @@ func (authority *Authority) Activate(parent context.Context, capability, princip
 	}
 	grant, granted := authority.grants[surface]
 	if !ok || capability == [32]byte{} || pending.principal != principal || pending.surface != surface ||
-		authority.clock().UnixNano() > pending.expires || authority.closed || authority.draining[surface] || !granted || grant.Principal != principal {
+		pending.expired(authority.clock(), time.Now()) || authority.closed || authority.draining[surface] || !granted || grant.Principal != principal {
 		return nil, Receipt{}, errors.New("ephemeral capability is absent, replayed, or bound to another principal")
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -145,7 +147,7 @@ func (authority *Authority) Activate(parent context.Context, capability, princip
 	authority.active[capability] = state
 	receipt := Receipt{Session: commitment("session", capability), Principal: commitment("principal", principal),
 		Authority: commitment("broker", authority.id), Grant: grantCommitment(authority.id, principal, surface),
-		Surface: surface, IssuedAt: pending.issued, ExpiresAt: pending.expires}
+		Surface: surface, IssuedAt: pending.issued.UnixNano(), ExpiresAt: pending.issued.Add(capabilityLifetime).UnixNano()}
 	return &ActiveSession{authority: authority, id: capability, ctx: ctx}, receipt, nil
 }
 
@@ -158,12 +160,12 @@ func (authority *Authority) Consume(capability, principal [32]byte, surface Surf
 		delete(authority.capabilities, capability)
 	}
 	if !ok || capability == [32]byte{} || surface == Connection || pending.principal != principal || pending.surface != surface ||
-		authority.clock().UnixNano() > pending.expires {
+		pending.expired(authority.clock(), time.Now()) {
 		return Receipt{}, errors.New("ephemeral capability is absent, replayed, or bound to another principal")
 	}
 	return Receipt{Session: commitment("session", capability), Principal: commitment("principal", principal),
 		Authority: commitment("broker", authority.id), Grant: grantCommitment(authority.id, principal, surface),
-		Surface: surface, IssuedAt: pending.issued, ExpiresAt: pending.expires}, nil
+		Surface: surface, IssuedAt: pending.issued.UnixNano(), ExpiresAt: pending.issued.Add(capabilityLifetime).UnixNano()}, nil
 }
 
 // Revoke removes one exact grant, invalidates its outstanding capabilities,
@@ -193,7 +195,7 @@ func (authority *Authority) Revoke(principal [32]byte, surface Surface) error {
 func (authority *Authority) Active() uint32 {
 	authority.mu.Lock()
 	defer authority.mu.Unlock()
-	authority.pruneExpiredCapabilitiesLocked(authority.clock())
+	authority.pruneExpiredCapabilitiesLocked(authority.clock(), time.Now())
 	return uint32(len(authority.capabilities) + len(authority.active))
 }
 
@@ -218,27 +220,31 @@ func (authority *Authority) DrainUntil(surface Surface, deadline time.Time) erro
 			delete(authority.capabilities, capability)
 		}
 	}
+	// Convert each request once. A correction or repeated request must
+	// never move the original timer later, even for wall-only deadlines.
+	local := time.Now()
 	now := authority.clock()
 	for id, session := range authority.active {
 		if session.surface != surface {
 			continue
 		}
-		boundary := deadline.UTC()
-		if session.deadline != 0 {
-			current := time.Unix(0, session.deadline)
-			if current.Before(boundary) {
-				boundary = current
-			}
+		if session.requested.IsZero() || deadline.Before(session.requested) {
+			session.requested = deadline
 		}
-		if !now.Before(boundary) {
+		end := local.Add(session.requested.Sub(now))
+		current := time.Now()
+		if !current.Before(end) || !session.deadline.IsZero() && !current.Before(session.deadline) {
 			authority.cancelActiveLocked(id)
+			continue
+		}
+		if !session.deadline.IsZero() && !end.Before(session.deadline) {
 			continue
 		}
 		if session.timer != nil {
 			session.timer.Stop()
 		}
-		session.deadline = boundary.UnixNano()
-		session.timer = time.AfterFunc(boundary.Sub(now), func() { authority.expireActive(id) })
+		session.deadline = end
+		session.timer = time.AfterFunc(time.Until(end), func() { authority.expireActive(id) })
 	}
 	return nil
 }
@@ -294,9 +300,15 @@ func (authority *Authority) surfaceAdmissionLoadLocked(surface Surface) int {
 	return count
 }
 
-func (authority *Authority) pruneExpiredCapabilitiesLocked(now time.Time) {
+// The receipt clock can shorten a capability, never stretch its local
+// lifetime. Keep the original inclusive boundary for both checks.
+func (pending pendingCapability) expired(now, local time.Time) bool {
+	return local.After(pending.localEnd) || now.UTC().Sub(pending.issued.UTC()) > capabilityLifetime
+}
+
+func (authority *Authority) pruneExpiredCapabilitiesLocked(now, local time.Time) {
 	for capability, pending := range authority.capabilities {
-		if now.UnixNano() > pending.expires {
+		if pending.expired(now, local) {
 			delete(authority.capabilities, capability)
 		}
 	}

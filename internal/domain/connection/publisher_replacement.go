@@ -108,7 +108,7 @@ func (stream *Stream) PreparePublisherReplacement(ctx context.Context, opening *
 	}
 	check := func() error {
 		return stream.commit(func() error {
-			if proposal.closed || stream.publisherProposal != proposal || !stream.editionRecoveryOwnsLocked(ticket) || !time.Now().Before(ticket.Deadline()) {
+			if proposal.closed || stream.publisherProposal != proposal || stream.proposalDeadlineLocked(ticket, time.Now()).IsZero() {
 				return errRecoveryExhausted
 			}
 			return errors.Join(ctx.Err(), child.Err())
