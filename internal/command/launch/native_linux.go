@@ -52,7 +52,7 @@ func Run(ctx context.Context, args []string, out io.Writer) int {
 	}
 	files := &artifacts.PlatformInputs{}
 	err := executePlatformCheck(bounded, args, out, files)
-	err = errors.Join(err, files.Close(), bounded.Err())
+	err = errors.Join(err, bounded.Err())
 	if err != nil {
 		return 1
 	}
@@ -62,10 +62,11 @@ func Run(ctx context.Context, args []string, out io.Writer) int {
 func executePlatformCheck(ctx context.Context, args []string, out io.Writer, files *artifacts.PlatformInputs) error {
 	declaration, err := infrastructurelaunch.ReadDeclaration(files, args[1])
 	if err != nil {
-		return err
+		return errors.Join(err, files.Close())
 	}
 	if declaration.Role() == "endpoint" {
-		return executeEndpointPlatformCheck(ctx, args, out, files, declaration.Bytes())
+		err := executeEndpointPlatformCheck(ctx, args, out, files, declaration.Bytes())
+		return errors.Join(err, files.Close())
 	}
 	operation := infrastructurelaunch.RenderUnit
 	var pin string
@@ -75,7 +76,7 @@ func executePlatformCheck(ctx context.Context, args []string, out io.Writer, fil
 	case "initialize-trust":
 		operation, pin = infrastructurelaunch.InitializeTrust, args[2]
 	}
-	return declaration.Verify(ctx, operation, pin, func(unit []byte) error {
+	return declaration.VerifyAndClose(ctx, operation, pin, func(unit []byte) error {
 		_, err := out.Write(unit)
 		return err
 	})

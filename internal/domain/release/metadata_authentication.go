@@ -29,6 +29,7 @@ const metadataBaseURL = "https://release.invalid/metadata/"
 
 type verifiedSet struct {
 	set            trustedmetadata.TrustedMetadata
+	metadataExpiry time.Time
 	rootChain      []rootPublication
 	timestampBytes []byte
 	snapshotBytes  []byte
@@ -67,6 +68,9 @@ func buildVerifiedSet(ctx context.Context, in Inputs, refTime time.Time, store f
 	if err != nil {
 		return nil, reject(classifyReleaseError(err), detailInvalidMessage(err), err)
 	}
+	// Every root in this evaluation must be current, including a root
+	// superseded before the online roles are checked.
+	expiry := trusted.Root.Signed.Expires
 	chain := []rootPublication{newRootPublication(trusted.Root.Signed.Version, in.RootBytes)}
 	initial, rotationErr := checkRootRotation(chain, durable)
 	if rotationErr != nil {
@@ -98,6 +102,9 @@ func buildVerifiedSet(ctx context.Context, in Inputs, refTime time.Time, store f
 			return nil, reject(classifyReleaseError(err), detailInvalidMessage(err), err)
 		}
 		policy = nextPolicy
+		if trusted.Root.Signed.Expires.Before(expiry) {
+			expiry = trusted.Root.Signed.Expires
+		}
 		chain = append(chain, newRootPublication(trusted.Root.Signed.Version, data))
 		published := chain[len(chain)-1]
 		if err := store.CommitRoot(published.Version, published.Digest, rootBytes(chain)); err != nil {
@@ -153,9 +160,15 @@ func buildVerifiedSet(ctx context.Context, in Inputs, refTime time.Time, store f
 	if !fetcher.allFilesUsed() {
 		return nil, reject(outcomeReleaseInvalid, "offline import contains unreferenced metadata", nil)
 	}
+	for _, end := range [...]time.Time{trusted.Timestamp.Signed.Expires, trusted.Snapshot.Signed.Expires, trusted.Targets[targetRole].Signed.Expires} {
+		if end.Before(expiry) {
+			expiry = end
+		}
+	}
 	return &verifiedSet{
-		set:       *trusted,
-		rootChain: chain, timestampBytes: timestampBytes, snapshotBytes: snapshotBytes, targetsBytes: targetsBytes,
+		metadataExpiry: expiry,
+		set:            *trusted,
+		rootChain:      chain, timestampBytes: timestampBytes, snapshotBytes: snapshotBytes, targetsBytes: targetsBytes,
 	}, Decision{}
 }
 

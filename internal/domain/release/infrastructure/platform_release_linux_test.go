@@ -64,6 +64,12 @@ func TestPlatformRuntimeReleaseUsesRetainedFloorsAndOriginalProof(t *testing.T) 
 			if err := a.Check(t.Context(), v); err != nil {
 				t.Fatal("original pair failed handoff", err)
 			}
+			at := in.Local.RefTime
+			if !a.CoversTimeRange(at, at.Add(time.Second)) ||
+				a.CoversTimeRange(at, decision.BuildSafetyNoNewWorkAfter) ||
+				(infrastructure.RuntimeAuthorization{}).CoversTimeRange(at, at) {
+				t.Fatal("runtime pair failed the signed time limits")
+			}
 			cancelled, cancel := context.WithCancel(t.Context())
 			cancel()
 			if a.Check(cancelled, v) == nil {
