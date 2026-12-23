@@ -273,6 +273,17 @@ opaque authorization. It does not download artifacts, run a repository,
 maintain an ambient cache, sign metadata, select a mirror, or expose its floor
 storage.
 
+For infrastructure launch the private authorization retains the earliest
+expiry of every authenticated root in the evaluation, timestamp, snapshot
+and targets. `CoversTimeRange` starts exactly at the original UTC reference.
+Only an accepted build and accepted protocol may pass. Unchanged metadata
+can pass on a fresh evaluation. An incomplete overlap cannot pass through
+the same no-update outcome. Through the upper endpoint, preserve go-tuf
+v2.4.2's inclusive metadata expiry and the exclusive build and emergency
+deadlines. The time predicate only denies a handoff. It reads no clock,
+publishes no floors and cannot replace original-owner verification, extend
+an authorization through closure or authorize a runtime.
+
 Each floor observation and publication retains the original root and native
 lease. Unix history I/O, staging, recovery and flush resolve through the held
 directory rather than reopening its pathname. Windows retains its existing

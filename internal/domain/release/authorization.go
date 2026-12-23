@@ -95,8 +95,9 @@ type targetIdentity struct {
 }
 
 type Decision struct {
-	cause         error
-	authorization *acceptedAuthorization
+	cause          error
+	authorization  *acceptedAuthorization
+	metadataExpiry time.Time
 	// Outcome is the bounded runtime classification.
 	Outcome Outcome
 	// Path, Length, Digest capture an authenticated target identity when target
@@ -189,6 +190,27 @@ func (authorization Authorization) AcceptedDecision() (Decision, bool) {
 		return Decision{}, false
 	}
 	return cloneDecision(authorization.accepted.decision), true
+}
+
+// CoversTimeRange checks only the signed time limits for new work. It
+// cannot replace CheckAuthorizations or grant authority after Close.
+// Evaluation at the lower endpoint must already have passed every opening
+// condition. For that fixed set, only expiry can change acceptance later.
+func (authorization Authorization) CoversTimeRange(from, through time.Time) bool {
+	if authorization.accepted == nil || from.IsZero() || through.IsZero() {
+		return false
+	}
+	d := &authorization.accepted.decision
+	from, through = from.UTC(), through.UTC()
+	if !from.Equal(d.ReferenceTime) || through.Before(from) ||
+		d.Protocol != OutcomeReleaseAccepted || d.BuildSafety != OutcomeReleaseAccepted {
+		return false
+	}
+	// go-tuf v2.4.2 IsExpired rejects strictly after Expires. The build
+	// and emergency predicates in safety_policy.go exclude equality.
+	return !d.metadataExpiry.IsZero() && !through.After(d.metadataExpiry) &&
+		through.Before(d.BuildSafetyNoNewWorkAfter) && through.Before(d.BuildSafetyTerminateAfter) &&
+		(d.ProtocolTransitionDeadline.IsZero() || through.Before(d.ProtocolTransitionDeadline))
 }
 
 func authorize(decision Decision) Decision {

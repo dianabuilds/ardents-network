@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/dianabuilds/ardents-network/internal/domain/enrollment"
 	"github.com/dianabuilds/ardents-network/internal/domain/release"
@@ -70,4 +71,9 @@ func AuthenticateRuntimeInitial(ctx context.Context, v *release.Verifier, b enro
 
 func (a RuntimeAuthorization) Check(ctx context.Context, v *release.Verifier) error {
 	return a.pair.Check(ctx, v)
+}
+
+// CoversTimeRange is a refusal-only check on both original signed targets.
+func (a RuntimeAuthorization) CoversTimeRange(from, through time.Time) bool {
+	return a.pair.program.CoversTimeRange(from, through) && a.pair.generation.CoversTimeRange(from, through)
 }

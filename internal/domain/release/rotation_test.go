@@ -181,6 +181,12 @@ func TestSignedEmergencyThresholdAndExactExpiry(t *testing.T) {
 			if d.Outcome != scenario.want || authorized != (scenario.want == OutcomeReleaseAccepted) {
 				t.Fatalf("signed emergency decision: %s %v", d.Outcome, d.Err())
 			}
+			if a, ok := d.Authorization(); ok {
+				if !a.CoversTimeRange(d.ReferenceTime, expiry.Add(-time.Nanosecond)) ||
+					a.CoversTimeRange(d.ReferenceTime, expiry) {
+					t.Fatal("handoff lost emergency expiry")
+				}
+			}
 			floors, err := v.CurrentFloors(context.Background())
 			if err != nil || (floors.TargetsVersion != 0) != authorized {
 				t.Fatal("refusal committed emergency metadata floors", err)
@@ -412,6 +418,81 @@ func TestReleaseHistoryFullRootAdvanceRequiresVerifiedRoot(t *testing.T) {
 			entries, err := os.ReadDir(filepath.Join(root, "generations"))
 			if err != nil || len(entries) != 64 {
 				t.Fatalf("generation count %d: %v", len(entries), err)
+			}
+		})
+	}
+}
+
+func TestLaunchRangeHonorsEverySignedMetadataExpiry(t *testing.T) {
+	for _, role := range []string{"root", "previous-root", "rotated-root", "timestamp", "snapshot", "targets"} {
+		t.Run(role, func(t *testing.T) {
+			h := freshSignedHistory(t)
+			ref := h.input.Local.RefTime
+			end := ref.Add(2 * time.Second)
+			switch role {
+			case "root", "previous-root":
+				h.root.Signed.Expires = end
+				h.root.Signatures = nil
+				historySign(t, h.root, h.keys[:3])
+				h.input.RootBytes = historyBytes(t, h.root)
+			case "timestamp":
+				key := metadataBaseURL + "timestamp.json"
+				m, err := metadata.Timestamp().FromBytes(h.input.Files[key])
+				if err != nil {
+					t.Fatal(err)
+				}
+				m.Signed.Expires = end
+				h.input.Files[key] = historyBytes(t, m)
+			case "snapshot":
+				key := metadataBaseURL + "1.snapshot.json"
+				m, err := metadata.Snapshot().FromBytes(h.input.Files[key])
+				if err != nil {
+					t.Fatal(err)
+				}
+				m.Signed.Expires = end
+				h.input.Files[key] = historyBytes(t, m)
+			case "targets":
+				key := metadataBaseURL + "1.targets.json"
+				m, err := metadata.Targets().FromBytes(h.input.Files[key])
+				if err != nil {
+					t.Fatal(err)
+				}
+				m.Signed.Expires = end
+				h.input.Files[key] = historyBytes(t, m)
+			}
+			h.resignOnline(t, h.keys, 1)
+			// Exercise both orders of expiry on the same two-root path.
+			switch role {
+			case "previous-root":
+				h.root.Signed.Expires = end.Add(time.Hour)
+				h.rotate(t, 2, 3)
+			case "rotated-root":
+				h.root.Signed.Expires = end
+				h.rotate(t, 2, 3)
+			}
+			v, err := Open(filepath.Join(t.TempDir(), "history"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := v.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			decision := v.Evaluate(t.Context(), h.input)
+			proof, ok := decision.Authorization()
+			if !ok {
+				t.Fatalf("initial %s: %v", decision.Outcome, decision.Err())
+			}
+			for _, delta := range []time.Duration{-1, 0, 1} {
+				until := end.Add(delta)
+				if proof.CoversTimeRange(ref, until) != (delta <= 0) {
+					t.Fatalf("metadata cutoff at %v", delta)
+				}
+			}
+			f, err := v.CurrentFloors(t.Context())
+			if err != nil || !floorSetEqual(f, decision.Floors) {
+				t.Fatal("range changed history", err)
 			}
 		})
 	}

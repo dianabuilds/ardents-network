@@ -1402,6 +1402,23 @@ Command ownership:
   The verifier repeats loaded/file checks after Release handoff and joins every observer and
   verifier before returning success. It emits no replayable authorization ticket.
 
+For infrastructure trust initialization and pre-start, the Release launch
+owner checks the [signed time limits](release-update-custody.md#release-and-update-ownership)
+on both targets after original authorization and again after verifier, Source
+inspection and platform input closure. It samples the original reference
+before opening history. The upper bound is the later of observed calendar
+time and that reference advanced by local elapsed time. A reading before
+the reference or a negative elapsed duration refuses. Failure retains all
+published history. Rendering does not issue a Release decision.
+
+This check still requires a correct initial host reference and elapsed
+continuity. The closed-network permission for direct requests to independent
+time sources permits disclosure of the requester's IP address, timing and
+probable use to those operators only for that purpose. It does not admit
+any destination, key, protocol or unverified executable. No such contact
+is made by this check. Existing Source, role separation and Endpoint
+enrollment rules remain in force.
+
 For one provider allowance the operator supplies the same retained Hosting
 directory to every participating role. Hosting serializes reservations there,
 including across processes, and preserves measured usage and abandoned

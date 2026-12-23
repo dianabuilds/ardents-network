@@ -59,13 +59,21 @@ func (input RetainedDeclaration) Role() string { return input.declaration.Role }
 // Bytes borrows the exact declaration for the selected Endpoint consumer.
 func (input RetainedDeclaration) Bytes() []byte { return input.raw }
 
-// Verify performs the selected native operation on the original retained inputs.
-// Rendering emits the admitted unit while the input owner can still reobserve it.
-func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation, expectedPin string, emit func([]byte) error) (result error) {
-	if input.files == nil || operation < RenderUnit || operation > CheckStart || (operation == RenderUnit && emit == nil) {
+// VerifyAndClose consumes the original platform inputs. The final time
+// check includes closure of the verifier, Source inspection and files.
+func (input RetainedDeclaration) VerifyAndClose(ctx context.Context, operation Operation, expectedPin string, emit func([]byte) error) (result error) {
+	if input.files == nil {
 		return ErrInput
 	}
 	files, path, raw, decl := input.files, input.path, input.raw, input.declaration
+	var started time.Time
+	var authorization infrastructure.RuntimeAuthorization
+	defer func() {
+		result = finishLaunch(result, files, operation == RenderUnit, authorization, started)
+	}()
+	if operation < RenderUnit || operation > CheckStart || (operation == RenderUnit && emit == nil) {
+		return ErrInput
+	}
 	if !valid(decl) {
 		return ErrInput
 	}
@@ -207,7 +215,8 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 	if err != nil {
 		return err
 	}
-	in := release.Inputs{RootBytes: root, Files: metadata, Artifact: program, TargetPath: infrastructure.ProgramTarget, Local: release.LocalEnvironment{Environment: decl.Environment, Network: decl.Network, Platform: "linux-amd64", Architecture: "amd64", RefTime: time.Now().UTC()}}
+	started = time.Now()
+	in := release.Inputs{RootBytes: root, Files: metadata, Artifact: program, TargetPath: infrastructure.ProgramTarget, Local: release.LocalEnvironment{Environment: decl.Environment, Network: decl.Network, Platform: "linux-amd64", Architecture: "amd64", RefTime: started.UTC()}}
 	var verifier *release.Verifier
 	if operation == InitializeTrust {
 		verifier, err = release.Open(decl.ReleaseRoot)
@@ -217,7 +226,6 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 	if err != nil {
 		return err
 	}
-	var authorization infrastructure.RuntimeAuthorization
 	if operation == InitializeTrust {
 		authorization, err = infrastructure.AuthenticateRuntimeInitial(ctx, verifier, b, in)
 	} else {
@@ -225,6 +233,9 @@ func (input RetainedDeclaration) Verify(ctx context.Context, operation Operation
 	}
 	if err == nil {
 		err = authorization.Check(ctx, verifier)
+	}
+	if err == nil {
+		err = checkLaunchTime(authorization, started, time.Now())
 	}
 	if err == nil {
 		err = files.Check(ctx)

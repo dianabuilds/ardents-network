@@ -94,6 +94,7 @@ func evaluate(ctx context.Context, in Inputs, store floorPersistence) Decision {
 		targetDecision.Outcome = combined
 		targetDecision.BuildSafety = build.classification
 		targetDecision.Protocol = protocol.classification
+		targetDecision.metadataExpiry = verified.metadataExpiry
 		targetDecision.Floors = successor
 		targetDecision.RootVersion = successor.RootVersion
 		targetDecision.Notice = notice
