@@ -27,8 +27,7 @@ func (s *limitedState) stop(cause error) error {
 // Publisher confirms. Retirement preserves both the deadline and the
 // first final cause, which can differ from the reason to refuse progress.
 func (s *limitedState) recoveryExpired() bool {
-	d := s.episode.Deadline()
-	return !d.IsZero() && !time.Now().Before(d)
+	return s.episode.Expired(time.Now())
 }
 
 func (s *limitedState) recoveryError() error {
@@ -297,10 +296,17 @@ func (s *limitedState) episodeDeadline() time.Time {
 	return s.episode.Deadline()
 }
 
-func (s *limitedState) ownsProposal(t *transfer.RecoveryTicket) bool {
+func (s *limitedState) proposalDeadline(t *transfer.RecoveryTicket, at time.Time) time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.episode != nil && s.proposal == t && s.episode.Owns(t)
+	if s.episode == nil || s.proposal != t || !s.episode.Owns(t) || s.stopErr != nil {
+		return time.Time{}
+	}
+	end := s.episode.ObserveProposal(t, at)
+	if end.IsZero() {
+		s.stop(transfer.ErrRecoveryExhausted)
+	}
+	return end
 }
 
 // reservePublisherProposal reserves the offered generation before the new

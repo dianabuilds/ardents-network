@@ -97,7 +97,16 @@ Attachment counts as control progress for the next recovery deadline.
 It leaves delivery and replay offsets unchanged when R stays fixed.
 Installation, repeated or dominated reports and retries cannot renew the
 clock. An active episode keeps its original deadline and three-proposal
-limit. Exhaustion wakes parked calls with `ErrRecoveryExhausted` and keeps
+limit. The recovery owner retains the original absolute cutoff alongside
+its process-local elapsed bound. A correction can shorten the available
+time. It cannot extend the original timer. Local waits keep the monotonic
+reading when available. Outgoing Descriptor lookup deadlines also respect
+the original UTC end and the remaining local budget before rounding down.
+An expired start, preparation check or installation stops further recovery
+before physical cleanup can block. The exact
+outstanding proposal still requires joined rejection. This accounting
+assumes continuous elapsed time and supplies no new evidence of UTC.
+Exhaustion wakes parked calls with `ErrRecoveryExhausted` and keeps
 any concurrent physical failure available to the record owner.
 At or after the deadline, the first record return, retirement or local
 input close observes exhaustion under the stream lock. An earlier final

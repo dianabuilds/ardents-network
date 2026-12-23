@@ -747,7 +747,7 @@ func TestLimitedPublisherProposalReservesBeforeLoss(t *testing.T) {
 	s := openLimited(t, new(LimitedOwner), wire.RolePublisher, 1<<20, true)
 	ticket, err := s.reservePublisherProposal(4, time.Now())
 	limitedOK(t, err)
-	if ticket.Generation() != 4 || !s.ownsProposal(ticket) {
+	if ticket.Generation() != 4 || s.proposalDeadline(ticket, time.Now()).IsZero() {
 		t.Fatal("publisher proposal not retained")
 	}
 	limitedOK(t, s.ensureRecovery(1, nil))
@@ -757,7 +757,7 @@ func TestLimitedPublisherProposalReservesBeforeLoss(t *testing.T) {
 	if err := s.Reject(ticket, io.EOF); !errors.Is(err, io.EOF) {
 		t.Fatal(err)
 	}
-	if s.ownsProposal(ticket) {
+	if !s.proposalDeadline(ticket, time.Now()).IsZero() {
 		t.Fatal("rejected proposal remained active")
 	}
 	if s.canRetry(time.Now()) {
@@ -871,4 +871,36 @@ func TestLimitedExpiryDuringConfirmation(t *testing.T) {
 			t.Fatal("unexpected local effect at expiry")
 		}
 	})
+}
+
+func TestLimitedProposalExpiryBeforePhysicalJoin(t *testing.T) {
+	for _, role := range []wire.Role{wire.RoleInitiator, wire.RolePublisher} {
+		s := openLimited(t, new(LimitedOwner), role, 1<<20, true)
+		limitedOK(t, s.Detach(1))
+		var offered uint64
+		if role == wire.RolePublisher {
+			offered = 2
+		}
+		ticket, _, err := s.BeginReplacement(offered)
+		limitedOK(t, err)
+		before := time.Now()
+		if s.proposalDeadline(ticket, before).IsZero() {
+			t.Fatal("live proposal refused")
+		}
+		if !s.proposalDeadline(ticket, ticket.Deadline()).IsZero() || s.Retire() {
+			t.Fatal("expired proposal usable or released before join")
+		}
+		if err := s.Reject(ticket, io.ErrUnexpectedEOF); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatal("lost join failure", err)
+		}
+		if s.canRetry(before) {
+			t.Fatal("calendar rollback renewed recovery")
+		}
+		if next, _, err := s.BeginReplacement(offered); next != nil || !errors.Is(err, transfer.ErrRecoveryExhausted) {
+			t.Fatal("reopened after join", err)
+		}
+		if !s.Retire() {
+			t.Fatal("physical claim retained after join")
+		}
+	}
 }
