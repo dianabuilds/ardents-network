@@ -2,6 +2,15 @@
   "common": [
     {
       "symbols": [
+        "internal/domain/route/join/pairing.NewPairing"
+      ],
+      "classification": "JOIN Pairing test constructor",
+      "rationale": "Pairing, Receiver and paid JOIN tests supply their own currentness checks. The native Receiver uses NewReceivingPairing with its original receiving Authority.",
+      "owner": "Route JOIN Pairing",
+      "retirement": "Remove with the last fixture that supplies its own original currentness checks."
+    },
+    {
+      "symbols": [
         "tests/qualification/worker-lifecycle/streamqualification.InitializeWorker",
         "tests/qualification/worker-lifecycle/streamqualification.RunConnections"
       ],
@@ -841,12 +850,14 @@
           "internal/domain/network.RuntimeView.Members",
           "internal/domain/route.CarrierPermitted",
           "internal/domain/route.PurposePermitsDuty",
+          "internal/domain/route/role.Authority.CheckJoinPair",
           "internal/domain/route/role.Authority.CheckPeerDuty",
           "internal/domain/route/role.Authority.FreshHello",
           "internal/domain/route/role.Authority.Hello",
           "internal/domain/route/role.Authority.Member",
           "internal/domain/route/role.Authority.ObserveHello",
           "internal/domain/route/role.Authority.ObserveMember",
+          "internal/domain/route/role.Authority.matchesHello",
           "internal/domain/route/role.Authority.memberIn"
         ],
         "classification": "Role authority observations behind unsupported Windows effects",
@@ -1601,7 +1612,7 @@
           "internal/domain/route/join.trafficFunding.Done",
           "internal/domain/route/join.trafficFunding.Err",
           "internal/domain/route/join/pairing.Capacity.Release",
-          "internal/domain/route/join/pairing.NewPairing",
+          "internal/domain/route/join/pairing.NewReceivingPairing",
           "internal/domain/route/join/pairing.Pairing.Serve",
           "internal/domain/route/join/pairing.Pairing.serve",
           "internal/domain/route/join/pairing.ReserveCapacity",
@@ -1619,6 +1630,7 @@
           "internal/domain/route/join/pairing.joinSide.acceptRefill",
           "internal/domain/route/join/pairing.joinSide.account",
           "internal/domain/route/join/pairing.joinSide.accountLocked",
+          "internal/domain/route/join/pairing.joinSide.checkLimitedOutput",
           "internal/domain/route/join/pairing.joinSide.current",
           "internal/domain/route/join/pairing.joinSide.currentCaller",
           "internal/domain/route/join/pairing.joinSide.deadline",
@@ -1628,6 +1640,7 @@
           "internal/domain/route/join/pairing.joinSide.readFrame",
           "internal/domain/route/join/pairing.joinSide.refusalBody",
           "internal/domain/route/join/pairing.joinSide.refuse",
+          "internal/domain/route/join/pairing.joinSide.sealLimitedFailure",
           "internal/domain/route/join/pairing.joinSide.startRefill",
           "internal/domain/route/join/pairing.joinSide.write",
           "internal/domain/route/join/pairing.joinSide.writeFrame",
@@ -2065,7 +2078,9 @@
           "internal/domain/connection/recordio.originalRead.result",
           "internal/domain/connection/transfer.ConfirmsInstallation",
           "internal/domain/connection/transfer.DataSnapshot.Discard",
+          "internal/domain/connection/transfer.DataSnapshot.WriteData",
           "internal/domain/connection/transfer.DataSnapshot.copyData",
+          "internal/domain/connection/transfer.LimitedWrite.WriteData",
           "internal/domain/connection/transfer.New",
           "internal/domain/connection/transfer.NewContinuous",
           "internal/domain/connection/transfer.NewRecoveryEpisode",
@@ -3243,6 +3258,15 @@
   "test_dead": {
     "linux-amd64": [],
     "windows-amd64": [
+      {
+        "symbols": [
+          "internal/domain/route/join/pairing.NewReceivingPairing"
+        ],
+        "classification": "Unix-native receiving JOIN constructor",
+        "rationale": "The original receiving Authority is bound by the Unix Receiver and exercised by its Unix JOIN tests. Windows Pairing fixtures supply independent original currentness checks.",
+        "owner": "Route Receiver and JOIN Pairing",
+        "retirement": "Remove when a selected Windows consumer reaches the receiving constructor or the native constructor is retired."
+      },
       {
         "symbols": [
           "tests/networkfixture.CertificateDeclaration",
