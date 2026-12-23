@@ -2072,6 +2072,19 @@ demanding changed path determines the profile.
 | `tools` | `scripts/dev.py` and its command test, standctl client, host and sync test, with optional docs | Documentation checks plus the corresponding command and repository architecture tests or standctl's local sync suite, both when applicable |
 | `full` | Product, builds, dependencies, CI, check selection, unregistered files, deletions, file type or mode changes and empty comparisons | Documentation checks, profile tests, affected groups and qualification scripts as selected, full core and four race groups, Windows and macOS portable checks |
 
+Open the run summary for the profile and required results. For a failed
+group, open its individual job to identify the failing step. A cancelled
+job with no steps supplies no test result. On an unchanged candidate and
+base, use **Re-run failed jobs** after diagnosing a runner failure. A test
+failure still needs investigation. Keep the failed attempt as evidence.
+
+The full profile runs two independent Ubuntu jobs on separate runners.
+`static` runs `make check-core-static` (build, analyzers and ordinary unit
+tests). `runtime` runs `make check-core-runtime` (focused race checks,
+clocked units, process tests and Linux packaging checks in order). Both
+must succeed. Local `make check-core` still runs both in sequence. The four
+race shards and portable jobs remain separate.
+
 Run `python3 -I scripts/test_quality.py` to exercise selection and the final
 status decision. Preview a committed diff with
 `python3 -I scripts/quality.py "$(git rev-parse origin/dev)"`. Markdown checks

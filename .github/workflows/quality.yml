@@ -181,7 +181,12 @@ jobs:
     needs: select
     if: needs.select.outputs.profile == 'full'
     runs-on: ubuntu-24.04
+    name: Ubuntu / ${{ matrix.suite }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [static, runtime]
     env:
       GOCACHE: /tmp/ardents-network-quality/go-build
       GOMODCACHE: /tmp/ardents-network-quality/go-mod
@@ -194,9 +199,13 @@ jobs:
           go-version: 1.27.5
           cache: true
       - name: Install pinned quality tools
+        if: matrix.suite == 'static'
         run: make tools-install
-      - name: Run the core maintained gate
-        run: make check-core UNIT_TEST_FLAGS="-shuffle=on -count=1 -timeout=15m" TEST_CLOCK_RUNNER="python3 scripts/test-guest-clock.py"
+      - name: Install diagnostic parsers for runtime tests
+        if: matrix.suite == 'runtime'
+        run: make tools-install DIAGNOSTIC_PARSERS_ONLY=1
+      - name: Run ${{ matrix.suite }} checks
+        run: make check-core-${{ matrix.suite }} UNIT_TEST_FLAGS="-shuffle=on -count=1 -timeout=15m" TEST_CLOCK_RUNNER="python3 scripts/test-guest-clock.py"
   full-race:
     needs: select
     if: needs.select.outputs.profile == 'full'
@@ -245,6 +254,17 @@ jobs:
           POWERSHELL: ${{ needs.select.outputs.powershell }}
         run: |
           set -euo pipefail
+          {
+            echo "## Quality · ${PROFILE:-unknown}"
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            echo "| Selection | $SELECTION |"
+            echo "| Affected jobs (${COUNT:-0}) | $GROUP_RESULT |"
+            echo "| PowerShell | $POWERSHELL_RESULT |"
+            echo "| Ubuntu static and runtime | $FULL_RESULT |"
+            echo "| Race shards | $RACE_RESULT |"
+            echo "| Windows and macOS | $PORTABLE_RESULT |"
+          } >> "$GITHUB_STEP_SUMMARY"
           test "$SELECTION" = success
           case "$PROFILE" in
             docs|tools)

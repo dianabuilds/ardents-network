@@ -340,8 +340,11 @@ release-operation-compile-check:
 check: check-core
 	$(MAKE) --output-sync=target test-race
 
-.PHONY: check-core check-core-static
+.PHONY: check-core check-core-static check-core-runtime
 check-core: check-core-static
+	$(MAKE) --output-sync=target check-core-runtime
+
+check-core-runtime:
 	go test -race -count=1 ./internal/domain/route/ardp ./internal/domain/route/join/pairing ./internal/domain/route/channel ./internal/domain/route/transport ./internal/domain/route/transport/tls ./internal/domain/route/role ./internal/domain/route/prefix ./internal/domain/route/join ./internal/domain/route/receiver ./internal/domain/node/admission
 	$(MAKE) --output-sync=target clocked-unit
 	$(MAKE) --output-sync=target e2e

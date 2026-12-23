@@ -21,7 +21,7 @@ func assertQualityWiring(t *testing.T, root string) {
 		"$(MAKE) --output-sync=target -j 4 $(QUICK_CHECK_TARGETS) staticcheck vuln",
 		"$(MAKE) --output-sync=target clocked-unit",
 		"$(MAKE) --output-sync=target e2e",
-		"check: check-core",
+		"check: check-core", "check-core: check-core-static\n\t$(MAKE) --output-sync=target check-core-runtime",
 		"$(MAKE) --output-sync=target test-race",
 		"RACE_TEST_FLAGS := -short -race -shuffle=on -count=1 -timeout=15m",
 		"go test -p 1 $(LOCAL_UNIT_PACKAGES) $(RACE_TEST_FLAGS)",
@@ -55,7 +55,8 @@ func assertQualityWiring(t *testing.T, root string) {
 	workflow := readProjectFile(t, root, ".github/workflows/quality.yml")
 	goVersion := moduleGoVersion(t, root)
 	for _, required := range []string{"contents: read", "go-version: " + goVersion, "cache: true", "go run ./scripts/select-pr-checks.go ./scripts/select-pr-check-registry.go --base", "fail-fast: false", "-timeout=5m", "330s go test", "fetch-depth: 0", "qualification-scripts:", `test "$(git rev-parse HEAD^2)" = "$PR_HEAD"`, `PR_BASE="$(git rev-parse HEAD^1)"`, "Management.Automation.Language.Parser", "needs.select.outputs.powershell == 'true'", "workflow_dispatch:",
-		`run: make check-core UNIT_TEST_FLAGS="-shuffle=on -count=1 -timeout=15m"`, "shard: [0, 1, 2, 3]", "run: make test-race-shard RACE_SHARD=",
+		"suite: [static, runtime]",
+		`run: make check-core-${{ matrix.suite }} UNIT_TEST_FLAGS="-shuffle=on -count=1 -timeout=15m"`, "shard: [0, 1, 2, 3]", "run: make test-race-shard RACE_SHARD=",
 		"make --no-print-directory race-shard-packages RACE_SHARD=", "make tools-install DIAGNOSTIC_PARSERS_ONLY=1",
 		`RACE_TEST_FLAGS="-race -shuffle=on -count=1 -timeout=15m"`, "--full-gate-matrix",
 		"needs: [select, qualification-scripts, affected, full, full-race, portable]",

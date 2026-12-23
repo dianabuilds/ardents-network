@@ -102,7 +102,15 @@ class Profiles(unittest.TestCase):
             env = dict(SELECTION="success", GROUP_RESULT="skipped", POWERSHELL_RESULT="skipped",
                        FULL_RESULT="skipped", RACE_RESULT="skipped", PORTABLE_RESULT="skipped")
             env.update(values)
-            return subprocess.run(["bash", "-c", block("  go:\n")], env=env).returncode == 0
+            with tempfile.TemporaryDirectory() as tmp:
+                summary = Path(tmp) / "summary.md"
+                env["GITHUB_STEP_SUMMARY"] = str(summary)
+                result = subprocess.run(["bash", "-c", block("  go:\n")], env=env)
+                report = summary.read_text(encoding="utf-8")
+                self.assertIn(f"## Quality · {env['PROFILE'] or 'unknown'}", report)
+                self.assertIn(f"| Ubuntu static and runtime | {env['FULL_RESULT']} |", report)
+                self.assertIn(f"| Windows and macOS | {env['PORTABLE_RESULT']} |", report)
+                return result.returncode == 0
 
         for profile in ("docs", "tools"):
             self.assertTrue(passes(PROFILE=profile))

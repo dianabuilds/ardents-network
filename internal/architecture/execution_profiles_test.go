@@ -52,7 +52,7 @@ func TestClockedUnitGroupsRemainInTheCheckedInventory(t *testing.T) {
 		}
 	}
 	makefile := string(readProjectFile(t, root, "Makefile"))
-	core, found := makeProfileTargetCommands(makefile, "check-core")
+	core, found := makeProfileTargetCommands(makefile, "check-core-runtime")
 	if !found || !strings.Contains(core, "$(MAKE) --output-sync=target clocked-unit") {
 		t.Fatal("the full core gate must run the clocked unit group")
 	}
