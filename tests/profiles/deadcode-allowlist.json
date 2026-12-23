@@ -2924,9 +2924,7 @@
           "internal/domain/connection.Stream.editionSameGenerationLocked",
           "internal/domain/connection.Stream.editionStartRecordsLocked",
           "internal/domain/connection.Stream.editionTerminalComplete",
-          "internal/domain/connection.Stream.joinEditionActors",
           "internal/domain/connection.Stream.retireEditionLedgerLocked",
-          "internal/domain/connection.Stream.retirePhysical",
           "internal/domain/connection.Stream.withdrawEditionLocked",
           "internal/domain/connection.runInitiatorRouteSetup",
           "internal/domain/route/join.Acquisition.establishJoin",
@@ -2958,12 +2956,14 @@
           "internal/domain/connection.Stream.currentLimitedService",
           "internal/domain/connection.Stream.editionClosing",
           "internal/domain/connection.Stream.limitedActorEnded",
+          "internal/domain/connection.Stream.replaceRecordsLocked",
           "internal/domain/connection.Stream.sealEditionFailure",
+          "internal/domain/connection.Stream.waitRecoveryBound",
+          "internal/domain/connection.Stream.watchConfirmationLocked",
           "internal/domain/connection.limitedClaim.Cancel",
           "internal/domain/connection.limitedClaim.Install",
           "internal/domain/connection.limitedRecordForWire",
           "internal/domain/connection.limitedService.closeInput",
-          "internal/domain/connection.limitedService.join",
           "internal/domain/connection.limitedService.readApplication",
           "internal/domain/connection.limitedService.readEnded",
           "internal/domain/connection.limitedService.readEndedClean",
@@ -2996,14 +2996,17 @@
           "internal/domain/connection.limitedState.check",
           "internal/domain/connection.limitedState.closeStep",
           "internal/domain/connection.limitedState.commitRecord",
+          "internal/domain/connection.limitedState.confirmedLocked",
           "internal/domain/connection.limitedState.deliveryComplete",
           "internal/domain/connection.limitedState.detach",
+          "internal/domain/connection.limitedState.dropUnusedLocked",
           "internal/domain/connection.limitedState.endRecordLocked",
           "internal/domain/connection.limitedState.ensureRecovery",
           "internal/domain/connection.limitedState.episodeDeadline",
           "internal/domain/connection.limitedState.generation",
           "internal/domain/connection.limitedState.growReceive",
           "internal/domain/connection.limitedState.inputClosed",
+          "internal/domain/connection.limitedState.installLocked",
           "internal/domain/connection.limitedState.installReplacementAck",
           "internal/domain/connection.limitedState.lossCause",
           "internal/domain/connection.limitedState.lostState",
@@ -3032,6 +3035,7 @@
           "internal/domain/connection.limitedWindow.release",
           "internal/domain/connection.limitedWindow.wait",
           "internal/domain/connection.limitedWireRecord",
+          "internal/domain/connection.newAttachmentRecords",
           "internal/domain/connection.parkLimited",
           "internal/domain/connection.releaseLimitedBase"
         ],
@@ -3251,6 +3255,31 @@
         "classification": "JOIN 3 Prefix reservation",
         "rationale": "The Unix Endpoint reserves a JOIN channel before opening the holder. Windows refuses Prefix construction before obtaining a Route. All listed functions are reachable from Linux production and the Windows test graph.",
         "owner": "Route Prefix",
+        "retirement": "Remove each symbol when Windows production reaches it or its owning operation is retired."
+      },
+      {
+        "symbols": [
+          "internal/domain/route/transport/quic.nodeCarrier.writeRefusalLocked",
+          "internal/domain/route/transport/tls.nativeSocket.sealPeerRead",
+          "internal/domain/route/transport/tls.peerReadRefusal.Error",
+          "internal/domain/route/transport/tls.peerReadRefusal.Is",
+          "internal/domain/route/transport/tls.peerReadRefusal.Unwrap"
+        ],
+        "classification": "Node Carrier write refusal after a terminal event",
+        "rationale": "Linux Node Carriers check the QUIC terminal state and retain the TLS peer read cause before admitting another write. Windows excludes the native Node composition. Portable transport tests reach both refusal paths.",
+        "owner": "Route TLS and QUIC transports",
+        "retirement": "Remove each symbol when Windows production reaches it or its owning operation is retired."
+      },
+      {
+        "symbols": [
+          "internal/domain/release.Authorization.CoversTimeRange",
+          "internal/domain/release/infrastructure/launch.checkLaunchTime",
+          "internal/domain/release/infrastructure/launch.finishLaunch",
+          "internal/domain/release/infrastructure/launch.launchUpperBound"
+        ],
+        "classification": "Signed Release limits through infrastructure pre-start",
+        "rationale": "Linux platform launch checks both signed targets through input closure. Windows refuses the native platform operation before opening Release history. Portable tests exercise the signed bounds and expiry during closure.",
+        "owner": "Release and infrastructure launch",
         "retirement": "Remove each symbol when Windows production reaches it or its owning operation is retired."
       }
     ]
