@@ -33,15 +33,13 @@ func (s *State) Current() (Snapshot, error) {
 		return Snapshot{}, ErrNoCurrentGeneration
 	}
 	now, err := trustedNow(s.config, s.distribution)
-	if err != nil && s.config.sourceInfo.Configured {
-		snapshot := s.snapshotWithDistribution(s.config.clock().UTC())
+	snapshot := s.snapshotWithDistribution(now)
+	// Keep the authenticated history visible without treating an
+	// uncorroborated calendar as a second source of freshness.
+	if err != nil && !snapshot.Conflicting {
 		snapshot.Freshness = "clock-uncertain"
-		return snapshot, nil
 	}
-	if err != nil {
-		now = s.config.clock().UTC()
-	}
-	return s.snapshotWithDistribution(now), nil
+	return snapshot, nil
 }
 
 func (s *State) snapshotWithDistribution(now time.Time) Snapshot {

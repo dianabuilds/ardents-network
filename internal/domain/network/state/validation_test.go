@@ -160,4 +160,14 @@ func TestStateOwnsSourceTLSVerificationClock(t *testing.T) {
 	if _, statErr := os.Stat(root); !os.IsNotExist(statErr) {
 		t.Fatalf("invalid Source clock created State root: %v", statErr)
 	}
+	config.Source.VerificationClock = nil
+	config.Now = time.Time{}
+	config.Clock = func() time.Time { return time.Time{} }
+	if owner, err := state2.Open(config); err == nil {
+		_ = owner.Close()
+		t.Fatal("State opened without an initial verification instant")
+	}
+	if _, statErr := os.Stat(root); !os.IsNotExist(statErr) {
+		t.Fatalf("missing initial clock created State root: %v", statErr)
+	}
 }

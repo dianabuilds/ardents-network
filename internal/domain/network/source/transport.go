@@ -262,13 +262,28 @@ func handleConnection(ctx context.Context, server server, active func(int), conn
 	return nil
 }
 
+// TLS has no error return on its Time hook. Both a nil hook and a zero
+// x509.VerifyOptions.CurrentTime select the host clock. If the State clock
+// disappears, force ordinary certificate validation to fail outside the
+// entire four-digit X.509 validity range, including timezone offsets.
+func verificationClock(clock func() time.Time) func() time.Time {
+	return func() time.Time {
+		if clock != nil {
+			if now := clock(); !now.IsZero() {
+				return now
+			}
+		}
+		return time.Date(10001, time.January, 1, 0, 0, 0, 0, time.UTC)
+	}
+}
+
 func clientTLSConfig(client client) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
 		RootCAs: client.roots, ServerName: client.serverName,
 		Certificates:       []tls.Certificate{client.certificate},
 		ClientSessionCache: nil, SessionTicketsDisabled: true,
-		Time: client.clock,
+		Time: verificationClock(client.clock),
 		VerifyConnection: func(state tls.ConnectionState) error {
 			if len(state.PeerCertificates) == 0 {
 				return errors.New("distribution source certificate is missing")
@@ -287,7 +302,7 @@ func serverTLSConfig(server server) *tls.Config {
 		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
 		Certificates: []tls.Certificate{server.certificate},
 		ClientAuth:   tls.RequireAndVerifyClientCert, ClientCAs: server.clientRoots,
-		SessionTicketsDisabled: true, Time: server.clock,
+		SessionTicketsDisabled: true, Time: verificationClock(server.clock),
 		VerifyConnection: func(state tls.ConnectionState) error {
 			if len(state.PeerCertificates) == 0 {
 				return errors.New("distribution client certificate is missing")

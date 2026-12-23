@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"errors"
+	"time"
 
 	networkdomain "github.com/dianabuilds/ardents-network/internal/domain/network"
 	"github.com/dianabuilds/ardents-network/internal/domain/network/closedprofile"
@@ -178,31 +179,64 @@ func (s *State) closedRuntimeAvailableLocked() error {
 	return nil
 }
 
+// Capture the local origin before sampling the two clock inputs. Their
+// observation and profile verification both consume the remaining lifetime.
+type sampledRuntimeView struct {
+	networkdomain.RuntimeView
+	localOrigin time.Time
+}
+
+// checkLocal can only refuse. The host calendar contributes elapsed time
+// across sleep when the monotonic clock pauses. Its absolute date has no
+// relationship to the observed Network instant.
+func (view sampledRuntimeView) checkLocal(local time.Time) error {
+	if view.localOrigin.IsZero() || local.Before(view.localOrigin) {
+		return errClockUncertain
+	}
+	elapsed := max(local.Sub(view.localOrigin), local.UTC().Sub(view.localOrigin.UTC()))
+	return view.Check(view.ObservedAt().Add(elapsed))
+}
+
 // runtimeViewLocked requires s.mu. The explicit loader lets tests exercise
 // failure and expiry at the durable read boundary.
-func (s *State) runtimeViewLocked(load func([32]byte) (durable.ClosedProfileState, []byte, error)) (networkdomain.RuntimeView, error) {
+func (s *State) runtimeViewLocked(load func([32]byte) (durable.ClosedProfileState, []byte, error)) (sampledRuntimeView, error) {
 	if err := s.closedRuntimeAvailableLocked(); err != nil {
-		return networkdomain.RuntimeView{}, err
+		return sampledRuntimeView{}, err
 	}
 	generation, err := closedProfileGeneration(s.current.Snapshot.Generation)
 	if err != nil {
-		return networkdomain.RuntimeView{}, err
+		return sampledRuntimeView{}, err
 	}
 	stored, raw, err := load(generation)
 	if err != nil || stored == (durable.ClosedProfileState{}) || stored.Conflict != [32]byte{} || stored.Epoch != s.current.Snapshot.Epoch {
-		return networkdomain.RuntimeView{}, errors.New("closed profile is unavailable")
+		return sampledRuntimeView{}, errors.New("closed profile is unavailable")
 	}
 	// Observe once after durable I/O, so a slow read cannot extend validity.
+	origin := time.Now()
 	observed, err := trustedObservation(s.config, s.distribution)
 	if err != nil {
-		return networkdomain.RuntimeView{}, err
+		return sampledRuntimeView{}, err
 	}
 	now := observed.Instant()
 	// If the new bytes exactly match the original authenticated profile,
 	// compare its verified digest with the freshly read record.
 	bound, err := s.verifiedMembershipLocked(raw, generation, now)
 	if err != nil || bound.profile.Digest != stored.Accepted {
-		return networkdomain.RuntimeView{}, errors.New("closed profile is unavailable")
+		return sampledRuntimeView{}, errors.New("closed profile is unavailable")
 	}
-	return bound.accepted.Observe(observed)
+	return bound.sampleRuntime(observed, origin)
+}
+
+// sampleRuntime checks the exact Epoch and profile together, including
+// local elapsed time spent obtaining the confirming observation.
+func (bound *membership) sampleRuntime(observed networkdomain.TrustedTime, origin time.Time) (sampledRuntimeView, error) {
+	view, err := bound.accepted.Observe(observed)
+	if err != nil {
+		return sampledRuntimeView{}, err
+	}
+	sampled := sampledRuntimeView{RuntimeView: view, localOrigin: origin}
+	if err := sampled.checkLocal(time.Now()); err != nil {
+		return sampledRuntimeView{}, err
+	}
+	return sampled, nil
 }

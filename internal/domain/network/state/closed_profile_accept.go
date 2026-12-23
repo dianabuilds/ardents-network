@@ -44,8 +44,13 @@ func (s *State) acceptClosedProfileWithCommit(raw []byte, commit func(durable.Cl
 		return ProfileReceipt{}, err
 	}
 	now := s.config.clock().UTC()
+	if now.IsZero() {
+		s.invalidateRuntime()
+		return ProfileReceipt{}, errClockUncertain
+	}
 	bound, err := s.verifiedMembershipLocked(raw, generation, now)
 	if err != nil {
+		s.retireOutsideProfileWindow(now)
 		return ProfileReceipt{}, errors.New("closed profile does not match accepted State")
 	}
 	profile := bound.profile
@@ -63,6 +68,21 @@ func (s *State) acceptClosedProfileWithCommit(raw []byte, commit func(durable.Cl
 	decision, err := history.Consider(profileBinding(profile))
 	if err != nil {
 		return ProfileReceipt{}, err
+	}
+	// An authenticated conflict must reach durable history even if
+	// corroboration was lost. A successful intake, including an exact
+	// repeat, requires a fresh check after verification and storage I/O.
+	if !decision.Conflicted() {
+		origin := time.Now()
+		observed, err := trustedObservation(s.config, s.distribution)
+		if err != nil {
+			s.invalidateRuntime()
+			return ProfileReceipt{}, err
+		}
+		if _, err := bound.sampleRuntime(observed, origin); err != nil {
+			s.invalidateRuntime()
+			return ProfileReceipt{}, err
+		}
 	}
 	if decision.NeedsCommit() {
 		s.invalidateRuntime()
