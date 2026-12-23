@@ -342,6 +342,13 @@ count and retained failure are published together under the session lock.
 Nested sessions use actual lower payload progress, so an unstarted lower refusal
 cannot manufacture an upper physical attempt or erase earlier emitted bytes.
 
+The QUIC Node adapter checks its original send stream and peer terminal before
+admitting a new output call. QUIC can already have closed the stream while
+the Route reader is still processing the close. A refused call can attest
+unstarted output only when no native writer is active and none has failed.
+Work admitted earlier returns its actual outcome, including a zero-byte
+failure. The original native close cause remains available in both paths.
+
 The portable `receiver/carrier_pool.go` and its physical retirement tests execute
 on Windows and Linux; listener and receiving Grant composition retain their
 native root dependencies separately. The local directed-pair pool contains at

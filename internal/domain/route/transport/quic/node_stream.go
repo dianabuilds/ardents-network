@@ -1,12 +1,14 @@
 package quic
 
 import (
-	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
+	"context"
+	"errors"
 	"net"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/dianabuilds/ardents-network/internal/domain/route/transport"
 	"github.com/quic-go/quic-go"
 )
 
@@ -20,6 +22,10 @@ type nodeCarrier struct {
 	closed       atomic.Bool
 	closeReason  string
 	closeStarted chan struct{}
+	writeMu      sync.Mutex
+	writing      int
+	writeFailed  bool
+	peerRead     error
 }
 
 func (carrier *nodeCarrier) Read(buffer []byte) (int, error) {
@@ -27,15 +33,52 @@ func (carrier *nodeCarrier) Read(buffer []byte) (int, error) {
 		return 0, closedIOError(carrier.connection)
 	}
 	n, err := carrier.stream.Read(buffer)
-	return n, classifyIOError(err)
+	err = classifyIOError(err)
+	if transport.IsPeerRetirementCause(err) {
+		carrier.writeMu.Lock()
+		if carrier.peerRead == nil {
+			carrier.peerRead = err
+		}
+		carrier.writeMu.Unlock()
+	}
+	return n, err
 }
 
 func (carrier *nodeCarrier) Write(buffer []byte) (int, error) {
-	if carrier.closed.Load() {
-		return 0, closedIOError(carrier.connection)
+	carrier.writeMu.Lock()
+	if err := carrier.writeRefusalLocked(); err != nil {
+		if carrier.writing == 0 && !carrier.writeFailed {
+			err = transport.MarkUnstartedWrite(err)
+		}
+		carrier.writeMu.Unlock()
+		return 0, err
 	}
+	carrier.writing++
+	carrier.writeMu.Unlock()
 	n, err := carrier.stream.Write(buffer)
+	carrier.writeMu.Lock()
+	carrier.writing--
+	carrier.writeFailed = carrier.writeFailed || err != nil
+	carrier.writeMu.Unlock()
 	return n, classifyIOError(err)
+}
+
+// Check the native stream owner before calling Write. Its send shutdown can
+// be visible while the Route reader is still processing the remote close.
+// A write admitted earlier keeps its original result even if QUIC returns zero.
+func (carrier *nodeCarrier) writeRefusalLocked() error {
+	if carrier.peerRead != nil {
+		return carrier.peerRead
+	}
+	if ctx := carrier.stream.Context(); ctx.Err() != nil {
+		if cause := context.Cause(ctx); errors.Is(cause, net.ErrClosed) {
+			return classifyIOError(cause)
+		}
+	}
+	if carrier.closed.Load() {
+		return closedIOError(carrier.connection)
+	}
+	return nil
 }
 
 func (carrier *nodeCarrier) SetDeadline(deadline time.Time) error {
@@ -44,7 +87,9 @@ func (carrier *nodeCarrier) SetDeadline(deadline time.Time) error {
 
 func (carrier *nodeCarrier) Close() error {
 	carrier.closeOnce.Do(func() {
+		carrier.writeMu.Lock()
 		carrier.closed.Store(true)
+		carrier.writeMu.Unlock()
 		if carrier.closeStarted != nil {
 			close(carrier.closeStarted)
 		}

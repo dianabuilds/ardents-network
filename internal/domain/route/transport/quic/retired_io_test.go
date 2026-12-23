@@ -74,9 +74,34 @@ func TestRetiredQUICIOPreservesOriginalNativeCause(t *testing.T) {
 					if err := peer.value.Connection.Close(); err != nil {
 						t.Fatal(err)
 					}
+					if node {
+						// QUIC can close its send stream before Route consumes
+						// the read terminal or calls the adapter's Close.
+						select {
+						case <-client.(*nodeCarrier).stream.Context().Done():
+						case <-ctx.Done():
+							t.Fatal(ctx.Err())
+						}
+						n, late := client.Write([]byte{1})
+						if n != 0 || !transport.IsUnstartedWrite(late) || !errors.As(late, &original) || !original.Remote {
+							t.Fatalf("late node output after send shutdown: %d %v", n, late)
+						}
+					}
 					_, err := client.Read(make([]byte, 1))
-					if !errors.As(err, &original) || !original.Remote || !transport.IsPeerRetirementCause(err) {
+					var readCause *quic.ApplicationError
+					if !errors.As(err, &readCause) || !readCause.Remote || !transport.IsPeerRetirementCause(err) {
 						t.Fatal("original remote close not observed", err)
+					}
+					if original != nil && original != readCause {
+						t.Fatal("read and write changed the native close witness")
+					}
+					original = readCause
+				}
+				if node && remote {
+					n, late := client.Write([]byte{1})
+					var cause *quic.ApplicationError
+					if n != 0 || !transport.IsUnstartedWrite(late) || !errors.As(late, &cause) || cause != original {
+						t.Errorf("late node output after terminal Read did not prove refusal: %d %v", n, late)
 					}
 				}
 				if err := client.Close(); err != nil {
@@ -93,6 +118,9 @@ func TestRetiredQUICIOPreservesOriginalNativeCause(t *testing.T) {
 					var native *quic.ApplicationError
 					if n != 0 || !errors.Is(err, net.ErrClosed) || !errors.As(err, &native) || native.Remote != remote || transport.IsPeerRetirementCause(err) != remote {
 						t.Fatal("retired I/O replaced native cause", operation, n, err)
+					}
+					if node && operation == "write" && !transport.IsUnstartedWrite(err) {
+						t.Errorf("late node output after Close did not prove refusal: %d %v", n, err)
 					}
 					if remote && native != original {
 						t.Fatal("original native cause identity replaced", operation)
