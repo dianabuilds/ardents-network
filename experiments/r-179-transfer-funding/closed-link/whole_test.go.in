@@ -1,0 +1,172 @@
+package hosting
+
+import (
+	"bytes"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// This experiment alone owns the isolated link. Only unfragmented UDP4
+// datagrams of known length, without options, replies or retransmissions.
+// No authorisation to infer these bounds for arbitrary host traffic.
+type wholeLink struct {
+	t                                            *testing.T
+	receiver                                     *net.UDPConn
+	senders                                      []*net.UDPConn
+	b                                            *Budget
+	submitted, measured, limit, watermark, scale uint64
+}
+
+func linkFixture(t *testing.T, width int, directions string) *wholeLink {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Second)
+	policy := Policy{Provider: "isolated lo", Start: now.Add(-time.Minute), End: now.Add(time.Hour), Unit: "MiB", Quantity: 64, Directions: directions, Interfaces: []string{"lo"}, LowWatermarkBytes: 1 << 20}
+	root := filepath.Join(t.TempDir(), "period")
+	if e := Initialize(root, policy); e != nil {
+		t.Fatal(e)
+	}
+	b, e := Open(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	r, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	l := &wholeLink{t: t, b: b, receiver: r, limit: 64 << 20, watermark: 1 << 20, scale: 1}
+	if directions == "tx+rx" {
+		l.scale = 2
+	}
+	for i := 0; i <= width; i++ {
+		c, e := net.DialUDP("udp4", nil, r.LocalAddr().(*net.UDPAddr))
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		l.senders = append(l.senders, c)
+	}
+	return l
+}
+func (l *wholeLink) send(id, round int, account bool) uint64 {
+	n := 300 + ((id*149 + round*17) % 900)
+	body := bytes.Repeat([]byte{byte(id)}, n)
+	body[1] = byte(round)
+	cost := uint64(n+28) * l.scale
+	if account {
+		if cost > l.limit-l.submitted-l.watermark {
+			l.t.Fatal("quota")
+		}
+		l.submitted += cost
+	}
+	if k, e := l.senders[id].Write(body); k != n || e != nil {
+		l.t.Fatal(e, k)
+	}
+	return cost
+}
+func (l *wholeLink) read(expected map[int]bool, round int) {
+	if e := l.receiver.SetReadDeadline(time.Now().Add(3 * time.Second)); e != nil {
+		l.t.Fatal(e)
+	}
+	for len(expected) > 0 {
+		var data [1500]byte
+		n, addr, e := l.receiver.ReadFromUDP(data[:])
+		if e != nil || n < 2 {
+			l.t.Fatal(e, n)
+		}
+		id := int(data[0])
+		if !expected[id] || addr.Port != l.senders[id].LocalAddr().(*net.UDPAddr).Port || int(data[1]) != round || n != 300+((id*149+round*17)%900) || !bytes.Equal(data[2:n], bytes.Repeat([]byte{byte(id)}, n-2)) {
+			l.t.Fatal("unexpected delivery")
+		}
+		delete(expected, id)
+	}
+}
+func (l *wholeLink) sample() uint64 {
+	v, e := l.b.Observe(l.t.Context())
+	if e != nil || v.UsedBytes < l.measured {
+		l.t.Fatal(v, e)
+	}
+	l.measured = v.UsedBytes
+	return l.measured
+}
+
+// Both admission calculations are shadow decisions. Hosting owns the real
+// readings. Neither experimental rule can modify the product budget.
+func TestWholeLink(t *testing.T) {
+	for _, direction := range []string{"tx", "rx", "tx+rx"} {
+		for _, width := range []int{1, 16, 64} {
+			t.Run(fmt.Sprintf("%s/%d", direction, width), func(t *testing.T) {
+				l := linkFixture(t, width, direction)
+				var maxPending, maxDouble, held uint64
+				for round := 0; round < 64; round++ {
+					expected := make(map[int]bool)
+					for i := 0; i <= width; i++ {
+						if round > 0 && i == 0 {
+							continue
+						}
+						charge := l.send(i, round, true)
+						if i == 0 {
+							held = charge
+						}
+						expected[i] = true
+					}
+					// Sender width supplies unrelated traffic every round. Sender zero
+					// withholds its receipt while the other participants continue.
+					measured := l.sample()
+					if measured > l.submitted {
+						t.Fatal("uncovered excess", measured, l.submitted)
+					}
+					pending := l.submitted - measured
+					maxPending = max(maxPending, pending)
+					if measured+pending != l.submitted {
+						t.Fatal("double debit")
+					}
+					l.read(expected, round)
+					if got := l.sample(); got != l.submitted {
+						t.Fatal("whole-link mismatch", got, l.submitted)
+					}
+					// The receipt approach retains a second cover for the missing reply.
+					maxDouble = max(maxDouble, held)
+					free := l.limit - l.watermark - l.submitted
+					if free < held || free <= free-held {
+						t.Fatal("missing sensitivity")
+					}
+				}
+				t.Log("measured", l.measured, "max pending at sample", maxPending, "withheld receipt cover", maxDouble, "other role deliveries", (width-1)*64, "foreign deliveries", 64)
+			})
+		}
+	}
+}
+
+func TestUncoveredSender(t *testing.T) {
+	if os.Getenv("R179_DELAY") != "yes" {
+		t.Fatal("requires delayed link")
+	}
+	l := linkFixture(t, 1, "tx+rx")
+	// Two similar charges from different senders. A foreign unreported
+	// datagram is already in flight at the start of the controlled send.
+	foreign := l.send(1, 0, false)
+	time.Sleep(120 * time.Millisecond)
+	own := l.send(0, 9, true)
+	l.read(map[int]bool{1: true}, 0)
+	early := l.sample()
+	if early != foreign || early >= own {
+		t.Fatal("missing stagger", early, foreign, own)
+	}
+	fakeFree := l.limit - l.watermark - max(l.submitted, early)
+	correctFree := l.limit - l.watermark - foreign - own
+	if fakeFree <= correctFree {
+		t.Fatal("negative control not reproduced")
+	}
+	l.read(map[int]bool{0: true}, 9)
+	final := l.sample()
+	if final != foreign+own || final <= l.submitted {
+		t.Fatal("bad final charge", final)
+	}
+	t.Log("unobserved liability", own, "observed foreign", early, "excess admission before detection", fakeFree-correctFree)
+}

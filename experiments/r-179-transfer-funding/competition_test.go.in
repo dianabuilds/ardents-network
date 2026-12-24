@@ -1,0 +1,94 @@
+package hosting
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestFundingHolds(t *testing.T) {
+	_, reading, now := hostingFixture(t)
+	root := filepath.Join(t.TempDir(), "budget")
+	const base = 32 << 20
+	const delta = 32 << 20
+	policy := Policy{Provider: "fixture", Start: now.Add(-time.Hour), End: now.Add(time.Hour), Unit: "B", Quantity: base + 128*delta + 210, Directions: "tx+rx", Interfaces: []string{"eth0"}, InitialUsedBytes: 100, LowWatermarkBytes: 100}
+	if err := initializeHosting(root, policy, *reading, *now); err != nil {
+		t.Fatal(err)
+	}
+	owner := openHostingFixture(t, root, reading, now)
+	orig, err := owner.Reserve(t.Context(), confirmationRequest(*now, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := AdditionalReservationRequest{Work: JointTraffic{Tx: delta, Rx: delta, Total: delta}, RequiredOriginalWork: JointTraffic{Tx: base, Rx: base, Total: base}}
+	check := func(want uint64) {
+		state, err := readCommittedHostingState(owner.root)
+		if err != nil || state.Reserved != want {
+			t.Fatal(err, state.Reserved, want)
+		}
+		t.Log("reserved bytes", state.Reserved)
+	}
+	compete := func(blocked bool) {
+		other, e := owner.Reserve(t.Context(), confirmationRequest(*now, base))
+		if blocked {
+			if !errors.Is(e, ErrCapacity) || other != nil {
+				t.Fatal(e)
+			}
+			return
+		}
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = other.ReleaseJoined(); e != nil {
+			t.Fatal(e)
+		}
+	}
+	var held []func() error
+	for i := 1; i <= 64; i++ {
+		reading.Interfaces[0].Tx += delta
+		cancel, err := owner.ReserveRefill(t.Context(), orig, req.Work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h, e := cancel(false); h != nil || e != nil {
+			t.Fatal(e)
+		}
+		resolve, err := owner.ReserveRefill(t.Context(), orig, req.Work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := resolve(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a != nil {
+			held = append(held, a)
+		}
+		if len(held) != 1 || orig.borrowers != 1 {
+			t.Fatal("extra handle", i)
+		}
+		if i == 1 || i == 16 || i == 64 {
+			check(uint64(base + 10 + i*delta))
+			compete(i == 64)
+			t.Log("Tx MiB", 32*i, "competitor admitted", i < 64)
+		}
+	}
+	if _, err := owner.ReserveRefill(t.Context(), orig, req.Work); !errors.Is(err, ErrCapacity) {
+		t.Fatal(err)
+	}
+	if err := orig.ReleaseJoined(); !errors.Is(err, ErrReservationInUse) {
+		t.Fatal(err)
+	}
+	for _, a := range held {
+		if err := a(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(base + 10 + 64*delta)
+	if err := orig.ReleaseJoined(); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+	compete(false)
+}

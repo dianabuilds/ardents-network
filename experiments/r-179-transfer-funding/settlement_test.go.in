@@ -1,0 +1,88 @@
+package hosting
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// A separate sub-operation in a fixture, never a live Route refill.
+func TestSettlementAmbiguity(t *testing.T) {
+	for _, direction := range []string{"tx", "rx", "tx+rx"} {
+		for _, late := range []bool{false, true} {
+			_, reading, now := hostingFixture(t)
+			root := filepath.Join(t.TempDir(), "budget")
+			policy := Policy{Provider: "fixture", Start: now.Add(-time.Hour), End: now.Add(time.Hour), Unit: "B", Quantity: 1000, Directions: direction, Interfaces: []string{"eth0"}, InitialUsedBytes: 100, LowWatermarkBytes: 10}
+			if err := initializeHosting(root, policy, *reading, *now); err != nil {
+				t.Fatal(err)
+			}
+			owner := openHostingFixture(t, root, reading, now)
+			request := func(work uint64) ReservationRequest {
+				r := confirmationRequest(*now, work)
+				if direction == "tx" {
+					r.Termination = Traffic{Tx: 10}
+				}
+				if direction == "rx" {
+					r.Work = Traffic{Rx: work}
+				}
+				return r
+			}
+			original, err := owner.Reserve(t.Context(), request(100))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sub, err := owner.ReserveAdditionalJoint(t.Context(), original, AdditionalReservationRequest{Work: JointTraffic{Tx: 100, Rx: 100, Total: 100}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A joined 100-byte operation. In the late case only an unrelated
+			// 100-byte operation has reached the visible counter at this point.
+			advance := func() {
+				if direction == "rx" {
+					reading.Interfaces[0].Rx += 100
+				} else {
+					reading.Interfaces[0].Tx += 100
+				}
+			}
+			advance()
+			before, err := owner.Observe(t.Context())
+			if err != nil || before.UsedBytes != 200 || before.ReservedBytes != 210 {
+				t.Fatal(before, err)
+			}
+			if _, err := owner.Reserve(t.Context(), request(670)); !errors.Is(err, ErrCapacity) {
+				t.Fatal(err)
+			}
+			if err := sub.ReleaseJoined(); err != nil {
+				t.Fatal(err)
+			}
+			if err := sub.ReleaseJoined(); err != nil {
+				t.Fatal(err)
+			}
+			other, err := owner.Reserve(t.Context(), request(670))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if late {
+				advance()
+			}
+			after, err := owner.Observe(t.Context())
+			if err != nil || after.ReservedBytes != 790 || after.Drain != late || after.Protect != true {
+				t.Fatal(after, err)
+			}
+			reopened := openHostingFixture(t, root, reading, now)
+			current, err := reopened.Observe(t.Context())
+			if err != nil || current != after {
+				t.Fatal(current, after, err)
+			}
+			t.Log(direction, late, before.UsedBytes, before.ReservedBytes, current.UsedBytes, current.ReservedBytes, current.Drain)
+			if err := errors.Join(other.ReleaseJoined(), original.ReleaseJoined()); err != nil {
+				t.Fatal(err)
+			}
+			final, err := reopened.Observe(t.Context())
+			if err != nil || final.ReservedBytes != 0 || final.UsedBytes != after.UsedBytes {
+				t.Fatal(final, err)
+			}
+		}
+	}
+}

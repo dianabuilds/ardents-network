@@ -11,3 +11,5 @@
 [R-177](records/r-177-closed-admission-authorization-and-capacity.md) selects continuing file-transfer Admission under [ADR-0140](../adr/0140-renew-admission-on-live-connections.md).
 
 [R-178](records/r-178-timeline-output.md) rejects reusing one Timeline helper across writes. The measured macOS pipe was faster for 16 events, but a frame acknowledgement cannot confirm process exit for each write.
+
+[R-179](records/r-179-transfer-funding.md) asks which transfer funding rule can sustain useful work across pauses and bursts while keeping irreversible receiver-local spend, bounded resources and independent roles.

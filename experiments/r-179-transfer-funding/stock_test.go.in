@@ -1,0 +1,58 @@
+package stock
+
+import (
+	"context"
+	"errors"
+	"github.com/dianabuilds/ardents-network/internal/domain/admission"
+	"testing"
+	"time"
+)
+
+func TestFundingBurn(t *testing.T) {
+	o, h, p := issuedStockFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if raw, err := o.Take(ctx, p, 2); !errors.Is(err, context.Canceled) || len(raw) != 0 {
+		t.Fatal("pre-mark cancellation")
+	}
+	raw, err := o.Take(t.Context(), p, 2)
+	if err != nil || len(raw) == 0 {
+		t.Fatal("lost valid stock", err)
+	}
+	clear(raw)
+	if raw, err = o.Take(t.Context(), p, 2); err == nil || len(raw) != 0 {
+		t.Fatal("reused presentation")
+	}
+	intent := nextIntent(h)
+	intent.RequireAttemptForRetry = true
+	a, err := o.Begin(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	debit := o.Status().Remaining
+	if err = a.Complete(nil, context.Canceled); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err = o.Begin(intent); err == nil {
+		t.Fatal("fresh request inherited retry")
+	}
+	retry := o.Status(a).Retry
+	if retry == nil {
+		t.Fatal("lost pending batch")
+	}
+	h.now = retry.Deadline
+	if _, err = o.Begin(*retry); err == nil {
+		t.Fatal("late retry")
+	}
+	a.Discard()
+	if o.Status().Remaining != debit || o.Status().Pending {
+		t.Fatal("refunded or stuck")
+	}
+	start := time.Unix(4907, 0).UTC()
+	boundary := start.Add(30 * time.Minute)
+	if admission.IssuingCohort(start, boundary, true) != boundary ||
+		!admission.RedeemableCohort(start, boundary.Add(119*time.Second), true) ||
+		admission.RedeemableCohort(start, boundary.Add(120*time.Second), true) {
+		t.Fatal("cohort cutoff")
+	}
+}
